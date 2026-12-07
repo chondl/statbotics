@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { BsThreeDots } from "react-icons/bs";
 import { GiHamburgerMenu as HamburgerIcon } from "react-icons/gi";
 import WindowedSelect, { createFilter } from "react-windowed-select";
@@ -13,9 +13,49 @@ import { getAllEvents, getAllTeams } from "../api/header";
 import { Option } from "../components/multiSelect";
 import { ShortEvent, ShortTeam } from "../types/data";
 import { classnames, formatTeamNumber } from "../utils";
+import { SearchOption, buildSearchOptions } from "./searchOptions";
 
 const loaderProp = ({ src }) => {
   return src;
+};
+
+type SearchSelectProps = {
+  options: SearchOption[];
+  loading: boolean;
+  onSelect: (value: string) => void;
+};
+
+// Defined at module level, not inside Navbar: a component declared inside
+// another is a new type on every render, so React would remount the select
+// (dropping typed text and focus) whenever Navbar re-renders, e.g. when the
+// team and event lists finish loading.
+const SearchSelect = ({ options, loading, onSelect }: SearchSelectProps) => {
+  return (
+    <WindowedSelect
+      instanceId={"team-select"}
+      className="w-60 text-xs mr-2 text-gray-800"
+      styles={{
+        menu: (provided) => ({ ...provided, zIndex: 9999 }),
+      }}
+      options={options}
+      // Nothing stays selected: the box is a launcher, and goes back to its
+      // placeholder once a choice has navigated away.
+      value={null}
+      isLoading={loading}
+      loadingMessage={() => "Loading teams and events…"}
+      onChange={(e: any) => {
+        if (e) {
+          onSelect(e.value);
+        }
+      }}
+      placeholder="Search Teams and Events"
+      filterOption={createFilter({ ignoreAccents: false })}
+      windowThreshold={50}
+      components={{
+        Option: Option,
+      }}
+    />
+  );
 };
 
 const Navbar = () => {
@@ -23,58 +63,29 @@ const Navbar = () => {
 
   const [toggle, setToggle] = useState(false);
 
-  const [teams, setTeams] = useState<ShortTeam[]>([]);
-  const [events, setEvents] = useState<ShortEvent[]>([]);
+  const [teams, setTeams] = useState<ShortTeam[] | null>(null);
+  const [events, setEvents] = useState<ShortEvent[] | null>(null);
 
   useEffect(() => {
-    getAllTeams().then((data) => setTeams(data));
+    getAllTeams().then((data) => setTeams(data ?? []));
   }, []);
 
   useEffect(() => {
-    getAllEvents().then((data) => setEvents(data));
+    getAllEvents().then((data) => setEvents(data ?? []));
   }, []);
 
-  const teamOptions = teams
-    ?.filter((team) => team.active)
-    ?.sort((a, b) => parseInt(a.team) - parseInt(b.team))
-    ?.map((team: ShortTeam) => ({
-      value: `/team/${team.team}`,
-      label: `${formatTeamNumber(team.team)} | ${team.name}`,
-    }));
+  const allOptions = useMemo(
+    () => buildSearchOptions(teams, events, formatTeamNumber),
+    [teams, events]
+  );
+  const loading = teams === null || events === null;
 
-  const eventOptions = events
-    ?.sort((a, b) => parseInt(b.key.slice(0, 4)) - parseInt(a.key.slice(0, 4)))
-    ?.map((event: any) => ({
-      value: `/event/${event.key}`,
-      label: `${event.key.slice(0, 4)} ${event.name}`,
-    }));
-
-  const allOptions = [...teamOptions, ...eventOptions];
-
-  const TeamSelect = () => {
-    return (
-      <WindowedSelect
-        instanceId={"team-select"}
-        className="w-60 text-xs mr-2 text-gray-800"
-        styles={{
-          menu: (provided) => ({ ...provided, zIndex: 9999 }),
-        }}
-        options={allOptions}
-        onChange={(e: any) => {
-          if (e) {
-            router.push(e.value);
-            setToggle(false);
-          }
-        }}
-        placeholder="Search Teams and Events"
-        filterOption={createFilter({ ignoreAccents: false })}
-        windowThreshold={50}
-        components={{
-          Option: Option,
-        }}
-      />
-    );
+  const onSelect = (value: string) => {
+    router.push(value);
+    setToggle(false);
   };
+
+  const searchSelect = <SearchSelect options={allOptions} loading={loading} onSelect={onSelect} />;
 
   return (
     <div className="w-full flex flex-col shadow-md text-gray-100" style={{ background: "#343A40" }}>
@@ -148,7 +159,7 @@ const Navbar = () => {
           </ul>
         </div>
         <div className="hidden md:flex items-center gap-2 font-thin text-gray-800">
-          <TeamSelect />
+          {searchSelect}
         </div>
         <div className="md:hidden flex ml-auto items-center">
           <button type="button" className="outline-none" onClick={() => setToggle(!toggle)}>
@@ -177,9 +188,7 @@ const Navbar = () => {
           Blog
         </Link>
         <div className="my-2 h-[1px] bg-gray-600" />
-        <div className="mx-auto">
-          <TeamSelect />
-        </div>
+        <div className="mx-auto">{searchSelect}</div>
         <div className="h-2" />
       </div>
     </div>
