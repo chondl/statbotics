@@ -10,6 +10,7 @@ yarn dev           # Dev server at localhost:3000
 yarn build         # Production build
 yarn lint          # ESLint
 yarn prettier      # Format with Prettier
+node --test tests/*.mjs  # Unit tests (node:test; modules they import must be import-free, erasable TS)
 ```
 
 Note: `yarn dev` sets `NODE_OPTIONS=--max_old_space_size=3072` to avoid OOM on large builds.

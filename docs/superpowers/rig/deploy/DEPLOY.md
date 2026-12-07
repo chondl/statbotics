@@ -90,6 +90,11 @@ skip items, record the evidence:
 - [ ] **On the deploy branch.** Working from `staging`, change merged in and pushed.
 - [ ] **Backend tests green.** `cd backend && poetry run python -m pytest tests/ -q`
       (install `httpx==0.24.1` if TestClient errors — starlette 0.27 needs httpx <0.28).
+      Without poetry (agent container): `UV_CACHE_DIR=<scratch dir> uv run --no-project
+      --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1
+      python -m pytest tests/ -q` (~10 s; a fresh cache dir avoids a corrupt shared uv cache).
+- [ ] **Frontend unit tests green.** `cd frontend && node --test tests/*.mjs` (pass the
+      files: `node --test tests/` treats the folder as one failing test).
 - [ ] **Frontend type-checks.** `yarn build` prints "Compiled successfully". (The
       static-prerender step errors on every page in a sandbox — not a code defect;
       confirm by diffing behavior against unmodified master.)
