@@ -1,0 +1,2029 @@
+# Community round 1: what users will see
+
+Written Tue 2026-12-08 (Pacific). This is a design for you to approve or redirect, item by
+item. Nothing in it is built. Each item says what a visitor to the mirror will see, why it
+looks that way, what happens at the edges, and its risks. The pictures come from working
+HTML mockups of the finished pages, with every item of the round drawn in together. The
+scope test is yours: the site stays "fundamentally still Statbotics", and no item makes it
+dramatically more complicated. Items 1 to 16 are your list; item 17 answers your question
+about how the site came to be slow and stale without anyone knowing. How each item is
+built is in the [implementation overview](2026-12-07-community-round-1/implementation-overview.md).
+
+The yellow bands at the top of some pictures are the mockup's own captions, not part of
+the page.
+
+## Settled decisions
+
+Team icons in team lists only (item 5); one design per item, with your choices under
+"Choices"; the home page shows the current season only, with a preseason state until the
+week of its first event (item 4); offseason win-loss records fixed this round (item 15);
+the API page at `/docs/api`, because the site's framework reserves `/api`, with `/apikey`
+redirecting there and the menu item still "API" (item 2); one label each for "Normalized
+EPA", "Playoff Matches" and "Playoffs Only"; the live Webcast link for any event whose dates
+include today, of any season (item 9); alliances from the mirror's own data (item 1).
+
+## Summary
+
+Approving an item approves the fixes it describes. The operating cost of each item is in
+"What this round adds to run".
+
+| # | Item | What the user will see | Section |
+|---|---|---|---|
+| 1 | Alliances and playoffs before the first playoff match | The Alliances and Playoff Matches tabs appear when qualifications end; the alliances fill in pick by pick during selection, within about five minutes of The Blue Alliance posting each pick while anyone has the event's page open (within the hour otherwise); each alliance's chance to win the event appears once all are formed | [1](#1-alliances-and-playoffs-before-the-first-playoff-match) |
+| 2 | The API page says no key is required | A plain API page at `/docs/api` saying no key is needed, how to fetch a whole event in two requests and how often data changes. Not at `/api`, which the framework reserves | [2](#2-the-api-page-says-no-key-is-required) |
+| 3 | Help on every page | One Help button per tab and on the match page opens a short panel that explains what is on the page | [3](#3-help-on-every-page) |
+| 4 | Home page shows what is happening now | Each running event with recent matches, upcoming matches and the top 5, or the next event, or the season ahead | [4](#4-home-page-shows-what-is-happening-now) |
+| 5 | Team icons before team numbers | Every team list shows the team's avatar before its number; sorting never waits for icons | [5](#5-team-icons-before-team-numbers) |
+| 6 | Team icons on the bubble chart | Both bubble charts draw teams as their icons, with a Show team icons checkbox under the chart, ticked by default | [6](#6-team-icons-on-the-bubble-chart) |
+| 7 | NorCal and SoCal filters | The District filter gains NorCal and SoCal from 2026 on, and California team pages gain a NorCal or SoCal rank card | [7](#7-norcal-and-socal-filters) |
+| 8 | EPA Change for each match | Team pages and match pages show how far each match moved each team's EPA | [8](#8-epa-change-for-each-match) |
+| 9 | Event quick links | Labelled TBA, FIRST and Webcast links beside every event title, TBA and FIRST beside every team name. No YouTube playlist link: The Blue Alliance publishes none, so there is no source | [9](#9-event-quick-links) |
+| 10 | Record leaderboards | A Records page with 18 boards in three board groups, the All records view of who holds each record, and a phone layout | [10](#10-record-leaderboards) |
+| 11 | The Events page shows up to 50 events | Each event group shows up to 50 events, Completed newest first, with a jump list and Show all N. Also: Ongoing follows each event's own dates | [11](#11-the-events-page-shows-up-to-50-events) |
+| 12 | Playoff matches named and grouped as TBA does | "Playoff Match 4" under round headings with the bracket half, alliance chips, the same name on every page; a phone layout for match tables. The API keeps today's names under the recommended choice 13 | [12](#12-playoff-matches-named-and-grouped-as-tba-does) |
+| 13 | A rank column that follows the sort and filter | Team tables start with a # column that counts rows in the order shown | [13](#13-a-rank-column-that-follows-the-sort-and-filter) |
+| 14 | Team colours on the bubble chart | With Show team icons cleared, each team is a dot in its two team colours | [14](#14-team-colours-on-the-bubble-chart) |
+| 15 | Win-loss records at offseason events | Offseason event pages show each team's real record, Ranking Score and ranking points instead of zeros | [15](#15-win-loss-records-at-offseason-events) |
+| 16 | Prepared files for past years | Every page of every past season loads from prepared files, without the 30 to 75 second waits seen today | [16](#16-prepared-files-for-past-years) |
+| 17 | Knowing when the site is slow or stale | Nothing on the site; you get a failing test before a merge, and an email when production drifts | [17](#17-knowing-when-the-site-is-slow-or-stale) |
+
+## Decisions needed from you
+
+Each line names a choice and the recommended option, and links to the full subsection.
+The list follows the item numbers; it is an index, not a ranking.
+
+1. [Who app authors can contact (item 2)](#choice-1-who-app-authors-can-contact-item-2): switch on GitHub issues for chondl/statbotics and link them.
+2. [How firm the staying statement is (item 2)](#choice-2-how-firm-the-staying-statement-is-item-2): an intention without a date, as written.
+3. [Help button with a word or icon alone (item 3)](#choice-3-help-button-with-a-word-or-icon-alone-item-3): icon and the word "Help".
+4. [Five confusing things on the site (item 3)](#choice-4-five-confusing-things-on-the-site-item-3): fix the Breakdown colours and the key line; the help text explains the other three.
+5. [Where the home page data comes from (item 4)](#choice-5-where-the-home-page-data-comes-from-item-4): one new prepared file holding what the home page shows.
+6. [How the Teams page gets its team icons (item 5)](#choice-6-how-the-teams-page-gets-its-team-icons-item-5): one season picture of every icon.
+7. [NorCal and SoCal before 2026 (item 7)](#choice-7-norcal-and-socal-before-2026-item-7): nothing before 2026, with a one-line explanation.
+8. [The FIRST link at offseason events (item 9)](#choice-8-the-first-link-at-offseason-events-item-9): show it whenever The Blue Alliance has a FIRST code.
+9. [The Noteworthy tab (item 10)](#choice-9-the-noteworthy-tab-item-10): move it into the Records page.
+10. [All time on three record boards (item 10)](#choice-10-all-time-on-three-record-boards-item-10): include All time.
+11. [Phone match row everywhere or on the Playoff Matches tab only (item 12)](#choice-11-phone-match-row-everywhere-or-on-the-playoff-matches-tab-only-item-12): every match table.
+12. [A mark beside the win prediction colour (item 12)](#choice-12-a-mark-beside-the-win-prediction-colour-item-12): add a check or cross mark everywhere.
+13. [Playoff names in the API (item 12)](#choice-13-playoff-names-in-the-api-item-12): the website shows the new names; the API keeps today's values.
+14. [The event Insights table at 1280 pixels (item 13)](#choice-14-the-event-insights-table-at-1280-pixels-item-13): shorten the RP column headings to match the Teams page.
+15. [Using FRC Colors data (item 14)](#choice-15-using-frc-colors-data-item-14): go ahead with the credit line and send its author a courtesy note.
+16. [Ranks that lag at offseason events (item 15)](#choice-16-ranks-that-lag-at-offseason-events-item-15): include ranks in item 15.
+17. [Email alerts (item 17)](#choice-17-email-alerts-item-17): add the two email alerts.
+
+## What this round adds to run
+
+This table is the one place for the round's operating cost. "Live seasons" means the
+current season and, until the window close on Mon 2026-12-28 at 00:00, the previous one;
+the mirror keeps refreshing both.
+
+| What | How often | If it is skipped, or the outside system disappears |
+|---|---|---|
+| Past-season reprocess of every season from 2002 to 2025 (items 5, 9, 12, 15, 16) | Once after the round ships: about 24 runs, one season each. While a run lasts, the hourly refresh, the nightly sweep, the daily team list update and the daily clean-up of old files are paused, and an event page's request for a refresh is answered "busy". One past-season run measured on Tue 2026-07-21 took about 5 minutes for the season itself (3 minutes of that fetching from TBA), followed by a re-render of the current season (85 to 89 seconds each on Tue 12-08) ([RIG.md, measured production timings](../rig/RIG.md)). The length for each season, and for 2017 to 2024, which must fetch from TBA again, is not measured | Past seasons keep today's match names, show no alliance chips or FIRST links, keep 0-0-0 offseason records and placeholder icons, and 2017 to 2024 stay slow. A run during an event delays that event's results until it ends |
+| Reprocess of the live seasons | Once after the round ships | New stored fields (time zone, playoff format, FIRST code, webcasts, city) stay empty on events whose data at TBA has not changed since |
+| Home page file (item 4) | Rewritten at each refresh that finds a change; an open home page reads it once a minute | The page keeps its last data, and its Updated line says how old it is |
+| Last-check stamp (item 4) | Written by every refresh check, whether or not anything changed | The home page cannot tell "no new results" from "not checked" |
+| An open home page asks for a refresh (item 4) | When it loads and with each one-minute re-read while an event is running; the server allows at most one check every five minutes for the whole site | Home page data during an event can be up to an hour old |
+| Avatar fetch from TBA (items 5, 6) | Daily, one request per event of each live season (about 590 a day while two seasons are live), and once a week a full fetch of every event. Runs beside the nightly sweep, outside the refresh, so it never delays results | Icons stay as last built; teams new that day show the placeholder |
+| Removing an avatar FIRST has taken down (item 5) | On request | Rerun the avatar fetch (live seasons) or reprocess that season. Otherwise it stays up to two weeks on current pages and for ever on that season's pages |
+| FRC Colors fetch (item 14), a new outside dependency kept by one person | Daily, one request. A bad answer (empty, reshaped, under 2,000 teams, or a malformed colour) is ignored | Colours freeze at the last good copy; new teams stay light blue; the credit line stays |
+| Census place tables for California (item 7) | Copied into the site once (2020 tables); never fetched | Nothing changes when the Census Bureau publishes new tables |
+| Hand-written California entries (item 7) | Three teams (North Hollywood, Winnetka, Carmel) and one event city (Ventura) once; one more each time a new team cannot be placed | An unplaced team appears under California but under neither half. With item 17's email, the warning reaches you |
+| California rule check (item 7) | Each season: FIRST's California district details and the two championship rosters | If FIRST moves the line, NorCal and SoCal are silently wrong for the new season |
+| Record boards (item 10) | Recomputed at each refresh that brings new results | Boards show the standing at the last refresh |
+| Help text review (item 3) | Each season, with season preparation: bonus ranking point names and Breakdown columns | Panels describe last season's game |
+| GitHub issues (choice 1) | As they arrive | App authors' questions go unanswered |
+| Courtesy note to FRC Colors' author (choice 15) | Once | See choice 15 |
+| Health checks (item 17) | Each refresh; daily for every past season (about 100 reads of the prepared files' storage); at the end of every ship; a count on every server request | Problems are visible only to someone who looks |
+| Email alerts (choice 17) | At most one email a day per alert | Failed health checks are seen only on request |
+
+## Terms
+
+Names a Statbotics user would not already know. Others are defined where first used.
+
+- **Mirror**: our copy of Statbotics at statbotics.popcornpenguins.com.
+- **Refresh**: the mirror asks The Blue Alliance (TBA) for changes once an hour, and at
+  most every five minutes when a page asks for it; when something changed it recomputes
+  EPA and rewrites its prepared files.
+- **Nightly sweep**: the existing nightly job that rechecks one past season against TBA.
+- **Rollover**: the day in October when the site's current season becomes the next year
+  (2027 since Thu 2026-11-05).
+- **Window close**: the day the previous season stops refreshing, Mon 2026-12-28 for 2026.
+- **Prepared file**: a file the mirror writes ahead of time so a page loads without asking
+  the server to compute anything.
+- **Site index**: the list of every prepared file, 128 KB compressed, which every open page
+  re-reads each minute to find its files.
+- **Fallback**: what a page does when its prepared file is missing: it asks the server
+  instead, which is slow whenever the server is busy refreshing.
+- **Past-season reprocess**: the existing operator command that rebuilds one past season's
+  stored data and prepared files from TBA.
+- **Being played**: an event is being played when its dates, in its own time zone, include
+  today, in any season.
+- **Running event**: an event of the current season that is being played. Only running
+  events appear on the home page.
+- **Help button**: the question-mark icon with the word "Help" at the right end of a tab's
+  first title line; it opens the **help panel** for that tab.
+- **Event card**: one event's full block on the home page; an **event row** is its
+  one-line summary, used when four or more events are running.
+- **Phone match row**: the phone drawing of one match, two lines tall, red over blue,
+  defined in item 12.
+- **Win prediction cell**: the coloured cell at the right of a match row that names the
+  predicted winner and its chance.
+- **Alliance chip**: the box before an alliance's teams in a playoff match, "A3" for
+  Alliance 3.
+- **Division alliance**: at Einstein and at the Michigan, New England, Ontario and Texas
+  championship finals, each alliance is a whole division's winning alliance, named after
+  the division and with no alliance number.
+- **Win Event**: an alliance's predicted chance to win the playoffs.
+- **EPA Change**: how far one match moved a team's EPA.
+- **Quick links**: the labelled TBA, FIRST and Webcast links beside an event's title (TBA
+  and FIRST beside a team's name).
+- **Team icon**: the team's FIRST avatar for the season, a square before its number.
+- **Team colours**: a team's main and second colour, from FRC Colors, a community list.
+- **# column**: the first column of team tables, counting 1, 2, 3 in the order shown.
+- **Board**: one record leaderboard on the Records page; boards sit in three **board
+  groups**; the **All records view** shows the holder of every record.
+- **Event group**: one of Ongoing, Upcoming and Completed on the Events page.
+- **Health check**: one of item 17's automatic checks; a failed one is shown on the
+  server's status page and can send an email.
+
+## 1. Alliances and playoffs before the first playoff match
+
+### What a user sees
+
+Two people reported on Chief Delphi that the Alliances and playoff tabs stay empty
+between alliance selection and the first playoff match. Today both tabs appear only once
+the mirror holds a playoff match. At the 2026 California Northern State Championship the
+last qualification match was scheduled for 11:54 AM on Sun 04-12 and the first playoff
+match for 1:35 PM; for most of that gap the alliances existed but the tabs did not.
+
+Under the design the tabs follow the event:
+
+| Moment | Alliances tab | Playoff Matches tab |
+|---|---|---|
+| Qualification matches still being played | Not shown | Not shown |
+| Last qualification match played, before the first pick | Shown, with a message | Shown, with "The playoff bracket starts after alliance selection." |
+| Alliance selection under way | The alliances so far, filling in pick by pick | As above |
+| All alliances formed, playoff schedule not posted | The alliances, their EPA after qualifications, and Win Event | Round 1 pairings with predictions; a dash where the start time will go |
+| Schedule posted, first match not played | As above | Round 1 matches with their predicted start times |
+| During the playoffs | As above; Win Event updated after each match; Record fills in | Played matches with scores; later rounds appear as the bracket fills in |
+| After the event | Record for each alliance; Win Event no longer shown | Complete, as in item 12 |
+| An event that ended with no playoffs | Not shown | Not shown |
+
+Before the first pick the Alliances tab says which match ended qualifications and when to
+expect the alliances.
+
+![](2026-12-07-community-round-1/images/matches-before-playoffs-waiting-desktop.png)
+
+*Proposed, desktop: the Alliances tab after the last qualification match, before the first
+pick. Not drawn here: the help button and the header's Records link.*
+
+TBA posts the alliances one pick at a time while selection goes on: at the FIRST Israel
+Off Season on Tue 12-08 at 01:16, its answer held one alliance with only its captain. The
+tab shows each alliance as far as it has been formed, with an empty cell for each pick
+not yet made, under the line "Alliance selection under way". Win Event and the predicted
+Round 1 wait until every alliance is formed: eight, or four at a 4-alliance event.
+
+Once all are formed the tab is complete. The first column is headed **Alliance**. **Win
+Event** comes right after the teams, so a phone shows it without sideways scrolling; at
+this event it gave Alliance 1 (254, 1323, 6238) more than 99%, and Alliance 1 won. The EPA
+columns show each team's EPA after qualifications, which is what the playoff predictions
+use. A backup robot called in is listed as Pick 3. The "Webcast" link has a green dot: the
+event is being played.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-event-alliances-desktop.png) | <img src="2026-12-07-community-round-1/images/final-event-alliances-phone.png" width="300"> |
+
+*Proposed, finished page: the Alliances tab on Sun 04-12 after selection, before Playoff
+Match 1. Pick 3 EPA reads "0" where an alliance has no third pick; it ships as a dash.*
+
+At the same moment the Playoff Matches tab lists Round 1, which the bracket fixes by
+alliance number (1 plays 8, 4 plays 5, 2 plays 7, 3 plays 6), with predicted scores and win
+chances and a dash in the Scores column until the schedule gives a start time.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/matches-before-playoffs-bracket-desktop.png) | <img src="2026-12-07-community-round-1/images/matches-before-playoffs-bracket-phone.png" width="300"> |
+
+*Proposed: the Playoff Matches tab before the schedule. Not drawn here: the help button and
+the header's Records link. The Round 1 heading ships as "Round 1 · Upper bracket · loser
+moves to the lower bracket".*
+
+At events whose alliances are divisions there are no qualification matches and no
+alliance selection. The tabs appear as divisions finish, with a message that counts them,
+and the first column is headed **Division**.
+
+![](2026-12-07-community-round-1/images/matches-division-waiting-desktop.png)
+
+*Proposed, desktop: Einstein 2026's Alliances tab while three of eight divisions are
+known. Not drawn here: the help button, team icons and the header's Records link.*
+
+![](2026-12-07-community-round-1/images/matches-division-alliances-desktop.png)
+
+*Proposed, desktop: Einstein's Alliances tab after the event, each division's four robots
+and its playoff record. Not drawn here: the help button, team icons and the header's
+Records link. The dash under Pick 2 for Archimedes is a robot that did not play.*
+
+### Why this design
+
+- The tabs stay hidden during qualifications so the tab row, already too long for a phone,
+  does not grow with tabs that have nothing in them.
+- The message names the last qualification match rather than a time, because the mirror
+  keeps the time a match was scheduled, not the time it was played.
+- Win Event comes from the same predictions the site makes for every match, played through
+  the whole bracket, so it agrees with the match predictions on the same page in every
+  season's scoring. It waits for the full list because a bracket of half-formed alliances
+  has no meaning.
+- Win Event shows ">99%" and "<1%" at the ends because no bracket is a certainty; the win
+  prediction cell keeps today's whole percentages, where "100%" means 99.5% or more, as the
+  help text says.
+- Win Event is shown only while it can change: from the moment all alliances are formed
+  until the last final, at events the mirror is still refreshing.
+
+### Edge cases
+
+- **The list is complete** when it holds as many alliances as the event's bracket (eight or
+  four) and each has three teams. Whether TBA marks completion itself is not known.
+- **TBA cannot be reached**: the page keeps what the mirror last read: the alliances if it
+  had them, otherwise the message. Nothing depends on the reader's browser reaching TBA.
+- **Formats**: Win Event is shown for the 8-alliance and 4-alliance double-elimination
+  brackets and the 2-alliance finals, that is, from 2023 on. Item 12 pictures each.
+- **Events from 2002 to 2009**: TBA has no alliances for them, so the Alliances tab is not
+  shown; the Playoff Matches tab works from the matches.
+- **A team with no EPA yet** (a new second robot at an offseason event): its starting EPA,
+  as for every prediction on the site.
+
+### Risks
+
+- The refresh must treat each new pick as a change on its own, which today it does not;
+  without that, nothing changes for users. The browser's own request to TBA goes away.
+- Depends on item 12 for names, chips and round headings, and fixes two faults: alliance
+  numbers are never saved today, and the stored "EPA before playoffs" is one match early
+  (5940 at the Northern championship: stored 223.96, true 216.0).
+- Past seasons get the corrected Alliances tab after the past-season reprocess.
+- Not known: whether TBA marks the list complete, and whether it posts division alliances
+  one by one; the design works either way.
+
+Mockup: [event-alliances.html](2026-12-07-community-round-1/mockups/final/event-alliances.html).
+
+## 2. The API page says no key is required
+
+### What a user sees
+
+Today `/apikey` says "Use this key to access the Statbotics REST API", promises a limit of
+100 requests a minute, and then shows "Loading..." for ever. The mirror's API needs no key
+and has no limit. About 10 people asked for API conveniences and six asked about keys and
+limits over two years of Chief Delphi threads.
+
+![](2026-12-07-community-round-1/images/small-api-today-desktop.png)
+
+*Today, desktop: the /apikey page.*
+
+The API page lives at `/docs/api`, beside the API reference at `/docs/rest`. `/apikey`
+sends the browser there. "API" in the top bar opens it, and the phone menu gains "API"
+between Matches and Blog. The page is plain text in the blog's style and answers an app
+author's questions in order:
+
+1. Is a key needed? No; the first sentence says so.
+2. Where is the API? The base address, in a box that wraps on a phone.
+3. How do I get a whole event? Two requests, every team at an event and every match at an
+   event, each with a real example from the 2026 Southern California championship and its
+   size.
+4. How long can I cache? The live seasons are checked against TBA once an hour, and at most
+   every five minutes during events; the previous season keeps refreshing until Mon 12-28.
+   Four rules follow: during an event, repeat a request no more than once every five
+   minutes; outside an event, once an hour is enough; for older seasons, fetch once and
+   keep the answer; before you travel to an event, fetch both event requests and keep them.
+5. How do I behave? Use the event-wide requests, cache, accept compressed answers, make
+   large downloads one at a time, name your app.
+6. Will it stay? FRC Team 6238 runs the mirror and intends to keep it at these addresses
+   (choice 2).
+7. How do I move from the original API? Change the address. Apps written before June 2026
+   need two changes, which the page names: the EPA total is now a number rather than a mean
+   and spread, and the confidence field is gone. Three lines point the Python package at
+   the mirror.
+8. What changes? A dated list of changes to fields and values, so the promise in choice 2
+   is kept. The round's first entries are the API's additions for items 7 and 12, and the
+   alliance field that the alliance fix fills in.
+9. Questions and problems: a contact (choice 1).
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/small-api-desktop.png) | <img src="2026-12-07-community-round-1/images/small-api-phone.png" width="300"> |
+
+*Proposed: the top of the API page. Not drawn here: the header's Records link and the
+"What changes" section.*
+
+Every other mention of keys changes too: the API reference's heading text, one line above
+the Python package manual, and the blog introduction's "REST" link, which opens the API
+page.
+
+### Edge cases
+
+- **On a phone** the requests wrap inside their boxes; longer code examples scroll sideways
+  inside their own boxes; the page never scrolls sideways.
+- **Outside programs that filter by California half**: the public API accepts NorCal and
+  SoCal as district values, as the site does (item 7).
+
+### Risks
+
+- The page states how often data changes. If refresh timing changes, the page must change.
+
+Mockup: [api.html](2026-12-07-community-round-1/mockups/small/api.html) (it still shows
+`/api`; the page ships at `/docs/api`).
+
+## 3. Help on every page
+
+### What a user sees
+
+The most repeated request in two years of Chief Delphi threads, from about 20 people, is
+"explain what is on the page": the dots beside a prediction, the yellow rows, the colours,
+"Unitless" against "Normalized" EPA, why Rank on an event page is not the EPA order, why a
+team's EPA fell after it won. The help button answers these on the page where they come
+up.
+
+Every tab, and the match page, has one help button at the right end of its first title
+line: in a table's title bar beside the search, colour and download icons; at the end of
+the heading on tabs that open with one; at the right edge of the "Summary" line on the
+match page; at the end of the first title line on the home page. No column header gets an
+icon.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-teams-insights-desktop.png) | <img src="2026-12-07-community-round-1/images/final-teams-insights-phone.png" width="300"> |
+
+*Proposed, finished page: the Teams page, Insights tab, filtered to NorCal and sorted by
+Auto EPA. The help button is the last item in the "Team Insights" title bar.*
+
+Six tabs have no title today: both Bubble Chart tabs, a team's season Overview, the
+Upcoming tab and both Compare tabs. Each gets a slim **title line** with the tab's name and
+the help button.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-title-line-desktop.png) | <img src="2026-12-07-community-round-1/images/final-title-line-phone.png" width="300"> |
+
+*Proposed, finished page: the title line "Overview" added to a team's season Overview tab,
+with the help button at its right end.*
+
+Tapping the help button opens the help panel. The page behind dims but stays in place, so
+the reader can close the panel and find the column they just read about. On a computer the
+panel slides in from the right; on a phone it rises from the bottom and scrolls inside
+itself. It closes with its ×, by tapping the dimmed page, or with Escape. Each section is
+led by the name of the column, colour or control it explains, written as on the page.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/help-panel-match-desktop.png) | <img src="2026-12-07-community-round-1/images/final-teams-insights-help-phone.png" width="300"> |
+
+*Proposed. Left: the match page's help panel on a computer; this picture predates the
+finished pages: the match title reads "Qual 25" in today's form, the header lacks Records,
+and the Summary paragraph is an earlier draft opening "Left is the predicted score" (the
+text that ships is quoted below). Right: the finished Teams page's help panel on a
+phone.*
+
+| Page | Tabs with a panel |
+|---|---|
+| Home page | The page |
+| Teams | Insights, Breakdown, Bubble Chart, Figures |
+| Events | Summary, Table |
+| Event page | Insights, Breakdown, Bubble Chart, Qual Matches, Alliances, Playoff Matches, Figures, Simulation, SOS |
+| Team page | Summary (all years), a season's Overview, a season's Figures |
+| Match page | The whole page |
+| Matches | Upcoming, and Noteworthy unless it moves to Records (choice 9) |
+| Records | The All records view, and each of the 18 boards |
+| Compare | This Year, All Time |
+
+The text of the 23 panels for today's pages is written and checked against the site's
+code and live data; approving this item approves that text, in
+[help-content.md](2026-12-07-community-round-1/notes/help-content.md). No help text exists
+yet for the home page, the All records view or the 18 boards. It is written to the same
+standard during the build and comes to you for approval before item 3 ships.
+
+A sample of the voice: the match page's panel, which clears up the most common confusion,
+EPA falling after a win.
+
+> **Match**
+>
+> What Statbotics predicted for this match, and what happened.
+>
+> **Summary** shows the predicted score, the favourite's chance of winning and the final
+> score. A predicted score is three EPAs added up, plus an allowance for penalty points
+> (about 4% in 2026). The chance comes from the gap between predicted scores: in 2026 a
+> 30-point gap meant about 61%, a 100-point gap about 81%. 100% means 99.5% or more, not a
+> certainty.
+>
+> **Match Breakdown.** Each team column is that team's EPA going into the match (for a
+> match not yet played, its EPA today). Predicted adds up the three teams; Actual is the
+> official score. Fouls is penalty points awarded to the alliance. RP1, RP2 and RP3 are
+> the season's bonus ranking points (Energized RP, Supercharged RP, Traversal RP). In
+> those rows Predicted is the chance of earning it and Actual is 1 if the alliance did.
+>
+> **Colours.** Team cells use the key below the table. Predicted and Actual use three
+> times those cut-offs, the level of three such teams together.
+>
+> **Why EPA can fall after a win.** EPA follows points, not wins. In Qual 25 at the 2026
+> California Northern State Championship, red (6962, 254, 1678) won 617 to 294 but fell
+> far short of its predicted 835, so each red team's EPA dropped 14.2. Blue lost but
+> scored about 100 more than its three EPAs, so each blue team's rose 6.7. *How EPA works*
+>
+> New to EPA? *Read the short introduction*
+
+### Why this design
+
+- One button per tab, never on column headers: a reader learns one place to look, and a
+  table with 15 columns does not grow 15 icons.
+- The word "Help" beside the icon: the people asking "what does this mean" are the least
+  likely to try an unlabelled icon, and a phone has no hover (choice 3).
+- A panel, not a new page: the reader keeps their place in the table.
+- Each panel reads in about a minute on a phone; depth is one link away in the blog, and
+  each link lands on the exact paragraph.
+- Six explanations recur (what EPA is, the colours, the RP columns, negative numbers, how
+  to read a match row, offseason events); each is written once and appears word for word.
+
+### Edge cases
+
+- **Old seasons**: sections about Auto, Teleop, Endgame and bonus ranking points are left
+  out before 2016; bonus ranking point names are filled in per season; a past season's
+  panel explains Normalized EPA, the current season's Unitless EPA.
+- **Before Week 1**: the Teams panel adds that points are on a stand-in scale (every team
+  gets the same placeholder values before its game exists) and only the order of teams
+  means anything.
+- **A tab with nothing in it yet** keeps its help button; its panel says what will appear.
+- **No signal in the stands**: panels open once the page has loaded.
+- **Five confusing things on the site**: see choice 4.
+
+### Risks
+
+- The text describes how the site computes things; if a computation changes, its panel
+  must change with it.
+- Not known: whether drag-to-zoom on the bubble chart works under a finger, which the
+  Bubble Chart panels describe.
+
+Mockup: [teams-insights.html](2026-12-07-community-round-1/mockups/final/teams-insights.html).
+
+## 4. Home page shows what is happening now
+
+### What a user sees
+
+Today the home page is a picture, the line "Modernizing FRC Data Analytics", one sentence
+about EPA and two buttons. A student in the stands has to go to Events, pick the year and
+find the event. Four people asked Match 13, a newer statistics site, for a way to go
+straight to the event being played now.
+
+![](2026-12-07-community-round-1/images/home-today-desktop.png)
+
+*Today, desktop: the home page.*
+
+The proposed page follows the current season (2027 now). Every state keeps a short intro
+band with the EPA sentence and the Explore Teams and Read Blog buttons; the picture goes.
+Under it a heading says what the page shows, and on the right the Updated line. The page
+reads new data every minute while open, without reloading or losing the reader's place.
+
+**The Updated line.** While an event is running, an open home page asks the mirror to
+refresh when it loads and with each one-minute re-read; the mirror allows at most one check
+every five minutes for the whole site. (Today an event page asks once, when it loads.) The
+line then shows one of three states:
+
+- Green, "Updated 11:31 PM, 2 min ago": the page's data changed recently.
+- Amber, "Checked 2 min ago. No new results for 47 min.": shown when no result has arrived
+  for 20 minutes although a match was due. The mirror checked and TBA had nothing new: a
+  field delay, or TBA has not posted.
+- Amber, "Not checked since 10:12 PM. Results may be behind.": shown when no check has
+  succeeded for 15 minutes. TBA could not be reached, or the mirror's refresh is stuck.
+
+**Preseason**, from the rollover until the Sunday before the week of the season's first
+event (for 2027, until Sun 2027-02-21). The first block shows the season's shape: four
+figures, a calendar by week (the range of start dates of that week's events, a bar for
+their number, their types and places; each line opens the Events page for that week), an
+"At a glance" block with events by type, teams by country and the Championship, and the
+first five events. The second block shows the top 10 teams by projected EPA, as Normalized
+EPA, each with its first event, with a sentence saying nobody has played a 2027 match yet;
+and last season's champions and top 5.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-home-preseason-desktop.png) | <img src="2026-12-07-community-round-1/images/final-home-preseason-phone.png" width="300"> |
+
+*Proposed, finished page: the preseason state with the mirror's real 2027 data on
+Tue 12-08. The phone picture shows the first two screens.*
+
+**One to three running events**: each gets an event card with its name, place, dates,
+teams, type, stage ("Quals 44 of 54") and a Follow button; a thin bar fills as
+qualification matches are played. Three parts follow, side by side on a computer and
+stacked on a phone: Recent matches (the last three with a result), Upcoming matches (the
+next three, with TBA's estimated start, which moves later when the event runs late), and
+the Top 5 by rank with each team's record and EPA. At the foot of the card: the last
+result, a Webcast link when the event has one, and "Open event page".
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-home-one-desktop.png) | <img src="2026-12-07-community-round-1/images/final-home-one-phone.png" width="300"> |
+
+*Proposed, finished page, sample data: the FIRST Israel Off Season as the mirror held it
+on Mon 12-07 at 11:31 PM. Under your decision the page would not show this 2026 event now;
+it stands in for any running event. The line "Quals 41, score not posted yet" ships as
+"Quals 41, result not in yet".*
+
+**Four or more running events**: the reader's followed events come first as event cards
+under "Your events"; the others follow as event rows, alphabetical, each with its stage
+and bar, latest result, the team at rank 1 and what is next ("Break, Quals 15 at 11:00
+AM"). The site's Country, State and District filters sit above the rows and are
+remembered, so a Michigan reader who picks FIM sees the FIM events on every visit. Twelve
+rows show at first; tapping a row opens its event card under it.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-home-busy-desktop.png) | <img src="2026-12-07-community-round-1/images/final-home-busy-phone.png" width="300"> |
+
+*Proposed, finished page, rebuilt from real 2026 data as on Sat 03-21 at 10:30 AM, when 38
+official events were running and the reader follows two. Two things ship differently: the
+"Show More" button under the rows reads "Show all 36", and the Buckeye Regional's Playoff
+Match rows carry alliance chips. The phone picture shows the first two screens.*
+
+On a phone an event row becomes a short block; opening one during a break shows a note
+above Upcoming matches, so the reader knows the field stopped on purpose.
+
+<img src="2026-12-07-community-round-1/images/home-busy-expanded-phone.png" width="300">
+
+*Proposed, phone: an event row opened during a break. This picture predates the finished
+pages: its match rows ship as the phone match row in the pictures above (one Win Pred
+cell, the start time in the Scores column); its times ship in 12-hour form ("Break until
+about 11:30 AM"); and team icons are not drawn in its Top 5.*
+
+**No events running**, in season: an event card for the next event to start (as on
+Mon 2027-02-22) shows its name, place, dates, week and district, "Starts in 6 days", a
+Top 5 by EPA of its registered teams, "At a glance" (teams; strength, its place among the
+season's events by Top 8 EPA, the EPA of each event's 8th-best team; events that week;
+whether the schedule is posted) and the next five events.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-home-none-desktop.png) | <img src="2026-12-07-community-round-1/images/final-home-none-phone.png" width="300"> |
+
+*Proposed, finished page: no events running, as on Mon 2027-02-22. "124th of the 190
+events with teams listed": 2027 has 224 events in the mirror, of which 34 have no teams
+yet and cannot be placed.*
+
+### Why this design
+
+- Rank comes first in the Top 5 because rank decides alliance selection; EPA beside it
+  shows which leaders are strong and which had a weak schedule.
+- Event rows above four running events keep the page from becoming a wall of 38 cards,
+  while still showing the latest result, rank 1 and the next match directly.
+- Followed events and remembered filters get a reader to their own event without accounts.
+- The event card is too narrow for the full match table, so its matches use the phone
+  match row at every width.
+- The Updated line tells a delayed field apart from a mirror that cannot check.
+
+### Edge cases
+
+- **Schedule not posted**: stage "Not started"; "No matches played yet"; "Schedule not
+  posted yet"; the table becomes Top 5 by EPA.
+- **Alliance selection**: stage "Alliance selection"; Upcoming matches reads "Then alliance
+  selection. Playoffs start about 12:30 PM."; the Top 5 keeps the final qualification
+  ranking. In the playoffs it is titled Top 5 after quals.
+- **After the final**: stage "Finished"; Upcoming matches becomes the winning alliance; the
+  event leaves the page when its last day ends in its own time zone.
+- **Overnight**: the break note gives the day, "Break until Tue 8:00 AM".
+- **A match played but not yet scored**: "Quals 41, result not in yet" stays among Recent
+  matches until three later matches have results, then drops out.
+- **Several events share the next start date**: up to three cards, then event rows. After
+  the season's last event: "No more 2027 events are scheduled." with a link to the season.
+- **Long names**: event names wrap to two lines on a card and end in "…" on a row; team
+  names in a Top 5 end in "…".
+- **Offseason events of the current season** are running events, with their real records
+  (item 15). Events of an earlier year never appear, even while being played after the
+  rollover; their pages still work from Events and search.
+- **A cancelled event** that keeps its dates shows as Not started and leaves with its
+  dates; a followed event that no longer exists drops out of Your events.
+- **The browser cannot store choices** (storage blocked, a private window, or Safari after
+  a week away from the site): Follow works for the visit, and choices may be forgotten.
+- **Times** appear in the reader's own clock, in the 12-hour form the site uses.
+
+### Risks
+
+- An open home page downloads about 13 KB a minute at the busiest (38 events running), and
+  under 1 KB a minute with one event (choice 5).
+- The page decides which events are running from their dates and time zones, so it never
+  shows a finished event as running, even when no refresh has run overnight.
+- Depends on items 5, 9, 12 and 15, and on the last-check stamp, a new record the refresh
+  writes at every check, which the amber states need.
+- Open home pages become what keeps the refresh going in a competition week.
+- Not known: how the mirror behaves in a competition week with the home page as the page
+  most people open; whether the projected Normalized EPA in the preseason top 10 reads
+  oddly beside the Teams page, which shows Unitless EPA for 2027.
+
+Mockup: [home.html](2026-12-07-community-round-1/mockups/final/home.html).
+
+## 5. Team icons before team numbers
+
+### What a user sees
+
+Every list of teams shows each team's icon just before its number, on the same line, so
+rows keep their height. The picture in item 3 shows the Teams table with icons. Today the
+same table has none:
+
+![](2026-12-07-community-round-1/images/icons-today-teams-table-desktop.png)
+
+*Today, desktop: the Teams table filtered to California and sorted by Auto EPA.*
+
+Team icons appear in the Teams page tables, the event page's Insights, Breakdown,
+Alliances, SOS and Simulation tables, the header's search results, the team page beside the
+team's name, the Compare page, the home page's team tables and the Records team boards.
+They do not appear in match rows or on the match page.
+
+| Desktop: event Insights | Phone: event Insights |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-event-insights-desktop.png) | <img src="2026-12-07-community-round-1/images/final-event-insights-phone.png" width="300"> |
+
+*Proposed, finished page: the 2026 California Northern State Championship's Insights tab
+with icons, the # column (item 13), the help button and the quick links (item 9). The RPs
+column is cut off at 1,280 pixels (choice 14).*
+
+![](2026-12-07-community-round-1/images/icons-header-search-desktop.png)
+
+*Proposed, desktop: header search results for "254" with icons; teams without an avatar
+show the placeholder. Not drawn here: the header's Records link.*
+
+### Why this design
+
+- Icons help a reader find a team in a long table at a glance; in match rows six numbers
+  already share a line, so icons would crowd them.
+- Icons arrive as one picture per list (one per event, one per season for the Teams page),
+  so sorting, filtering and paging never wait for icons and a 100-row page does not make
+  100 requests.
+
+### Edge cases
+
+- **No avatar**: about one team in four has none for the season; it gets the
+  **placeholder**, an empty light grey square that keeps the numbers lined up.
+- **White avatars**: about 3 in 100 are drawn in white for event screens (4414 HighTide
+  among them); they sit on a dark grey square.
+- **Which season's icon**: a page about a season shows that season's icons, or the team's
+  most recent earlier one. FIRST avatars began in 2018, so earlier seasons show the 2018
+  icon or the placeholder. 2027 pages show 2026 icons until teams post new ones. The search
+  box shows the current season's.
+- **Second robots** at offseason events, such as 604B, show their team's icon.
+- **First visit**: the table draws at once with placeholders and the icons fill in
+  together. A second visit downloads nothing for icons until one changes.
+
+### Risks
+
+- Downloads: the event page's icon picture is about 41 KB for 60 teams; the Teams page's
+  season picture about 2 MB once a season (choice 6); single icons about 1 KB each for the
+  team page, search, Compare and the home page.
+- Past seasons show placeholders until their past-season reprocess.
+- Not known: how often avatars change during a season (believed rare; 65 of 65 checked
+  2027 avatars were identical to 2026's).
+
+Mockup: [event-insights.html](2026-12-07-community-round-1/mockups/final/event-insights.html).
+
+## 6. Team icons on the bubble chart
+
+### What a user sees
+
+Both bubble charts, on the Teams page and the event page, draw each team as its icon
+instead of a dot. A **Show team icons** checkbox below the chart is ticked by default;
+clearing it draws dots in team colours (item 14). The setting is remembered on that device
+for both charts. Today the event chart draws light blue dots:
+
+![](2026-12-07-community-round-1/images/icons-today-event-bubble-desktop.png)
+
+*Today, desktop: the 2026 Southern California State Championship's bubble chart.*
+
+The Teams page chart plots every team that has played, 3,666 in 2026. When more than 150
+teams are on the chart, only the 150 standing out furthest on either axis are drawn as
+icons, and the rest stay as light blue dots underneath; zooming in recounts. On a phone the
+limit is 40 and the chart becomes square.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-teams-bubble-desktop.png) | <img src="2026-12-07-community-round-1/images/final-teams-bubble-phone.png" width="300"> |
+
+*Proposed, finished page: the Teams page Bubble Chart tab for 2026, with its title line and
+help button (item 3), icons for the standout teams and the checkbox under the chart.*
+
+Pointing at a team, or tapping it, enlarges its icon and heads the box of values with its
+icon, number and name:
+
+![](2026-12-07-community-round-1/images/icons-event-bubble-on-desktop.png)
+
+*Proposed, desktop: the event chart, pointing at 3476. Not drawn here: the title line, the
+help button, the quick links and the "Playoff Matches" tab name (this picture still reads
+"Elim Matches").*
+
+### Why this design
+
+- Stronger teams are drawn on top, so the teams at the top right are never hidden.
+- The 150 limit keeps the Teams chart readable; thousands of icons would be a smear.
+- Today's chart on a phone is 351 by 197 pixels, too short to tell icons apart; square
+  fixes it.
+
+### Edge cases
+
+- **No avatar**: the placeholder, as in the tables.
+- **Z-Axis chosen**: icon size follows it, so bigger still means more.
+- **3,666 and 3,729**: the chart and the Teams table count teams that have played (3,666 in
+  2026); a team page's rank card counts every team the mirror ranks (3,729), which includes
+  73 ranked teams with no counted match and leaves out 10 teams with matches but no rank.
+
+### Risks
+
+- Not known: whether the chart library handles 150 picture markers, hover enlargement and
+  zoom recount as drawn; the mockup draws them, the library was not tried.
+
+Mockup: [teams-bubble.html](2026-12-07-community-round-1/mockups/final/teams-bubble.html).
+
+## 7. NorCal and SoCal filters
+
+### What a user sees
+
+California became one FIRST district in 2026, with two championships: Northern (Daly City)
+and Southern (Anaheim). FIRST splits teams by the county of their registered address: the
+line is the northern border of San Luis Obispo, Kern and San Bernardino counties. One
+person asked for the two halves as filters.
+
+The District filter gets two entries directly under "California": **NorCal** and
+**SoCal**. They stay out of the State filter, which keeps meaning the state.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/small-norcal-filter-desktop.png) | <img src="2026-12-07-community-round-1/images/small-norcal-filter-phone.png" width="300"> |
+
+*Proposed: the District filter open on the Teams page. Not drawn here: team icons, the #
+column, the help button and the header's Records link; the finished table filtered to
+NorCal is pictured in item 3.*
+
+- **Teams page**: NorCal lists teams whose address is in NorCal, wherever they played:
+  141 teams in 2026, against 150 in SoCal; together the 291 California teams that played.
+  EPA Rank stays the world rank; the # column gives the place within NorCal.
+- **Events page**: the California district events held in NorCal (9 of 18 in 2026).
+- **Matches page**: matches at events held in NorCal, as the page already filters by event.
+- **Address bar**: `?district=norcal` or `?district=socal`, so a filtered page can be
+  shared.
+- **Team page**: a California team gains a rank card after "California", such as "NorCal,
+  out of 141"; a click opens the Teams page filtered to that half. Item 8's picture of
+  team 254 shows it.
+
+### Why this design
+
+- "NorCal" and "SoCal" are what California teams say, they fit the phone filter box, and
+  the halves mean what FIRST means: who goes to which championship.
+- They sit in the District filter because they are FIRST's district rule, not places.
+
+### Edge cases
+
+- **2025 and earlier**: there was no California district, so NorCal, SoCal and California
+  in the District filter find no team; one line under the table says "California became a
+  district in 2026. For 2025 and earlier, choose California in the State filter." Choice 7.
+- **292 on the California card**: the rank card counts every ranked California team, 292,
+  one more than played: team 6248 has a California address and no 2026 match.
+- **A team that moves** across the line changes half from the next season.
+- **A team with no usable address** appears under California but under neither half, and
+  its page shows no half card.
+- **Offseason events in California** stay out of both halves, as they stay out of
+  California.
+
+### Risks
+
+- Of the 122 teams on TBA's two 2026 championship rosters (120 of them played), the rule
+  places 121 on the side FIRST used; the 122nd (11024, North Hollywood) needs a
+  hand-written entry. For 2027, 301 teams split 151 and 147 at TBA, with the same three
+  needing entries and no new ones.
+- Not known: whether FIRST's rule is unchanged for 2027; its document was revised
+  Wed 2025-02-05 and no later edition was found.
+
+Mockup: [teams.html](2026-12-07-community-round-1/mockups/small/teams.html).
+
+## 8. EPA Change for each match
+
+### What a user sees
+
+One person praised Match 13 for showing how far a rating moved after each match; the
+mirror already holds every team's EPA before and after every match. Today a team page's
+event block lists the matches with no rating change:
+
+![](2026-12-07-community-round-1/images/matches-team-event-today-desktop.png)
+
+*Today, desktop: team 254 at the 2026 Northern championship.*
+
+Each event's match table on a team page gets an **EPA Change** column, signed, one decimal:
+"+13.4", "−2.6". In the event block one line gives the team's EPA when the event started
+and ended: "EPA: 331.7 → 343.4 (+11.7)". The playoff heading names the team's alliance,
+"Playoffs · Alliance 1". On a phone EPA Change is the value column of the phone match row.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-team-254-desktop.png) | <img src="2026-12-07-community-round-1/images/final-team-254-phone.png" width="300"> |
+
+*Proposed, finished page: team 254 in 2026, with its icon and quick links, the NorCal rank
+card (item 7), playoff names and chips (item 12) and the EPA Change column. The
+ranking-point dots beside qualification scores, visible in today's picture, are left out
+of the mockup; they stay as today.*
+
+The match page gains an **EPA Change** section between Summary and Match Breakdown: the
+six teams in two tables, red and blue, each with the EPA before the match, after it, and
+the change, under the sentence "How far this match moved each team's EPA. Playoff matches
+count one third as much as qualification matches." In Playoff Match 4 all six teams lost
+EPA, including the blue alliance that won, because both alliances scored about 75 points
+below the 566 predicted.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-match-desktop.png) | <img src="2026-12-07-community-round-1/images/final-match-phone.png" width="300"> |
+
+*Proposed, finished page: Playoff Match 4 at the 2026 Northern championship, with the new
+title and round line (item 12), the help button and the EPA Change section. The match
+breakdown below it is unchanged.*
+
+### Why this design
+
+- Gains are green and losses amber, with a sign for anyone who cannot tell the colours
+  apart; red is not used because on this site red means the red alliance.
+- The event's Qual Matches and Playoff Matches tabs do not get the column: six numbers per
+  row would not fit a phone, and the match page is one tap away.
+
+### Edge cases
+
+| Case | EPA Change shows |
+|---|---|
+| Match not yet played | A dash |
+| Playoff match | A smaller change: a playoff match moves EPA one third as much, and does not move the ranking-point parts |
+| A whole alliance disqualified in a playoff match, or a match whose points all came from fouls | 0.0: the site does not update EPA from such matches |
+| A fourth robot in seasons where one played | A dash: only three robots per side are rated |
+| Offseason event | The change to that event's own EPA, with the line "Offseason: this event has its own EPA. Its EPA changes do not move the season EPA." |
+| 2002 to 2015 | The change in total EPA |
+
+![](2026-12-07-community-round-1/images/matches-team-offseason-proposed-desktop.png)
+
+*Proposed, desktop: 254 at Chezy Champs 2026, where its event EPA went from 327.8 to 301.0.
+Not drawn here: the Record line, which item 15 adds to offseason events, and the
+ranking-point dots, which stay. In the Team perspective the cell is green when 254's
+alliance won and red when it lost, whatever was predicted.*
+
+### Risks
+
+- None beyond its dependencies: item 12 for the phone match row and "Playoffs · Alliance
+  1", item 15 for the Record line at offseason events.
+
+Mockup: [team-254.html](2026-12-07-community-round-1/mockups/final/team-254.html).
+
+## 9. Event quick links
+
+### What a user sees
+
+Two people praised Match 13's event links to TBA, FIRST and the YouTube playlist. Today an
+event title has a bare TBA icon, and a purple Twitch icon while the event's status says
+Ongoing.
+
+![](2026-12-07-community-round-1/images/matches-event-links-today-desktop.png)
+
+*Today, desktop: the 2026 Northern championship's title.*
+
+Beside the event title, up to three quick links, each an icon with a word:
+
+1. **TBA**: the event on The Blue Alliance. Always shown.
+2. **FIRST**: the event on FIRST's official results site, whenever TBA gives the event a
+   FIRST code (choice 8).
+3. **Webcast**: while the event is being played, TBA's GameDay viewer with a green dot;
+   after the event, the YouTube recording of the last day, when the playoffs were played.
+
+A link that does not exist is left out, not greyed. The five cases, top to bottom: a
+finished official event, the same event while being played, a previous season's offseason
+event being played on Tue 12-08, an offseason event with no FIRST code, and a 2019 event
+that streamed on Twitch.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/matches-event-links-proposed-desktop.png) | <img src="2026-12-07-community-round-1/images/matches-event-links-proposed-phone.png" width="300"> |
+
+*Proposed: five event titles with their quick links. The fourth band reads "Offseason
+event with no page on FIRST's site (2026 Chezy Champs): the FIRST link is left out"; in
+fact TBA has no FIRST code for Chezy Champs, so the link is left out under either option of
+choice 8. Not drawn here: the header's Records link.*
+
+The team page gets the matching pair, **TBA** and **FIRST**, beside the team's name and
+icon; item 8's picture of team 254 shows them.
+
+There is no YouTube playlist link: TBA does not publish match playlists, so there is no
+source for one. Each match's own video stays on its match page.
+
+### Why this design
+
+- An icon with a word, so nobody guesses what an icon means.
+- The live link follows the event's dates, not its status, so a finished event whose status
+  never closed shows no live link, and a previous season's offseason event in December keeps
+  its live link.
+
+### Edge cases
+
+- **Webcast after an event** is left out for events that streamed only on Twitch, which
+  deletes recordings after weeks; most events before 2023 did. It is also left out for
+  events with no webcast.
+- **FIRST team pages** exist from 2015 on; for 2002 to 2014 FIRST sends the reader to a
+  search page, so the team FIRST link is shown from 2015.
+- **Second robots** such as 604B are not teams at FIRST and get no FIRST link.
+- **A recording that was made private**: the link opens YouTube's notice; 15 of 16 sampled
+  last-day recordings of 2026 were public.
+
+### Risks
+
+- Not known: how long Twitch keeps recordings (believed 7 to 60 days); whether FIRST's
+  brand rules allow its logo (the mockups use a generic calendar icon).
+
+Mockup: [event-header.html](2026-12-07-community-round-1/mockups/matches/event-header.html).
+
+## 10. Record leaderboards
+
+### What a user sees
+
+Ten people on Chief Delphi asked for or praised record leaderboards on two other sites.
+Today the mirror has six record boards, all about single matches, stacked in the
+Noteworthy tab of the Matches page; on a phone each is a wide table that shows the red
+alliance and hides the rest.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/records-today-desktop.png) | <img src="2026-12-07-community-round-1/images/records-today-phone.png" width="300"> |
+
+*Today: the Noteworthy tab for 2026.*
+
+The design adds twelve boards, for 18 in all, on their own **Records** page, linked in the
+header between Matches and Misc and in the phone menu. "Win rate" means wins plus half of
+ties, divided by matches played; "season" means every official event of the year, without
+offseason events.
+
+| Board group | Board | What it ranks |
+|---|---|---|
+| Match records | Highest scores | Alliances by score without the other side's foul points (full score before 2016); each match once |
+| | Highest combined scores | Matches by both scores added, without foul points |
+| | Highest losing scores | Matches with a winner, by the loser's full score |
+| | Highest auto, teleop, endgame scores | Most points one alliance scored in that period (2016 on) |
+| | Biggest upsets | Matches won by the alliance the site gave the lowest chance; the value is that chance |
+| | Biggest blowouts | Matches by winning margin |
+| | Closest playoff finishes | Playoff matches by smallest winning margin; a tie decided by the tiebreaker is 0 |
+| Team records | Best records | Teams with at least 12 matches, by win rate |
+| | Win rate against expectation | Among the top quarter of teams by EPA with at least 12 matches, the gap between win rate and the win rate the site's predictions expected; Above and Below sides |
+| | Win streaks | Longest run of wins in a row, across events, in play order |
+| | Most matches played | Matches played |
+| | EPA leaders | Current EPA in one part of the game: Auto, Teleop, Endgame or a bonus ranking point |
+| Event and region records | Most unpredictable events | Events with at least 50 matches by how often the site picked the winner, lowest first |
+| | Best team of each region | Each US state, Canadian province and other country by its highest-rated team |
+| | Strongest countries | Countries with at least 8 teams by the average EPA of their best 8 |
+| | Districts against regionals | Each district, and all regional teams as one row, by median EPA |
+
+Matches with a disqualified team are left out of Biggest upsets, Biggest blowouts and
+Closest playoff finishes: a disqualified alliance scores nothing, and its loss says nothing
+about the prediction.
+
+Opening Records shows the **All records view**: one card per board under its board group,
+naming the board, saying in one line what it measures, and showing the record holder with
+the value in a green box. Tapping a card opens the board. The view covers the whole season;
+week and region choices belong to the boards. It has one help button, at "Match records".
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-records-entry-desktop.png) | <img src="2026-12-07-community-round-1/images/final-records-entry-phone.png" width="300"> |
+
+*Proposed, finished page: the All records view for 2026. The phone picture shows the first
+screens.*
+
+On a computer four tabs sit under the title (All records and the three board groups); a
+board group tab opens its first board and shows a row of board buttons. On a phone one
+drop-down list replaces them:
+
+<img src="2026-12-07-community-round-1/images/records-picker-phone.png" width="300">
+
+*Proposed, phone: the board list open.*
+
+A board shows its title with the help button at the right; a Show More button beside the
+title on a computer and under the table on a phone grows it from 10 rows to 30; one or two
+sentences say exactly what it ranks; a line says how many rows are shown. Strongest
+countries and Districts against regionals show every row; Best team of each region shows
+10 regions and a "Show all 87" button (87 regions in 2026).
+
+A match board keeps today's Noteworthy table on a computer, with the record value in a
+green column on the left and each event named by its code, as today ("2026micmp1 Quals
+74"); in Biggest upsets every Win Pred cell is red because on every row the site's pick
+lost. On a phone each record is a heading with its place and the event's name, over one
+phone match row whose value column holds the record.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-records-upsets-desktop.png) | <img src="2026-12-07-community-round-1/images/final-records-upsets-phone.png" width="300"> |
+
+*Proposed, finished page: Biggest upsets, 2026, led by Qual 74 of the Michigan
+championship's DTE Energy Foundation Division, won 201 to 89 by an alliance given 1.0%.*
+
+A team board uses the Teams table look: place, icon and number, name, EPA in a coloured
+box, then the board's own columns. On a phone a row shows place, icon and number, name and
+record, the board's figures in lighter type, and the value in a green box.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-records-luck-desktop.png) | <img src="2026-12-07-community-round-1/images/final-records-luck-phone.png" width="300"> |
+
+*Proposed, finished page: Win rate against expectation, Above side, 2026. The first column
+is the board's place; the mockup heads it "#", and it ships headed "Place" so it is not
+taken for the # column. 5584 won all 15 of its matches where the predictions added up to
+about 75%; Extra Wins is the gap in matches, 3.7.*
+
+Event boards use the same look with the event name as a link. On the All records view every
+record value sits in a green box; on Most unpredictable events' own board the accuracy box
+is red, because each event there is below the season's usual accuracy.
+
+Every board has its own address that keeps the year, week and region, such as
+`statbotics.popcornpenguins.com/records/biggest-upsets?year=2026&week=3`, so a shared link
+opens exactly what the sender saw.
+
+**What loads from prepared files and what asks the server.** These load from prepared
+files: the All records view, every board in its default view for a season, a team or event
+board narrowed by region, the Offseason lists of Best records and Most matches played, and
+All time. A match board with a week, region or Comp Level chosen asks the server, as a
+filtered Noteworthy board does today. The server normally answers in about half a second,
+and in 30 to 75 seconds while the mirror is in the middle of a recompute, which is most of
+the time while an event of the live seasons is being played (measured Mon 12-07 and
+Tue 12-08). Past seasons' boards load from prepared files only after item 16.
+
+### Why this design
+
+- One board at a time, with the All records view first: 18 boards on one long page would be
+  too much to scroll, and the All records view shows every record without opening anything.
+- The top-quarter limit on Win rate against expectation keeps the board about teams people
+  watch; without it both ends fill with teams whose expected win rate comes from their
+  partners. In 2026 the limit is an EPA of 80.5, reached by 775 teams.
+- Filters that do not apply to the open board are hidden rather than shown and ignored. On
+  match and event boards a region means where the event was held; on team boards, the
+  team's home. The full table is in
+  [records.md, scope controls](2026-12-07-community-round-1/notes/records.md#scope-controls).
+- Offseason matches count only when Week is set to Offseason, as today. All time (choice
+  10) ranks whole team histories on the three boards whose numbers mean the same in every
+  game, and a win streak may cross seasons.
+
+### Edge cases
+
+- **A season not started**: cards and boards say "No matches played yet in 2027"; team
+  boards with a 12-match minimum say they are empty until a team reaches it.
+- **During an event weekend**: boards show the standing at the last refresh; a win streak
+  still going is marked "running".
+- **Few rows**: a narrow scope shows what there is and hides Show More.
+- **Long names**: in full on a computer; ending in "…" on a phone.
+- **Before 2016**: score boards use full scores; the auto, teleop and endgame boards are not
+  offered; EPA leaders offers only the parts that year's game had.
+- **Ties**: neither an upset nor a blowout, not a losing score; half a win; ends a streak.
+
+### Risks
+
+- A filtered match board during an event weekend can take 30 to 75 seconds. Week-by-week
+  views of match boards are a common use, so this is a slow path a user will meet. It
+  lasts until the server and the refresh stop sharing one process (problem 8 under
+  "Problems found on the way"); your planned continuous recompute during event weekends
+  would keep the server busy more of the time.
+- Every board's rule lives on the server, so a board, its card on the All records view and
+  a filtered view always agree.
+- Not known: whether Biggest upsets and Win rate against expectation match what the site
+  predicted live; predictions are recomputed whenever results change, and a later
+  correction to an old result can shift them.
+
+Mockup: [records-entry.html](2026-12-07-community-round-1/mockups/final/records-entry.html).
+
+## 11. The Events page shows up to 50 events
+
+### What a user sees
+
+Today each event group shows 8 summary cards and a "Show More" button, and only one event
+group can be open at a time.
+
+![](2026-12-07-community-round-1/images/small-events-today-desktop.png)
+
+*Today, desktop: the 2027 Events page on Mon 12-07, one event group of 224.*
+
+- Each event group shows up to 50 events; one of 50 or fewer shows all and has no button.
+- **Order**: Ongoing as today (events playing matches first, then the strongest field),
+  Upcoming soonest first, and **Completed most recent first**, so in April a reader sees
+  last weekend rather than week 1.
+- **Ongoing** means being played: the event's dates, in its own time zone, include today.
+- **The jump list** under the filters ("Ongoing (38)", "Upcoming (239)", "Completed (63)")
+  moves the page to each event group; it appears when two or more are on the page.
+- **An event group of more than 50** has a "Show all 239" button beside its heading and
+  again under its fiftieth event, beside "Showing 50 of 239 upcoming events"; after a click
+  both read "Show first 50". Each event group opens and closes on its own.
+- On a phone a summary card is as tall as its text, about a quarter shorter than today.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-events-desktop.png) | <img src="2026-12-07-community-round-1/images/final-events-phone.png" width="300"> |
+
+*Proposed, finished page: the 2026 Events page as on Sat 03-21, with the jump list, the
+help button and "Playoffs Ongoing" on summary cards.*
+
+![](2026-12-07-community-round-1/images/small-events-group-end-desktop.png)
+
+*Proposed, desktop: the end of the Upcoming group and the start of Completed, with both
+Show all buttons.*
+
+### Why this design
+
+- On Sat 2026-03-21 there were 38 events being played, 239 to come and 63 finished. Ongoing
+  never passes 50 (the most on any day of 2026 or 2027 was 41); with a week chosen no event
+  group passes 50. Without a filter, Upcoming and Completed pass 50 for most of the season,
+  which is where the new order and the second button matter.
+- Ongoing follows each event's own dates, the same rule as the home page's running events,
+  so the two pages never disagree on the evening of an event's last day.
+
+### Edge cases
+
+- **No events**: "No Events Found", as today.
+- **One event group only**: no jump list; 50 cards and "Show all 224".
+- **Long names**: cut at 45 characters, as today. **Old seasons**: all Completed, the 50
+  most recent, then the button.
+- **Page length** on a busy Saturday: 138 cards, about seven screens on a computer and 24 on
+  a phone; the jump list and the second button are there so nobody scrolls all of it.
+- The Table tab is unchanged.
+
+### Risks
+
+- Nothing new to download: the page already loads every event of the year.
+- Not known: how long 138 cards take to draw on a real phone.
+
+Mockup: [events.html](2026-12-07-community-round-1/mockups/final/events.html).
+
+## 12. Playoff matches named and grouped as TBA does
+
+### What a user sees
+
+The event tab "Elim Matches" is renamed **Playoff Matches**. Matches are named as TBA names
+them, which are the numbers FIRST announces in the venue, and grouped under round
+headings. One person asked for the alliance number on playoff matches.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/matches-playoff-tab-today-desktop.png) | <img src="2026-12-07-community-round-1/images/matches-playoff-tab-today-phone.png" width="300"> |
+
+*Today: the Elim Matches tab at the 2026 Northern championship. On a phone the blue
+alliance and the scores are cut off.*
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-event-playoffs-desktop.png) | <img src="2026-12-07-community-round-1/images/final-event-playoffs-phone.png" width="300"> |
+
+*Proposed, finished page: the Playoff Matches tab after the event, with the help button and
+quick links. Look at the round headings and the alliance chips. The Round 1 heading ships
+in the form of the others, "Round 1 · Upper bracket · loser moves to the lower bracket".*
+
+- **Names**: "Semis 4-1" becomes **Playoff Match 4**; "Finals 1-2" becomes **Finals 2**.
+- **Round headings**, in play order: "Round 1 · Upper bracket · loser moves to the lower
+  bracket"; "Round 2 · Lower bracket · loser is eliminated"; "Round 2 · Upper bracket ·
+  loser moves to the lower bracket"; "Round 3 · Lower bracket · loser is eliminated";
+  "Round 4 · Upper bracket final · winner goes to the Finals"; "Round 4 · Lower bracket ·
+  loser is eliminated"; "Round 5 · Lower bracket final · winner goes to the Finals";
+  "Finals · best of three". The **upper bracket** and **lower bracket** are the two halves
+  of the double-elimination bracket: losing in the upper drops an alliance to the lower;
+  losing in the lower eliminates it.
+- **Alliance chips**: each side starts with its chip, "A3" against "A6"; pointing at one, or
+  a screen reader, gives "Alliance 3".
+- **Order**: within a round, matches are listed by series, so a best-of-three stays
+  together.
+- Everything else stays: video icon, bold winners, scores, score predictions, the win
+  prediction cell, the accuracy line.
+
+The same names appear everywhere on the website a playoff match does: the team page, the
+match page title and the browser tab ("Playoff Match 4 - 2026 FIRST California Northern
+State Championship - Statbotics"), the Records match boards ("2026cancmp Playoff Match 4"),
+Upcoming matches and the home page. The Comp Level filter's "Elims Only" becomes "Playoffs
+Only". Qualification matches keep their names ("Quals 13"). Under the recommended choice
+13 the API keeps today's names.
+
+The match page title becomes the match name, with the event under it and a line saying the
+round, bracket half and which alliance is on each side; the arrows step through playoff
+matches in play order. Item 8 pictures it; today it reads:
+
+![](2026-12-07-community-round-1/images/matches-match-page-today-desktop.png)
+
+*Today, desktop: the match page for the same match, titled "Semis 4 Match 1".*
+
+**The phone match row.** Every match table on a phone draws each match as one row two
+lines tall, red on top and blue below: the match name on the left, wrapping to two lines;
+the alliance chip (playoffs only) and three team numbers on each line; the two scores
+beside their alliances, the winner's in bold; and one win prediction cell spanning both
+lines, the predicted winner above its chance ("Red 99%"; "Win 97%" on a team page). At most
+one value column may follow, such as EPA Change on a team page or a record value on a
+Records board. A header row names the columns, and grey group headings separate rounds.
+Before a match is played, the Scores column shows its predicted start time. The video icon
+and predicted scores are left out; both are on the match page. Every proposed phone picture
+of a match table in this document draws this row, except where its caption says how it
+differs; the home page's event cards use it at every width.
+
+**The win prediction cell's colour.** White until the match is played. Then, on event tabs,
+the Matches page, Records boards, the home page and a team page in the "Predicted Winner"
+perspective: green when the predicted winner won, red when it lost. On a team page in the
+"Team" perspective, the default: the cell shows the team's own chance ("Lose 1%") and turns
+green when the team's alliance won and red when it lost, whatever was predicted. A tie is
+red under both. Choice 12 asks whether a mark joins the colour.
+
+**The 4-alliance bracket**, played in 2026 by the Michigan championship finals and 15
+offseason events: Round 1 is Alliance 1 against 4 and 2 against 3; Round 2 is the upper
+bracket final (the two winners, winner to the Finals) and a lower bracket match (the two
+losers, loser eliminated); Round 3 is the lower bracket final; then the Finals.
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/matches-playoff-tab-4-alliance-desktop.png) | <img src="2026-12-07-community-round-1/images/matches-playoff-tab-4-alliance-phone.png" width="300"> |
+
+*Proposed: the 2026 FIRST Chance offseason event, as played. Not drawn here: the help
+button and the header's Records link.*
+
+**Events whose alliances are divisions**: Einstein and the Michigan, New England, Ontario
+and Texas championship finals. Chips show the division's first three letters, "DAL"
+against "NEW", the letters FIRST uses for Einstein divisions; pointing at one gives "Daly".
+The bracket is the 8-alliance one at Einstein and the 4-alliance one at Michigan, in TBA's
+order. The match page says "Red: Daly vs Blue: Newton"; a team page heads the rows
+"Playoffs · Daly".
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/matches-division-playoffs-desktop.png) | <img src="2026-12-07-community-round-1/images/matches-division-playoffs-phone.png" width="300"> |
+
+*Proposed: Einstein 2026's Playoff Matches tab. Not drawn here: the help button and the
+header's Records link.*
+
+New England, Ontario and Texas play only a best-of-three final between two divisions: one
+heading, "Finals · best of three, Newsom against Burns", and no rounds.
+
+![](2026-12-07-community-round-1/images/matches-division-finals-desktop.png)
+
+*Proposed, desktop: the 2026 New England District Championship finals. Not drawn here: the
+help button and the header's Records link.*
+
+**Older seasons** keep TBA's names for their own format, so a match has the same name on
+both sites: "Quarters 2 Match 1", "Semis 1 Match 2" and "Finals 1" from 2002 to 2022;
+"Quarters 1" to "Semis 6" for 2015's average-score playoffs; "Round Robin Match 7" for the
+round-robin Einsteins of 2017 to 2019 and 2022. The full table of formats is in
+[matches.md, older seasons and every format](2026-12-07-community-round-1/notes/matches.md#older-seasons-and-every-format).
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/matches-playoff-tab-2019-desktop.png) | <img src="2026-12-07-community-round-1/images/matches-playoff-tab-2019-phone.png" width="300"> |
+
+*Proposed: the 2019 Silicon Valley Regional, a best-of-three bracket. Not drawn here: the
+help button and the header's Records link.*
+
+### Why this design
+
+- TBA's names are the ones announced in the venue, so a student can match what they hear
+  to what they read.
+- TBA lists rounds only; the bracket half and what is at stake are added because "can my
+  team still play" is the question people in the stands ask.
+- Round-robin Einstein is the one place the design departs from TBA, which calls those
+  matches "Semis 1 Match 7"; "Round Robin Match 7" says what the match is.
+- One phone row for every match table (choice 11) fixes the cut-off blue alliance on the
+  most-visited broken table, the team page, and keeps one look.
+
+### Edge cases
+
+- **Alliance chips** appear wherever TBA has alliances, from 2010 on; 2002 to 2009 show no
+  chips.
+- **Two divisions sharing three letters**: the chips take as many letters as needed to
+  differ.
+- **Einstein's fourth robot** did not play; its EPA shows a dash.
+- **Old links** to the Elim Matches tab open the Playoff Matches tab.
+
+### Risks
+
+- Past seasons get the new names, chips and headings only after the past-season reprocess;
+  until then they show today's names.
+- Under choice 13's recommended option the website and the API name playoff matches
+  differently, one more rule to keep.
+- Not known: whether FIRST calls finals 4 to 6 "overtime" (taken from TBA's code); how the
+  phone match row feels under a thumb on a real phone; every phone picture comes from a
+  desktop browser narrowed to 390 pixels.
+
+Mockup: [event-playoffs.html](2026-12-07-community-round-1/mockups/final/event-playoffs.html).
+
+## 13. A rank column that follows the sort and filter
+
+### What a user sees
+
+Three people asked for a rank number that follows the current sort and filter. Team tables
+get a first column headed **#** that counts 1, 2, 3 down the table in the order the rows
+are shown, after the page's filters. A user who filters the Teams page to NorCal and sorts
+by Auto EPA reads "7" beside their team and can say "we are 7th in auto in NorCal". Item 3's
+first picture shows it; item 5 shows the same table today without it.
+
+- **Look**: grey numbers in a lighter size, like a spreadsheet's row count; the heading
+  cannot be clicked; pointing at it shows "Position in this list as sorted and filtered".
+  EPA Rank stays the world rank, and Rank on the event page the official ranking.
+- **Sorting** renumbers from 1; low to high counts from the lowest. With no sort, the
+  column follows the table's normal order.
+- **Ties** share a number and skip the next: 46, 47, 47, 49, so a user can say "tied 47th".
+- **Paging**: the fifth page of ten shows 41 to 50.
+- **Filters** (Country, State, District, the eye button) decide which teams count.
+- **Search** narrows the rows but does not renumber, so a user can find their team and read
+  its position at once.
+- **CSV download** starts with a # column and lists rows in the order shown, all pages;
+  today it ignores the sort.
+
+| Desktop: searching "Penguin" keeps each team's position | Phone: page 5, a tie at 47 |
+|---|---|
+| ![](2026-12-07-community-round-1/images/icons-teams-search-desktop.png) | <img src="2026-12-07-community-round-1/images/icons-teams-table-phone.png" width="300"> |
+
+*Proposed: the Teams table filtered to California, sorted by Auto EPA. Not drawn here: the
+help button and the header's Records link.*
+
+**Which tables**: the Teams page Insights and Breakdown tables; the event page Insights,
+Breakdown, SOS and Simulation tables. Not the Alliances table (its rows are numbered
+alliances), the Records boards (their first column is the board's place), match tables or
+the Events page table.
+
+### Why this design
+
+- A separate, quiet column keeps the two existing ranks meaning what they mean today.
+- Search does not renumber because the reason to search is to read your own position.
+
+### Edge cases
+
+- **On a phone** the column widens a table that already scrolls sideways inside itself; the
+  page does not get wider.
+- **The event Insights table at 1,280 pixels** no longer fits with the # column and icons:
+  its last column, RPs, goes under the table's own sideways scroll (item 5's picture;
+  choice 14).
+
+### Risks
+
+- None beyond choice 14.
+
+Mockup: [teams-insights.html](2026-12-07-community-round-1/mockups/final/teams-insights.html).
+
+## 14. Team colours on the bubble chart
+
+### What a user sees
+
+Three people asked for team colours on the bubble charts. With **Show team icons**
+cleared, each team is a dot in its team colours: the main colour fills the dot and the
+second forms a ring; a thin dark edge keeps white and yellow teams visible; when a main
+colour is near white the two swap, so no dot looks hollow. While the checkbox is cleared, a
+line under it credits the source: "Team colours from FRC Colors".
+
+| Desktop | Phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/icons-event-bubble-off-desktop.png) | <img src="2026-12-07-community-round-1/images/icons-event-bubble-off-phone.png" width="300"> |
+
+*Proposed: the 2026 Southern California State Championship's chart with the checkbox
+cleared. Not drawn here: the title line and help button, the quick links, the "Playoff
+Matches" tab name and, on the phone, the square chart of item 6.*
+
+### Why this design
+
+- Dots grow slightly so the two colours can be told apart; with a Z-Axis column chosen they
+  follow it but never shrink to a speck.
+- The colours are copied by the mirror once a day, so a visitor's browser never contacts
+  FRC Colors and the chart works when FRC Colors is down.
+
+### Edge cases
+
+- **A team without colours** keeps today's light blue dot. FRC Colors covers about 3 in 4 of
+  2026's teams (77%), nearly all of them teams with an avatar; 59 of the 60 teams on this
+  chart have colours.
+
+### Risks
+
+- FRC Colors states no terms for its data (choice 15); its code is under an open licence.
+
+Mockup: [event-bubble.html](2026-12-07-community-round-1/mockups/icons/event-bubble.html)
+(clear the checkbox).
+
+## 15. Win-loss records at offseason events
+
+### What a user sees
+
+Today every team at an offseason event shows a record of 0-0-0, a Ranking Score of 0.00 and
+0 ranking points on the event page, and the team page's event block for that event has no
+Record line. After the fix the event's pages show each team's real record, Ranking Score
+and ranking points there, as at an official event, and the team page's event block gains
+its Record line. The pictures show the FIRST Israel Off Season at 00:49 on Tue 12-08, while
+it was being played.
+
+| Today, desktop | Today, phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-isios-today-desktop.png) | <img src="2026-12-07-community-round-1/images/final-isios-today-phone.png" width="300"> |
+
+*Today: the event's Insights tab, every Record 0-0-0 and every RPs 0. The phone is scrolled
+to the Record column.*
+
+| Proposed, desktop | Proposed, phone |
+|---|---|
+| ![](2026-12-07-community-round-1/images/final-isios-proposed-desktop.png) | <img src="2026-12-07-community-round-1/images/final-isios-proposed-phone.png" width="300"> |
+
+*Proposed, finished page, the same moment: real records and Ranking Score, with icons, the
+# column, the help button, and the TBA and live Webcast links (no FIRST link: TBA has no
+FIRST code for this event). On the desktop picture the RPs column is cut off at the right
+edge (choice 14); the phone picture shows it. The Rank column follows TBA's ranking, which
+differs from today's (choice 16). The figures were filled from TBA at 00:50; the recorded
+source is TBA's rankings at 01:23, 33 minutes and one more match per team later
+([rankings-20261208T012324.json](2026-12-07-community-round-1/evidence/tba-2026isios/rankings-20261208T012324.json)).*
+
+What does not change: a team's season record, season EPA and season rank still leave out
+offseason matches, because those events often change the rules.
+
+### Edge cases
+
+- **Offseason events of the current season** show real records on the home page too.
+- **Past seasons' offseason events** show real records after the past-season reprocess.
+
+### Risks
+
+- Confirmed: the record reads 0-0-0 because the mirror leaves offseason matches out when it
+  counts an event's records (read in the code and seen on the live site). Believed, not
+  confirmed: Ranking Score and RPs read 0 for the same reason, since they are computed from
+  the same count.
+- Items 4 and 8 depend on this item.
+
+Mockup: [event-isios.html](2026-12-07-community-round-1/mockups/final/event-isios.html).
+
+## 16. Prepared files for past years
+
+### What a user sees
+
+Nothing on the page changes except how long it takes. Today these pages of past seasons ask
+the server instead of reading prepared files:
+
+- **Every page of 2017 to 2024** (Teams, Events, event and team pages): none of their
+  prepared files is where the site looks.
+- **Every past season's Teams page**: its first file, the top 100 teams, has never existed
+  for a past season, nor for 2026 since the rollover.
+- **Every past season's Noteworthy boards, and the Events page of every past season**: the
+  site never reads their prepared files, even where they exist.
+
+Asking the server takes 1 to 8 seconds when it is idle (2.2 s for the 2019 Teams page on
+Tue 12-08) and 30 to 75 seconds when it is busy refreshing, which is most of the time while
+an event of the live seasons is being played. The 2025 Teams page took 75 and 46 seconds at
+11:58 PM on Mon 12-07, during the FIRST Israel Off Season. After the fix every page of every
+past season loads from prepared files, about a tenth of a second per file; the 2026
+Noteworthy boards, 1 MB and 3 seconds today, become one cached file.
+
+### Edge cases
+
+- **Until each season is reprocessed** its pages stay as they are today.
+- **Item 10's Records page** loads past seasons from prepared files only after this item.
+
+### Risks
+
+- The cause is confirmed (item 17 tells the story).
+- Item 17's checks report it if it happens again.
+
+## 17. Knowing when the site is slow or stale
+
+You asked, on learning of item 16: "I want to understand how we got into the state where
+the data is out of date and slow without knowing it? What changes to our tests /
+monitoring do we need to do to avoid in the future?" The full investigation is in
+[silent-degradation.md](2026-12-07-community-round-1/notes/silent-degradation.md).
+
+### How it happened
+
+Three decisions, each reasonable alone:
+
+1. **Thu 2026-07-09**: the Teams page was changed to read prepared files for every season,
+   including the top 100 file, which no code writes for a past season. Pages fell back to
+   the server and worked.
+2. **Thu 2026-07-30**: the way past seasons are stored was changed, on the belief that the
+   nightly sweep would rewrite every season. Something rewrote 2002 to 2016 on Mon 08-03 and
+   stopped; the nightly sweep cannot rewrite 2017 to 2024, because it acts only when TBA
+   reports a change and has no saved copy of TBA's answers for those seasons.
+3. **Tue 2026-11-24**: the design for the previous season after the rollover removed the
+   2026 top 100 and Noteworthy files on purpose, accepting the fallback, and a test asserts
+   the removal.
+
+### Why nobody knew
+
+- **The fallback hides a missing file.** It returns correct data and logs nothing in
+  production. A person checking "the page renders" cannot tell the difference.
+- **It is slow only sometimes.** The server and the refresh share one process: 0.5 s when
+  idle, 30 to 75 s while a refresh runs. In the 24 hours to Tue 12-08 00:49 the refresh ran
+  most of the time; 145 of 13,859 requests took over 30 seconds.
+- **No list says which prepared files must exist.** Each design listed its own.
+- **Checks cover the current season only.** Since the rollover that is 2027, which has no
+  matches, so the check at the end of every ship compares empty data.
+- **Checks compare two copies, not each with the truth.** They catch disagreement, not a
+  missing file or an error both copies share.
+- **Tests assert the gaps.** One asserts the removed files; another that an offseason match
+  leaves a record at 0-0-0. No test states a promise to the user.
+- **Known gaps live in prose.** The 2017 to 2024 gap is written in the code's notes and
+  logged nightly as an ordinary line.
+- **Nothing tells anyone.** The project has no alert and no notification channel.
+
+### Proposed changes
+
+Ordered by risk, riskiest first, as you asked for any order of work; this is not a build
+order. None adds a manual step to shipping, and tests reach nothing outside the container.
+
+| Change | What you see | Would have caught | Risk |
+|---|---|---|---|
+| A declared list of prepared files, for each kind of season, checked in tests, at publish and daily for every past season | A failing test before a merge; a failed health check in production | Every missing and unread file of item 16 | Highest: it fails until item 16's files exist and every past season is reprocessed, so its first run reports many gaps at once |
+| The rollover and window close rehearsed in tests, at three dates | A failing test | The missing 2026 files; events stuck "Ongoing"; a running previous-season event missing from the Events page | Feasibility: the current season is a fixed value read throughout the code, and making it a test setting touches many places |
+| Data checks at every refresh: no finished live-season event Ongoing or Upcoming; a team that played has a record; every playoff team has an alliance; EPA after qualifications is right; the site index stays under a set size | A failed health check with counts and examples | Ten events "Ongoing", 0-0-0 offseason records, alliance numbers never saved, the early EPA figure, the site index's growth | False alarms around an event's last day. The record check no longer conflicts with anything: item 15 makes offseason records real, so no choice is needed |
+| Email alerts: any failed health check, at most one email a day; server requests over 10 seconds above a set rate (choice 17) | An email naming the check and its first examples | Everything above in production; the slow-request alert would have fired every day of the FIRST Israel Off Season | Noise: an alert that fires every event day will be ignored, so thresholds need tuning against real events. The one new moving part outside the code |
+| A fallback count: requests that reach the server for a file pages should read prepared | Counts and top addresses on the status page; a failed health check above a threshold | Every fallback a user met, including gaps the list itself gets wrong | Low: programs other than the site also call the server and must be told apart |
+| The check at the end of every ship reads prepared files the way pages do, for the live seasons and three past ones | The ship ends with a failure and the missing list; it reports, it does not roll back | The missing files at the next ship; data problems through the health checks | Low: a data gap then fails a code ship, which must read as a report |
+
+### Risks
+
+- The root of the slowness is that the server and the refresh share one process. These
+  checks make it visible; they do not fix it (problem 8 under "Problems found on the way").
+- Not known: whether two alert rules stay in the free tier.
+
+## Choices
+
+### Choice 1: Who app authors can contact (item 2)
+
+**What it is.** The API page's last section, "Questions and problems".
+
+**Today.** Nothing on the site gives a contact. Issues are switched off on
+chondl/statbotics. Over two years six people asked the original site about keys and limits
+and about ten asked for API conveniences.
+
+**Options.**
+
+- **Switch on GitHub issues for chondl/statbotics and link them** (recommended). Reports
+  arrive where the code is, in public, and other authors see the answers. To run: issues to
+  read; spam is possible.
+- **An email address.** Private. To run: an address published on the web.
+- **A Chief Delphi thread.** Where the community talks. To run: a thread to watch; answers
+  scattered.
+- **No contact line.** The authors who most need reassurance cannot ask.
+
+**Recommendation.** GitHub issues: public answers serve every author at once.
+
+**Not known.** How many messages to expect.
+
+### Choice 2: How firm the staying statement is (item 2)
+
+**What it is.** The API page's paragraph "The mirror is staying".
+
+**Today.** Nothing on the site says whether the mirror will last. The original site is
+offline. Two scouting-app authors said on Chief Delphi that not knowing Statbotics' future
+is why they may leave it.
+
+**Options.**
+
+- **As written** (recommended): FRC Team 6238 "intends to keep the site and this API running
+  at these addresses in future seasons", and the API page will say so first, in its dated
+  "What changes" list, if an address or field has to change. Under choice 13's recommended
+  option no existing value changes this round.
+- **A date**, such as "through at least the 2028 season". Stronger for app authors; a
+  public commitment.
+- **No statement.** App authors see nothing about the future.
+
+**Recommendation.** As written: it answers the stated worry without a date you may not want
+to keep.
+
+**Not known.** Whether a date would keep the two authors.
+
+### Choice 3: Help button with a word or icon alone (item 3)
+
+**What it is.** The control that opens a help panel. You suggested an icon.
+
+**Today.** No help exists. The icons already in a table's title bar (search, colours,
+download) are 40 pixels wide with no word.
+
+**Options.**
+
+- **Icon and "Help"** (recommended). About 73 pixels wide; still fits the title bar on one
+  line at phone width. A first-time reader knows what it is without hovering, which a phone
+  cannot do. All pictures show this.
+- **Icon alone.** 40 pixels, like the icons beside it. Quieter, but it looks like them.
+
+**Recommendation.** Icon and "Help": the readers asking "what does this mean" are the least
+likely to try an unlabelled icon.
+
+**Not known.** How readers behave with either; neither was tried with users.
+
+### Choice 4: Five confusing things on the site (item 3)
+
+**What it is.** While checking the help text, five things on the site proved wrong or
+confusing in themselves. The help text explains each as it is today. A sixth, two labels for
+Normalized EPA, is settled: the site uses "Normalized EPA" everywhere.
+
+| What a user sees today | What the help text says | If fixed |
+|---|---|---|
+| On a 2026 Breakdown tab, Total Fuel, Teleop Fuel and Total Tower are blue for every team, even at -1.6 | "Ignore their colour" | Those columns are coloured like every other; the sentence goes |
+| The key under tables says "Key (Percentile)", but RP columns use fixed cut-offs | Explains the two rules | A second key line for RP columns |
+| Ranking Score can be higher than the official one after a disqualification (MadTown Robotics at the 2026 Northern championship: 4.73 on the site, 4.33 official) | Says it can differ | The site shows the official figure |
+| The Simulation tab's EPA column is not the EPA the simulation used | Explains it with an example | The column shows the EPA the run used |
+| The blog's EPA post describes an older update rule and an older way of predicting ranking points | Links only to the parts still true | The post is rewritten |
+
+**Options.**
+
+- **Fix the Breakdown colours and the key line; the help text explains the other three**
+  (recommended). The two fixes change only how cells are coloured and add one key line; the
+  help text loses two sentences.
+- **Fix all five.** The help text is shorter still; the Ranking Score fix changes a computed
+  figure, the Simulation fix changes what a column shows, and the blog post is rewritten.
+- **Fix none.** The help text ships as written.
+
+**Recommendation.** The first: the two fixes remove visible wrongness without changing any
+computed figure.
+
+**Not known.** Whether readers still stumble on the three once explained.
+
+### Choice 5: Where the home page data comes from (item 4)
+
+**What it is.** In season the home page needs each running event's last three results, next
+three matches and top five teams; before the season, the calendar, top projected teams and
+last season's champions.
+
+**Today.** The site has one prepared file per event, used by the event page, and season
+files. Built from those, one running event costs about 70 KB, but on Sat 2026-03-21, with
+38 events running, the page would load about 3.5 MB before showing anything, too much for a
+phone in a venue.
+
+**Options.**
+
+- **One new prepared file holding what the home page shows** (recommended). A phone
+  downloads about 13 KB a minute with 38 events running and under 1 KB with one; the page
+  shows everything in item 4. To run: the file is rewritten at each refresh that finds a
+  change, and must agree with the event page.
+- **No new file.** Event rows show only the stage, from the season's event list; an event
+  card loads its event's file (60 to 120 KB) only for followed events and opened rows. A
+  busy week no longer shows the latest result, rank 1 and next match on the page.
+
+**Recommendation.** The new file: it is the only way to show key facts for 38 events on a
+phone in a venue.
+
+**Not known.** How the mirror behaves in a competition week with the home page as the most
+opened page.
+
+### Choice 6: How the Teams page gets its team icons (item 5)
+
+**What it is.** The Teams page lists up to 3,666 teams (2026) in any order.
+
+**Today.** The Teams page has no icons and downloads about 630 KB of team data for 2026.
+
+**Options.**
+
+- **One season picture** (recommended). About 2 MB, downloaded the first time a device opens
+  the Teams page in a season, and again only when an icon changes (at most daily). Every
+  sort, filter, page and the bubble chart then show icons at once. On a slow phone
+  connection the first visit's icons appear a few seconds after the table.
+- **One file per team shown.** About 1 KB per team. After each sort or new page, icons
+  appear a moment later, one by one; a 100-row page makes 100 requests.
+
+**Recommendation.** The season picture: icons do not flicker after a sort, and a 100-row
+page makes one request.
+
+**Not known.** How often avatars change during a season; believed rare.
+
+### Choice 7: NorCal and SoCal before 2026 (item 7)
+
+**What it is.** What NorCal and SoCal do on the Teams, Events and Matches pages for 2025 and
+earlier, when California held regionals.
+
+**Today.** California in the District filter finds no team before 2026 and shows an empty
+table with no explanation.
+
+**Options.**
+
+- **Nothing before 2026, with the one-line explanation** (recommended). The halves mean what
+  FIRST means: who goes to which championship.
+- **Apply the county rule to every year**, by each team's current address. Answers "best
+  NorCal team of 2019", but it is a split FIRST never used, a team that moved is placed by
+  its new address, and old events must be placed too, with their own hand-written entries.
+
+**Recommendation.** Nothing before 2026: ranks stay comparable with FIRST's own lists.
+
+**Not known.** Whether FIRST's rule is unchanged for 2027.
+
+### Choice 8: The FIRST link at offseason events (item 9)
+
+**What it is.** Whether to show the FIRST link for offseason events. FIRST answers its "Team
+or Event Not Found" page, with a not-found status, for a code it does not know.
+
+**Today.** No FIRST link exists. Of TBA's 134 offseason events of 2026, 108 have a FIRST code
+and 26, Chezy Champs among them, have none. FIRST has a page for 105 of the 108; the other 3
+lead to the not-found page. Every regional, district and championship event has a code.
+
+**Options.**
+
+- **Show it whenever TBA has a code** (recommended). 105 useful links and 3 dead ones in
+  2026; events with no code get no link.
+- **Never for offseason events.** No dead links; 105 fewer useful ones.
+
+**Recommendation.** Show it whenever TBA has a code: 35 useful links for every dead one.
+
+**Not known.** Whether the share of dead codes holds in other seasons.
+
+### Choice 9: The Noteworthy tab (item 10)
+
+**What it is.** The six Noteworthy boards become the first six Match records either way.
+
+**Today.** The Matches page has an Upcoming tab (current season only) and a Noteworthy tab
+with six boards, cut off on a phone; for a past season Noteworthy is its only tab.
+
+**Options.**
+
+- **Move** (recommended). The Noteworthy tab leaves the Matches page; old links open the
+  Highest scores board with the same year and filters; for a past season the Matches header
+  link opens Match records. Every record is in one place and looks the same.
+- **Keep both.** Nothing existing moves, but the same boards live in two places with two
+  looks, and Noteworthy stays cut off on phones.
+
+**Recommendation.** Move: one name and one place for each board.
+
+**Not known.** How many outside links point at the Noteworthy tab.
+
+### Choice 10: All time on three record boards (item 10)
+
+**What it is.** An All time choice on Best records, Win streaks and Most matches played,
+ranking whole team histories since 2002. People praised such boards on BrennanB's site
+(Brennanbibic).
+
+**Today.** No board covers more than one season.
+
+**Options.**
+
+- **Include All time** (recommended). A visitor who opens it downloads about 150 KB. To run:
+  one more prepared file, recomputed when the season's results change.
+- **Leave it out.** Every board is season by season.
+
+**Recommendation.** Include it: these are the boards people asked for, and the data is held.
+
+**Not known.** The file's size is estimated, not measured.
+
+### Choice 11: Phone match row everywhere or on the Playoff Matches tab only (item 12)
+
+**What it is.** The phone match row of item 12, which fixes the cut-off blue alliance and
+scores.
+
+**Today.** One table drawing serves every match table: the event's Qual Matches and Playoff
+Matches tabs, every event on a team page, and the Matches page. On a phone all of them show
+the red alliance and cut off the rest.
+
+**Options.**
+
+- **Every match table** (recommended). One look everywhere; qualification rows keep their
+  ranking-point dots. All pictures show this.
+- **Playoff Matches tab only.** Qualification tables, team pages and the Matches page stay
+  cut off on a phone, and the site has two looks for one kind of table. The home page and
+  Records page use the phone match row either way.
+
+**Recommendation.** Every match table: it fixes the most-visited broken table, the team page.
+
+**Not known.** How it feels under a thumb on a real phone.
+
+### Choice 12: A mark beside the win prediction colour (item 12)
+
+**What it is.** Whether the win prediction cell carries a check or cross mark as well as its
+green or red colour, for readers who cannot tell red from green.
+
+**Today.** Every win prediction cell on the site uses colour alone. Three people on Match
+13's threads said red-green scales are unreadable to colour-blind users. The home page's
+event rows, as drawn, show a check or cross beside the latest result; its event cards show
+colour alone.
+
+**Options.**
+
+- **A mark everywhere** (recommended): "✓" with green and "✗" with red, in every win
+  prediction cell and every event row, meaning exactly what the colour means under its
+  perspective. On a team page in the Team perspective "✓" means the team won.
+- **Colour alone everywhere**: the cells stay as today and the event rows drop their marks.
+
+**Recommendation.** A mark everywhere: one rule, readable without colour.
+
+**Not known.** Whether the mark fits the phone match row's cell without wrapping a third
+line; the home page's first drawing fit "53% ✓" in it.
+
+### Choice 13: Playoff names in the API (item 12)
+
+**What it is.** Two values outside programs read change with item 12 unless the API keeps
+them: playoff match names ("Semis 4 Match 1" becomes "Playoff Match 4") and the event status
+"Elims Ongoing". A third, the alliance field for a team at an event, is empty today because
+of a fault and fills in under either option, listed on the API page.
+
+**Today.** The API sends "Semis 4 Match 1" and "Elims Ongoing". How many outside programs
+read the mirror's API is not counted; two scouting-app authors said they are wary of the
+site's stability.
+
+**Options.**
+
+- **The website shows the new names; the API keeps today's values** (recommended). A user
+  sees the new names everywhere on the site. An app author's program keeps working
+  unchanged; the new names and round fields arrive as added fields, listed on the API page.
+  To keep: two wordings for one match, the site's and the API's, so one more naming rule to
+  own, the API's match names, kept by the mirror beside the site's.
+- **The API changes too, announced on the API page with a date.** Site and API say the same
+  thing. An app author who parses the old names must change their program by the date; one
+  who misses the notice finds it broken.
+
+**Recommendation.** Keep the API's values: two authors are already wary of the site's
+stability, and choice 2 promises notice before a field changes.
+
+**Not known.** How many outside programs parse playoff match names.
+
+### Choice 14: The event Insights table at 1280 pixels (item 13)
+
+**What it is.** With the # column and team icons, the event Insights table no longer fits a
+1,280-pixel window; its last column, RPs, goes under the table's own sideways scroll. Today
+it just fits.
+
+**Today.** The event table's RP columns are headed "Energized RP EPA", "Supercharged RP EPA"
+and "Traversal RP EPA"; the Teams page heads the same figures "Energized RP",
+"Supercharged RP" and "Traversal RP".
+
+**Options.**
+
+- **Shorten the RP headings to match the Teams page** (recommended). One name for one figure
+  on both pages, and narrower columns.
+- **Accept the sideways scroll** at 1,280 pixels, as narrower windows have today.
+- **Leave the # column off the event Insights table.** In its default order Rank already
+  counts down; a reader who sorts by another column loses the position.
+
+**Recommendation.** Shorten the headings; if that does not free enough width, the sideways
+scroll is what remains.
+
+**Not known.** Whether the shorter headings free enough width; not measured.
+
+### Choice 15: Using FRC Colors data (item 14)
+
+**What it is.** FRC Colors publishes its code under an open licence but states no terms for
+its colour data. The mirror would copy the colours daily and credit FRC Colors under the
+chart.
+
+**Today.** The bubble charts draw every team as the same light blue dot.
+
+**Options.**
+
+- **Go ahead with the credit line and send its author a courtesy note** (recommended). Users
+  see team colours when item 14 ships. If the author objects later, the colours come out and
+  the dots return to light blue.
+- **Ask its author first and wait for a yes.** Until an answer, the unticked chart shows
+  light blue dots as today.
+
+**Recommendation.** Go ahead: the data is published openly, credited, and can be withdrawn
+within a day.
+
+**Not known.** The author's view.
+
+### Choice 16: Ranks that lag at offseason events (item 15)
+
+**What it is.** At the FIRST Israel Off Season on Tue 12-08 at 00:49, the mirror's rank order
+differed from TBA's: the mirror showed 4590 second, TBA 1574.
+
+**Today.** Item 15 makes records, Ranking Score and RPs real. Ranks come from TBA, but the
+mirror's copy was behind or different.
+
+**Options.**
+
+- **Include ranks in item 15** (recommended): find why the mirror's ranks differ from TBA's
+  and make them agree. A reader sees ranks that match the records beside them.
+- **Leave ranks as they are.** A corrected record can sit beside a rank it contradicts, such
+  as 8-1-0 at rank 4, below 6-1-0 at rank 3.
+
+**Recommendation.** Include ranks: a real record beside a wrong rank reads as a fault.
+
+**Not known.** Whether the difference is a refresh delay or a different computation, and so
+whether it shares item 15's cause.
+
+### Choice 17: Email alerts (item 17)
+
+**What it is.** The one way item 17 reaches you: two alert rules that email you.
+
+**Today.** The project has no alert and no notification channel; problems are seen only by
+someone who looks.
+
+**Options.**
+
+- **Add the two email alerts** (recommended): any failed health check, at most one email a
+  day; and slow server requests above a set rate.
+- **No alerts.** Health checks show on the status page for whoever looks.
+
+**Recommendation.** Add them: every problem in item 17 went unseen because nothing told
+anyone.
+
+**Not known.** How noisy the slow-request alert is during events until tuned; whether it
+stays in the free tier.
+
+## Problems found on the way
+
+Silent problems found during the design that the round does not fix. Those it fixes are
+described in their items.
+
+1. **Ten finished 2026 offseason events still read "Ongoing"** in the API, with a live icon
+   on their pages. It corrects itself at the window close and will recur for 2027 offseason
+   events; the round's pages use dates, and item 17's data checks report it. Recommended:
+   not in this round.
+2. **Two 2026 events read "Upcoming" nine months after their dates.** Believed to clear at
+   the window close; item 17 reports it. Recommended: not in this round.
+3. **A previous season's event being played is missing from the Events and Matches pages**
+   after the rollover (the FIRST Israel Off Season in December). If fixed, the 2027 Events
+   page would list it under Ongoing and the Matches page among Upcoming matches; nothing new
+   to run. Today readers find it by choosing 2026 or with search. Recommended: not in this
+   round.
+4. **The simulation before an event uses end-of-event ranking-point strengths**, so it
+   partly knows the future; the help text avoids the claim. Recommended: not in this round.
+5. **The Teams and event pages are 6 to 7 pixels wider than a phone**, because of the tab
+   row, so they wobble sideways. Recommended: not in this round.
+6. **Every open page re-reads the 128 KB site index each minute.** Item 4 avoids adding to
+   it and item 17's data checks watch its size. Recommended: not in this round.
+7. **A TBA key ships inside the site's code, and the browser calls TBA for team photos.**
+   Item 1 removes the alliances call; photos remain. Recommended: not in this round.
+8. **The server and the refresh share one process**, so every fallback, every filtered
+   match board and every API client stalls for 30 to 75 seconds while a refresh runs. This
+   is the root of item 16's slowness. Recommended: its own design document.
+
+## Adversarial review (folded in)
+
+Reviews: [reader](2026-12-07-community-round-1/reviews/review-reader.md),
+[reader, second](2026-12-07-community-round-1/reviews/review-reader-2.md),
+[code](2026-12-07-community-round-1/reviews/review-code.md),
+[outside systems](2026-12-07-community-round-1/reviews/review-outside.md).
+
+| Material finding | Resolution |
+|---|---|
+| Pictures did not show the proposal as shipped; captions missing | Finished-page pictures; every caption visible and says what differs |
+| "Phone match row" named three drawings | One definition in item 12 |
+| Choices lacked parts | Every choice complete |
+| `/api` cannot be a page | `/docs/api` |
+| Item 16 larger than stated | True scope and cause in item 16 |
+| Reprocessing every past season unplanned | In "What this round adds to run", with the one recorded run length |
+| Win Event formula wrong for 2023 | Computed by the mirror with its own predictions |
+| New prepared files outside the site's rules | Implementation overview, "Prepared files" |
+| Home page file stale when TBA is quiet | The page decides state from dates |
+| Updated line could not tell quiet from not checked | Three states, using a new last-check stamp |
+| Home page did not say whether it keeps the refresh going | It asks on load and each re-read (item 4) |
+| Test plan assumed a missing harness | Overview, "Tests" |
+| Rules written twice | One owner each, overview |
+| Division-alliance championships not designed | Items 1 and 12 |
+| 4-alliance bracket wrong | Corrected from two played events |
+| Alliances depended on the browser calling TBA | From the mirror's data |
+| Live Webcast lost for previous-season events | Follows dates in any season |
+| No stand-ins or recorded evidence | Overview, "Assumptions about outside systems" |
+| Avatar fetch size unstated | One request per event, beside the nightly sweep |
+| Operator steps not put to you | "What this round adds to run" |
+| Filtered Records boards' wait misstated | Item 10 states which views ask the server and the wait |
+| API values changed despite the promise of notice | Choice 13 |
+| Quick-links picture contradicted choice 8 | Caption corrected |
+
+The reviews confirmed EPA Change and the one-third playoff weight, the alliance-number
+fault, the early "EPA before playoffs", offseason 0-0-0 records, the stuck "Ongoing" events
+and the site's match predictions for 2024 to 2026 against the code and live data.
+
+## New entities and identifiers
+
+| Name or form | What it is | Durable? | On rename or removal |
+|---|---|---|---|
+| `/docs/api`; `/apikey` → `/docs/api` | The API page and its redirect | Yes | Old links break |
+| `/records` and `/records/<board>`: `highest-scores`, `highest-combined-scores`, `highest-losing-scores`, `highest-auto-scores`, `highest-teleop-scores`, `highest-endgame-scores`, `biggest-upsets`, `biggest-blowouts`, `closest-playoff-finishes`, `best-records`, `win-rate-against-expectation`, `win-streaks`, `most-matches-played`, `epa-leaders`, `most-unpredictable-events`, `best-team-of-each-region`, `strongest-countries`, `districts-against-regionals` | Records page and one address per board | Yes; shared in team chats | Each rename needs a redirect |
+| `year` (a year or `all`), `week`, `country`, `state`, `district`, `playoff`, `side`, `part` on board addresses | What a shared board link keeps | Yes | Old links lose their scope |
+| Noteworthy links → `/records/highest-scores` (choice 9) | Redirect | Yes | Old links land on Matches |
+| `#playoff-matches`, `#elim-matches` kept | Event tab address | Yes | Old links open the first tab |
+| `district=norcal`, `district=socal` | Filter values in site and API addresses | Yes | Shared links and API clients break |
+| Blog heading anchors | Help link targets | While linked | Links land at the top of the post |
+| API: added fields for new match names, round and half, California half; alliance field filled | API values | Yes | App authors' programs break |
+| CSV download: `#` first, rows in sort order | Changed file | Yes | Spreadsheets shift |
+| Home page file; last-check stamp; icon pictures and indexes; single team icons; record files; top 100 and Noteworthy files for every past season | Prepared files and records | No | Pages fall back or show placeholders |
+| Event time zone, playoff format, FIRST code, dated webcasts, city; alliance lists, chips, rounds, Win Event; team city, postal code and California half | Stored fields | Yes | Their items lose their data |
+| Followed events; home page filters; Show team icons | Remembered in the browser | Per device | Readers lose their choices |
+
+## Differences from the site as built
+
+Labels that change:
+
+- "Elim Matches" → "Playoff Matches"; "Elims Only" → "Playoffs Only"; "Elims Ongoing" →
+  "Playoffs Ongoing" on the site; "Quals vs Elims" in the blog → playoff wording.
+- Playoff match names on the site ("Semis 4-1" → "Playoff Match 4").
+- Alliances tab "Rank" → "Alliance" ("Division" at division events).
+- "Highest Clean Scores" → "Highest scores"; "Highest Combined Clean Scores" → "Highest
+  combined scores"; the losing, auto, teleop and endgame boards lose their capitals.
+- Events page "Show More" → "Show all N" and "Show first 50".
+- "Norm EPA" → "Normalized EPA" everywhere.
+- The header gains "Records"; the phone menu gains "Records" and "API".
+
+## What is not known
+
+Only what bears on a decision; the rest is in the implementation overview.
+
+- How the mirror behaves in a competition week with the home page as the most opened page
+  (choice 5).
+- How the phone layouts feel on a real phone (choices 11 and 12).
+- How long each past-season reprocess pauses the refresh: one run measured on
+  Tue 2026-07-21; the length for each season, and for 2017 to 2024, is not measured.
+- Whether TBA marks a finished alliance list complete (item 1).
+- Why the mirror's offseason ranks differ from TBA's (choice 16), and whether Ranking Score
+  and RPs share the record's cause (item 15, believed).
+- Whether FIRST's California rule is unchanged for 2027 (choice 7).
+- How many outside programs parse the API's playoff names (choice 13).
+- Whether FRC Colors' author objects (choice 15).
+
+## Supporting documents
+
+| Document | What it holds |
+|---|---|
+| [Implementation overview](2026-12-07-community-round-1/implementation-overview.md) | For the builder: each item's notes, owners of shared rules, prepared files, rollout, outside systems and their stand-ins, tests, and unknowns that bear on no decision |
+| [Finished pages index](2026-12-07-community-round-1/notes/final.md) | Every finished-page picture, its state, and the figure corrections |
+| [Help text](2026-12-07-community-round-1/notes/help-content.md) | The full text of the 23 written help panels and their blog anchors |
+| [Silent degradation](2026-12-07-community-round-1/notes/silent-degradation.md) | The investigation behind items 16 and 17, with the build detail of item 17's changes |
+| [Playoffs, alliances, EPA Change, quick links](2026-12-07-community-round-1/notes/matches.md) | Design note for items 1, 8, 9 and 12, with every playoff format |
+| [Home page](2026-12-07-community-round-1/notes/home.md), [help](2026-12-07-community-round-1/notes/help.md), [records](2026-12-07-community-round-1/notes/records.md), [icons](2026-12-07-community-round-1/notes/icons.md), [API page, Events, NorCal](2026-12-07-community-round-1/notes/small.md) | The other design notes |
+| [Recorded TBA answers for the FIRST Israel Off Season](2026-12-07-community-round-1/evidence/tba-2026isios/) | Matches, alliances and rankings recorded Tue 12-08 from 00:35 to 01:23 |
+| [Community wishlist](../research/2026-12-07-community-wishlist.md) | Who asked for what, from two years of Chief Delphi threads |
+| [Match 13, scouting, phones](../research/2026-12-07-match13-scouting-phone-scores.md) | Answers to your follow-up questions, including leaderboards and phones |

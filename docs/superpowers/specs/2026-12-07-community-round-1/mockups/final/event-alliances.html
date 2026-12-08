@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alliances - 2026 FIRST California Northern State Championship - Statbotics (composite mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<script src="final.js"></script>
+<style>
+  /* from the matches designer's before-playoffs.html */
+  .al-wrap { overflow-x: auto; scrollbar-width: none; }
+  .al-wrap::-webkit-scrollbar { display: none; }
+  .it th.sticky, .it td.sticky { position: sticky; left: 0; background: #fff; }
+  .win-ev { font-weight: 700; }
+  .it td a { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+    <div id="title"></div>
+    <div id="tabs"></div>
+    <div class="panel" id="panel"></div>
+  </div>
+</div>
+<script>
+// Composite of: matches designer's Alliances tab after selection, before the schedule
+// (before-playoffs.html#alliances, data.js), the icons designer's team icons (the
+// Alliances table is a team list, without a # column), the help designer's help button.
+// Moment shown: Sun 04-12, after alliance selection, before Playoff Match 1 (1:35 PM).
+document.getElementById("hdr").innerHTML = siteHeaderFinal("Events");
+document.getElementById("title").innerHTML = eventTitle("2026 FIRST California Northern S...", [
+  { kind: "tba", href: "https://www.thebluealliance.com/event/2026cancmp", aria: "The Blue Alliance: event page" },
+  { kind: "first", href: "https://frc-events.firstinspires.org/2026/cancmp", aria: "FIRST: official event page" },
+  { kind: "webcast", href: "https://www.thebluealliance.com/gameday/2026cancmp", aria: "Webcast: watch live on The Blue Alliance GameDay", live: true },
+]);
+const TABS = ["Insights", "Breakdown", "Bubble Chart", "Qual Matches", "Alliances", "Playoff Matches", "Figures", "Simulation", "SOS"];
+document.getElementById("tabs").innerHTML = tabsRow(TABS, "Alliances");
+const A = DATA.cancmp_alliances;
+const fmtWin = (v) => (v >= 99.5 ? "&gt;99%" : v < 1 ? "&lt;1%" : Math.round(v) + "%");
+const tcell = (t) => `<td><div class="numcell">${ti(t)}<a href="#">${t}</a></div></td>`;
+const rows = A.map((a) => `
+  <tr>
+    <td class="sticky">${a.n}</td>
+    ${tcell(a.teams[0])}${tcell(a.teams[1])}${tcell(a.teams[2])}<td></td>
+    <td class="win-ev">${fmtWin(a.win_event)}</td>
+    <td><span class="epa-pill ${pctClass(a.total, P2026, 2.5)}">${Math.round(a.total)}</span></td>
+    <td><span class="epa-pill ${pctClass(a.epas[0], P2026)}">${a.epas[0]}</span></td>
+    <td><span class="epa-pill ${pctClass(a.epas[1], P2026)}">${a.epas[1]}</span></td>
+    <td><span class="epa-pill ${pctClass(a.epas[2], P2026)}">${a.epas[2]}</span></td>
+    <td>0</td><td>&ndash;</td>
+  </tr>`).join("");
+document.getElementById("panel").innerHTML = `
+  <div class="headline mb-4"><div class="ttl text-2xl font-bold">Alliance Insights</div>${helpBtn()}</div>
+  <p class="note mb-4">Win Event: each alliance's chance to win the playoffs, from the same EPA predictions as every match, played through the whole bracket. EPA is each team's rating after qualifications.</p>
+  <div class="al-wrap"><table class="it mx-auto">
+    <thead><tr><th class="sticky">Alliance</th><th>Captain</th><th>Pick 1</th><th>Pick 2</th><th>Pick 3</th><th>Win Event</th><th>Total EPA</th><th>Captain EPA</th><th>Pick 1 EPA</th><th>Pick 2 EPA</th><th>Pick 3 EPA</th><th>Record</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+const on = document.querySelector(".tabs .t.on");
+if (window.innerWidth < 768) on.parentElement.scrollLeft = on.offsetLeft - 130;
+// Help panel text: help designer, event page, Alliances tab (help-content.md).
+helpPanel("Alliance Insights", `
+  <p>The playoff alliances, in seed order (Rank).</p>
+  <p><b>Total EPA</b> adds the captain, the first pick and the stronger of the second and third picks, because only three robots play in a match. Each team's EPA is the one it left the event with. At the 2026 California Northern State Championship, alliance 1 (254, 1323, 6238) had a Total EPA of 773 and won the event.</p>
+  <p><b>Record</b> is the alliance's playoff wins, losses and ties, from The Blue Alliance.</p>
+  <p><b>Colours.</b> Team EPA cells use the season colour key. Total EPA is compared with 2.5 times the single-team cut-offs.</p>
+  <p><b>Alliance Bar Chart</b> stacks each alliance's captain, first pick and second pick EPA.</p>`);
+</script>
+</body>
+</html>

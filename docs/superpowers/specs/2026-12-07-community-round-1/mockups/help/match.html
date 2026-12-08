@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match page: help button and panel (mockup)</title>
+<link rel="stylesheet" href="site.css">
+<style>
+.rs{display:flex;align-items:center;height:38px;border:1px solid hsl(0,0%,80%);border-radius:4px;background:#fff;color:hsl(0,0%,20%);font-size:16px}
+.rs .v{flex:1;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs .v.ph{color:#a0aec0}
+.rs .sep{width:1px;align-self:stretch;margin:8px 0;background:hsl(0,0%,80%)}
+.rs .ch{width:36px;display:flex;justify-content:center;color:hsl(0,0%,80%)}
+.rs .ch svg{width:20px;height:20px}
+.arrow{width:36px;height:36px;color:#3b82f6}
+.arrow.off{color:#fff}
+
+/* Heading row with the help button at its right end; the heading stays centred */
+.head-row{width:100%;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:32px 0 16px}
+.head-row .r{justify-self:end}
+
+/* ---------- The help pattern ---------- */
+.help-btn{display:inline-flex;align-items:center;gap:4px;height:40px;padding:0 10px 0 6px;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
+.help-btn svg{width:24px;height:24px}
+.help-btn:hover{background:#eff6ff}
+.help-backdrop{position:fixed;inset:0;background:rgba(17,24,39,.35);z-index:60;display:none}
+.help-panel{position:fixed;z-index:61;display:none;flex-direction:column;background:#fff;color:#1f2937;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+body.help-open .help-backdrop{display:block}
+body.help-open .help-panel{display:flex}
+@media (min-width:768px){
+  .help-panel{top:0;right:0;bottom:0;width:420px;border-left:1px solid #e5e7eb}
+  .help-grab{display:none}
+}
+@media (max-width:767px){
+  .help-panel{left:0;right:0;bottom:0;max-height:85vh;border-radius:16px 16px 0 0}
+  body.help-open{overflow:hidden}
+}
+.help-grab{width:40px;height:4px;border-radius:2px;background:#d1d5db;margin:8px auto 0}
+.help-head{display:flex;align-items:flex-start;padding:12px 8px 10px 20px;border-bottom:1px solid #e5e7eb}
+.help-head .t{flex:1;min-width:0}
+.help-eyebrow{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#6b7280}
+.help-head h2{margin:2px 0 0;font-size:20px;line-height:28px;font-weight:600}
+.help-close{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border:0;border-radius:.5rem;background:none;color:#4b5563;cursor:pointer}
+.help-close:hover{background:#f3f4f6}
+.help-close svg{width:24px;height:24px}
+.help-body{overflow-y:auto;padding:4px 20px 16px;font-size:14px;line-height:22px;color:#374151}
+.help-body p{margin:12px 0 0}
+.help-body b{color:#1f2937;font-weight:600}
+.help-body .more{white-space:nowrap}
+.help-foot{border-top:1px solid #e5e7eb;padding:12px 20px;font-size:14px;color:#374151}
+@media (max-width:767px){.help-foot{padding-bottom:20px}}
+</style>
+</head>
+<body>
+<div id="__next"><div class="min-h-screen flex flex-col bg-white text-gray-800">
+
+<div class="w-full flex flex-col shadow-md text-gray-100" style="background:#343A40">
+ <div class="body-font sticky top-0 z-50 px-4 py-3 flex">
+  <a class="flex items-center gap-2 text-xl font-thin mr-8" href="#"><img alt="logo" width="30" height="30" src="circ_favicon.ico">Statbotics</a>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Teams</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Events</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin"><a href="#">Matches</a></div>
+  <div class="hidden md:flex items-center ml-4"><p class="h-auto text-base text-gray-300 font-thin">Misc</p></div>
+  <div class="flex-grow"></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">API</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Blog</a></div>
+  <svg viewBox="0 0 16 16" class="no_hover_icon mr-4 text-gray-300" fill="currentColor"><path d="M3 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
+  <div class="hidden md:flex items-center"><div class="rs" style="width:240px;font-size:12px"><span class="v ph">Search Teams and Events</span><span class="sep"></span><span class="ch"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"/></svg></span></div></div>
+  <div class="md:hidden flex ml-auto items-center"><svg viewBox="0 0 512 512" class="w-6 h-6" fill="currentColor"><path d="M32 96v64h448V96H32zm0 128v64h448v-64H32zm0 128v64h448v-64H32z"/></svg></div>
+ </div>
+</div>
+
+<div class="w-full h-full p-4"><div class="container mx-auto">
+ <div class="w-full flex flex-row justify-center items-center mb-4">
+  <svg class="arrow mr-4 md:mr-16" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M15 8a.5.5 0 0 0-.5-.5H2.707l3.147-3.146a.5.5 0 1 0-.708-.708l-4 4a.5.5 0 0 0 0 .708l4 4a.5.5 0 0 0 .708-.708L2.707 8.5H14.5A.5.5 0 0 0 15 8z"/></svg>
+  <div class="flex flex-row flex-wrap items-end justify-center"><p class="text-3xl lg:text-4xl">Qual 25</p><a class="lg:text-2xl ml-2 text_link" href="#">FIRST California Northern State Champ...</a></div>
+  <svg class="arrow ml-4 md:ml-16" viewBox="0 0 16 16" fill="currentColor"><path fill-rule="evenodd" d="M1 8a.5.5 0 0 1 .5-.5h11.793l-3.147-3.146a.5.5 0 0 1 .708-.708l4 4a.5.5 0 0 1 0 .708l-4 4a.5.5 0 0 1-.708-.708L13.293 8.5H1.5A.5.5 0 0 1 1 8z"/></svg>
+ </div>
+ <div class="w-full flex flex-row flex-wrap justify-center">
+  <div class="w-full flex flex-col items-center">
+   <!-- The page's first heading line carries the help button at its right end -->
+   <div class="head-row" id="summary-head">
+    <span></span>
+    <p class="text-3xl">Summary</p>
+    <span class="r"><button class="help-btn" type="button" aria-haspopup="dialog" onclick="openHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>Help</button></span>
+   </div>
+   <div class="w-full flex flex-col md:flex-row justify-center gap-4 md:gap-16">
+    <div class="flex flex-col items-center">
+     <div class="flex text-3xl"><p class="data text-red-500 font-bold">835</p><p class="mx-2">-</p><p class="data text-blue-500">200</p></div>
+     <div class="mt-4 text-lg flex">Projected Winner: <p class="ml-2 text-red-500">RED</p></div>
+    </div>
+    <div class="h-full w-1 bg-gray-300"></div>
+    <div class="flex flex-col items-center">
+     <div class="flex text-3xl"><p class="data text-red-500">100%</p></div>
+     <div class="mt-4 text-lg flex">Win Probability</div>
+    </div>
+    <div class="h-full w-1 bg-gray-300"></div>
+    <div class="flex flex-col items-center">
+     <div class="flex text-3xl"><p class="data text-red-500 font-bold">617</p><p class="mx-2">-</p><p class="data text-blue-500">294</p></div>
+     <div class="mt-4 text-lg flex">Actual Winner: <p class="ml-2 text-red-500">RED</p></div>
+    </div>
+   </div>
+  </div>
+  <div class="w-full flex flex-col justify-center items-center">
+   <p class="text-2xl lg:text-3xl mt-8 mb-4">Match Breakdown</p>
+   <div class="w-full overflow-x-scroll md:overflow-x-auto lg:flex lg:justify-center">
+    <div class="text-sm"><table>
+     <thead class="border-b-2"><tr id="hdr"></tr></thead>
+     <tbody id="rows"></tbody>
+    </table></div>
+   </div>
+   <div class="w-full flex flex-wrap justify-center items-center text-xs mt-4"><p class="text-sm">Key (Percentile):</p><div class="flex"><span class="text-red-700 bg-red-100 p-1 ml-2 rounded lg:rounded-lg">0 - 25</span><span class="text-gray-800 p-1 ml-2 rounded">25 - 75</span><span class="text-green-800 bg-green-50 p-1 ml-2 rounded lg:rounded-lg">75 - 90</span><span class="text-green-800 bg-green-100 p-1 ml-2 rounded lg:rounded-lg">90 - 99</span><span class="text-blue-800 bg-blue-200 p-1 ml-2 rounded lg:rounded-lg">99 - 100</span></div></div>
+  </div>
+ </div>
+</div></div>
+</div></div>
+
+<div class="help-backdrop" onclick="closeHelp()"></div>
+<aside class="help-panel" role="dialog" aria-modal="true" aria-labelledby="help-title">
+ <div class="help-grab"></div>
+ <header class="help-head"><div class="t"><div class="help-eyebrow">Help</div><h2 id="help-title">Match</h2></div>
+  <button class="help-close" type="button" aria-label="Close help" onclick="closeHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></header>
+ <div class="help-body">
+  <p>What Statbotics predicted for this match, and what happened.</p>
+  <p><b>Summary</b> shows the predicted score, the favourite's chance of winning and the final score. A predicted score is three EPAs added up, plus an allowance for penalty points (about 4% in 2026). The chance comes from the gap between predicted scores: in 2026 a 30-point gap meant about 61%, a 100-point gap about 81%. 100% means 99.5% or more, not a certainty.</p>
+  <p><b>Match Breakdown.</b> Each team column is that team's EPA going into the match (for a match not yet played, its EPA today). Predicted adds up the three teams; Actual is the official score. Fouls is penalty points awarded to the alliance. RP1, RP2 and RP3 are the season's bonus ranking points (Energized RP, Supercharged RP, Traversal RP). In those rows Predicted is the chance of earning it and Actual is 1 if the alliance did.</p>
+  <p><b>Colours.</b> Team cells use the key below the table. Predicted and Actual use three times those cut-offs, the level of three such teams together.</p>
+  <p><b>Why EPA can fall after a win.</b> EPA follows points, not wins. In Qual 25 at the 2026 California Northern State Championship, red (6962, 254, 1678) won 617 to 294 but fell far short of its predicted 835, so each red team's EPA dropped 14.2. Blue lost but scored about 100 more than its three EPAs, so each blue team's rose 6.7. <a class="text_link more" href="#">How EPA works</a></p>
+ </div>
+ <footer class="help-foot">New to EPA? <a class="text_link" href="#">Read the short introduction</a></footer>
+</aside>
+
+<script>
+// Real data: 2026cancmp_qm25 from the mirror's API (pre-match EPAs, prediction, result).
+var C=["text-red-700 bg-red-100","text-gray-800","text-green-800 bg-green-50","text-green-800 bg-green-100","text-blue-800 bg-blue-200"];
+var P={Auto:[5.57,14.17,24.74,52.65],Teleop:[10.02,37.8,69.31,127.87],Endgame:[5.88,18.66,33.11,58.4],Total:[22.43,71.16,126.21,230.66]};
+function epaC(v,p,m){return v<m*p[0]?C[0]:v<m*p[1]?C[1]:v<m*p[2]?C[2]:v<m*p[3]?C[3]:C[4];}
+function rpC(v){return v<0.5?C[1]:v<0.75?C[2]:v<=1?C[3]:C[4];}
+// columns: red1 red2 red3 redPred redActual | name | blueActual bluePred blue3 blue2 blue1
+var rows=[
+["Auto",22.5,61.6,71.6,156,73,58,40,12.1,21.7,5.9],
+["Teleop",87.8,198.4,168.3,454,399,165,101,31,71.3,-0.9],
+["Endgame",30.5,87.7,76.7,195,120,71,52,18.9,28.4,4.8],
+["Fouls","N/A","N/A","N/A",30,25,0,7,"N/A","N/A","N/A"],
+["RP1",0.45,0.7,0.79,1,1,1,0.62,0.33,0.49,-0.2],
+["RP2",0.07,0.89,0.97,1,1,0,0.05,-0.2,0.07,-0.1],
+["RP3",-0.34,-0.34,-0.34,0,0,0,0,-0.34,-0.34,-0.34],
+["Total",140.8,347.7,316.5,835,617,294,200,62.1,121.3,9.8]];
+var mult=[1,1,1,3,3,3,3,1,1,1];
+function cls(name,v,m){if(typeof v==="string"||name==="Fouls")return C[1];if(name.indexOf("RP")===0)return rpC(v);return epaC(v,P[name],m);}
+function td(inner,extra){return '<td class="w-24 py-2 '+(extra||"")+'">'+inner+'</td>';}
+function val(name,v,m){return '<div class="w-22 h-full flex justify-center items-center"><div class="'+cls(name,v,m)+' data w-12 px-2 py-1 rounded-lg mx-auto">'+v+'</div></div>';}
+function tl(t){return '<div class="mx-auto h-full flex justify-center items-center text-sm w-16 md:w-20"><a class="text_link" href="#">'+t+'</a></div>';}
+document.getElementById("hdr").innerHTML=
+ '<th class="w-24 p-2 bg-red-200 rounded-tl-lg">'+tl(6962)+'</th><th class="w-24 p-2 bg-red-200">'+tl(254)+'</th><th class="w-24 p-2 bg-red-200">'+tl(1678)+'</th>'+
+ '<th class="w-24 p-2 bg-red-200">Predicted</th><th class="w-24 p-2 bg-red-200">Actual</th><th class="w-24 p-2 bg-gray-100"></th>'+
+ '<th class="w-24 p-2 bg-blue-200">Actual</th><th class="w-24 p-2 bg-blue-200">Predicted</th>'+
+ '<th class="w-24 p-2 bg-blue-200">'+tl(1072)+'</th><th class="w-24 p-2 bg-blue-200">'+tl(6238)+'</th><th class="w-24 p-2 bg-blue-200 rounded-tr-lg">'+tl(6665)+'</th>';
+var h="";rows.forEach(function(r){var n=r[0];var tot=n==="Total";
+ h+='<tr class="text-center h-full '+(tot?"font-bold bg-gray-300":"hover:bg-blue-100")+'">';
+ for(var i=1;i<=5;i++){h+=td(val(n,r[i],mult[i-1]),(i===4?"border-l-2 border-r-2":"")+(tot&&i===1?" rounded-bl-lg":""));}
+ h+=td(n,"border-l-2 border-r-2");
+ for(var j=6;j<=10;j++){h+=td(val(n,r[j],mult[j-1]),(j===7?"border-l-2 border-r-2":"")+(tot&&j===10?" rounded-br-lg":""));}
+ h+='</tr>';});
+document.getElementById("rows").innerHTML=h;
+function openHelp(){document.body.classList.add("help-open");}
+function closeHelp(){document.body.classList.remove("help-open");}
+document.addEventListener("keydown",function(e){if(e.key==="Escape")closeHelp();});
+function fromHash(){if(location.hash==="#help")openHelp();else closeHelp();}
+window.addEventListener("hashchange",fromHash);fromHash();
+</script>
+</body>
+</html>

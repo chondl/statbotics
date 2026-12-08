@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026 FIRST Israel Off Season - Statbotics (composite mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="mock.js"></script>
+<script src="final.js"></script>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+ <div id="hdr"></div>
+ <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+  <div id="title"></div>
+  <div id="tabs"></div>
+  <div class="w-full flex-grow pt-4 px-4 shadow">
+   <div class="w-full flex flex-col justify-center items-center">
+    <div class="w-full md:w-fit md:max-w-full text-sm mb-4">
+     <div id="titlebar"></div>
+     <div class="h-2"></div>
+     <div class="overflow-x-scroll overflow-y-hidden scrollbar-hide" id="scroller">
+      <div class="text-sm"><table>
+       <thead class="border-b-2 border-gray-800"><tr id="head"></tr></thead>
+       <tbody id="rows"></tbody>
+      </table></div>
+     </div>
+     <div class="w-full h-10 flex items-center justify-center gap-2 mt-4 text-xs" id="pager"></div>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+<script>
+// Item 15 (offseason records) on the event page, with the round's other changes.
+// Moment: Tue 2026-12-08 00:50 PT, last day of the event, 51 of 54 qualification matches played.
+// Rank, Record, Ranking Score and RPs: The Blue Alliance's rankings for 2026isios, read then.
+// EPA columns: the mirror's team events for 2026isios, read Tue 2026-12-08 00:38 PT.
+// Fields: team, name, Rank, Ranking Score, Normalized EPA, EPA, Auto, Teleop, Endgame,
+// Energized RP EPA, Supercharged RP EPA, Traversal RP EPA, Record, RPs.
+const R = [
+[1690, "Orbit", 1, "4.88", 1895, 293.7, 48.1, 194.3, 51.2, 0.76, 0.78, -0.34, "8-0-0", 39],
+[1574, "MisCar", 2, "4.22", 1708, 177.9, 14.6, 106.4, 56.9, 0.43, 0.25, -0.34, "8-1-0", 38],
+[2630, "Thunderbolts", 3, "4.14", 1810, 241.1, 56.7, 138.1, 46.4, 0.61, 0.33, -0.23, "6-1-0", 29],
+[4590, "GreenBlitz", 4, "4.12", 1728, 190.3, 27.9, 121.2, 41.2, 0.38, 0.37, -0.34, "7-1-0", 33],
+[4744, "Da Vinci", 5, "3.75", 1691, 167.0, 40.7, 99.6, 26.7, 0.21, 0.11, -0.34, "7-1-0", 30],
+[2231, "OnyxTronix", 6, "3.67", 1853, 267.8, 62.6, 148.1, 57.1, 0.65, 0.5, -0.34, "6-3-0", 33],
+[5951, "Makers Assemble", 7, "3.11", 1705, 176.1, 29.6, 104.9, 41.6, 0.33, 0.25, -0.34, "6-3-0", 28],
+[7039, "❌⭕", 8, "3.00", 1628, 117.5, 25.5, 64.0, 28.0, 0.34, 0.11, -0.23, "6-3-0", 27],
+[5614, "Team Sycamore", 9, "2.75", 1678, 156.8, 26.6, 88.3, 42.0, 0.4, 0.13, -0.34, "4-4-0", 22],
+[5990, "TRIGON", 10, "2.71", 1623, 114.6, 30.5, 62.4, 21.6, 0.29, -0.13, -0.34, "5-2-0", 19],
+];
+const P = {total:[22.43,71.16,126.21,230.66],auto:[5.57,14.17,24.74,52.65],tele:[10.02,37.8,69.31,127.87],end:[5.88,18.66,33.11,58.4]};
+const C = ["text-red-700 bg-red-100","text-gray-800","text-green-800 bg-green-50","text-green-800 bg-green-100","text-blue-800 bg-blue-200"];
+const epaC = (v,p) => v<p[0]?C[0]:v<p[1]?C[1]:v<p[2]?C[2]:v<p[3]?C[3]:C[4];
+const rpC = (v) => v<0.5?C[1]:v<0.75?C[2]:v<=1?C[3]:C[4];
+const f1 = (v) => (Math.round(v*10)/10).toString();
+
+document.getElementById("hdr").innerHTML = siteHeaderFinal("Events");
+// Quick links: no FIRST link (FIRST does not list this event); Webcast is live on its last day.
+document.getElementById("title").innerHTML = eventTitle("2026 FIRST Israel Off Season", [
+  { kind: "tba", href: "https://www.thebluealliance.com/event/2026isios", aria: "The Blue Alliance: event page" },
+  { kind: "webcast", href: "https://www.thebluealliance.com/gameday/2026isios", aria: "Webcast: watch live on The Blue Alliance GameDay", live: true },
+]);
+document.getElementById("tabs").innerHTML = tabsRow(["Insights", "Breakdown", "Bubble Chart", "Qual Matches", "Figures", "Simulation", "SOS"], "Insights");
+document.getElementById("titlebar").innerHTML = tableTitleBar("Team Insights");
+const HEAD = ["Number","Name","Rank","Ranking Score","Normalized EPA","EPA","Auto EPA","Teleop EPA","Endgame EPA","Energized RP EPA","Supercharged RP EPA","Traversal RP EPA","Record","RPs"];
+document.getElementById("head").innerHTML =
+  `<th class="posh px-1 md:px-2 py-2" title="Position in this list as sorted and filtered">#</th>` +
+  HEAD.map((h) => `<th class="px-1 md:px-2 py-2">${h}</th>`).join("");
+const cell = (x, hl) => `<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center"${hl ? ' style="font-weight:700"' : ""}>${x}</div></td>`;
+const vchip = (v,c) => `<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center"><div class="${c} w-12 px-2 py-1 rounded-lg">${v}</div></div></td>`;
+document.getElementById("rows").innerHTML = R.map((r,i) => `<tr class="text-center h-14 md:hover:bg-blue-100">
+  <td class="py-2"><div class="poscell">${i+1}</div></td><td class="py-2">${numCell(r[0])}</td>
+  <td class="py-2"><div class="mx-auto h-full flex justify-center items-center text-sm w-24 md:w-32"><a class="text_link" href="#">${r[1]}</a></div></td>
+  ${cell(r[2])}${cell(r[3])}${cell(r[4])}${vchip(f1(r[5]),epaC(r[5],P.total))}${vchip(f1(r[6]),epaC(r[6],P.auto))}${vchip(f1(r[7]),epaC(r[7],P.tele))}${vchip(f1(r[8]),epaC(r[8],P.end))}
+  ${vchip(r[9],rpC(r[9]))}${vchip(r[10],rpC(r[10]))}${vchip(r[11],rpC(r[11]))}${cell(r[12])}${cell(r[13])}</tr>`).join("");
+document.getElementById("pager").innerHTML = `<div class="flex gap-2 items-center"><div>Rows / Page:</div><div style="width:80px">${fsel("10", true, "sm")}</div></div><span class="flex items-center">1 - 10 of 38</span><div><button class="border rounded py-1 px-2 mr-2 opacity-50">&lt;</button><button class="border rounded py-1 px-2">&gt;</button></div>`;
+// On a phone, scroll the table to its right end so Record and RPs are in view, as in the
+// "today" picture beside it.
+if (window.innerWidth < 768 && location.hash !== "#left") { const s = document.getElementById("scroller"); s.scrollLeft = s.scrollWidth; }
+helpPanel("Team Insights", `<p>The event Insights panel; see the 2026 California Northern State Championship mockup.</p>
+  <p><b>Offseason events.</b> Each team starts an offseason event from its end-of-season EPA, and its EPA moves only inside that event. Offseason matches never change a team's season EPA, record or rank, because those events often change the rules.</p>`);
+</script>
+</body>
+</html>

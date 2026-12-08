@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Records: Biggest upsets - Statbotics (composite mockup)</title>
+<!-- Composite: the records designer's board (records/upsets.html: page, tabs, board buttons,
+     filters, board header, value column, data) with the matches designer's match rows (mock.css,
+     mock.js: playoff names, alliance chips, and on a phone the phone match row with the record
+     value in its value column), and the help designer's help button. -->
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="mock.js"></script>
+<script src="final.js"></script>
+<style>
+@font-face { font-family: "Roboto"; font-weight: 400; src: url(fonts/roboto-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Roboto"; font-weight: 400; src: url(fonts/roboto-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: Roboto, sans-serif; color: #1f2937; background: #fff; font-size: 16px; }
+a { color: inherit; text-decoration: none; }
+/* records designer's page, header, tabs, board buttons, filters and board header */
+.nav { background: #343A40; color: #f3f4f6; height: 64px; display: flex; align-items: center; padding: 0 16px;
+  box-shadow: 0 4px 6px -1px rgba(0,0,0,.1), 0 2px 4px -2px rgba(0,0,0,.1); }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 300; margin-right: 32px; }
+.brand img { width: 30px; height: 30px; }
+.navlink { color: #d1d5db; font-weight: 300; margin-right: 16px; }
+.navlink.cur { color: #f3f4f6; }
+.grow { flex-grow: 1; }
+.dots { color: #d1d5db; margin-right: 16px; letter-spacing: 1px; font-size: 18px; }
+.search { width: 240px; height: 38px; background: #fff; border: 1px solid #ccc; border-radius: 4px; color: #808080;
+  font-size: 12px; display: flex; align-items: center; padding-left: 10px; margin-right: 8px; }
+.burger { display: none; width: 22px; }
+.burger i { display: block; height: 3px; background: #f3f4f6; margin: 4px 0; border-radius: 1px; }
+.pagehead { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 32px 0 16px; }
+.select { height: 38px; border: 1px solid #ccc; border-radius: 4px; background: #fff; display: inline-flex; align-items: center;
+  font-size: 16px; color: #1f2937; }
+.select .v { padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.select .sep { width: 1px; align-self: stretch; margin: 8px 0; background: #ccc; flex: none; }
+.select .chev { width: 36px; display: flex; justify-content: center; flex: none; }
+.select.ph .v { color: #9ca3af; font-size: 14px; }
+.pagehead h1 { font-size: 30px; font-weight: 400; margin: 0; }
+.wrap { margin: 0 16px 32px; }
+.rtabs { display: flex; font-size: 16px; }
+.tab { padding: 8px 20px; color: #3b82f6; border: 1px solid transparent; border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
+.tab.on { color: #1f2937; border-color: #e5e7eb; border-bottom-color: transparent; border-radius: 4px 4px 0 0; }
+.tabfill { flex-grow: 1; border-bottom: 1px solid #e5e7eb; }
+.rpanel { border: 1px solid #e5e7eb; border-top: 0; padding: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.bchip { height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid #d1d5db; font-size: 14px; color: #374151;
+  display: inline-flex; align-items: center; white-space: nowrap; }
+.bchip.on { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+.picker { display: none; }
+.filters { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 0 0 8px; }
+.filters .eye { color: #6b7280; width: 28px; text-align: center; font-size: 18px; }
+.filters .select { width: 144px; justify-content: space-between; }
+.bhead { display: flex; align-items: center; gap: 16px; margin: 16px 0 4px; }
+.bhead h2 { font-size: 24px; font-weight: 700; margin: 0; }
+.btn { height: 36px; padding: 0 12px; border-radius: 4px; background: #3b82f6; color: #fff; font-size: 14px; font-weight: 700;
+  display: inline-flex; align-items: center; border: 0; white-space: nowrap; }
+.def { font-size: 14px; color: #4b5563; margin: 0 0 12px; line-height: 20px; }
+/* the records designer's value column at the left of the match table */
+.board { display: flex; }
+.valcol { width: 135px; flex: none; border: 2px solid #d1d5db; border-right-width: 3px; }
+.valcol div { height: 32px; display: flex; justify-content: center; align-items: center; border-bottom: 1px solid #d1d5db; background: #dcfce7; }
+.valcol .h { background: #f0f0f0; }
+.valcol .vred { color: #ef4444; } .valcol .vblue { color: #2563eb; }
+.board .mt { flex-grow: 1; border-left: 0; min-width: 0; }
+.board .mt .name { min-width: 190px; width: 190px; flex: none; font-size: 15px; }
+.board .mt .hdr .h-name { min-width: 190px; width: 190px; flex: none; }
+.more2 { display: none; }
+.foot { font-size: 14px; color: #4b5563; margin: 12px 0 0; }
+.phoneboard { display: none; }
+.phoneboard .grp { justify-content: flex-start; text-align: left; }
+.phoneboard .grp .rk { font-weight: 700; margin-right: 6px; }
+.phoneboard .grp .ev { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.vchg { color: #1f2937; background: #dcfce7; }
+.footer { text-align: center; font-size: 14px; color: #6b7280; padding: 24px 0 32px; }
+@media (max-width: 767px) {
+  .navlink, .search { display: none; }
+  .brand { margin-right: 0; }
+  .burger { display: block; }
+  .pagehead { margin: 20px 0 12px; }
+  .rtabs, .chips { display: none; }
+  .rpanel { border: 0; padding: 0; }
+  .picker { display: flex; width: 100%; height: 44px; margin-bottom: 12px; justify-content: space-between; }
+  .picker .v { font-size: 16px; }
+  .filters { justify-content: flex-start; }
+  .filters .eye { display: none; }
+  .filters .select { width: calc((100% - 16px) / 3); height: 38px; }
+  .filters .select .v { font-size: 13px; padding: 0 6px; }
+  .filters .select .chev { width: 24px; }
+  .foot .dk { display: none; }
+  .bhead h2 { font-size: 20px; }
+  .bhead { gap: 10px; }
+  .board { display: none; }
+  .phoneboard { display: block; }
+  .phoneboard .grp { flex-wrap: nowrap; }
+  .btn.more2 { display: flex; width: 100%; justify-content: center; height: 44px; margin-top: 12px; }
+  .bhead .btn { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="nav">
+  <a class="brand" href="#"><img src="circ_favicon.ico" alt="logo">Statbotics</a>
+  <a class="navlink" href="#">Teams</a><a class="navlink" href="#">Events</a><a class="navlink" href="#">Matches</a>
+  <a class="navlink cur" href="#">Records</a><a class="navlink" href="#">Misc</a>
+  <div class="grow"></div>
+  <a class="navlink" href="#">API</a><a class="navlink" href="#">Blog</a>
+  <span class="dots">&#8226;&#8226;&#8226;</span>
+  <div class="search">Search Teams and Events</div>
+  <div class="burger"><i></i><i></i><i></i></div>
+</div>
+
+<div class="pagehead">
+  <span class="select"><span class="v">2026</span><span class="sep"></span><span class="chev"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="#ccc" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg></span></span>
+  <h1>Records</h1>
+</div>
+
+<div class="wrap">
+  <div class="rtabs"><a class="tab" href="records-entry.html">All records</a><a class="tab on" href="#">Match records</a><a class="tab" href="records-luck.html">Team records</a><a class="tab" href="#">Event and region records</a><div class="tabfill"></div></div>
+  <div class="rpanel">
+    <div class="chips">
+      <a class="bchip" href="#">Highest scores</a><a class="bchip" href="#">Highest combined scores</a><a class="bchip" href="#">Highest losing scores</a>
+      <a class="bchip" href="#">Highest auto scores</a><a class="bchip" href="#">Highest teleop scores</a><a class="bchip" href="#">Highest endgame scores</a>
+      <a class="bchip on" href="#">Biggest upsets</a><a class="bchip" href="#">Biggest blowouts</a><a class="bchip" href="#">Closest playoff finishes</a>
+    </div>
+    <span class="select picker"><span class="v">Biggest upsets</span><span class="sep"></span><span class="chev"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="#999" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg></span></span>
+    <div class="filters" id="filters"></div>
+
+    <div class="bhead"><h2>Biggest upsets</h2><button class="btn">Show More</button><span id="help" style="margin-left:auto"></span></div>
+    <p class="def">Matches won by the alliance the site gave the lowest chance of winning before the match. The first column is that chance. Matches with a disqualified team are left out; equal chances list the earlier match first.</p>
+
+    <div class="board"><div class="valcol" id="valcol"><div class="h">Win Chance</div></div><div id="desk" style="flex-grow:1;min-width:0"></div></div>
+    <div class="phoneboard" id="phone"></div>
+    <button class="btn more2">Show More</button>
+    <p class="foot">Showing 10 of 30.<span class="dk"> A red Win Pred cell means the site's pick lost, as in every match table on the site.</span></p>
+  </div>
+</div>
+<div class="footer">Powered by The Blue Alliance | Sponsored by WCP</div>
+<script>
+const CH = '<svg width="20" height="20" viewBox="0 0 20 20"><path fill="#ccc" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg>';
+// "Comp Level" lists All, Quals Only and Playoffs Only (the round's filter name).
+document.getElementById("filters").innerHTML = '<span class="eye">&#128065;&#xFE0E;</span>' +
+  ["Week", "Country", "State", "District", "Comp Level"].map((f) => `<span class="select ph"><span class="v">${f}</span><span class="sep"></span><span class="chev">${CH}</span></span>`).join("");
+document.getElementById("help").innerHTML = helpBtn();
+
+// Real 2026 data from the records designer (mirror API, Mon 12-07 23:44 PT). Fields: event key,
+// event name, match name as The Blue Alliance gives it, red, blue, red score, blue score, red
+// pred, blue pred, red win prob, red alliance number, blue alliance number. Alliance numbers of
+// the playoff rows: The Blue Alliance, read Tue 12-08.
+const D = [
+ ["2026micmp1","FIRST in Michigan State Championship - DTE Energy Foundation Division","Quals 74",[5676,4362,5907],[217,8352,9771],89,201,468,160,0.9897],
+ ["2026cancmp","FIRST California Northern State Championship","Quals 4",[6305,254,1671],[1678,3256,972],637,364,453,747,0.0128],
+ ["2026oncmp2","FIRST Ontario Provincial Championship - Technology Division","Quals 49",[10611,9785,8089],[7558,8884,11270],340,250,273,551,0.0159],
+ ["2026cancmp","FIRST California Northern State Championship","Finals 1",[6238,1323,254],[6665,1678,9470],627,644,842,575,0.9811,1,2],
+ ["2026txfor","FIT District Fort Worth Event","Playoff Match 7",[3005,4153,148],[7503,7119,4206],139,179,364,112,0.9762,1,4],
+ ["2026cascmp","FIRST California Southern State Championship presented by Qualcomm","Quals 32",[3749,1148,3925],[11024,2659,3128],250,240,173,410,0.0289],
+ ["2026ilpe","Central Illinois Regional","Playoff Match 7",[2481,7417,1756],[1736,1625,4096],136,255,454,218,0.9704,1,4],
+ ["2026mimas","FIM District Mason Event presented by Altair","Playoff Match 7",[8374,2137,7166],[8424,7491,3707],45,129,393,164,0.9677,1,4],
+ ["2026hop","Hopper Division","Quals 7",[11270,1014,7287],[4143,761,6152],390,351,214,443,0.033],
+ ["2026mabos","NE District Greater Boston Event","Quals 69",[10156,6731,10973],[2713,88,5459],81,57,136,355,0.0377],
+];
+const rows = D.map(([ek, en, mn, red, blue, rs, bs, rp, bp, p, ra, ba]) => {
+  const redWon = rs > bs;
+  return { ek, en, chance: ((redWon ? p : 1 - p) * 100).toFixed(1) + "%", redWon,
+    m: { name: mn, red, blue, ra, ba, rs, bs, w: redWon ? "red" : "blue", prs: rp, pbs: bp,
+         pw: p >= 0.5 ? "red" : "blue", wp: Math.round(p * 100), video: true } };
+});
+// Computer: value column, then the match table; the match column names the event key and
+// the match, as the Noteworthy boards do ("2026cancmp Finals 1").
+document.getElementById("valcol").insertAdjacentHTML("beforeend",
+  rows.map((r, i) => `<div class="${r.redWon ? "vred" : "vblue"}">${i + 1}. ${r.chance}</div>`).join(""));
+document.getElementById("desk").innerHTML = matchTable([{ rows: rows.map((r) => r.m) }],
+  { nameHtml: (m) => rows.find((r) => r.m === m).ek + " " + m.name });
+// Phone: each record is a group heading (place and event) over one phone match row whose
+// value column holds the record value.
+let ph = `<div class="mt has-chg">${tableHeader({ chg: true }).replace("EPA Change", "Win Chance")}`;
+rows.forEach((r, i) => {
+  ph += `<div class="grp"><span class="rk">${i + 1}.</span><span class="ev">${r.en}</span></div>`;
+  ph += matchRow(r.m, { chg: true }).replace(/<div class="c chg[^"]*">[^<]*<\/div>/,
+    `<div class="c chg vchg">${r.chance}</div>`);
+});
+document.getElementById("phone").innerHTML = ph + "</div>";
+helpPanel("Biggest upsets", `<p>(The Records panels are not written in this round's spec.)</p>`);
+</script>
+</body>
+</html>

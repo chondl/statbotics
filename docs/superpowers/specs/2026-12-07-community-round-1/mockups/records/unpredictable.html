@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Records: Most unpredictable events (proposed) - Statbotics</title>
+<style>
+@font-face { font-family: "Roboto"; font-weight: 400; src: url(fonts/roboto-latin.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Roboto"; font-weight: 400; src: url(fonts/roboto-latin-ext.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1E00-1E9F, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: Roboto, sans-serif; color: #1f2937; background: #fff; font-size: 16px; }
+a { color: inherit; text-decoration: none; }
+.nav { background: #343A40; color: #f3f4f6; height: 64px; display: flex; align-items: center; padding: 0 16px;
+  box-shadow: 0 4px 6px -1px rgba(0,0,0,.1), 0 2px 4px -2px rgba(0,0,0,.1); }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 300; margin-right: 32px; }
+.brand img { width: 30px; height: 30px; }
+.navlink { color: #d1d5db; font-weight: 300; margin-right: 16px; }
+.navlink.cur { color: #f3f4f6; }
+.grow { flex-grow: 1; }
+.dots { color: #d1d5db; margin-right: 16px; letter-spacing: 1px; font-size: 18px; }
+.search { width: 240px; height: 38px; background: #fff; border: 1px solid #ccc; border-radius: 4px; color: #808080;
+  font-size: 12px; display: flex; align-items: center; padding-left: 10px; margin-right: 8px; }
+.burger { display: none; width: 22px; }
+.burger i { display: block; height: 3px; background: #f3f4f6; margin: 4px 0; border-radius: 1px; }
+.pagehead { display: flex; justify-content: center; align-items: center; gap: 12px; margin: 32px 0 16px; }
+.select { height: 38px; border: 1px solid #ccc; border-radius: 4px; background: #fff; display: inline-flex; align-items: center;
+  font-size: 16px; color: #1f2937; }
+.select .v { padding: 0 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.select .sep { width: 1px; align-self: stretch; margin: 8px 0; background: #ccc; flex: none; }
+.select .chev { width: 36px; display: flex; justify-content: center; flex: none; }
+.select.ph .v { color: #9ca3af; font-size: 14px; }
+.select .lab { color: #6b7280; font-size: 13px; margin-right: 4px; }
+.pagehead h1 { font-size: 30px; font-weight: 400; margin: 0; }
+.wrap { margin: 0 16px 32px; }
+.tabs { display: flex; font-size: 16px; }
+.tab { padding: 8px 20px; color: #3b82f6; border: 1px solid transparent; border-bottom: 1px solid #e5e7eb; white-space: nowrap; }
+.tab.on { color: #1f2937; border-color: #e5e7eb; border-bottom-color: transparent; border-radius: 4px 4px 0 0; }
+.tabfill { flex-grow: 1; border-bottom: 1px solid #e5e7eb; }
+.panel { border: 1px solid #e5e7eb; border-top: 0; padding: 16px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.chip { height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid #d1d5db; font-size: 14px; color: #374151;
+  display: inline-flex; align-items: center; white-space: nowrap; }
+.chip.on { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+.picker { display: none; }
+.filters { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 0 0 8px; }
+.filters .eye { color: #6b7280; width: 28px; text-align: center; font-size: 18px; }
+.filters .select { width: 144px; justify-content: space-between; }
+.bhead { display: flex; align-items: center; gap: 16px; margin: 16px 0 4px; }
+.bhead h2 { font-size: 24px; font-weight: 700; margin: 0; }
+.btn { height: 36px; padding: 0 12px; border-radius: 4px; background: #3b82f6; color: #fff; font-size: 14px; font-weight: 700;
+  display: inline-flex; align-items: center; border: 0; white-space: nowrap; }
+.help { width: 22px; height: 22px; border: 1.5px solid #9ca3af; border-radius: 50%; color: #6b7280; font-size: 13px;
+  font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex: none; margin-left: auto; }
+.def { font-size: 14px; color: #4b5563; margin: 0 0 8px; line-height: 20px; }
+table.t { width: 100%; border-collapse: collapse; font-size: 14px; text-align: center; }
+table.t th { font-weight: 700; padding: 8px; border-bottom: 2px solid #1f2937; height: 57px; }
+table.t td { height: 57px; padding: 0 4px; }
+table.t tr:hover td { background: #dbeafe; }
+table.t td.ev { text-align: left; padding-left: 12px; }
+.lnk { color: #3b82f6; text-decoration: underline; }
+.chipv { display: inline-block; min-width: 56px; padding: 4px 8px; border-radius: 8px; color: #b91c1c; background: #fee2e2; }
+.foot { font-size: 14px; color: #4b5563; margin: 12px 0 0; }
+.plist { display: none; border-top: 2px solid #1f2937; }
+.prow { display: flex; align-items: center; gap: 8px; min-height: 56px; border-bottom: 1px solid #e5e7eb; padding: 6px 0; }
+.prow .rk { width: 22px; text-align: right; font-size: 14px; color: #4b5563; flex: none; }
+.prow .who { flex-grow: 1; min-width: 0; }
+.prow .l1 { font-size: 15px; color: #2563eb; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .l2 { font-size: 13px; color: #4b5563; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.prow .chipv { flex: none; font-size: 16px; padding: 6px 4px; width: 64px; text-align: center; }
+.more2 { display: none; }
+.footer { text-align: center; font-size: 14px; color: #6b7280; padding: 24px 0 32px; }
+@media (max-width: 767px) {
+  .navlink, .search { display: none; }
+  .brand { margin-right: 0; }
+  .burger { display: block; }
+  .pagehead { margin: 20px 0 12px; }
+  .tabs, .chips { display: none; }
+  .panel { border: 0; padding: 0; }
+  .picker { display: flex; width: 100%; height: 44px; margin-bottom: 12px; justify-content: space-between; }
+  .filters { justify-content: flex-start; }
+  .filters .eye { display: none; }
+  .filters .select { width: calc((100% - 8px) / 2); }
+  .filters .select .v { font-size: 13px; padding: 0 8px; }
+  .filters .select .chev { width: 28px; }
+  .bhead h2 { font-size: 20px; }
+  .bhead .btn { display: none; }
+  table.t { display: none; }
+  .plist { display: block; }
+  .more2 { display: flex; width: 100%; justify-content: center; height: 44px; margin-top: 12px; }
+}
+</style>
+</head>
+<body>
+<div class="nav">
+  <a class="brand" href="#"><img src="circ_favicon.ico" alt="logo">Statbotics</a>
+  <a class="navlink" href="#">Teams</a><a class="navlink" href="#">Events</a><a class="navlink" href="#">Matches</a>
+  <a class="navlink cur" href="#">Records</a><a class="navlink" href="#">Misc</a>
+  <div class="grow"></div>
+  <a class="navlink" href="#">API</a><a class="navlink" href="#">Blog</a>
+  <span class="dots">&#8226;&#8226;&#8226;</span>
+  <div class="search">Search Teams and Events</div>
+  <div class="burger"><i></i><i></i><i></i></div>
+</div>
+
+<div class="pagehead">
+  <span class="select"><span class="v">2026</span><span class="sep"></span><span class="chev"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="#ccc" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg></span></span>
+  <h1>Records</h1>
+</div>
+
+<div class="wrap">
+  <div class="tabs"><a class="tab" href="entry.html">All records</a><a class="tab" href="upsets.html">Match records</a><a class="tab" href="luck.html">Team records</a><a class="tab on" href="#">Event and region records</a><div class="tabfill"></div></div>
+  <div class="panel">
+    <div class="chips">
+      <a class="chip on" href="#">Most unpredictable events</a><a class="chip" href="#">Best team of each region</a>
+      <a class="chip" href="#">Strongest countries</a><a class="chip" href="#">Districts against regionals</a>
+    </div>
+    <span class="select picker"><span class="v">Most unpredictable events</span><span class="sep"></span><span class="chev"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="#999" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg></span></span>
+    <div class="filters">
+      <span class="eye">&#128065;&#xFE0E;</span>
+      <span class="select ph"><span class="v">Week</span><span class="sep"></span><span class="chev"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="#ccc" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg></span></span>
+      <span class="select ph"><span class="v">Country</span><span class="sep"></span><span class="chev"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="#ccc" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg></span></span>
+      <span class="select ph"><span class="v">State</span><span class="sep"></span><span class="chev"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="#ccc" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg></span></span>
+      <span class="select ph"><span class="v">District</span><span class="sep"></span><span class="chev"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="#ccc" d="M4.5 7.2a1 1 0 0 1 1.4 0L10 11.3l4.1-4.1a1 1 0 1 1 1.4 1.4l-4.8 4.8a1 1 0 0 1-1.4 0L4.5 8.6a1 1 0 0 1 0-1.4z"/></svg></span></span>
+    </div>
+
+    <div class="bhead"><h2>Most unpredictable events</h2><button class="btn">Show More</button><span class="help" title="Help">?</span></div>
+    <p class="def">Events where the site's pick of the winner, made before each match, was right least often over all completed quals and playoffs. A tie counts as a wrong pick. Events with fewer than 50 matches are left out.</p>
+
+    <table class="t">
+      <thead><tr><th>#</th><th style="text-align:left;padding-left:12px">Event</th><th>Week</th><th>Location</th><th>Teams</th><th>Matches</th><th>Picked Right</th><th>Accuracy</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="plist" id="plist"></div>
+    <button class="btn more2">Show More</button>
+    <p class="foot">Showing 10 of 30. Across all 205 events of the 2026 season with 50 or more matches, the median accuracy was 80.3%; the highest was 93.8% at the FIT District Waco Event.</p>
+  </div>
+</div>
+<div class="footer">Powered by The Blue Alliance | Sponsored by WCP</div>
+<script>
+// Real 2026 data from the mirror API (fetched Mon 12-07 23:44 PT): event name, week, location, teams, matches, picked right, accuracy.
+const D = [
+ ["FNC District UNC Asheville Event",2,"North Carolina, USA",30,75,49,0.6533],
+ ["Northern Lights Regional",1,"Minnesota, USA",42,93,61,0.6559],
+ ["FNC District Wake County Event #1",1,"North Carolina, USA",29,74,50,0.6757],
+ ["FMA District Robbinsville Event",3,"New Jersey, USA",29,73,50,0.6849],
+ ["Southern Cross Regional",2,"Australia",42,85,59,0.6941],
+ ["FIM District Lake City Event presented by AT&amp;T",2,"Michigan, USA",34,84,59,0.7024],
+ ["Shanghai Regional",2,"China",50,74,52,0.7027],
+ ["FIRST in Michigan State Championship - Aptiv Foundation Division",7,"Michigan, USA",40,95,67,0.7053],
+ ["Lake Superior Regional",1,"Minnesota, USA",42,93,66,0.7097],
+ ["PNW District Glacier Peak Event",2,"Washington, USA",30,76,54,0.710526],
+];
+const rows = document.getElementById("rows"), pl = document.getElementById("plist");
+D.forEach((e, i) => {
+  const [name, wk, loc, teams, n, ok, acc] = e;
+  const a = (acc * 100).toFixed(1) + "%";
+  rows.insertAdjacentHTML("beforeend", `<tr><td>${i + 1}</td><td class="ev"><a class="lnk" href="#">${name}</a></td><td>${wk}</td><td>${loc}</td>` +
+    `<td>${teams}</td><td>${n}</td><td>${ok}</td><td><span class="chipv">${a}</span></td></tr>`);
+  pl.insertAdjacentHTML("beforeend", `<a class="prow" href="#"><span class="rk">${i + 1}</span><div class="who">` +
+    `<div class="l1">${name}</div><div class="l2">Week ${wk} &middot; ${loc} &middot; ${ok} of ${n} right</div></div>` +
+    `<span class="chipv">${a}</span></a>`);
+});
+</script>
+</body>
+</html>

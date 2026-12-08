@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teams - Statbotics (composite mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="mock.js"></script>
+<script src="final.js"></script>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+ <div id="hdr"></div>
+ <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+  <div class="w-full flex flex-row items-end justify-center mb-4">
+   <div id="year" style="width:112px"></div>
+   <p class="text-2xl lg:text-3xl ml-3">Teams</p>
+  </div>
+  <div class="w-full flex-grow flex flex-col">
+   <div class="w-full flex flex-row text-sm md:text-base overflow-x-scroll md:overflow-x-auto scrollbar-hide">
+    <div><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Insights</button></div>
+    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Breakdown</button></div>
+    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Bubble Chart</button></div>
+    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Figures</button></div>
+    <div class="flex-grow border-b-[1px] border-gray-200"></div>
+   </div>
+   <div class="w-full flex-grow pt-4 px-4 shadow">
+    <div class="w-full flex flex-col justify-center items-center">
+     <div class="flex flex-row flex-wrap items-end justify-center" id="filters"></div>
+     <div class="w-full md:w-fit md:max-w-full text-sm mb-4">
+      <div id="titlebar"></div>
+      <div class="h-2"></div>
+      <div class="overflow-x-scroll overflow-y-hidden scrollbar-hide">
+       <div class="text-sm"><table>
+        <thead class="border-b-2 border-gray-800"><tr id="head"></tr></thead>
+        <tbody id="rows"></tbody>
+       </table></div>
+      </div>
+      <div class="w-full h-10 flex items-center justify-center gap-2 mt-4 text-xs" id="pager"></div>
+      <div class="w-full flex flex-wrap justify-center items-center text-xs mt-4"><p class="text-sm">Key (Percentile):</p><div class="flex"><span class="text-red-700 bg-red-100 p-1 ml-2 rounded lg:rounded-lg">0 - 25</span><span class="text-gray-800 p-1 ml-2 rounded">25 - 75</span><span class="text-green-800 bg-green-50 p-1 ml-2 rounded lg:rounded-lg">75 - 90</span><span class="text-green-800 bg-green-100 p-1 ml-2 rounded lg:rounded-lg">90 - 99</span><span class="text-blue-800 bg-blue-200 p-1 ml-2 rounded lg:rounded-lg">99+</span></div></div>
+     </div>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+<script>
+// Real 2026 data from the mirror (team_years, read Tue 2026-12-08): the 141 NorCal teams that
+// played, filtered as State California + District NorCal, sorted by Auto EPA, first page of 10.
+// NorCal membership of these ten: each played the 2026 California Northern State Championship.
+// Fields: team, name, EPA Rank, Normalized EPA, EPA, Auto, Teleop, Endgame, Energized RP,
+// Supercharged RP, Traversal RP, Record, Winrate.
+const R = [
+ [254,"The Cheesy Poofs",2,1950,327.8,78.4,169.7,79.6,0.71,0.85,-0.34,"65-6-0","0.915"],
+ [1323,"MadTown Robotics",3,1921,309.9,73.8,169.5,66.6,0.82,1.06,-0.34,"69-4-0","0.945"],
+ [9470,"Ctrl-Alt-Defeat",14,1871,278.9,61.4,148.1,69.4,0.65,0.79,-0.28,"60-13-0","0.822"],
+ [1678,"Citrus Circuits",13,1872,279.7,59.8,148.3,71.6,0.83,0.72,-0.34,"61-9-0","0.871"],
+ [581,"Blazing Bulldogs",30,1826,251.3,56.6,126.5,68.1,0.69,0.54,-0.34,"47-19-0","0.712"],
+ [3256,"WarriorBorgs",101,1736,195.1,50.0,104.8,40.4,0.45,0.54,-0.34,"42-24-0","0.636"],
+ [4698,"Raider Robotics",79,1748,202.5,48.8,104.9,48.9,0.6,0.25,-0.34,"36-25-0","0.590"],
+ [3045,"Gear Gremlins",57,1766,213.7,48.4,114.2,51.1,0.6,0.4,-0.34,"43-20-0","0.682"],
+ [1868,"Space Cookies",89,1739,197.0,47.7,98.7,50.6,0.46,0.39,-0.34,"30-29-0","0.508"],
+ [5026,"Iron Panthers",112,1728,190.3,44.8,104.8,40.7,0.43,0.49,-0.34,"38-25-0","0.603"],
+];
+const P = {total:[22.43,71.16,126.21,230.66],auto:[5.57,14.17,24.74,52.65],tele:[10.02,37.8,69.31,127.87],end:[5.88,18.66,33.11,58.4]};
+const C = ["text-red-700 bg-red-100","text-gray-800","text-green-800 bg-green-50","text-green-800 bg-green-100","text-blue-800 bg-blue-200"];
+const epaC = (v,p) => v<p[0]?C[0]:v<p[1]?C[1]:v<p[2]?C[2]:v<p[3]?C[3]:C[4];
+const rpC = (v) => v<0.5?C[1]:v<0.75?C[2]:v<=1?C[3]:C[4];
+const f1 = (v) => (Math.round(v*10)/10).toString();
+
+document.getElementById("hdr").innerHTML = siteHeaderFinal("Teams");
+document.getElementById("year").innerHTML = fsel("2026", true);
+const EYE = '<svg viewBox="0 0 24 24" class="hover_icon" fill="currentColor"><path d="M12 9a3.02 3.02 0 0 0-3 3c0 1.642 1.358 3 3 3 1.641 0 3-1.358 3-3 0-1.641-1.359-3-3-3z"/><path d="M12 5c-7.633 0-9.927 6.617-9.948 6.684L1.946 12l.105.316C2.073 12.383 4.367 19 12 19s9.927-6.617 9.948-6.684l.106-.316-.105-.316C21.927 11.617 19.633 5 12 5zm0 12c-5.351 0-7.424-3.846-7.926-5C4.578 10.842 6.652 7 12 7c5.351 0 7.424 3.846 7.926 5-.504 1.158-2.578 5-7.926 5z"/></svg>';
+const box = (h) => `<div class="text-xs w-24 ml-1 md:text-sm md:w-36 md:ml-2 mb-4 text-gray-800">${h}</div>`;
+document.getElementById("filters").innerHTML =
+  `<div class="mb-4">${EYE}</div>` + box(fsel("USA", true, "sm")) + box(fsel("California", true, "sm")) + box(fsel("NorCal", true, "sm"));
+document.getElementById("titlebar").innerHTML = tableTitleBar("Team Insights");
+
+const HEAD = ["Number","Name","EPA Rank","Normalized EPA","EPA","Auto EPA 🔽","Teleop EPA","Endgame EPA","Energized RP","Supercharged RP","Traversal RP","Record","Winrate"];
+document.getElementById("head").innerHTML =
+  `<th class="posh px-1 md:px-2 py-2" title="Position in this list as sorted and filtered">#</th>` +
+  HEAD.map((h) => `<th class="px-1 md:px-2 py-2"><div class="cursor-pointer select-none">${h}</div></th>`).join("");
+const cell = (x) => `<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center">${x}</div></td>`;
+const vchip = (v,c) => `<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center"><div class="${c} w-12 px-2 py-1 rounded-lg">${v}</div></div></td>`;
+document.getElementById("rows").innerHTML = R.map((r,i) => `<tr class="text-center h-14 md:hover:bg-blue-100">
+  <td class="py-2"><div class="poscell">${i+1}</div></td>
+  <td class="py-2">${numCell(r[0])}</td>
+  <td class="py-2"><div class="mx-auto h-full flex justify-center items-center text-sm w-24 md:w-32"><a class="text_link" href="#">${r[1]}</a></div></td>
+  ${cell(r[2])}${cell(r[3])}${vchip(f1(r[4]),epaC(r[4],P.total))}${vchip(f1(r[5]),epaC(r[5],P.auto))}${vchip(f1(r[6]),epaC(r[6],P.tele))}${vchip(f1(r[7]),epaC(r[7],P.end))}
+  ${vchip(r[8],rpC(r[8]))}${vchip(r[9],rpC(r[9]))}${vchip(r[10],rpC(r[10]))}${cell(r[11])}${cell(r[12])}</tr>`).join("");
+document.getElementById("pager").innerHTML = `<div class="flex gap-2 items-center"><div>Rows / Page:</div><div style="width:80px">${fsel("10", true, "sm")}</div></div><span class="flex items-center">1 - 10 of 141</span><div><button class="border rounded py-1 px-2 mr-2 opacity-50">&lt;</button><button class="border rounded py-1 px-2">&gt;</button></div>`;
+
+// The help panel for this tab: text from the help designer (Teams page, Insights tab, past season).
+helpPanel("Team Insights", `
+  <p>Every team this season, best EPA first.</p>
+  <p><b>EPA</b> (Expected Points Added) estimates how many points a team adds to its alliance's score in a typical match, leaving out penalty points. Add three EPAs to get an alliance's predicted score. <a class="text_link more" href="#">How EPA works</a></p>
+  <p><b>Auto, Teleop and Endgame EPA</b> split EPA by period of the match.</p>
+  <p><b>RP columns</b> (Energized RP, Supercharged RP, Traversal RP) show how much a team helps its alliance earn each bonus ranking point. They are not chances. Add the three partners' values: 0.5 means about a 50% chance, 1.0 about 88%, 0 about 12%.</p>
+  <p>An RP almost no alliance earns, like the 2026 Traversal RP, leaves every team near the same low value.</p>
+  <p><b>Normalized EPA</b> puts every season on one scale: 1500 is about average, 1800 about the top 1%, 2000 an all-time great season. HighTide (4414) led 2026 with an EPA of 356.9, which became 1997. <a class="text_link more" href="#">Normalized EPA</a></p>
+  <p><b>EPA Rank</b> ignores filters. <b>Record</b> includes playoffs but not offseason events; Winrate counts a tie as half a win.</p>
+  <p><b>Colours</b> place each number among every team this season, not only the teams shown: <span class="hchip text-red-700 bg-red-100">bottom 25%</span>, no colour for the middle half, <span class="hchip text-green-800 bg-green-50">top 25%</span>, <span class="hchip text-green-800 bg-green-100">top 10%</span>, <span class="hchip text-blue-800 bg-blue-200">top 1%</span>. RP columns use fixed cut-offs instead: <span class="hchip text-green-800 bg-green-50">0.5 and up</span>, <span class="hchip text-green-800 bg-green-100">0.75 and up</span>, <span class="hchip text-blue-800 bg-blue-200">above 1</span>. The palette button turns colours off.</p>
+  <p><b>Yellow rows</b> are teams with no matches yet this season. Their EPA is a projection: 70% from their last season's Normalized EPA, 30% from the one before, pulled 40% of the way toward 1450 (rookies start at 1450). Their own results take over within a few matches. <a class="text_link more" href="#">Team history</a></p>`);
+</script>
+</body>
+</html>

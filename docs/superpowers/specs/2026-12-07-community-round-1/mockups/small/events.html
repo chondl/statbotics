@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Events - Statbotics (mockup: up to 50 events per group)</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  /* Imitation of the react-select control the live site uses. */
+  .rs { display: flex; align-items: center; height: 38px; border: 1px solid hsl(0, 0%, 80%);
+        border-radius: 4px; background: #fff; box-sizing: border-box; }
+  .rs .v { flex: 1; min-width: 0; padding: 2px 8px; white-space: nowrap; overflow: hidden;
+           text-overflow: ellipsis; color: #a0aec0; }
+  .rs .v.set { color: #2d3748; }
+  .rs .sep { width: 1px; align-self: stretch; margin: 8px 0; background: hsl(0, 0%, 80%); }
+  .rs .chev { padding: 8px; color: hsl(0, 0%, 80%); display: flex; }
+  /* Proposed: jump list and group footer. */
+  .jump { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 8px; }
+  .jump a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px;
+            border: 1px solid #e5e7eb; border-radius: 9999px; font-size: 14px; color: #3b82f6; }
+  .jump a:hover { background: #dbeafe; }
+  .more-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+              gap: 12px; margin: 4px 0 24px; font-size: 14px; color: #6b7280; }
+  .btn-more { min-height: 40px; padding: 0 16px; border-radius: 4px; background: #3b82f6;
+              color: #fff; font-size: 14px; white-space: nowrap; }
+  .btn-more:hover { background: #2563eb; }
+  /* Proposed: card height follows its content below 768 px wide. */
+  .card { min-height: 0; }
+  @media (min-width: 768px) { .card { height: 10rem; } }
+  .scroll-mt { scroll-margin-top: 8px; }
+</style>
+</head>
+<body>
+<div id="__next"><div><div class="min-h-screen flex flex-col bg-white text-gray-800">
+<div class="w-full flex flex-col shadow-md text-gray-100" style="background:#343A40">
+  <div class="body-font sticky top-0 z-50 px-4 py-3 flex">
+    <a class="flex items-center gap-2 text-xl font-thin mr-8" href="#"><img alt="logo" width="30" height="30" src="circ_favicon.ico">Statbotics</a>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Teams</a></div>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Events</a></div>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin"><a href="#">Matches</a></div>
+    <div class="hidden md:flex items-center ml-4 text-base text-gray-300 font-thin">Misc</div>
+    <div class="flex-grow"></div>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">API</a></div>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Blog</a></div>
+    <div class="flex items-center mr-4 text-gray-300"><svg viewBox="0 0 16 16" height="1em" width="1em" fill="currentColor"><path d="M3 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"></path></svg></div>
+    <div class="hidden md:flex items-center gap-2 font-thin text-gray-800"><div class="w-60 text-xs mr-2"><div class="rs"><span class="v" style="color:#808080">Search Teams and Events</span><span class="sep"></span><span class="chev"><svg height="20" width="20" viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"></path></svg></span></div></div></div>
+    <div class="md:hidden flex ml-auto items-center"><svg viewBox="0 0 512 512" class="w-6 h-6" fill="currentColor"><path d="M32 96v64h448V96H32zm0 128v64h448v-64H32zm0 128v64h448v-64H32z"></path></svg></div>
+  </div>
+</div>
+
+<div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4"><div class="w-full h-full flex-grow flex flex-col">
+  <div class="w-full flex flex-row items-end justify-center mb-4">
+    <div class="w-28"><div class="rs"><span class="v set">2026</span><span class="sep"></span><span class="chev"><svg height="20" width="20" viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"></path></svg></span></div></div>
+    <p class="text-2xl lg:text-3xl ml-3">Events</p>
+  </div>
+  <div class="w-full flex-grow flex flex-col">
+    <div class="w-full flex flex-row text-sm md:text-base">
+      <div><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Summary</button></div>
+      <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Table</button></div>
+      <div class="flex-grow border-b-[1px] border-gray-200"></div>
+    </div>
+    <div class="w-full flex-grow pt-4 px-4 shadow">
+      <div class="w-full h-full flex flex-col items-center">
+        <div class="flex justify-center mb-4"><div class="flex flex-row flex-wrap items-end justify-center" id="filters"></div></div>
+        <div class="jump" id="jump"></div>
+        <div class="w-full" id="groups"></div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<footer class="w-full border-t border-gray-300 text-gray-600 text-center pt-3 pb-2">
+  <div class="h-4 sm:h-5 lg:h-6 flex justify-center items-center gap-1 text-xs sm:text-sm lg:text-base">Powered by <a class="text-blue-500" href="#">The Blue Alliance</a><img alt="TBA" src="tba.png" class="h-4 sm:h-5 lg:h-6 mx-1">| Sponsored by <img alt="WCP" src="wcp.png" class="ml-1 h-4 sm:h-5 lg:h-6"></div>
+</footer>
+</div></div></div>
+
+<script>
+// Real 2026 events from the mirror's API, grouped as the Events page would group them
+// on Sat 2026-03-21. Status lines of Ongoing events are illustrative.
+const DATA = {"ongoing":[["ONT District McMaster University Event",3,"2026-03-20","2026-03-22",false],["ONT District North Bay Event",3,"2026-03-20","2026-03-22",false],["NE District URI Event",3,"2026-03-19","2026-03-21",true],["PNW District Sammamish Event",3,"2026-03-20","2026-03-22",false],["Central Illinois Regional",3,"2026-03-18","2026-03-21",true],["PNW District SunDome Event",3,"2026-03-19","2026-03-21",true],["CA District Sacramento Event",3,"2026-03-20","2026-03-22",false],["Arkansas Regional",3,"2026-03-18","2026-03-21",true],["FIM District Jackson at Columbia Event pre...",3,"2026-03-20","2026-03-22",false],["FCH District Chesapeake VA Event presented...",3,"2026-03-20","2026-03-22",false],["Greater Pittsburgh Regional",3,"2026-03-18","2026-03-21",true],["FCH District Bethesda MD Event presented b...",3,"2026-03-20","2026-03-22",false],["Buckeye Regional",3,"2026-03-18","2026-03-21",true],["NE District Waterbury Event",3,"2026-03-20","2026-03-22",false],["FIM District Belleville Event presented by...",3,"2026-03-19","2026-03-21",true],["FIM District Berrien Springs Event present...",3,"2026-03-20","2026-03-22",false],["CA District Los Angeles Event",3,"2026-03-20","2026-03-22",false],["FIM District Muskegon Event presented by RENK",3,"2026-03-19","2026-03-21",true],["FIT District Fort Worth Event",3,"2026-03-19","2026-03-21",true],["FIT District Waco Event",3,"2026-03-19","2026-03-21",true],["FNC District Elon University Event",3,"2026-03-20","2026-03-22",false],["FIM District Kearsley Event presented by B...",3,"2026-03-20","2026-03-22",false],["FMA District Centennial Event",3,"2026-03-20","2026-03-22",false],["FIN District Columbus Event",3,"2026-03-20","2026-03-22",false],["FIRST Long Island Regional",3,"2026-03-18","2026-03-21",true],["Magnolia Regional",3,"2026-03-18","2026-03-21",true],["CA District San Diego Event presented by Q...",3,"2026-03-20","2026-03-22",false],["WIN District Appleton Event",3,"2026-03-20","2026-03-22",false],["Smoky Mountains Regional",3,"2026-03-18","2026-03-21",true],["Heartland Regional",3,"2026-03-18","2026-03-21",true],["Orlando Regional",3,"2026-03-18","2026-03-21",true],["Hudson Valley Regional",3,"2026-03-18","2026-03-21",true],["Hawaii Regional",3,"2026-03-19","2026-03-22",false],["PCH District Columbus Event presented by M...",3,"2026-03-19","2026-03-21",true],["FIT District Houston Event",3,"2026-03-19","2026-03-21",true],["FNC District Wake County Event #2",3,"2026-03-20","2026-03-22",false],["FIM District Traverse City Event presented...",3,"2026-03-19","2026-03-21",true],["FMA District Robbinsville Event",3,"2026-03-20","2026-03-22",false]],"upcoming":[["Midwest Regional Presented by Baxter",4,"2026-03-25","2026-03-28"],["Iowa Regional",4,"2026-03-25","2026-03-28"],["Haliç Regional",4,"2026-03-25","2026-03-27"],["Regional Laguna presented by Peñoles",4,"2026-03-25","2026-03-28"],["Minnesota 10,000 Lakes Regional",4,"2026-03-25","2026-03-28"],["St. Louis Regional",4,"2026-03-25","2026-03-28"],["PNW District Clackamas Academy Event",4,"2026-03-26","2026-03-28"],["ONT District University of Waterloo Event",4,"2026-03-26","2026-03-28"],["FIN District Lafayette Event",4,"2026-03-26","2026-03-28"],["FIM District West Michigan Event presented...",4,"2026-03-26","2026-03-28"],["Idaho Regional",4,"2026-03-26","2026-03-28"],["FIM District LSSU Event presented by Lake ...",4,"2026-03-26","2026-03-28"],["PCH District Albany Event presented by Pro...",4,"2026-03-26","2026-03-28"],["FSC District Hartsville Event",4,"2026-03-26","2026-03-28"],["CA District Central Valley Event",4,"2026-03-27","2026-03-29"],["NE District Greater Boston Event",4,"2026-03-27","2026-03-29"],["PNW District Auburn Event",4,"2026-03-27","2026-03-29"],["FCH District Blacksburg VA Event presented...",4,"2026-03-27","2026-03-29"],["CA District Pinnacles Event presented by A...",4,"2026-03-27","2026-03-29"],["FIT District Farmersville Event",4,"2026-03-27","2026-03-29"],["CA District Glendale Event",4,"2026-03-27","2026-03-29"],["FIM District Troy Event presented by Aptiv...",4,"2026-03-27","2026-03-29"],["NE District UNH Event",4,"2026-03-27","2026-03-29"],["FIT District Manor Event",4,"2026-03-27","2026-03-29"],["ONT District Georgian College Event",4,"2026-03-27","2026-03-29"],["NE District Hartford Event",4,"2026-03-27","2026-03-29"],["FIM District Battle Creek Event presented ...",4,"2026-03-27","2026-03-29"],["CA District San Gabriel Valley Event",4,"2026-03-27","2026-03-29"],["FMA District Bensalem Event",4,"2026-03-27","2026-03-29"],["WIN District Mukwonago Event presented by ...",4,"2026-03-27","2026-03-29"],["FIM District Mason Event presented by Altair",4,"2026-03-27","2026-03-29"],["FCH District Severn MD Event presented by ...",4,"2026-03-27","2026-03-29"],["FIM District Saline Event presented by Oracle",4,"2026-03-27","2026-03-29"],["FNC District UNC Pembroke Event",4,"2026-03-27","2026-03-29"],["FMA District Mount Olive Event",4,"2026-03-27","2026-03-29"],["Marmara Regional",4,"2026-03-28","2026-03-30"],["Avrasya Regional",5,"2026-03-31","2026-04-02"],["Miami Valley Regional",5,"2026-04-01","2026-04-04"],["City of Fountains Regional",5,"2026-04-01","2026-04-04"],["Green Country Regional",5,"2026-04-01","2026-04-04"],["Bayou Regional",5,"2026-04-01","2026-04-04"],["Minnesota North Star Regional",5,"2026-04-01","2026-04-04"],["NE District UVM Event",5,"2026-04-02","2026-04-04"],["FIM District Livonia Event presented by Aisin",5,"2026-04-02","2026-04-04"],["CA District Aerospace Valley Event",5,"2026-04-02","2026-04-04"],["CA District Orange County Event",5,"2026-04-02","2026-04-04"],["CA District East Bay Event",5,"2026-04-02","2026-04-04"],["FIT District Space City @ Friendswood Even...",5,"2026-04-02","2026-04-04"],["FIM District Troy Event #2 presented by DT...",5,"2026-04-02","2026-04-04"],["CA District Contra Costa Event",5,"2026-04-02","2026-04-04"]],"upcomingN":239,"completed":[["ISR District Event #4",3,"2026-03-17","2026-03-19"],["ISR District Event #3",2,"2026-03-15","2026-03-17"],["CA District Silicon Valley Event presented...",2,"2026-03-13","2026-03-15"],["ONT District Durham College Event",2,"2026-03-13","2026-03-15"],["CA District Ventura County Event",2,"2026-03-13","2026-03-15"],["NE District Granite State Event",2,"2026-03-13","2026-03-15"],["NE District Western NE Event",2,"2026-03-13","2026-03-15"],["FIM District Marysville Event",2,"2026-03-13","2026-03-15"],["NE District North Shore Event",2,"2026-03-13","2026-03-15"],["FIM District Woodhaven Event",2,"2026-03-13","2026-03-15"],["PNW District Glacier Peak Event",2,"2026-03-13","2026-03-15"],["PNW District Wilsonville Event",2,"2026-03-13","2026-03-15"],["CA District San Francisco Event",2,"2026-03-13","2026-03-15"],["FCH District Pasadena MD Event presented b...",2,"2026-03-13","2026-03-15"],["FCH District Glen Allen VA Event presented...",2,"2026-03-13","2026-03-15"],["PCH District Gwinnett Event presented by G...",2,"2026-03-13","2026-03-15"],["FIM District Lake City Event presented by ...",2,"2026-03-13","2026-03-15"],["FMA District Seneca Event",2,"2026-03-13","2026-03-15"],["FNC District UNC Asheville Event",2,"2026-03-13","2026-03-15"],["Shanghai Regional",2,"2026-03-12","2026-03-15"],["Regional Brazil - SESI OSASCO",2,"2026-03-12","2026-03-15"],["Southern Cross Regional",2,"2026-03-12","2026-03-15"],["ONT District Humber Polytechnic Event",2,"2026-03-12","2026-03-14"],["FIM District Milford Event presented by GM...",2,"2026-03-12","2026-03-14"],["FIM District Midland Event presented by Dow",2,"2026-03-12","2026-03-14"],["FIT District San Antonio Event",2,"2026-03-12","2026-03-14"],["FIT District McAllen Event",2,"2026-03-12","2026-03-14"],["FSC District Richland Event presented by A...",2,"2026-03-12","2026-03-14"],["FIM District Wayne State Event presented b...",2,"2026-03-12","2026-03-14"],["Finger Lakes Regional",2,"2026-03-11","2026-03-14"],["Great Northern Regional",2,"2026-03-11","2026-03-14"],["Regional Monterrey presented by PrepaTec",2,"2026-03-11","2026-03-14"],["Arizona North Regional",2,"2026-03-11","2026-03-14"],["Yeditepe Regional",2,"2026-03-09","2026-03-11"],["FIT District Space City @ League City Even...",1,"2026-03-07","2026-03-09"],["CA District Half Moon Bay Event",1,"2026-03-06","2026-03-08"],["FIM District Chelsea Event presented by DTE",1,"2026-03-06","2026-03-08"],["NE District Pine Tree Event",1,"2026-03-06","2026-03-08"],["NE District Minuteman Event",1,"2026-03-06","2026-03-08"],["PNW District Bonney Lake Event",1,"2026-03-06","2026-03-08"],["FIN District Mishawaka Event",1,"2026-03-06","2026-03-08"],["WIN District Lakeland Event",1,"2026-03-06","2026-03-08"],["Bosphorus Regional",1,"2026-03-06","2026-03-08"],["FCH District Alexandria VA Event presented...",1,"2026-03-06","2026-03-08"],["FIM District Mt Pleasant Event presented b...",1,"2026-03-06","2026-03-08"],["FMA District Warren Hills Event",1,"2026-03-06","2026-03-08"],["CA District Hueneme Port Event",1,"2026-03-06","2026-03-08"],["FMA District Hatboro-Horsham Event",1,"2026-03-06","2026-03-08"],["FNC District Wake County Event #1",1,"2026-03-06","2026-03-08"],["FNC District Cabarrus Event",1,"2026-03-06","2026-03-08"]],"completedN":63};
+
+const CHEV = '<svg height="20" width="20" viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"></path></svg>';
+const EYE = '<svg viewBox="0 0 24 24" class="hover_icon" height="1em" width="1em" fill="currentColor"><path d="M12 9a3.02 3.02 0 0 0-3 3c0 1.642 1.358 3 3 3 1.641 0 3-1.358 3-3 0-1.641-1.359-3-3-3z"></path><path d="M12 5c-7.633 0-9.927 6.617-9.948 6.684L1.946 12l.105.316C2.073 12.383 4.367 19 12 19s9.927-6.617 9.948-6.684l.106-.316-.105-.316C21.927 11.617 19.633 5 12 5zm0 12c-5.351 0-7.424-3.846-7.926-5C4.578 10.842 6.652 7 12 7c5.351 0 7.424 3.846 7.926 5-.504 1.158-2.578 5-7.926 5z"></path></svg>';
+const sel = (label) => `<div class="text-xs w-24 ml-1 md:text-sm md:w-36 md:ml-2 mb-4"><div class="rs"><span class="v">${label}</span><span class="sep"></span><span class="chev">${CHEV}</span></div></div>`;
+document.getElementById("filters").innerHTML =
+  `<div class="tooltip mb-4">${EYE}</div>` + ["Week", "Country", "State", "District"].map(sel).join("") +
+  `<div class="w-0.5 h-10 ml-2 mr-2 mb-4 bg-gray-500 rounded"></div><input class="w-40 p-2 mb-4 rounded text-sm border-[1px] border-gray-200" placeholder="Search" type="text">`;
+
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const md = (s) => `${MON[+s.slice(5, 7) - 1]} ${+s.slice(8, 10)}`;
+const card = (e, ongoing, i) => {
+  const [name, week, start, end, endsToday] = e;
+  const status = ongoing ? `<div class="w-full">${endsToday ? "Elims Ongoing" : "Qual " + (24 + (i * 7) % 30)}</div>` : "";
+  return `<div class="w-full md:w-1/2 lg:w-1/4"><a href="#"><div class="card m-2 p-4 rounded flex flex-col border-[1px] shadow hover:bg-blue-100 cursor-pointer">
+    <div class="w-full flex-grow text-lg font-bold mb-4">${name}</div>
+    <div class="w-full mb-2">${week === 9 ? "Offseason" : "Week " + week}, ${md(start)} to ${md(end)}</div>${status}</div></a></div>`;
+};
+
+const CAP = 50;
+const groups = [
+  { id: "ongoing", name: "Ongoing", events: DATA.ongoing, total: DATA.ongoing.length },
+  { id: "upcoming", name: "Upcoming", events: DATA.upcoming, total: DATA.upcomingN },
+  { id: "completed", name: "Completed", events: DATA.completed, total: DATA.completedN },
+].filter((g) => g.total > 0);
+const expanded = {};
+
+function render() {
+  document.getElementById("jump").innerHTML = groups.length > 1
+    ? groups.map((g) => `<a href="#${g.id}">${g.name} (${g.total})</a>`).join("") : "";
+  document.getElementById("groups").innerHTML = groups.map((g) => {
+    const over = g.total > CAP;
+    const shown = g.events.slice(0, expanded[g.id] ? undefined : CAP);
+    const btn = over ? `<button class="btn-more ml-4" data-g="${g.id}">${expanded[g.id] ? "Show first 50" : "Show all " + g.total}</button>` : "";
+    const foot = over && !expanded[g.id]
+      ? `<div class="more-row"><span>Showing 50 of ${g.total} ${g.name.toLowerCase()} events</span><button class="btn-more" data-g="${g.id}">Show all ${g.total}</button></div>` : "";
+    return `<div class="w-full scroll-mt" id="${g.id}">
+      <div class="w-full flex mt-4 mb-4 items-center"><div class="text-xl md:text-2xl font-bold">${g.name} Events (${g.total})</div>${btn}</div>
+      <div class="w-full flex flex-wrap justify-center items-center mb-4">${shown.map((e, i) => card(e, g.id === "ongoing", i)).join("")}</div>${foot}</div>`;
+  }).join("") + '<div class="h-4"></div>';
+  document.querySelectorAll("[data-g]").forEach((b) => b.addEventListener("click", () => {
+    expanded[b.dataset.g] = !expanded[b.dataset.g]; render();
+  }));
+}
+render();
+</script>
+</body>
+</html>

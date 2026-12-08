@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teams, Insights tab: help button (mockup)</title>
+<link rel="stylesheet" href="site.css">
+<style>
+/* Stand-ins for react-select boxes (emotion CSS is not in site.css) */
+.rs{display:flex;align-items:center;height:38px;border:1px solid hsl(0,0%,80%);border-radius:4px;background:#fff;color:hsl(0,0%,20%);font-size:16px}
+.rs .v{flex:1;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs .v.ph{color:#a0aec0}
+.rs .sep{width:1px;align-self:stretch;margin:8px 0;background:hsl(0,0%,80%)}
+.rs .ch{width:36px;display:flex;justify-content:center;color:hsl(0,0%,80%)}
+.rs .ch svg{width:20px;height:20px}
+.rs.sm{font-size:12px}
+@media (min-width:768px){.rs.sm{font-size:14px}}
+
+/* ---------- The help pattern ---------- */
+.help-btn{display:inline-flex;align-items:center;gap:4px;height:40px;padding:0 10px 0 6px;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
+.help-btn svg{width:24px;height:24px}
+.help-btn:hover{background:#eff6ff}
+.help-btn:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+.help-backdrop{position:fixed;inset:0;background:rgba(17,24,39,.35);z-index:60;display:none}
+.help-panel{position:fixed;z-index:61;display:none;flex-direction:column;background:#fff;color:#1f2937;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+body.help-open .help-backdrop{display:block}
+body.help-open .help-panel{display:flex}
+@media (min-width:768px){
+  .help-panel{top:0;right:0;bottom:0;width:420px;border-left:1px solid #e5e7eb}
+  .help-grab{display:none}
+}
+@media (max-width:767px){
+  .help-panel{left:0;right:0;bottom:0;max-height:85vh;border-radius:16px 16px 0 0}
+  body.help-open{overflow:hidden}
+}
+.help-grab{width:40px;height:4px;border-radius:2px;background:#d1d5db;margin:8px auto 0}
+.help-head{display:flex;align-items:flex-start;padding:12px 8px 10px 20px;border-bottom:1px solid #e5e7eb}
+.help-head .t{flex:1;min-width:0}
+.help-eyebrow{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#6b7280}
+.help-head h2{margin:2px 0 0;font-size:20px;line-height:28px;font-weight:600}
+.help-close{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border:0;border-radius:.5rem;background:none;color:#4b5563;cursor:pointer}
+.help-close:hover{background:#f3f4f6}
+.help-close svg{width:24px;height:24px}
+.help-body{overflow-y:auto;padding:4px 20px 16px;font-size:14px;line-height:22px;color:#374151;-webkit-overflow-scrolling:touch}
+.help-body p{margin:12px 0 0}
+.help-body b{color:#1f2937;font-weight:600}
+.help-body ul{margin:6px 0 0;padding-left:18px;list-style:disc}
+.help-body li{margin-top:4px}
+.help-body .more{white-space:nowrap}
+.chip{display:inline-block;padding:0 6px;border-radius:6px;font-size:13px;line-height:20px;white-space:nowrap}
+.help-foot{border-top:1px solid #e5e7eb;padding:12px 20px;font-size:14px;color:#374151}
+@media (max-width:767px){.help-foot{padding-bottom:20px}}
+</style>
+</head>
+<body>
+<div id="__next"><div class="min-h-screen flex flex-col bg-white text-gray-800">
+
+<!-- Header, as on the live site -->
+<div class="w-full flex flex-col shadow-md text-gray-100" style="background:#343A40">
+ <div class="body-font sticky top-0 z-50 px-4 py-3 flex">
+  <a class="flex items-center gap-2 text-xl font-thin mr-8" href="#"><img alt="logo" width="30" height="30" src="circ_favicon.ico">Statbotics</a>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Teams</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Events</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin"><a href="#">Matches</a></div>
+  <div class="hidden md:flex items-center ml-4"><p class="h-auto text-base text-gray-300 font-thin">Misc</p></div>
+  <div class="flex-grow"></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">API</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Blog</a></div>
+  <svg viewBox="0 0 16 16" class="no_hover_icon mr-4 text-gray-300" fill="currentColor"><path d="M3 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
+  <div class="hidden md:flex items-center"><div class="rs" style="width:240px;font-size:12px"><span class="v ph">Search Teams and Events</span><span class="sep"></span><span class="ch"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"/></svg></span></div></div>
+  <div class="md:hidden flex ml-auto items-center"><svg viewBox="0 0 512 512" class="w-6 h-6" fill="currentColor"><path d="M32 96v64h448V96H32zm0 128v64h448v-64H32zm0 128v64h448v-64H32z"/></svg></div>
+ </div>
+</div>
+
+<div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+ <div class="w-full flex flex-row items-end justify-center mb-4">
+  <div class="rs" style="width:112px"><span class="v">2026</span><span class="sep"></span><span class="ch"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"/></svg></span></div>
+  <p class="text-2xl lg:text-3xl ml-3">Teams</p>
+ </div>
+
+ <!-- Tabs -->
+ <div class="w-full flex-grow flex flex-col">
+  <div class="w-full flex flex-row text-sm md:text-base overflow-x-scroll md:overflow-x-auto scrollbar-hide">
+   <div><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Insights</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Breakdown</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Bubble Chart</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Figures</button></div>
+   <div class="flex-grow border-b-[1px] border-gray-200"></div>
+  </div>
+  <div class="w-full flex-grow pt-4 px-4 shadow">
+   <div class="w-full flex flex-col justify-center items-center">
+    <!-- Filter bar, unchanged -->
+    <div class="flex flex-row flex-wrap items-end justify-center">
+     <div class="mb-4"><svg viewBox="0 0 24 24" class="hover_icon" fill="currentColor"><path d="M12 9a3.02 3.02 0 0 0-3 3c0 1.642 1.358 3 3 3 1.641 0 3-1.358 3-3 0-1.641-1.359-3-3-3z"/><path d="M12 5c-7.633 0-9.927 6.617-9.948 6.684L1.946 12l.105.316C2.073 12.383 4.367 19 12 19s9.927-6.617 9.948-6.684l.106-.316-.105-.316C21.927 11.617 19.633 5 12 5zm0 12c-5.351 0-7.424-3.846-7.926-5C4.578 10.842 6.652 7 12 7c5.351 0 7.424 3.846 7.926 5-.504 1.158-2.578 5-7.926 5z"/></svg></div>
+     <div class="rs sm w-24 ml-1 md:w-36 md:ml-2 mb-4"><span class="v ph">Country</span><span class="sep"></span><span class="ch"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"/></svg></span></div>
+     <div class="rs sm w-24 ml-1 md:w-36 md:ml-2 mb-4"><span class="v ph">State</span><span class="sep"></span><span class="ch"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"/></svg></span></div>
+     <div class="rs sm w-24 ml-1 md:w-36 md:ml-2 mb-4"><span class="v ph">District</span><span class="sep"></span><span class="ch"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"/></svg></span></div>
+    </div>
+
+    <div class="w-full md:w-fit md:max-w-full text-sm mb-4">
+     <!-- Table title bar: the help button joins the existing icons, at the right end -->
+     <div class="w-full px-2 py-1 flex items-center justify-center" id="titlebar">
+      <div class="flex-grow"><div class="text-lg text-gray-800">Team Insights</div></div>
+      <svg viewBox="0 0 24 24" class="hover_icon ml-2" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+      <svg viewBox="0 0 24 24" class="hover_icon ml-2" fill="currentColor"><path d="M12 3a9 9 0 000 18c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>
+      <svg viewBox="0 0 24 24" class="hover_icon ml-2" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0012 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 000 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
+      <button class="help-btn" type="button" aria-haspopup="dialog" onclick="openHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>Help</button>
+     </div>
+     <div class="h-2"></div>
+     <div class="overflow-x-scroll overflow-y-hidden scrollbar-hide">
+      <div class="text-sm"><table>
+       <thead class="border-b-2 border-gray-800"><tr>
+        <th class="px-1 md:px-2 py-2">Number</th><th class="px-1 md:px-2 py-2">Name</th><th class="px-1 md:px-2 py-2">EPA Rank</th><th class="px-1 md:px-2 py-2">Normalized EPA</th><th class="px-1 md:px-2 py-2">EPA</th><th class="px-1 md:px-2 py-2">Auto EPA</th><th class="px-1 md:px-2 py-2">Teleop EPA</th><th class="px-1 md:px-2 py-2">Endgame EPA</th><th class="px-1 md:px-2 py-2">Energized RP</th><th class="px-1 md:px-2 py-2">Supercharged RP</th><th class="px-1 md:px-2 py-2">Traversal RP</th><th class="px-1 md:px-2 py-2">Record</th><th class="px-1 md:px-2 py-2">Winrate</th>
+       </tr></thead>
+       <tbody id="rows"></tbody>
+      </table></div>
+     </div>
+     <div class="w-full flex flex-wrap justify-center items-center text-xs mt-4"><p class="text-sm">Key (Percentile):</p><div class="flex"><span class="text-red-700 bg-red-100 p-1 ml-2 rounded lg:rounded-lg">0 - 25</span><span class="text-gray-800 p-1 ml-2 rounded">25 - 75</span><span class="text-green-800 bg-green-50 p-1 ml-2 rounded lg:rounded-lg">75 - 90</span><span class="text-green-800 bg-green-100 p-1 ml-2 rounded lg:rounded-lg">90 - 99</span><span class="text-blue-800 bg-blue-200 p-1 ml-2 rounded lg:rounded-lg">99 - 100</span></div></div>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+</div></div>
+
+<!-- The help panel for this tab (2026 is a past season) -->
+<div class="help-backdrop" onclick="closeHelp()"></div>
+<aside class="help-panel" role="dialog" aria-modal="true" aria-labelledby="help-title">
+ <div class="help-grab"></div>
+ <header class="help-head"><div class="t"><div class="help-eyebrow">Help</div><h2 id="help-title">Team Insights</h2></div>
+  <button class="help-close" type="button" aria-label="Close help" onclick="closeHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></header>
+ <div class="help-body">
+  <p>Every team this season, best EPA first.</p>
+  <p><b>EPA</b> (Expected Points Added) estimates how many points a team adds to its alliance's score in a typical match, leaving out penalty points. Add three EPAs to get an alliance's predicted score. <a class="text_link more" href="#">How EPA works</a></p>
+  <p><b>Auto, Teleop and Endgame EPA</b> split EPA by period of the match.</p>
+  <p><b>RP columns</b> (Energized RP, Supercharged RP, Traversal RP) show how much a team helps its alliance earn each bonus ranking point. They are not chances. Add the three partners' values: 0.5 means about a 50% chance, 1.0 about 88%, 0 about 12%.</p>
+  <p>An RP almost no alliance earns, like the 2026 Traversal RP, leaves every team near the same low value.</p>
+  <p><b>Normalized EPA</b> puts every season on one scale: 1500 is about average, 1800 about the top 1%, 2000 an all-time great season. HighTide (4414) led 2026 with an EPA of 356.9, which became 1997. <a class="text_link more" href="#">Normalized EPA</a></p>
+  <p><b>EPA Rank</b> ignores filters. <b>Record</b> includes playoffs but not offseason events; Winrate counts a tie as half a win.</p>
+  <p><b>Colours</b> place each number among every team this season, not only the teams shown: <span class="chip text-red-700 bg-red-100">bottom 25%</span>, no colour for the middle half, <span class="chip text-green-800 bg-green-50">top 25%</span>, <span class="chip text-green-800 bg-green-100">top 10%</span>, <span class="chip text-blue-800 bg-blue-200">top 1%</span>. RP columns use fixed cut-offs instead: <span class="chip text-green-800 bg-green-50">0.5 and up</span>, <span class="chip text-green-800 bg-green-100">0.75 and up</span>, <span class="chip text-blue-800 bg-blue-200">above 1</span>. The palette button turns colours off. <a class="text_link more" href="#">What the colours mean</a></p>
+  <p><b>Yellow rows</b> are teams with no matches yet this season. Their EPA is a projection: 70% from their last season's Normalized EPA, 30% from the one before, pulled 40% of the way toward 1450 (rookies start at 1450). Their own results take over within a few matches. <a class="text_link more" href="#">Team history</a></p>
+ </div>
+ <footer class="help-foot">New to EPA? <a class="text_link" href="#">Read the short introduction</a></footer>
+</aside>
+
+<script>
+// Real 2026 data from the mirror's API (top 10 by EPA). Colours follow getEPAColor / getRPColor.
+var P={total:[22.43,71.16,126.21,230.66],auto:[5.57,14.17,24.74,52.65],tele:[10.02,37.8,69.31,127.87],end:[5.88,18.66,33.11,58.4]};
+var C=["text-red-700 bg-red-100","text-gray-800","text-green-800 bg-green-50","text-green-800 bg-green-100","text-blue-800 bg-blue-200"];
+function epaC(v,p){return v<p[0]?C[0]:v<p[1]?C[1]:v<p[2]?C[2]:v<p[3]?C[3]:C[4];}
+function rpC(v){return v<0.5?C[1]:v<0.75?C[2]:v<=1?C[3]:C[4];}
+var R=[[4414,"HighTide",1,1997,356.9,75.1,195.9,86,0.81,1.08,-0.34,"70-2-0","0.972"],
+[254,"The Cheesy Poofs",2,1950,327.8,78.4,169.7,79.6,0.71,0.85,-0.34,"65-6-0","0.915"],
+[1323,"MadTown Robotics",3,1921,310,73.8,169.5,66.6,0.82,1.06,-0.34,"69-4-0","0.945"],
+[7769,"The CREW",4,1920,309.3,66.7,175,67.6,0.8,0.78,-0.34,"70-5-0","0.933"],
+[1690,"Orbit",5,1909,302.5,72.1,164.6,65.8,0.63,0.32,-0.34,"16-4-0","0.800"],
+[2056,"OP Robotics",6,1908,302.2,83.9,169,49.3,0.8,0.93,-0.34,"63-10-0","0.863"],
+[27,"Team RUSH",7,1897,295.1,74,154.6,66.6,0.79,0.93,-0.34,"83-6-0","0.933"],
+[2481,"Roboteers",8,1886,288.1,62.9,154.8,70.4,0.65,0.86,-0.34,"44-8-0","0.846"],
+[1114,"Simbotics",9,1885,287.6,73.1,140.5,73.9,0.68,0.65,-0.34,"62-7-0","0.899"],
+[125,"NUTRONs",10,1878,283.4,54.1,162.4,66.9,0.74,0.72,-0.34,"68-17-1","0.797"]];
+function cell(x){return '<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center">'+x+'</div></td>';}
+function chip(v,c){return '<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center"><div class="'+c+' w-12 px-2 py-1 rounded-lg">'+v+'</div></div></td>';}
+var h="";R.forEach(function(r){h+='<tr class="text-center h-14 md:hover:bg-blue-100"><td class="py-2">'+r[0]+'</td><td class="py-2"><div class="mx-auto h-full flex justify-center items-center text-sm w-24 md:w-32"><a class="text_link" href="#">'+r[1]+'</a></div></td>'+cell(r[2])+cell(r[3])+chip(r[4],epaC(r[4],P.total))+chip(r[5],epaC(r[5],P.auto))+chip(r[6],epaC(r[6],P.tele))+chip(r[7],epaC(r[7],P.end))+chip(r[8],rpC(r[8]))+chip(r[9],rpC(r[9]))+chip(r[10],rpC(r[10]))+cell(r[11])+cell(r[12])+'</tr>';});
+document.getElementById("rows").innerHTML=h;
+function openHelp(){document.body.classList.add("help-open");}
+function closeHelp(){document.body.classList.remove("help-open");}
+document.addEventListener("keydown",function(e){if(e.key==="Escape")closeHelp();});
+function fromHash(){if(location.hash==="#help")openHelp();else closeHelp();}
+window.addEventListener("hashchange",fromHash);fromHash();
+</script>
+</body>
+</html>

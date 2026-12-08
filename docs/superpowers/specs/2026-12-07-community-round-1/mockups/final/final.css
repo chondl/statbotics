@@ -1,0 +1,105 @@
+/* Composite mockups: the parts each designer owns, copied unchanged.
+   Help button and help panel: from mockups/help (teams-insights.html).
+   Team icons, placeholder, # column: from mockups/icons.
+   site.css, mock.css, mock.js, data.js: copies of mockups/matches. */
+
+/* ---------- react-select stand-ins (from mockups/help and mockups/small) ---------- */
+.rsel{position:relative;display:flex;align-items:center;height:38px;border:1px solid hsl(0,0%,80%);border-radius:4px;background:#fff;color:hsl(0,0%,20%);font-size:16px;box-sizing:border-box}
+.rsel .v{flex:1;min-width:0;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#2d3748}
+.rsel .v.ph{color:#a0aec0}
+.rsel .sep{width:1px;align-self:stretch;margin:8px 0;background:hsl(0,0%,80%)}
+.rsel .ch{width:36px;display:flex;justify-content:center;color:hsl(0,0%,80%)}
+.rsel .ch svg{width:20px;height:20px}
+.rsel.sm{font-size:12px}
+@media (min-width:768px){.rsel.sm{font-size:14px}}
+
+/* ---------- The help pattern (help designer) ---------- */
+.help-btn{display:inline-flex;align-items:center;gap:4px;height:40px;padding:0 10px 0 6px;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;font-weight:400;cursor:pointer;white-space:nowrap;flex:none}
+.help-btn svg{width:24px;height:24px}
+.help-btn:hover{background:#eff6ff}
+.help-backdrop{position:fixed;inset:0;background:rgba(17,24,39,.35);z-index:60;display:none}
+.help-panel{position:fixed;z-index:61;display:none;flex-direction:column;background:#fff;color:#1f2937;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+body.help-open .help-backdrop{display:block}
+body.help-open .help-panel{display:flex}
+@media (min-width:768px){
+  .help-panel{top:0;right:0;bottom:0;width:420px;border-left:1px solid #e5e7eb}
+  .help-grab{display:none}
+}
+@media (max-width:767px){
+  .help-panel{left:0;right:0;bottom:0;max-height:85vh;border-radius:16px 16px 0 0}
+  body.help-open{overflow:hidden}
+}
+.help-grab{width:40px;height:4px;border-radius:2px;background:#d1d5db;margin:8px auto 0}
+.help-head{display:flex;align-items:flex-start;padding:12px 8px 10px 20px;border-bottom:1px solid #e5e7eb}
+.help-head .t{flex:1;min-width:0}
+.help-eyebrow{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#6b7280}
+.help-head h2{margin:2px 0 0;font-size:20px;line-height:28px;font-weight:600}
+.help-close{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border:0;border-radius:.5rem;background:none;color:#4b5563;cursor:pointer}
+.help-close svg{width:24px;height:24px}
+.help-body{overflow-y:auto;padding:4px 20px 16px;font-size:14px;line-height:22px;color:#374151}
+.help-body p{margin:12px 0 0}
+.help-body b{color:#1f2937;font-weight:600}
+.help-body .more{white-space:nowrap}
+.hchip{display:inline-block;padding:0 6px;border-radius:6px;font-size:13px;line-height:20px;white-space:nowrap}
+.help-foot{border-top:1px solid #e5e7eb;padding:12px 20px;font-size:14px;color:#374151}
+@media (max-width:767px){.help-foot{padding-bottom:20px}}
+
+/* Title bar of a table, and the slim title line on a tab with no title (help designer) */
+.titlebar{width:100%;padding:4px 8px;display:flex;align-items:center}
+.titlebar .ttl{flex-grow:1;font-size:18px;line-height:28px;color:#1f2937;min-width:0}
+.titleline{width:100%;display:flex;align-items:center;padding:0 0 0 8px;margin-bottom:8px;border-bottom:1px solid #f3f4f6}
+.titleline .ttl{flex-grow:1;font-size:18px;line-height:28px;color:#1f2937}
+/* A heading line that carries the help button at its right end */
+.headline{width:100%;display:flex;align-items:center}
+.headline .ttl{flex-grow:1;min-width:0}
+
+/* ---------- Team icons, placeholder, # column (icons designer) ---------- */
+.ti{display:inline-block;flex:none;width:20px;height:20px;border-radius:3px;background-color:#f3f4f6;
+ background-size:cover;background-position:center;background-repeat:no-repeat;
+ box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);vertical-align:middle}
+.ti.dark{background-color:#4b5563}
+.ti-lg{width:40px;height:40px;border-radius:5px}
+.numcell{display:flex;align-items:center;justify-content:flex-start;gap:6px;width:72px;margin:0 auto}
+.poscell{width:32px;margin:0 auto;color:#6b7280;font-size:12px}
+th.posh{color:#6b7280;font-weight:400}
+@media (max-width:767px){.ti{width:16px;height:16px}.ti-lg{width:32px;height:32px}.numcell{gap:4px;width:56px}.poscell{width:24px}}
+
+/* ---------- The phone match row inside a narrow box on a computer ----------
+   A copy of the matches designer's phone rules (mock.css, "@media (max-width: 767px)"),
+   scoped to .force-phone, for match tables that sit in a column narrower than a phone
+   (the home page's event cards on a computer). */
+.force-phone .mt { font-size: 13px; }
+.force-phone .mt .vid, .force-phone .mt .hdr .h-vid { display: none; }
+.force-phone .mt .hdr { height: auto; min-height: 32px; font-size: 12px; line-height: 14px; }
+.force-phone .mt .row { height: 64px; display: grid; grid-template-columns: 64px 1fr 46px 48px; grid-template-rows: 32px 32px; border-bottom: 1px solid #d1d5db; }
+/* resets against the home page's own ".row" class (its event rows) */
+.force-phone .mt .row, .mt .row { gap: 0; padding: 0; min-height: 0; border-top: 0; grid-template-areas: none; cursor: auto; font-size: inherit; }
+.mt .row:hover { background: none; }
+.force-phone .mt.has-chg .row { grid-template-columns: 60px 1fr 44px 46px 46px; }
+.force-phone .mt .body { display: contents; }
+.force-phone .mt .name { grid-column: 1; grid-row: 1 / 3; width: auto; min-width: 0; white-space: normal; border-bottom: 0; font-size: 12px; line-height: 15px; padding: 0 2px; }
+.force-phone .mt .al { width: auto; grid-column: 2; }
+.force-phone .mt .al.red { grid-row: 1; } .force-phone .mt .al.blue { grid-row: 2; }
+.force-phone .mt .al a { line-height: 32px; }
+.force-phone .mt .chip { min-width: 24px; margin-left: 4px; font-size: 11px; }
+.force-phone .mt .sc { width: auto; grid-column: 3; }
+.force-phone .mt .sc.red { grid-row: 1; } .force-phone .mt .sc.blue { grid-row: 2; }
+.force-phone .mt .time { width: auto; grid-column: 3; grid-row: 1 / 3; font-size: 11px; line-height: 13px; padding: 0 2px; }
+.force-phone .mt .pr { display: none; }
+.force-phone .mt .wp { display: none; }
+.force-phone .mt .p2 { display: flex; flex-direction: column; grid-column: 4; grid-row: 1 / 3; width: auto; border-left: 3px double #d1d5db; font-size: 12px; line-height: 16px; }
+.force-phone .mt .chg { grid-column: 5; grid-row: 1 / 3; width: auto; border-left: 3px double #d1d5db; font-size: 13px; }
+.force-phone .mt .hdr .h-name, .force-phone .mt .hdr .h-al, .force-phone .mt .hdr .hc, .force-phone .mt .hdr .h-chg { width: auto; min-width: 0; }
+.force-phone .mt .hdr { display: grid; grid-template-columns: 64px 1fr 46px 48px; }
+.force-phone .mt .hdr .hb { display: contents; }
+.force-phone .mt.has-chg .hdr { grid-template-columns: 60px 1fr 44px 46px 46px; }
+.force-phone .mt .hdr .h-al.blue, .force-phone .mt .hdr .h-pr, .force-phone .mt .hdr .h-wp { display: none; }
+.force-phone .mt .hdr .h-al.red .full { display: none; }
+.force-phone .mt .hdr .h-al.red .short { display: inline; }
+.force-phone .mt .hdr .h-p2 { display: block; }
+.force-phone .mt .grp { font-size: 14px; flex-wrap: wrap; padding: 4px 6px; line-height: 18px; }
+.force-phone .mt .grp .sub { font-size: 12px; }
+.force-phone .mt sup { font-size: 7px; }
+
+/* Mockup captions (not part of the page) */
+.mk-caption{background:#fff8e1;border:1px dashed #d4a72c;color:#5c4a00;font-size:13px;padding:6px 10px;margin:8px 16px 0;border-radius:4px}
