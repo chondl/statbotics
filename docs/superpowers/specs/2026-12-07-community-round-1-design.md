@@ -177,8 +177,17 @@ expect the alliances.
 *Proposed, desktop: the Alliances tab after the last qualification match, before the first
 pick. Not drawn here: the help button and the header's Records link.*
 
-TBA posts the alliances one pick at a time while selection goes on: at the FIRST Israel
-Off Season on Tue 12-08 at 01:16, its answer held one alliance with only its captain. The
+TBA shows alliances while selection goes on, but it was not seen to keep up pick by pick.
+At the FIRST Israel Off Season on Tue 12-08, recorded every five minutes, its answer was
+empty until 01:16, then held one alliance with only its captain for 55 minutes, and at
+02:11 held all eight complete alliances together with the full playoff schedule of 16
+unplayed matches. The first playoff result arrived at 03:16. So a half-formed list is a
+state the page must handle, and at this event the complete list and the playoff schedule
+arrived together, about an hour before the first playoff match. That hour is the window
+this item is about: whether the mirror shows the tabs during it depends on the mirror
+reading the new alliances and schedule promptly, since no match result changes in that
+time. The recordings are in the spec's evidence folder. One event was observed; others may
+differ. The
 tab shows each alliance as far as it has been formed, with an empty cell for each pick
 not yet made, under the line "Alliance selection under way". Win Event and the predicted
 Round 1 wait until every alliance is formed: eight, or four at a 4-alliance event.
