@@ -65,11 +65,7 @@ export function groupEvents<T extends GroupedEvent>(
     return strength(b) - strength(a);
   });
   upcoming.sort((a, b) =>
-    a.start_date === b.start_date
-      ? strength(b) - strength(a)
-      : a.start_date < b.start_date
-      ? -1
-      : 1
+    a.start_date === b.start_date ? strength(b) - strength(a) : a.start_date < b.start_date ? -1 : 1
   );
   completed.sort((a, b) => {
     if (a.end_date !== b.end_date) return a.end_date > b.end_date ? -1 : 1;
@@ -108,4 +104,14 @@ export function jumpList(counts: { [name in GroupName]: number }): {
     count: counts[name],
   }));
   return items.length >= 2 ? items : [];
+}
+
+// An event's status line: the backend's `display_status_str` when the file has it;
+// otherwise the older `status_str` in Playoff wording ("Elims Ongoing" → "Playoffs Ongoing").
+export function eventStatusText(e: {
+  display_status_str?: string | null;
+  status_str?: string | null;
+}): string {
+  if (e.display_status_str) return e.display_status_str;
+  return (e.status_str || "").replace(/\bElims\b/g, "Playoffs").replace(/\bElim\b/g, "Playoff");
 }

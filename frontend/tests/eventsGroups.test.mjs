@@ -5,12 +5,13 @@ import { test } from "node:test";
 import { isBeingPlayed, localDate } from "../src/dates/beingPlayed.ts";
 import {
   GROUP_CUTOFF,
+  eventStatusText,
   groupEvents,
   hasShowAll,
   jumpList,
-  shownEvents,
   showAllLabel,
   showingLine,
+  shownEvents,
 } from "../src/pagesContent/events/groups.ts";
 
 // The 2026 events list as the mirror publishes it, with TBA's time zones
@@ -44,10 +45,34 @@ test("orders: upcoming soonest first, completed most recent first", () => {
 
 test("ongoing: events playing matches first, then the strongest field", () => {
   const events = [
-    { key: "a", start_date: "2026-03-20", end_date: "2026-03-22", current_match: 0, epa: { mean: 90 } },
-    { key: "b", start_date: "2026-03-20", end_date: "2026-03-22", current_match: 12, epa: { mean: 40 } },
-    { key: "c", start_date: "2026-03-20", end_date: "2026-03-22", current_match: 30, epa: { mean: 60 } },
-    { key: "d", start_date: "2026-03-20", end_date: "2026-03-22", current_match: 0, epa: { mean: 95 } },
+    {
+      key: "a",
+      start_date: "2026-03-20",
+      end_date: "2026-03-22",
+      current_match: 0,
+      epa: { mean: 90 },
+    },
+    {
+      key: "b",
+      start_date: "2026-03-20",
+      end_date: "2026-03-22",
+      current_match: 12,
+      epa: { mean: 40 },
+    },
+    {
+      key: "c",
+      start_date: "2026-03-20",
+      end_date: "2026-03-22",
+      current_match: 30,
+      epa: { mean: 60 },
+    },
+    {
+      key: "d",
+      start_date: "2026-03-20",
+      end_date: "2026-03-22",
+      current_match: 0,
+      epa: { mean: 95 },
+    },
   ].map((e) => ({ ...e, timezone: "America/New_York" }));
   const g = groupEvents(events, new Date("2026-03-21T19:00:00Z"), rule);
   assert.deepEqual(keys(g.Ongoing), ["c", "b", "d", "a"]);
@@ -98,4 +123,14 @@ test("the jump list appears with two or more groups", () => {
     { name: "Upcoming", count: 3 },
     { name: "Completed", count: 1 },
   ]);
+});
+
+test("an event's status line uses Playoff wording, also for files written before the round", () => {
+  assert.equal(
+    eventStatusText({ display_status_str: "Playoffs Ongoing", status_str: "Elims Ongoing" }),
+    "Playoffs Ongoing"
+  );
+  assert.equal(eventStatusText({ status_str: "Elims Ongoing" }), "Playoffs Ongoing");
+  assert.equal(eventStatusText({ display_status_str: null, status_str: "Qual 34" }), "Qual 34");
+  assert.equal(eventStatusText({}), "");
 });

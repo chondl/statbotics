@@ -147,11 +147,16 @@ const SummaryOverviewSection = ({
 
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
-      <div className="w-full mb-4"><TitleLine title={<span className="text-2xl font-bold">Normalized EPA over Time</span>} panel="team.summary" /></div>
+      <div className="w-full mb-4">
+        <TitleLine
+          title={<span className="text-2xl font-bold">Normalized EPA over Time</span>}
+          panel="team.summary"
+        />
+      </div>
       <LineChart
         data={lineData}
         xAxis="Year"
-        yAxis="Norm EPA"
+        yAxis="Normalized EPA"
         enableArea
         xMin={xMin}
         xMax={xMax}

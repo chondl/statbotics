@@ -7,7 +7,14 @@ import Link from "next/link";
 import { APIEvent } from "../../types/api";
 import { EventsData } from "../../types/data";
 import { formatEventName } from "../../utils";
-import { GroupName, hasShowAll, showAllLabel, showingLine, shownEvents } from "./groups";
+import {
+  GroupName,
+  eventStatusText,
+  hasShowAll,
+  showAllLabel,
+  showingLine,
+  shownEvents,
+} from "./groups";
 import EventsLayout, { groupHeadingId } from "./shared";
 
 const EventCard = ({ event }: { event: APIEvent }) => {
@@ -33,9 +40,7 @@ const EventCard = ({ event }: { event: APIEvent }) => {
         <div className="w-full mb-2">
           {weekStr}, {formatDates(new Date(event.start_date), new Date(event.end_date))}
         </div>
-        {event.status === "Ongoing" && (
-          <div className="w-full">{event.display_status_str || event.status_str}</div>
-        )}
+        {event.status === "Ongoing" && <div className="w-full">{eventStatusText(event)}</div>}
       </div>
     </Link>
   );

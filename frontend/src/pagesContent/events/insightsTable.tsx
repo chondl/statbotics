@@ -11,6 +11,7 @@ import InsightsTable from "../../components/Table/InsightsTable";
 import { EventLink, formatCell, formatEPACell } from "../../components/Table/shared";
 import { EventsData } from "../../types/data";
 import { formatEventName, round } from "../../utils";
+import { eventStatusText } from "./groups";
 import EventsLayout from "./shared";
 
 export type EventInsights = {
@@ -49,7 +50,7 @@ const EventTable = ({ name, data }: { name: string; data: EventsData }) => {
         country: event.country || "",
         district: event?.district?.toUpperCase() || "",
         state: event.state || "",
-        status_str: event.display_status_str || event.status_str || "",
+        status_str: eventStatusText(event),
         matches: Math.max(event.qual_matches, event.current_match) || 0,
         epa_acc: (100 * event?.metrics?.win_prob.acc)?.toFixed(1) + "%" || "N/A",
         epa_mse: event?.metrics?.win_prob?.mse?.toFixed(3) || "N/A",
