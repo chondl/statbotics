@@ -99,6 +99,14 @@ The modules under `src/api/core/`, `src/dates/` and `src/utils/safeStorage.ts` a
 import-free (type-only imports aside), erasable TypeScript so `node --test` loads them
 directly; their dependencies come in as arguments.
 
+A `.ts` module that a test loads with `node --test` may import other modules only as
+types (`import type`, erased) or by their full `.ts` path (`import { x } from "./y.ts"`);
+Node does not resolve extensionless paths or `.tsx`. `src/package.json` declares
+`"type": "module"` so Node loads these files as ES modules without the
+`MODULE_TYPELESS_PACKAGE_JSON` warning; it has no effect on the Next build (there are no
+`.js` files under `src/`; keep it that way, or the build would treat them as strict ES
+modules).
+
 ## Static export and hosting
 
 The site is a static export: `yarn export` (`NODE_ENV=production next build`, then
@@ -137,3 +145,5 @@ Steps 1, 2 and 4 are the pre-kickoff rollover (placeholder RP keys
 4. Add `{ value: "N", label: "N" }` to the **top** of `yearOptions` in `src/components/filterConstants.tsx` — this list is hardcoded and must be updated manually each season
 5. Add a `configs[N]` entry to `src/components/Table/BreakdownTable.tsx` with game-specific score field names and layout structure
 6. Add a year-specific case to `getRandomTiebreaker()` in `src/pagesContent/event/[event_id]/worker.ts` — set a cold-start range based on preseason match data (e.g. `BASE + Math.round(Math.random() * RANGE)`). The tiebreaker value is year-specific; check `clean_breakdown_{year}()` in `backend/src/tba/breakdown.py` to confirm what it represents.
+7. Make the new season's location table (the NorCal and SoCal split and event places): `backend/scripts/make_location_tables.py YEAR`, described in [backend/CLAUDE.md](../backend/CLAUDE.md).
+8. Review the help text in `src/help/panels.ts` against the new season: the RP names, the Breakdown panel's season section, the update rates, the foul allowance and the examples. The text describes how the site computes things; a change to the colors, the EPA update or the projection must change the panel that explains it.
