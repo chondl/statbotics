@@ -81,7 +81,7 @@ const MatchRow = ({
   );
 
   const titleClass = classnames(
-    "h-full flex justify-center items-center border-r border-b border-gray-300 whitespace-nowrap",
+    "h-full flex justify-center items-center text-center leading-tight border-r border-b border-gray-300",
     stacked ? "w-2/9" : "w-1/7",
     rawTitle && "text-xs lg:text-sm"
   );
@@ -114,7 +114,7 @@ const MatchRow = ({
         <Link
           href={`/team/${team}/${year}`}
           className={classnames(
-            "w-1/3",
+            "flex-1 min-w-0",
             match?.result?.winner === color ? "font-bold" : "font-thin",
             team === teamNum ? "underline" : "",
             "text-blue-600 hover:text-blue-700 cursor-pointer"
@@ -249,7 +249,7 @@ const MatchRow = ({
             stacked ? "w-full h-1/2" : "w-1/2 h-full"
           )}
         >
-          {win.pct}%{win.mark && ` ${MARKS[win.mark]}`}
+          {win.pct}%{win.mark && <span className="ml-0.5">{MARKS[win.mark]}</span>}
         </div>
       </div>
     </>
@@ -273,12 +273,13 @@ const MatchRow = ({
   );
 };
 
-const GroupHeading = ({ title, tall }: { title: string; tall?: boolean }) => (
+const GroupHeading = ({ title, tall, phone }: { title: string; tall?: boolean; phone?: boolean }) => (
   <div
     style={{ backgroundColor: LIGHT_GRAY }}
     className={classnames(
       "w-full flex flex-wrap justify-center items-center text-center border-t-2 border-b-2 border-gray-300 px-1.5",
-      tall ? "min-h-[64px]" : "min-h-[32px]"
+      tall ? "min-h-[64px]" : "min-h-[32px]",
+      phone && "text-sm py-1 leading-[18px]"
     )}
   >
     {title}
@@ -335,7 +336,7 @@ const MatchTable = ({
         {showHeaders && <PhoneMatchHeader valueHeader={valueColumn?.header} />}
         {shownGroups.map((group) => (
           <div key={`phone-${group.key}`}>
-            {withHeadings && group.title && <GroupHeading title={group.title} />}
+            {withHeadings && group.title && <GroupHeading title={group.title} phone />}
             {group.matches.map((match, i) => {
               const row = toMatchRowData(match);
               if (rawTitle) row.name = rawMatchTitle(match);

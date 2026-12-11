@@ -9,7 +9,7 @@ import InsightsTable from "../../../components/Table/InsightsTable";
 import { formatCell, formatEPACell } from "../../../components/Table/shared";
 import { TeamIcon } from "../../../components/TeamIcon";
 import { EventAlliances, EventData } from "../../../types/data";
-import { formatTeamNumber } from "../../../utils";
+import { formatTeamNumber, round } from "../../../utils";
 import {
   UNDERWAY_LINE,
   WAITING_HEAD,
@@ -38,6 +38,7 @@ export type AllianceInsights = {
 const columnHelper = createColumnHelper<AllianceInsights>();
 
 const DASH = "–";
+const oneDecimal = (v: number | null) => (v === null ? null : round(v, 1));
 
 // Each team's EPA after qualifications, which the playoff predictions use. Files written
 // before the round keep today's figure, the team's latest EPA.
@@ -81,10 +82,10 @@ const AlliancesSection = ({
     team4: r.teams[3],
     win_event: r.winEvent,
     total_epa: r.total,
-    "Captain EPA": r.epas[0],
-    "First Pick EPA": r.epas[1],
-    "Second Pick EPA": r.epas[2],
-    "Third Pick EPA": r.epas[3],
+    "Captain EPA": oneDecimal(r.epas[0]),
+    "First Pick EPA": oneDecimal(r.epas[1]),
+    "Second Pick EPA": oneDecimal(r.epas[2]),
+    "Third Pick EPA": oneDecimal(r.epas[3]),
     record: r.record,
   }));
 
