@@ -5,6 +5,7 @@ import { Range } from "react-range";
 
 import { createColumnHelper } from "@tanstack/react-table";
 
+import TitleLine from "../../../components/Help/TitleLine";
 import InsightsTable from "../../../components/Table/InsightsTable";
 import {
   TeamLink,
@@ -244,7 +245,7 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
 
   return (
     <div className="w-full flex flex-col justify-center items-center">
-      <div className="w-full text-2xl font-bold mb-4">Simulation</div>
+      <div className="w-full mb-4"><TitleLine title={<span className="text-2xl font-bold">Simulation</span>} panel="event.simulation" /></div>
       <div className="w-full mb-4">
         Using EPA ratings and RP strengths from a snapshot in time, we can simulate the remainder of
         the event. The entire event is simulated 1000 times. Surrogates and DQed teams are correctly

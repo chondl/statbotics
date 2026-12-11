@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { getUpcomingMatches } from "../../api/matches";
+import TitleLine from "../../components/Help/TitleLine";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
 import { formatMatch } from "../../components/utils";
@@ -127,6 +128,7 @@ const UpcomingMatches = ({
 
   return (
     <div className="flex flex-col">
+      <TitleLine title="Upcoming" panel="matches.upcoming" />
       <FilterBar defaultFilters={defaultFilters} filters={actualFilters} setFilters={setFilters} />
       <div className="mt-8 flex flex-col gap-8">
         {data && data?.length > 0 && !loading ? (

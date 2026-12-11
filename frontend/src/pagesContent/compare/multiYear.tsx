@@ -6,6 +6,7 @@ import WindowedSelect from "react-windowed-select";
 
 import { getTeam } from "../../api/team";
 import LineChart from "../../components/Figures/Line";
+import TitleLine from "../../components/Help/TitleLine";
 import { multiSelectStyles } from "../../components/multiSelect";
 import { CURR_YEAR } from "../../constants";
 import { ShortTeam } from "../../types/data";
@@ -90,6 +91,7 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
 
   return (
     <div className="w-full h-full flex-grow flex flex-col md:pb-4 md:px-4">
+      <TitleLine title="All Time" panel="compare.all_time" />
       <div className="md:w-4/5 mx-auto flex flex-row justify-center mb-4">
         <WindowedSelect
           isMulti

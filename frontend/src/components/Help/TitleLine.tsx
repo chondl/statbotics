@@ -27,11 +27,13 @@ export function TitleLine({
       </div>
     );
   }
+  // A plain string (or nothing) is the slim title line of a tab with no title of its own.
+  const slim = !title || typeof title === "string";
   return (
     <div
       className={classnames(
         "w-full flex items-center",
-        title ? "" : "mb-2 border-b border-gray-100"
+        slim ? "pl-2 mb-2 border-b border-gray-100" : ""
       )}
     >
       <div className="flex-grow min-w-0 text-lg leading-7 text-gray-800">{title}</div>
