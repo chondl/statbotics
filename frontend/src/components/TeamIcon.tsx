@@ -57,7 +57,8 @@ export function useTeamIcons(
       .filter((s) => s !== "")
       .forEach((s) => {
         const start = Number(s);
-        if (peekIconPart(year, start) !== undefined) return;
+        // Loaded already; a failed file is read again once its failure has expired.
+        if (peekIconPart(year, start)) return;
         loadIconPart(year, start).then(() => {
           if (alive) setVersion((v) => v + 1);
         });

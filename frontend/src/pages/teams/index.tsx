@@ -5,6 +5,7 @@ import React, { useCallback, useContext, useEffect, useRef, useState } from "rea
 import { useRouter } from "next/router";
 
 import { Fetched } from "../../api/core/fetched";
+import { Failure, RETRY_FAILED_MS, withoutKey } from "../../api/core/failedReads";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getYearTeamYears } from "../../api/teams";
 import DataStatus from "../../components/DataStatus";
@@ -20,9 +21,17 @@ const InnerPage = () => {
   const { teamYearDataDict, setTeamYearDataDict, year, setYear } = useContext(AppContext);
   const data: TeamYearsData | undefined = teamYearDataDict[year];
   // Failed reads by the season they were read for: a read that answers after the page has
-  // moved to another season never shows there.
-  const [missingByYear, setMissingByYear] = useState<ByKey<Fetched<TeamYearsData>>>({});
-  const missing = resultAt(missingByYear, String(year));
+  // moved to another season never shows there. A failure is kept for RETRY_FAILED_MS, or
+  // until the visitor chooses the season again; then the season is read again.
+  const [missingByYear, setMissingByYear] = useState<ByKey<Failure<Fetched<TeamYearsData>>>>({});
+  const missing = resultAt(missingByYear, String(year))?.result ?? null;
+  const chooseYear = useCallback(
+    (y: number) => {
+      setMissingByYear((prev) => withoutKey(prev, String(y)));
+      setYear(y);
+    },
+    [setYear]
+  );
   // Years whose full list is loaded, so the effect stops re-reading them.
   const fullYears = useRef<Set<number>>(new Set());
 
@@ -65,6 +74,7 @@ const InnerPage = () => {
       if (missingByYear[year] || fullYears.current.has(year)) {
         return;
       }
+      const key = String(year);
 
       // The current season shows its top-100 file first, then the full list.
       // Other seasons have no top-100 file and read the full list at once.
@@ -73,7 +83,13 @@ const InnerPage = () => {
       const result = await getYearTeamYears(year, full ? undefined : 100);
 
       if (result.status !== "ok") {
-        setMissingByYear((prev) => withResult(prev, String(year), result));
+        const failure = { result, at: Date.now() };
+        setMissingByYear((prev) => withResult(prev, key, failure));
+        // Read again after the interval: drop the failure, which runs this effect again.
+        window.setTimeout(
+          () => setMissingByYear((prev) => (prev[key] === failure ? withoutKey(prev, key) : prev)),
+          RETRY_FAILED_MS
+        );
       } else {
         if (full) fullYears.current.add(year);
         setTeamYearDataDict((prev) => ({ ...prev, [year]: result.data }));
@@ -84,7 +100,7 @@ const InnerPage = () => {
   }, [teamYearDataDict, setTeamYearDataDict, year, missingByYear]);
 
   return (
-    <PageLayout title="Teams" year={year} setYear={setYear}>
+    <PageLayout title="Teams" year={year} setYear={chooseYear}>
       {missing ? (
         <DataStatus result={missing} />
       ) : (

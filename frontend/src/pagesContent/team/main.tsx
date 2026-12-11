@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { Fetched } from "../../api/core/fetched";
+import { Failure, RETRY_FAILED_MS, withoutKey } from "../../api/core/failedReads";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getTeam, getTeamYear } from "../../api/team";
 import DataStatus from "../../components/DataStatus";
@@ -21,19 +22,21 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   const [prevYear, _setPrevYear] = useState(paramYear);
   const [year, _setYear] = useState(paramYear);
 
+  // Reads by the team and season they were read for ("254/2026"): a read that answers
+  // after the page has moved to another team or season never shows there. A failed read
+  // is kept for RETRY_FAILED_MS, or until the visitor chooses the season again.
+  const keyOf = useCallback((y: number) => `${team}/${y}`, [team]);
+  const [dataByKey, setDataByKey] = useState<ByKey<TeamYearData>>({});
+  const [missingByKey, setMissingByKey] = useState<ByKey<Failure<Fetched<TeamYearData>>>>({});
+
   const setYear = useCallback(
     (newYear: number) => {
+      setMissingByKey((prev) => withoutKey(prev, keyOf(newYear)));
       _setPrevYear(year);
       _setYear(newYear);
     },
-    [year]
+    [year, keyOf]
   );
-
-  // Reads by the team and season they were read for ("254/2026"): a read that answers
-  // after the page has moved to another team or season never shows there.
-  const keyOf = (y: number) => `${team}/${y}`;
-  const [dataByKey, setDataByKey] = useState<ByKey<TeamYearData>>({});
-  const [missingByKey, setMissingByKey] = useState<ByKey<Fetched<TeamYearData>>>({});
   const shownTeam = useRef(team);
   shownTeam.current = team;
 
@@ -46,7 +49,13 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
 
       const result = await getTeamYear(team, year);
       if (result.status === "missing") {
-        setMissingByKey((prev) => withResult(prev, key, result));
+        const failure = { result, at: Date.now() };
+        setMissingByKey((prev) => withResult(prev, key, failure));
+        // Read again after the interval: drop the failure, which runs this effect again.
+        window.setTimeout(
+          () => setMissingByKey((prev) => (prev[key] === failure ? withoutKey(prev, key) : prev)),
+          RETRY_FAILED_MS
+        );
         return;
       }
 
@@ -71,13 +80,9 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
 
   const teamYearData = resultAt(dataByKey, keyOf(year)) ?? undefined;
   const fallbackTeamYearData = resultAt(dataByKey, keyOf(prevYear)) ?? undefined;
-  const missing = resultAt(missingByKey, keyOf(year));
+  const missing = resultAt(missingByKey, keyOf(year))?.result ?? null;
 
-  if (missing && !teamYearData) {
-    return <DataStatus result={missing} />;
-  }
-
-  if (!teamYearData && !fallbackTeamYearData) {
+  if (!missing && !teamYearData && !fallbackTeamYearData) {
     return <NotFound type="Team" />;
   }
 
@@ -117,7 +122,10 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         <QuickLinks links={teamLinks(team, year)} />
         <FollowButton kind="team" id={team} />
       </div>
-      {year >= 2002 && year <= CURR_YEAR ? (
+      {missing && !teamYearData ? (
+        // The status line under the year menu, so the visitor can move to another season.
+        <DataStatus result={missing} />
+      ) : year >= 2002 && year <= CURR_YEAR ? (
         <Tabs
           teamNum={team}
           year={year}
