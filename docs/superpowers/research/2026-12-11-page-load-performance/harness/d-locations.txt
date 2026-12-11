@@ -1,0 +1,292 @@
+records 1628, off LAX 823, first 08:31 last 09:43 PT
+
+== groups: records off LAX, locations of their responses, time span (PT)
+action | broadband                 records 5, off LAX 2, responses {"LAX":15,"BOS":5,"DFW":5}, 09:33-09:34
+action | direct                    records 5, off LAX 2, responses {"DFW":10,"LAX":15}, 09:33-09:33
+focus cold | broadband             records 126, off LAX 63, responses {"BOS":1006,"PDX":1821,"LAX":5696}, 08:34-08:48
+focus cold | direct                records 126, off LAX 23, responses {"LAX":7128,"BOS":1383,"PDX":12}, 08:19-08:34
+focus cold | phone                 records 98, off LAX 48, responses {"LAX":3495,"BOS":1131,"DFW":1812,"SJC":191}, 08:48-09:12
+focus repeat | broadband           records 126, off LAX 63, responses {"BOS":930,"PDX":1634,"LAX":5383}, 08:34-08:48
+focus repeat | direct              records 126, off LAX 23, responses {"LAX":6645,"BOS":1291,"PDX":11}, 08:19-08:34
+focus repeat | phone               records 98, off LAX 48, responses {"LAX":3245,"BOS":1057,"DFW":1687,"SJC":188}, 08:48-09:12
+focus repeat-expired | broadband   records 126, off LAX 63, responses {"BOS":1015,"PDX":1809,"LAX":5699}, 08:34-08:48
+focus repeat-expired | direct      records 126, off LAX 23, responses {"LAX":7123,"BOS":1389,"PDX":11}, 08:19-08:34
+focus repeat-expired | phone       records 98, off LAX 48, responses {"LAX":3493,"BOS":1129,"DFW":1812,"SJC":195}, 08:48-09:12
+in-site | broadband                records 35, off LAX 17, responses {"LAX":103,"DFW":54,"BOS":11}, 09:30-09:33
+in-site | direct                   records 35, off LAX 30, responses {"DFW":103,"LAX":65}, 09:28-09:30
+other cold | broadband             records 55, off LAX 50, responses {"DFW":1003,"LAX":1356,"PDX":931}, 09:20-09:27
+other cold | direct                records 55, off LAX 52, responses {"DFW":2653,"LAX":637}, 09:12-09:20
+other repeat | broadband           records 55, off LAX 48, responses {"DFW":967,"LAX":1281,"PDX":862}, 09:20-09:28
+other repeat | direct              records 55, off LAX 50, responses {"DFW":2520,"LAX":590}, 09:12-09:20
+other repeat-expired | broadband   records 55, off LAX 50, responses {"DFW":1004,"LAX":1360,"PDX":926}, 09:20-09:28
+other repeat-expired | direct      records 55, off LAX 52, responses {"DFW":2659,"LAX":631}, 09:12-09:20
+trace-cold | direct                records 42, off LAX 32, responses {"BOS":218,"DFW":932,"LAX":1691}, 09:34-09:40
+trace-cold | phone                 records 42, off LAX 2, responses {"LAX":2763,"DFW":42}, 09:41-09:55
+trace-repeat | direct              records 42, off LAX 32, responses {"DFW":868,"BOS":232,"LAX":1548}, 09:34-09:41
+trace-repeat | phone               records 42, off LAX 2, responses {"LAX":2561,"DFW":40}, 09:41-09:55
+
+== cells: median content drawn, all runs / LAX-only runs (n LAX of n)
+blog | cold | broadband                              all 364 | LAX 399 (n 2 of 5), slowest LAX run 471
+blog | cold | direct                                 all 388 | LAX - (n 0 of 5), slowest LAX run -
+blog | repeat | broadband                            all 101 | LAX 85 (n 2 of 5), slowest LAX run 88
+blog | repeat | direct                               all 120 | LAX - (n 0 of 5), slowest LAX run -
+blog | repeat-expired | broadband                    all 108 | LAX 100 (n 2 of 5), slowest LAX run 108
+blog | repeat-expired | direct                       all 128 | LAX - (n 0 of 5), slowest LAX run -
+blog-epa | cold | broadband                          all 480 | LAX 616 (n 1 of 5), slowest LAX run 616
+blog-epa | cold | direct                             all 516 | LAX - (n 0 of 5), slowest LAX run -
+blog-epa | repeat | broadband                        all 219 | LAX 219 (n 1 of 5), slowest LAX run 219
+blog-epa | repeat | direct                           all 229 | LAX - (n 0 of 5), slowest LAX run -
+blog-epa | repeat-expired | broadband                all 197 | LAX 220 (n 1 of 5), slowest LAX run 220
+blog-epa | repeat-expired | direct                   all 191 | LAX - (n 0 of 5), slowest LAX run -
+compare | cold | broadband                           all 1001 | LAX 926 (n 1 of 5), slowest LAX run 926
+compare | cold | direct                              all 1012 | LAX - (n 0 of 5), slowest LAX run -
+compare | repeat | broadband                         all 190 | LAX 186 (n 1 of 5), slowest LAX run 186
+compare | repeat | direct                            all 164 | LAX 158 (n 1 of 5), slowest LAX run 158
+compare | repeat-expired | broadband                 all 251 | LAX 251 (n 1 of 5), slowest LAX run 251
+compare | repeat-expired | direct                    all 261 | LAX - (n 0 of 5), slowest LAX run -
+compare-254 | action | broadband                     all 420 | LAX 352 (n 3 of 5), slowest LAX run 420
+compare-254 | action | direct                        all 484 | LAX 477 (n 3 of 5), slowest LAX run 543
+docs-api | cold | broadband                          all 373 | LAX - (n 0 of 5), slowest LAX run -
+docs-api | cold | direct                             all 444 | LAX - (n 0 of 5), slowest LAX run -
+docs-api | repeat | broadband                        all 128 | LAX - (n 0 of 5), slowest LAX run -
+docs-api | repeat | direct                           all 133 | LAX - (n 0 of 5), slowest LAX run -
+docs-api | repeat-expired | broadband                all 108 | LAX - (n 0 of 5), slowest LAX run -
+docs-api | repeat-expired | direct                   all 116 | LAX - (n 0 of 5), slowest LAX run -
+docs-python | cold | broadband                       all 799 | LAX - (n 0 of 5), slowest LAX run -
+docs-python | cold | direct                          all 977 | LAX 829 (n 1 of 5), slowest LAX run 829
+docs-python | repeat | broadband                     all 248 | LAX 220 (n 1 of 5), slowest LAX run 220
+docs-python | repeat | direct                        all 248 | LAX 227 (n 1 of 5), slowest LAX run 227
+docs-python | repeat-expired | broadband             all 279 | LAX - (n 0 of 5), slowest LAX run -
+docs-python | repeat-expired | direct                all 255 | LAX 230 (n 1 of 5), slowest LAX run 230
+docs-rest | cold | broadband                         all 972 | LAX - (n 0 of 5), slowest LAX run -
+docs-rest | cold | direct                            all 1040 | LAX - (n 0 of 5), slowest LAX run -
+docs-rest | repeat | broadband                       all 285 | LAX - (n 0 of 5), slowest LAX run -
+docs-rest | repeat | direct                          all 294 | LAX - (n 0 of 5), slowest LAX run -
+docs-rest | repeat-expired | broadband               all 252 | LAX - (n 0 of 5), slowest LAX run -
+docs-rest | repeat-expired | direct                  all 246 | LAX - (n 0 of 5), slowest LAX run -
+event-2024casj | cold | broadband                    all 1124 | LAX 956 (n 5 of 9), slowest LAX run 1462
+event-2024casj | cold | direct                       all 1079 | LAX 1054 (n 7 of 9), slowest LAX run 1180
+event-2024casj | cold | phone                        all 2673 | LAX 2686 (n 4 of 7), slowest LAX run 6388
+event-2024casj | repeat | broadband                  all 316 | LAX 302 (n 5 of 9), slowest LAX run 330
+event-2024casj | repeat | direct                     all 293 | LAX 286 (n 7 of 9), slowest LAX run 376
+event-2024casj | repeat | phone                      all 1106 | LAX 1188 (n 4 of 7), slowest LAX run 2126
+event-2024casj | repeat-expired | broadband          all 366 | LAX 366 (n 5 of 9), slowest LAX run 562
+event-2024casj | repeat-expired | direct             all 363 | LAX 341 (n 7 of 9), slowest LAX run 455
+event-2024casj | repeat-expired | phone              all 1146 | LAX 1197 (n 4 of 7), slowest LAX run 2341
+event-2024casj | trace-cold | direct                 all 1217 | LAX - (n 0 of 3), slowest LAX run -
+event-2024casj | trace-cold | phone                  all 5206 | LAX 5206 (n 3 of 3), slowest LAX run 7398
+event-2024casj | trace-repeat | direct               all 394 | LAX - (n 0 of 3), slowest LAX run -
+event-2024casj | trace-repeat | phone                all 2059 | LAX 2059 (n 3 of 3), slowest LAX run 7271
+event-2026casnf | cold | broadband                   all 1072 | LAX 1072 (n 5 of 9), slowest LAX run 1159
+event-2026casnf | cold | direct                      all 955 | LAX 904 (n 7 of 9), slowest LAX run 1282
+event-2026casnf | cold | phone                       all 2689 | LAX 2770 (n 4 of 7), slowest LAX run 3399
+event-2026casnf | repeat | broadband                 all 275 | LAX 275 (n 5 of 9), slowest LAX run 545
+event-2026casnf | repeat | direct                    all 315 | LAX 313 (n 7 of 9), slowest LAX run 347
+event-2026casnf | repeat | phone                     all 1060 | LAX 1064 (n 4 of 7), slowest LAX run 1143
+event-2026casnf | repeat-expired | broadband         all 325 | LAX 325 (n 5 of 9), slowest LAX run 366
+event-2026casnf | repeat-expired | direct            all 305 | LAX 294 (n 7 of 9), slowest LAX run 356
+event-2026casnf | repeat-expired | phone             all 1068 | LAX 1200 (n 4 of 7), slowest LAX run 1710
+event-2026casnf | trace-cold | direct                all 1270 | LAX 975 (n 1 of 3), slowest LAX run 975
+event-2026casnf | trace-cold | phone                 all 3365 | LAX 3365 (n 3 of 3), slowest LAX run 3548
+event-2026casnf | trace-repeat | direct              all 407 | LAX 256 (n 1 of 3), slowest LAX run 256
+event-2026casnf | trace-repeat | phone               all 1430 | LAX 1430 (n 3 of 3), slowest LAX run 1604
+event-2026casnf-simulation | cold | broadband        all 1119 | LAX 1119 (n 1 of 5), slowest LAX run 1119
+event-2026casnf-simulation | cold | direct           all 1218 | LAX - (n 0 of 5), slowest LAX run -
+event-2026casnf-simulation | repeat | broadband      all 361 | LAX 361 (n 1 of 5), slowest LAX run 361
+event-2026casnf-simulation | repeat | direct         all 369 | LAX - (n 0 of 5), slowest LAX run -
+event-2026casnf-simulation | repeat-expired | broadband all 350 | LAX 404 (n 1 of 5), slowest LAX run 404
+event-2026casnf-simulation | repeat-expired | direct all 346 | LAX - (n 0 of 5), slowest LAX run -
+event-2026cc | cold | broadband                      all 1006 | LAX 960 (n 6 of 9), slowest LAX run 1052
+event-2026cc | cold | direct                         all 1007 | LAX 996 (n 7 of 9), slowest LAX run 1050
+event-2026cc | cold | phone                          all 2580 | LAX 2515 (n 4 of 7), slowest LAX run 2801
+event-2026cc | repeat | broadband                    all 305 | LAX 302 (n 6 of 9), slowest LAX run 328
+event-2026cc | repeat | direct                       all 320 | LAX 294 (n 7 of 9), slowest LAX run 453
+event-2026cc | repeat | phone                        all 1009 | LAX 1024 (n 4 of 7), slowest LAX run 1137
+event-2026cc | repeat-expired | broadband            all 282 | LAX 280 (n 6 of 9), slowest LAX run 307
+event-2026cc | repeat-expired | direct               all 331 | LAX 306 (n 7 of 9), slowest LAX run 361
+event-2026cc | repeat-expired | phone                all 1045 | LAX 1116 (n 4 of 7), slowest LAX run 1298
+event-2026cc | trace-cold | direct                   all 1201 | LAX 1295 (n 1 of 3), slowest LAX run 1295
+event-2026cc | trace-cold | phone                    all 3150 | LAX 3150 (n 3 of 3), slowest LAX run 3961
+event-2026cc | trace-repeat | direct                 all 444 | LAX 444 (n 1 of 3), slowest LAX run 444
+event-2026cc | trace-repeat | phone                  all 2350 | LAX 2350 (n 3 of 3), slowest LAX run 5688
+event-2026new | cold | broadband                     all 1215 | LAX 955 (n 5 of 9), slowest LAX run 1658
+event-2026new | cold | direct                        all 1088 | LAX 1014 (n 7 of 9), slowest LAX run 1575
+event-2026new | cold | phone                         all 2871 | LAX 2843 (n 4 of 7), slowest LAX run 2952
+event-2026new | repeat | broadband                   all 324 | LAX 324 (n 5 of 9), slowest LAX run 432
+event-2026new | repeat | direct                      all 353 | LAX 345 (n 7 of 9), slowest LAX run 442
+event-2026new | repeat | phone                       all 1158 | LAX 1172 (n 4 of 7), slowest LAX run 1245
+event-2026new | repeat-expired | broadband           all 341 | LAX 340 (n 5 of 9), slowest LAX run 352
+event-2026new | repeat-expired | direct              all 351 | LAX 342 (n 7 of 9), slowest LAX run 394
+event-2026new | repeat-expired | phone               all 1329 | LAX 1359 (n 4 of 7), slowest LAX run 2384
+event-2026new | trace-cold | direct                  all 1305 | LAX - (n 0 of 3), slowest LAX run -
+event-2026new | trace-cold | phone                   all 3251 | LAX 3251 (n 3 of 3), slowest LAX run 4457
+event-2026new | trace-repeat | direct                all 484 | LAX - (n 0 of 3), slowest LAX run -
+event-2026new | trace-repeat | phone                 all 1547 | LAX 1547 (n 3 of 3), slowest LAX run 19237
+events | cold | broadband                            all 938 | LAX - (n 0 of 5), slowest LAX run -
+events | cold | direct                               all 1048 | LAX 1047 (n 1 of 5), slowest LAX run 1047
+events | repeat | broadband                          all 193 | LAX 193 (n 1 of 5), slowest LAX run 193
+events | repeat | direct                             all 212 | LAX 225 (n 1 of 5), slowest LAX run 225
+events | repeat-expired | broadband                  all 259 | LAX - (n 0 of 5), slowest LAX run -
+events | repeat-expired | direct                     all 339 | LAX 357 (n 1 of 5), slowest LAX run 357
+home | cold | broadband                              all 708 | LAX 708 (n 5 of 9), slowest LAX run 1025
+home | cold | direct                                 all 640 | LAX 633 (n 8 of 9), slowest LAX run 754
+home | cold | phone                                  all 1196 | LAX 1150 (n 3 of 7), slowest LAX run 1196
+home | repeat | broadband                            all 227 | LAX 226 (n 5 of 9), slowest LAX run 291
+home | repeat | direct                               all 206 | LAX 205 (n 8 of 9), slowest LAX run 364
+home | repeat | phone                                all 548 | LAX 509 (n 3 of 7), slowest LAX run 754
+home | repeat-expired | broadband                    all 236 | LAX 236 (n 5 of 9), slowest LAX run 243
+home | repeat-expired | direct                       all 202 | LAX 198 (n 8 of 9), slowest LAX run 241
+home | repeat-expired | phone                        all 590 | LAX 668 (n 3 of 7), slowest LAX run 719
+home | trace-cold | direct                           all 835 | LAX - (n 0 of 3), slowest LAX run -
+home | trace-cold | phone                            all 2419 | LAX 2419 (n 3 of 3), slowest LAX run 2647
+home | trace-repeat | direct                         all 241 | LAX - (n 0 of 3), slowest LAX run -
+home | trace-repeat | phone                          all 872 | LAX 872 (n 3 of 3), slowest LAX run 1606
+insite-event-match | in-site | broadband             all 65 | LAX 65 (n 7 of 7), slowest LAX run 69
+insite-event-match | in-site | direct                all 69 | LAX 73 (n 1 of 7), slowest LAX run 73
+insite-home-teams | in-site | broadband              all 222 | LAX 171 (n 1 of 7), slowest LAX run 171
+insite-home-teams | in-site | direct                 all 227 | LAX 332 (n 1 of 7), slowest LAX run 332
+insite-match-event-back | in-site | broadband        all 145 | LAX 145 (n 7 of 7), slowest LAX run 209
+insite-match-event-back | in-site | direct           all 130 | LAX 125 (n 1 of 7), slowest LAX run 125
+insite-team-event | in-site | broadband              all 370 | LAX 370 (n 1 of 7), slowest LAX run 370
+insite-team-event | in-site | direct                 all 330 | LAX 330 (n 1 of 7), slowest LAX run 330
+insite-teams-team | in-site | broadband              all 415 | LAX 403 (n 2 of 7), slowest LAX run 414
+insite-teams-team | in-site | direct                 all 411 | LAX 325 (n 1 of 7), slowest LAX run 325
+match-2024casj_qm1 | cold | broadband                all 888 | LAX 880 (n 6 of 9), slowest LAX run 1111
+match-2024casj_qm1 | cold | direct                   all 817 | LAX 792 (n 7 of 9), slowest LAX run 1012
+match-2024casj_qm1 | cold | phone                    all 2004 | LAX 1905 (n 3 of 7), slowest LAX run 2133
+match-2024casj_qm1 | repeat | broadband              all 195 | LAX 195 (n 6 of 9), slowest LAX run 207
+match-2024casj_qm1 | repeat | direct                 all 192 | LAX 191 (n 7 of 9), slowest LAX run 369
+match-2024casj_qm1 | repeat | phone                  all 577 | LAX 577 (n 3 of 7), slowest LAX run 613
+match-2024casj_qm1 | repeat-expired | broadband      all 206 | LAX 216 (n 6 of 9), slowest LAX run 263
+match-2024casj_qm1 | repeat-expired | direct         all 230 | LAX 227 (n 7 of 9), slowest LAX run 245
+match-2024casj_qm1 | repeat-expired | phone          all 636 | LAX 640 (n 3 of 7), slowest LAX run 730
+match-2024casj_qm1 | trace-cold | direct             all 769 | LAX 769 (n 3 of 3), slowest LAX run 833
+match-2024casj_qm1 | trace-cold | phone              all 2308 | LAX 2308 (n 3 of 3), slowest LAX run 7540
+match-2024casj_qm1 | trace-repeat | direct           all 276 | LAX 276 (n 3 of 3), slowest LAX run 547
+match-2024casj_qm1 | trace-repeat | phone            all 1875 | LAX 1875 (n 3 of 3), slowest LAX run 2034
+match-2026casnf_qm1 | cold | broadband               all 879 | LAX 819 (n 3 of 9), slowest LAX run 969
+match-2026casnf_qm1 | cold | direct                  all 769 | LAX 746 (n 7 of 9), slowest LAX run 865
+match-2026casnf_qm1 | cold | phone                   all 2012 | LAX 2054 (n 3 of 7), slowest LAX run 2057
+match-2026casnf_qm1 | repeat | broadband             all 189 | LAX 186 (n 3 of 9), slowest LAX run 189
+match-2026casnf_qm1 | repeat | direct                all 180 | LAX 180 (n 7 of 9), slowest LAX run 241
+match-2026casnf_qm1 | repeat | phone                 all 645 | LAX 887 (n 3 of 7), slowest LAX run 1206
+match-2026casnf_qm1 | repeat-expired | broadband     all 197 | LAX 188 (n 3 of 9), slowest LAX run 235
+match-2026casnf_qm1 | repeat-expired | direct        all 220 | LAX 211 (n 7 of 9), slowest LAX run 252
+match-2026casnf_qm1 | repeat-expired | phone         all 632 | LAX 638 (n 3 of 7), slowest LAX run 747
+match-2026casnf_qm1 | trace-cold | direct            all 972 | LAX 874 (n 1 of 3), slowest LAX run 874
+match-2026casnf_qm1 | trace-cold | phone             all 2328 | LAX 2328 (n 3 of 3), slowest LAX run 3756
+match-2026casnf_qm1 | trace-repeat | direct          all 259 | LAX 354 (n 1 of 3), slowest LAX run 354
+match-2026casnf_qm1 | trace-repeat | phone           all 1187 | LAX 1187 (n 3 of 3), slowest LAX run 3613
+match-2026casnf_sf1m1 | cold | broadband             all 899 | LAX 868 (n 5 of 9), slowest LAX run 971
+match-2026casnf_sf1m1 | cold | direct                all 834 | LAX 797 (n 7 of 9), slowest LAX run 1012
+match-2026casnf_sf1m1 | cold | phone                 all 1985 | LAX 1975 (n 3 of 7), slowest LAX run 1985
+match-2026casnf_sf1m1 | repeat | broadband           all 228 | LAX 198 (n 5 of 9), slowest LAX run 331
+match-2026casnf_sf1m1 | repeat | direct              all 207 | LAX 204 (n 7 of 9), slowest LAX run 251
+match-2026casnf_sf1m1 | repeat | phone               all 610 | LAX 700 (n 3 of 7), slowest LAX run 803
+match-2026casnf_sf1m1 | repeat-expired | broadband   all 221 | LAX 216 (n 5 of 9), slowest LAX run 249
+match-2026casnf_sf1m1 | repeat-expired | direct      all 200 | LAX 193 (n 7 of 9), slowest LAX run 277
+match-2026casnf_sf1m1 | repeat-expired | phone       all 622 | LAX 618 (n 3 of 7), slowest LAX run 622
+match-2026casnf_sf1m1 | trace-cold | direct          all 938 | LAX 918 (n 2 of 3), slowest LAX run 938
+match-2026casnf_sf1m1 | trace-cold | phone           all 2364 | LAX 2364 (n 3 of 3), slowest LAX run 3906
+match-2026casnf_sf1m1 | trace-repeat | direct        all 244 | LAX 214 (n 2 of 3), slowest LAX run 244
+match-2026casnf_sf1m1 | trace-repeat | phone         all 1850 | LAX 1850 (n 3 of 3), slowest LAX run 10618
+matches | cold | broadband                           all 892 | LAX - (n 0 of 5), slowest LAX run -
+matches | cold | direct                              all 978 | LAX - (n 0 of 5), slowest LAX run -
+matches | repeat | broadband                         all 169 | LAX - (n 0 of 5), slowest LAX run -
+matches | repeat | direct                            all 174 | LAX - (n 0 of 5), slowest LAX run -
+matches | repeat-expired | broadband                 all 273 | LAX - (n 0 of 5), slowest LAX run -
+matches | repeat-expired | direct                    all 281 | LAX - (n 0 of 5), slowest LAX run -
+notfound-page | cold | broadband                     all 2005 | LAX - (n 0 of 5), slowest LAX run -
+notfound-page | cold | direct                        all 2041 | LAX - (n 0 of 5), slowest LAX run -
+notfound-page | repeat | broadband                   all 1630 | LAX - (n 0 of 5), slowest LAX run -
+notfound-page | repeat | direct                      all 1637 | LAX 1612 (n 1 of 5), slowest LAX run 1612
+notfound-page | repeat-expired | broadband           all 1616 | LAX - (n 0 of 5), slowest LAX run -
+notfound-page | repeat-expired | direct              all 1620 | LAX - (n 0 of 5), slowest LAX run -
+notfound-team | cold | broadband                     all 2145 | LAX - (n 0 of 5), slowest LAX run -
+notfound-team | cold | direct                        all 2115 | LAX 1875 (n 1 of 5), slowest LAX run 1875
+notfound-team | repeat | broadband                   all 1640 | LAX - (n 0 of 5), slowest LAX run -
+notfound-team | repeat | direct                      all 1638 | LAX 1628 (n 1 of 5), slowest LAX run 1628
+notfound-team | repeat-expired | broadband           all 1613 | LAX - (n 0 of 5), slowest LAX run -
+notfound-team | repeat-expired | direct              all 1635 | LAX 1734 (n 1 of 5), slowest LAX run 1734
+team-10500 | cold | broadband                        all 1174 | LAX 1151 (n 4 of 9), slowest LAX run 1193
+team-10500 | cold | direct                           all 1163 | LAX 1065 (n 7 of 9), slowest LAX run 1872
+team-10500 | cold | phone                            all 2835 | LAX 2826 (n 3 of 7), slowest LAX run 2835
+team-10500 | repeat | broadband                      all 199 | LAX 185 (n 4 of 9), slowest LAX run 215
+team-10500 | repeat | direct                         all 158 | LAX 153 (n 7 of 9), slowest LAX run 195
+team-10500 | repeat | phone                          all 532 | LAX 536 (n 3 of 7), slowest LAX run 727
+team-10500 | repeat-expired | broadband              all 282 | LAX 291 (n 4 of 9), slowest LAX run 424
+team-10500 | repeat-expired | direct                 all 267 | LAX 265 (n 7 of 9), slowest LAX run 326
+team-10500 | repeat-expired | phone                  all 855 | LAX 900 (n 3 of 7), slowest LAX run 1050
+team-10500 | trace-cold | direct                     all 1996 | LAX - (n 0 of 3), slowest LAX run -
+team-10500 | trace-cold | phone                      all 2896 | LAX 2896 (n 3 of 3), slowest LAX run 6185
+team-10500 | trace-repeat | direct                   all 280 | LAX - (n 0 of 3), slowest LAX run -
+team-10500 | trace-repeat | phone                    all 653 | LAX 653 (n 3 of 3), slowest LAX run 1457
+team-254 | cold | broadband                          all 1366 | LAX 1127 (n 4 of 9), slowest LAX run 1366
+team-254 | cold | direct                             all 1160 | LAX 1128 (n 8 of 9), slowest LAX run 1310
+team-254 | cold | phone                              all 2813 | LAX 2732 (n 3 of 7), slowest LAX run 2839
+team-254 | repeat | broadband                        all 217 | LAX 202 (n 4 of 9), slowest LAX run 218
+team-254 | repeat | direct                           all 179 | LAX 177 (n 8 of 9), slowest LAX run 211
+team-254 | repeat | phone                            all 511 | LAX 540 (n 3 of 7), slowest LAX run 553
+team-254 | repeat-expired | broadband                all 318 | LAX 281 (n 4 of 9), slowest LAX run 354
+team-254 | repeat-expired | direct                   all 271 | LAX 268 (n 8 of 9), slowest LAX run 521
+team-254 | repeat-expired | phone                    all 785 | LAX 722 (n 3 of 7), slowest LAX run 785
+team-254 | trace-cold | direct                       all 2059 | LAX - (n 0 of 3), slowest LAX run -
+team-254 | trace-cold | phone                        all 3435 | LAX 3435 (n 3 of 3), slowest LAX run 4656
+team-254 | trace-repeat | direct                     all 253 | LAX - (n 0 of 3), slowest LAX run -
+team-254 | trace-repeat | phone                      all 670 | LAX 670 (n 3 of 3), slowest LAX run 1462
+team-254-2024 | cold | broadband                     all 981 | LAX 996 (n 4 of 9), slowest LAX run 1381
+team-254-2024 | cold | direct                        all 1046 | LAX 948 (n 7 of 9), slowest LAX run 1327
+team-254-2024 | cold | phone                         all 2268 | LAX 2260 (n 4 of 7), slowest LAX run 2384
+team-254-2024 | repeat | broadband                   all 256 | LAX 243 (n 4 of 9), slowest LAX run 260
+team-254-2024 | repeat | direct                      all 247 | LAX 209 (n 7 of 9), slowest LAX run 290
+team-254-2024 | repeat | phone                       all 699 | LAX 705 (n 4 of 7), slowest LAX run 734
+team-254-2024 | repeat-expired | broadband           all 236 | LAX 305 (n 4 of 9), slowest LAX run 380
+team-254-2024 | repeat-expired | direct              all 242 | LAX 236 (n 7 of 9), slowest LAX run 448
+team-254-2024 | repeat-expired | phone               all 703 | LAX 761 (n 4 of 7), slowest LAX run 1115
+team-254-2024 | trace-cold | direct                  all 1331 | LAX - (n 0 of 3), slowest LAX run -
+team-254-2024 | trace-cold | phone                   all 2475 | LAX 2475 (n 3 of 3), slowest LAX run 3373
+team-254-2024 | trace-repeat | direct                all 301 | LAX - (n 0 of 3), slowest LAX run -
+team-254-2024 | trace-repeat | phone                 all 891 | LAX 891 (n 3 of 3), slowest LAX run 1049
+team-6238 | cold | broadband                         all 1389 | LAX 1396 (n 4 of 9), slowest LAX run 1548
+team-6238 | cold | direct                            all 1185 | LAX 1126 (n 8 of 9), slowest LAX run 1975
+team-6238 | cold | phone                             all 2942 | LAX 2868 (n 4 of 7), slowest LAX run 2977
+team-6238 | repeat | broadband                       all 186 | LAX 185 (n 4 of 9), slowest LAX run 215
+team-6238 | repeat | direct                          all 178 | LAX 177 (n 8 of 9), slowest LAX run 314
+team-6238 | repeat | phone                           all 588 | LAX 595 (n 4 of 7), slowest LAX run 761
+team-6238 | repeat-expired | broadband               all 292 | LAX 300 (n 4 of 9), slowest LAX run 342
+team-6238 | repeat-expired | direct                  all 267 | LAX 264 (n 8 of 9), slowest LAX run 323
+team-6238 | repeat-expired | phone                   all 823 | LAX 816 (n 4 of 7), slowest LAX run 944
+team-6238 | trace-cold | direct                      all 1441 | LAX 2032 (n 1 of 3), slowest LAX run 2032
+team-6238 | trace-cold | phone                       all 2955 | LAX 2932 (n 2 of 3), slowest LAX run 2955
+team-6238 | trace-repeat | direct                    all 324 | LAX 1045 (n 1 of 3), slowest LAX run 1045
+team-6238 | trace-repeat | phone                     all 726 | LAX 680 (n 2 of 3), slowest LAX run 726
+teams-2026 | cold | broadband                        all 1570 | LAX 1570 (n 3 of 9), slowest LAX run 2032
+teams-2026 | cold | direct                           all 1264 | LAX 1263 (n 8 of 9), slowest LAX run 1547
+teams-2026 | cold | phone                            all 4507 | LAX 4688 (n 4 of 7), slowest LAX run 5142
+teams-2026 | repeat | broadband                      all 570 | LAX 587 (n 3 of 9), slowest LAX run 625
+teams-2026 | repeat | direct                         all 535 | LAX 534 (n 8 of 9), slowest LAX run 597
+teams-2026 | repeat | phone                          all 2059 | LAX 2174 (n 4 of 7), slowest LAX run 2457
+teams-2026 | repeat-expired | broadband              all 626 | LAX 756 (n 3 of 9), slowest LAX run 833
+teams-2026 | repeat-expired | direct                 all 550 | LAX 528 (n 8 of 9), slowest LAX run 757
+teams-2026 | repeat-expired | phone                  all 2186 | LAX 2373 (n 4 of 7), slowest LAX run 2702
+teams-2026 | trace-cold | direct                     all 1754 | LAX - (n 0 of 3), slowest LAX run -
+teams-2026 | trace-cold | phone                      all 6371 | LAX 6371 (n 3 of 3), slowest LAX run 11543
+teams-2026 | trace-repeat | direct                   all 814 | LAX - (n 0 of 3), slowest LAX run -
+teams-2026 | trace-repeat | phone                    all 2878 | LAX 2878 (n 3 of 3), slowest LAX run 10661
+teams-2027 | cold | broadband                        all 1022 | LAX 918 (n 4 of 9), slowest LAX run 1074
+teams-2027 | cold | direct                           all 840 | LAX 823 (n 8 of 9), slowest LAX run 960
+teams-2027 | cold | phone                            all 2121 | LAX 2133 (n 4 of 7), slowest LAX run 2176
+teams-2027 | repeat | broadband                      all 265 | LAX 286 (n 4 of 9), slowest LAX run 375
+teams-2027 | repeat | direct                         all 200 | LAX 195 (n 8 of 9), slowest LAX run 432
+teams-2027 | repeat | phone                          all 907 | LAX 884 (n 4 of 7), slowest LAX run 1064
+teams-2027 | repeat-expired | broadband              all 320 | LAX 257 (n 4 of 9), slowest LAX run 331
+teams-2027 | repeat-expired | direct                 all 248 | LAX 248 (n 8 of 9), slowest LAX run 362
+teams-2027 | repeat-expired | phone                  all 814 | LAX 873 (n 4 of 7), slowest LAX run 976
+teams-2027 | trace-cold | direct                     all 918 | LAX 918 (n 1 of 3), slowest LAX run 918
+teams-2027 | trace-cold | phone                      all 2522 | LAX 2385 (n 2 of 3), slowest LAX run 2522
+teams-2027 | trace-repeat | direct                   all 255 | LAX 255 (n 1 of 3), slowest LAX run 255
+teams-2027 | trace-repeat | phone                    all 1632 | LAX 2429 (n 2 of 3), slowest LAX run 3310
+
+== focus, direct: scenarios with every LAX run under 250 ms
+repeat: of 14 scenarios, every run under 250 ms: all runs 1, LAX runs 3
+repeat-expired: of 14 scenarios, every run under 250 ms: all runs 0, LAX runs 2

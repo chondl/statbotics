@@ -1,0 +1,4 @@
+# Raw records are kept out of the repository: per-run browser records and the
+# delay proxy connection logs. The scripts beside them write them again.
+data/
+harness/latency/proxy-*.jsonl

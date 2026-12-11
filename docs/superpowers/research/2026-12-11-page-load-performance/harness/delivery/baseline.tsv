@@ -1,0 +1,121 @@
+label	seq	url	dns	connect	tls	pretransfer	ttfb	total	num_connects	cf_cache_status	cf_ray
+site /cdn-cgi/trace	new	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.002507	0.051094	0.114329	0.114482	0.174448	0.174512	1		a685bfb20cd5b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000055	0.000000	0.000000	0.000247	0.083782	0.083989	0		a685bfb47d21b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000094	0.000000	0.000000	0.000479	0.074390	0.074570	0		a685bfb7afa9b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000057	0.000000	0.000000	0.000335	0.053177	0.053282	0		a685bfbac979b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000118	0.000000	0.000000	0.000384	0.065869	0.066161	0		a685bfbdfbe3b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000056	0.000000	0.000000	0.000349	0.048029	0.048213	0		a685bfc11e16b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000078	0.000000	0.000000	0.000365	0.069061	0.069370	0		a685bfc43896b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000075	0.000000	0.000000	0.000508	0.064921	0.065013	0		a685bfc75b6bb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000058	0.000000	0.000000	0.000336	0.065900	0.066024	0		a685bfca8d6bb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000051	0.000000	0.000000	0.000430	0.060999	0.061122	0		a685bfcdbfbcb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000052	0.000000	0.000000	0.000353	0.052720	0.052891	0		a685bfd0da20b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000036	0.000000	0.000000	0.000275	0.052939	0.052982	0		a685bfd3fc3cb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000056	0.000000	0.000000	0.000298	0.068267	0.068440	0		a685bfd72e67b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000054	0.000000	0.000000	0.000371	0.058457	0.058577	0		a685bfda4888b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000073	0.000000	0.000000	0.000347	0.060567	0.060655	0		a685bfdd7ae2b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000023	0.000000	0.000000	0.000132	0.064895	0.064936	0		a685bfe09d43b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000052	0.000000	0.000000	0.000416	0.053156	0.053292	0		a685bfe3b85fb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000047	0.000000	0.000000	0.000249	0.051270	0.051476	0		a685bfe6db03b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000051	0.000000	0.000000	0.000401	0.070243	0.070384	0		a685bfea0dc2b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000023	0.000000	0.000000	0.000112	0.059890	0.059936	0		a685bfed3861b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000067	0.000000	0.000000	0.000322	0.051906	0.052042	0		a685bff04ab4b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000088	0.000000	0.000000	0.000422	0.048550	0.048784	0		a685bff36cbdb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000050	0.000000	0.000000	0.000314	0.051982	0.052138	0		a685bff69eedb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000019	0.000000	0.000000	0.000112	0.052221	0.052261	0		a685bff9c911b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000053	0.000000	0.000000	0.000345	0.054295	0.054423	0		a685bffcec2fb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000047	0.000000	0.000000	0.000318	0.053011	0.053168	0		a685c0001ef0b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000052	0.000000	0.000000	0.000440	0.056088	0.056223	0		a685c0033a8eb6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000016	0.000000	0.000000	0.000091	0.052221	0.052305	0		a685c0065d70b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000114	0.000000	0.000000	0.000657	0.050165	0.050364	0		a685c0097fb1b6a2-LAX
+site /cdn-cgi/trace	reused	https://statbotics.popcornpenguins.com/cdn-cgi/trace	0.000088	0.000000	0.000000	0.000374	0.082914	0.083032	0		a685c00cbad3b6a2-LAX
+site html /teams	new	https://statbotics.popcornpenguins.com/teams	0.006021	0.088757	0.172855	0.173171	0.262199	0.262365	1	HIT	a685c00eabaff8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000050	0.000000	0.000000	0.000315	0.087650	0.088894	0	HIT	a685c010cd99f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000014	0.000000	0.000000	0.000058	0.081036	0.082209	0	HIT	a685c013c85ff8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000047	0.000000	0.000000	0.000333	0.067869	0.069104	0	HIT	a685c016eafaf8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000105	0.000000	0.000000	0.000429	0.069626	0.070511	0	HIT	a685c01a1dacf8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000047	0.000000	0.000000	0.000240	0.142949	0.143631	0	HIT	a685c01d7894f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000034	0.000000	0.000000	0.000100	0.112820	0.113749	0	HIT	a685c020bb64f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000066	0.000000	0.000000	0.000437	0.053737	0.054576	0	HIT	a685c0237d94f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000053	0.000000	0.000000	0.000312	0.129458	0.130213	0	HIT	a685c026b85bf8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000077	0.000000	0.000000	0.000496	0.118667	0.119528	0	HIT	a685c029cb07f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000043	0.000000	0.000000	0.000118	0.104183	0.105706	0	HIT	a685c02d2e29f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000055	0.000000	0.000000	0.000278	0.066791	0.068302	0	HIT	a685c030197bf8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000053	0.000000	0.000000	0.000248	0.075469	0.076285	0	HIT	a685c0334cabf8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000047	0.000000	0.000000	0.000307	0.065008	0.066218	0	HIT	a685c0366f42f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000030	0.000000	0.000000	0.000114	0.076179	0.076431	0	HIT	a685c0399a48f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000061	0.000000	0.000000	0.000430	0.064693	0.065873	0	HIT	a685c03cbcdef8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000049	0.000000	0.000000	0.000255	0.104867	0.105756	0	HIT	a685c03fd829f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000067	0.000000	0.000000	0.000366	0.063956	0.064808	0	HIT	a685c042fa87f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000020	0.000000	0.000000	0.000083	0.058974	0.060381	0	HIT	a685c0462d06f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000030	0.000000	0.000000	0.000134	0.122216	0.122882	0	HIT	a685c0494fc1f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000064	0.000000	0.000000	0.000388	0.061784	0.062923	0	HIT	a685c04c6aaaf8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000033	0.000000	0.000000	0.000180	0.055814	0.056628	0	HIT	a685c04f8dbef8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000029	0.000000	0.000000	0.000144	0.074241	0.075562	0	HIT	a685c052b835f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000052	0.000000	0.000000	0.000317	0.059711	0.060884	0	HIT	a685c055db0ff8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000052	0.000000	0.000000	0.000332	0.057263	0.058233	0	HIT	a685c058fdebf8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000048	0.000000	0.000000	0.000204	0.060122	0.060657	0	HIT	a685c05c2898f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000034	0.000000	0.000000	0.000134	0.060226	0.061708	0	HIT	a685c05f4baaf8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000046	0.000000	0.000000	0.000242	0.062324	0.063175	0	HIT	a685c0626ff4f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000061	0.000000	0.000000	0.000298	0.078043	0.078432	0	HIT	a685c0659b70f8f7-LAX
+site html /teams	reused	https://statbotics.popcornpenguins.com/teams	0.000063	0.000000	0.000000	0.000434	0.113146	0.114368	0	HIT	a685c068bec5f8f7-LAX
+data /cdn-cgi/trace	new	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.003595	0.039875	0.084611	0.084677	0.124538	0.124593	1		a685c06a194b3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000060	0.000000	0.000000	0.000256	0.056232	0.056660	0		a685c06cb9913adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000058	0.000000	0.000000	0.000300	0.059454	0.059628	0		a685c06fdc523adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000056	0.000000	0.000000	0.000340	0.049737	0.049860	0		a685c072ff503adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000096	0.000000	0.000000	0.000240	0.067098	0.067212	0		a685c07629793adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000053	0.000000	0.000000	0.000260	0.092955	0.093121	0		a685c0794bcc3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000070	0.000000	0.000000	0.000373	0.041690	0.041838	0		a685c07c6e7a3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000107	0.000000	0.000000	0.000405	0.089571	0.089803	0		a685c07f88eb3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000133	0.000000	0.000000	0.000480	0.064659	0.064705	0		a685c082ab363adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000067	0.000000	0.000000	0.000406	0.044674	0.044886	0		a685c085de793adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000072	0.000000	0.000000	0.000326	0.038611	0.038781	0		a685c088ea0e3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000069	0.000000	0.000000	0.000373	0.063328	0.063433	0		a685c08c1cc93adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000055	0.000000	0.000000	0.000379	0.040490	0.040594	0		a685c08f2ff43adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000053	0.000000	0.000000	0.000312	0.039053	0.039204	0		a685c0925a833adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000052	0.000000	0.000000	0.000298	0.042224	0.042340	0		a685c0957db03adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000050	0.000000	0.000000	0.000245	0.042680	0.042804	0		a685c0989fd63adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000081	0.000000	0.000000	0.000742	0.042696	0.042784	0		a685c09bca673adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000052	0.000000	0.000000	0.000328	0.065565	0.065683	0		a685c09eebf43adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000059	0.000000	0.000000	0.000573	0.063571	0.063725	0		a685c0a20ef43adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000054	0.000000	0.000000	0.000378	0.040072	0.040221	0		a685c0a539ab3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000550	0.000000	0.000000	0.001471	0.044520	0.044767	0		a685c0a86cec3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000082	0.000000	0.000000	0.000516	0.042297	0.042395	0		a685c0ab8fa73adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000040	0.000000	0.000000	0.000192	0.044779	0.044908	0		a685c0aebb573adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000061	0.000000	0.000000	0.000379	0.044365	0.046301	0		a685c0b1dddc3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000071	0.000000	0.000000	0.000377	0.045140	0.045218	0		a685c0b4f8a83adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000060	0.000000	0.000000	0.000325	0.043089	0.043242	0		a685c0b81aac3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000057	0.000000	0.000000	0.000329	0.057986	0.058161	0		a685c0bb3c143adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000075	0.000000	0.000000	0.000500	0.042549	0.042664	0		a685c0be5f2a3adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000045	0.000000	0.000000	0.000255	0.043869	0.043912	0		a685c0c17a343adc-LAX
+data /cdn-cgi/trace	reused	https://data-statbotics.popcornpenguins.com/cdn-cgi/trace	0.000073	0.000000	0.000000	0.000485	0.069191	0.069353	0		a685c0c4cdef3adc-LAX
+data small team/254	new	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.004532	0.057699	0.143495	0.143630	0.215008	0.215107	1	HIT	a685c0c67c21398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000075	0.000000	0.000000	0.000428	0.089004	0.089184	0	HIT	a685c0c8bae9398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000071	0.000000	0.000000	0.000326	0.077103	0.077244	0	HIT	a685c0cbec64398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000024	0.000000	0.000000	0.000128	0.063067	0.063112	0	HIT	a685c0cf0e76398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000053	0.000000	0.000000	0.000317	0.085396	0.085554	0	HIT	a685c0d228c6398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000076	0.000000	0.000000	0.000341	0.079807	0.080009	0	HIT	a685c0d549f3398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000080	0.000000	0.000000	0.000384	0.084365	0.084560	0	HIT	a685c0d87b3b398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000021	0.000000	0.000000	0.000109	0.060746	0.061273	0	HIT	a685c0db9d33398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000065	0.000000	0.000000	0.000393	0.076165	0.076303	0	HIT	a685c0dece91398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000024	0.000000	0.000000	0.000125	0.075950	0.076052	0	HIT	a685c0e1ffa9398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000064	0.000000	0.000000	0.000298	0.060184	0.060315	0	HIT	a685c0e50837398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000043	0.000000	0.000000	0.000164	0.058771	0.058835	0	HIT	a685c0e839a8398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000213	0.000000	0.000000	0.000557	0.059811	0.059996	0	HIT	a685c0eb6a22398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000076	0.000000	0.000000	0.000505	0.065840	0.065983	0	HIT	a685c0ee9bc2398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000074	0.000000	0.000000	0.000471	0.118938	0.119084	0	HIT	a685c0f1bd34398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000025	0.000000	0.000000	0.000122	0.079014	0.079119	0	HIT	a685c0f4ee2a398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000072	0.000000	0.000000	0.000436	0.059262	0.059406	0	HIT	a685c0f7fed9398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000076	0.000000	0.000000	0.000458	0.078253	0.078398	0	HIT	a685c0fb3942398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000064	0.000000	0.000000	0.000376	0.069829	0.070642	0	HIT	a685c0fe4ab4398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000065	0.000000	0.000000	0.000209	0.079343	0.079431	0	HIT	a685c1017c7f398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000111	0.000000	0.000000	0.000510	0.072577	0.072770	0	HIT	a685c1048dbf398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000080	0.000000	0.000000	0.000331	0.057789	0.057928	0	HIT	a685c107bf37398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000073	0.000000	0.000000	0.000417	0.082096	0.082293	0	HIT	a685c10ad88b398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000023	0.000000	0.000000	0.000093	0.058530	0.058577	0	HIT	a685c10e0975398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000098	0.000000	0.000000	0.000557	0.064304	0.064454	0	HIT	a685c1112b57398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000128	0.000000	0.000000	0.000534	0.060122	0.060282	0	HIT	a685c1144d0c398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000072	0.000000	0.000000	0.000349	0.054198	0.054356	0	HIT	a685c1177e39398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000027	0.000000	0.000000	0.000103	0.056475	0.056542	0	HIT	a685c11a9f7c398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000027	0.000000	0.000000	0.000101	0.130393	0.130491	0	HIT	a685c11db8b3398e-LAX
+data small team/254	reused	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin	0.000120	0.000000	0.000000	0.000315	0.060725	0.060854	0	HIT	a685c120e9a4398e-LAX

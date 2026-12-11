@@ -1,0 +1,186 @@
+diff -ru /repos/popcornpenguins/statbotics/frontend/src/api/storage.tsx /tmp/scratch/fe3/src/api/storage.tsx
+--- /repos/popcornpenguins/statbotics/frontend/src/api/storage.tsx	2026-12-11 13:19:27.493277587 +0000
++++ /tmp/scratch/fe3/src/api/storage.tsx	2026-12-11 21:56:32.572372786 +0000
+@@ -95,6 +95,28 @@
+   return result;
+ }
+ 
++// Variant V3 (measurement build): as readPreparedOnce, for a file on the local server.
++export async function readLocalPrepared<T>(
++  path: string,
++  url: string,
++  ttlSeconds: number
++): Promise<Fetched<T>> {
++  const key = `${version}_${path}`;
++  const cached = await cacheGet(key);
++  if (cached && Date.now() <= cached.expiry) {
++    return { status: "ok", data: cached.data as T };
++  }
++  try {
++    const res = await fetch(url);
++    if (!res.ok) return { status: "missing" } as Fetched<T>;
++    const data = decompress(await res.arrayBuffer()) as T;
++    await cachePut(key, data, ttlSeconds);
++    return { status: "ok", data };
++  } catch (e) {
++    return { status: "missing" } as Fetched<T>;
++  }
++}
++
+ // Reads a file at a fixed address (home/…, icons/…). With revalidate, the browser
+ // asks the bucket whether its copy is current (`cache: "no-cache"`).
+ export function readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>> {
+diff -ru /repos/popcornpenguins/statbotics/frontend/src/api/teams.tsx /tmp/scratch/fe3/src/api/teams.tsx
+--- /repos/popcornpenguins/statbotics/frontend/src/api/teams.tsx	2026-12-11 13:19:27.494277586 +0000
++++ /tmp/scratch/fe3/src/api/teams.tsx	2026-12-11 21:56:29.408339880 +0000
+@@ -3,12 +3,22 @@
+ import { TeamYearsData } from "../types/data";
+ import { Fetched } from "./core/fetched";
+ import { paths } from "./core/paths";
+-import { readPrepared, ttlForYear } from "./storage";
++import { readLocalPrepared, readPrepared, ttlForYear } from "./storage";
+ import { getTeamYear } from "./team";
+ 
+ // limit is honored for the current season only (the top-100 file exists only
+ // there); other years read the whole team_years/{year} file.
+ export async function getYearTeamYears(year: number, limit?: 100): Promise<Fetched<TeamYearsData>> {
++  // Variant V3 (measurement build): the 2026 top-100 file, read from the local server after
++  // the index (in production it would be a file at the data address, through the index).
++  if (year === 2026 && limit === 100) {
++    const ttl = await ttlForYear(year);
++    return readLocalPrepared<TeamYearsData>(
++      "team_years/2026.limit=100.metric=epa",
++      "/local-data/team_years-2026.limit=100.metric=epa.v3.bin",
++      ttl
++    );
++  }
+   return readPrepared<TeamYearsData>(
+     paths.yearTeamYears(year, limit, CURR_YEAR),
+     await ttlForYear(year)
+diff -ru /repos/popcornpenguins/statbotics/frontend/src/components/Table/InsightsTable.tsx /tmp/scratch/fe3/src/components/Table/InsightsTable.tsx
+--- /repos/popcornpenguins/statbotics/frontend/src/components/Table/InsightsTable.tsx	2026-12-11 17:52:18.180667304 +0000
++++ /tmp/scratch/fe3/src/components/Table/InsightsTable.tsx	2026-12-11 21:56:23.699280515 +0000
+@@ -1,7 +1,8 @@
+ "use client";
+ 
+ import React, { useMemo, useState } from "react";
+-import { CSVLink } from "react-csv";
++// @ts-ignore: no types for the library's core module
++import { buildURI } from "react-csv/lib/core";
+ import { DebounceInput } from "react-debounce-input";
+ import { MdAdd, MdClose, MdCloudDownload, MdColorLens, MdRemove, MdSearch } from "react-icons/md";
+ 
+@@ -109,11 +110,16 @@
+ 
+   const filteredData = searchRows(currData, searchCols, search);
+ 
+-  const csvData = useMemo(() => {
++  // Variant V2 (measurement build): the CSV is built when its link is clicked.
++  const downloadCsv = () => {
+     const shown = new Set(filteredData);
+     const ordered = sortedData.filter((row) => shown.has(row));
+-    return rankColumn ? csvRows(ordered, (row) => posMap.get(row)) : ordered;
+-  }, [filteredData, sortedData, posMap, rankColumn]);
++    const rows = rankColumn ? csvRows(ordered, (row) => posMap.get(row)) : ordered;
++    const a = document.createElement("a");
++    a.href = buildURI(rows, true, undefined, ",", '"');
++    a.download = csvFilename;
++    a.click();
++  };
+ 
+   const tableColumns = useMemo(
+     () => (rankColumn ? withPositionColumn(currColumns, posMap) : currColumns),
+@@ -167,9 +173,7 @@
+           </div>
+         )}
+         <div className="tooltip" data-tip="Download CSV">
+-          <CSVLink data={csvData} filename={csvFilename}>
+-            <MdCloudDownload className="hover_icon ml-2" />
+-          </CSVLink>
++          <MdCloudDownload className="hover_icon ml-2" onClick={downloadCsv} />
+         </div>
+         {expandable && (
+           <div className="tooltip" data-tip={expanded ? "Shrink" : "Expand"}>
+diff -ru /repos/popcornpenguins/statbotics/frontend/src/pages/teams/index.tsx /tmp/scratch/fe3/src/pages/teams/index.tsx
+--- /repos/popcornpenguins/statbotics/frontend/src/pages/teams/index.tsx	2026-12-11 13:19:27.522277570 +0000
++++ /tmp/scratch/fe3/src/pages/teams/index.tsx	2026-12-11 21:56:25.042294479 +0000
+@@ -79,7 +79,8 @@
+       // The current season shows its top-100 file first, then the full list.
+       // Other seasons have no top-100 file and read the full list at once.
+       const haveTop = (teamYearDataDict[year]?.team_years?.length ?? 0) > 0;
+-      const full = year !== CURR_YEAR || haveTop;
++      // Variant V3 (measurement build): 2026 has a top-100 file too, served locally.
++      const full = (year !== CURR_YEAR && year !== 2026) || haveTop;
+       const result = await getYearTeamYears(year, full ? undefined : 100);
+ 
+       if (result.status !== "ok") {
+diff -ru /repos/popcornpenguins/statbotics/frontend/src/pagesContent/shared/tabs.tsx /tmp/scratch/fe3/src/pagesContent/shared/tabs.tsx
+--- /repos/popcornpenguins/statbotics/frontend/src/pagesContent/shared/tabs.tsx	2026-12-11 17:52:18.197667157 +0000
++++ /tmp/scratch/fe3/src/pagesContent/shared/tabs.tsx	2026-12-11 21:56:23.695280474 +0000
+@@ -28,11 +28,14 @@
+   loading,
+   error,
+   hideLoneTab = false,
++  onlyShown = false,
+ }: {
+   tabs: TabItem[];
+   loading: boolean;
+   error: boolean;
+   hideLoneTab?: boolean | "always";
++  // Variant V1 (measurement build): mount only the tab that is showing.
++  onlyShown?: boolean;
+ }) => {
+   const router = useRouter();
+   const rowRef = useRef<HTMLDivElement>(null);
+@@ -167,11 +170,13 @@
+           </div>
+         ) : (
+           <>
+-            {tabs.map((tab, index) => (
+-              <div key={`tab-${tab.title}`} className={currIndex === index ? "w-full" : "hidden"}>
+-                {tab.content}
+-              </div>
+-            ))}
++            {tabs.map((tab, index) =>
++              onlyShown && currIndex !== index ? null : (
++                <div key={`tab-${tab.title}`} className={currIndex === index ? "w-full" : "hidden"}>
++                  {tab.content}
++                </div>
++              )
++            )}
+           </>
+         )}
+       </div>
+diff -ru /repos/popcornpenguins/statbotics/frontend/src/pagesContent/teams/tabs.tsx /tmp/scratch/fe3/src/pagesContent/teams/tabs.tsx
+--- /repos/popcornpenguins/statbotics/frontend/src/pagesContent/teams/tabs.tsx	2026-12-11 17:52:18.200667130 +0000
++++ /tmp/scratch/fe3/src/pagesContent/teams/tabs.tsx	2026-12-11 21:56:23.697280495 +0000
+@@ -2,14 +2,18 @@
+ 
+ import React, { useMemo } from "react";
+ 
+-import BubbleChart from "../../components/Figures/Bubble";
++import dynamic from "next/dynamic";
++
+ import { BREAKDOWN_YEARS, CURR_YEAR, RP_NAMES } from "../../constants";
+ import { TeamYearsData, emptyTeamYearsData } from "../../types/data";
+ import TabsSection from "../shared/tabs";
+ import BreakdownTable from "./breakdownTable";
+-import FigureSection from "./figures";
+ import InsightsTable from "./insightsTable";
+ 
++// Variant V1 (measurement build): the chart tabs' code loads when the tab first mounts.
++const BubbleChart = dynamic(() => import("../../components/Figures/Bubble"), { ssr: false });
++const FigureSection = dynamic(() => import("./figures"), { ssr: false });
++
+ const Tabs = ({
+   year,
+   data,
+@@ -89,7 +93,7 @@
+     { title: "Figures", content: MemoizedFigureSection },
+   ].filter(Boolean);
+ 
+-  return <TabsSection loading={data === undefined} error={error} tabs={tabs} />;
++  return <TabsSection loading={data === undefined} error={error} tabs={tabs} onlyShown />;
+ };
+ 
+ export default Tabs;

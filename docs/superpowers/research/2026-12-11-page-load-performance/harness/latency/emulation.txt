@@ -1,0 +1,269 @@
+Records: direct 378, broadband 378, phone 294; scenarios: event-2024casj event-2026casnf event-2026cc event-2026new home match-2024casj_qm1 match-2026casnf_qm1 match-2026casnf_sf1m1 team-10500 team-254 team-254-2024 team-6238 teams-2026 teams-2027
+
+## document cold: dns ms
+direct                                      n=  126 min 0 p10 0 med 0 p90 1 max 2
+broadband                                   n=  126 min 0 p10 0 med 0 p90 1 max 4
+phone                                       n=   98 min 0 p10 0 med 0 p90 1 max 3
+
+## document cold: TCP connect ms (connect - tls)
+direct                                      n=  126 min 22 p10 26 med 40 p90 94 max 148
+broadband                                   n=  126 min 22 p10 32 med 47 p90 93 max 125
+phone                                       n=   98 min 20 p10 29 med 56 p90 97 max 194
+
+## document cold: TLS ms
+direct                                      n=  126 min 30 p10 43 med 56 p90 107 max 147
+broadband                                   n=  126 min 35 p10 42 med 58 p90 105 max 152
+phone                                       n=   98 min 36 p10 43 med 67 p90 113 max 441
+
+## document cold: wait ms (sent -> first byte)
+direct                                      n=  126 min 52 p10 65 med 90 p90 136 max 555
+broadband                                   n=  126 min 51 p10 67 med 96 p90 160 max 289
+phone                                       n=   98 min 152 p10 152 med 153 p90 165 max 516
+
+## document cold: start -> first byte ms
+direct                                      n=  126 min 115 p10 148 med 195 p90 363 max 653
+broadband                                   n=  126 min 131 p10 159 med 216 p90 350 max 439
+phone                                       n=   98 min 221 p10 230 med 289 p90 421 max 1579
+
+## document cold: start -> sent ms (queue+dns+connect)
+direct                                      n=  126 min 60 p10 75 med 105 p90 217 max 374
+broadband                                   n=  126 min 68 p10 81 med 115 p90 211 max 288
+phone                                       n=   98 min 67 p10 76 med 127 p90 226 max 1063
+
+## document cold: protocol h2=1 h3=0
+direct                                      n=  126 min 1 p10 1 med 1 p90 1 max 1
+broadband                                   n=  126 min 1 p10 1 med 1 p90 1 max 1
+phone                                       n=   98 min 1 p10 1 med 1 p90 1 max 1
+
+## document repeat: wait ms
+direct                                      n=  250 min 44 p10 51 med 71 p90 126 max 229
+broadband                                   n=  252 min 44 p10 56 med 70 p90 113 max 402
+phone                                       n=  195 min 152 p10 152 med 153 p90 156 max 3493
+
+## document repeat: start -> first byte ms
+direct                                      n=  250 min 45 p10 52 med 72 p90 127 max 229
+broadband                                   n=  252 min 45 p10 57 med 71 p90 114 max 403
+phone                                       n=  195 min 152 p10 153 med 154 p90 158 max 3493
+
+## document repeat: status 304=1
+direct                                      n=  252 min 0 p10 0 med 0 p90 0 max 0
+broadband                                   n=  252 min 0 p10 0 med 0 p90 0 max 0
+phone                                       n=  196 min 0 p10 0 med 0 p90 0 max 0
+
+## site h2 new connection cold: TCP connect ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## site h2 new connection cold: TLS ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## site h2 new connection cold: wait ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## site h3 new connection cold: TCP connect ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    1 min 0 p10 0 med 0 p90 0 max 0
+phone                                       n=    1 min 0 p10 0 med 0 p90 0 max 0
+
+## site h3 new connection cold: TLS ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    1 min 52 p10 52 med 52 p90 52 max 52
+phone                                       n=    1 min 49 p10 49 med 49 p90 49 max 49
+
+## site h3 new connection cold: wait ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    1 min 118 p10 118 med 118 p90 118 max 118
+phone                                       n=    1 min 155 p10 155 med 155 p90 155 max 155
+
+## data h2 new connection cold: TCP connect ms
+direct                                      n=  126 min 24 p10 31 med 48 p90 101 max 132
+broadband                                   n=  126 min 28 p10 32 med 47 p90 88 max 148
+phone                                       n=   98 min 21 p10 27 med 51 p90 95 max 429
+
+## data h2 new connection cold: TLS ms
+direct                                      n=  126 min 34 p10 42 med 61 p90 111 max 176
+broadband                                   n=  126 min 35 p10 44 med 59 p90 105 max 184
+phone                                       n=   98 min 30 p10 47 med 71 p90 125 max 447
+
+## data h2 new connection cold: wait ms
+direct                                      n=  126 min 45 p10 56 med 80 p90 155 max 372
+broadband                                   n=  126 min 43 p10 61 med 87 p90 141 max 271
+phone                                       n=   98 min 151 p10 152 med 155 p90 200 max 508
+
+## data h3 new connection cold: TCP connect ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## data h3 new connection cold: TLS ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## data h3 new connection cold: wait ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## third-party new connection cold: TCP connect ms
+direct                                      n=  468 min 12 p10 18 med 28 p90 43 max 163
+broadband                                   n=  468 min 9 p10 17 med 29 p90 45 max 225
+phone                                       n=  380 min 10 p10 17 med 27 p90 54 max 375
+
+## third-party new connection cold: TLS ms
+direct                                      n=  468 min 22 p10 32 med 43 p90 60 max 244
+broadband                                   n=  468 min 22 p10 32 med 44 p90 63 max 219
+phone                                       n=  380 min 24 p10 31 med 44 p90 62 max 371
+
+## cold site Script h2 reused: wait ms
+direct                                      n= 2115 min 42 p10 69 med 113 p90 202 max 1041
+broadband                                   n= 2095 min 47 p10 72 med 121 p90 209 max 710
+phone                                       n= 1598 min 151 p10 153 med 165 p90 225 max 1257
+
+## cold site Script/Other h3 reused: wait ms
+direct                                      n= 2195 min 39 p10 59 med 88 p90 150 max 774
+broadband                                   n= 2216 min 42 p10 59 med 87 p90 145 max 419
+phone                                       n= 1753 min 151 p10 152 med 158 p90 191 max 1203
+
+## cold site Stylesheet reused: wait ms
+direct                                      n=  126 min 38 p10 64 med 102 p90 170 max 315
+broadband                                   n=  125 min 46 p10 61 med 104 p90 157 max 519
+phone                                       n=   97 min 151 p10 152 med 154 p90 239 max 432
+
+## cold site Image reused: wait ms
+direct                                      n=  322 min 37 p10 58 med 87 p90 145 max 810
+broadband                                   n=  319 min 43 p10 61 med 90 p90 137 max 624
+phone                                       n=  248 min 151 p10 152 med 157 p90 183 max 580
+
+## cold data Fetch reused: wait ms
+direct                                      n= 1179 min 32 p10 52 med 83 p90 148 max 982
+broadband                                   n= 1174 min 41 p10 52 med 84 p90 130 max 312
+phone                                       n=  917 min 150 p10 152 med 155 p90 168 max 661
+
+## cold third-party reused: wait ms
+direct                                      n=  198 min 42 p10 106 med 147 p90 240 max 339
+broadband                                   n=  210 min 42 p10 110 med 148 p90 208 max 457
+phone                                       n=  271 min 89 p10 118 med 156 p90 231 max 584
+
+## repeat* site Script h2 reused from network: wait ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## repeat* site Script/Other h3 reused from network: wait ms
+direct                                      n=  251 min 36 p10 48 med 66 p90 119 max 288
+broadband                                   n=  251 min 43 p10 52 med 66 p90 108 max 236
+phone                                       n=  194 min 151 p10 152 med 153 p90 155 max 318
+
+## repeat* site Stylesheet reused from network: wait ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## repeat* site Image reused from network: wait ms
+direct                                      n=  880 min 37 p10 48 med 67 p90 118 max 415
+broadband                                   n=  882 min 41 p10 52 med 70 p90 110 max 730
+phone                                       n=  686 min 150 p10 152 med 153 p90 156 max 1335
+
+## repeat* data Fetch reused from network: wait ms
+direct                                      n=  241 min 31 p10 39 med 65 p90 110 max 266
+broadband                                   n=  243 min 41 p10 43 med 62 p90 103 max 409
+phone                                       n=  354 min 151 p10 152 med 153 p90 157 max 515
+
+## repeat* third-party reused from network: wait ms
+direct                                      n=  477 min 17 p10 31 med 44 p90 171 max 330
+broadband                                   n=  483 min 40 p10 42 med 44 p90 139 max 510
+phone                                       n=  307 min 151 p10 152 med 153 p90 155 max 1134
+
+## repeat* disk cache: start -> end ms
+direct                                      n=10422 min -212 p10 1 med 2 p90 6 max 121
+broadband                                   n=10414 min 0 p10 1 med 2 p90 6 max 117
+phone                                       n= 8005 min 0 p10 0 med 1 p90 4 max 173
+
+## repeat* disk cache: start -> first byte ms
+direct                                      n=10422 min 0 p10 0 med 1 p90 3 max 121
+broadband                                   n=10414 min 0 p10 0 med 1 p90 3 max 117
+phone                                       n= 8005 min 0 p10 0 med 1 p90 2 max 173
+
+## repeat* memory cache: start -> end ms
+direct                                      n=11412 min 0 p10 0 med 0 p90 0 max 3
+broadband                                   n=11413 min 0 p10 0 med 0 p90 0 max 5
+phone                                       n= 8841 min 0 p10 0 med 0 p90 1 max 13
+
+## cold prefetch cache: start -> end ms
+direct                                      n= 2070 min 0 p10 0 med 1 p90 71 max 336
+broadband                                   n= 2070 min 0 p10 1 med 2 p90 74 max 286
+phone                                       n= 1595 min 0 p10 0 med 1 p90 181 max 731
+
+## any 304: wait ms
+direct                                      n=  882 min 37 p10 48 med 67 p90 118 max 415
+broadband                                   n=  882 min 41 p10 52 med 70 p90 110 max 730
+phone                                       n=  686 min 150 p10 152 med 153 p90 156 max 1335
+
+## any 304: start -> first byte ms
+direct                                      n=  882 min 38 p10 49 med 68 p90 119 max 416
+broadband                                   n=  882 min 42 p10 53 med 71 p90 111 max 732
+phone                                       n=  686 min 151 p10 152 med 154 p90 157 max 1339
+
+## from network, 100-300 KB: transfer ms
+direct                                      n=  405 min 5 p10 31 med 70 p90 191 max 601
+broadband                                   n=  405 min 21 p10 41 med 88 p90 459 max 692
+phone                                       n=  372 min 141 p10 190 med 461 p90 2611 max 3164
+
+## from network, 100-300 KB: Mbit/s
+direct                                      n=  405 min 3 p10 8 med 18 p90 31 max 184
+broadband                                   n=  405 min 3 p10 5 med 13 p90 25 max 43
+phone                                       n=  372 min 1 p10 1 med 2 p90 7 max 9
+
+## from network, 300-inf KB: transfer ms
+direct                                      n=  663 min 4 p10 49 med 117 p90 270 max 618
+broadband                                   n=  660 min 63 p10 125 med 482 p90 666 max 743
+phone                                       n=  274 min 345 p10 383 med 2722 p90 3636 max 3856
+
+## from network, 300-inf KB: Mbit/s
+direct                                      n=  663 min 4 p10 12 med 28 p90 82 max 804
+broadband                                   n=  660 min 4 p10 5 med 7 p90 32 max 49
+phone                                       n=  274 min 1 p10 1 med 1 p90 8 max 9
+
+## per-address median wait, profile minus direct: data Fetch reused, cold
+broadband - direct                          n=  131 min -60 p10 -21 med -2 p90 20 max 87
+phone - direct                              n=  132 min 14 p10 47 med 74 p90 91 max 157
+
+## per-address median wait, profile minus direct: site Script h2 reused, cold
+broadband - direct                          n=  235 min -46 p10 -18 med 7 p90 28 max 63
+phone - direct                              n=  235 min 8 p10 31 med 51 p90 75 max 101
+
+## direct: waits below 40 ms: 391 of 9534; within 39..45 ms: 376
+
+## broadband: waits below 40 ms: 0 of 9547; within 39..45 ms: 688
+
+## direct: waits below 150 ms: 8405 of 9534; within 149..155 ms: 158
+
+## phone: waits below 150 ms: 97 of 7673; within 149..155 ms: 3370
+
+## worker entry script 268/647: wait ms
+direct                                      n=    0 min - p10 - med - p90 - max -
+broadband                                   n=    0 min - p10 - med - p90 - max -
+phone                                       n=    0 min - p10 - med - p90 - max -
+
+## worker entry script 268/647: from cache (1=yes)
+direct                                      n=  216 min 0 p10 0 med 0 p90 0 max 0
+broadband                                   n=  216 min 0 p10 0 med 0 p90 0 max 0
+phone                                       n=  168 min 0 p10 0 med 0 p90 0 max 0
+
+## worker script requests seen in any record (all scenarios): 642
+  event-2024casj /_next/static/chunks/647.a62299f89582572f.js Script other
+  event-2024casj /_next/static/chunks/268.6b873ef896d5b37e.js Script other
+  event-2026casnf-simulation /_next/static/chunks/647.a62299f89582572f.js Script other
+  event-2026casnf-simulation /_next/static/chunks/268.6b873ef896d5b37e.js Script other
+  event-2026casnf /_next/static/chunks/647.a62299f89582572f.js Script other
+  event-2026casnf /_next/static/chunks/268.6b873ef896d5b37e.js Script other
+  event-2026cc /_next/static/chunks/647.a62299f89582572f.js Script other
+  event-2026cc /_next/static/chunks/268.6b873ef896d5b37e.js Script other
+  event-2026new /_next/static/chunks/647.a62299f89582572f.js Script other
+  event-2026new /_next/static/chunks/268.6b873ef896d5b37e.js Script other

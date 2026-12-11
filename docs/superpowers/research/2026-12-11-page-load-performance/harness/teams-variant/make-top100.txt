@@ -1,0 +1,5 @@
+2026 season file v2/team_years/2026.e53799ecca89: 3666 rows
+2027 top-100 file v2/team_years/2027.limit=100.metric=epa.d8821573a6e1: top-level keys team_years,year; 100 rows
+made: 100 rows, 17882 B compressed, 105900 B JSON; same top-level keys as 2027 top-100: true; same row keys: false
+row keys only in 2026: none; only in 2027: competing
+first rows (team, total EPA): 4414 356.94; 254 327.82; 1323 309.95; 7769 309.29; 1690 302.54

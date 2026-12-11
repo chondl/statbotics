@@ -1,0 +1,171 @@
+{
+ "zone_found": true,
+ "settings": {
+  "0rtt": "off",
+  "always_online": "off",
+  "always_use_https": "off",
+  "automatic_https_rewrites": "on",
+  "brotli": "on",
+  "browser_cache_ttl": 14400,
+  "cache_level": "aggressive",
+  "development_mode": "off",
+  "early_hints": "off",
+  "email_obfuscation": "on",
+  "http2": "on",
+  "http3": "on",
+  "ipv6": "on",
+  "min_tls_version": "1.0",
+  "minify": {
+   "css": "off",
+   "html": "off",
+   "js": "off"
+  },
+  "mirage": "off",
+  "polish": "off",
+  "rocket_loader": "off",
+  "server_side_exclude": "on",
+  "ssl": "full",
+  "tls_1_3": "on"
+ },
+ "tiered_caching": {
+  "result": {
+   "id": "tiered_caching",
+   "value": "off",
+   "modified_on": null,
+   "editable": false
+  },
+  "success": true,
+  "errors": [],
+  "messages": []
+ },
+ "regional_tiered_cache": {
+  "http_error": 403,
+  "errors": [
+   {
+    "code": 10000,
+    "message": "Authentication error"
+   }
+  ]
+ },
+ "tiered_cache_smart_topology": {
+  "http_error": 403,
+  "errors": [
+   {
+    "code": 10000,
+    "message": "Authentication error"
+   }
+  ]
+ },
+ "ruleset_http_request_cache_settings": {
+  "http_error": 403,
+  "errors": [
+   {
+    "code": 10000,
+    "message": "Authentication error",
+    "documentation_url": "https://developers.cloudflare.com/api/resources/rulesets/subresources/phases/methods/get"
+   }
+  ]
+ },
+ "ruleset_http_request_dynamic_redirect": {
+  "http_error": 403,
+  "errors": [
+   {
+    "code": 10000,
+    "message": "Authentication error",
+    "documentation_url": "https://developers.cloudflare.com/api/resources/rulesets/subresources/phases/methods/get"
+   }
+  ]
+ },
+ "ruleset_http_request_transform": {
+  "http_error": 403,
+  "errors": [
+   {
+    "code": 10000,
+    "message": "Authentication error",
+    "documentation_url": "https://developers.cloudflare.com/api/resources/rulesets/subresources/phases/methods/get"
+   }
+  ]
+ },
+ "ruleset_http_response_headers_transform": {
+  "http_error": 403,
+  "errors": [
+   {
+    "code": 10000,
+    "message": "Authentication error",
+    "documentation_url": "https://developers.cloudflare.com/api/resources/rulesets/subresources/phases/methods/get"
+   }
+  ]
+ },
+ "ruleset_http_response_compression": {
+  "http_error": 403,
+  "errors": [
+   {
+    "code": 10000,
+    "message": "Authentication error",
+    "documentation_url": "https://developers.cloudflare.com/api/resources/rulesets/subresources/phases/methods/get"
+   }
+  ]
+ },
+ "web_analytics_rum": {
+  "http_error": 403,
+  "errors": [
+   {
+    "code": 10000,
+    "message": "Authentication error",
+    "documentation_url": "https://developers.cloudflare.com/api/resources/rum/subresources/site_info/methods/list"
+   }
+  ]
+ },
+ "worker_routes": [
+  {
+   "id": "(route id removed)",
+   "pattern": "blobs-statbotics.popcornpenguins.com/*",
+   "script": "statbotics-blob-proxy",
+   "request_limit_fail_open": false
+  },
+  {
+   "id": "(route id removed)",
+   "pattern": "api-statbotics.popcornpenguins.com/*",
+   "script": "statbotics-proxy",
+   "request_limit_fail_open": false
+  },
+  {
+   "id": "(route id removed)",
+   "pattern": "statbotics.popcornpenguins.com/*",
+   "script": "statbotics-site",
+   "request_limit_fail_open": false
+  }
+ ],
+ "r2_custom_domains": {
+  "success": true,
+  "errors": [],
+  "messages": [],
+  "result": {
+   "domains": [
+    {
+     "domain": "data-statbotics.popcornpenguins.com",
+     "status": {
+      "ssl": "active",
+      "ownership": "active"
+     },
+     "zoneId": "(zone id removed)",
+     "zoneName": "popcornpenguins.com",
+     "enabled": true
+    }
+   ]
+  }
+ },
+ "worker_domains": [
+  {
+   "id": "(domain id removed)",
+   "zone_id": "(zone id removed)",
+   "zone_name": "popcornpenguins.com",
+   "hostname": "preview-statbotics.popcornpenguins.com",
+   "service": "statbotics-site",
+   "environment": "production",
+   "cert_id": "(certificate id removed)",
+   "previews_enabled": false,
+   "enabled": true
+  }
+ ]
+}

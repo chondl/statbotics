@@ -1,0 +1,118 @@
+## validation: median ms (n); measured minus direct; asked
+| measure | direct | proxy-0 (asked +0) | real-50 (asked +18) | real-100 (asked +68) |
+| site TCP connect | 40 (45) | 41 (35), +1 | 64 (35), +24 | 113 (35), +74 |
+| site TLS | 55 (45) | 52 (35), -3 | 73 (35), +18 | 126 (35), +71 |
+| data TCP connect | 43 (45) | 40 (35), -3 | 57 (35), +14 | 103 (35), +59 |
+| data TLS | 57 (45) | 52 (35), -5 | 75 (35), +18 | 117 (35), +60 |
+| warm wait, data fetch | 82 (432) | 81 (336), 0 | 101 (336), +19 | 148 (336), +66 |
+| warm wait, site script | 110 (702) | 116 (546), +5 | 130 (546), +19 | 177 (547), +67 |
+| warm wait, repeat document | 68 (45) | 67 (35), -1 | 87 (35), +20 | 142 (35), +74 |
+| disk cache start->end | 3 (1881) | 5 (1469), +1 | 4 (1465), +1 | 4 (1453), +1 |
+
+## validation against the proxy control: median minus proxy-0, ms
+| site TCP connect | real-50: +23 (asked +18) | real-100: +72 (asked +68) |
+| site TLS | real-50: +22 (asked +18) | real-100: +74 (asked +68) |
+| data TCP connect | real-50: +16 (asked +18) | real-100: +62 (asked +68) |
+| data TLS | real-50: +23 (asked +18) | real-100: +65 (asked +68) |
+| warm wait, data fetch | real-50: +20 (asked +18) | real-100: +66 (asked +68) |
+| warm wait, site script | real-50: +14 (asked +18) | real-100: +62 (asked +68) |
+| warm wait, repeat document | real-50: +20 (asked +18) | real-100: +74 (asked +68) |
+
+## content drawn (cd) and shell drawn (fcp): median / p90 ms (runs, runs with content drawn)
+| scenario | load mode | direct | direct-now | proxy-0 | real-50 | real-100 | broadband | phone |
+| home | cold | cd 640 / 1520, fcp 364 / 680 (9, 9) | cd 751 / 971, fcp 328 / 460 (7, 7) | cd 681 / 934, fcp 348 / 488 (7, 7) | cd 863 / 1424, fcp 488 / 960 (7, 7) | cd 1236 / 1469, fcp 708 / 848 (7, 7) | cd 708 / 1064, fcp 344 / 708 (9, 9) | cd 1196 / 3792, fcp 520 / 2140 (7, 7) |
+| home | repeat | cd 206 / 364, fcp 112 / 168 (9, 9) | cd 211 / 297, fcp 108 / 124 (7, 7) | cd 240 / 304, fcp 96 / 124 (7, 7) | cd 243 / 331, fcp 120 / 140 (7, 7) | cd 379 / 476, fcp 192 / 316 (7, 7) | cd 227 / 291, fcp 112 / 188 (9, 9) | cd 548 / 754, fcp 212 / 260 (7, 7) |
+| teams-2027 | cold | cd 840 / 1492, fcp 348 / 696 (9, 9) | cd 863 / 1041, fcp 388 / 496 (7, 7) | cd 933 / 1022, fcp 388 / 460 (7, 7) | cd 1058 / 1185, fcp 432 / 584 (7, 7) | cd 1530 / 1688, fcp 788 / 856 (7, 7) | cd 1022 / 1453, fcp 412 / 544 (9, 9) | cd 2121 / 2498, fcp 664 / 868 (7, 7) |
+| teams-2027 | repeat | cd 200 / 432, fcp 112 / 144 (9, 9) | cd 245 / 345, fcp 116 / 240 (7, 7) | cd 241 / 368, fcp 140 / 192 (7, 7) | cd 276 / 384, fcp 140 / 176 (7, 7) | cd 314 / 464, fcp 208 / 220 (7, 7) | cd 265 / 375, fcp 160 / 220 (9, 9) | cd 907 / 1064, fcp 236 / 316 (7, 7) |
+| team-254 | cold | cd 1160 / 2182, fcp 312 / 672 (9, 9) | cd 1084 / 1723, fcp 352 / 416 (7, 7) | cd 1409 / 1447, fcp 448 / 612 (7, 7) | cd 1429 / 1607, fcp 436 / 480 (7, 7) | cd 2149 / 2491, fcp 800 / 888 (7, 7) | cd 1366 / 2274, fcp 452 / 668 (9, 9) | cd 2813 / 3026, fcp 512 / 632 (7, 7) |
+| team-254 | repeat | cd 179 / 237, fcp 104 / 168 (9, 9) | cd 196 / 308, fcp 112 / 208 (7, 7) | cd 218 / 297, fcp 120 / 224 (7, 7) | cd 234 / 762, fcp 148 / 676 (7, 7) | cd 297 / 437, fcp 188 / 328 (7, 7) | cd 217 / 319, fcp 128 / 180 (9, 9) | cd 511 / 553, fcp 216 / 296 (7, 7) |
+| event-2026casnf | cold | cd 955 / 1780, fcp 360 / 440 (9, 9) | cd 1035 / 1355, fcp 340 / 548 (7, 7) | cd 1250 / 1621, fcp 392 / 788 (7, 7) | cd 1333 / 1555, fcp 492 / 564 (7, 7) | cd 1710 / 1872, fcp 768 / 936 (7, 7) | cd 1072 / 1434, fcp 428 / 504 (9, 9) | cd 2689 / 3399, fcp 672 / 824 (7, 7) |
+| event-2026casnf | repeat | cd 315 / 435, fcp 116 / 184 (9, 9) | cd 413 / 776, fcp 120 / 504 (7, 7) | cd 417 / 639, fcp 140 / 156 (7, 7) | cd 391 / 558, fcp 136 / 180 (7, 7) | cd 513 / 674, fcp 204 / 228 (7, 7) | cd 275 / 564, fcp 104 / 200 (9, 9) | cd 1060 / 4557, fcp 220 / 3624 (7, 7) |
+| match-2026casnf_qm1 | cold | cd 769 / 1614, fcp 348 / 772 (9, 9) | cd 808 / 952, fcp 296 / 480 (7, 7) | cd 876 / 1000, fcp 408 / 552 (7, 7) | cd 968 / 1699, fcp 476 / 1140 (7, 7) | cd 1547 / 1823, fcp 724 / 996 (7, 7) | cd 879 / 1162, fcp 356 / 516 (9, 9) | cd 2012 / 2057, fcp 512 / 596 (7, 7) |
+| match-2026casnf_qm1 | repeat | cd 180 / 433, fcp 96 / 152 (9, 9) | cd 220 / 347, fcp 112 / 236 (7, 7) | cd 244 / 929, fcp 120 / 144 (7, 7) | cd 271 / 299, fcp 140 / 156 (7, 7) | cd 383 / 495, fcp 196 / 228 (7, 7) | cd 189 / 258, fcp 92 / 136 (9, 9) | cd 645 / 1206, fcp 216 / 328 (7, 7) |
+
+## proxy-0 minus direct-now (same session) and minus strand A's direct, median content drawn and shell drawn, ms
+| home | cold | vs direct-now: cd -70, fcp +20 | vs direct: cd +41, fcp -16 | direct-now minus direct: cd +112 |
+| home | repeat | vs direct-now: cd +29, fcp -12 | vs direct: cd +33, fcp -16 | direct-now minus direct: cd +5 |
+| teams-2027 | cold | vs direct-now: cd +70, fcp +0 | vs direct: cd +93, fcp +40 | direct-now minus direct: cd +23 |
+| teams-2027 | repeat | vs direct-now: cd -3, fcp +24 | vs direct: cd +41, fcp +28 | direct-now minus direct: cd +44 |
+| team-254 | cold | vs direct-now: cd +324, fcp +96 | vs direct: cd +248, fcp +136 | direct-now minus direct: cd -76 |
+| team-254 | repeat | vs direct-now: cd +22, fcp +8 | vs direct: cd +39, fcp +16 | direct-now minus direct: cd +17 |
+| event-2026casnf | cold | vs direct-now: cd +215, fcp +52 | vs direct: cd +295, fcp +32 | direct-now minus direct: cd +80 |
+| event-2026casnf | repeat | vs direct-now: cd +5, fcp +20 | vs direct: cd +103, fcp +24 | direct-now minus direct: cd +98 |
+| match-2026casnf_qm1 | cold | vs direct-now: cd +68, fcp +112 | vs direct: cd +107, fcp +60 | direct-now minus direct: cd +39 |
+| match-2026casnf_qm1 | repeat | vs direct-now: cd +24, fcp +8 | vs direct: cd +64, fcp +24 | direct-now minus direct: cd +40 |
+
+## rise of median content drawn over proxy-0, measured against part 1's derivation, ms
+derivation: cold (4 + k) x added; repeat k x added (upper bound: cached levels add nothing)
+| home (k=4) | cold | real-50: measured +183, derived +144 | real-100: measured +555, derived +544 |
+| home (k=4) | repeat | real-50: measured +3, derived +72 | real-100: measured +139, derived +272 |
+| teams-2027 (k=5) | cold | real-50: measured +124, derived +162 | real-100: measured +597, derived +612 |
+| teams-2027 (k=5) | repeat | real-50: measured +35, derived +90 | real-100: measured +73, derived +340 |
+| team-254 (k=7) | cold | real-50: measured +21, derived +198 | real-100: measured +741, derived +748 |
+| team-254 (k=7) | repeat | real-50: measured +16, derived +126 | real-100: measured +79, derived +476 |
+| event-2026casnf (k=5) | cold | real-50: measured +83, derived +162 | real-100: measured +460, derived +612 |
+| event-2026casnf (k=5) | repeat | real-50: measured -26, derived +90 | real-100: measured +96, derived +340 |
+| match-2026casnf_qm1 (k=4) | cold | real-50: measured +92, derived +144 | real-100: measured +671, derived +544 |
+| match-2026casnf_qm1 (k=4) | repeat | real-50: measured +27, derived +72 | real-100: measured +139, derived +272 |
+
+## the same rise summed over the five scenarios, against each zero-added baseline, ms
+| cold | over proxy-0 | real-50: measured +503, derived +810 (62%) | real-100: measured +3023, derived +3060 (99%) |
+| cold | over direct-now | real-50: measured +1109, derived +810 (137%) | real-100: measured +3629, derived +3060 (119%) |
+| repeat | over proxy-0 | real-50: measured +54, derived +450 (12%) | real-100: measured +525, derived +1700 (31%) |
+| repeat | over direct-now | real-50: measured +130, derived +450 (29%) | real-100: measured +601, derived +1700 (35%) |
+
+## emulated against real, median content drawn summed over the five scenarios, cold, ms
+real-50 minus broadband: +605 (broadband 5047, real-50 5651); per scenario home +156, teams-2027 +35, team-254 +63, event-2026casnf +261, match-2026casnf_qm1 +89
+direct-now minus direct: +178 (direct 4364, direct-now 4542); per scenario home +112, teams-2027 +23, team-254 -76, event-2026casnf +80, match-2026casnf_qm1 +39
+
+## compact table: median content drawn, ms (7 runs per cell); cells over 250 ms marked *
+| scenario | cold: direct-now / real-50 / real-100 | repeat: direct-now / real-50 / real-100 |
+|---|---|---|
+| home | 751* / 863* / 1236* | 211 / 243 / 379* |
+| teams-2027 | 863* / 1058* / 1530* | 245 / 276* / 314* |
+| team-254 | 1084* / 1429* / 2149* | 196 / 234 / 297* |
+| event-2026casnf | 1035* / 1333* / 1710* | 413* / 391* / 513* |
+| match-2026casnf_qm1 | 808* / 968* / 1547* | 220 / 271* / 383* |
+
+## real-100 against phone (emulated 150 ms, CPU 4x) and broadband, median content drawn, cold
+| home | direct 640 | broadband 708 | real-50 863 | real-100 1236 | phone 1196 |
+| teams-2027 | direct 840 | broadband 1022 | real-50 1058 | real-100 1530 | phone 2121 |
+| team-254 | direct 1160 | broadband 1366 | real-50 1429 | real-100 2149 | phone 2813 |
+| event-2026casnf | direct 955 | broadband 1072 | real-50 1333 | real-100 1710 | phone 2689 |
+| match-2026casnf_qm1 | direct 769 | broadband 879 | real-50 968 | real-100 1547 | phone 2012 |
+
+## protocols of responses from the network to the site and data addresses, per profile
+direct: {"h2":1311,"h3":1359}
+direct-now: {"h2":1015,"h3":1063}
+proxy-0: {"h2":2079}
+real-50: {"h2":2079}
+real-100: {"h2":2080}
+
+## edge location (cf-ray suffix) of the document, per profile (records)
+direct: {"LAX":78,"BOS":12}
+direct-now: {"LAX":70}
+proxy-0: {"LAX":70}
+real-50: {"LAX":70}
+real-100: {"LAX":70}
+
+## edge location of data address responses, per profile (requests)
+direct: {"LAX":632,"BOS":115}
+direct-now: {"LAX":581}
+proxy-0: {"LAX":581}
+real-50: {"LAX":581}
+real-100: {"LAX":581}
+
+## errors: records without content drawn, per profile
+proxy-0: 0 of 70; 
+real-50: 0 of 70; 
+real-100: 0 of 70; 
+
+## failed requests to the site and data addresses (loadingFailed), per profile
+direct: 0 of 6093 {}
+direct-now: 0 of 4739 {}
+proxy-0: 0 of 4739 {}
+real-50: 0 of 4739 {}
+real-100: 0 of 4739 {}
+
+runs from 2026-12-11T17:59:20.659Z to 2026-12-11T18:15:25.578Z (UTC), 280 records

@@ -1,0 +1,7 @@
+run ttfb cdDom stylesheet_end fcp document_from
+1 333 354 447 480 DFW
+2 237 249 357 388 DFW
+3 239 249 337 368 DFW
+4 258 271 436 468 DFW
+5 232 253 346 372 DFW
+median 239 253 357 388

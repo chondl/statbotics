@@ -1,0 +1,2039 @@
+{
+ "home": {
+  "file": "index.html",
+  "html": {
+   "raw": 21014,
+   "gzip": 4022,
+   "br": 3310
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/pages/index-6a0981d7d8791518.js",
+    "raw": 52254,
+    "gzip": 15339,
+    "br": 13703
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 588280,
+    "gzip": 182303,
+    "br": 156967
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 9
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Modernizing FRC Data Analytics The Expected Points Added (EPA) metric is a highly predictive measure of team performance. Use our live-updating data to find actionable insights or analyze historical trends. Explore Teams Read Blog Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 440
+ },
+ "teams": {
+  "file": "teams.html",
+  "html": {
+   "raw": 26979,
+   "gzip": 4245,
+   "br": 3508
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/1a48c3c1-2cf6ffc3964fd9cf.js",
+    "raw": 651,
+    "gzip": 412,
+    "br": 378
+   },
+   {
+    "src": "/_next/static/chunks/d7eeaac4-8c496bcc654b544e.js",
+    "raw": 1318,
+    "gzip": 542,
+    "br": 503
+   },
+   {
+    "src": "/_next/static/chunks/4b358913-2010cdaefbf1edd3.js",
+    "raw": 300862,
+    "gzip": 100338,
+    "br": 85303
+   },
+   {
+    "src": "/_next/static/chunks/324-7e6efe8645b0d382.js",
+    "raw": 51448,
+    "gzip": 12336,
+    "br": 10962
+   },
+   {
+    "src": "/_next/static/chunks/775-3b6794a83aaf2f0f.js",
+    "raw": 8210,
+    "gzip": 2805,
+    "br": 2554
+   },
+   {
+    "src": "/_next/static/chunks/555-47caa51f19a88a66.js",
+    "raw": 284676,
+    "gzip": 88285,
+    "br": 74145
+   },
+   {
+    "src": "/_next/static/chunks/666-86eb6a0809d161c6.js",
+    "raw": 117366,
+    "gzip": 35049,
+    "br": 30502
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/796-09b1705b17ac57e8.js",
+    "raw": 10200,
+    "gzip": 3459,
+    "br": 2952
+   },
+   {
+    "src": "/_next/static/chunks/171-0fb598668379d115.js",
+    "raw": 7304,
+    "gzip": 2807,
+    "br": 2535
+   },
+   {
+    "src": "/_next/static/chunks/366-22c71ce57ab03eb5.js",
+    "raw": 24840,
+    "gzip": 7958,
+    "br": 7039
+   },
+   {
+    "src": "/_next/static/chunks/824-60d05ab23a720267.js",
+    "raw": 10268,
+    "gzip": 3373,
+    "br": 3041
+   },
+   {
+    "src": "/_next/static/chunks/pages/teams-4e3bbb9e39185a66.js",
+    "raw": 9749,
+    "gzip": 3316,
+    "br": 2921
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 1362918,
+    "gzip": 427644,
+    "br": 366099
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 20
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events 2027 Teams Insights Bubble Chart Figures Loading data, please wait... Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 279
+ },
+ "team": {
+  "file": "_shell/team.html",
+  "html": {
+   "raw": 20748,
+   "gzip": 3810,
+   "br": 3156
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/d0c16330-979e856a61fee586.js",
+    "raw": 1058,
+    "gzip": 396,
+    "br": 358
+   },
+   {
+    "src": "/_next/static/chunks/324-7e6efe8645b0d382.js",
+    "raw": 51448,
+    "gzip": 12336,
+    "br": 10962
+   },
+   {
+    "src": "/_next/static/chunks/775-3b6794a83aaf2f0f.js",
+    "raw": 8210,
+    "gzip": 2805,
+    "br": 2554
+   },
+   {
+    "src": "/_next/static/chunks/555-47caa51f19a88a66.js",
+    "raw": 284676,
+    "gzip": 88285,
+    "br": 74145
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/796-09b1705b17ac57e8.js",
+    "raw": 10200,
+    "gzip": 3459,
+    "br": 2952
+   },
+   {
+    "src": "/_next/static/chunks/171-0fb598668379d115.js",
+    "raw": 7304,
+    "gzip": 2807,
+    "br": 2535
+   },
+   {
+    "src": "/_next/static/chunks/92-0c6ad559d9e0c146.js",
+    "raw": 20525,
+    "gzip": 5715,
+    "br": 5162
+   },
+   {
+    "src": "/_next/static/chunks/87-16fe00221824d538.js",
+    "raw": 9020,
+    "gzip": 3160,
+    "br": 2826
+   },
+   {
+    "src": "/_next/static/chunks/350-e7b131c1e8102747.js",
+    "raw": 35090,
+    "gzip": 10624,
+    "br": 9426
+   },
+   {
+    "src": "/_next/static/chunks/pages/team/%5Bteam%5D-0d21df4170824819.js",
+    "raw": 685,
+    "gzip": 458,
+    "br": 400
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 964242,
+    "gzip": 297009,
+    "br": 254584
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 18
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 209
+ },
+ "team-year": {
+  "file": "_shell/team-year.html",
+  "html": {
+   "raw": 20766,
+   "gzip": 3824,
+   "br": 3171
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/d0c16330-979e856a61fee586.js",
+    "raw": 1058,
+    "gzip": 396,
+    "br": 358
+   },
+   {
+    "src": "/_next/static/chunks/324-7e6efe8645b0d382.js",
+    "raw": 51448,
+    "gzip": 12336,
+    "br": 10962
+   },
+   {
+    "src": "/_next/static/chunks/775-3b6794a83aaf2f0f.js",
+    "raw": 8210,
+    "gzip": 2805,
+    "br": 2554
+   },
+   {
+    "src": "/_next/static/chunks/555-47caa51f19a88a66.js",
+    "raw": 284676,
+    "gzip": 88285,
+    "br": 74145
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/796-09b1705b17ac57e8.js",
+    "raw": 10200,
+    "gzip": 3459,
+    "br": 2952
+   },
+   {
+    "src": "/_next/static/chunks/171-0fb598668379d115.js",
+    "raw": 7304,
+    "gzip": 2807,
+    "br": 2535
+   },
+   {
+    "src": "/_next/static/chunks/92-0c6ad559d9e0c146.js",
+    "raw": 20525,
+    "gzip": 5715,
+    "br": 5162
+   },
+   {
+    "src": "/_next/static/chunks/87-16fe00221824d538.js",
+    "raw": 9020,
+    "gzip": 3160,
+    "br": 2826
+   },
+   {
+    "src": "/_next/static/chunks/350-e7b131c1e8102747.js",
+    "raw": 35090,
+    "gzip": 10624,
+    "br": 9426
+   },
+   {
+    "src": "/_next/static/chunks/pages/team/%5Bteam%5D/%5Byear%5D-9aea23529e9e7a70.js",
+    "raw": 788,
+    "gzip": 522,
+    "br": 459
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 964345,
+    "gzip": 297073,
+    "br": 254643
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 18
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 209
+ },
+ "events": {
+  "file": "events.html",
+  "html": {
+   "raw": 26151,
+   "gzip": 4123,
+   "br": 3400
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/1a48c3c1-2cf6ffc3964fd9cf.js",
+    "raw": 651,
+    "gzip": 412,
+    "br": 378
+   },
+   {
+    "src": "/_next/static/chunks/324-7e6efe8645b0d382.js",
+    "raw": 51448,
+    "gzip": 12336,
+    "br": 10962
+   },
+   {
+    "src": "/_next/static/chunks/775-3b6794a83aaf2f0f.js",
+    "raw": 8210,
+    "gzip": 2805,
+    "br": 2554
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/796-09b1705b17ac57e8.js",
+    "raw": 10200,
+    "gzip": 3459,
+    "br": 2952
+   },
+   {
+    "src": "/_next/static/chunks/171-0fb598668379d115.js",
+    "raw": 7304,
+    "gzip": 2807,
+    "br": 2535
+   },
+   {
+    "src": "/_next/static/chunks/pages/events-3481f92132854512.js",
+    "raw": 29519,
+    "gzip": 9260,
+    "br": 8231
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 643358,
+    "gzip": 198043,
+    "br": 170876
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 14
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events 2027 Events Summary Table Loading data, please wait... Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 264
+ },
+ "event": {
+  "file": "_shell/event.html",
+  "html": {
+   "raw": 21068,
+   "gzip": 3872,
+   "br": 3203
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/1a48c3c1-2cf6ffc3964fd9cf.js",
+    "raw": 651,
+    "gzip": 412,
+    "br": 378
+   },
+   {
+    "src": "/_next/static/chunks/4b358913-2010cdaefbf1edd3.js",
+    "raw": 300862,
+    "gzip": 100338,
+    "br": 85303
+   },
+   {
+    "src": "/_next/static/chunks/324-7e6efe8645b0d382.js",
+    "raw": 51448,
+    "gzip": 12336,
+    "br": 10962
+   },
+   {
+    "src": "/_next/static/chunks/775-3b6794a83aaf2f0f.js",
+    "raw": 8210,
+    "gzip": 2805,
+    "br": 2554
+   },
+   {
+    "src": "/_next/static/chunks/555-47caa51f19a88a66.js",
+    "raw": 284676,
+    "gzip": 88285,
+    "br": 74145
+   },
+   {
+    "src": "/_next/static/chunks/666-86eb6a0809d161c6.js",
+    "raw": 117366,
+    "gzip": 35049,
+    "br": 30502
+   },
+   {
+    "src": "/_next/static/chunks/929-ba410430d4c63f6e.js",
+    "raw": 75667,
+    "gzip": 22623,
+    "br": 19664
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/796-09b1705b17ac57e8.js",
+    "raw": 10200,
+    "gzip": 3459,
+    "br": 2952
+   },
+   {
+    "src": "/_next/static/chunks/171-0fb598668379d115.js",
+    "raw": 7304,
+    "gzip": 2807,
+    "br": 2535
+   },
+   {
+    "src": "/_next/static/chunks/92-0c6ad559d9e0c146.js",
+    "raw": 20525,
+    "gzip": 5715,
+    "br": 5162
+   },
+   {
+    "src": "/_next/static/chunks/87-16fe00221824d538.js",
+    "raw": 9020,
+    "gzip": 3160,
+    "br": 2826
+   },
+   {
+    "src": "/_next/static/chunks/366-22c71ce57ab03eb5.js",
+    "raw": 24840,
+    "gzip": 7958,
+    "br": 7039
+   },
+   {
+    "src": "/_next/static/chunks/pages/event/%5Bevent_id%5D-8e655abf07813ff9.js",
+    "raw": 39875,
+    "gzip": 11167,
+    "br": 9824
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 1486670,
+    "gzip": 463078,
+    "br": 397110
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 21
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 209
+ },
+ "matches": {
+  "file": "matches.html",
+  "html": {
+   "raw": 80807,
+   "gzip": 5730,
+   "br": 4332
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/1a48c3c1-2cf6ffc3964fd9cf.js",
+    "raw": 651,
+    "gzip": 412,
+    "br": 378
+   },
+   {
+    "src": "/_next/static/chunks/775-3b6794a83aaf2f0f.js",
+    "raw": 8210,
+    "gzip": 2805,
+    "br": 2554
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/796-09b1705b17ac57e8.js",
+    "raw": 10200,
+    "gzip": 3459,
+    "br": 2952
+   },
+   {
+    "src": "/_next/static/chunks/92-0c6ad559d9e0c146.js",
+    "raw": 20525,
+    "gzip": 5715,
+    "br": 5162
+   },
+   {
+    "src": "/_next/static/chunks/pages/matches-9994731ab273fb70.js",
+    "raw": 19780,
+    "gzip": 5996,
+    "br": 5253
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 595392,
+    "gzip": 185351,
+    "br": 159563
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 13
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events 2027 Matches Upcoming Noteworthy Upcoming Country State District Comp Level Time Range Sort by Time Loading data, please wait... Week Country State District Comp Level Loading data, please wait... Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 406
+ },
+ "match": {
+  "file": "_shell/match.html",
+  "html": {
+   "raw": 20048,
+   "gzip": 3676,
+   "br": 3042
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/324-7e6efe8645b0d382.js",
+    "raw": 51448,
+    "gzip": 12336,
+    "br": 10962
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/pages/match/%5Bmatch_id%5D-76590446c367c9be.js",
+    "raw": 38259,
+    "gzip": 10476,
+    "br": 9064
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 625733,
+    "gzip": 189776,
+    "br": 163290
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 10
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 209
+ },
+ "compare": {
+  "file": "compare.html",
+  "html": {
+   "raw": 21359,
+   "gzip": 3962,
+   "br": 3298
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js",
+    "raw": 3430,
+    "gzip": 1143,
+    "br": 1046
+   },
+   {
+    "src": "/_next/static/chunks/d7eeaac4-8c496bcc654b544e.js",
+    "raw": 1318,
+    "gzip": 542,
+    "br": 503
+   },
+   {
+    "src": "/_next/static/chunks/555-47caa51f19a88a66.js",
+    "raw": 284676,
+    "gzip": 88285,
+    "br": 74145
+   },
+   {
+    "src": "/_next/static/chunks/291-ffde002bcd315bca.js",
+    "raw": 34994,
+    "gzip": 12109,
+    "br": 10551
+   },
+   {
+    "src": "/_next/static/chunks/824-60d05ab23a720267.js",
+    "raw": 10268,
+    "gzip": 3373,
+    "br": 3041
+   },
+   {
+    "src": "/_next/static/chunks/pages/compare-a936213136bb0765.js",
+    "raw": 12332,
+    "gzip": 4270,
+    "br": 3710
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 844620,
+    "gzip": 263434,
+    "br": 224663
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 12
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Compare Teams This Year All Time Loading data, please wait... Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 271
+ },
+ "blog": {
+  "file": "blog.html",
+  "html": {
+   "raw": 21995,
+   "gzip": 4192,
+   "br": 3447
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/pages/blog-1146474ca1e8a89c.js",
+    "raw": 2165,
+    "gzip": 1024,
+    "br": 849
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 499767,
+    "gzip": 154736,
+    "br": 132516
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 7
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Statbotics Blog Strength of Schedule 2023-03-23 How can we use EPA to measure strength of schedule? We propose three metrics and briefly explore some results. The EPA Model: A Gentle Introduction 2023-03-16 The math behind EPA can be a bit confusing. This page will help you understand the EPA model, how it works, and how to best use it. No math required! Evaluating FRC Rating Models 2023-01-09 How do you choose between FRC rating ",
+  "bodyTextLength": 1055
+ },
+ "blog/epa": {
+  "file": "blog/epa.html",
+  "html": {
+   "raw": 114225,
+   "gzip": 15140,
+   "br": 10836
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/175675d1-78cf4517df9b7a95.js",
+    "raw": 277993,
+    "gzip": 76467,
+    "br": 62348
+   },
+   {
+    "src": "/_next/static/chunks/311-0e21261f1b18965f.js",
+    "raw": 342267,
+    "gzip": 90230,
+    "br": 74740
+   },
+   {
+    "src": "/_next/static/chunks/313-a096e7c9f22305ed.js",
+    "raw": 20908,
+    "gzip": 5426,
+    "br": 4249
+   },
+   {
+    "src": "/_next/static/chunks/pages/blog/epa-c6411daebe58a891.js",
+    "raw": 17118,
+    "gzip": 6002,
+    "br": 4806
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   {
+    "src": "/_next/static/css/52e7235144871e64.css",
+    "raw": 24465,
+    "gzip": 3891,
+    "br": 3175
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>",
+   "<link rel=\"preload\" href=\"/_next/static/css/52e7235144871e64.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 1155888,
+    "gzip": 331837,
+    "br": 277810
+   },
+   "css": {
+    "raw": 104517,
+    "gzip": 18057,
+    "br": 15404
+   },
+   "count": 10
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events The EPA Model The Expected Points Added (EPA) model builds upon the Elo rating system, but transforms ratings to point units and makes several modifications Added by the Statbotics mirror, December 2026 The post below is the original author&#x27;s, unchanged. Two parts of it describe an earlier version of the model. How EPA updates. After each match, an alliance&#x27;s miss is its score without penalty points minus its predicted s",
+  "bodyTextLength": 16312
+ },
+ "blog/intro": {
+  "file": "blog/intro.html",
+  "html": {
+   "raw": 27657,
+   "gzip": 6335,
+   "br": 5127
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/313-a096e7c9f22305ed.js",
+    "raw": 20908,
+    "gzip": 5426,
+    "br": 4249
+   },
+   {
+    "src": "/_next/static/chunks/pages/blog/intro-1f6cf64c6892adcf.js",
+    "raw": 20053,
+    "gzip": 6579,
+    "br": 5434
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 538563,
+    "gzip": 165717,
+    "br": 141350
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 8
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events The EPA Model: A Gentle Introduction The math behind EPA can be a bit confusing. This page will help you understand the EPA model, how it works, and how to best use it. No math required! Welcome to Statbotics Hi! I&#x27;m Abhijit, and I&#x27;m the founder of Statbotics. I&#x27;m so glad you&#x27;re here! My goal with Statbotics is to share FRC data and analysis with a wider audience. Hopefully this page will help you better unders",
+  "bodyTextLength": 5588
+ },
+ "blog/models": {
+  "file": "blog/models.html",
+  "html": {
+   "raw": 42727,
+   "gzip": 7492,
+   "br": 5941
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/313-a096e7c9f22305ed.js",
+    "raw": 20908,
+    "gzip": 5426,
+    "br": 4249
+   },
+   {
+    "src": "/_next/static/chunks/pages/blog/models-9aaf7a1d8184440f.js",
+    "raw": 8068,
+    "gzip": 3002,
+    "br": 2349
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 526578,
+    "gzip": 162140,
+    "br": 138265
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 8
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Evaluating FRC Rating Models How do you choose between FRC rating models? We compare several models on three characteristics: predictive power, interpretability, and accessibility. Summarizing the Options Given the importance of match strategy and alliance selection, several models have been developed that attempt to quantify an FRC team&#x27;s contribution to match outcomes. We consider a wins baseline, the popular OPR and Elo ra",
+  "bodyTextLength": 7295
+ },
+ "blog/sos": {
+  "file": "blog/sos.html",
+  "html": {
+   "raw": 38037,
+   "gzip": 8309,
+   "br": 6755
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/175675d1-78cf4517df9b7a95.js",
+    "raw": 277993,
+    "gzip": 76467,
+    "br": 62348
+   },
+   {
+    "src": "/_next/static/chunks/311-0e21261f1b18965f.js",
+    "raw": 342267,
+    "gzip": 90230,
+    "br": 74740
+   },
+   {
+    "src": "/_next/static/chunks/pages/blog/sos-bc51221ab4e068a4.js",
+    "raw": 11377,
+    "gzip": 4040,
+    "br": 3210
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   {
+    "src": "/_next/static/css/52e7235144871e64.css",
+    "raw": 24465,
+    "gzip": 3891,
+    "br": 3175
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/2022carv_sos.png\" as=\"image\" fetchpriority=\"high\"/>",
+   "<link rel=\"preload\" href=\"/2022hop_sos.png\" as=\"image\" fetchpriority=\"high\"/>",
+   "<link rel=\"preload\" href=\"/2022tur_sos.png\" as=\"image\" fetchpriority=\"high\"/>",
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>",
+   "<link rel=\"preload\" href=\"/_next/static/css/52e7235144871e64.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 1129239,
+    "gzip": 324449,
+    "br": 271965
+   },
+   "css": {
+    "raw": 104517,
+    "gzip": 18057,
+    "br": 15404
+   },
+   "count": 9
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Strength of Schedule How can we use EPA to measure strength of schedule? We propose three metrics and briefly explore some results. What is Strength of Schedule? Strength of Schedule (SOS), measures how difficult a team&#x27;s schedule was or will be. An easy schedule means that the team played with on average strong alliance partners, and against on average weak opponents. Conversely, a difficult schedule means that the team play",
+  "bodyTextLength": 8216
+ },
+ "blog/v2": {
+  "file": "blog/v2.html",
+  "html": {
+   "raw": 39722,
+   "gzip": 6119,
+   "br": 4889
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/313-a096e7c9f22305ed.js",
+    "raw": 20908,
+    "gzip": 5426,
+    "br": 4249
+   },
+   {
+    "src": "/_next/static/chunks/pages/blog/v2-3bfea6738abe2780.js",
+    "raw": 4327,
+    "gzip": 1764,
+    "br": 1340
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/spline.png\" as=\"image\" fetchpriority=\"high\"/>",
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 522837,
+    "gzip": 160902,
+    "br": 137256
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 8
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Statbotics V2 Statbotics has gone through some major changes this season. Let&#x27;s take a look at what&#x27;s new! Background My name is Abhijit Gupta, and I&#x27;m a student at Yale and former member of FRC Team 5511 Cortechs Robotics. Cortechs competed at IRI in 2019, where Zebra Motionworks robot tracking was first introduced. I became interested in FRC data analysis and eventually built Statbotics to analyze historical FRC d",
+  "bodyTextLength": 3141
+ },
+ "docs/api": {
+  "file": "docs/api.html",
+  "html": {
+   "raw": 25513,
+   "gzip": 5760,
+   "br": 4797
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/pages/docs/api-d562e817ecd7351c.js",
+    "raw": 7983,
+    "gzip": 2765,
+    "br": 2360
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 505585,
+    "gzip": 156477,
+    "br": 134027
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 7
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Statbotics API The Statbotics API is free and needs no key. Send an ordinary HTTPS GET request; every answer is JSON. Base address https://api-statbotics.popcornpenguins.com/v3 The API reference lists every request and every field, and lets you try each request in the browser. All teams at an event, in one request GET /v3/team_events?event=2026cascmp&amp;limit=1000 This returns one record per team at the event: its EPA, the EPA br",
+  "bodyTextLength": 4640
+ },
+ "docs/python": {
+  "file": "docs/python.html",
+  "html": {
+   "raw": 20229,
+   "gzip": 3830,
+   "br": 3154
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/pages/docs/python-94fbe436e0a94e2e.js",
+    "raw": 993,
+    "gzip": 592,
+    "br": 519
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 498595,
+    "gzip": 154304,
+    "br": 132186
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 7
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events This package calls statbotics.io unless told otherwise. To use this site&#x27;s API, set sb.BASE_URL = &quot; https://api-statbotics.popcornpenguins.com/v3 &quot; after creating the client. See the API page . Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 418
+ },
+ "docs/rest": {
+  "file": "docs/rest.html",
+  "html": {
+   "raw": 19816,
+   "gzip": 3645,
+   "br": 3004
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/pages/docs/rest-989d02b2f7c665d5.js",
+    "raw": 514,
+    "gzip": 352,
+    "br": 318
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 498116,
+    "gzip": 154064,
+    "br": 131985
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 7
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 209
+ },
+ "not-found": {
+  "file": "404.html",
+  "html": {
+   "raw": 19737,
+   "gzip": 3601,
+   "br": 2967
+  },
+  "scripts": [
+   {
+    "src": "/_next/static/chunks/webpack-c0ec8b231f7d93c9.js",
+    "raw": 3108,
+    "gzip": 1265,
+    "br": 1150
+   },
+   {
+    "src": "/_next/static/chunks/framework-467b11a89995b152.js",
+    "raw": 141069,
+    "gzip": 45489,
+    "br": 39438
+   },
+   {
+    "src": "/_next/static/chunks/main-39e959aec15e6831.js",
+    "raw": 115581,
+    "gzip": 33093,
+    "br": 28583
+   },
+   {
+    "src": "/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js",
+    "raw": 234912,
+    "gzip": 72726,
+    "br": 61445
+   },
+   {
+    "src": "/_next/static/chunks/pages/404-402a4ec07885c1d0.js",
+    "raw": 1256,
+    "gzip": 691,
+    "br": 608
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js",
+    "raw": 2855,
+    "gzip": 1078,
+    "br": 987
+   },
+   {
+    "src": "/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js",
+    "raw": 77,
+    "gzip": 61,
+    "br": 64
+   }
+  ],
+  "styles": [
+   {
+    "src": "/_next/static/css/46b2637bef86eafc.css",
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   }
+  ],
+  "hints": [
+   "<link rel=\"preload\" href=\"/_next/static/css/46b2637bef86eafc.css\" as=\"style\" crossorigin=\"\"/>"
+  ],
+  "nomodule": [
+   "/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js"
+  ],
+  "totals": {
+   "js": {
+    "raw": 498858,
+    "gzip": 154403,
+    "br": 132275
+   },
+   "css": {
+    "raw": 80052,
+    "gzip": 14166,
+    "br": 12229
+   },
+   "count": 7
+  },
+  "bodyText": "Statbotics Teams Events Matches Misc Compare Teams API Blog View GitHub Buy Me a Coffee Search Teams and Events Teams Events Matches API Blog Search Teams and Events Powered by The Blue Alliance | Sponsored by",
+  "bodyTextLength": 209
+ }
+}

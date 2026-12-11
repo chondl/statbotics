@@ -1,0 +1,12 @@
+v2/team_years/2027.limit=100.metric=epa.d8821573a6e1: 10810 B compressed; median of 5: pako inflate 3.0 ms, JSON.parse 0.8 ms, structuredClone 1.3 ms
+v2/team_years/2027.14ce39060731: 407487 B compressed; median of 5: pako inflate 20.4 ms, JSON.parse 11.1 ms, structuredClone 26.6 ms
+v2/team_years/2026.e53799ecca89: 637501 B compressed; median of 5: pako inflate 19.4 ms, JSON.parse 10.7 ms, structuredClone 17.4 ms
+hist/2/team_years/2024: 555920 B compressed; median of 5: pako inflate 12.8 ms, JSON.parse 8.4 ms, structuredClone 14.2 ms
+v2/teams/all.e994d00bac0d: 95082 B compressed; median of 5: pako inflate 1.9 ms, JSON.parse 1.0 ms, structuredClone 2.3 ms
+v2/events/all.cc916f9949ee: 22383 B compressed; median of 5: pako inflate 0.7 ms, JSON.parse 0.4 ms, structuredClone 0.9 ms
+v2/event/2026cur.f3fcc0fe9706: 199221 B compressed; median of 5: pako inflate 5.3 ms, JSON.parse 3.2 ms, structuredClone 4.3 ms
+hist/2/event/2024casj: 109190 B compressed; median of 5: pako inflate 2.4 ms, JSON.parse 1.9 ms, structuredClone 3.0 ms
+v2/team/254/2026.96bf1c237031: 104380 B compressed; median of 5: pako inflate 2.2 ms, JSON.parse 1.6 ms, structuredClone 2.6 ms
+icons/2027/0: 390167 B compressed; median of 5: pako inflate 5.2 ms, JSON.parse 0.2 ms, structuredClone 0.1 ms
+manifest: 8931 B compressed; median of 5: pako inflate 0.2 ms, JSON.parse 0.1 ms, structuredClone 0.1 ms
+v2/events/2027.5ef2763207e3: 13244 B compressed; median of 5: pako inflate 0.7 ms, JSON.parse 0.7 ms, structuredClone 1.3 ms
