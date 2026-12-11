@@ -8,8 +8,14 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: none.** The owner's review has covered items 1 to 6; it resumes at
-  item 7 (NorCal and SoCal filters).
+- **Pending feedback: none.** The owner's review has covered items 1 to 8; it resumes at
+  item 9 (event quick links).
+- **Applied Thu 12-10, about 22:00 PT:** F-32 to F-35 (item 7, the home page's event
+  coordinates, item 8 approved), to the spec and the implementation overview. The weekly
+  check is a scheduled GitHub workflow ("Yes, do GH workflow to keep this up to date").
+  Found while applying: FIRST's event data covers the official regional and district
+  events only (197 of the mirror's 340 events of 2026); offseason events are placed by
+  TBA's city, and divisions take their championship's place.
 - **Applied Thu 12-10, about 21:15 PT:** F-28 to F-31 (items 5 and 6, team icons), to the
   spec, the implementation overview and the icons notes' headings. F-31 is what was
   applied; F-29's and F-30's other options are the record of what was set aside. No
@@ -21,6 +27,107 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 - **Applied Thu 12-10, about 17:25 PT:** F-1 to F-12 and C-1, to the spec, the help text,
   the builder's notes, the mockups and their pictures. GitHub issues were switched on for
   chondl/statbotics the same day.
+
+## Applied feedback on items 7 and 8 (the record)
+
+### F-32. Item 7: place every California team definitively, from FIRST
+
+- **Owner's words:** "I'm not sure about 'A team with no usable address appears under
+  California but under neither half, and its page shows no half card.' It seems like we
+  should be able to figure out definitively where each team is located from FIRST directly
+  if not from TBA."
+- **Checked (Thu 12-10): yes, FIRST has it.** The data behind FIRST's own team and event
+  search on firstinspires.org answers without a key and gives, for every team, its city,
+  postal code and coordinates. For 2026 it lists 341 FRC teams in California; none lacks a
+  postal code or coordinates. The three teams the spec places by hand are all there: 11024
+  North Hollywood 91601, 9772 Winnetka 91306, 2035 Carmel 93923. TBA, which the spec uses
+  today, lacks a postal code for 63 of 296 California teams.
+- **Change:** the mirror reads each California team's postal code and coordinates from
+  FIRST's search data and places the team by county from that. The hand-written entries
+  for the three teams go. The edge case "a team with no usable address" goes from the
+  page's design; if FIRST ever lists a team without a postal code, item 17's checks report
+  it, and until it is fixed the team shows under California only.
+- **The same source answers an open point of item 4:** it also gives each event's venue,
+  postal code and coordinates (checked on two 2026 California events). The home page's
+  "nearest" can use these in place of a built-in table of city coordinates, and the
+  hand-written entry for the Ventura event goes too. Whether it covers every event the
+  mirror lists, offseason events included, is not checked.
+- **What it adds to run:** a new outside source. It is the service behind FIRST's website,
+  not a documented interface, so FIRST may change it without notice. The mirror reads it
+  rarely (addresses change seldom: once at the start of a season and weekly after), keeps
+  the last good answer, and its answers are recorded for the test stand-in.
+- **Not known:** how FIRST itself assigns a team whose postal code straddles the county
+  line (the coordinates settle it for us); whether the search data lists teams for past
+  seasons as they were then.
+
+### F-33. Item 7: fix the NorCal and SoCal assignment for each year when the software is built (amends F-32)
+
+- **Owner's words:** "It seems like we can just definitively determine the assignment of
+  teams to NorCal / SoCal for each year while building the software."
+- **Decided (my reading):** the mirror does not work out a team's half while it runs and
+  does not fetch addresses on a schedule. For each season a table of California team to
+  half, and California district event to half, is made once, by a script the builder
+  runs, from FIRST's team and event data, and is checked into the code. The site reads the
+  table.
+- **What this removes:** the Census tables copied into the site, the lookup by postal code
+  and city, the hand-written entries, and F-32's scheduled read of FIRST's search data.
+  The script and FIRST's answers it used are kept with the code, so the table can be
+  checked and remade.
+- **What it adds to run:** remaking the table is a step of season preparation, once a
+  year, for the new season's teams and events (2026 and 2027 are made in this round).
+- **The one case left:** a team that registers after the table was made is in no half
+  until the table is remade. It shows under California only; item 17's checks report it,
+  and the fix is to rerun the script. Late registrations are few (believed).
+- **Does not cover** item 4's event coordinates for "nearest", which are needed for every
+  event of a season, not only California's. That can use the same approach (a table made
+  from FIRST's event data at season preparation and remade when events are added) or a
+  scheduled read; to settle with the owner.
+
+### F-34. Items 4 and 7: location tables made at season preparation, kept current by a weekly check on the development side
+
+- **Owner's words:** "Do this as season preparation and update mid-season on the code side.
+  We should have some kind of process that runs regularly on the development side to check
+  for updates, maybe something in Claude? I just need to have a way to get it run
+  weekly..."
+- **Decided:** both location tables are code, not run-time data: the California team and
+  event halves (item 7) and every event's coordinates (item 4). A script makes them from
+  FIRST's team and event data at season preparation. During the season they are updated
+  by changing the code, not by the running mirror.
+- **Decided:** something on the development side runs the script every week and brings a
+  change to the owner's attention as a code change.
+- **How the weekly run could work (the owner asked for a way; my proposal):**
+  1. **A scheduled GitHub workflow** (recommended). Once a week GitHub runs the script in
+     the repository. If the tables differ from what is checked in, it opens a pull request
+     showing the difference (a new team in SoCal, a new event with its coordinates). If
+     nothing changed it does nothing. No AI is involved, it costs nothing, and it runs
+     whether or not anyone has a session open. The change reaches the site at the next
+     ship, or sooner if someone ships it.
+  2. **A scheduled Claude task in the cloud.** Once a week an agent runs the same script,
+     opens the pull request, and can also judge an odd result (a team that moved across
+     the line, an event with no coordinates) and write it up. It costs usage each week,
+     and a cloud agent does not hold the credentials to ship, so the last step is the same
+     as in option 1.
+  Both can be had: the workflow does the mechanical check, and an agent is asked in only
+  when the pull request looks wrong.
+- **What must be true for either:** the script runs with no secrets (FIRST's search data
+  needs no key), finishes in a minute or two, and writes the tables in a stable order so
+  that an unchanged week produces no difference.
+- **Notes for the build:** scheduled workflows are off by default on a fork and must be
+  switched on once for chondl/statbotics; the workflow moves with the repository when it
+  goes to the 6238 organization. An unplaced team or an event without coordinates is also
+  reported by item 17's checks, so a missed week is still noticed.
+- **Changes when applied:** items 4 and 7, "What this round adds to run" (the Census
+  tables, hand-written entries and city coordinates table go; the season-preparation step
+  and the weekly check come in), "New entities and identifiers", the implementation
+  overview, and the season preparation checklists in the repository's instructions.
+
+### F-35. Item 8: approved
+
+- **Owner's words:** "Item 8 design looks good."
+- **Change:** none to the design. Mark item 8 (EPA Change for each match) approved in the
+  spec. This also confirms the two cuts made under the no-explanatory-text rule: the
+  sentence under "EPA Change" on the match page, and the offseason line on the team page
+  (the owner saw the pages without them).
 
 ## Applied feedback on items 5 and 6 (the record)
 

@@ -107,14 +107,13 @@ the mirror keeps refreshing both.
 | Home page's live file (item 4) | Rewritten at each refresh check while events are being played (choice 5); an open home page re-reads it once a minute and downloads it only when it changed | The page keeps its last data, and its Updated line says how old it is |
 | Home page's listing file (item 4) | Rewritten when a listed event's team list or details change | New teams or events are missing from the home page until the next rewrite |
 | Scheduled refresh while events are being played (choice 5) | Every five minutes under the recommended option, in place of today's hourly check during those hours | Home page data during an event can be up to an hour old |
-| City coordinates table (item 4) | Built into the site once; a new event city is added when item 17's checks report one missing | An event in an unknown city is never among the "nearest" |
 | Cloudflare setting that hands the visitor's approximate place to the page (item 4) | Set once | No "nearest" events; rows start open for follows only |
 | Avatar fetch from TBA and rewrite of the icon files (items 5, 6) | Daily, one request per event of each live season (about 590 a day while two seasons are live), and once a week a full fetch of every event. Only an icon file holding a changed avatar is rewritten (about ten files a season). Runs beside the nightly sweep, outside the refresh, so it never delays results | Icons stay as last built; teams new that day show the placeholder |
 | Removing an avatar FIRST has taken down (item 5) | On request | Rerun the avatar fetch (live seasons) or reprocess that season. Otherwise it stays until the next weekly full fetch on current pages, plus the day a browser keeps an icon file, and for ever on that season's pages |
 | FRC Colors fetch (item 14), a new outside dependency kept by one person | Daily, one request. A bad answer (empty, reshaped, under 2,000 teams, or a malformed color) is ignored | Colors freeze at the last good copy; new teams stay light blue; the credit line stays |
-| Census place tables for California (item 7) | Copied into the site once (2020 tables); never fetched | Nothing changes when the Census Bureau publishes new tables |
-| Hand-written California entries (item 7) | Three teams (North Hollywood, Winnetka, Carmel) and one event city (Ventura) once; one more each time a new team cannot be placed | An unplaced team appears under California but under neither half. With item 17's email, the warning reaches you |
-| California rule check (item 7) | Each season: FIRST's California district details and the two championship rosters | If FIRST moves the line, NorCal and SoCal are silently wrong for the new season |
+| Location tables (items 4, 7) | Made by a script at season preparation, from FIRST's team and event data, and checked into the code: each California team's and district event's half, and every event's coordinates. 2026 and 2027 are made in this round | The new season has no NorCal or SoCal and no "nearest" events |
+| Weekly check of the location tables (items 4, 7) | A scheduled GitHub workflow runs the script once a week and opens a pull request when a table would change (a new team, a new event). Someone merges it and it reaches the site at the next ship. Scheduled workflows must be switched on once for the repository | A team or event added mid-season stays unplaced; item 17's checks report it |
+| California rule check (item 7) | Each season, at season preparation: FIRST's California district details and the two championship rosters | If FIRST moves the line, NorCal and SoCal are silently wrong for the new season |
 | Record boards (item 10) | Recomputed at each refresh that brings new results | Boards show the standing at the last refresh |
 | Help text review (item 3) | Each season, with season preparation: bonus ranking point names and Breakdown columns | Panels describe last season's game |
 | GitHub issues (choice 1, decided) | As they arrive | App authors' questions go unanswered |
@@ -693,11 +692,15 @@ event.
 reader's location. The site is served through Cloudflare, which works out each visitor's
 approximate place from their internet address at no charge and can hand it to the page
 with no code running on the mirror's server. The page uses it in the browser only, to
-sort events by distance; it is not stored or sent anywhere. Each event's place comes from
-a table of city coordinates built into the site, looked up from the city, state and
-country that TBA gives: TBA publishes no latitude or longitude for events (checked for all
-44 events in the pictures). City precision is enough, since the reader's place is no
-finer. This rests on a belief not yet checked: which Cloudflare feature delivers the
+sort events by distance; it is not stored or sent anywhere. Each event's coordinates come
+from a table checked into the code, made by a script at season preparation and kept
+current by a weekly check (item 7 describes both). The script takes the coordinates from
+the data behind FIRST's event search, which has them for every official regional and
+district event (197 of the mirror's 2026 events, none without coordinates). FIRST does
+not list offseason events (125 in 2026); the script places those by the city TBA gives,
+and a division of a championship takes its championship's place. TBA itself publishes no
+coordinates for events. City precision is enough, since the reader's place is no finer.
+This rests on a belief not yet checked: which Cloudflare feature delivers the
 visitor's place to the page on the mirror's plan. If none does, step 3 is dropped and a
 reader who follows nothing sees every row closed, in alphabetical order.
 
@@ -770,8 +773,8 @@ once.
 - **A canceled event** that keeps its dates shows as Not started and leaves with its
   dates; a followed event that no longer exists drops out.
 - **A followed team at no listed event** opens nothing; its chip stays beside the box.
-- **A city the coordinate table does not have**: the event is left out of the nearest
-  step and stays in the alphabetical list.
+- **An event the coordinates table does not have** (added since the last weekly check):
+  it is left out of the nearest step and stays in the alphabetical list.
 - **A reader on a phone network** may be placed hundreds of miles off; Follow overrides
   nearness.
 - **The browser cannot store choices** (storage blocked, a private window, or Safari after
@@ -787,8 +790,8 @@ once.
 - Nearness rests on Cloudflare handing the visitor's place to the page, which is believed
   and not yet checked on the mirror's plan; without it the starting rule falls back to
   follows only.
-- A new table of city coordinates is built into the site; a new event city missing from
-  it is found by item 17's checks.
+- Event coordinates are a table in the code, remade weekly on the development side; an
+  event missing from it is found by item 17's checks.
 - Depends on items 5, 9, 12 and 15.
 - Not known: how the page feels on a real phone with four cards open (the list of other
   events then starts about four screens down); whether the projected Normalized EPA in the
@@ -977,23 +980,40 @@ NorCal is pictured in item 3.*
 - **292 on the California card**: the rank card counts every ranked California team, 292,
   one more than played: team 6248 has a California address and no 2026 match.
 - **A team that moves** across the line changes half from the next season.
-- **A team with no usable address** appears under California but under neither half, and
-  its page shows no half card.
+- **A team that registers after the season's table was made** is in neither half until
+  the weekly check adds it: it appears under California only, and its page shows no half
+  card. Every team FIRST lists has a postal code, so no team stays unplaced.
 - **Offseason events in California** stay out of both halves, as they stay out of
   California.
 
 ### Risks
 
-- Of the 122 teams on TBA's two 2026 championship rosters (120 of them played), the rule
-  places 121 on the side FIRST used; the 122nd (11024, North Hollywood) needs a
-  hand-written entry. For 2027, 301 teams split 151 and 147 at TBA, with the same three
-  needing entries and no new ones.
+- **Where a team's half comes from.** Each season's assignment is fixed when the software
+  is built, not worked out by the running mirror. A script reads each California team's
+  postal code and coordinates from the data behind FIRST's own team search, places it by
+  county, and writes a table that is checked into the code; the same for the California
+  district events. FIRST lists 341 California FRC teams for 2026 and none lacks a postal
+  code or coordinates, including the three teams TBA's data could not place (11024 North
+  Hollywood, 9772 Winnetka, 2035 Carmel). You decided this on Thu 12-10.
+- **Keeping it current.** The table is remade at season preparation. During the season a
+  scheduled GitHub workflow runs the script every week and opens a pull request when a
+  team or event has been added.
+- FIRST's search data is the service behind its website, not a documented interface, and
+  may change without notice. Only the script depends on it; the running mirror does not.
+  Its answers are kept with the code so a table can be checked and remade.
+- Of the 122 teams on TBA's two 2026 championship rosters (120 of them played), the county
+  rule places all on the side FIRST used once the three teams above have their FIRST
+  postal codes. (Checked with TBA's data for 121 of them; to be confirmed for all 122
+  when the script is written.)
 - Not known: whether FIRST's rule is unchanged for 2027; its document was revised
-  Wed 2025-02-05 and no later edition was found.
+  Wed 2025-02-05 and no later edition was found. Whether FIRST's search data lists a past
+  season's teams as they were then.
 
 Mockup: [teams.html](2026-12-07-community-round-1/mockups/small/teams.html).
 
 ## 8. EPA Change for each match
+
+You approved this item's design on Thu 12-10.
 
 ### What a user sees
 
@@ -2208,12 +2228,13 @@ and the site's match predictions for 2024 to 2026 against the code and live data
 | `year` (a year or `all`), `week`, `country`, `state`, `district`, `playoff`, `side`, `part` on board addresses | What a shared board link keeps | Yes | Old links lose their scope |
 | Noteworthy links → `/records/highest-scores` (choice 9) | Redirect | Yes | Old links land on Matches |
 | `#playoff-matches`, `#elim-matches` kept | Event tab address | Yes | Old links open the first tab |
+| Location tables in the code, one per season: California team and event halves; event coordinates. The script that makes them and the weekly GitHub workflow that checks them | Code and a scheduled job | Yes, remade each season | NorCal, SoCal and "nearest" stop working for that season |
 | `district=norcal`, `district=socal` | Filter values in site and API addresses | Yes | Shared links and API clients break |
 | Blog heading anchors | Help link targets | While linked | Links land at the top of the post |
 | API: added fields for new match names, round and half, California half; alliance field filled | API values | Yes | App authors' programs break |
 | CSV download: `#` first, rows in sort order | Changed file | Yes | Spreadsheets shift |
 | Home page listing file and live file; icon files (about ten per season); record files; top 100 and Noteworthy files for every past season | Prepared files and records | No | Pages fall back or show placeholders |
-| Event time zone, playoff format, FIRST code, dated webcasts, city; alliance lists, chips, rounds, Win Event; team city, postal code and California half | Stored fields | Yes | Their items lose their data |
+| Event time zone, playoff format, FIRST code, dated webcasts, city; alliance lists, chips, rounds, Win Event; California half of teams and events; event coordinates | Stored fields | Yes | Their items lose their data |
 | Followed events; followed teams; which home page rows are open; Show team icons | Remembered in the browser | Per device | Readers lose their choices |
 
 ## Differences from the site as built
@@ -2239,6 +2260,8 @@ Only what bears on a decision; the rest is in the implementation overview.
 - What a weekend of five-minute refreshes costs to run (choice 5).
 - Which Cloudflare feature hands the visitor's approximate place to the page on the
   mirror's plan (item 4, believed available).
+- How long FIRST's team and event search data stays in its present form; the location
+  tables' script depends on it (items 4 and 7).
 - How the phone layouts feel on a real phone (choices 11 and 12).
 - How long each past-season reprocess pauses the refresh: one run measured on
   Tue 2026-07-21; the length for each season, and for 2017 to 2024, is not measured.

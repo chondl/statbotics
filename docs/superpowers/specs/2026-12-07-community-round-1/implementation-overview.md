@@ -301,6 +301,39 @@ prepared-files table or the icons note differs (sprites, sprite indexes, per-eve
 
 ### 7. NorCal and SoCal
 
+**Owner's decisions, Thu 12-10. Where the rest of this section, the small note or the
+home page section differs (Census tables in the backend, lookup by postal code and city at
+run time, hand-written aliases, a built-in city coordinates table), these win.**
+
+- **Location tables are code.** One script, run by a developer or by CI, writes per
+  season: (a) California team → half and California district event → half; (b) every
+  event's latitude and longitude. The tables are checked in and read by the backend when
+  it builds its files; the running mirror computes no half and fetches no address.
+- **Source**: the Elasticsearch service behind FIRST's team and event search
+  (`es02.firstinspires.org/teams/_search` and `/events/_search`; no key). Observed
+  Thu 12-10: 341 California FRC teams for `profile_year:2026`, every one with
+  `team_postalcode` and `location` (lat, lon); 376 FRC events for 2026, of which the 197
+  that match the mirror's regional and district events by `event_code` all have
+  `location`. Not in FIRST's data: offseason events (125 in 2026) and championship or
+  district-championship divisions (18), which the script places by TBA's city (offseason)
+  or by the parent event (divisions). Undocumented interface: record its answers beside
+  the tables as the evidence for the fake, and make the script fail loudly, not write a
+  shorter table, when the answer's shape changes.
+- **Half**: postal code → county through the Census ZCTA table, used by the script only;
+  where a postal code spans the line, the coordinates decide. The line is the northern
+  border of San Luis Obispo, Kern and San Bernardino counties. Confirm against both 2026
+  championship rosters (122 teams) when the script is written.
+- **Stable output**: sorted keys, fixed number formatting, so an unchanged week gives no
+  diff.
+- **Weekly check**: a scheduled GitHub Actions workflow runs the script and opens a pull
+  request when a table changed; no secrets. Scheduled workflows are disabled by default on
+  a fork: enable them once for the repository. The workflow moves with the repository to
+  the 6238 organization.
+- **Season preparation**: add "make the new season's location tables" to the backend and
+  frontend season preparation checklists in the repository's instructions.
+- **Health checks (item 17)**: a California district team with no half, and a listed
+  event with no coordinates, are reported.
+
 - **Note**: [small note, NorCal and SoCal](notes/small-implementation.md#3-norcal-and-socal).
 - **Backend**: keep `city` and `postal_code` from TBA's full team record
   (`/teams/simple` omits `postal_code`) and `city` for events; a static California table of
