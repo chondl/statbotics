@@ -37,6 +37,10 @@
 # environment variable at start (home-directory secret files are fully
 # retired). A missing secret fails fast naming the VARIABLE. Variables:
 #   TBA_AUTH_KEY                          (step: secrets)
+#   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (step: secrets — the R2 mirror's
+#                                          S3 key, stored as Secret Manager
+#                                          entries r2-access-key-id and
+#                                          r2-secret-access-key)
 #   POPCORNPENGUINS_CLOUDFLARE_API_TOKEN  (step: dns-pp — PRIMARY zone popcornpenguins.com)
 #   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (step: dns-pp)
 #   CLOUDFLARE_API_TOKEN                  (step: dns-legacy — legacy zone iterativerefinement.com)
@@ -55,9 +59,10 @@
 #     ./deploy.sh secrets      # create Secret Manager entries + IAM
 #     ./deploy.sh images       # build backend + frontend images
 #     ./deploy.sh backend      # deploy backend Cloud Run service
+#     ./deploy.sh backend-r2   # config-only: give the live backend the R2 mirror settings
 #     ./deploy.sh seed         # create + run the schema/seed job
 #     ./deploy.sh frontend     # deploy the frontend Cloud Run service
-#     ./deploy.sh scheduler    # hourly update job
+#     ./deploy.sh scheduler    # five-minute update tick + daily jobs (create or update)
 #     ./deploy.sh dns-pp       # PRIMARY zone popcornpenguins.com: records + proxy workers
 #     ./deploy.sh dns-legacy   # legacy zone iterativerefinement.com: frontend 301 + api/blob proxies
 #                              #   (REDIRECT_STATUS=302 ./deploy.sh dns-legacy for a temporary redirect)
@@ -118,6 +123,15 @@ LEGACY_CF_ZONE_NAME="${LEGACY_CF_ZONE_NAME:-iterativerefinement.com}"
 WORKER_NAME="${WORKER_NAME:-statbotics-proxy}"
 BLOB_WORKER_NAME="${BLOB_WORKER_NAME:-statbotics-blob-proxy}"
 
+# The R2 mirror of the site's prepared files (backend/src/google/site_store.py).
+# The account id and bucket name are plain settings; the S3 key pair comes
+# from Secret Manager (step: secrets). Without the secrets the backend runs
+# with the mirror off.
+R2_ACCOUNT_ID="${R2_ACCOUNT_ID:-${POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID:-}}"
+R2_BUCKET="${R2_BUCKET:-statbotics-site}"
+R2_KEY_ID_SECRET="${R2_KEY_ID_SECRET:-r2-access-key-id}"
+R2_SECRET_SECRET="${R2_SECRET_SECRET:-r2-secret-access-key}"
+
 IMAGE_API="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$API_SERVICE:latest"
 IMAGE_WEB="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$WEB_SERVICE:latest"
 
@@ -162,18 +176,31 @@ EOF
   rm -f "$cors"
 }
 
+# put_secret NAME VALUE — create the Secret Manager entry, or add a version.
+put_secret() {
+  local name="$1" value="$2"
+  printf '%s' "$value" | gc secrets create "$name" --data-file=- --replication-policy=automatic 2>/dev/null \
+    || printf '%s' "$value" | gc secrets versions add "$name" --data-file=-
+}
+
 step_secrets() {
-  local tba; tba="$(require_env TBA_AUTH_KEY)"
-  printf '%s' "$tba" | gc secrets create tba-auth-key --data-file=- --replication-policy=automatic 2>/dev/null \
-    || printf '%s' "$tba" | gc secrets versions add tba-auth-key --data-file=-
+  local tba r2_id r2_secret
+  tba="$(require_env TBA_AUTH_KEY)"
+  r2_id="$(require_env R2_ACCESS_KEY_ID)"
+  r2_secret="$(require_env R2_SECRET_ACCESS_KEY)"
+  put_secret tba-auth-key "$tba"
+  put_secret "$R2_KEY_ID_SECRET" "$r2_id"
+  put_secret "$R2_SECRET_SECRET" "$r2_secret"
   gc artifacts repositories create "$AR_REPO" --repository-format=docker \
     --location="$REGION" 2>/dev/null || true
 
-  local num sa
+  local num sa s
   num="$(gc projects describe "$PROJECT_ID" --format='value(projectNumber)')"
   sa="${num}-compute@developer.gserviceaccount.com"
-  gc secrets add-iam-policy-binding tba-auth-key \
-    --member="serviceAccount:$sa" --role=roles/secretmanager.secretAccessor
+  for s in tba-auth-key "$R2_KEY_ID_SECRET" "$R2_SECRET_SECRET"; do
+    gc secrets add-iam-policy-binding "$s" \
+      --member="serviceAccount:$sa" --role=roles/secretmanager.secretAccessor
+  done
   gc storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
     --member="serviceAccount:$sa" --role=roles/storage.objectAdmin
 }
@@ -216,14 +243,46 @@ step_images() {
 # service had it only because it was set by hand.
 API_BACKEND="${API_BACKEND:-duckdb}"
 
+# r2_ready — true when the R2 mirror can be switched on: an account id is
+# set and both Secret Manager entries exist.
+r2_ready() {
+  [ -n "$R2_ACCOUNT_ID" ] \
+    && gc secrets describe "$R2_KEY_ID_SECRET" >/dev/null 2>&1 \
+    && gc secrets describe "$R2_SECRET_SECRET" >/dev/null 2>&1
+}
+
+R2_ENV_VARS="R2_ACCOUNT_ID=$R2_ACCOUNT_ID|R2_BUCKET=$R2_BUCKET"
+R2_SECRET_VARS="R2_ACCESS_KEY_ID=$R2_KEY_ID_SECRET:latest,R2_SECRET_ACCESS_KEY=$R2_SECRET_SECRET:latest"
+
 step_backend() {
+  local env="PROD=True|GCS_BUCKET=$BUCKET_NAME|API_BACKEND=$API_BACKEND|BACKEND_URL=https://$API_DOMAIN"
+  local secrets="TBA_AUTH_KEY=tba-auth-key:latest"
+  if r2_ready; then
+    env="$env|$R2_ENV_VARS"
+    secrets="$secrets,$R2_SECRET_VARS"
+  else
+    echo "NOTE: R2 mirror settings absent (R2_ACCOUNT_ID or the $R2_KEY_ID_SECRET/$R2_SECRET_SECRET secrets); the backend deploys with the mirror off." >&2
+  fi
   gc run deploy "$API_SERVICE" \
     --image="$IMAGE_API" --region="$REGION" --platform=managed \
     --allow-unauthenticated \
-    --set-env-vars="^|^PROD=True|GCS_BUCKET=$BUCKET_NAME|API_BACKEND=$API_BACKEND|BACKEND_URL=https://$API_DOMAIN" \
-    --set-secrets="TBA_AUTH_KEY=tba-auth-key:latest" \
+    --set-env-vars="^|^$env" \
+    --set-secrets="$secrets" \
     --min-instances=0 --max-instances="$MAX_INSTANCES" \
     --cpu="$API_CPU" --memory="$API_MEMORY" --timeout=3600
+}
+
+# Config-only update of the live backend (no new image): add the R2 mirror's
+# settings. `make ship` rolls images with `services update --image`, which
+# keeps these. Fails when the mirror cannot be switched on.
+step_backend_r2() {
+  if ! r2_ready; then
+    echo "ERROR: set R2_ACCOUNT_ID (or POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID) and run './deploy.sh secrets' with R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY first." >&2
+    return 1
+  fi
+  gc run services update "$API_SERVICE" --region="$REGION" \
+    --update-env-vars="^|^$R2_ENV_VARS" \
+    --update-secrets="$R2_SECRET_VARS"
 }
 
 step_seed() {
@@ -237,11 +296,16 @@ step_seed() {
   # bucket; from a cold bucket it is bounded by TBA fetch time, hence the 2 h
   # task timeout.
   local seed='import src.db.models; from src.data.main import reset_all_years, refresh_teams, update_curr_year; reset_all_years(); refresh_teams(); update_curr_year(partial=True, tba_partial=True); print("SEED_COMPLETE")'
+  local env="PROD=True|GCS_BUCKET=$BUCKET_NAME" secrets="TBA_AUTH_KEY=tba-auth-key:latest"
+  if r2_ready; then
+    env="$env|$R2_ENV_VARS"
+    secrets="$secrets,$R2_SECRET_VARS"
+  fi
   gc run jobs delete "$SEED_JOB" --region="$REGION" --quiet 2>/dev/null || true
   gc run jobs create "$SEED_JOB" \
     --image="$IMAGE_API" --region="$REGION" \
-    --set-env-vars="^|^PROD=True|GCS_BUCKET=$BUCKET_NAME" \
-    --set-secrets="TBA_AUTH_KEY=tba-auth-key:latest" \
+    --set-env-vars="^|^$env" \
+    --set-secrets="$secrets" \
     --command=python --args="^@@@^-c@@@$seed" \
     --cpu=2 --memory="$SEED_MEMORY" --task-timeout=7200 --max-retries=0
   gc run jobs execute "$SEED_JOB" --region="$REGION" --wait
@@ -258,12 +322,22 @@ step_frontend() {
 step_scheduler() {
   local api_url
   api_url="$(gc run services describe "$API_SERVICE" --region="$REGION" --format='value(status.url)')"
+  # The refresh tick (owner choice 5, community round 1): every five minutes.
+  # The gate probes TBA on a tick only while an event of a live year is
+  # within its dates, and hourly otherwise (backend/src/data/router.py
+  # probe_due); idle ticks answer "skipped/idle" without reading anything.
+  # Created if absent, else its schedule is updated in place.
+  local update_schedule="${UPDATE_SCHEDULE:-*/5 * * * *}"
+  local update_desc="update_curr_year gate tick every 5 min (probes while events are within their dates, hourly otherwise)"
   gc scheduler jobs create http statbotics-update \
-    --location="$REGION" --schedule="0 * * * *" \
+    --location="$REGION" --schedule="$update_schedule" \
     --uri="$api_url/v3/site/update_curr_year" --http-method=GET \
     --attempt-deadline=1800s \
-    --description="Hourly offseason update_curr_year (etag precheck + backgrounded partial)" \
-    2>/dev/null || true
+    --description="$update_desc" \
+    2>/dev/null \
+    || gc scheduler jobs update http statbotics-update \
+      --location="$REGION" --schedule="$update_schedule" \
+      --description="$update_desc"
   # Daily TBA historical revalidation sweep (cache design §2.3): one
   # round-robin year per day, serial conditional GETs; reprocesses the year
   # in-request when anything changed. 05:30 UTC offsets it from the hourly
@@ -287,6 +361,18 @@ step_scheduler() {
     --uri="$api_url/v3/data/refresh_teams" --http-method=GET \
     --attempt-deadline=1800s \
     --description="Daily refresh_teams (TBA team-field re-sync; republish db-less)" \
+    2>/dev/null || true
+  # Daily avatar fetch for the live seasons (community round 1, items 5, 6):
+  # rewrites the icon files icons/{year}/{start} holding a changed avatar
+  # (conditional requests; a full fetch once a week, decided by the job).
+  # Past seasons' icon files are written by their reprocess instead. 07:30 UTC
+  # offsets it from statbotics-gc (04:30), the TBA sweep (05:30) and
+  # refresh-teams (06:30).
+  gc scheduler jobs create http statbotics-update-icons \
+    --location="$REGION" --schedule="30 7 * * *" \
+    --uri="$api_url/v3/data/update_icons" --http-method=GET \
+    --attempt-deadline=1800s \
+    --description="Daily avatar fetch for the live seasons (icon files; full fetch weekly)" \
     2>/dev/null || true
 }
 
@@ -453,6 +539,7 @@ case "${1:-all}" in
   secrets) step_secrets ;;
   images) step_images ;;
   backend) step_backend ;;
+  backend-r2) step_backend_r2 ;;
   seed) step_seed ;;
   frontend) step_frontend ;;
   scheduler) step_scheduler ;;

@@ -1,7 +1,7 @@
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, Tuple, Union, cast
 
 from src.tba import cache as tba_cache
 from src.tba.breakdown import clean_breakdown, post_clean_breakdown
@@ -12,8 +12,8 @@ from src.tba.constants import (
     EVENT_TYPE_OVERRIDES,
     MATCH_BLACKLIST,
 )
-from src.tba.main import get_tba
-from src.tba.types import EventDict, MatchDict, TeamDict
+from src.tba.main import _get_tba, get_tba
+from src.tba.types import AllianceDict, EventDict, MatchDict, TeamDict
 from src.types.enums import CompLevel, EventType, MatchStatus, MatchWinner
 
 
@@ -49,6 +49,8 @@ def get_teams(cache: bool = True) -> List[TeamDict]:
                 "rookie_year": data_team["rookie_year"],
                 "country": data_team["country"],
                 "state": clean_state(data_team["state_prov"]),
+                "city": data_team.get("city"),
+                "postal_code": data_team.get("postal_code"),
             }
             out.append(new_data)
     return out
@@ -184,6 +186,17 @@ def probe_offseason_event(key: str) -> Tuple[List[int], int]:
         return teams, len(matches)
     except Exception:
         return [], 0
+
+
+def youtube_webcasts(webcasts: List[Dict[str, Any]]) -> List[Dict[str, Optional[str]]]:
+    """TBA's YouTube webcasts in TBA's order, as {channel, date}. The channel
+    is the video id; date is the day TBA files it under, or None."""
+    out: List[Dict[str, Optional[str]]] = []
+    for webcast in webcasts or []:
+        if webcast.get("type") != "youtube" or not webcast.get("channel"):
+            continue
+        out.append({"channel": webcast["channel"], "date": webcast.get("date")})
+    return out
 
 
 def get_events(
@@ -323,6 +336,11 @@ def get_events(
             "type": event_type,
             "week": cast(int, event["week"]),
             "video": video,
+            "timezone": event.get("timezone"),
+            "playoff_type": event.get("playoff_type"),
+            "first_event_code": event.get("first_event_code"),
+            "webcasts": youtube_webcasts(webcasts),
+            "city": event.get("city"),
         }
 
         out.append(new_data)
@@ -510,25 +528,90 @@ def get_event_rankings(
     return out, new_etag
 
 
+class UnreadableAlliances(ValueError):
+    """An alliance answer not of TBA's shape."""
+
+
+def parse_alliances(data: Any) -> Optional[List[AllianceDict]]:
+    """TBA's alliance list, normalized, in TBA's (bracket) order.
+
+    None when TBA has no alliances (`null` during qualifications, and every
+    event before 2010; `[]` at events that played playoffs without uploading
+    a selection, such as 2025bc). A partial list during selection carries only `picks`
+    and `declines` (2026isios, Tue 12-08 01:16 PT), so name and backup are
+    optional; an alliance with no parseable pick is kept with no teams so the
+    list position (the alliance number) stays right.
+
+    Raises UnreadableAlliances for an answer not of TBA's shape (not a list,
+    an alliance that is not an object, `picks` missing or not a list of
+    strings, a backup that is not an object): a list read from it could put
+    teams in the wrong alliance, so the caller keeps what it has."""
+    if data is None or data == []:
+        return None
+    if not isinstance(data, list):
+        raise UnreadableAlliances(f"not a list: {type(data).__name__}")
+    out: List[AllianceDict] = []
+    for position, alliance in enumerate(data, start=1):
+        if not isinstance(alliance, dict):
+            raise UnreadableAlliances(f"alliance {position} is {type(alliance).__name__}")
+        raw_picks = alliance.get("picks")
+        if not isinstance(raw_picks, list) or not all(isinstance(p, str) for p in raw_picks):
+            raise UnreadableAlliances(f"alliance {position} picks: {raw_picks!r}"[:200])
+        picks: List[int] = []
+        for pick in raw_picks:
+            try:
+                picks.append(parse_team(pick))
+            except ValueError:
+                continue
+        backup: Optional[Dict[str, int]] = None
+        raw_backup = alliance.get("backup")
+        if raw_backup is not None and not isinstance(raw_backup, dict):
+            raise UnreadableAlliances(f"alliance {position} backup: {raw_backup!r}"[:200])
+        if raw_backup and raw_backup.get("in") and raw_backup.get("out"):
+            try:
+                backup = {
+                    "in": parse_team(raw_backup["in"]),
+                    "out": parse_team(raw_backup["out"]),
+                }
+            except (ValueError, TypeError, AttributeError):
+                backup = None
+        name = alliance.get("name")
+        out.append(
+            {
+                "name": name if isinstance(name, str) and name else None,
+                "picks": picks,
+                "backup": backup,
+            }
+        )
+    return out
+
+
 def get_event_alliances(
     event: str, etag: Optional[str] = None, cache: bool = True
-) -> Tuple[Tuple[Dict[int, str], Dict[int, bool]], Optional[str]]:
-    alliance_dict: Dict[int, str] = {}
-    captain_dict: Dict[int, bool] = {}
-    new_etag: Optional[str] = None
-    # queries TBA for alliances, some older events are not populated
+) -> Tuple[Union[bool, Optional[List[AllianceDict]]], Optional[str]]:
+    """(alliances, etag). `True` means "keep what you have": a 304, or an
+    answer that could not be read (TBA unreachable keeps the last copy).
+    Otherwise the normalized list, or None when TBA has none."""
+    query_str = "event/" + str(event) + "/alliances"
     try:
-        query_str = "event/" + str(event) + "/alliances"
         data, new_etag = get_tba(query_str, etag=etag, cache=cache)
-        if type(data) is bool:
-            return (alliance_dict, captain_dict), new_etag
-        for alliance in data:
-            captain = alliance["picks"][0]
-            for team in alliance["picks"]:
-                team_num = team[3:]
-                alliance_dict[team_num] = alliance["name"]
-                captain_dict[team_num] = team == captain
     except Exception:
-        pass
+        return True, None
+    if data is True or data is False:
+        return True, new_etag
+    try:
+        return parse_alliances(data), new_etag
+    except Exception as e:
+        # One event's odd answer must not fail the season's cycle: keep the
+        # stored list, and drop the ETag so the next read asks again.
+        print(f"ALLIANCES UNREADABLE {event} ({type(e).__name__}: {e}); keeping the stored list")
+        return True, None
 
-    return (alliance_dict, captain_dict), new_etag
+
+def get_media(path: str, etag: Optional[str]) -> Tuple[Union[Any, bool], Optional[str]]:
+    """A media answer for the avatar fetch (items 5, 6): `event/{key}/team_media`
+    or `team/frc{n}/media/{year}`. Straight to TBA, conditional when `etag` is
+    given, never through the pickle cache or its GCS archives (an event's
+    media answer is about 150 KB and only its avatars are kept). Returns
+    (answer, etag), (True, etag) on 304, (False, None) on any other answer."""
+    return _get_tba(path, etag)

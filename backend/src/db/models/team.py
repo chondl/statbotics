@@ -32,6 +32,13 @@ class TeamORM(Base, ModelORM):
     count: MI = mapped_column(Integer, default=0)
     winrate: MF = mapped_column(Float, default=0)
 
+    """LOCATION (community round 1, item 7)"""
+    city: MOS = mapped_column(String(100), nullable=True, default=None)
+    postal_code: MOS = mapped_column(String(20), nullable=True, default=None)
+    # "norcal" | "socal" | None, from the newest location table listing the
+    # team (src/data/locations.py).
+    ca_half: MOS = mapped_column(String(10), nullable=True, default=None)
+
     """EPA"""
     norm_epa: MOF = mapped_column(Float, nullable=True, default=None)
     norm_epa_recent: MOF = mapped_column(Float, nullable=True, default=None)
@@ -60,6 +67,9 @@ class Team(_Team, Model):
             "country": self.country,
             "state": self.state,
             "district": self.district,
+            "city": self.city,
+            "postal_code": self.postal_code,
+            "ca_half": self.ca_half,
             "rookie_year": self.rookie_year,
             "active": self.active,
             "last_active_year": self.last_active_year,

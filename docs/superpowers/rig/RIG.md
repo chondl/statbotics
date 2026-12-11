@@ -228,6 +228,24 @@ Alternatively create a venv in your own worktree from
 
 ---
 
+## Running the rig in the agent container (no docker)
+
+Verified Fri 2026-12-11 on an aarch64 Linux container without docker:
+
+- Run fake-gcs-server as a plain binary (release `fake-gcs-server_<v>_Linux_arm64.tar.gz`
+  from github.com/fsouza/fake-gcs-server, checksum from its `checksums.txt`):
+  `fake-gcs-server -scheme http -port 4443 -public-host localhost:4443 -backend filesystem -filesystem-root <dir>`,
+  then create the bucket with the `curl -X POST …/storage/v1/b?project=test` line from `start.sh`.
+  The filesystem backend keeps the bucket across restarts.
+- **Unset `GCS_BUCKET` (and `PROD`, `R2_*`) before every rig command.** The container's
+  environment sets `GCS_BUCKET=statbotics-staging-site`, which overrides `site_dev_v1`:
+  with `STORAGE_EMULATOR_HOST` set the reads go to the emulator's (missing) bucket of
+  that name, so the API answers 500 and empty lists rather than touching production.
+- Use a uv venv from `backend/requirements.txt` (Python 3.11) as the interpreter, and a
+  private `TBA_CACHE_DIR`: `/tmp/tba-cache` is shared with other agents.
+- The R2 mirror stand-in (`site_store.FAKE`) lives in one process's memory: a check
+  across separate pipeline runs must carry it between processes itself.
+
 ## Gotchas / limitations (verified on this rig)
 
 - **Seed before any partial cycle.** Db-less partial cycles read prior pipeline

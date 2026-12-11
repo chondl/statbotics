@@ -11,6 +11,7 @@ from src.api import (
     get_team_year_cached,
     get_year_cached,
 )
+from src.data.playoffs import event_file_additions
 from src.db.models import Event, Match, TeamEvent, Year
 
 # from src.site.helper import compress
@@ -96,6 +97,8 @@ def _read_event(
         "team_events": [x.to_dict() for x in team_events],
         "team_matches": team_matches,
         "year": year_obj.to_dict(),
+        # alliances, playoff_groups, round_1_predictions (contract 1.3)
+        **event_file_additions(event, matches),
     }
 
 

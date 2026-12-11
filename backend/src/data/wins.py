@@ -32,12 +32,13 @@ def process_year(objs: objs_type) -> objs_type:
         status = m_obj.status
         winner = m_obj.winner
 
-        if (
-            event_to_type[event] == EventType.OFFSEASON
-            or status != MatchStatus.COMPLETED
-            or winner is None
-        ):
+        if status != MatchStatus.COMPLETED or winner is None:
             continue
+
+        # Offseason matches count toward the team event's own record, Ranking
+        # Score and RPs (item 15), never toward the season record: offseason
+        # events often change the rules.
+        offseason = event_to_type[event] == EventType.OFFSEASON
 
         for alliance in ["red", "blue"]:
             teams = m_obj.get_red() if alliance == "red" else m_obj.get_blue()
@@ -62,12 +63,13 @@ def process_year(objs: objs_type) -> objs_type:
             total_rps = win_rps * win_update + 1 * tie_update + rp_1 + rp_2 + rp_3
 
             for t in teams:
-                ty_record[t] = (
-                    ty_record[t][0] + win_update,
-                    ty_record[t][1] + loss_update,
-                    ty_record[t][2] + tie_update,
-                    ty_record[t][3] + 1,
-                )
+                if not offseason:
+                    ty_record[t] = (
+                        ty_record[t][0] + win_update,
+                        ty_record[t][1] + loss_update,
+                        ty_record[t][2] + tie_update,
+                        ty_record[t][3] + 1,
+                    )
 
                 if t not in dqs and t not in surrogates:
                     # DQ, surrogate only affect TeamEvent records

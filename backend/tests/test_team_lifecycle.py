@@ -438,6 +438,10 @@ class RefreshHarness:
 
         mp = monkeypatch
         mp.setattr(data_main, "DISABLE_GCS", False)
+        # California halves from the location tables: none unless a test
+        # sets one.
+        self.halves: Dict[int, str] = {}
+        mp.setattr(data_main, "latest_team_half", lambda team: self.halves.get(team))
 
         self.tys = [
             ty(254, YEAR - 1, "fim", wins=10, losses=2, ties=0, count=12),
@@ -543,6 +547,18 @@ def test_refresh_teams_dbless_no_snapshot_falls_back_to_parquet(monkeypatch):
     assert len(h.publish_calls) == 1
     assert h.publish_calls[0]["changed"] == {254}
     assert h.snapshot_writes == []
+
+
+def test_refresh_teams_sets_the_location_table_half_and_postal_code(monkeypatch):
+    h = RefreshHarness(monkeypatch, rename_254=False)
+    h.halves[254] = "norcal"
+    h.fresh_teams[1].postal_code = "95616"
+    result = data_main.refresh_teams()
+    assert result["teams_updated"] == 2
+    by_num = {t.team: t for t in h.publish_calls[0]["teams"]}
+    assert by_num[254].ca_half == "norcal"
+    assert by_num[1678].ca_half is None
+    assert by_num[1678].postal_code == "95616"
 
 
 def test_refresh_teams_dbless_quiet_publishes_nothing(monkeypatch):

@@ -50,6 +50,9 @@ def _read_team(team: Team, team_years: List[TeamYear]) -> Dict[str, Any]:
             "district_epa_percentile": x.district_epa_percentile,
             "state_epa_rank": x.state_epa_rank,
             "state_epa_percentile": x.state_epa_percentile,
+            "ca_half": x.ca_half,
+            "ca_half_epa_rank": x.ca_half_epa_rank,
+            "ca_half_epa_percentile": x.ca_half_epa_percentile,
         }
         for x in team_years
     ]

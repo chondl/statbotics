@@ -58,6 +58,7 @@ TY_ETAGS = [
     ETag(year=TY, path=f"{TY}/events", etag="ev1"),
     ETag(year=TY, path=f"{TY}iri/matches", etag="m1"),
     ETag(year=TY, path=f"{TY}iri/rankings", etag="r1"),
+    ETag(year=TY, path=f"{TY}iri/alliances", etag="a1"),
 ]
 
 
@@ -98,6 +99,13 @@ class Rig:
             data_tba,
             "get_event_rankings_tba",
             lambda key, etag, cache=False: ([], etag),
+        )
+        # The event has no qualification matches, so the gate also probes its
+        # alliances (division-alliance events).
+        monkeypatch.setattr(
+            data_tba,
+            "get_event_alliances_tba",
+            lambda key, etag, cache=False: (True, etag),
         )
         monkeypatch.setattr(
             data_tba, "get_raw_offseason_events_tba", lambda year: self.candidates

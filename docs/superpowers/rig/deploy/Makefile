@@ -79,6 +79,14 @@ UPDATE_SCHED ?= statbotics-update
 GC_SCHED     ?= statbotics-gc
 TBA_SWEEP_SCHED ?= statbotics-tba-sweep
 REFRESH_TEAMS_SCHED ?= statbotics-refresh-teams
+ICONS_SCHED  ?= statbotics-update-icons
+# The R2 mirror of the site's prepared files (mirrors deploy.sh). Jobs get the
+# mirror's settings when the account id is set and both secrets exist.
+R2_ACCOUNT_ID ?= $(POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)
+R2_BUCKET    ?= statbotics-site
+R2_KEY_ID_SECRET ?= r2-access-key-id
+R2_SECRET_SECRET ?= r2-secret-access-key
+DEPLOY_SH    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/deploy.sh
 BILLING_ACCT ?= 01DAA6_73BA7B_54EFE1
 BILLING_TABLE ?= $(PROJECT_ID).billing_export.gcp_billing_export_v1_$(BILLING_ACCT)
 DAYS         ?= 30
@@ -197,8 +205,8 @@ reprocess-curr-year: ## Full current-year recompute (re-ingests fresh from TBA; 
 	curl -s --max-time 900 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/reset_curr_year" || true
 	@echo "If the edge returned 524, poll: make logs | grep 'Write Storage'"
 
-update-curr-year: ## Cheap incremental current-year update (etag pre-check, same as the hourly cron)
-	curl -s --max-time 300 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/site/update_curr_year"
+update-curr-year: ## Cheap incremental current-year update (etag pre-check, same gate as the five-minute tick; force=1 probes even when idle)
+	curl -s --max-time 300 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/site/update_curr_year?force=1"
 
 .PHONY: tba-sweep
 tba-sweep: ## Manually run the daily TBA historical revalidation sweep (one round-robin year, serial conditional GETs; reprocesses the year in-request if anything changed — can take minutes)
@@ -207,6 +215,10 @@ tba-sweep: ## Manually run the daily TBA historical revalidation sweep (one roun
 .PHONY: refresh-teams
 refresh-teams: ## Manually run the daily team-fields refresh (TBA team re-sync + targeted artifact republish). Normally the statbotics-refresh-teams scheduler runs this at 06:30 UTC.
 	curl -s --max-time 1800 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/refresh_teams"
+
+.PHONY: update-icons
+update-icons: ## Run the daily avatar fetch for the live seasons once, as a full fetch (no ETags). Normally the statbotics-update-icons scheduler runs it at 07:30 UTC.
+	curl -s --max-time 1800 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/update_icons?full=true"
 
 # --------------------------- DATA: HISTORICAL YEAR ---------------------------
 # Targeted single-year reprocess as a Cloud Run JOB (jobs allow long timeouts;
@@ -246,37 +258,104 @@ refresh-teams: ## Manually run the daily team-fields refresh (TBA team re-sync +
 JOB_NAME ?= statbotics-reprocess-$(YEAR)
 REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year($(YEAR)); print('REPROCESS_$(YEAR)_COMPLETE (parquet + site blobs + chained curr-year re-render)')
 
+# The job's R2 mirror matches the service's: on only when the service has it
+# on. The service's mode is its /info R2_MIRROR ("r2" or "off"); override with SERVICE_R2_MIRROR=r2|off when
+# /info cannot be read. job-mirror-check runs BEFORE pause-cron, so a refusal
+# leaves the schedulers running. The job gets SERVICE_R2_MIRROR too and
+# checks it again at start (site_store.require_service_mirror_mode), before
+# any work.
+SERVICE_R2_MIRROR_CMD = curl -s --max-time 15 "$(API_URL)/info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["R2_MIRROR"])' 2>/dev/null
+
+.PHONY: job-mirror-check
+job-mirror-check:
+	@service="$(SERVICE_R2_MIRROR)"; \
+	if [ -z "$$service" ]; then service="$$($(SERVICE_R2_MIRROR_CMD))" || true; fi; \
+	if [ -z "$$service" ]; then \
+	  echo "ERROR: could not read R2_MIRROR from $(API_URL)/info; state it with SERVICE_R2_MIRROR=r2 or SERVICE_R2_MIRROR=off" >&2; exit 1; \
+	fi; \
+	if [ "$$service" != "r2" ]; then echo "R2 mirror: OFF for the job, as on the service ($$service)"; exit 0; fi; \
+	if [ -z "$(R2_ACCOUNT_ID)" ]; then \
+	  echo "ERROR: the service has the R2 mirror on, but POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is unset in this shell, so the job would run with it off. Nothing was paused or started." >&2; exit 1; \
+	fi; \
+	for s in $(R2_KEY_ID_SECRET) $(R2_SECRET_SECRET); do \
+	  if ! $(GC) secrets describe $$s >/dev/null 2>&1; then \
+	    echo "ERROR: the service has the R2 mirror on, but the secret $$s cannot be read, so the job would run with it off. Nothing was paused or started." >&2; exit 1; \
+	  fi; \
+	done; \
+	echo "R2 mirror: ON for the job (bucket $(R2_BUCKET)), as on the service"
+
 .PHONY: reprocess-year
-reprocess-year: require-YEAR pause-cron ## Reprocess ONE historical year end-to-end, then chain a full current-year re-render. Usage: make reprocess-year YEAR=2025 [REFRESH_TBA=1 to bypass the TBA cache manifest]
+reprocess-year: require-YEAR job-mirror-check pause-cron ## Reprocess ONE historical year end-to-end, then chain a full current-year re-render. Usage: make reprocess-year YEAR=2025 [REFRESH_TBA=1 to bypass the TBA cache manifest]
 	@set -e; \
 	echo "Reprocessing $(YEAR) (process + parquet + site blobs) as a Cloud Run job..."; \
+	service="$(SERVICE_R2_MIRROR)"; \
+	if [ -z "$$service" ]; then service="$$($(SERVICE_R2_MIRROR_CMD))" || true; fi; \
+	r2env="|SERVICE_R2_MIRROR=$$service"; r2sec=""; \
+	if [ "$$service" = "r2" ]; then \
+	  r2env="$$r2env|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)"; \
+	  r2sec=",R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest"; \
+	fi; \
 	$(GC) run jobs delete $(JOB_NAME) --region $(REGION) --quiet 2>/dev/null || true; \
 	$(GC) run jobs create $(JOB_NAME) \
 	  --image $(IMAGE_API) --region $(REGION) \
-	  --set-env-vars "^|^PROD=True|GCS_BUCKET=$(BUCKET_NAME)$(if $(REFRESH_TBA),|REFRESH_TBA=$(REFRESH_TBA))" \
-	  --set-secrets "TBA_AUTH_KEY=tba-auth-key:latest" \
+	  --set-env-vars "^|^PROD=True|GCS_BUCKET=$(BUCKET_NAME)$(if $(REFRESH_TBA),|REFRESH_TBA=$(REFRESH_TBA))$$r2env" \
+	  --set-secrets "TBA_AUTH_KEY=tba-auth-key:latest$$r2sec" \
 	  --command python --args "^@@@^-c@@@$(REPROCESS_DRIVER)" \
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
 	$(GC) run jobs execute $(JOB_NAME) --region $(REGION) --wait; \
-	for j in $(UPDATE_SCHED) $(GC_SCHED) $(TBA_SWEEP_SCHED) $(REFRESH_TEAMS_SCHED); do \
+	for j in $(UPDATE_SCHED) $(GC_SCHED) $(TBA_SWEEP_SCHED) $(REFRESH_TEAMS_SCHED) $(ICONS_SCHED); do \
 	  $(GC) scheduler jobs resume $$j --location $(REGION) || true; \
 	done
 
 # --------------------------------- SCHEDULER ---------------------------------
-# Pause the hourly update + daily GC around a manual data rebuild so their
+# statbotics-update ticks every five minutes (owner choice 5, community round
+# 1); the gate probes TBA on a tick only while an event of a live year is
+# within its dates, and hourly otherwise. `make schedule` creates the jobs or
+# updates the tick's schedule in place (deploy.sh step_scheduler).
+.PHONY: schedule
+schedule: ## Create the schedulers, or move statbotics-update to its five-minute tick
+	PROJECT_ID=$(PROJECT_ID) REGION=$(REGION) API_SERVICE=$(API_SERVICE) $(DEPLOY_SH) scheduler
+
+# ------------------------------- R2 MIRROR ------------------------------------
+# One-time steps for the R2 mirror (backend/src/google/site_store.py). Order:
+# 1. `./deploy.sh secrets` (needs TBA_AUTH_KEY, R2_ACCESS_KEY_ID,
+#    R2_SECRET_ACCESS_KEY in the environment).
+# 2. `make mirror-copy`, while the service's mirror is still off. It uses the
+#    same library, key pair and put call as the service, so it proves the
+#    storage client against the real R2, and it cannot fail a cycle. Go on
+#    only when it reports objects copied and manifest.bin written.
+# 3. `make mirror-env`. /info R2_MIRROR then reads "r2"; confirm the next
+#    cycle logs `Write Storage`.
+# 4. `make mirror-copy` again after the last reprocess job, to copy anything
+#    written while the mirror was off.
+# Never mirror-env first: with the mirror on, a standing R2 write failure
+# fails every cycle and Google's index stops moving.
+# (Target names hold no digits: `make help` lists only [a-zA-Z_-] names.)
+.PHONY: mirror-env mirror-copy
+mirror-env: ## Config-only: give the live backend the R2 mirror's settings (no image change)
+	PROJECT_ID=$(PROJECT_ID) REGION=$(REGION) API_SERVICE=$(API_SERVICE) \
+	  R2_ACCOUNT_ID=$(R2_ACCOUNT_ID) R2_BUCKET=$(R2_BUCKET) $(DEPLOY_SH) backend-r2
+
+mirror-copy: ## One-time copy of every v2/, hist/, home/, icons/ object from GCS to R2, then manifest.bin. Resumable; safe to rerun. Needs ADC and the four R2_* variables
+	cd $(BACKEND_DIR) && GCS_BUCKET=$(BUCKET_NAME) R2_ACCOUNT_ID=$(R2_ACCOUNT_ID) R2_BUCKET=$(R2_BUCKET) \
+	  PYTHONPATH=. poetry run python scripts/copy_gcs_to_r2.py
+
+# Pause the update tick + daily GC around a manual data rebuild so their
 # manifest writes cannot race the rebuild's.
 .PHONY: pause-cron resume-cron
-pause-cron: ## Pause the hourly update + daily GC + daily TBA sweep + daily refresh-teams schedulers
+pause-cron: ## Pause the five-minute update tick + daily GC + daily TBA sweep + daily refresh-teams + daily avatar fetch schedulers
 	-$(GC) scheduler jobs pause $(UPDATE_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs pause $(GC_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs pause $(TBA_SWEEP_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs pause $(REFRESH_TEAMS_SCHED) --location $(REGION)
+	-$(GC) scheduler jobs pause $(ICONS_SCHED) --location $(REGION)
 
 resume-cron: ## Resume the schedulers
 	-$(GC) scheduler jobs resume $(UPDATE_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs resume $(GC_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs resume $(TBA_SWEEP_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs resume $(REFRESH_TEAMS_SCHED) --location $(REGION)
+	-$(GC) scheduler jobs resume $(ICONS_SCHED) --location $(REGION)
 
 # --------------------------------- VERIFY ------------------------------------
 .PHONY: smoke verify-web verify-event logs pipeline-logs info

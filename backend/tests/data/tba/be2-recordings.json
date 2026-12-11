@@ -1,0 +1,12 @@
+{
+ "about": "Answers of The Blue Alliance API v3 recorded for the location table and team icon tests, saved as TBA sent them. Each file name is the request path with / replaced by __.",
+ "fetched_at": "2026-12-11T07:52:19+00:00",
+ "files": {
+  "event__2026cancmp__teams__keys.json": "/event/2026cancmp/teams/keys: the 2026 California Northern State Championship roster (observed)",
+  "event__2026cascmp__teams__keys.json": "/event/2026cascmp/teams/keys: the 2026 California Southern State Championship roster (observed)",
+  "event__2026cascmp__team_media.json": "/event/2026cascmp/team_media: every team medium of the event, 59 avatars as base64 40x40 PNG (observed)",
+  "team__frc4414__media__2026.json": "/team/frc4414/media/2026: a white avatar (observed)",
+  "team__frc2659__media__2026.json": "/team/frc2659/media/2026: a team with no avatar (observed)",
+  "team__frc6814__media__2026.json": "/team/frc6814/media/2026, fetched 2026-12-11T07:59Z: an avatar PNG of 27.6 KB, almost all of it an embedded color profile (observed)"
+ }
+}

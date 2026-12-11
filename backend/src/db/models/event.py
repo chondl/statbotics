@@ -1,6 +1,6 @@
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
-from sqlalchemy import BigInteger, Enum, Float, Integer, String
+from sqlalchemy import JSON, BigInteger, Enum, Float, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql.schema import ForeignKeyConstraint, PrimaryKeyConstraint
 
@@ -40,6 +40,34 @@ class EventORM(Base, ModelORM):
 
     status: Mapped[EventStatus] = mapped_column(
         Enum(EventStatus, values_callable=values_callable)
+    )
+
+    # From TBA's event object (community round 1). timezone is an IANA name;
+    # playoff_type is TBA's PlayoffType int; webcasts are the YouTube ones only,
+    # [{"channel": video id, "date": "YYYY-MM-DD" | None}], in TBA's order.
+    timezone: MOS = mapped_column(String(40), nullable=True, default=None)
+    playoff_type: MOI = mapped_column(Integer, nullable=True, default=None)
+    first_event_code: MOS = mapped_column(String(20), nullable=True, default=None)
+    webcasts: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+    city: MOS = mapped_column(String(50), nullable=True, default=None)
+    # "norcal" | "socal" | None; filled by the location tables (BE-2).
+    ca_half: MOS = mapped_column(String(10), nullable=True, default=None)
+
+    # TBA's alliance list as the mirror last read it (src/data/playoffs.py
+    # documents the shape), None when TBA has none. Kept across cycles that do
+    # not re-read it.
+    alliances: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+    # Win Event per alliance (list position order) and the Round 1
+    # predictions, set by src/data/playoffs.py only while they apply.
+    win_event: Mapped[Optional[List[float]]] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+    round_1_predictions: Mapped[Optional[List[Dict[str, Any]]]] = mapped_column(
+        JSON, nullable=True, default=None
     )
 
     num_teams: MI = mapped_column(Integer, nullable=False, default=0)
@@ -112,6 +140,13 @@ class Event(_Event, Model):
         else:
             return "Elims Ongoing"
 
+    def get_display_status_str(self: "Event") -> str:
+        """The site's wording; the public API keeps status_str (choice 13)."""
+        status_str = self.get_event_status_str()
+        if status_str == "Elims Ongoing":
+            return "Playoffs Ongoing"
+        return status_str
+
     def to_dict(self: "Event") -> Dict[str, Any]:
         clean: Dict[str, Any] = {
             "key": self.key,
@@ -121,6 +156,7 @@ class Event(_Event, Model):
             "country": self.country,
             "state": self.state,
             "district": self.district,
+            "ca_half": self.ca_half,
             "start_date": self.start_date,
             "end_date": self.end_date,
             "type": self.type,
@@ -128,6 +164,12 @@ class Event(_Event, Model):
             "video": self.video,
             "status": self.status,
             "status_str": self.get_event_status_str(),
+            "display_status_str": self.get_display_status_str(),
+            "timezone": self.timezone,
+            "playoff_type": self.playoff_type,
+            "first_event_code": self.first_event_code,
+            "webcasts": self.webcasts,
+            "city": self.city,
             "num_teams": self.num_teams,
             "current_match": self.current_match,
             "qual_matches": self.qual_matches,
