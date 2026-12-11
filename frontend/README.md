@@ -9,12 +9,15 @@ Requires Node 18+.
 1. Install dependencies: `yarn install`
 2. Run the development server: `yarn dev`
 3. Open the app at `localhost:3000`
-4. Build the app: `yarn build`
-5. Run the production server: `yarn start`
+4. Build the static export into `out/`: `yarn export`
 
 ## Deployment
 
-The frontend is deployed on Vercel. Vercel automatically deploys the frontend upon pushing to the `master` branch.
+The mirror at statbotics.popcornpenguins.com serves this frontend as a static export
+(`output: "export"`), hosted by Cloudflare as the assets-only Worker `statbotics-site`
+(`wrangler.toml`). It ships only with `make ship` in `docs/superpowers/rig/deploy/`; see
+[DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md). There is no production server to
+run: `yarn start` does not work with a static export.
 
 ## Structure
 

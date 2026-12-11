@@ -15,9 +15,10 @@ code as of 2026-11-24, before its first production run.
 > **Community round 1 (Thu 2026-12-10, owner choice 5).** The refresh no longer
 > depends on anyone viewing a page. The scheduler ticks every five minutes; a
 > tick probes TBA **while an event of a live year is within its dates**, and
-> **hourly otherwise**. No page triggers a refresh: the event-page ping (B)
-> stays only for the frontend deployed before the round, and nothing new
-> depends on it. Sections 3(A) and 3(B) below say how.
+> **hourly otherwise**. No page triggers a refresh: the static site sends no
+> ping. The ping route (B) stays only for the site's server (the old frontend
+> service `statbotics-web-pp`, kept as the way back), and nothing depends on
+> it. Sections 3(A) and 3(B) below say how.
 
 - **While events are being played, their pages and the home page update
   within ~5 minutes** of TBA posting new schedules or results (plus the
@@ -160,17 +161,19 @@ measured.
 
 ### (B) Read-triggered ping — legacy (added in fork PR #13)
 
-Kept only for the frontend deployed before community round 1; the new
-frontend never calls it, and nothing depends on it. A ping's self-call goes
-through the same `probe_due` rule as a tick.
+Kept only for the site's server (`statbotics-web-pp`), which serves the
+site's address only on the way back
+([DEPLOY.md §10](deploy/DEPLOY.md#10-static-site)). The static site never
+calls it, and nothing depends on it. A ping's self-call goes through the same
+`probe_due` rule as a tick.
 
-The frontend event page ([`frontend/src/pages/event/[event_id].tsx`](../../../frontend/src/pages/event/[event_id].tsx))
-fires `GET /v3/site/ping/event/{key}` fire-and-forget, **on page view**, only for
-an **event of a live year inside its event date window** (`start − 1 day … end
-+ grace`). The frontend learns the live years from `isLiveYear(year)` in
-[`frontend/src/api/storage.tsx`](../../../frontend/src/api/storage.tsx):
-`CURR_YEAR`, or the manifest's `trailing_year`. The frontend has no date logic;
-the backend owns the trailing window. There is no polling — one fetch per view.
+The site's server's last image (built from the frontend before community
+round 1; the event page in this branch no longer has the call) fires
+`GET /v3/site/ping/event/{key}` fire-and-forget from the event page, **on page
+view**, only for an **event of a live year inside its event date window**
+(`start − 1 day … end + grace`). It learns the live years from `CURR_YEAR` and
+the manifest's `trailing_year`; it has no date logic, and the backend owns the
+trailing window. There is no polling — one fetch per view.
 
 The endpoint ([`backend/src/data/router.py`](../../../backend/src/data/router.py))
 accepts keys of `CURR_YEAR` always and of the trailing year only while the
@@ -181,10 +184,8 @@ fewer than 300s have elapsed, return `204` and do nothing. Otherwise flip the
 globals, schedule the probe, return `202`. A cold ping self-calls the **same**
 `GET /v3/site/update_curr_year` gate as the cron.
 
-Effect: while an event is being viewed, its pages refresh at most once per 5
-minutes; when the last viewer leaves, the cron takes over. This buys sub-hourly
-freshness during active use **without** running an expensive full-season replay
-every few minutes around the clock.
+Effect, on the way back only: a ping can start a probe between two ticks; the
+tick alone already gives the five-minute bound.
 
 ### The shared gate
 
@@ -348,7 +349,7 @@ automatic:
 | `make mirror-copy`, then `make mirror-env` | `backend/scripts/copy_gcs_to_r2.py`; `deploy.sh backend-r2` | One-time R2 setup, in this order: copy what exists (proves the storage client against the real R2 while the service's mirror is off); only then give the live backend the mirror's settings (§8). |
 | curl (no make target) | `/v3/data/update_trailing_year?full=1` | One trailing cycle by hand (`full=0` resumes from the snapshot). Answers `{"status": "busy"}` without waiting when the pipeline lock is held, `skipped` when the window is closed. Normally the gate does this. |
 | curl (no make target) | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
-| `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` as the frontend does and compares with the API. Non-zero exit on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
+| `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` through `manifest.json` at the old prepared-file address (Google's storage, not the R2 copy the static site reads) and compares with the API. Non-zero exit on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
 | `make update-icons` | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
 | `make info` | `/info` | `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use; `null` when the manifest is unreadable), `MANIFEST_CONFLICTS`. |
 | full history | `reset_all_years` | Rebuild 2002→present. See [historical-backfill.md](../deliverables/historical-backfill.md). |
@@ -402,10 +403,11 @@ about live behavior, read `cph-staging`. See [STAGING.md](STAGING.md) and [DEPLO
 
 ## 8. The R2 mirror and the home page files
 
-Community round 1 moves the site's pages onto static files served by
-Cloudflare. The pipeline's store stays Google's storage; what pages read is
-mirrored to the Cloudflare R2 bucket `statbotics-site` at the point it is
-written (`backend/src/google/site_store.py`):
+The site's pages read only static files served by Cloudflare: the static
+site, and the prepared files in the Cloudflare R2 bucket `statbotics-site`,
+served at `data-statbotics.popcornpenguins.com` with no Worker in front. The
+pipeline's store stays Google's storage; what pages read is mirrored to R2 at
+the point it is written (`backend/src/google/site_store.py`):
 
 - every `v2/…` site blob (not Parquet), every `hist/…` blob, and the fixed
   `home/…` and `icons/…` files, under the same key plus `.bin`;
@@ -429,9 +431,11 @@ objects copied and `manifest.bin` written, `make mirror-env`; then
 with the mirror as the service has it: `make reprocess-year` refuses, before
 pausing the schedulers, when the service has it on and the job would not,
 and the job checks again at start (`SERVICE_R2_MIRROR`), naming the missing
-variable. Google's `manifest.json` keeps
-schema 1 and its full `blobs` map, so the frontend deployed before the round
-works unchanged.
+variable. The static site needs the mirror on: with it off, the prepared
+files at the data address stop moving. Google's `manifest.json` keeps
+schema 1 and its full `blobs` map, so the site's server (the way back) and
+any old open tab, reading through the old prepared-file address
+`blobs-statbotics.popcornpenguins.com`, work unchanged.
 
 **Home page files** (built for `CURR_YEAR` from each cycle's objects,
 `backend/src/site/home.py`): `home/listing` (candidate events, those with

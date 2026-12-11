@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 yarn install       # Install dependencies
 yarn dev           # Dev server at localhost:3000
 yarn build         # Production build
+yarn export        # Static export into out/, with the _shell copies (what ships)
 yarn lint          # ESLint
 yarn prettier      # Format with Prettier
 node --test tests/*.mjs  # Unit tests (node:test; modules they import must be import-free, erasable TS)
@@ -37,33 +38,120 @@ Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (c
   - `MatchTable.tsx` — Match listing component
   - `filter.tsx`, `filterBar.tsx`, `filterConstants.tsx`, `multiSelect.tsx` — Filter UI
 
-- **`src/api/`** — Data fetching:
-  - `storage.tsx` — Core fetch function. Tries GCS bucket first, falls back to backend API. Uses IndexedDB (`idb-keyval`) to cache responses client-side with a TTL. Data is zlib-compressed; decompressed with `pako`.
-  - `teams.tsx`, `events.tsx`, `matches.tsx`, `team.tsx`, `event.tsx`, `match.tsx` — Entity-specific fetch wrappers.
-  - `header.tsx` — Fetches site-wide header data.
+- **`src/api/`** — Data fetching (see "Data Flow"):
+  - `storage.tsx` — `readPrepared` (IndexedDB TTL cache over the reader), `readFixed`, `isLiveYear`.
+  - `core/` — the import-free reader, path resolution, `Fetched<T>`, team parts, fetcher paths.
+  - `teams.tsx`, `events.tsx`, `matches.tsx`, `team.tsx`, `event.tsx`, `match.tsx`, `header.tsx` — Entity-specific fetchers.
+  - `serverExceptions.ts` — the only two reads that reach the server (see the tenet).
 
 - **`src/layouts/`** — `siteLayout.tsx` (main nav/footer wrapper), `blogLayout.tsx`.
 
 - **`src/constants.tsx`** — **Update this each season.** Contains:
   - `CURR_YEAR`, `CURR_WEEK`
-  - `BACKEND_URL` and `BUCKET_URL` (GCS) — controlled by `PROD` env var
+  - `BACKEND_URL` and `BUCKET_URL` (the prepared files' address in R2) — build settings, see "Environment"
   - `RP_KEYS` / `RP_NAMES` — year-keyed ranking point names for the filter/display layer
   - `BREAKDOWN_YEARS` — years with full match breakdown support
   - Event name shortening maps and division-to-parent-event mappings
 
+## Tenet: pages read only static files
+
+**A page shows only what it reads from static files that Cloudflare serves.** No page
+asks the mirror's server for data, there is no fallback to the server, and no Cloudflare
+Worker runs on any request a page makes (the site itself is an assets-only Worker with no
+code). A missing file is a defect: the page shows the status line "Could not load this
+page's data" (`src/components/DataStatus.tsx`) and a test or the ship check must catch it.
+Every new design starts from this rule; the public API is not a page and is outside it.
+
+Exactly two exceptions call the server, both in `src/api/serverExceptions.ts`, because
+each filter combination is computed on request:
+
+- `getFilteredNoteworthyMatches`: the Noteworthy tab with a week, region or Comp Level chosen;
+- `getFilteredUpcomingMatches`: the Upcoming Matches tab with a filter chosen.
+
+Unfiltered, both read static files, and the two refuse to ask the server when no filter
+is set (their paths come from `src/api/core/serverQuery.ts`, which gives none then).
+`tests/guards.test.mjs` is a fast check of the source text, one rule per name: a third
+export in that module fails it; so do `BACKEND_URL` outside it and the API pages,
+`PUBLIC_API_URL` or the API's host name outside `constants.tsx` and the API documentation
+pages, the mirror's domain outside `constants.tsx`, `BUCKET_URL` outside `constants.tsx`
+and `api/storage.tsx`, any `XMLHttpRequest`, `sendBeacon`, `EventSource`, `WebSocket`,
+`new Image(` or `.src =`, and the name `fetch` (called, aliased or quoted) outside a short
+list of files (`api/storage.tsx`, `api/core/reader.ts`, `api/home.ts`,
+`api/serverExceptions.ts`, the TBA photo helper in `src/utils.tsx`, the simulation worker).
+A new file under `src/api/` gets no exemption. What it cannot see: an address assembled
+at run time and handed to an allowed reader or a JSX `src`, a property name built from
+parts, requests inside a library. The check at the end of a ship sees those. `tests/fetchers.test.mjs`
+reads every file in the declared list `backend/tests/data/prepared_files.json` from a fake
+bucket that throws on any other origin; a page reading a new file adds it to that list.
+
 ## Data Flow
 
-Pages fetch data via `src/api/` functions, which:
-1. Check IndexedDB for a non-expired cached response
-2. Try fetching the compressed blob from GCS (`BUCKET_URL`)
-3. Fall back to the live backend site API (`BACKEND_URL`)
+Pages fetch data via `src/api/` functions, which return a `Fetched<T>`
+(`src/api/core/fetched.ts`): `ok` with the data, `missing` when the file could not be
+read, `not_found` when the file was read and the thing asked for is not in it (a match
+absent from its event file, a team with no entry for a season). An event or team whose
+file cannot be read and which `events/all` or `teams/all` does not hold is `not_found`
+too (`unlistedIsNotFound` in `src/api/core/paths.ts`): a mistyped address says "not
+found", not the status line. A page keeps a failed read only for `RETRY_FAILED_MS`
+(`src/api/core/failedReads.ts`) or until the visitor chooses that season again.
 
-All responses are JSON compressed with zlib (pako-compatible). The frontend decompresses in the browser.
+1. `readPrepared(path, ttl)` in `storage.tsx` checks IndexedDB for a fresh copy.
+2. The reader (`src/api/core/reader.ts`) resolves the logical path
+   (`src/api/core/resolve.ts`): fixed files (`home/…`, `icons/…`) at their own address;
+   a past year under `hist/{epoch}/…` by the epoch rule; a live year through the index
+   `manifest.bin` (`blobs`), and `team/…` through the team part file named in
+   `team_parts`. Every URL is `${BUCKET_URL}/${key}.bin`.
+3. When the bucket cannot be read, a stale IndexedDB copy is served if there is one;
+   otherwise the result is `missing`.
+
+The index and `home/live` are fetched with `cache: "no-cache"`; the reader keeps the index
+in memory for 60 seconds. All files are JSON compressed with zlib (pako-compatible), stored
+as `application/octet-stream` with no `Content-Encoding`; the browser inflates them.
+
+The modules under `src/api/core/`, `src/dates/` and `src/utils/safeStorage.ts` are
+import-free (type-only imports aside), erasable TypeScript so `node --test` loads them
+directly; their dependencies come in as arguments.
+
+A `.ts` module that a test loads with `node --test` may import other modules only as
+types (`import type`, erased) or by their full `.ts` path (`import { x } from "./y.ts"`);
+Node does not resolve extensionless paths or `.tsx`. `src/package.json` declares
+`"type": "module"` so Node loads these files as ES modules without the
+`MODULE_TYPELESS_PACKAGE_JSON` warning; it has no effect on the Next build (there are no
+`.js` files under `src/`; keep it that way, or the build would treat them as strict ES
+modules).
+
+## Static export and hosting
+
+The site is a static export: `yarn export` (`NODE_ENV=production next build`, then
+`scripts/postexport.mjs`) writes `out/`, hosted at Cloudflare as an assets-only Worker
+(`wrangler.toml`). Rules for every page:
+
+- No `getServerSideProps`, `getStaticProps`, `getStaticPaths`, API routes, middleware or
+  `next/headers`. Dynamic pages read `router.query` on the client after `router.isReady`.
+- `next.config.js` has no `redirects`, `rewrites` or `headers`: they live in
+  `public/_redirects` and `public/_headers`.
+- Each dynamic page kind is one HTML file. A rewrite whose target holds square brackets
+  answers 307 at Cloudflare, so `postexport.mjs` copies `event/[event_id].html` and the
+  like to `out/_shell/…` and `public/_redirects` rewrites to those copies. A new dynamic
+  page needs an entry in both.
+- The export fails under `NODE_ENV=development` ("invariant expected app router to be
+  mounted"); the script sets production.
+
+The mirror's site ships only through `make ship`
+([DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md) §1 and §10), which runs the
+export and uploads `out/` to the Worker `statbotics-site`; never `wrangler deploy`
+by hand. There is no `next start` server in production: `yarn start` and the
+`Dockerfile` (a `next start` image) are what the site's server, the old frontend
+Cloud Run service kept only as the way back, was built from, and they no longer
+work with `output: "export"`.
 
 ## Environment
 
-- **Dev**: `PROD` is unset; `BACKEND_URL` points to `http://127.0.0.1:8000/v3/site` and `BUCKET_URL` to the dev GCS bucket.
-- **Prod**: Set `PROD=True`; deployed on Vercel, auto-deploys on push to `master`.
+- `BUCKET_URL` (build setting) is the prepared files' address, by default
+  `https://data-statbotics.popcornpenguins.com`. `BACKEND_URL` is the mirror's server,
+  used only by the two exceptions and the API reference page.
+- The repository's address is `REPO_URL` in `src/constants.tsx`, used by the source and
+  issues links.
 
 Note: uses `127.0.0.1` instead of `localhost` in dev due to a Node.js `undici` bug.
 
@@ -78,3 +166,5 @@ Steps 1, 2 and 4 are the pre-kickoff rollover (placeholder RP keys
 4. Add `{ value: "N", label: "N" }` to the **top** of `yearOptions` in `src/components/filterConstants.tsx` — this list is hardcoded and must be updated manually each season
 5. Add a `configs[N]` entry to `src/components/Table/BreakdownTable.tsx` with game-specific score field names and layout structure
 6. Add a year-specific case to `getRandomTiebreaker()` in `src/pagesContent/event/[event_id]/worker.ts` — set a cold-start range based on preseason match data (e.g. `BASE + Math.round(Math.random() * RANGE)`). The tiebreaker value is year-specific; check `clean_breakdown_{year}()` in `backend/src/tba/breakdown.py` to confirm what it represents.
+7. Make the new season's location table (the NorCal and SoCal split and event places): `backend/scripts/make_location_tables.py YEAR`, described in [backend/CLAUDE.md](../backend/CLAUDE.md).
+8. Review the help text in `src/help/panels.ts` against the new season: the RP names, the Breakdown panel's season section, the update rates, the foul allowance and the examples. The text describes how the site computes things; a change to the colors, the EPA update or the projection must change the panel that explains it.

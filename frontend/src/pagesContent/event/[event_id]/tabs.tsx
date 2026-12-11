@@ -6,6 +6,8 @@ import Select from "react-select";
 import { useRouter } from "next/navigation";
 
 import BubbleChart from "../../../components/Figures/Bubble";
+import HelpButton from "../../../components/Help/HelpButton";
+import TitleLine from "../../../components/Help/TitleLine";
 import BreakdownTable from "../../../components/Table/BreakdownTable";
 import {
   BREAKDOWN_YEARS,
@@ -14,14 +16,28 @@ import {
   divisionToMainEvent,
   mainEventToDivisions,
 } from "../../../constants";
+import { localDate } from "../../../dates/beingPlayed";
 import { EventData } from "../../../types/data";
 import TabsSection from "../../shared/tabs";
 import AlliancesSection from "./alliances";
 import FiguresSection from "./figures";
 import InsightsTable from "./insightsTable";
 import MatchSection from "./matches";
+import { legacyAlliances, playoffTabs } from "./playoffState";
 import SimulationSection from "./simulation";
 import SosSection from "./sos";
+
+// Today's date at the event; UTC when the file has no time zone.
+function eventToday(timezone: string | null | undefined, now: Date): string {
+  if (timezone) {
+    try {
+      return localDate(now, timezone);
+    } catch (err) {
+      // fall through
+    }
+  }
+  return now.toISOString().slice(0, 10);
+}
 
 const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: EventData }) => {
   const router = useRouter();
@@ -40,6 +56,7 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
             yearData={data.year}
             data={data.team_events}
             csvFilename={`${data.event.key}_epa_breakdown.csv`}
+            help={<HelpButton panel="event.breakdown" />}
           />
         </div>
       ),
@@ -48,27 +65,30 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
 
   const MemoizedBubbleChart = useMemo(
     () => (
-      <BubbleChart
-        year={year}
-        data={data.team_events}
-        defaultFilters={{}}
-        filters={{}}
-        setFilters={() => {}}
-        columnOptions={
-          [
-            "Total EPA",
-            year >= CURR_YEAR && "Unitless EPA",
-            year >= 2016 && "Auto",
-            year >= 2016 && "Teleop",
-            year >= 2016 && "Endgame",
-            year >= 2016 && "Auto + Endgame",
-            year >= 2016 && `${RP_NAMES[year][0]}`,
-            year >= 2016 && `${RP_NAMES[year][1]}`,
-            "Rank",
-            "RPs / Match",
-          ].filter(Boolean) as string[]
-        }
-      />
+      <>
+        <TitleLine title="Bubble Chart" panel="event.bubble" />
+        <BubbleChart
+          year={year}
+          data={data.team_events}
+          defaultFilters={{}}
+          filters={{}}
+          setFilters={() => {}}
+          columnOptions={
+            [
+              "Total EPA",
+              year >= CURR_YEAR && "Unitless EPA",
+              year >= 2016 && "Auto",
+              year >= 2016 && "Teleop",
+              year >= 2016 && "Endgame",
+              year >= 2016 && "Auto + Endgame",
+              year >= 2016 && `${RP_NAMES[year][0]}`,
+              year >= 2016 && `${RP_NAMES[year][1]}`,
+              "Rank",
+              "RPs / Match",
+            ].filter(Boolean) as string[]
+          }
+        />
+      </>
     ),
     [data, year]
   );
@@ -78,14 +98,18 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
     [data, year]
   );
 
+  // The event file's alliance list; for a file written before the round, the team events'
+  // playoff records when they name alliances.
+  const alliances = useMemo(() => data?.alliances ?? legacyAlliances(data?.team_events), [data]);
+
   const MemoizedAlliancesSection = useMemo(
-    () => <AlliancesSection year={year} eventId={eventId} data={data} />,
-    [year, eventId, data]
+    () => <AlliancesSection year={year} eventId={eventId} data={data} alliances={alliances} />,
+    [year, eventId, data, alliances]
   );
 
-  const MemoizedElimMatchSection = useMemo(
-    () => <MatchSection year={year} quals={false} data={data} />,
-    [data, year]
+  const MemoizedPlayoffMatchSection = useMemo(
+    () => <MatchSection year={year} quals={false} data={data} alliances={alliances} />,
+    [data, year, alliances]
   );
 
   const MemoizedFigureSection = useMemo(
@@ -104,15 +128,24 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
   );
 
   const qualsN = data?.matches?.filter((match) => !match.elim)?.length || 0;
-  const elimsN = data?.matches?.filter((match) => match.elim)?.length || 0;
+  const playoffTabsShown = playoffTabs({
+    matches: data?.matches ?? [],
+    allianceCount: alliances?.list?.length ?? 0,
+    today: eventToday(data?.event?.timezone, new Date()),
+    endDate: data?.event?.end_date ?? "",
+  });
 
   let tabs = [
     { title: "Insights", content: MemoizedInsightsTable },
     BREAKDOWN_YEARS.includes(year) && { title: "Breakdown", content: MemoizedBreakdownTable },
     { title: "Bubble Chart", content: MemoizedBubbleChart },
     qualsN > 0 && { title: "Qual Matches", content: MemoizedQualMatchSection },
-    elimsN > 0 && { title: "Alliances", content: MemoizedAlliancesSection },
-    elimsN > 0 && { title: "Elim Matches", content: MemoizedElimMatchSection },
+    playoffTabsShown.alliances && { title: "Alliances", content: MemoizedAlliancesSection },
+    playoffTabsShown.playoffs && {
+      title: "Playoff Matches",
+      content: MemoizedPlayoffMatchSection,
+      aliases: ["elim-matches"],
+    },
     { title: "Figures", content: MemoizedFigureSection },
     year !== 2015 &&
       (qualsN > 0 || data?.event?.status === "Upcoming") && {

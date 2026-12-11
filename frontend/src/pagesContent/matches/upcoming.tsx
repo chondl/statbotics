@@ -1,13 +1,18 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BsTwitch } from "react-icons/bs";
 
 import Image from "next/image";
 import Link from "next/link";
 
-import { getUpcomingMatches } from "../../api/matches";
+import { Fetched } from "../../api/core/fetched";
+import { ByKey, resultAt, withResult } from "../../api/core/keyed";
+import { UpcomingSort, getUpcomingMatches } from "../../api/matches";
+import { getFilteredUpcomingMatches } from "../../api/serverExceptions";
+import DataStatus from "../../components/DataStatus";
+import TitleLine from "../../components/Help/TitleLine";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
-import { formatMatch } from "../../components/utils";
+import { matchLabel } from "../../components/matchNames";
 import { CURR_YEAR } from "../../constants";
 import { APIMatch } from "../../types/api";
 import { truncate } from "../../utils";
@@ -30,7 +35,7 @@ const UpcomingMatch = ({ match }: { match: { match: APIMatch; event_name: string
           {truncate(match.event_name, 30)}
         </Link>
         {" - "}
-        {formatMatch(match.match.comp_level, match.match.match_number, match.match.set_number)}
+        {matchLabel(match.match)}
         <div className="flex ml-4">
           <Link
             href={"https://www.thebluealliance.com/event/" + eventId}
@@ -83,50 +88,53 @@ const UpcomingMatches = ({
   filters: { [key: string]: any };
   setFilters: (filters: { [key: string]: any }) => void;
 }) => {
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [data, setData] = useState<MatchData>(null);
-  const [currFilters, setCurrFilters] = useState({});
-
   const actualFilters: { [key: string]: any } = Object.keys(defaultFilters).reduce(
     (acc, key) => ({ ...acc, [key]: filters[key] || defaultFilters[key] }),
     {}
   );
 
+  // Results by the filters they were read for (the refresh button is one of them), so a
+  // read that answers after the visitor has changed a filter never shows under it.
+  const key = JSON.stringify(actualFilters);
+  const [results, setResults] = useState<ByKey<Fetched<MatchData>>>({});
+  const requested = useRef<Set<string>>(new Set());
+  const result = resultAt(results, key);
+  const loading = result === null;
+  const error = result !== null && result.status !== "ok";
+  const data: MatchData | null = result?.status === "ok" ? result.data : null;
+
   useEffect(() => {
-    if (JSON.stringify(currFilters) === JSON.stringify(actualFilters)) {
+    if (requested.current.has(key)) {
       return;
     }
+    requested.current.add(key);
 
-    setLoading(true);
-    getUpcomingMatches(
-      actualFilters.country,
-      actualFilters.state,
-      actualFilters.district,
-      actualFilters.playoff,
-      actualFilters.filterMatches,
-      actualFilters.sortMatches
-    ).then((data) => {
-      if (data) {
-        setData(data);
-        setCurrFilters(actualFilters);
-      } else {
-        setError(true);
-      }
-      setLoading(false);
+    const { country, state, district, playoff, filterMatches, sortMatches } = actualFilters;
+    const filtered = !!(country || state || district || playoff || filterMatches);
+    const request = filtered
+      ? getFilteredUpcomingMatches(
+          {
+            country: country || null,
+            state: state || null,
+            district: district || null,
+            elim: playoff || null,
+            minutes: filterMatches || null,
+          },
+          sortMatches
+        )
+      : getUpcomingMatches(sortMatches as UpcomingSort);
+    request.then((fetched) => {
+      setResults((prev) => withResult(prev, key, fetched as Fetched<MatchData>));
     });
-  }, [actualFilters, currFilters]);
+  }, [key, actualFilters]);
 
   if (error) {
-    return (
-      <div className="w-full flex-grow flex flex-col items-center justify-center">
-        <div className="text-gray-700 mt-4">Error loading data</div>
-      </div>
-    );
+    return <DataStatus result={{ status: "missing", path: "upcoming_matches" }} />;
   }
 
   return (
     <div className="flex flex-col">
+      <TitleLine title="Upcoming" panel="matches.upcoming" />
       <FilterBar defaultFilters={defaultFilters} filters={actualFilters} setFilters={setFilters} />
       <div className="mt-8 flex flex-col gap-8">
         {data && data?.length > 0 && !loading ? (

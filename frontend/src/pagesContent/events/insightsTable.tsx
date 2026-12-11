@@ -11,6 +11,7 @@ import InsightsTable from "../../components/Table/InsightsTable";
 import { EventLink, formatCell, formatEPACell } from "../../components/Table/shared";
 import { EventsData } from "../../types/data";
 import { formatEventName, round } from "../../utils";
+import { eventStatusText } from "./groups";
 import EventsLayout from "./shared";
 
 export type EventInsights = {
@@ -49,7 +50,7 @@ const EventTable = ({ name, data }: { name: string; data: EventsData }) => {
         country: event.country || "",
         district: event?.district?.toUpperCase() || "",
         state: event.state || "",
-        status_str: event.status_str || "",
+        status_str: eventStatusText(event),
         matches: Math.max(event.qual_matches, event.current_match) || 0,
         epa_acc: (100 * event?.metrics?.win_prob.acc)?.toFixed(1) + "%" || "N/A",
         epa_mse: event?.metrics?.win_prob?.mse?.toFixed(3) || "N/A",
@@ -232,12 +233,14 @@ const EventInsightsTable = ({
       data={data}
       filters={filters}
       setFilters={setFilters}
-      SectionComponent={({ name, data }) => {
+      panel="events.table"
+      SectionComponent={({ name, data, help }) => {
         const count = data.events.length;
         return (
           <div key={`${name}_section`} className="w-full">
             <div className="w-full flex mt-4 mb-4 items-center text-xl md:text-2xl font-bold">
-              {`${name} Events (${count})`}
+              <div className="flex-grow">{`${name} Events (${count})`}</div>
+              {help}
             </div>
             <div className="w-full flex flex-wrap justify-center items-center mb-4">
               <EventTable name={name} data={data} />

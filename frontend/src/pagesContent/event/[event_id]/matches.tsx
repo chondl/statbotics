@@ -1,12 +1,34 @@
 import React from "react";
 
+import TitleLine from "../../../components/Help/TitleLine";
 import MatchTable from "../../../components/MatchTable";
+import { playoffMatchGroups } from "../../../components/matchGroups";
 import { RP_NAMES } from "../../../constants";
-import { EventData } from "../../../types/data";
+import { EventAlliances, EventData } from "../../../types/data";
 import { round } from "../../../utils";
+import { BRACKET_WAITING_LINE } from "./playoffState";
 
-const MatchSection = ({ year, quals, data }: { year: number; quals: boolean; data: EventData }) => {
+const MatchSection = ({
+  year,
+  quals,
+  data,
+  alliances = null,
+}: {
+  year: number;
+  quals: boolean;
+  data: EventData;
+  alliances?: EventAlliances | null;
+}) => {
   const matches = data.matches.filter((match) => match.elim === !quals);
+  // Playoffs: round headings, and Round 1 pairings before the schedule; null for quals.
+  const groups = quals
+    ? null
+    : playoffMatchGroups(matches, data.playoff_groups, {
+        round1: data.round_1_predictions,
+        alliances,
+        eventKey: data.event.key,
+        year: data.event.year,
+      });
 
   const N = matches.filter((match) => match.status === "Completed").length;
   const correctPreds = matches
@@ -60,7 +82,12 @@ const MatchSection = ({ year, quals, data }: { year: number; quals: boolean; dat
 
   return (
     <div className="flex flex-col">
-      <div className="w-full text-2xl font-bold mb-4">Match Predictions</div>
+      <div className="w-full mb-4">
+        <TitleLine
+          title={<span className="text-2xl font-bold">Match Predictions</span>}
+          panel={quals ? "event.qual_matches" : "event.playoff_matches"}
+        />
+      </div>
       <div>Remember, match predictions are just for fun, you control your own destiny!</div>
       {N > 0 && (
         <div>
@@ -71,9 +98,21 @@ const MatchSection = ({ year, quals, data }: { year: number; quals: boolean; dat
           {quals && year >= 2025 && ` | ${RP_NAMES?.[year]?.[2]} Accuracy: ${rp3Accuracy}%`}
         </div>
       )}
-      <div className="w-full my-4 overflow-x-scroll scrollbar-hide">
-        <MatchTable year={data.event.year} teamNum={null} matches={matches} />
-      </div>
+      {groups && groups.length === 0 ? (
+        <div className="w-full my-4 text-gray-700" role="status">
+          {BRACKET_WAITING_LINE}
+        </div>
+      ) : (
+        <div className="w-full my-4 overflow-x-scroll scrollbar-hide">
+          <MatchTable
+            year={data.event.year}
+            teamNum={null}
+            matches={matches}
+            groups={groups ?? undefined}
+            alliances={alliances}
+          />
+        </div>
+      )}
     </div>
   );
 };

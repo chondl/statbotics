@@ -7,17 +7,17 @@ import Link from "next/link";
 import { APIEvent } from "../../types/api";
 import { EventsData } from "../../types/data";
 import { formatEventName } from "../../utils";
-import EventsLayout from "./shared";
+import {
+  GroupName,
+  eventStatusText,
+  hasShowAll,
+  showAllLabel,
+  showingLine,
+  shownEvents,
+} from "./groups";
+import EventsLayout, { groupHeadingId } from "./shared";
 
 const EventCard = ({ event }: { event: APIEvent }) => {
-  let location = event.country;
-  if (event.state) {
-    location = `${event.state}, ${location}`;
-  }
-  if (event.district) {
-    location = `${location} (${event?.district?.toUpperCase()})`;
-  }
-
   const formatDates = (start: Date, end: Date) => {
     const startMonth = start.toUTCString().split(" ")[2];
     const endMonth = end.toUTCString().split(" ")[2];
@@ -33,16 +33,93 @@ const EventCard = ({ event }: { event: APIEvent }) => {
 
   return (
     <Link href={`/event/${event.key}`}>
-      <div className="h-40 m-2 p-4 rounded flex flex-col border-[1px] shadow hover:bg-blue-100 cursor-pointer">
+      <div className="h-auto md:h-40 m-2 p-4 rounded flex flex-col border-[1px] shadow hover:bg-blue-100 cursor-pointer">
         <div className="w-full flex-grow text-lg font-bold mb-4">
           {formatEventName(event.name, 45)}
         </div>
         <div className="w-full mb-2">
           {weekStr}, {formatDates(new Date(event.start_date), new Date(event.end_date))}
         </div>
-        {event.status === "Ongoing" && <div className="w-full">{event.status_str}</div>}
+        {event.status === "Ongoing" && <div className="w-full">{eventStatusText(event)}</div>}
       </div>
     </Link>
+  );
+};
+
+const ShowAllButton = ({
+  count,
+  expanded,
+  onClick,
+}: {
+  count: number;
+  expanded: boolean;
+  onClick: () => void;
+}) => (
+  <button
+    className="px-4 min-h-[40px] rounded bg-blue-500 hover:bg-blue-600 text-white text-sm"
+    onClick={onClick}
+  >
+    {showAllLabel(count, expanded)}
+  </button>
+);
+
+// One event group: up to 50 cards, "Show all N" beside the heading and again after
+// the last card shown. Each group opens and closes on its own.
+const SummarySection = ({
+  name,
+  data,
+  help,
+}: {
+  name: string;
+  data: EventsData;
+  help?: React.ReactNode;
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const events = data?.events || [];
+  const count = events.length;
+  const cut = hasShowAll(count);
+  const shown = shownEvents(events, expanded || !cut);
+
+  const collapseFromBottom = () => {
+    setExpanded(false);
+    document.getElementById(groupHeadingId(name))?.scrollIntoView();
+  };
+
+  return (
+    <div className="w-full">
+      <div id={groupHeadingId(name)} className="w-full flex mt-4 mb-4 items-center scroll-mt-4">
+        <div className="text-xl md:text-2xl font-bold">{`${name} Events (${count})`}</div>
+        {cut && (
+          <div className="ml-4">
+            <ShowAllButton
+              count={count}
+              expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            />
+          </div>
+        )}
+        {help && <div className="ml-auto">{help}</div>}
+      </div>
+      <div className="w-full flex flex-wrap justify-center items-center mb-4">
+        {shown.map((event) => (
+          <div key={event.key} className="w-full md:w-1/2 lg:w-1/4">
+            <EventCard event={event} />
+          </div>
+        ))}
+      </div>
+      {cut && (
+        <div className="w-full flex flex-wrap justify-center items-center gap-4 mb-4">
+          {!expanded && (
+            <div className="text-sm text-gray-500">{showingLine(count, name as GroupName)}</div>
+          )}
+          <ShowAllButton
+            count={count}
+            expanded={expanded}
+            onClick={expanded ? collapseFromBottom : () => setExpanded(true)}
+          />
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -55,41 +132,14 @@ const Summary = ({
   filters: { [key: string]: any };
   setFilters: (filters: { [key: string]: any }) => void;
 }) => {
-  const [expanded, setExpanded] = useState("");
-  const cutoffN = 8;
-
   return (
     <EventsLayout
       data={data}
       filters={filters}
       setFilters={setFilters}
-      SectionComponent={({ name, data }) => {
-        const count = data?.events?.length || 0;
-        const showEvents = data?.events?.slice(0, expanded === name ? undefined : cutoffN) || [];
-
-        return (
-          <div className="w-full">
-            <div className="w-full flex mt-4 mb-4 items-center">
-              <div className="text-xl md:text-2xl font-bold">{`${name} Events (${count})`}</div>
-              {count > cutoffN && (
-                <button
-                  className="w-24 p-2 ml-4 rounded bg-blue-500 hover:bg-blue-600 text-white text-sm"
-                  onClick={() => setExpanded(expanded === name ? "" : name)}
-                >
-                  {expanded === name ? "Show Less" : "Show More"}
-                </button>
-              )}
-            </div>
-            <div className="w-full flex flex-wrap justify-center items-center mb-4">
-              {showEvents.map((event) => (
-                <div key={event.key} className="w-full md:w-1/2 lg:w-1/4">
-                  <EventCard event={event} />
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      }}
+      SectionComponent={SummarySection}
+      showJumpList
+      panel="events.summary"
     />
   );
 };

@@ -5,6 +5,7 @@ import React, { useMemo } from "react";
 import { createColumnHelper } from "@tanstack/table-core";
 
 import LineChart from "../../components/Figures/Line";
+import TitleLine from "../../components/Help/TitleLine";
 import InsightsTable from "../../components/Table/InsightsTable";
 import { formatCell } from "../../components/Table/shared";
 import { CURR_YEAR } from "../../constants";
@@ -146,11 +147,16 @@ const SummaryOverviewSection = ({
 
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
-      <div className="w-full text-2xl font-bold mb-4">Normalized EPA over Time</div>
+      <div className="w-full mb-4">
+        <TitleLine
+          title={<span className="text-2xl font-bold">Normalized EPA over Time</span>}
+          panel="team.summary"
+        />
+      </div>
       <LineChart
         data={lineData}
         xAxis="Year"
-        yAxis="Norm EPA"
+        yAxis="Normalized EPA"
         enableArea
         xMin={xMin}
         xMax={xMax}

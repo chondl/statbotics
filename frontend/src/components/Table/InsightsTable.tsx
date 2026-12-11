@@ -1,15 +1,49 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { CSVLink } from "react-csv";
 import { DebounceInput } from "react-debounce-input";
 import { MdAdd, MdClose, MdCloudDownload, MdColorLens, MdRemove, MdSearch } from "react-icons/md";
 
-import { ColumnDef } from "@tanstack/react-table";
+import {
+  ColumnDef,
+  SortingState,
+  getCoreRowModel,
+  getSortedRowModel,
+  useReactTable,
+} from "@tanstack/react-table";
 
 import { classnames } from "../../utils";
 import Table from "./Table";
+import { isRPColumn } from "./colorLevels";
+import { POSITION_TITLE, csvRows, positionMap, positions, searchRows } from "./rankColumn";
 import { TableKey } from "./shared";
+
+// The # column: a display column reading each row's position from `posMap`.
+const positionColumn = (posMap: Map<any, number>): ColumnDef<any, any> => ({
+  id: "position",
+  enableSorting: false,
+  header: () => (
+    <span className="font-normal text-gray-500" title={POSITION_TITLE}>
+      #
+    </span>
+  ),
+  cell: (info) => (
+    <div className="w-6 md:w-8 mx-auto text-xs text-gray-500">{posMap.get(info.row.original)}</div>
+  ),
+});
+
+// Puts the # column first; in a table with column groups, first in the first group.
+const withPositionColumn = (
+  columns: ColumnDef<any, any>[],
+  posMap: Map<any, number>
+): ColumnDef<any, any>[] => {
+  const first: any = columns[0];
+  if (first && Array.isArray(first.columns)) {
+    return [{ ...first, columns: [positionColumn(posMap), ...first.columns] }, ...columns.slice(1)];
+  }
+  return [positionColumn(posMap), ...columns];
+};
 
 const InsightsTable = ({
   title,
@@ -21,6 +55,8 @@ const InsightsTable = ({
   csvFilename,
   toggleDisableHighlight,
   includeKey = true,
+  rankColumn = false,
+  help,
 }: {
   title: string;
   data: any[];
@@ -31,9 +67,14 @@ const InsightsTable = ({
   csvFilename: string;
   toggleDisableHighlight?: () => void;
   includeKey?: boolean;
+  // The # column (contract 5.8).
+  rankColumn?: boolean;
+  // The help button, drawn at the right end of the title bar (contract 5.2).
+  help?: React.ReactNode;
 }) => {
   const [showSearch, setShowSearch] = useState(false);
   const [search, setSearch] = useState("");
+  const [sorting, setSorting] = useState<SortingState>([]);
 
   const [expanded, setExpanded] = useState(false);
 
@@ -41,8 +82,40 @@ const InsightsTable = ({
   const currData = expanded ? detailedData : data;
   const currColumns = expanded ? detailedColumns : columns;
 
-  const filteredData = currData.filter((row) =>
-    searchCols.some((col) => row[col].toString().toLowerCase().includes(search.toLowerCase()))
+  const toggleExpanded = () => {
+    setSorting([]);
+    setExpanded(!expanded);
+  };
+
+  // Every row after the page's filters, in the order the table shows them (the same
+  // columns and sort as the table, before the search box and paging).
+  const sortedTable = useReactTable({
+    data: currData,
+    columns: currColumns,
+    state: { sorting },
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+  });
+  const sortedRows = sortedTable.getSortedRowModel().rows;
+  const sortId = sorting[0]?.id;
+
+  const { sortedData, posMap } = useMemo(() => {
+    const rows = sortedRows.map((row) => row.original);
+    const values = sortId ? sortedRows.map((row) => row.getValue(sortId)) : rows;
+    return { sortedData: rows, posMap: positionMap(rows, positions(values, !!sortId)) };
+  }, [sortedRows, sortId]);
+
+  const filteredData = searchRows(currData, searchCols, search);
+
+  const csvData = useMemo(() => {
+    const shown = new Set(filteredData);
+    const ordered = sortedData.filter((row) => shown.has(row));
+    return rankColumn ? csvRows(ordered, (row) => posMap.get(row)) : ordered;
+  }, [filteredData, sortedData, posMap, rankColumn]);
+
+  const tableColumns = useMemo(
+    () => (rankColumn ? withPositionColumn(currColumns, posMap) : currColumns),
+    [rankColumn, currColumns, posMap]
   );
 
   const headerClassName = () => "border-b-2 border-gray-800";
@@ -92,7 +165,7 @@ const InsightsTable = ({
           </div>
         )}
         <div className="tooltip" data-tip="Download CSV">
-          <CSVLink data={filteredData} filename={csvFilename}>
+          <CSVLink data={csvData} filename={csvFilename}>
             <MdCloudDownload className="hover_icon ml-2" />
           </CSVLink>
         </div>
@@ -100,30 +173,35 @@ const InsightsTable = ({
           <div className="tooltip" data-tip={expanded ? "Shrink" : "Expand"}>
             <MdAdd
               className="hover_icon ml-2"
-              onClick={() => setExpanded(!expanded)}
+              onClick={toggleExpanded}
               style={{ display: expanded ? "none" : "block" }}
             />
             <MdRemove
               className="hover_icon ml-2"
-              onClick={() => setExpanded(!expanded)}
+              onClick={toggleExpanded}
               style={{ display: expanded ? "block" : "none" }}
             />
           </div>
         )}
+        {help && <div className="ml-2 flex items-center">{help}</div>}
       </div>
       <div className="h-2" />
       <div className="overflow-x-scroll overflow-y-hidden scrollbar-hide">
         <Table
           data={filteredData}
-          columns={currColumns}
+          columns={tableColumns}
           paginate={true}
           headerClassName={headerClassName}
           headerCellClassName={headerCellClassName}
           rowClassName={rowClassName}
           cellClassName={cellClassName}
+          sorting={sorting}
+          setSorting={setSorting}
         />
       </div>
-      {includeKey && <TableKey />}
+      {includeKey && (
+        <TableKey rp={sortedTable.getAllLeafColumns().some((c) => isRPColumn(c.id))} />
+      )}
     </div>
   );
 };

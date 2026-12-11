@@ -1,0 +1,5 @@
+/apikey               /docs/api               301
+/team/:team/:year     /_shell/team-year       200
+/team/:team           /_shell/team            200
+/event/:event_id      /_shell/event           200
+/match/:match_id      /_shell/match           200

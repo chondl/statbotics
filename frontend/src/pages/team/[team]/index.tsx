@@ -17,6 +17,9 @@ const InnerPage = () => {
     document.title = `Team ${team} - Statbotics`;
   }, [team]);
 
+  // The static export renders this page with no query: wait for the address.
+  if (!router.isReady) return null;
+
   return <PageContent team={Number(team)} paramYear={paramYear} />;
 };
 

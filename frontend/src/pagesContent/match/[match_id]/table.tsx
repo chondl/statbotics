@@ -240,7 +240,7 @@ const PageMatchTable = ({ data }: { data: MatchData }) => {
       <div className="w-full overflow-x-scroll md:overflow-x-auto lg:flex lg:justify-center">
         <MatchBreakdown {...MatchTableProps} />
       </div>
-      <TableKey />
+      <TableKey rp={(data?.year?.year ?? 0) >= 2016} />
     </div>
   );
 };

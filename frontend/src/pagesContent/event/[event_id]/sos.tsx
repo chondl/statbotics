@@ -6,15 +6,17 @@ import Link from "next/link";
 
 import { createColumnHelper } from "@tanstack/react-table";
 
+import TitleLine from "../../../components/Help/TitleLine";
 import InsightsTable from "../../../components/Table/InsightsTable";
 import {
   TeamLink,
+  TeamNumberCell,
   formatCell,
   formatEPACell,
   formatPercentileCell,
 } from "../../../components/Table/shared";
 import { EventData } from "../../../types/data";
-import { formatTeamNumber, round } from "../../../utils";
+import { round } from "../../../utils";
 
 type SosDatum = {
   preSimAvgRank: number;
@@ -154,7 +156,7 @@ const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => 
         header: "Rank",
       }),
       columnHelper.accessor("num", {
-        cell: (info) => formatTeamNumber(info.getValue()),
+        cell: (info) => <TeamNumberCell num={info.getValue()} year={year} />,
         header: "Number",
       }),
       columnHelper.accessor("team", {
@@ -192,7 +194,7 @@ const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => 
         header: "Rank",
       }),
       detailedColumnHelper.accessor("num", {
-        cell: (info) => formatTeamNumber(info.getValue()),
+        cell: (info) => <TeamNumberCell num={info.getValue()} year={year} />,
         header: "Number",
       }),
       detailedColumnHelper.accessor("team", {
@@ -261,7 +263,7 @@ const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => 
 
   return (
     <div className="w-full flex flex-col justify-center items-center">
-      <div className="w-full text-2xl font-bold mb-4">Strength of Schedule</div>
+      <div className="w-full mb-4"><TitleLine title={<span className="text-2xl font-bold">Strength of Schedule</span>} panel="event.sos" /></div>
       <div className="w-full mb-4">
         Using EPA ratings and RP strengths from before and after the event, we estimate the impact
         of each team&apos;s schedule.{" "}
@@ -326,6 +328,7 @@ const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => 
         searchCols={["num", "team"]}
         csvFilename={`${eventId}_sos.csv`}
         includeKey={false}
+        rankColumn
         toggleDisableHighlight={() => setDisableHighlight(!disableHighlight)}
       />
     </div>

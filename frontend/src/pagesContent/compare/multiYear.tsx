@@ -6,6 +6,8 @@ import WindowedSelect from "react-windowed-select";
 
 import { getTeam } from "../../api/team";
 import LineChart from "../../components/Figures/Line";
+import TitleLine from "../../components/Help/TitleLine";
+import { TeamSearchOption } from "../../components/TeamSearchOption";
 import { multiSelectStyles } from "../../components/multiSelect";
 import { CURR_YEAR } from "../../constants";
 import { ShortTeam } from "../../types/data";
@@ -21,9 +23,10 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
   }));
 
   const fetchData = async (teamNum: number) => {
-    const data = await getTeam(teamNum);
+    const result = await getTeam(teamNum);
+    if (result.status !== "ok") return [];
 
-    const sortedData: any[] = data.team_years
+    const sortedData: any[] = result.data.team_years
       .filter((x) => x.year <= CURR_YEAR)
       .sort((a: any, b: any) => a.year - b.year);
 
@@ -35,7 +38,8 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
       const team = selected[selected.length - 1].value;
       if (!allData[team]) {
         const newData = await fetchData(team);
-        setAllData({ ...allData, [team]: newData });
+        // Two teams added before the first read answers both keep their data.
+        setAllData((prev) => ({ ...prev, [team]: newData }));
       }
     }
     setSelectedTeams(selected);
@@ -90,6 +94,7 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
 
   return (
     <div className="w-full h-full flex-grow flex flex-col md:pb-4 md:px-4">
+      <TitleLine title="All Time" panel="compare.all_time" />
       <div className="md:w-4/5 mx-auto flex flex-row justify-center mb-4">
         <WindowedSelect
           isMulti
@@ -107,13 +112,14 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
           value={selectedTeams}
           filterOption={createFilter({ ignoreAccents: false })}
           windowThreshold={100}
+          components={{ Option: TeamSearchOption }}
         />
       </div>
       <div className="flex">
         <LineChart
           data={lineData}
           xAxis="Year"
-          yAxis="Norm EPA"
+          yAxis="Normalized EPA"
           xMin={xMin}
           xMax={xMax}
           yMin={roundedYMin}

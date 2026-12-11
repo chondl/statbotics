@@ -1,15 +1,29 @@
 import { APIShortEvent, APIShortTeam } from "../types/api";
-import query, { version } from "./storage";
+import { Fetched } from "./core/fetched";
+import { paths } from "./core/paths";
+import { readPrepared } from "./storage";
 
 // 15 min expiry: these feed the navbar search dropdown, and a long TTL hides
 // newly ingested events (an offseason event appearing on event morning was
-// invisible in search for up to a week). Both lists are cheap compressed
-// blobs (~91KB teams / ~20KB events, <1s). The `_15m` key suffix busts the
-// old week-long entries: renamed keys are simply never read again.
+// invisible in search for up to a week).
+const LIST_TTL_SECONDS = 60 * 15;
+
+// Every team and every event of every season. Also what tells an address for a team or
+// event that does not exist from one whose file failed (`unlistedIsNotFound`).
+export function readTeamsList(): Promise<Fetched<APIShortTeam[]>> {
+  return readPrepared<APIShortTeam[]>(paths.teamsAll(), LIST_TTL_SECONDS);
+}
+
+export function readEventsList(): Promise<Fetched<APIShortEvent[]>> {
+  return readPrepared<APIShortEvent[]>(paths.eventsAll(), LIST_TTL_SECONDS);
+}
+
 export async function getAllTeams(): Promise<APIShortTeam[]> {
-  return query(`full_team_list_${version}_15m`, "/teams/all", true, 1000, 60 * 15);
+  const result = await readTeamsList();
+  return result.status === "ok" ? result.data : [];
 }
 
 export async function getAllEvents(): Promise<APIShortEvent[]> {
-  return query(`full_event_list_${version}_15m`, "/events/all", true, 1000, 60 * 15);
+  const result = await readEventsList();
+  return result.status === "ok" ? result.data : [];
 }

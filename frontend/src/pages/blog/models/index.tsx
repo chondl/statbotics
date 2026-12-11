@@ -75,7 +75,7 @@ const Page = () => {
           on a website or API are more accessible than models that require user calculations.
         </li>
       </ul>
-      <h3>Predictive Power</h3>
+      <h3 id="predictive-power">Predictive Power</h3>
       <p>
         We evaluate predictive power by comparing the model&apos;s predictions to the actual
         outcomes. Accuracy is measured by the percentage of matches that the model correctly

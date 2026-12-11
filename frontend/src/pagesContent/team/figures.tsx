@@ -1,6 +1,7 @@
 import React from "react";
 
 import TeamLineChart from "../../components/Figures/TeamLine";
+import TitleLine from "../../components/Help/TitleLine";
 import { APITeamMatch, APITeamYear } from "../../types/api";
 
 const FigureSection = ({
@@ -21,7 +22,7 @@ const FigureSection = ({
 
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
-      <div className="w-full text-2xl font-bold mb-4">EPA Over Time</div>
+      <div className="w-full mb-4"><TitleLine title={<span className="text-2xl font-bold">EPA Over Time</span>} panel="team.figures" /></div>
       <TeamLineChart teamNum={teamNum} year={year} teamYear={teamYear} data={seasonMatches} />
     </div>
   );

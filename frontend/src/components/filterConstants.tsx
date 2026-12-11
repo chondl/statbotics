@@ -79,6 +79,8 @@ export const canadaOptions = [
 export const districtOptions = [
   { value: "", label: "All" },
   { value: "ca", label: "California" },
+  { value: "norcal", label: "NorCal" },
+  { value: "socal", label: "SoCal" },
   { value: "fch", label: "FIRST Chesapeake" },
   { value: "fim", label: "Michigan" },
   { value: "fin", label: "Indiana" },
@@ -145,7 +147,7 @@ export const competingOptions = [
 export const playoffOptions = [
   { value: "", label: "All" },
   { value: "qual", label: "Quals Only" },
-  { value: "elim", label: "Elims Only" },
+  { value: "elim", label: "Playoffs Only" },
 ];
 
 export const filterMatchesOptions = [

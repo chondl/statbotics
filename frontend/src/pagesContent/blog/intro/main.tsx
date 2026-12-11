@@ -1,7 +1,7 @@
 "use client";
 
 /* eslint-disable react/no-children-prop */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -11,11 +11,26 @@ import PageLayout from "../../../layouts/blogLayout";
 import { classnames } from "../../../utils";
 import SeasonTable from "../shared/table";
 
+const FACTORS_ID = "what-other-factors-does-the-epa-model-consider";
+
 const PageContent = () => {
   const [showComparison, setShowComparison] = useState(false);
   const [showFactors, setShowFactors] = useState(false);
   const [showAdvantages, setShowAdvantages] = useState(false);
   const [showDisadvantages, setShowDisadvantages] = useState(false);
+
+  // A help panel's link to a collapsed section opens it, then scrolls to it.
+  useEffect(() => {
+    const open = () => {
+      const id = window.location.hash.slice(1);
+      if (id === FACTORS_ID) setShowFactors(true);
+      if (!id) return;
+      window.setTimeout(() => document.getElementById(id)?.scrollIntoView(), 0);
+    };
+    open();
+    window.addEventListener("hashchange", open);
+    return () => window.removeEventListener("hashchange", open);
+  }, []);
 
   return (
     <PageLayout
@@ -107,7 +122,7 @@ const PageContent = () => {
           </p>
         </>
       )}
-      <h3>How does the EPA model work?</h3>
+      <h3 id="how-does-the-epa-model-work">How does the EPA model work?</h3>
       <p>
         At it&apos;s core,{" "}
         <strong>the EPA model is simply a moving average of a team&apos;s performance</strong>.
@@ -127,7 +142,11 @@ const PageContent = () => {
         teams&apos; EPA ratings will converge to their true performance. This is the same concept
         behind Elo.
       </p>
-      <h3 onClick={() => setShowFactors(!showFactors)} className="cursor-pointer">
+      <h3
+        id="what-other-factors-does-the-epa-model-consider"
+        onClick={() => setShowFactors(!showFactors)}
+        className="cursor-pointer"
+      >
         What other factors does the EPA model consider?{" "}
         <span className="text-xs text-blue-500">(Click to {showFactors ? "hide" : "expand"})</span>
       </h3>
@@ -166,7 +185,7 @@ const PageContent = () => {
           </ul>
         </p>
       )}
-      <h3>How can I use the EPA model?</h3>
+      <h3 id="how-can-i-use-the-epa-model">How can I use the EPA model?</h3>
       <p>
         At an event, you can use the EPA model to predict match scores and estimate an
         alliance&apos;s chances of winning a match. You can simulate the outcomes of multiple
@@ -270,7 +289,7 @@ const PageContent = () => {
             </Link>{" "}
             and{" "}
             <Link
-              href="/docs/rest"
+              href="/docs/api"
               rel="noopener noreferrer"
               target="_blank"
               className="not-prose text_link text-blue-500"
@@ -286,7 +305,7 @@ const PageContent = () => {
             data. By your second event, your EPA rating will be almost entirely based on the current
             season&apos;s data.
           </li>
-          <li>
+          <li id="what-do-the-colors-mean">
             <strong>What do the colors mean?</strong> The website uses a color scheme to visually
             represent the percentile of a team&apos;s EPA rating relative to other teams. The blue
             highlight represents the{" "}

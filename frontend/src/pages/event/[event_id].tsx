@@ -1,15 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BsTwitch } from "react-icons/bs";
 
-import Image from "next/image";
-import Link from "next/link";
 import { useRouter } from "next/router";
 
+import { Fetched } from "../../api/core/fetched";
+import { Keyed, resultFor } from "../../api/core/keyed";
 import { getEvent } from "../../api/event";
-import { isLiveYear } from "../../api/storage";
-import { BACKEND_URL } from "../../constants";
+import DataStatus from "../../components/DataStatus";
+import { QuickLinks, eventLinks } from "../../components/QuickLinks";
 import SiteLayout from "../../layouts/siteLayout";
 import Tabs from "../../pagesContent/event/[event_id]/tabs";
 import NotFound from "../../pagesContent/shared/notFound";
@@ -20,22 +19,13 @@ const InnerPage = () => {
   const router = useRouter();
   const { event_id } = router.query;
 
-  const [data, setData] = useState<EventData | undefined>();
+  const [result, setResult] = useState<Keyed<Fetched<EventData>> | null>(null);
 
   useEffect(() => {
-    const fetchEventData = async () => {
-      if (!event_id || data?.event?.key == event_id) return;
-
-      try {
-        const eventData = await getEvent(event_id as string);
-        setData(eventData);
-      } catch (error) {
-        console.error("Error fetching event data:", error);
-      }
-    };
-
-    fetchEventData();
-  }, [event_id, data]);
+    if (!router.isReady || !event_id || result?.key === event_id) return;
+    const key = event_id as string;
+    getEvent(key).then((fetched) => setResult({ key, fetched }));
+  }, [router.isReady, event_id, result]);
 
   useEffect(() => {
     if (event_id) {
@@ -43,62 +33,24 @@ const InnerPage = () => {
     }
   }, [event_id]);
 
-  useEffect(() => {
-    // Fire-and-forget freshness ping for live current-year events. The
-    // backend absorbs bursts with an in-memory cooldown, so this is safe to
-    // call on every page view.
-    if (!event_id || !data?.event) return;
-    const ev = data.event;
-    let cancelled = false;
-    (async () => {
-      if (!(await isLiveYear(ev.year)) || cancelled) return;
-      const today = new Date();
-      const start = new Date(`${ev.start_date}T00:00:00`);
-      const end = new Date(`${ev.end_date}T23:59:59`);
-      start.setDate(start.getDate() - 1);
-      end.setDate(end.getDate() + 1);
-      if (today < start || today > end) return;
-      fetch(`${BACKEND_URL}/ping/event/${event_id}`).catch(() => {});
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [event_id, data]);
-
-  if (!data) {
+  const fetched = resultFor(result, event_id);
+  if (fetched?.status === "missing") {
+    return <DataStatus result={fetched} />;
+  }
+  if (fetched?.status !== "ok") {
     return <NotFound type="Event" />;
   }
+  const data = fetched.data;
 
   const truncatedEventName = formatEventName(data.event.name, 30);
-  const status = data.event.status;
 
   return (
     <div className="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
-      <div className="w-full flex flex-wrap items-center justify-center mb-4 gap-4">
+      <div className="w-full flex flex-wrap items-center justify-center mb-4 gap-4 px-2">
         <p className="text-2xl lg:text-3xl max-w-full">
           {data.year.year} {truncatedEventName}
         </p>
-        <div className="flex">
-          <Link
-            href={`https://www.thebluealliance.com/event/${event_id}`}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            <Image src="/tba.png" alt="TBA" height={28} width={28} />
-          </Link>
-
-          {status === "Ongoing" && (
-            <Link
-              href={`https://www.thebluealliance.com/gameday/${event_id}`}
-              rel="noopener noreferrer"
-              target="_blank"
-              className="ml-2 text-sm"
-              style={{ color: "#9146FD" }}
-            >
-              <BsTwitch className="text-2xl" size={28} />
-            </Link>
-          )}
-        </div>
+        <QuickLinks links={eventLinks(data.event, new Date())} />
       </div>
       <Tabs eventId={event_id as string} year={data.year.year} data={data} />
     </div>

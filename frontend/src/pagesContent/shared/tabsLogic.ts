@@ -1,0 +1,37 @@
+// The tab row's rules (contract 5.7). Import-free, erasable TypeScript.
+
+export function tabSlug(title: string): string {
+  return title.toLowerCase().replace(/ /g, "-");
+}
+
+// The tab a hash selects: its own slug or one of its aliases; the first tab otherwise.
+export function tabIndex(tabs: { title: string; aliases?: string[] }[], hash: string | null | undefined): number {
+  const h = (hash || "").replace(/^#/, "");
+  if (!h) return 0;
+  const i = tabs.findIndex((t) => tabSlug(t.title) === h || (t.aliases || []).includes(h));
+  return i >= 0 ? i : 0;
+}
+
+// Which edges of a sideways-scrolling row have tabs cut off.
+export function fadeEdges(
+  scrollLeft: number,
+  scrollWidth: number,
+  clientWidth: number
+): { left: boolean; right: boolean } {
+  const max = scrollWidth - clientWidth;
+  if (max <= 1) return { left: false, right: false };
+  return { left: scrollLeft > 1, right: scrollLeft < max - 1 };
+}
+
+// The scroll position that brings the selected tab into view, centered; null when it is
+// already fully in view.
+export function scrollToShow(
+  itemLeft: number,
+  itemWidth: number,
+  scrollLeft: number,
+  clientWidth: number
+): number | null {
+  const right = itemLeft + itemWidth;
+  if (itemLeft >= scrollLeft && right <= scrollLeft + clientWidth) return null;
+  return Math.max(0, Math.round(itemLeft - (clientWidth - itemWidth) / 2));
+}

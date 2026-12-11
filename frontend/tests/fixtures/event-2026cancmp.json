@@ -1,0 +1,4283 @@
+{
+ "source": "Mirror event file v2/event/2026cancmp.759e8be1bfd2 (blobs-statbotics.popcornpenguins.com), read Fri 2026-12-11; trimmed to playoff matches, team 254's matches, their team_matches and team_events",
+ "event": {
+  "key": "2026cancmp",
+  "year": 2026,
+  "name": "FIRST California Northern State Championship",
+  "time": 1775692800,
+  "country": "USA",
+  "state": "CA",
+  "district": "ca",
+  "start_date": "2026-04-09",
+  "end_date": "2026-04-12",
+  "type": "district_cmp",
+  "week": 6,
+  "video": "https://www.youtube.com/watch?v=zs_AxRJusy0",
+  "status": "Completed",
+  "status_str": "Completed",
+  "num_teams": 60,
+  "current_match": 136,
+  "qual_matches": 120,
+  "epa": {
+   "max": 343.41,
+   "top_8": 200.97,
+   "top_24": 125.54,
+   "mean": 119.67,
+   "sd": 72.83
+  },
+  "metrics": {
+   "win_prob": {
+    "count": 136,
+    "conf": 0.8126,
+    "acc": 0.8088,
+    "mse": 0.1169
+   },
+   "score_pred": {
+    "count": 272,
+    "rmse": 99.0081,
+    "error": 3.2822
+   },
+   "rp_pred": {
+    "count": 240,
+    "energized_rp": {
+     "error": 0.1113,
+     "acc": 0.7917
+    },
+    "supercharged_rp": {
+     "error": -0.1597,
+     "acc": 0.7167
+    },
+    "traversal_rp": [
+     {
+      "error": 0.0023,
+      "acc": 1.0
+     }
+    ]
+   }
+  }
+ },
+ "matches": [
+  {
+   "key": "2026cancmp_qm4",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 4,
+   "match_name": "Qual 4",
+   "time": 1775851080,
+   "predicted_time": 1775851020,
+   "status": "Completed",
+   "video": "Q3ykZcwDtHs",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6305,
+      254,
+      1671
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      1678,
+      3256,
+      972
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.0128,
+    "red_score": 452.97,
+    "blue_score": 746.59
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 637,
+    "blue_score": 364
+   }
+  },
+  {
+   "key": "2026cancmp_qm13",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 13,
+   "match_name": "Qual 13",
+   "time": 1775856240,
+   "predicted_time": 1775856053,
+   "status": "Completed",
+   "video": "spwjMTZKJCE",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      115,
+      7419,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      1868,
+      7137,
+      6418
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9709,
+    "red_score": 552.6,
+    "blue_score": 315.52
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 572,
+    "blue_score": 224
+   }
+  },
+  {
+   "key": "2026cancmp_qm25",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 25,
+   "match_name": "Qual 25",
+   "time": 1775862000,
+   "predicted_time": 1775863001,
+   "status": "Completed",
+   "video": "BEyJZeQe6Lg",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6962,
+      254,
+      1678
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6665,
+      6238,
+      1072
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9999,
+    "red_score": 834.93,
+    "blue_score": 200.39
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 617,
+    "blue_score": 294
+   }
+  },
+  {
+   "key": "2026cancmp_qm34",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 34,
+   "match_name": "Qual 34",
+   "time": 1775866320,
+   "predicted_time": 1775867650,
+   "status": "Completed",
+   "video": "HbI5tF7RQDE",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      192,
+      3598,
+      3501
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      254,
+      2204,
+      972
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.0077,
+    "red_score": 218.55,
+    "blue_score": 547.38
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 264,
+    "blue_score": 685
+   }
+  },
+  {
+   "key": "2026cancmp_qm41",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 41,
+   "match_name": "Qual 41",
+   "time": 1775923560,
+   "predicted_time": 1775923811,
+   "status": "Completed",
+   "video": "R8-PD98EKDk",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      254,
+      3598,
+      8033
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      841,
+      1671,
+      846
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.6739,
+    "red_score": 499.76,
+    "blue_score": 450.68
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 463,
+    "blue_score": 462
+   }
+  },
+  {
+   "key": "2026cancmp_qm53",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 53,
+   "match_name": "Qual 53",
+   "time": 1775929320,
+   "predicted_time": 1775930086,
+   "status": "Completed",
+   "video": "dpVOGu93hyo",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      8048,
+      6814,
+      2135
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      254,
+      7667,
+      1323
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.0006,
+    "red_score": 271.2,
+    "blue_score": 772.81
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 312,
+    "blue_score": 849
+   }
+  },
+  {
+   "key": "2026cancmp_qm61",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 61,
+   "match_name": "Qual 61",
+   "time": 1775933160,
+   "predicted_time": 1775934247,
+   "status": "Completed",
+   "video": "iWfZtEbfVGI",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      581,
+      192,
+      1323
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": [
+      1323
+     ]
+    },
+    "blue": {
+     "team_keys": [
+      5507,
+      9470,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.0857,
+    "red_score": 607.45,
+    "blue_score": 767.49
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 515,
+    "blue_score": 708
+   }
+  },
+  {
+   "key": "2026cancmp_qm76",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 76,
+   "match_name": "Qual 76",
+   "time": 1775943960,
+   "predicted_time": 1775944409,
+   "status": "Completed",
+   "video": "KKJdxPpQLPA",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      5817,
+      1072,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      3045,
+      1967,
+      604
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.467,
+    "red_score": 510.25,
+    "blue_score": 519.2
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 455,
+    "blue_score": 259
+   }
+  },
+  {
+   "key": "2026cancmp_qm89",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 89,
+   "match_name": "Qual 89",
+   "time": 1775950200,
+   "predicted_time": 1775951228,
+   "status": "Completed",
+   "video": "jGYlZ_Qao7w",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      971,
+      6962,
+      6305
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      2073,
+      254,
+      2813
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.0026,
+    "red_score": 274.97,
+    "blue_score": 676.02
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 309,
+    "blue_score": 788
+   }
+  },
+  {
+   "key": "2026cancmp_qm96",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 96,
+   "match_name": "Qual 96",
+   "time": 1775953560,
+   "predicted_time": 1775954712,
+   "status": "Completed",
+   "video": "359M7qWgaVw",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      4990,
+      6662,
+      253
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      5104,
+      254,
+      6238
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.0009,
+    "red_score": 118.83,
+    "blue_score": 591.94
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 65,
+    "blue_score": 708
+   }
+  },
+  {
+   "key": "2026cancmp_qm107",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 107,
+   "match_name": "Qual 107",
+   "time": 1776013800,
+   "predicted_time": 1776014021,
+   "status": "Completed",
+   "video": "8lSVBKRfAqM",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      701,
+      846,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      3257,
+      766,
+      5026
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9656,
+    "red_score": 601.26,
+    "blue_score": 375.83
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 581,
+    "blue_score": 479
+   }
+  },
+  {
+   "key": "2026cancmp_qm120",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": false,
+   "comp_level": "qm",
+   "set_number": 1,
+   "match_number": 120,
+   "match_name": "Qual 120",
+   "time": 1776020040,
+   "predicted_time": 1776020802,
+   "status": "Completed",
+   "video": "nd4l5-y0g5A",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      5419,
+      4135,
+      2813
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      254,
+      3970,
+      841
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.0019,
+    "red_score": 265.08,
+    "blue_score": 688.07
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 315,
+    "blue_score": 760
+   }
+  },
+  {
+   "key": "2026cancmp_sf1m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 1,
+   "match_number": 1,
+   "match_name": "Semis 1 Match 1",
+   "time": 1776026100,
+   "predicted_time": 1776026299,
+   "status": "Completed",
+   "video": "cdVkdhJa9mE",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6238,
+      1323,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      2073,
+      1868,
+      604
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9899,
+    "red_score": 856.05,
+    "blue_score": 546.25
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 869,
+    "blue_score": 707
+   }
+  },
+  {
+   "key": "2026cancmp_sf2m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 2,
+   "match_number": 1,
+   "match_name": "Semis 2 Match 1",
+   "time": 1776026640,
+   "predicted_time": 1776026678,
+   "status": "Completed",
+   "video": "qVwx0KZiyNg",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      846,
+      3045,
+      581
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      971,
+      3256,
+      972
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.8624,
+    "red_score": 598.35,
+    "blue_score": 474.31
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 619,
+    "blue_score": 485
+   }
+  },
+  {
+   "key": "2026cancmp_sf3m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 3,
+   "match_number": 1,
+   "match_name": "Semis 3 Match 1",
+   "time": 1776027180,
+   "predicted_time": 1776027272,
+   "status": "Completed",
+   "video": "HQdOg5vStEI",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6665,
+      1678,
+      9470
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6962,
+      2813,
+      4698
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.7179,
+    "red_score": 568.41,
+    "blue_score": 505.26
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 698,
+    "blue_score": 432
+   }
+  },
+  {
+   "key": "2026cancmp_sf4m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 4,
+   "match_number": 1,
+   "match_name": "Semis 4 Match 1",
+   "time": 1776027720,
+   "predicted_time": 1776027793,
+   "status": "Completed",
+   "video": "pdRYfQJbjGA",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6036,
+      3501,
+      5940
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      8,
+      841,
+      5026
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.5003,
+    "red_score": 565.61,
+    "blue_score": 565.52
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 486,
+    "blue_score": 495
+   }
+  },
+  {
+   "key": "2026cancmp_sf5m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 5,
+   "match_number": 1,
+   "match_name": "Semis 5 Match 1",
+   "time": 1776028260,
+   "predicted_time": 1776028272,
+   "status": "Completed",
+   "video": "BbsS81dMhbA",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      2073,
+      1868,
+      604
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      971,
+      3256,
+      972
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.773,
+    "red_score": 558.73,
+    "blue_score": 475.88
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 550,
+    "blue_score": 575
+   }
+  },
+  {
+   "key": "2026cancmp_sf6m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 6,
+   "match_number": 1,
+   "match_name": "Semis 6 Match 1",
+   "time": 1776028800,
+   "predicted_time": 1776028798,
+   "status": "Completed",
+   "video": "WdJ6HMq7HxY",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6962,
+      2813,
+      4698
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6036,
+      3501,
+      5940
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.2851,
+    "red_score": 499.38,
+    "blue_score": 561.51
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 321,
+    "blue_score": 535
+   }
+  },
+  {
+   "key": "2026cancmp_sf7m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 7,
+   "match_number": 1,
+   "match_name": "Semis 7 Match 1",
+   "time": 1776029340,
+   "predicted_time": 1776029416,
+   "status": "Completed",
+   "video": "O73Ww8Dom8Q",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6238,
+      1323,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      846,
+      3045,
+      581
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9782,
+    "red_score": 858.03,
+    "blue_score": 600.92
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 796,
+    "blue_score": 551
+   }
+  },
+  {
+   "key": "2026cancmp_sf8m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 8,
+   "match_number": 1,
+   "match_name": "Semis 8 Match 1",
+   "time": 1776029880,
+   "predicted_time": 1776029856,
+   "status": "Completed",
+   "video": "h2-7fyoSMd0",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6665,
+      1678,
+      9470
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      8,
+      841,
+      5026
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.5654,
+    "red_score": 578.79,
+    "blue_score": 561.01
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 432,
+    "blue_score": 368
+   }
+  },
+  {
+   "key": "2026cancmp_sf9m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 9,
+   "match_number": 1,
+   "match_name": "Semis 9 Match 1",
+   "time": 1776030420,
+   "predicted_time": 1776030404,
+   "status": "Completed",
+   "video": "D8SZ1qJZEJo",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      846,
+      3045,
+      581
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6036,
+      3501,
+      5940
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.6318,
+    "red_score": 597.58,
+    "blue_score": 561.07
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 536,
+    "blue_score": 568
+   }
+  },
+  {
+   "key": "2026cancmp_sf10m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 10,
+   "match_number": 1,
+   "match_name": "Semis 10 Match 1",
+   "time": 1776030960,
+   "predicted_time": 1776030929,
+   "status": "Completed",
+   "video": "0p4feF6nQqY",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      8,
+      841,
+      5026
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      971,
+      3256,
+      972
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.7269,
+    "red_score": 549.06,
+    "blue_score": 482.88
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 408,
+    "blue_score": 496
+   }
+  },
+  {
+   "key": "2026cancmp_sf11m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 11,
+   "match_number": 1,
+   "match_name": "Semis 11 Match 1",
+   "time": 1776031680,
+   "predicted_time": 1776032187,
+   "status": "Completed",
+   "video": "HgvrjXetwdE",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6238,
+      1323,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6665,
+      1678,
+      9470
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9857,
+    "red_score": 855.87,
+    "blue_score": 569.73
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 653,
+    "blue_score": 523
+   }
+  },
+  {
+   "key": "2026cancmp_sf12m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 12,
+   "match_number": 1,
+   "match_name": "Semis 12 Match 1",
+   "time": 1776032220,
+   "predicted_time": 1776032485,
+   "status": "Completed",
+   "video": "CxSeK7dQZIs",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      971,
+      3256,
+      972
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6036,
+      3501,
+      5940
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "blue",
+    "red_win_prob": 0.2399,
+    "red_score": 484.64,
+    "blue_score": 562.6
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 526,
+    "blue_score": 501
+   }
+  },
+  {
+   "key": "2026cancmp_sf13m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "sf",
+   "set_number": 13,
+   "match_number": 1,
+   "match_name": "Semis 13 Match 1",
+   "time": 1776033480,
+   "predicted_time": 1776034089,
+   "status": "Completed",
+   "video": "kusdCJQdlR0",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6665,
+      1678,
+      9470
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      971,
+      3256,
+      972
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.7635,
+    "red_score": 567.91,
+    "blue_score": 488.71
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 656,
+    "blue_score": 383
+   }
+  },
+  {
+   "key": "2026cancmp_f1m1",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "f",
+   "set_number": 1,
+   "match_number": 1,
+   "match_name": "Finals Match 1",
+   "time": 1776034740,
+   "predicted_time": 1776035513,
+   "status": "Completed",
+   "video": "NsI8ucuwnBI",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6238,
+      1323,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6665,
+      1678,
+      9470
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9811,
+    "red_score": 841.9,
+    "blue_score": 575.07
+   },
+   "result": {
+    "winner": "blue",
+    "red_score": 627,
+    "blue_score": 644
+   }
+  },
+  {
+   "key": "2026cancmp_f1m2",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "f",
+   "set_number": 1,
+   "match_number": 2,
+   "match_name": "Finals Match 2",
+   "time": 1776036000,
+   "predicted_time": 1776037123,
+   "status": "Completed",
+   "video": "Jnzt6LIOjS4",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6238,
+      1323,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6665,
+      1678,
+      9470
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9751,
+    "red_score": 829.13,
+    "blue_score": 581.26
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 672,
+    "blue_score": 541
+   }
+  },
+  {
+   "key": "2026cancmp_f1m3",
+   "year": 2026,
+   "event": "2026cancmp",
+   "week": 6,
+   "elim": true,
+   "comp_level": "f",
+   "set_number": 1,
+   "match_number": 3,
+   "match_name": "Finals Match 3",
+   "time": 1776037260,
+   "predicted_time": 1776038657,
+   "status": "Completed",
+   "video": "RspHaSPjkZE",
+   "alliances": {
+    "red": {
+     "team_keys": [
+      6238,
+      1323,
+      254
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    },
+    "blue": {
+     "team_keys": [
+      6665,
+      1678,
+      9470
+     ],
+     "surrogate_team_keys": [],
+     "dq_team_keys": []
+    }
+   },
+   "pred": {
+    "winner": "red",
+    "red_win_prob": 0.9714,
+    "red_score": 818.25,
+    "blue_score": 579.92
+   },
+   "result": {
+    "winner": "red",
+    "red_score": 552,
+    "blue_score": 527
+   }
+  }
+ ],
+ "team_events": [
+  {
+   "team": 8,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 150.98,
+    "stats": {
+     "start": 111.72,
+     "pre_elim": 163.54,
+     "mean": 145.71,
+     "max": 163.54
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 8,
+     "losses": 4,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.6667,
+     "rps": 45,
+     "rps_per_match": 3.75,
+     "rank": 8,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 1,
+     "losses": 2,
+     "ties": 0,
+     "count": 3,
+     "winrate": 0.3333333333333333,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 9,
+     "losses": 6,
+     "ties": 0,
+     "count": 15,
+     "winrate": 0.6
+    }
+   }
+  },
+  {
+   "team": 6665,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 28.61,
+    "stats": {
+     "start": 15.7,
+     "pre_elim": 26.01,
+     "mean": 22.92,
+     "max": 34.59
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 5,
+     "losses": 7,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.4167,
+     "rps": 25,
+     "rps_per_match": 2.0833,
+     "rank": 40,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 4,
+     "losses": 3,
+     "ties": 0,
+     "count": 7,
+     "winrate": 0.5714285714285714,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 9,
+     "losses": 10,
+     "ties": 0,
+     "count": 19,
+     "winrate": 0.4737
+    }
+   }
+  },
+  {
+   "team": 1678,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 274.32,
+    "stats": {
+     "start": 358.72,
+     "pre_elim": 279.25,
+     "mean": 292.5,
+     "max": 358.72
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 9,
+     "losses": 3,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.75,
+     "rps": 47,
+     "rps_per_match": 3.9167,
+     "rank": 6,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 4,
+     "losses": 3,
+     "ties": 0,
+     "count": 7,
+     "winrate": 0.5714285714285714,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 13,
+     "losses": 6,
+     "ties": 0,
+     "count": 19,
+     "winrate": 0.6842
+    }
+   }
+  },
+  {
+   "team": 6036,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 189.55,
+    "stats": {
+     "start": 170.98,
+     "pre_elim": 191.95,
+     "mean": 184.45,
+     "max": 191.95
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 11,
+     "losses": 1,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.9167,
+     "rps": 51,
+     "rps_per_match": 4.25,
+     "rank": 4,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 2,
+     "losses": 2,
+     "ties": 0,
+     "count": 4,
+     "winrate": 0.5,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 13,
+     "losses": 3,
+     "ties": 0,
+     "count": 16,
+     "winrate": 0.8125
+    }
+   }
+  },
+  {
+   "team": 2073,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 161.12,
+    "stats": {
+     "start": 123.86,
+     "pre_elim": 153.53,
+     "mean": 141.41,
+     "max": 160.87
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 8,
+     "losses": 4,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.6667,
+     "rps": 43,
+     "rps_per_match": 3.5833,
+     "rank": 11,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 0,
+     "losses": 2,
+     "ties": 0,
+     "count": 2,
+     "winrate": 0.0,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 8,
+     "losses": 6,
+     "ties": 0,
+     "count": 14,
+     "winrate": 0.5714
+    }
+   }
+  },
+  {
+   "team": 5026,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 178.74,
+    "stats": {
+     "start": 172.79,
+     "pre_elim": 195.6,
+     "mean": 183.53,
+     "max": 198.71
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 6,
+     "losses": 6,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.5,
+     "rps": 33,
+     "rps_per_match": 2.75,
+     "rank": 31,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 1,
+     "losses": 2,
+     "ties": 0,
+     "count": 3,
+     "winrate": 0.3333333333333333,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 7,
+     "losses": 8,
+     "ties": 0,
+     "count": 15,
+     "winrate": 0.4667
+    }
+   }
+  },
+  {
+   "team": 1323,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 315.29,
+    "stats": {
+     "start": 313.46,
+     "pre_elim": 328.5,
+     "mean": 321.18,
+     "max": 333.34
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 10,
+     "losses": 1,
+     "ties": 0,
+     "count": 11,
+     "winrate": 0.9091,
+     "rps": 52,
+     "rps_per_match": 4.7273,
+     "rank": 3,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 5,
+     "losses": 1,
+     "ties": 0,
+     "count": 6,
+     "winrate": 0.8333333333333334,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 15,
+     "losses": 2,
+     "ties": 0,
+     "count": 17,
+     "winrate": 0.8824
+    }
+   }
+  },
+  {
+   "team": 3501,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 135.52,
+    "stats": {
+     "start": 104.59,
+     "pre_elim": 130.65,
+     "mean": 122.68,
+     "max": 137.63
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 7,
+     "losses": 5,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.5833,
+     "rps": 41,
+     "rps_per_match": 3.4167,
+     "rank": 16,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 2,
+     "losses": 2,
+     "ties": 0,
+     "count": 4,
+     "winrate": 0.5,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 9,
+     "losses": 7,
+     "ties": 0,
+     "count": 16,
+     "winrate": 0.5625
+    }
+   }
+  },
+  {
+   "team": 6962,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 105.54,
+    "stats": {
+     "start": 148.45,
+     "pre_elim": 106.79,
+     "mean": 120.89,
+     "max": 148.45
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 5,
+     "losses": 7,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.4167,
+     "rps": 28,
+     "rps_per_match": 2.3333,
+     "rank": 37,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 0,
+     "losses": 2,
+     "ties": 0,
+     "count": 2,
+     "winrate": 0.0,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 5,
+     "losses": 9,
+     "ties": 0,
+     "count": 14,
+     "winrate": 0.3571
+    }
+   }
+  },
+  {
+   "team": 5940,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 213.89,
+    "stats": {
+     "start": 195.55,
+     "pre_elim": 223.96,
+     "mean": 217.58,
+     "max": 233.49
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 8,
+     "losses": 4,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.6667,
+     "rps": 42,
+     "rps_per_match": 3.5,
+     "rank": 14,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 2,
+     "losses": 2,
+     "ties": 0,
+     "count": 4,
+     "winrate": 0.5,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 10,
+     "losses": 6,
+     "ties": 0,
+     "count": 16,
+     "winrate": 0.625
+    }
+   }
+  },
+  {
+   "team": 3256,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 179.07,
+    "stats": {
+     "start": 193.59,
+     "pre_elim": 168.4,
+     "mean": 159.51,
+     "max": 193.59
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 8,
+     "losses": 4,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.6667,
+     "rps": 43,
+     "rps_per_match": 3.5833,
+     "rank": 13,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 3,
+     "losses": 2,
+     "ties": 0,
+     "count": 5,
+     "winrate": 0.6,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 11,
+     "losses": 6,
+     "ties": 0,
+     "count": 17,
+     "winrate": 0.6471
+    }
+   }
+  },
+  {
+   "team": 581,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 209.9,
+    "stats": {
+     "start": 195.03,
+     "pre_elim": 212.13,
+     "mean": 207.61,
+     "max": 212.54
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 8,
+     "losses": 4,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.6667,
+     "rps": 44,
+     "rps_per_match": 3.6667,
+     "rank": 9,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 1,
+     "losses": 2,
+     "ties": 0,
+     "count": 3,
+     "winrate": 0.3333333333333333,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 9,
+     "losses": 6,
+     "ties": 0,
+     "count": 15,
+     "winrate": 0.6
+    }
+   }
+  },
+  {
+   "team": 841,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 190.52,
+    "stats": {
+     "start": 158.87,
+     "pre_elim": 193.73,
+     "mean": 184.01,
+     "max": 198.84
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 5,
+     "losses": 7,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.4167,
+     "rps": 35,
+     "rps_per_match": 2.9167,
+     "rank": 24,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 1,
+     "losses": 2,
+     "ties": 0,
+     "count": 3,
+     "winrate": 0.3333333333333333,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 6,
+     "losses": 9,
+     "ties": 0,
+     "count": 15,
+     "winrate": 0.4
+    }
+   }
+  },
+  {
+   "team": 971,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 116.33,
+    "stats": {
+     "start": 71.56,
+     "pre_elim": 108.09,
+     "mean": 99.51,
+     "max": 118.4
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 7,
+     "losses": 5,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.5833,
+     "rps": 37,
+     "rps_per_match": 3.0833,
+     "rank": 21,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 3,
+     "losses": 2,
+     "ties": 0,
+     "count": 5,
+     "winrate": 0.6,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 10,
+     "losses": 7,
+     "ties": 0,
+     "count": 17,
+     "winrate": 0.5882
+    }
+   }
+  },
+  {
+   "team": 1868,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 175.72,
+    "stats": {
+     "start": 145.61,
+     "pre_elim": 171.25,
+     "mean": 162.86,
+     "max": 175.46
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 6,
+     "losses": 6,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.5,
+     "rps": 34,
+     "rps_per_match": 2.8333,
+     "rank": 27,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 0,
+     "losses": 2,
+     "ties": 0,
+     "count": 2,
+     "winrate": 0.0,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 6,
+     "losses": 8,
+     "ties": 0,
+     "count": 14,
+     "winrate": 0.4286
+    }
+   }
+  },
+  {
+   "team": 972,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 169.55,
+    "stats": {
+     "start": 167.46,
+     "pre_elim": 167.27,
+     "mean": 164.31,
+     "max": 172.23
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 9,
+     "losses": 3,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.75,
+     "rps": 47,
+     "rps_per_match": 3.9167,
+     "rank": 7,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 3,
+     "losses": 2,
+     "ties": 0,
+     "count": 5,
+     "winrate": 0.6,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 12,
+     "losses": 5,
+     "ties": 0,
+     "count": 17,
+     "winrate": 0.7059
+    }
+   }
+  },
+  {
+   "team": 846,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 162.58,
+    "stats": {
+     "start": 152.44,
+     "pre_elim": 160.39,
+     "mean": 161.44,
+     "max": 166.29
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 7,
+     "losses": 5,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.5833,
+     "rps": 39,
+     "rps_per_match": 3.25,
+     "rank": 18,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 1,
+     "losses": 2,
+     "ties": 0,
+     "count": 3,
+     "winrate": 0.3333333333333333,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 8,
+     "losses": 7,
+     "ties": 0,
+     "count": 15,
+     "winrate": 0.5333
+    }
+   }
+  },
+  {
+   "team": 4698,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 190.0,
+    "stats": {
+     "start": 161.4,
+     "pre_elim": 192.12,
+     "mean": 174.58,
+     "max": 195.46
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 7,
+     "losses": 5,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.5833,
+     "rps": 39,
+     "rps_per_match": 3.25,
+     "rank": 19,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 0,
+     "losses": 2,
+     "ties": 0,
+     "count": 2,
+     "winrate": 0.0,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 7,
+     "losses": 7,
+     "ties": 0,
+     "count": 14,
+     "winrate": 0.5
+    }
+   }
+  },
+  {
+   "team": 604,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 202.58,
+    "stats": {
+     "start": 233.4,
+     "pre_elim": 197.26,
+     "mean": 207.6,
+     "max": 233.62
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 7,
+     "losses": 5,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.5833,
+     "rps": 36,
+     "rps_per_match": 3.0,
+     "rank": 23,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 0,
+     "losses": 2,
+     "ties": 0,
+     "count": 2,
+     "winrate": 0.0,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 7,
+     "losses": 7,
+     "ties": 0,
+     "count": 14,
+     "winrate": 0.5
+    }
+   }
+  },
+  {
+   "team": 6238,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 114.37,
+    "stats": {
+     "start": 99.67,
+     "pre_elim": 125.01,
+     "mean": 123.42,
+     "max": 132.42
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 7,
+     "losses": 5,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.5833,
+     "rps": 41,
+     "rps_per_match": 3.4167,
+     "rank": 15,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 5,
+     "losses": 1,
+     "ties": 0,
+     "count": 6,
+     "winrate": 0.8333333333333334,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 12,
+     "losses": 6,
+     "ties": 0,
+     "count": 18,
+     "winrate": 0.6667
+    }
+   }
+  },
+  {
+   "team": 3045,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 200.97,
+    "stats": {
+     "start": 142.37,
+     "pre_elim": 206.11,
+     "mean": 192.52,
+     "max": 215.93
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 9,
+     "losses": 3,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.75,
+     "rps": 47,
+     "rps_per_match": 3.9167,
+     "rank": 5,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 1,
+     "losses": 2,
+     "ties": 0,
+     "count": 3,
+     "winrate": 0.3333333333333333,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 10,
+     "losses": 5,
+     "ties": 0,
+     "count": 15,
+     "winrate": 0.6667
+    }
+   }
+  },
+  {
+   "team": 254,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 343.41,
+    "stats": {
+     "start": 331.71,
+     "pre_elim": 355.71,
+     "mean": 348.86,
+     "max": 361.46
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 12,
+     "losses": 0,
+     "ties": 0,
+     "count": 12,
+     "winrate": 1.0,
+     "rps": 60,
+     "rps_per_match": 5.0,
+     "rank": 1,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 5,
+     "losses": 1,
+     "ties": 0,
+     "count": 6,
+     "winrate": 0.8333333333333334,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 17,
+     "losses": 1,
+     "ties": 0,
+     "count": 18,
+     "winrate": 0.9444
+    }
+   }
+  },
+  {
+   "team": 2813,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 175.21,
+    "stats": {
+     "start": 174.82,
+     "pre_elim": 176.7,
+     "mean": 176.12,
+     "max": 182.66
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 8,
+     "losses": 4,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.6667,
+     "rps": 43,
+     "rps_per_match": 3.5833,
+     "rank": 10,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 0,
+     "losses": 2,
+     "ties": 0,
+     "count": 2,
+     "winrate": 0.0,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 8,
+     "losses": 6,
+     "ties": 0,
+     "count": 14,
+     "winrate": 0.5714
+    }
+   }
+  },
+  {
+   "team": 9470,
+   "event": "2026cancmp",
+   "type": "district_cmp",
+   "week": 6,
+   "status": "Completed",
+   "epa": {
+    "total_points": 253.69,
+    "stats": {
+     "start": 228.21,
+     "pre_elim": 245.13,
+     "mean": 252.07,
+     "max": 266.32
+    }
+   },
+   "record": {
+    "qual": {
+     "wins": 11,
+     "losses": 1,
+     "ties": 0,
+     "count": 12,
+     "winrate": 0.9167,
+     "rps": 55,
+     "rps_per_match": 4.5833,
+     "rank": 2,
+     "num_teams": 60
+    },
+    "elim": {
+     "wins": 4,
+     "losses": 3,
+     "ties": 0,
+     "count": 7,
+     "winrate": 0.5714285714285714,
+     "alliance": null,
+     "is_captain": null
+    },
+    "total": {
+     "wins": 15,
+     "losses": 4,
+     "ties": 0,
+     "count": 19,
+     "winrate": 0.7895
+    }
+   }
+  }
+ ],
+ "team_matches": [
+  {
+   "match": "2026cancmp_qm4",
+   "event": "2026cancmp",
+   "team": 6305,
+   "alliance": "red",
+   "time": 1775851080,
+   "elim": false,
+   "status": "Completed",
+   "epa": 48.93,
+   "post_epa": 62.29
+  },
+  {
+   "match": "2026cancmp_qm4",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1775851080,
+   "elim": false,
+   "status": "Completed",
+   "epa": 331.71,
+   "post_epa": 345.06
+  },
+  {
+   "match": "2026cancmp_qm4",
+   "event": "2026cancmp",
+   "team": 1671,
+   "alliance": "red",
+   "time": 1775851080,
+   "elim": false,
+   "status": "Completed",
+   "epa": 56.06,
+   "post_epa": 69.41
+  },
+  {
+   "match": "2026cancmp_qm4",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "blue",
+   "time": 1775851080,
+   "elim": false,
+   "status": "Completed",
+   "epa": 358.72,
+   "post_epa": 335.0
+  },
+  {
+   "match": "2026cancmp_qm4",
+   "event": "2026cancmp",
+   "team": 3256,
+   "alliance": "blue",
+   "time": 1775851080,
+   "elim": false,
+   "status": "Completed",
+   "epa": 193.59,
+   "post_epa": 169.87
+  },
+  {
+   "match": "2026cancmp_qm4",
+   "event": "2026cancmp",
+   "team": 972,
+   "alliance": "blue",
+   "time": 1775851080,
+   "elim": false,
+   "status": "Completed",
+   "epa": 167.46,
+   "post_epa": 143.74
+  },
+  {
+   "match": "2026cancmp_qm13",
+   "event": "2026cancmp",
+   "team": 115,
+   "alliance": "red",
+   "time": 1775856240,
+   "elim": false,
+   "status": "Completed",
+   "epa": 85.22,
+   "post_epa": 87.84
+  },
+  {
+   "match": "2026cancmp_qm13",
+   "event": "2026cancmp",
+   "team": 7419,
+   "alliance": "red",
+   "time": 1775856240,
+   "elim": false,
+   "status": "Completed",
+   "epa": 102.47,
+   "post_epa": 105.09
+  },
+  {
+   "match": "2026cancmp_qm13",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1775856240,
+   "elim": false,
+   "status": "Completed",
+   "epa": 345.06,
+   "post_epa": 347.68
+  },
+  {
+   "match": "2026cancmp_qm13",
+   "event": "2026cancmp",
+   "team": 1868,
+   "alliance": "blue",
+   "time": 1775856240,
+   "elim": false,
+   "status": "Completed",
+   "epa": 151.66,
+   "post_epa": 145.98
+  },
+  {
+   "match": "2026cancmp_qm13",
+   "event": "2026cancmp",
+   "team": 7137,
+   "alliance": "blue",
+   "time": 1775856240,
+   "elim": false,
+   "status": "Completed",
+   "epa": 65.99,
+   "post_epa": 60.31
+  },
+  {
+   "match": "2026cancmp_qm13",
+   "event": "2026cancmp",
+   "team": 6418,
+   "alliance": "blue",
+   "time": 1775856240,
+   "elim": false,
+   "status": "Completed",
+   "epa": 86.54,
+   "post_epa": 80.86
+  },
+  {
+   "match": "2026cancmp_qm25",
+   "event": "2026cancmp",
+   "team": 6962,
+   "alliance": "red",
+   "time": 1775862000,
+   "elim": false,
+   "status": "Completed",
+   "epa": 140.78,
+   "post_epa": 126.58
+  },
+  {
+   "match": "2026cancmp_qm25",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1775862000,
+   "elim": false,
+   "status": "Completed",
+   "epa": 347.68,
+   "post_epa": 333.48
+  },
+  {
+   "match": "2026cancmp_qm25",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "red",
+   "time": 1775862000,
+   "elim": false,
+   "status": "Completed",
+   "epa": 316.49,
+   "post_epa": 302.29
+  },
+  {
+   "match": "2026cancmp_qm25",
+   "event": "2026cancmp",
+   "team": 6665,
+   "alliance": "blue",
+   "time": 1775862000,
+   "elim": false,
+   "status": "Completed",
+   "epa": 9.76,
+   "post_epa": 16.48
+  },
+  {
+   "match": "2026cancmp_qm25",
+   "event": "2026cancmp",
+   "team": 6238,
+   "alliance": "blue",
+   "time": 1775862000,
+   "elim": false,
+   "status": "Completed",
+   "epa": 121.33,
+   "post_epa": 128.05
+  },
+  {
+   "match": "2026cancmp_qm25",
+   "event": "2026cancmp",
+   "team": 1072,
+   "alliance": "blue",
+   "time": 1775862000,
+   "elim": false,
+   "status": "Completed",
+   "epa": 62.11,
+   "post_epa": 68.83
+  },
+  {
+   "match": "2026cancmp_qm34",
+   "event": "2026cancmp",
+   "team": 192,
+   "alliance": "red",
+   "time": 1775866320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 49.06,
+   "post_epa": 52.61
+  },
+  {
+   "match": "2026cancmp_qm34",
+   "event": "2026cancmp",
+   "team": 3598,
+   "alliance": "red",
+   "time": 1775866320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 50.76,
+   "post_epa": 54.31
+  },
+  {
+   "match": "2026cancmp_qm34",
+   "event": "2026cancmp",
+   "team": 3501,
+   "alliance": "red",
+   "time": 1775866320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 110.88,
+   "post_epa": 114.43
+  },
+  {
+   "match": "2026cancmp_qm34",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "blue",
+   "time": 1775866320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 333.48,
+   "post_epa": 343.97
+  },
+  {
+   "match": "2026cancmp_qm34",
+   "event": "2026cancmp",
+   "team": 2204,
+   "alliance": "blue",
+   "time": 1775866320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 41.28,
+   "post_epa": 51.77
+  },
+  {
+   "match": "2026cancmp_qm34",
+   "event": "2026cancmp",
+   "team": 972,
+   "alliance": "blue",
+   "time": 1775866320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 152.95,
+   "post_epa": 163.44
+  },
+  {
+   "match": "2026cancmp_qm41",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1775923560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 343.97,
+   "post_epa": 341.38
+  },
+  {
+   "match": "2026cancmp_qm41",
+   "event": "2026cancmp",
+   "team": 3598,
+   "alliance": "red",
+   "time": 1775923560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 54.31,
+   "post_epa": 51.73
+  },
+  {
+   "match": "2026cancmp_qm41",
+   "event": "2026cancmp",
+   "team": 8033,
+   "alliance": "red",
+   "time": 1775923560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 83.53,
+   "post_epa": 80.94
+  },
+  {
+   "match": "2026cancmp_qm41",
+   "event": "2026cancmp",
+   "team": 841,
+   "alliance": "blue",
+   "time": 1775923560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 181.73,
+   "post_epa": 183.56
+  },
+  {
+   "match": "2026cancmp_qm41",
+   "event": "2026cancmp",
+   "team": 1671,
+   "alliance": "blue",
+   "time": 1775923560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 92.99,
+   "post_epa": 94.82
+  },
+  {
+   "match": "2026cancmp_qm41",
+   "event": "2026cancmp",
+   "team": 846,
+   "alliance": "blue",
+   "time": 1775923560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 159.78,
+   "post_epa": 161.61
+  },
+  {
+   "match": "2026cancmp_qm53",
+   "event": "2026cancmp",
+   "team": 8048,
+   "alliance": "red",
+   "time": 1775929320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 125.15,
+   "post_epa": 128.52
+  },
+  {
+   "match": "2026cancmp_qm53",
+   "event": "2026cancmp",
+   "team": 6814,
+   "alliance": "red",
+   "time": 1775929320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 26.31,
+   "post_epa": 29.68
+  },
+  {
+   "match": "2026cancmp_qm53",
+   "event": "2026cancmp",
+   "team": 2135,
+   "alliance": "red",
+   "time": 1775929320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 110.0,
+   "post_epa": 113.37
+  },
+  {
+   "match": "2026cancmp_qm53",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "blue",
+   "time": 1775929320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 341.38,
+   "post_epa": 348.31
+  },
+  {
+   "match": "2026cancmp_qm53",
+   "event": "2026cancmp",
+   "team": 7667,
+   "alliance": "blue",
+   "time": 1775929320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 92.81,
+   "post_epa": 99.74
+  },
+  {
+   "match": "2026cancmp_qm53",
+   "event": "2026cancmp",
+   "team": 1323,
+   "alliance": "blue",
+   "time": 1775929320,
+   "elim": false,
+   "status": "Completed",
+   "epa": 310.87,
+   "post_epa": 317.8
+  },
+  {
+   "match": "2026cancmp_qm61",
+   "event": "2026cancmp",
+   "team": 581,
+   "alliance": "red",
+   "time": 1775933160,
+   "elim": false,
+   "status": "Completed",
+   "epa": 212.54,
+   "post_epa": 207.83
+  },
+  {
+   "match": "2026cancmp_qm61",
+   "event": "2026cancmp",
+   "team": 192,
+   "alliance": "red",
+   "time": 1775933160,
+   "elim": false,
+   "status": "Completed",
+   "epa": 55.3,
+   "post_epa": 50.59
+  },
+  {
+   "match": "2026cancmp_qm61",
+   "event": "2026cancmp",
+   "team": 1323,
+   "alliance": "red",
+   "time": 1775933160,
+   "elim": false,
+   "status": "Completed",
+   "epa": 317.8,
+   "post_epa": 313.09
+  },
+  {
+   "match": "2026cancmp_qm61",
+   "event": "2026cancmp",
+   "team": 5507,
+   "alliance": "blue",
+   "time": 1775933160,
+   "elim": false,
+   "status": "Completed",
+   "epa": 132.4,
+   "post_epa": 129.27
+  },
+  {
+   "match": "2026cancmp_qm61",
+   "event": "2026cancmp",
+   "team": 9470,
+   "alliance": "blue",
+   "time": 1775933160,
+   "elim": false,
+   "status": "Completed",
+   "epa": 259.21,
+   "post_epa": 256.08
+  },
+  {
+   "match": "2026cancmp_qm61",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "blue",
+   "time": 1775933160,
+   "elim": false,
+   "status": "Completed",
+   "epa": 348.31,
+   "post_epa": 345.18
+  },
+  {
+   "match": "2026cancmp_qm76",
+   "event": "2026cancmp",
+   "team": 5817,
+   "alliance": "red",
+   "time": 1775943960,
+   "elim": false,
+   "status": "Completed",
+   "epa": 84.45,
+   "post_epa": 80.32
+  },
+  {
+   "match": "2026cancmp_qm76",
+   "event": "2026cancmp",
+   "team": 1072,
+   "alliance": "red",
+   "time": 1775943960,
+   "elim": false,
+   "status": "Completed",
+   "epa": 62.29,
+   "post_epa": 58.17
+  },
+  {
+   "match": "2026cancmp_qm76",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1775943960,
+   "elim": false,
+   "status": "Completed",
+   "epa": 345.18,
+   "post_epa": 341.05
+  },
+  {
+   "match": "2026cancmp_qm76",
+   "event": "2026cancmp",
+   "team": 3045,
+   "alliance": "blue",
+   "time": 1775943960,
+   "elim": false,
+   "status": "Completed",
+   "epa": 215.93,
+   "post_epa": 199.83
+  },
+  {
+   "match": "2026cancmp_qm76",
+   "event": "2026cancmp",
+   "team": 1967,
+   "alliance": "blue",
+   "time": 1775943960,
+   "elim": false,
+   "status": "Completed",
+   "epa": 81.53,
+   "post_epa": 65.43
+  },
+  {
+   "match": "2026cancmp_qm76",
+   "event": "2026cancmp",
+   "team": 604,
+   "alliance": "blue",
+   "time": 1775943960,
+   "elim": false,
+   "status": "Completed",
+   "epa": 203.08,
+   "post_epa": 186.98
+  },
+  {
+   "match": "2026cancmp_qm89",
+   "event": "2026cancmp",
+   "team": 971,
+   "alliance": "red",
+   "time": 1775950200,
+   "elim": false,
+   "status": "Completed",
+   "epa": 102.57,
+   "post_epa": 105.49
+  },
+  {
+   "match": "2026cancmp_qm89",
+   "event": "2026cancmp",
+   "team": 6962,
+   "alliance": "red",
+   "time": 1775950200,
+   "elim": false,
+   "status": "Completed",
+   "epa": 114.8,
+   "post_epa": 117.73
+  },
+  {
+   "match": "2026cancmp_qm89",
+   "event": "2026cancmp",
+   "team": 6305,
+   "alliance": "red",
+   "time": 1775950200,
+   "elim": false,
+   "status": "Completed",
+   "epa": 47.73,
+   "post_epa": 50.65
+  },
+  {
+   "match": "2026cancmp_qm89",
+   "event": "2026cancmp",
+   "team": 2073,
+   "alliance": "blue",
+   "time": 1775950200,
+   "elim": false,
+   "status": "Completed",
+   "epa": 141.46,
+   "post_epa": 150.21
+  },
+  {
+   "match": "2026cancmp_qm89",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "blue",
+   "time": 1775950200,
+   "elim": false,
+   "status": "Completed",
+   "epa": 341.05,
+   "post_epa": 349.8
+  },
+  {
+   "match": "2026cancmp_qm89",
+   "event": "2026cancmp",
+   "team": 2813,
+   "alliance": "blue",
+   "time": 1775950200,
+   "elim": false,
+   "status": "Completed",
+   "epa": 169.22,
+   "post_epa": 177.97
+  },
+  {
+   "match": "2026cancmp_qm96",
+   "event": "2026cancmp",
+   "team": 4990,
+   "alliance": "red",
+   "time": 1775953560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 13.09,
+   "post_epa": 9.79
+  },
+  {
+   "match": "2026cancmp_qm96",
+   "event": "2026cancmp",
+   "team": 6662,
+   "alliance": "red",
+   "time": 1775953560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 42.33,
+   "post_epa": 39.03
+  },
+  {
+   "match": "2026cancmp_qm96",
+   "event": "2026cancmp",
+   "team": 253,
+   "alliance": "red",
+   "time": 1775953560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 59.14,
+   "post_epa": 55.83
+  },
+  {
+   "match": "2026cancmp_qm96",
+   "event": "2026cancmp",
+   "team": 5104,
+   "alliance": "blue",
+   "time": 1775953560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 105.51,
+   "post_epa": 111.67
+  },
+  {
+   "match": "2026cancmp_qm96",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "blue",
+   "time": 1775953560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 349.8,
+   "post_epa": 355.96
+  },
+  {
+   "match": "2026cancmp_qm96",
+   "event": "2026cancmp",
+   "team": 6238,
+   "alliance": "blue",
+   "time": 1775953560,
+   "elim": false,
+   "status": "Completed",
+   "epa": 115.37,
+   "post_epa": 121.52
+  },
+  {
+   "match": "2026cancmp_qm107",
+   "event": "2026cancmp",
+   "team": 701,
+   "alliance": "red",
+   "time": 1776013800,
+   "elim": false,
+   "status": "Completed",
+   "epa": 63.07,
+   "post_epa": 62.83
+  },
+  {
+   "match": "2026cancmp_qm107",
+   "event": "2026cancmp",
+   "team": 846,
+   "alliance": "red",
+   "time": 1776013800,
+   "elim": false,
+   "status": "Completed",
+   "epa": 160.63,
+   "post_epa": 160.39
+  },
+  {
+   "match": "2026cancmp_qm107",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1776013800,
+   "elim": false,
+   "status": "Completed",
+   "epa": 355.96,
+   "post_epa": 355.71
+  },
+  {
+   "match": "2026cancmp_qm107",
+   "event": "2026cancmp",
+   "team": 3257,
+   "alliance": "blue",
+   "time": 1776013800,
+   "elim": false,
+   "status": "Completed",
+   "epa": 123.71,
+   "post_epa": 131.49
+  },
+  {
+   "match": "2026cancmp_qm107",
+   "event": "2026cancmp",
+   "team": 766,
+   "alliance": "blue",
+   "time": 1776013800,
+   "elim": false,
+   "status": "Completed",
+   "epa": 50.8,
+   "post_epa": 58.58
+  },
+  {
+   "match": "2026cancmp_qm107",
+   "event": "2026cancmp",
+   "team": 5026,
+   "alliance": "blue",
+   "time": 1776013800,
+   "elim": false,
+   "status": "Completed",
+   "epa": 187.82,
+   "post_epa": 195.6
+  },
+  {
+   "match": "2026cancmp_qm120",
+   "event": "2026cancmp",
+   "team": 5419,
+   "alliance": "red",
+   "time": 1776020040,
+   "elim": false,
+   "status": "Completed",
+   "epa": 41.14,
+   "post_epa": 45.1
+  },
+  {
+   "match": "2026cancmp_qm120",
+   "event": "2026cancmp",
+   "team": 4135,
+   "alliance": "red",
+   "time": 1776020040,
+   "elim": false,
+   "status": "Completed",
+   "epa": 37.71,
+   "post_epa": 41.68
+  },
+  {
+   "match": "2026cancmp_qm120",
+   "event": "2026cancmp",
+   "team": 2813,
+   "alliance": "red",
+   "time": 1776020040,
+   "elim": false,
+   "status": "Completed",
+   "epa": 176.7,
+   "post_epa": 180.67
+  },
+  {
+   "match": "2026cancmp_qm120",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "blue",
+   "time": 1776020040,
+   "elim": false,
+   "status": "Completed",
+   "epa": 355.71,
+   "post_epa": 360.82
+  },
+  {
+   "match": "2026cancmp_qm120",
+   "event": "2026cancmp",
+   "team": 3970,
+   "alliance": "blue",
+   "time": 1776020040,
+   "elim": false,
+   "status": "Completed",
+   "epa": 113.91,
+   "post_epa": 119.02
+  },
+  {
+   "match": "2026cancmp_qm120",
+   "event": "2026cancmp",
+   "team": 841,
+   "alliance": "blue",
+   "time": 1776020040,
+   "elim": false,
+   "status": "Completed",
+   "epa": 193.73,
+   "post_epa": 198.84
+  },
+  {
+   "match": "2026cancmp_sf1m1",
+   "event": "2026cancmp",
+   "team": 6238,
+   "alliance": "red",
+   "time": 1776026100,
+   "elim": true,
+   "status": "Completed",
+   "epa": 131.78,
+   "post_epa": 132.42
+  },
+  {
+   "match": "2026cancmp_sf1m1",
+   "event": "2026cancmp",
+   "team": 1323,
+   "alliance": "red",
+   "time": 1776026100,
+   "elim": true,
+   "status": "Completed",
+   "epa": 332.7,
+   "post_epa": 333.34
+  },
+  {
+   "match": "2026cancmp_sf1m1",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1776026100,
+   "elim": true,
+   "status": "Completed",
+   "epa": 360.82,
+   "post_epa": 361.46
+  },
+  {
+   "match": "2026cancmp_sf1m1",
+   "event": "2026cancmp",
+   "team": 2073,
+   "alliance": "blue",
+   "time": 1776026100,
+   "elim": true,
+   "status": "Completed",
+   "epa": 156.86,
+   "post_epa": 160.87
+  },
+  {
+   "match": "2026cancmp_sf1m1",
+   "event": "2026cancmp",
+   "team": 1868,
+   "alliance": "blue",
+   "time": 1776026100,
+   "elim": true,
+   "status": "Completed",
+   "epa": 171.46,
+   "post_epa": 175.46
+  },
+  {
+   "match": "2026cancmp_sf1m1",
+   "event": "2026cancmp",
+   "team": 604,
+   "alliance": "blue",
+   "time": 1776026100,
+   "elim": true,
+   "status": "Completed",
+   "epa": 198.32,
+   "post_epa": 202.33
+  },
+  {
+   "match": "2026cancmp_sf2m1",
+   "event": "2026cancmp",
+   "team": 846,
+   "alliance": "red",
+   "time": 1776026640,
+   "elim": true,
+   "status": "Completed",
+   "epa": 163.72,
+   "post_epa": 164.54
+  },
+  {
+   "match": "2026cancmp_sf2m1",
+   "event": "2026cancmp",
+   "team": 3045,
+   "alliance": "red",
+   "time": 1776026640,
+   "elim": true,
+   "status": "Completed",
+   "epa": 202.11,
+   "post_epa": 202.93
+  },
+  {
+   "match": "2026cancmp_sf2m1",
+   "event": "2026cancmp",
+   "team": 581,
+   "alliance": "red",
+   "time": 1776026640,
+   "elim": true,
+   "status": "Completed",
+   "epa": 211.04,
+   "post_epa": 211.86
+  },
+  {
+   "match": "2026cancmp_sf2m1",
+   "event": "2026cancmp",
+   "team": 971,
+   "alliance": "blue",
+   "time": 1776026640,
+   "elim": true,
+   "status": "Completed",
+   "epa": 113.77,
+   "post_epa": 114.28
+  },
+  {
+   "match": "2026cancmp_sf2m1",
+   "event": "2026cancmp",
+   "team": 3256,
+   "alliance": "blue",
+   "time": 1776026640,
+   "elim": true,
+   "status": "Completed",
+   "epa": 176.52,
+   "post_epa": 177.02
+  },
+  {
+   "match": "2026cancmp_sf2m1",
+   "event": "2026cancmp",
+   "team": 972,
+   "alliance": "blue",
+   "time": 1776026640,
+   "elim": true,
+   "status": "Completed",
+   "epa": 166.99,
+   "post_epa": 167.49
+  },
+  {
+   "match": "2026cancmp_sf3m1",
+   "event": "2026cancmp",
+   "team": 6665,
+   "alliance": "red",
+   "time": 1776027180,
+   "elim": true,
+   "status": "Completed",
+   "epa": 25.73,
+   "post_epa": 29.06
+  },
+  {
+   "match": "2026cancmp_sf3m1",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "red",
+   "time": 1776027180,
+   "elim": true,
+   "status": "Completed",
+   "epa": 271.45,
+   "post_epa": 274.78
+  },
+  {
+   "match": "2026cancmp_sf3m1",
+   "event": "2026cancmp",
+   "team": 9470,
+   "alliance": "red",
+   "time": 1776027180,
+   "elim": true,
+   "status": "Completed",
+   "epa": 250.82,
+   "post_epa": 254.15
+  },
+  {
+   "match": "2026cancmp_sf3m1",
+   "event": "2026cancmp",
+   "team": 6962,
+   "alliance": "blue",
+   "time": 1776027180,
+   "elim": true,
+   "status": "Completed",
+   "epa": 110.99,
+   "post_epa": 109.1
+  },
+  {
+   "match": "2026cancmp_sf3m1",
+   "event": "2026cancmp",
+   "team": 2813,
+   "alliance": "blue",
+   "time": 1776027180,
+   "elim": true,
+   "status": "Completed",
+   "epa": 180.67,
+   "post_epa": 178.77
+  },
+  {
+   "match": "2026cancmp_sf3m1",
+   "event": "2026cancmp",
+   "team": 4698,
+   "alliance": "blue",
+   "time": 1776027180,
+   "elim": true,
+   "status": "Completed",
+   "epa": 195.46,
+   "post_epa": 193.56
+  },
+  {
+   "match": "2026cancmp_sf4m1",
+   "event": "2026cancmp",
+   "team": 6036,
+   "alliance": "red",
+   "time": 1776027720,
+   "elim": true,
+   "status": "Completed",
+   "epa": 191.66,
+   "post_epa": 190.35
+  },
+  {
+   "match": "2026cancmp_sf4m1",
+   "event": "2026cancmp",
+   "team": 3501,
+   "alliance": "red",
+   "time": 1776027720,
+   "elim": true,
+   "status": "Completed",
+   "epa": 137.63,
+   "post_epa": 136.31
+  },
+  {
+   "match": "2026cancmp_sf4m1",
+   "event": "2026cancmp",
+   "team": 5940,
+   "alliance": "red",
+   "time": 1776027720,
+   "elim": true,
+   "status": "Completed",
+   "epa": 216.0,
+   "post_epa": 214.69
+  },
+  {
+   "match": "2026cancmp_sf4m1",
+   "event": "2026cancmp",
+   "team": 8,
+   "alliance": "blue",
+   "time": 1776027720,
+   "elim": true,
+   "status": "Completed",
+   "epa": 159.3,
+   "post_epa": 157.85
+  },
+  {
+   "match": "2026cancmp_sf4m1",
+   "event": "2026cancmp",
+   "team": 841,
+   "alliance": "blue",
+   "time": 1776027720,
+   "elim": true,
+   "status": "Completed",
+   "epa": 198.84,
+   "post_epa": 197.39
+  },
+  {
+   "match": "2026cancmp_sf4m1",
+   "event": "2026cancmp",
+   "team": 5026,
+   "alliance": "blue",
+   "time": 1776027720,
+   "elim": true,
+   "status": "Completed",
+   "epa": 187.06,
+   "post_epa": 185.61
+  },
+  {
+   "match": "2026cancmp_sf5m1",
+   "event": "2026cancmp",
+   "team": 2073,
+   "alliance": "red",
+   "time": 1776028260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 160.87,
+   "post_epa": 161.12
+  },
+  {
+   "match": "2026cancmp_sf5m1",
+   "event": "2026cancmp",
+   "team": 1868,
+   "alliance": "red",
+   "time": 1776028260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 175.46,
+   "post_epa": 175.72
+  },
+  {
+   "match": "2026cancmp_sf5m1",
+   "event": "2026cancmp",
+   "team": 604,
+   "alliance": "red",
+   "time": 1776028260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 202.33,
+   "post_epa": 202.58
+  },
+  {
+   "match": "2026cancmp_sf5m1",
+   "event": "2026cancmp",
+   "team": 971,
+   "alliance": "blue",
+   "time": 1776028260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 114.28,
+   "post_epa": 116.53
+  },
+  {
+   "match": "2026cancmp_sf5m1",
+   "event": "2026cancmp",
+   "team": 3256,
+   "alliance": "blue",
+   "time": 1776028260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 177.02,
+   "post_epa": 179.27
+  },
+  {
+   "match": "2026cancmp_sf5m1",
+   "event": "2026cancmp",
+   "team": 972,
+   "alliance": "blue",
+   "time": 1776028260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 167.49,
+   "post_epa": 169.74
+  },
+  {
+   "match": "2026cancmp_sf6m1",
+   "event": "2026cancmp",
+   "team": 6962,
+   "alliance": "red",
+   "time": 1776028800,
+   "elim": true,
+   "status": "Completed",
+   "epa": 109.1,
+   "post_epa": 105.54
+  },
+  {
+   "match": "2026cancmp_sf6m1",
+   "event": "2026cancmp",
+   "team": 2813,
+   "alliance": "red",
+   "time": 1776028800,
+   "elim": true,
+   "status": "Completed",
+   "epa": 178.77,
+   "post_epa": 175.21
+  },
+  {
+   "match": "2026cancmp_sf6m1",
+   "event": "2026cancmp",
+   "team": 4698,
+   "alliance": "red",
+   "time": 1776028800,
+   "elim": true,
+   "status": "Completed",
+   "epa": 193.56,
+   "post_epa": 190.0
+  },
+  {
+   "match": "2026cancmp_sf6m1",
+   "event": "2026cancmp",
+   "team": 6036,
+   "alliance": "blue",
+   "time": 1776028800,
+   "elim": true,
+   "status": "Completed",
+   "epa": 190.35,
+   "post_epa": 190.2
+  },
+  {
+   "match": "2026cancmp_sf6m1",
+   "event": "2026cancmp",
+   "team": 3501,
+   "alliance": "blue",
+   "time": 1776028800,
+   "elim": true,
+   "status": "Completed",
+   "epa": 136.31,
+   "post_epa": 136.17
+  },
+  {
+   "match": "2026cancmp_sf6m1",
+   "event": "2026cancmp",
+   "team": 5940,
+   "alliance": "blue",
+   "time": 1776028800,
+   "elim": true,
+   "status": "Completed",
+   "epa": 214.69,
+   "post_epa": 214.55
+  },
+  {
+   "match": "2026cancmp_sf7m1",
+   "event": "2026cancmp",
+   "team": 6238,
+   "alliance": "red",
+   "time": 1776029340,
+   "elim": true,
+   "status": "Completed",
+   "epa": 132.42,
+   "post_epa": 131.72
+  },
+  {
+   "match": "2026cancmp_sf7m1",
+   "event": "2026cancmp",
+   "team": 1323,
+   "alliance": "red",
+   "time": 1776029340,
+   "elim": true,
+   "status": "Completed",
+   "epa": 333.34,
+   "post_epa": 332.64
+  },
+  {
+   "match": "2026cancmp_sf7m1",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1776029340,
+   "elim": true,
+   "status": "Completed",
+   "epa": 361.46,
+   "post_epa": 360.77
+  },
+  {
+   "match": "2026cancmp_sf7m1",
+   "event": "2026cancmp",
+   "team": 846,
+   "alliance": "blue",
+   "time": 1776029340,
+   "elim": true,
+   "status": "Completed",
+   "epa": 164.54,
+   "post_epa": 163.47
+  },
+  {
+   "match": "2026cancmp_sf7m1",
+   "event": "2026cancmp",
+   "team": 3045,
+   "alliance": "blue",
+   "time": 1776029340,
+   "elim": true,
+   "status": "Completed",
+   "epa": 202.93,
+   "post_epa": 201.86
+  },
+  {
+   "match": "2026cancmp_sf7m1",
+   "event": "2026cancmp",
+   "team": 581,
+   "alliance": "blue",
+   "time": 1776029340,
+   "elim": true,
+   "status": "Completed",
+   "epa": 211.86,
+   "post_epa": 210.79
+  },
+  {
+   "match": "2026cancmp_sf8m1",
+   "event": "2026cancmp",
+   "team": 6665,
+   "alliance": "red",
+   "time": 1776029880,
+   "elim": true,
+   "status": "Completed",
+   "epa": 29.06,
+   "post_epa": 26.15
+  },
+  {
+   "match": "2026cancmp_sf8m1",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "red",
+   "time": 1776029880,
+   "elim": true,
+   "status": "Completed",
+   "epa": 274.78,
+   "post_epa": 271.87
+  },
+  {
+   "match": "2026cancmp_sf8m1",
+   "event": "2026cancmp",
+   "team": 9470,
+   "alliance": "red",
+   "time": 1776029880,
+   "elim": true,
+   "status": "Completed",
+   "epa": 254.15,
+   "post_epa": 251.24
+  },
+  {
+   "match": "2026cancmp_sf8m1",
+   "event": "2026cancmp",
+   "team": 8,
+   "alliance": "blue",
+   "time": 1776029880,
+   "elim": true,
+   "status": "Completed",
+   "epa": 157.85,
+   "post_epa": 154.01
+  },
+  {
+   "match": "2026cancmp_sf8m1",
+   "event": "2026cancmp",
+   "team": 841,
+   "alliance": "blue",
+   "time": 1776029880,
+   "elim": true,
+   "status": "Completed",
+   "epa": 197.39,
+   "post_epa": 193.55
+  },
+  {
+   "match": "2026cancmp_sf8m1",
+   "event": "2026cancmp",
+   "team": 5026,
+   "alliance": "blue",
+   "time": 1776029880,
+   "elim": true,
+   "status": "Completed",
+   "epa": 185.61,
+   "post_epa": 181.77
+  },
+  {
+   "match": "2026cancmp_sf9m1",
+   "event": "2026cancmp",
+   "team": 846,
+   "alliance": "red",
+   "time": 1776030420,
+   "elim": true,
+   "status": "Completed",
+   "epa": 163.47,
+   "post_epa": 162.58
+  },
+  {
+   "match": "2026cancmp_sf9m1",
+   "event": "2026cancmp",
+   "team": 3045,
+   "alliance": "red",
+   "time": 1776030420,
+   "elim": true,
+   "status": "Completed",
+   "epa": 201.86,
+   "post_epa": 200.97
+  },
+  {
+   "match": "2026cancmp_sf9m1",
+   "event": "2026cancmp",
+   "team": 581,
+   "alliance": "red",
+   "time": 1776030420,
+   "elim": true,
+   "status": "Completed",
+   "epa": 210.79,
+   "post_epa": 209.9
+  },
+  {
+   "match": "2026cancmp_sf9m1",
+   "event": "2026cancmp",
+   "team": 6036,
+   "alliance": "blue",
+   "time": 1776030420,
+   "elim": true,
+   "status": "Completed",
+   "epa": 190.2,
+   "post_epa": 190.7
+  },
+  {
+   "match": "2026cancmp_sf9m1",
+   "event": "2026cancmp",
+   "team": 3501,
+   "alliance": "blue",
+   "time": 1776030420,
+   "elim": true,
+   "status": "Completed",
+   "epa": 136.17,
+   "post_epa": 136.66
+  },
+  {
+   "match": "2026cancmp_sf9m1",
+   "event": "2026cancmp",
+   "team": 5940,
+   "alliance": "blue",
+   "time": 1776030420,
+   "elim": true,
+   "status": "Completed",
+   "epa": 214.55,
+   "post_epa": 215.04
+  },
+  {
+   "match": "2026cancmp_sf10m1",
+   "event": "2026cancmp",
+   "team": 8,
+   "alliance": "red",
+   "time": 1776030960,
+   "elim": true,
+   "status": "Completed",
+   "epa": 154.01,
+   "post_epa": 150.98
+  },
+  {
+   "match": "2026cancmp_sf10m1",
+   "event": "2026cancmp",
+   "team": 841,
+   "alliance": "red",
+   "time": 1776030960,
+   "elim": true,
+   "status": "Completed",
+   "epa": 193.55,
+   "post_epa": 190.52
+  },
+  {
+   "match": "2026cancmp_sf10m1",
+   "event": "2026cancmp",
+   "team": 5026,
+   "alliance": "red",
+   "time": 1776030960,
+   "elim": true,
+   "status": "Completed",
+   "epa": 181.77,
+   "post_epa": 178.74
+  },
+  {
+   "match": "2026cancmp_sf10m1",
+   "event": "2026cancmp",
+   "team": 971,
+   "alliance": "blue",
+   "time": 1776030960,
+   "elim": true,
+   "status": "Completed",
+   "epa": 116.53,
+   "post_epa": 117.09
+  },
+  {
+   "match": "2026cancmp_sf10m1",
+   "event": "2026cancmp",
+   "team": 3256,
+   "alliance": "blue",
+   "time": 1776030960,
+   "elim": true,
+   "status": "Completed",
+   "epa": 179.27,
+   "post_epa": 179.84
+  },
+  {
+   "match": "2026cancmp_sf10m1",
+   "event": "2026cancmp",
+   "team": 972,
+   "alliance": "blue",
+   "time": 1776030960,
+   "elim": true,
+   "status": "Completed",
+   "epa": 169.74,
+   "post_epa": 170.31
+  },
+  {
+   "match": "2026cancmp_sf11m1",
+   "event": "2026cancmp",
+   "team": 6238,
+   "alliance": "red",
+   "time": 1776031680,
+   "elim": true,
+   "status": "Completed",
+   "epa": 131.72,
+   "post_epa": 127.23
+  },
+  {
+   "match": "2026cancmp_sf11m1",
+   "event": "2026cancmp",
+   "team": 1323,
+   "alliance": "red",
+   "time": 1776031680,
+   "elim": true,
+   "status": "Completed",
+   "epa": 332.64,
+   "post_epa": 328.15
+  },
+  {
+   "match": "2026cancmp_sf11m1",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1776031680,
+   "elim": true,
+   "status": "Completed",
+   "epa": 360.77,
+   "post_epa": 356.28
+  },
+  {
+   "match": "2026cancmp_sf11m1",
+   "event": "2026cancmp",
+   "team": 6665,
+   "alliance": "blue",
+   "time": 1776031680,
+   "elim": true,
+   "status": "Completed",
+   "epa": 26.15,
+   "post_epa": 25.57
+  },
+  {
+   "match": "2026cancmp_sf11m1",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "blue",
+   "time": 1776031680,
+   "elim": true,
+   "status": "Completed",
+   "epa": 271.87,
+   "post_epa": 271.29
+  },
+  {
+   "match": "2026cancmp_sf11m1",
+   "event": "2026cancmp",
+   "team": 9470,
+   "alliance": "blue",
+   "time": 1776031680,
+   "elim": true,
+   "status": "Completed",
+   "epa": 251.24,
+   "post_epa": 250.65
+  },
+  {
+   "match": "2026cancmp_sf12m1",
+   "event": "2026cancmp",
+   "team": 971,
+   "alliance": "red",
+   "time": 1776032220,
+   "elim": true,
+   "status": "Completed",
+   "epa": 117.09,
+   "post_epa": 118.4
+  },
+  {
+   "match": "2026cancmp_sf12m1",
+   "event": "2026cancmp",
+   "team": 3256,
+   "alliance": "red",
+   "time": 1776032220,
+   "elim": true,
+   "status": "Completed",
+   "epa": 179.84,
+   "post_epa": 181.14
+  },
+  {
+   "match": "2026cancmp_sf12m1",
+   "event": "2026cancmp",
+   "team": 972,
+   "alliance": "red",
+   "time": 1776032220,
+   "elim": true,
+   "status": "Completed",
+   "epa": 170.31,
+   "post_epa": 171.62
+  },
+  {
+   "match": "2026cancmp_sf12m1",
+   "event": "2026cancmp",
+   "team": 6036,
+   "alliance": "blue",
+   "time": 1776032220,
+   "elim": true,
+   "status": "Completed",
+   "epa": 190.7,
+   "post_epa": 189.55
+  },
+  {
+   "match": "2026cancmp_sf12m1",
+   "event": "2026cancmp",
+   "team": 3501,
+   "alliance": "blue",
+   "time": 1776032220,
+   "elim": true,
+   "status": "Completed",
+   "epa": 136.66,
+   "post_epa": 135.52
+  },
+  {
+   "match": "2026cancmp_sf12m1",
+   "event": "2026cancmp",
+   "team": 5940,
+   "alliance": "blue",
+   "time": 1776032220,
+   "elim": true,
+   "status": "Completed",
+   "epa": 215.04,
+   "post_epa": 213.89
+  },
+  {
+   "match": "2026cancmp_sf13m1",
+   "event": "2026cancmp",
+   "team": 6665,
+   "alliance": "red",
+   "time": 1776033480,
+   "elim": true,
+   "status": "Completed",
+   "epa": 25.57,
+   "post_epa": 27.87
+  },
+  {
+   "match": "2026cancmp_sf13m1",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "red",
+   "time": 1776033480,
+   "elim": true,
+   "status": "Completed",
+   "epa": 271.29,
+   "post_epa": 273.59
+  },
+  {
+   "match": "2026cancmp_sf13m1",
+   "event": "2026cancmp",
+   "team": 9470,
+   "alliance": "red",
+   "time": 1776033480,
+   "elim": true,
+   "status": "Completed",
+   "epa": 250.65,
+   "post_epa": 252.95
+  },
+  {
+   "match": "2026cancmp_sf13m1",
+   "event": "2026cancmp",
+   "team": 971,
+   "alliance": "blue",
+   "time": 1776033480,
+   "elim": true,
+   "status": "Completed",
+   "epa": 118.4,
+   "post_epa": 116.33
+  },
+  {
+   "match": "2026cancmp_sf13m1",
+   "event": "2026cancmp",
+   "team": 3256,
+   "alliance": "blue",
+   "time": 1776033480,
+   "elim": true,
+   "status": "Completed",
+   "epa": 181.14,
+   "post_epa": 179.07
+  },
+  {
+   "match": "2026cancmp_sf13m1",
+   "event": "2026cancmp",
+   "team": 972,
+   "alliance": "blue",
+   "time": 1776033480,
+   "elim": true,
+   "status": "Completed",
+   "epa": 171.62,
+   "post_epa": 169.55
+  },
+  {
+   "match": "2026cancmp_f1m1",
+   "event": "2026cancmp",
+   "team": 6238,
+   "alliance": "red",
+   "time": 1776034740,
+   "elim": true,
+   "status": "Completed",
+   "epa": 127.23,
+   "post_epa": 123.13
+  },
+  {
+   "match": "2026cancmp_f1m1",
+   "event": "2026cancmp",
+   "team": 1323,
+   "alliance": "red",
+   "time": 1776034740,
+   "elim": true,
+   "status": "Completed",
+   "epa": 328.15,
+   "post_epa": 324.05
+  },
+  {
+   "match": "2026cancmp_f1m1",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1776034740,
+   "elim": true,
+   "status": "Completed",
+   "epa": 356.28,
+   "post_epa": 352.17
+  },
+  {
+   "match": "2026cancmp_f1m1",
+   "event": "2026cancmp",
+   "team": 6665,
+   "alliance": "blue",
+   "time": 1776034740,
+   "elim": true,
+   "status": "Completed",
+   "epa": 27.87,
+   "post_epa": 29.86
+  },
+  {
+   "match": "2026cancmp_f1m1",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "blue",
+   "time": 1776034740,
+   "elim": true,
+   "status": "Completed",
+   "epa": 273.59,
+   "post_epa": 275.58
+  },
+  {
+   "match": "2026cancmp_f1m1",
+   "event": "2026cancmp",
+   "team": 9470,
+   "alliance": "blue",
+   "time": 1776034740,
+   "elim": true,
+   "status": "Completed",
+   "epa": 252.95,
+   "post_epa": 254.95
+  },
+  {
+   "match": "2026cancmp_f1m2",
+   "event": "2026cancmp",
+   "team": 6238,
+   "alliance": "red",
+   "time": 1776036000,
+   "elim": true,
+   "status": "Completed",
+   "epa": 123.13,
+   "post_epa": 119.63
+  },
+  {
+   "match": "2026cancmp_f1m2",
+   "event": "2026cancmp",
+   "team": 1323,
+   "alliance": "red",
+   "time": 1776036000,
+   "elim": true,
+   "status": "Completed",
+   "epa": 324.05,
+   "post_epa": 320.55
+  },
+  {
+   "match": "2026cancmp_f1m2",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1776036000,
+   "elim": true,
+   "status": "Completed",
+   "epa": 352.17,
+   "post_epa": 348.68
+  },
+  {
+   "match": "2026cancmp_f1m2",
+   "event": "2026cancmp",
+   "team": 6665,
+   "alliance": "blue",
+   "time": 1776036000,
+   "elim": true,
+   "status": "Completed",
+   "epa": 29.86,
+   "post_epa": 29.43
+  },
+  {
+   "match": "2026cancmp_f1m2",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "blue",
+   "time": 1776036000,
+   "elim": true,
+   "status": "Completed",
+   "epa": 275.58,
+   "post_epa": 275.15
+  },
+  {
+   "match": "2026cancmp_f1m2",
+   "event": "2026cancmp",
+   "team": 9470,
+   "alliance": "blue",
+   "time": 1776036000,
+   "elim": true,
+   "status": "Completed",
+   "epa": 254.95,
+   "post_epa": 254.51
+  },
+  {
+   "match": "2026cancmp_f1m3",
+   "event": "2026cancmp",
+   "team": 6238,
+   "alliance": "red",
+   "time": 1776037260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 119.63,
+   "post_epa": 114.37
+  },
+  {
+   "match": "2026cancmp_f1m3",
+   "event": "2026cancmp",
+   "team": 1323,
+   "alliance": "red",
+   "time": 1776037260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 320.55,
+   "post_epa": 315.29
+  },
+  {
+   "match": "2026cancmp_f1m3",
+   "event": "2026cancmp",
+   "team": 254,
+   "alliance": "red",
+   "time": 1776037260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 348.68,
+   "post_epa": 343.41
+  },
+  {
+   "match": "2026cancmp_f1m3",
+   "event": "2026cancmp",
+   "team": 6665,
+   "alliance": "blue",
+   "time": 1776037260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 29.43,
+   "post_epa": 28.61
+  },
+  {
+   "match": "2026cancmp_f1m3",
+   "event": "2026cancmp",
+   "team": 1678,
+   "alliance": "blue",
+   "time": 1776037260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 275.15,
+   "post_epa": 274.32
+  },
+  {
+   "match": "2026cancmp_f1m3",
+   "event": "2026cancmp",
+   "team": 9470,
+   "alliance": "blue",
+   "time": 1776037260,
+   "elim": true,
+   "status": "Completed",
+   "epa": 254.51,
+   "post_epa": 253.69
+  }
+ ]
+}

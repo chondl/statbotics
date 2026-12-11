@@ -4,20 +4,27 @@ export const PROD = process.env.PROD === "True";
 // BACKEND_URL / BUCKET_URL, if provided via env (inlined at build time through
 // next.config.js), override the PROD/local defaults. Used for staging, which
 // points at its own Cloud Run backend and its own GCS bucket.
+// BACKEND_URL is the mirror's server. Pages never read data from it: only the two
+// server exceptions (src/api/serverExceptions.ts) and the API reference page
+// (src/pages/docs/rest.tsx) use it, held there by tests/guards.test.mjs.
 export const BACKEND_URL =
   process.env.BACKEND_URL ||
   (PROD ? "https://api.statbotics.io/v3/site" : "http://127.0.0.1:8000/v3/site");
 
-export const BUCKET_URL =
-  process.env.BUCKET_URL ||
-  (PROD
-    ? "https://storage.googleapis.com/site_v1"
-    : "https://storage.googleapis.com/site_dev_v1");
+// The prepared files, in Cloudflare's storage. A file's URL is
+// `${BUCKET_URL}/${key}.bin` (src/api/core/resolve.ts).
+export const BUCKET_URL = process.env.BUCKET_URL || "https://data-statbotics.popcornpenguins.com";
+
+// The public API's base address, as shown on the API page.
+export const PUBLIC_API_URL = "https://api-statbotics.popcornpenguins.com/v3";
+
+// The repository's address, in one place: the issues link, the source link and
+// the API page's changes list all use it.
+export const REPO_URL = "https://github.com/chondl/statbotics";
 
 export const TBA_API_KEY = "XeUIxlvO4CPc44NlLE3ncevDg7bAhp6CRy6zC9M2aQb2zGfys0M30eKwavFJSEJr";
 
 export const CURR_YEAR = 2027;
-export const DISABLE_GCS = false;
 
 // 9970 to 9999 are placeholder teams
 export const PLACEHOLDER_TEAMS = Array.from({ length: 30 }, (_, i) => 9970 + i);

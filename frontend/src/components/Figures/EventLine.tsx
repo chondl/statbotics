@@ -5,7 +5,6 @@ import { GiPodium } from "react-icons/gi";
 import Select from "react-select";
 
 import { getTeamEventTeamMatches } from "../../api/event";
-import { BACKEND_URL } from "../../constants";
 import { APITeamEvent, APITeamMatch } from "../../types/api";
 import { classnames, formatTeamNumber, log, round } from "../../utils";
 import { multiSelectStyles } from "../multiSelect";

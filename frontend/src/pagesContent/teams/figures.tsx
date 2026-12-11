@@ -1,6 +1,7 @@
 import React from "react";
 
 import YearLineChart from "../../components/Figures/YearLine";
+import TitleLine from "../../components/Help/TitleLine";
 import { TeamYearsData } from "../../types/data";
 
 const FigureSection = ({ year, data }: { year: number; data: TeamYearsData }) => {
@@ -13,7 +14,12 @@ const FigureSection = ({ year, data }: { year: number; data: TeamYearsData }) =>
 
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
-      <div className="w-full text-2xl font-bold mb-4">Team EPA Over Time</div>
+      <div className="w-full mb-4">
+        <TitleLine
+          title={<span className="text-2xl font-bold">Team EPA Over Time</span>}
+          panel="teams.figures"
+        />
+      </div>
       <YearLineChart year={year} teamYears={data.team_years} teams={lineData} />
     </div>
   );

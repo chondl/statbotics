@@ -4,7 +4,10 @@ import React, { useCallback, useContext, useEffect, useState } from "react";
 
 import { useRouter } from "next/router";
 
+import { Fetched } from "../../api/core/fetched";
+import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getYearEvents } from "../../api/events";
+import DataStatus from "../../components/DataStatus";
 import { validateFilters } from "../../components/filter";
 import SiteLayout from "../../layouts/siteLayout";
 import { AppContext } from "../../pagesContent/context";
@@ -15,7 +18,10 @@ import { EventsData } from "../../types/data";
 const InnerPage = () => {
   const { eventDataDict, setEventDataDict, year, setYear } = useContext(AppContext);
   const data: EventsData | undefined = eventDataDict[year];
-  const [error, setError] = useState(false);
+  // Failed reads by the season they were read for: a read that answers after the page has
+  // moved to another season never shows there.
+  const [missingByYear, setMissingByYear] = useState<ByKey<Fetched<EventsData>>>({});
+  const missing = resultAt(missingByYear, String(year));
 
   const router = useRouter();
   const { year: queryYear, week, country, state, district, search } = router.query;
@@ -53,30 +59,30 @@ const InnerPage = () => {
   }, [queryYear, year, setYear, getFilters]);
 
   useEffect(() => {
-    setError(false);
-  }, [year]);
-
-  useEffect(() => {
     const getDataForYear = async (year: number) => {
-      if (eventDataDict[year] || error) {
+      if (eventDataDict[year] || missingByYear[year]) {
         return;
       }
 
-      const data: EventsData = await getYearEvents(year);
+      const result = await getYearEvents(year);
 
-      if (!data) {
-        setError(true);
+      if (result.status !== "ok") {
+        setMissingByYear((prev) => withResult(prev, String(year), result));
       } else {
-        setEventDataDict((prev) => ({ ...prev, [year]: data }));
+        setEventDataDict((prev) => ({ ...prev, [year]: result.data }));
       }
     };
 
     getDataForYear(year);
-  }, [eventDataDict, setEventDataDict, year, error]);
+  }, [eventDataDict, setEventDataDict, year, missingByYear]);
 
   return (
     <PageLayout title="Events" year={year} setYear={setYear}>
-      <Tabs data={data} error={error} filters={filters} setFilters={setFilters} />
+      {missing ? (
+        <DataStatus result={missing} />
+      ) : (
+        <Tabs data={data} error={false} filters={filters} setFilters={setFilters} />
+      )}
     </PageLayout>
   );
 };

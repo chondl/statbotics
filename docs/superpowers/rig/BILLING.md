@@ -399,10 +399,38 @@ for this before assuming a regression.
 
 ## Cloudflare Workers: the second meter, and it DOES scale with requests
 
+**What runs a Worker now.** The site's pages no longer do:
+
+| Address | Served by | Runs a Worker per request? |
+|---|---|---|
+| `statbotics.popcornpenguins.com` (the static site) | assets-only Worker `statbotics-site`, no script | **No** |
+| `preview-statbotics.popcornpenguins.com` | the same | **No** |
+| `data-statbotics.popcornpenguins.com` (prepared files) | R2 bucket `statbotics-site`, custom domain | **No** |
+| `api-statbotics.popcornpenguins.com` | `statbotics-proxy` → the mirror's server | Yes |
+| `blobs-statbotics.popcornpenguins.com` (old prepared-file address) | `statbotics-blob-proxy` → Google's storage | Yes |
+| `statbotics.iterativerefinement.com`, `api-statbotics.iterativerefinement.com`, `blobs-statbotics.iterativerefinement.com` | the legacy account's `statbotics-proxy` and `statbotics-blob-proxy` | Yes |
+
+A page view of the static site therefore bills no Worker, except the two
+filtered tabs (Noteworthy, Upcoming Matches) which call the API address. The
+Worker meter now counts API clients (including the pollers below), old open
+tabs on the old prepared-file address, and the legacy addresses. This holds
+only while the site's address routes to `statbotics-site`
+(`make site-route-show`); on the way back (`make site-route-back`) it routes to
+`statbotics-proxy` again and every page request is metered as described
+below. Seen on the real account on Thu 2026-12-10: 200 requests and six page
+loads against an assets-only Worker never appeared in the invocation counts
+([Cloudflare calibration](../specs/2026-12-07-community-round-1/evidence/cloudflare-calibration.md)).
+How the site is hosted and the two things never to add (a script on the
+site's Worker, a Worker route on the data address):
+[DEPLOY.md §10](deploy/DEPLOY.md#10-static-site).
+
+The rest of this section is the record of why: the measurements of
+2026-09-20, when every address ran a Worker.
+
 Added 2026-09-20, after the account tripped the free plan's 100,000
 requests/day cap during Chezy Champs (`2026cc`) and a card had to be added.
 
-**Every public hostname of the mirror is a Cloudflare Worker route.** Not just
+**Every public hostname of the mirror was a Cloudflare Worker route.** Not just
 blobs — the frontend and the API too. `deploy.sh` `deploy_cf_target` creates
 them:
 

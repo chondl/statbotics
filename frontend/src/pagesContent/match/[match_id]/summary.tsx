@@ -1,5 +1,6 @@
 import React from "react";
 
+import TitleLine from "../../../components/Help/TitleLine";
 import { MatchData } from "../../../types/data";
 import { classnames } from "../../../utils";
 
@@ -18,7 +19,9 @@ const Summary = ({ data }: { data: MatchData }) => {
 
   return (
     <div className="w-full flex flex-col items-center">
-      <p className="text-3xl lg:text-3xl mt-8 mb-4">Summary</p>
+      <div className="w-full mt-8 mb-4">
+        <TitleLine title={<p className="text-3xl lg:text-3xl">Summary</p>} panel="match" centered />
+      </div>
       <div className="w-full flex flex-col md:flex-row justify-center gap-4 md:gap-16">
         <div className="flex flex-col items-center">
           <div className="flex text-3xl">

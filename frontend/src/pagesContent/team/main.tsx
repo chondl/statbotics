@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
-import Image from "next/image";
-import Link from "next/link";
-
-import { getTeamYear } from "../../api/team";
+import { Fetched } from "../../api/core/fetched";
+import { Failure, RETRY_FAILED_MS, withoutKey } from "../../api/core/failedReads";
+import { ByKey, resultAt, withResult } from "../../api/core/keyed";
+import { getTeam, getTeamYear } from "../../api/team";
+import DataStatus from "../../components/DataStatus";
+import { FollowButton } from "../../components/FollowButton";
+import { QuickLinks, teamLinks } from "../../components/QuickLinks";
+import { TeamIcon } from "../../components/TeamIcon";
 import { CURR_YEAR } from "../../constants";
-import { TeamYearData, TeamYearRedirect } from "../../types/data";
+import { TeamYearData } from "../../types/data";
 import { formatTeamNumber } from "../../utils";
 import PageLayout from "../shared/layout";
 import NotFound from "../shared/notFound";
@@ -18,53 +22,67 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   const [prevYear, _setPrevYear] = useState(paramYear);
   const [year, _setYear] = useState(paramYear);
 
+  // Reads by the team and season they were read for ("254/2026"): a read that answers
+  // after the page has moved to another team or season never shows there. A failed read
+  // is kept for RETRY_FAILED_MS, or until the visitor chooses the season again.
+  const keyOf = useCallback((y: number) => `${team}/${y}`, [team]);
+  const [dataByKey, setDataByKey] = useState<ByKey<TeamYearData>>({});
+  const [missingByKey, setMissingByKey] = useState<ByKey<Failure<Fetched<TeamYearData>>>>({});
+
   const setYear = useCallback(
     (newYear: number) => {
+      setMissingByKey((prev) => withoutKey(prev, keyOf(newYear)));
       _setPrevYear(year);
       _setYear(newYear);
     },
-    [year]
+    [year, keyOf]
   );
-
-  const [teamYearDataDict, setTeamYearDataDict] = useState<{
-    [key: number]: TeamYearData | undefined;
-  }>({});
-
-  useEffect(() => {
-    setTeamYearDataDict({});
-  }, [team]);
+  const shownTeam = useRef(team);
+  shownTeam.current = team;
 
   useEffect(() => {
     const _getTeamYearDataForYear = async (team: number, year: number) => {
-      if (teamYearDataDict[year]) {
+      const key = `${team}/${year}`;
+      if (dataByKey[key] || missingByKey[key]) {
         return;
       }
 
-      const data = await getTeamYear(team, year);
-      if (!data) return;
+      const result = await getTeamYear(team, year);
+      if (result.status === "missing") {
+        const failure = { result, at: Date.now() };
+        setMissingByKey((prev) => withResult(prev, key, failure));
+        // Read again after the interval: drop the failure, which runs this effect again.
+        window.setTimeout(
+          () => setMissingByKey((prev) => (prev[key] === failure ? withoutKey(prev, key) : prev)),
+          RETRY_FAILED_MS
+        );
+        return;
+      }
 
-      if (!("team_year" in data)) {
+      if (result.status === "not_found") {
         // No data for this year (e.g. before rookie year); redirect to most recent valid year
-        const redirect = data as TeamYearRedirect;
-        const lastActiveYear = redirect.team_active_years?.last_active_year;
-        if (lastActiveYear && year !== lastActiveYear) {
+        const teamResult = await getTeam(team);
+        const years = teamResult.status === "ok" ? teamResult.data.team_years : [];
+        const lastActiveYear = years.length ? Math.max(...years.map((ty) => ty.year)) : null;
+        if (shownTeam.current === team && lastActiveYear && year !== lastActiveYear) {
           setYear(lastActiveYear);
         }
         return;
       }
 
-      setTeamYearDataDict((prev) => ({ ...prev, [year]: data as TeamYearData }));
+      setDataByKey((prev) => withResult(prev, key, result.data));
     };
 
     if (!isNaN(team) && year >= 2002 && year <= CURR_YEAR) {
       _getTeamYearDataForYear(team, year);
     }
-  }, [team, year, teamYearDataDict, setYear]);
+  }, [team, year, dataByKey, missingByKey, setYear]);
 
-  const teamYearData = teamYearDataDict?.[year];
-  const fallbackTeamYearData = teamYearDataDict?.[prevYear];
+  const teamYearData = resultAt(dataByKey, keyOf(year)) ?? undefined;
+  const fallbackTeamYearData = resultAt(dataByKey, keyOf(prevYear)) ?? undefined;
+  const missing = resultAt(missingByKey, keyOf(year))?.result ?? null;
 
-  if (!teamYearData && !fallbackTeamYearData) {
+  if (!missing && !teamYearData && !fallbackTeamYearData) {
     return <NotFound type="Team" />;
   }
 
@@ -79,7 +97,7 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   ).reverse();
 
   // remembers name when selecting a year without data
-  const teamName = Object.values(teamYearDataDict).find((data) => data?.team_year?.team === team)
+  const teamName = Object.values(dataByKey).find((data) => data?.team_year?.team === team)
     ?.team_year?.name;
 
   return (
@@ -90,18 +108,24 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
       years={yearOptions}
       includeSummary
     >
-      <div className="w-full flex items-center justify-center mb-4">
+      <div className="w-full flex flex-wrap items-center justify-center mb-4 gap-4 px-2">
+        {teamName && (
+          <span className="flex">
+            <TeamIcon
+              team={team}
+              year={year >= 2002 && year <= CURR_YEAR ? year : CURR_YEAR}
+              size={40}
+            />
+          </span>
+        )}
         <div className="text-2xl lg:text-3xl">{teamName}</div>
-        <Link
-          href={`https://www.thebluealliance.com/team/${formatTeamNumber(team)}`}
-          rel="noopener noreferrer"
-          target="_blank"
-          className="ml-4"
-        >
-          <Image src="/tba.png" alt="TBA" width={28} height={28} />
-        </Link>
+        <QuickLinks links={teamLinks(team, year)} />
+        <FollowButton kind="team" id={team} />
       </div>
-      {year >= 2002 && year <= CURR_YEAR ? (
+      {missing && !teamYearData ? (
+        // The status line under the year menu, so the visitor can move to another season.
+        <DataStatus result={missing} />
+      ) : year >= 2002 && year <= CURR_YEAR ? (
         <Tabs
           teamNum={team}
           year={year}

@@ -1,6 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 
+import { Fetched } from "../../api/core/fetched";
+import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getNoteworthyMatches } from "../../api/matches";
+import { getFilteredNoteworthyMatches } from "../../api/serverExceptions";
+import CaHalfNote from "../../components/CaHalfNote";
+import DataStatus from "../../components/DataStatus";
+import HelpButton from "../../components/Help/HelpButton";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
 import { APIMatch } from "../../types/api";
@@ -29,7 +35,9 @@ const NoteworthySection = ({
   accessor,
   redAccessor,
   blueAccessor,
+  help,
 }: {
+  help?: React.ReactNode;
   year: number;
   matches: APIMatch[];
   mainHeader: string;
@@ -52,6 +60,7 @@ const NoteworthySection = ({
             {more ? "Show Less" : "Show More"}
           </button>
         )}
+        {help && <div className="ml-auto">{help}</div>}
       </div>
       <div className="flex overflow-x-scroll scrollbar-hide">
         <div className="min-w-[100px] md:min-w-[135px] flex flex-col border-2 border-gray-300">
@@ -111,49 +120,45 @@ const NoteworthyMatches = ({
   filters: { [key: string]: any };
   setFilters: (filters: { [key: string]: any }) => void;
 }) => {
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(false);
-  const [data, setData] = useState<MatchData>(null);
-
-  const [currYear, setCurrYear] = useState(-1);
-  const [currFilters, setCurrFilters] = useState({});
-
   const actualFilters: { [key: string]: any } = Object.keys(defaultFilters).reduce(
     (acc, key) => ({ ...acc, [key]: filters[key] || defaultFilters[key] }),
     {}
   );
 
+  // Results by the season and filters they were read for, so a read that answers after
+  // the visitor has moved on never shows under the new choice.
+  const key = `${year}|${JSON.stringify(actualFilters)}`;
+  const [results, setResults] = useState<ByKey<Fetched<unknown>>>({});
+  const requested = useRef<Set<string>>(new Set());
+  const result = resultAt(results, key);
+  const loading = result === null;
+  const error = result !== null && result.status !== "ok";
+  const data: MatchData | null = result?.status === "ok" ? (result.data as MatchData) : null;
+
   useEffect(() => {
-    if (year === currYear && JSON.stringify(currFilters) === JSON.stringify(actualFilters)) {
+    if (requested.current.has(key)) {
       return;
     }
+    requested.current.add(key);
 
-    setLoading(true);
-    getNoteworthyMatches(
-      year,
-      actualFilters.country,
-      actualFilters.state,
-      actualFilters.district,
-      actualFilters.playoff,
-      actualFilters.week
-    ).then((data) => {
-      if (data) {
-        setData(data);
-        setCurrYear(year);
-        setCurrFilters(actualFilters);
-      } else {
-        setError(true);
-      }
-      setLoading(false);
+    const { country, state, district, playoff, week } = actualFilters;
+    const filtered = !!(country || state || district || playoff || week);
+    const request = filtered
+      ? getFilteredNoteworthyMatches(year, {
+          country: country || null,
+          state: state || null,
+          district: district || null,
+          elim: playoff || null,
+          week: week ? Number(week) : null,
+        })
+      : getNoteworthyMatches(year);
+    request.then((fetched: Fetched<unknown>) => {
+      setResults((prev) => withResult(prev, key, fetched));
     });
-  }, [year, actualFilters, currYear, currFilters]);
+  }, [key, year, actualFilters]);
 
   if (error) {
-    return (
-      <div className="w-full flex-grow flex flex-col items-center justify-center">
-        <div className="text-gray-700 mt-4">Error loading data</div>
-      </div>
-    );
+    return <DataStatus result={{ status: "missing", path: `noteworthy_matches/${year}` }} />;
   }
 
   return (
@@ -170,6 +175,7 @@ const NoteworthyMatches = ({
         {data !== null && !loading ? (
           <>
             <NoteworthySection
+              help={<HelpButton panel="matches.noteworthy" />}
               year={year}
               matches={data?.high_score || []}
               mainHeader={year < 2016 ? "Highest Scores" : "Highest Clean Scores"}
@@ -264,6 +270,7 @@ const NoteworthyMatches = ({
           </div>
         )}
       </div>
+      <CaHalfNote district={actualFilters["district"]} year={year} />
     </div>
   );
 };

@@ -22,13 +22,16 @@ NaN→N/A, 2015 elim-winner derivation; see staging.md). Live revisions: api
 
 | Component | URL |
 |-----------|-----|
-| Frontend (PRIMARY) | https://statbotics.popcornpenguins.com |
+| Static site (PRIMARY) | https://statbotics.popcornpenguins.com (assets-only Worker `statbotics-site`, through a Worker route; `make site-route-show`) |
+| Static site, preview | https://preview-statbotics.popcornpenguins.com (always the latest upload) |
+| Prepared files | https://data-statbotics.popcornpenguins.com (R2 bucket `statbotics-site`; `/manifest.bin`) |
 | Backend API (PRIMARY) | https://api-statbotics.popcornpenguins.com |
-| Legacy frontend | https://statbotics.iterativerefinement.com (301 → primary since 2026-08-29) |
+| Legacy site | https://statbotics.iterativerefinement.com (301 → primary since 2026-08-29) |
 | Legacy API alias | https://api-statbotics.iterativerefinement.com (kept for clients that don't follow redirects) |
+| Old prepared-file address | https://blobs-statbotics.popcornpenguins.com (Worker `statbotics-blob-proxy` over the public bucket; kept for old open tabs and other readers) |
 | Public bucket | https://storage.googleapis.com/statbotics-staging-site (`/manifest.json`) |
 | Backend (direct run.app) | https://statbotics-api-630091002690.us-central1.run.app |
-| Frontend (direct run.app) | https://statbotics-web-pp-630091002690.us-central1.run.app |
+| The site's server (direct run.app; unused, the way back) | https://statbotics-web-pp-630091002690.us-central1.run.app |
 
 Health: `curl https://api-statbotics.popcornpenguins.com/info`.
 
@@ -39,15 +42,19 @@ Health: `curl https://api-statbotics.popcornpenguins.com/info`.
 - Cloud SQL: **none** — deleted 2026-07-27 (DB retirement Phase 4). Final dump
   at `gs://statbotics-staging-db-final-export/` (private).
 - Bucket: `statbotics-staging-site` (public read).
-- Cloud Run: `statbotics-api` (2 vCPU / 8Gi), `statbotics-web-pp` (the old
+- Cloud Run: `statbotics-api` (2 vCPU / 8Gi, the mirror's server),
+  `statbotics-web-pp` (the site's server: unused, keeps its last image as the
+  way back, [DEPLOY.md §10](deploy/DEPLOY.md#10-static-site); the old
   `statbotics-web` was deleted 2026-08-29 with the domain migration); jobs
   `statbotics-seed` (db-less stand-up, created on demand by `deploy.sh seed`),
   transient `statbotics-reprocess-{year}` jobs from `make reprocess-year`.
 - Scheduler: `statbotics-update` (every five minutes), `statbotics-gc` (daily 04:30 UTC,
   v2/ GC), `statbotics-tba-sweep` (daily 05:30 UTC), `statbotics-refresh-teams`
   (daily 06:30 UTC), `statbotics-update-icons` (daily 07:30 UTC, the live seasons'
-  icon files). How the tick + read-triggered ping drive EPA recompute:
-  [DATA-REFRESH.md](DATA-REFRESH.md).
+  icon files). How the tick drives EPA recompute (the read-triggered ping is
+  legacy, sent only by the site's server): [DATA-REFRESH.md](DATA-REFRESH.md).
+- Cloudflare: the static site `statbotics-site` (assets-only Worker) and the
+  R2 bucket `statbotics-site`, both in the Popcorn Penguins account.
 
 ## Full-stack env vars (backend `statbotics-api`)
 
@@ -84,10 +91,13 @@ Rebuild one year with `make reprocess-year YEAR=…`; full history via a
 db-less `reset_all_years` — see
 [historical-backfill.md](../deliverables/historical-backfill.md).
 - Cloudflare Workers: `statbotics-proxy` + `statbotics-blob-proxy`, in TWO
-  accounts (3 routes + 3 proxied AAAA records each). PRIMARY zone
-  `popcornpenguins.com` proxies frontend/api/blobs; legacy zone
-  `iterativerefinement.com` 301s its frontend hostname to the primary and
-  proxies its api-/blobs- hostnames to the same shared backend/bucket.
+  accounts. PRIMARY zone `popcornpenguins.com`: the site's address routes to
+  `statbotics-site` (no script runs), the API address to `statbotics-proxy`,
+  the old prepared-file address to `statbotics-blob-proxy`;
+  `preview-statbotics` and `data-statbotics` are custom domains with no
+  Worker route. Legacy zone `iterativerefinement.com` 301s its site hostname
+  to the primary and proxies its api-/blobs- hostnames to the same shared
+  backend/bucket.
 
 ## Secrets
 
@@ -95,23 +105,20 @@ db-less `reset_all_years` — see
   from its environment variable, injected from the operator's Keychain-backed
   environment. Home-directory secret files are fully retired. The variable
   table is in [DEPLOY.md](deploy/DEPLOY.md) §9.
-- Secret Manager: `tba-auth-key`. (`db-password` was deleted with Cloud SQL on
-  2026-07-27.)
-- The backend gets `TBA_AUTH_KEY` (from `tba-auth-key`). Never echo it.
+- Secret Manager: `tba-auth-key`, `r2-access-key-id`, `r2-secret-access-key`.
+  (`db-password` was deleted with Cloud SQL on 2026-07-27.)
+- The backend gets `TBA_AUTH_KEY` (from `tba-auth-key`) and, with the R2
+  mirror on, `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`. Never echo them.
+- `make ship` uploads the static site with `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`
+  and `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` from the environment.
 
 ## Common operations
 
-Rebuild + redeploy backend after a code change on branch `staging`:
-```bash
-cd .worktrees/staging/backend
-gcloud --project=statbotics-staging builds submit \
-  --tag us-central1-docker.pkg.dev/statbotics-staging/statbotics/statbotics-api:latest .
-gcloud --project=statbotics-staging run services update statbotics-api --region=us-central1 \
-  --image us-central1-docker.pkg.dev/statbotics-staging/statbotics/statbotics-api:latest
-```
-Frontend: build `statbotics-web-pp` with build-args `BACKEND_URL`, `BUCKET_URL`,
-`PROD=True` (see `docs/superpowers/rig/deploy/deploy.sh step_images`), then
-`run services update statbotics-web-pp`.
+Deploy after a code change on branch `cph-staging`: `make ship` from
+`docs/superpowers/rig/deploy/` (backend image, the mirror's server, and the
+static site, always together), then `make ship-check`. Never hand-roll
+`gcloud builds submit` / `gcloud run deploy` / `wrangler deploy`; the
+checklist is [DEPLOY.md §2](deploy/DEPLOY.md#2-mandatory-pre-deploy-checklist).
 
 Re-seed (schema + full current-year build + trailing partial cycle):
 ```bash

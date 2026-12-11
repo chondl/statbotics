@@ -2,6 +2,8 @@
 
 import React from "react";
 
+import CaHalfNote from "../../components/CaHalfNote";
+import HelpButton from "../../components/Help/HelpButton";
 import BreakdownTable from "../../components/Table/BreakdownTable";
 import { filterData } from "../../components/filter";
 import { FilterBar } from "../../components/filterBar";
@@ -49,7 +51,9 @@ const EPABreakdownSection = ({
         yearData={data.year}
         data={filterData(data.team_years, actualFilters)}
         csvFilename={`${year}_epa_breakdown.csv`}
+        help={<HelpButton panel="teams.breakdown" />}
       />
+      <CaHalfNote district={actualFilters["district"]} year={year} />
     </div>
   );
 };

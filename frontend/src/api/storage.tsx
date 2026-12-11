@@ -1,209 +1,102 @@
 import { get, set } from "idb-keyval";
 import pako from "pako";
 
-import { BACKEND_URL, BUCKET_URL, CURR_YEAR, DISABLE_GCS } from "../constants";
-import { log, round } from "../utils";
-import { resolveHistEpoch } from "./yearFromPath";
+import { BUCKET_URL, CURR_YEAR } from "../constants";
+import { log } from "../utils";
+import { Fetched } from "./core/fetched";
+import { makeMemo } from "./core/memo";
+import { Reader, makeReader } from "./core/reader";
+import { resolvePath } from "./core/resolve";
+import { yearFromPath } from "./yearFromPath";
 
-export const version = "v5";
+// Every page read is a read of a prepared file in the bucket. Nothing here reaches
+// the server: the two server calls that remain live in serverExceptions.ts.
 
-const MANIFEST_TTL_MS = 60 * 1000;
+export const version = "v6";
 
-interface Manifest {
-  schema?: number;
-  cycle?: string;
-  hist_epoch?: number;
-  hist_epochs?: { [year: string]: number };
-  trailing_year?: number | null;
-  blobs?: { [logicalPath: string]: string };
+export function decompress(buffer: ArrayBuffer | Uint8Array) {
+  const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  return JSON.parse(pako.inflate(bytes, { to: "string" }));
 }
 
-let manifestPromise: { promise: Promise<Manifest | null>; fetchedAt: number } | null = null;
+let reader: Reader | null = null;
 
-async function fetchManifest(): Promise<Manifest | null> {
-  try {
-    const res = await fetch(`${BUCKET_URL}/manifest.json`, { next: { revalidate: 0 } });
-    if (res.ok) {
-      return (await res.json()) as Manifest;
-    }
-  } catch (e) {
-    log("manifest fetch failed", e);
-  }
-  return null;
-}
-
-async function getManifest(): Promise<Manifest | null> {
-  if (DISABLE_GCS) return null;
-  const now = Date.now();
-  if (!manifestPromise || now - manifestPromise.fetchedAt > MANIFEST_TTL_MS) {
-    const promise = fetchManifest();
-    manifestPromise = { promise, fetchedAt: now };
-    // Don't pin every client to the uncached legacy path for a full TTL after one
-    // blipped fetch: drop a null result from the cache so the next call retries.
-    promise.then((manifest) => {
-      if (manifest === null && manifestPromise?.promise === promise) {
-        manifestPromise = null;
-      }
+function getReader(): Reader {
+  if (!reader) {
+    reader = makeReader({
+      fetch: (url, init) => fetch(url, init),
+      bucketUrl: BUCKET_URL,
+      currYear: CURR_YEAR,
+      inflate: (b) => pako.inflate(new Uint8Array(b), { to: "string" }),
+      yearFromPath,
+      now: () => Date.now(),
+      resolvePath,
     });
   }
-  return manifestPromise.promise;
+  return reader;
 }
 
 // A live year refreshes continuously: the current year, or the trailing year
 // while the backend's trailing window is open (manifest.trailing_year).
-export async function isLiveYear(year: number): Promise<boolean> {
-  if (year === CURR_YEAR) return true;
-  const manifest = await getManifest();
-  return year === manifest?.trailing_year;
+export function isLiveYear(year: number): Promise<boolean> {
+  return getReader().isLiveYear(year);
 }
 
-function toLogicalPath(apiPath: string): string {
-  return apiPath.replace(/[?&]/g, ".").replace(/^\//, "");
+// Seconds a copy is kept in IndexedDB: a minute for live years, an hour otherwise.
+export async function ttlForYear(year: number | null): Promise<number> {
+  if (year === null) return 60;
+  return (await isLiveYear(year)) ? 60 : 60 * 60;
 }
 
-function resolveBucketUrl(logicalPath: string, manifest: Manifest | null): string {
-  if (manifest) {
-    const versioned = manifest.blobs?.[logicalPath];
-    if (versioned) {
-      return `${BUCKET_URL}/${versioned}`;
-    }
-    if (manifest.hist_epoch != null) {
-      return `${BUCKET_URL}/hist/${resolveHistEpoch(manifest, logicalPath)}/${logicalPath}`;
-    }
-  }
-  return `${BUCKET_URL}/${logicalPath}?t=${Date.now() / 1000 / 60}`;
-}
-
-async function setWithExpiry(key: string, value: any, ttl: number) {
-  const now = new Date();
-
+async function cacheGet(key: string): Promise<{ data: any; expiry: number } | null> {
   try {
-    await set(`${key}_expiry`, now.getTime() + 1000 * ttl);
-    await set(key, value);
-  } catch (e: any) {
+    const [expiry, data] = await Promise.all([get(`${key}_expiry`), get(key)]);
+    if (!expiry || data === undefined) return null;
+    return { data, expiry };
+  } catch (e) {
+    return null;
+  }
+}
+
+async function cachePut(key: string, data: any, ttlSeconds: number) {
+  try {
+    await set(`${key}_expiry`, Date.now() + 1000 * ttlSeconds);
+    await set(key, data);
+  } catch (e) {
     log("Error setting", e);
   }
 }
 
-async function getWithExpiry(key: string) {
-  const expiry = await get(`${key}_expiry`);
-  if (!expiry) {
-    return null;
-  }
-  const now = new Date();
-  if (now.getTime() > expiry) {
-    return null;
-  }
-  return get(key);
+// Reads a prepared file by logical path, kept in IndexedDB for ttlSeconds. When the
+// bucket cannot be read, a stale copy is served if there is one.
+// Reads of one file on a page share one request (the match page reads its event file
+// for the match and again for the event's alliances and other matches).
+const memo = makeMemo(() => Date.now());
+
+export function readPrepared<T>(path: string, ttlSeconds: number): Promise<Fetched<T>> {
+  return memo.get(path, ttlSeconds, () => readPreparedOnce<T>(path, ttlSeconds));
 }
 
-async function getStale(key: string) {
-  const expiry = await get(`${key}_expiry`);
-  if (!expiry) {
-    return null;
+async function readPreparedOnce<T>(path: string, ttlSeconds: number): Promise<Fetched<T>> {
+  const key = `${version}_${path}`;
+  const cached = await cacheGet(key);
+  if (cached && Date.now() <= cached.expiry) {
+    return { status: "ok", data: cached.data as T };
   }
-  return get(key);
+  const result = await getReader().read<T>(path);
+  if (result.status === "ok") {
+    await cachePut(key, result.data, ttlSeconds);
+    return result;
+  }
+  if (cached) {
+    log(`Served stale cache: ${path}`);
+    return { status: "ok", data: cached.data as T };
+  }
+  return result;
 }
 
-export function decompress(buffer: any) {
-  const strData = pako.inflate(buffer, { to: "string" });
-  const data = JSON.parse(strData);
-  return data;
+// Reads a file at a fixed address (home/…, icons/…). With revalidate, the browser
+// asks the bucket whether its copy is current (`cache: "no-cache"`).
+export function readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>> {
+  return getReader().readFixed<T>(path, opts);
 }
-
-const bucketInFlight: { [logicalPath: string]: Promise<any> } = {};
-
-async function fetchBucketDataImpl(logicalPath: string): Promise<any> {
-  const manifest = await getManifest();
-  const url = resolveBucketUrl(logicalPath, manifest);
-  const res = await fetch(url, { next: { revalidate: 0 } });
-  if (!res.ok) {
-    throw new Error(`Failed to fetch from bucket: ${res.status}`);
-  }
-  return decompress(await res.arrayBuffer());
-}
-
-export async function fetchBucketData(logicalPath: string): Promise<any> {
-  if (!bucketInFlight[logicalPath]) {
-    bucketInFlight[logicalPath] = fetchBucketDataImpl(logicalPath).finally(() => {
-      delete bucketInFlight[logicalPath];
-    });
-  }
-  return bucketInFlight[logicalPath];
-}
-
-const inFlight: { [storageKey: string]: Promise<any> } = {};
-
-async function fetchAndStore(
-  storageKey: string,
-  apiPath: string,
-  checkBucket: boolean,
-  expiry: number
-) {
-  const start = performance.now();
-
-  let buffer = null;
-  try {
-    if (!checkBucket || DISABLE_GCS) {
-      throw new Error("Skip bucket check");
-    }
-    const logicalPath = toLogicalPath(apiPath);
-    const manifest = await getManifest();
-    const url = resolveBucketUrl(logicalPath, manifest);
-    const res = await fetch(url, { next: { revalidate: 0 } });
-    log(`${logicalPath} (bucket) took ${round(performance.now() - start, 0)}ms`);
-    if (res.ok) {
-      buffer = decompress(await res.arrayBuffer());
-    } else {
-      throw new Error(`Failed to fetch from bucket: ${res.status}`);
-    }
-  } catch (e) {
-    try {
-      const res = await fetch(`${BACKEND_URL}${apiPath}`, { next: { revalidate: 0 } });
-      log(`${apiPath} (backend) took ${round(performance.now() - start, 0)}ms`);
-      if (res.ok) {
-        buffer = await res.json();
-      }
-    } catch (apiErr) {
-      log(`${apiPath} (backend) failed`, apiErr);
-    }
-  }
-
-  if (buffer) {
-    await setWithExpiry(storageKey, buffer, expiry);
-    return buffer;
-  }
-}
-
-async function query(
-  storageKey: string,
-  apiPath: string,
-  checkBucket: boolean,
-  minLength: number,
-  expiry: number
-) {
-  const cacheData = await getWithExpiry(storageKey);
-  if (cacheData && (minLength === 0 || cacheData?.length > minLength)) {
-    log(`Used Local Storage: ${storageKey}`);
-    return cacheData;
-  }
-
-  if (!inFlight[storageKey]) {
-    inFlight[storageKey] = fetchAndStore(storageKey, apiPath, checkBucket, expiry).finally(() => {
-      delete inFlight[storageKey];
-    });
-  }
-
-  const buffer = await inFlight[storageKey];
-  if (buffer) {
-    return buffer;
-  }
-
-  const stale = await getStale(storageKey);
-  if (stale && (minLength === 0 || stale?.length > minLength)) {
-    log(`Served stale cache: ${storageKey}`);
-    return stale;
-  }
-}
-
-export default query;

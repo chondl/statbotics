@@ -60,7 +60,7 @@ const Page = () => {
         </Link>
         .
       </p>
-      <h4>Methodology</h4>
+      <h4 id="methodology">Methodology</h4>
       <p>
         Each metric follows the same general framework. First, we generate N random schedules to
         represent the possible schedules that could have been played. I use{" "}

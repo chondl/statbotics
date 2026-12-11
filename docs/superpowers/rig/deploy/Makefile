@@ -157,14 +157,18 @@ require-ship:
 	}
 
 .PHONY: build build-api build-web
-build: require-ship build-api build-web ## (internal — use `make ship`) Build both container images
+build: require-ship build-api ## (internal — use `make ship`) Build the backend image
 
 build-api: require-ship check-deploy-src ## (internal — use `make ship`) Build the backend image
 	cd $(BACKEND_DIR) && $(GC) builds submit --tag $(IMAGE_API) --timeout=1200 .
 
 # BACKEND_URL/BUCKET_URL are inlined into the JS bundle at `next build` time,
 # so the frontend image is domain-specific by construction.
-build-web: require-ship check-deploy-src ## (internal — use `make ship`) Build the frontend image
+# RETIRED with community round 1: the site is a static export (`ship-site`), and
+# the frontend in this branch no longer builds as a `next start` server. The old
+# frontend service keeps its last image as the way back (`make site-route-back`).
+build-web: require-ship check-deploy-src ## (retired) Build the old frontend server image
+	@echo "ERROR: build-web is retired; the site ships with 'make ship' as a static export."; exit 1
 	cfg=$$(mktemp).yaml; \
 	printf 'steps:\n  - name: gcr.io/cloud-builders/docker\n    args: [build, --build-arg=BACKEND_URL=https://$(API_DOMAIN)/v3/site, --build-arg=BUCKET_URL=https://$(BLOB_DOMAIN), --build-arg=PROD=True, -t, $(IMAGE_WEB), .]\nimages: [$(IMAGE_WEB)]\noptions: {machineType: E2_HIGHCPU_8}\n' > $$cfg; \
 	cd $(FRONTEND_DIR) && $(GC) builds submit --config=$$cfg --timeout=1800 .; \
@@ -176,7 +180,7 @@ build-web: require-ship check-deploy-src ## (internal — use `make ship`) Build
 # re-specifies the container and silently drops env vars and secrets that this
 # image-only `services update` preserves.
 .PHONY: deploy deploy-api deploy-web
-deploy: require-ship deploy-api deploy-web ## (internal — use `make ship`) Deploy both images to Cloud Run
+deploy: require-ship deploy-api ## (internal — use `make ship`) Roll the backend service
 
 deploy-api: require-ship ## (internal — use `make ship`) Roll the backend service to the latest image
 	$(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API)
@@ -188,7 +192,7 @@ deploy-web: require-ship ## (internal — use `make ship`) Roll the frontend ser
 # cannot be invoked piecemeal by accident.
 .PHONY: ship
 ship: SHIP := 1
-ship: build deploy ## ⭐ THE ONLY WAY TO DEPLOY: build both images + roll both services
+ship: build deploy ship-site ## ⭐ THE ONLY WAY TO DEPLOY: build the backend image, roll the backend service, build and upload the static site
 
 # ---------------------------- DB RETIREMENT (DONE) ----------------------------
 # There is no database, and no mode flag either. Retirement completed
@@ -473,6 +477,48 @@ cleanup-policy-show: ## Show the live cleanup policy, dry-run flag, and current 
 .PHONY: require-YEAR require-EVENT help
 require-YEAR:
 	@test -n "$(YEAR)" || { echo "ERROR: set YEAR=<year>, e.g. make $(MAKECMDGOALS) YEAR=2025"; exit 1; }
+# ------------------------------ STATIC SITE ----------------------------------
+# The site is a static export hosted by Cloudflare as an assets-only Worker
+# ($(SITE_WORKER): no script, so a request for a file runs and bills no Worker).
+# `ship-site` builds the export from DEPLOY_DIR and uploads it; every address
+# whose route points at $(SITE_WORKER) serves the new files at once.
+# `site-route` points an address's Worker route at a Worker: the cutover from
+# the reverse-proxy Worker to the static site, and the way back, are each one
+# run of it. See DEPLOY.md, "Static site".
+DATA_DOMAIN   ?= data-statbotics.popcornpenguins.com
+PREVIEW_DOMAIN ?= preview-statbotics.popcornpenguins.com
+SITE_DOMAIN   ?= $(FRONTEND_DOMAIN)
+SITE_WORKER   ?= statbotics-site
+PROXY_WORKER  ?= statbotics-proxy
+WRANGLER      ?= npx --yes wrangler@4
+SITE_ROUTE    := python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/site_route.py
+
+.PHONY: export-site ship-site ship-check site-route site-route-show site-route-back
+export-site: check-deploy-src ## Build the static export of the site into frontend/out
+	cd $(DEPLOY_DIR)/frontend && BACKEND_URL=https://$(API_DOMAIN)/v3/site \
+	  BUCKET_URL=https://$(DATA_DOMAIN) PROD=True \
+	  NODE_OPTIONS=--max_old_space_size=3072 yarn export
+
+ship-site: export-site ## Upload the static export to Cloudflare (Worker $(SITE_WORKER)); it keeps the preview address as its own
+	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN is not set"; exit 1; }
+	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }
+	cd $(DEPLOY_DIR)/frontend && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
+	  CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
+	  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN)
+
+ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
+	python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/ship_check.py --site https://$(SITE_DOMAIN) \
+	  --api-host $(API_DOMAIN) --workers
+
+site-route-show: ## Show which Worker serves the site's address
+	$(SITE_ROUTE) show $(FRONTEND_DOMAIN)
+
+site-route: ## Serve the site's address from the static site (the cutover). Undo with `make site-route-back`
+	$(SITE_ROUTE) point $(FRONTEND_DOMAIN) $(SITE_WORKER)
+
+site-route-back: ## Serve the site's address from the reverse-proxy Worker and the old frontend service again
+	$(SITE_ROUTE) point $(FRONTEND_DOMAIN) $(PROXY_WORKER)
+
 require-EVENT:
 	@test -n "$(EVENT)" || { echo "ERROR: set EVENT=<key>, e.g. make $(MAKECMDGOALS) EVENT=2026iri"; exit 1; }
 

@@ -1,30 +1,21 @@
-import { APITeamMatch, APITeamYear, APIYear } from "../types/api";
-import query, { isLiveYear, version } from "./storage";
+import { CURR_YEAR } from "../constants";
+import { APITeamMatch } from "../types/api";
+import { TeamYearsData } from "../types/data";
+import { Fetched } from "./core/fetched";
+import { paths } from "./core/paths";
+import { readPrepared, ttlForYear } from "./storage";
 import { getTeamYear } from "./team";
 
-export async function getYearTeamYears(
-  year: number,
-  limit?: number | null
-): Promise<{
-  year: APIYear;
-  team_years: APITeamYear[];
-}> {
-  let urlSuffix = `/team_years/${year}`;
-  let storageKey = `team_years_${year}_${version}`;
-  if (limit) {
-    urlSuffix += `?limit=${limit}&metric=epa`;
-    storageKey += `_${limit}`;
-  }
-  storageKey += "_v3";
-
-  const live = await isLiveYear(year);
-  return query(storageKey, urlSuffix, true, 0, live ? 60 : 60 * 60); // 1 minute / 1 hour
+// limit is honored for the current season only (the top-100 file exists only
+// there); other years read the whole team_years/{year} file.
+export async function getYearTeamYears(year: number, limit?: 100): Promise<Fetched<TeamYearsData>> {
+  return readPrepared<TeamYearsData>(
+    paths.yearTeamYears(year, limit, CURR_YEAR),
+    await ttlForYear(year)
+  );
 }
 
-export async function getTeamYearTeamMatches(
-  year: number,
-  teamNum: number
-): Promise<APITeamMatch[]> {
-  const teamYear = await getTeamYear(teamNum, year);
-  return ((teamYear as any)?.team_matches ?? []) as APITeamMatch[];
+export async function getTeamYearTeamMatches(year: number, team: number): Promise<APITeamMatch[]> {
+  const result = await getTeamYear(team, year);
+  return result.status === "ok" ? result.data.team_matches ?? [] : [];
 }
