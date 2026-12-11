@@ -473,6 +473,34 @@ cleanup-policy-show: ## Show the live cleanup policy, dry-run flag, and current 
 .PHONY: require-YEAR require-EVENT help
 require-YEAR:
 	@test -n "$(YEAR)" || { echo "ERROR: set YEAR=<year>, e.g. make $(MAKECMDGOALS) YEAR=2025"; exit 1; }
+# ------------------------------ STATIC SITE ----------------------------------
+# The site is a static export hosted by Cloudflare as an assets-only Worker
+# (no script: a request for a file runs and bills no Worker). `ship-site`
+# builds the export from DEPLOY_DIR and uploads it. SITE_DOMAIN is the address
+# it is served at: the preview address by default, so a first deploy can be
+# checked before the site's own address moves. See DEPLOY.md, "Static site".
+DATA_DOMAIN   ?= data-statbotics.popcornpenguins.com
+SITE_DOMAIN   ?= preview-statbotics.popcornpenguins.com
+SITE_WORKER   ?= statbotics-site
+WRANGLER      ?= npx --yes wrangler@4
+
+.PHONY: export-site ship-site ship-check
+export-site: check-deploy-src ## Build the static export of the site into frontend/out
+	cd $(DEPLOY_DIR)/frontend && BACKEND_URL=https://$(API_DOMAIN)/v3/site \
+	  BUCKET_URL=https://$(DATA_DOMAIN) PROD=True \
+	  NODE_OPTIONS=--max_old_space_size=3072 yarn export
+
+ship-site: export-site ## Upload the static export to Cloudflare at SITE_DOMAIN (default: the preview address). Usage: make ship-site [SITE_DOMAIN=statbotics.popcornpenguins.com]
+	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN is not set"; exit 1; }
+	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }
+	cd $(DEPLOY_DIR)/frontend && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
+	  CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
+	  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(SITE_DOMAIN)
+
+ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server. Usage: make ship-check [SITE_DOMAIN=...]
+	python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/ship_check.py --site https://$(SITE_DOMAIN) \
+	  --api-host $(API_DOMAIN) --workers
+
 require-EVENT:
 	@test -n "$(EVENT)" || { echo "ERROR: set EVENT=<key>, e.g. make $(MAKECMDGOALS) EVENT=2026iri"; exit 1; }
 
