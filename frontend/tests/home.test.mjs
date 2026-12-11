@@ -25,6 +25,13 @@ import {
   weekMonday,
   weekTypesText,
 } from "../src/home/homeLogic.ts";
+import {
+  FOLLOW_KEY,
+  dropOtherSeasons,
+  readFollow,
+  toggleTeam,
+  writeFollow,
+} from "../src/home/follow.ts";
 import { parseTraceColo, placeOfColo } from "../src/home/trace.ts";
 
 const fixture = (name) =>
@@ -130,6 +137,16 @@ test("followed teams' events come first, then followed events; more than four ar
   assert.equal(p.open.length, 4);
   assert.equal(p.pinned.length, 2);
   assert.deepEqual(p.order.slice(0, 6), p.open.concat(p.pinned));
+});
+
+test("a team followed on its team page opens its event's row on the home page", () => {
+  // The team page's Follow button and the home page share one stored state.
+  const data = {};
+  const storage = { getItem: (k) => (k in data ? data[k] : null), setItem: (k, v) => (data[k] = v) };
+  writeFollow(storage, toggleTeam(readFollow(storage), 1678));
+  assert.deepEqual(Object.keys(data), [FOLLOW_KEY]);
+  const onHome = dropOtherSeasons(readFollow(storage), 2026);
+  assert.deepEqual(plan(onHome, null).open, ["2026casac"]);
 });
 
 test("events being played come before events not started within a step", () => {
