@@ -5,6 +5,7 @@ import React from "react";
 import Link from "next/link";
 
 import {
+  championList,
   countriesText,
   dateRange,
   daysBetween,
@@ -54,7 +55,6 @@ export function Preseason({
   const days = pre.first_start_date ? daysBetween(today, pre.first_start_date) : null;
   const maxWeek = Math.max(1, ...pre.weeks.map((w) => w.events));
   const champ = pre.championship;
-  const divisions = pre.events_by_type.cmp_division ?? 0;
   const facts: [string, React.ReactNode][] = [
     ["Events", typesText(pre.events_by_type)],
     ["Teams by country", teamsByCountryText(pre.teams_by_country)],
@@ -63,20 +63,14 @@ export function Preseason({
     const where = [champ.city, champ.state].filter((x) => x).join(", ");
     facts.push([
       "Championship",
-      [
-        dateRange(champ.start_date, champ.end_date),
-        where,
-        divisions ? `${divisions} divisions and Einstein` : "",
-      ]
-        .filter((x) => x)
-        .join(", "),
+      [dateRange(champ.start_date, champ.end_date), where].filter((x) => x).join(", "),
     ]);
   }
   const last = year - 1;
   return (
     <>
       <Card>
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 px-3 md:px-4 py-2.5 md:py-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 px-4 md:px-6 pt-4 md:pt-6 pb-5">
           <Stat value={thousands(pre.counts.events)} label="events" />
           <Stat value={thousands(pre.counts.teams)} label="teams" />
           <Stat value={thousands(pre.counts.rookies)} label="rookie teams" />
@@ -86,14 +80,14 @@ export function Preseason({
             <Stat value={thousands(pre.counts.countries)} label="countries" />
           )}
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-3.5 md:gap-5 px-3 md:px-4 pb-3">
+        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-6 md:gap-12 px-4 md:px-6 pt-2 pb-4 md:pb-6">
           <div className="min-w-0">
             <SectionTitle>Calendar by week</SectionTitle>
             {pre.weeks.map((w) => (
               <Link
                 key={w.week}
                 href={`/events?year=${year}&week=${w.week}`}
-                className="grid grid-cols-[58px_minmax(0,1fr)_72px] md:grid-cols-[64px_168px_minmax(0,1fr)_minmax(0,1.3fr)] gap-x-2 md:gap-x-2.5 gap-y-0.5 items-center py-2 md:py-1.5 min-h-[48px] border-b border-gray-200 text-sm hover:bg-blue-100"
+                className="grid grid-cols-[58px_minmax(0,1fr)_72px] md:grid-cols-[64px_168px_minmax(0,1fr)_minmax(0,1.3fr)] gap-x-2 md:gap-x-2.5 gap-y-0.5 items-center py-2 md:py-1.5 min-h-[48px] -mx-3 px-3 rounded border-b border-gray-200 text-sm hover:bg-blue-100"
               >
                 <span className="text-blue-600 font-bold">Week {w.week}</span>
                 <span className="text-[13px] md:text-sm">{dateRange(w.first_start, w.last_start)}</span>
@@ -105,9 +99,13 @@ export function Preseason({
                   <em className="not-italic font-bold">{w.events}</em>
                 </span>
                 <span className="col-span-3 md:col-span-1 text-[13px] leading-tight text-gray-700 md:text-gray-800">
-                  {weekTypesText(w.types)}
-                  <br />
-                  <span className="text-xs text-gray-500">{countriesText(w.countries)}</span>
+                  <span className="block">{weekTypesText(w.types)}</span>
+                  <span
+                    className="text-xs text-gray-500 overflow-hidden"
+                    style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}
+                  >
+                    {countriesText(w.countries)}
+                  </span>
                 </span>
               </Link>
             ))}
@@ -115,7 +113,7 @@ export function Preseason({
           <div className="min-w-0">
             <SectionTitle>At a glance</SectionTitle>
             <Facts facts={facts} />
-            <h3 className="text-base font-bold mt-4 mb-1.5">First events</h3>
+            <h3 className="text-base font-bold mt-8 mb-2.5">First events</h3>
             <ul className="text-sm">
               {pre.first_events.map((e) => (
                 <li key={e.key} className="flex justify-between gap-2 py-1.5 border-b border-gray-200">
@@ -135,7 +133,7 @@ export function Preseason({
         </div>
       </Card>
       <Card>
-        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-3.5 md:gap-5 px-3 md:px-4 py-3">
+        <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-6 md:gap-12 p-4 md:p-6">
           <div className="min-w-0">
             <SectionTitle>Top 10 projected teams</SectionTitle>
             <table className="w-full table-fixed border-collapse text-sm">
@@ -182,13 +180,13 @@ export function Preseason({
             {pre.last_champions && (
               <div className="text-sm rounded border border-gray-200 bg-gray-50 px-2.5 py-1.5 mb-3">
                 <b>Champions:</b>{" "}
-                {pre.last_champions.teams.map((t, i) => (
-                  <React.Fragment key={t}>
+                {championList(pre.last_champions, teamNames).map(({ team, name }, i) => (
+                  <React.Fragment key={team}>
                     {i > 0 && ", "}
-                    <Link href={`/team/${t}/${last}`} className="text-blue-600">
-                      {t}
+                    <Link href={`/team/${team}/${last}`} className="text-blue-600">
+                      {team}
                     </Link>
-                    {teamNames[t] ? ` ${teamNames[t]}` : ""}
+                    {name ? ` ${name}` : ""}
                   </React.Fragment>
                 ))}
               </div>

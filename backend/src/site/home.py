@@ -155,6 +155,32 @@ def _strength(events: List[Event], keys: List[str]) -> Dict[str, Any]:
 PrevSeason = Callable[[int], Dict[str, Any]]
 
 
+def countries_by_count(countries: Any) -> List[str]:
+    """Countries with the most events first, then by name."""
+    counts: Dict[str, int] = defaultdict(int)
+    for c in countries:
+        if c:
+            counts[c] += 1
+    return [c for c, _ in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+
+def _team_year_name(team: int, year: int) -> Optional[str]:
+    from src.db_duckdb import get_team_year
+
+    ty = get_team_year(team, year)
+    return ty.name if ty is not None else None
+
+
+def champion_names(
+    teams: List[int],
+    year: int,
+    name_of: Callable[[int, int], Optional[str]] = _team_year_name,
+) -> List[Optional[str]]:
+    """Each champion's name in its winning season, parallel to ``teams``: a
+    champion need not be in any top list nor entered in the new season."""
+    return [name_of(t, year) for t in teams]
+
+
 def prev_season(year: int) -> Dict[str, Any]:
     """Last season's champions and top teams, from the API's Parquet (they
     are not among this cycle's objects). Best effort: nulls on failure."""
@@ -170,7 +196,11 @@ def prev_season(year: int) -> Dict[str, Any]:
             key = einstein[0].key
             teams = champion_teams(get_matches(event=key))
             if teams:
-                out["last_champions"] = {"event": key, "teams": teams}
+                out["last_champions"] = {
+                    "event": key,
+                    "teams": teams,
+                    "names": champion_names(teams, year - 1),
+                }
     except Exception as e:
         print(f"HOME: last season unavailable ({type(e).__name__}: {e})")
     return out
@@ -218,7 +248,7 @@ def _preseason(
                 "last_start": max(e.start_date for e in weeks[w]),
                 "events": len(weeks[w]),
                 "types": dict(_count(_enum(e.type) for e in weeks[w])),
-                "countries": sorted({e.country for e in weeks[w] if e.country}),
+                "countries": countries_by_count(e.country for e in weeks[w]),
             }
             for w in sorted(weeks)
         ],

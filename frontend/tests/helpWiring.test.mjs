@@ -26,16 +26,16 @@ const WIRING = {
   "event.alliances": "pagesContent/event/[event_id]/alliances.tsx",
   "event.playoff_matches": "pagesContent/event/[event_id]/matches.tsx",
   "event.figures": "pagesContent/event/[event_id]/figures.tsx",
-  "event.simulation": "pagesContent/event/[event_id]/simulation.tsx",
+  "event.simulation": "pagesContent/event/[event_id]/tabs.tsx",
   "event.sos": "pagesContent/event/[event_id]/sos.tsx",
   "team.summary": "pagesContent/team/summaryOverview.tsx",
-  "team.overview": "pagesContent/team/overview.tsx",
+  "team.overview": "pagesContent/team/tabs.tsx",
   "team.figures": "pagesContent/team/figures.tsx",
   match: "pagesContent/match/[match_id]/summary.tsx",
-  "matches.upcoming": "pagesContent/matches/upcoming.tsx",
+  "matches.upcoming": "pagesContent/matches/tabs.tsx",
   "matches.noteworthy": "pagesContent/matches/noteworthy.tsx",
-  "compare.this_year": "pagesContent/compare/singleYear.tsx",
-  "compare.all_time": "pagesContent/compare/multiYear.tsx",
+  "compare.this_year": "pagesContent/compare/tabs.tsx",
+  "compare.all_time": "pagesContent/compare/tabs.tsx",
 };
 
 function sourceFiles(dir) {
@@ -46,11 +46,13 @@ function sourceFiles(dir) {
   });
 }
 
-// The keys a file hands to a help button: `panel="key"`, or quoted keys inside
-// `panel={…}` on one line (a choice between two keys).
+// The keys a file hands to a help button: `panel="key"`, a tab's `panel: "key"` (its help
+// button sits on the tab row), or quoted keys inside `panel={…}` on one line (a choice
+// between two keys).
 function panelKeysIn(text) {
   const keys = [];
   for (const m of text.matchAll(/panel="([^"]+)"/g)) keys.push(m[1]);
+  for (const m of text.matchAll(/panel: "([^"]+)"/g)) keys.push(m[1]);
   for (const m of text.matchAll(/panel=\{([^}\n]*)\}/g)) {
     for (const q of m[1].matchAll(/"([^"]+)"/g)) keys.push(q[1]);
   }
@@ -74,4 +76,39 @@ test("every declared help panel has a page that places it, and only declared key
 test("the event page's Playoff Matches tab answers old #elim-matches links", () => {
   const text = readFileSync(join(SRC, "pagesContent/event/[event_id]/tabs.tsx"), "utf8");
   assert.match(text, /title: "Playoff Matches",[\s\S]{0,120}aliases: \["elim-matches"\]/);
+});
+
+// A tab's heading must not repeat the tab's own name; the tab row carries the help button.
+test("no tab repeats its name as a heading", () => {
+  for (const [file, title] of [
+    ["pagesContent/team/overview.tsx", "Overview"],
+    ["pagesContent/teams/tabs.tsx", "Bubble Chart"],
+    ["pagesContent/event/[event_id]/tabs.tsx", "Bubble Chart"],
+    ["pagesContent/event/[event_id]/simulation.tsx", "Simulation"],
+    ["pagesContent/matches/upcoming.tsx", "Upcoming"],
+    ["pagesContent/compare/singleYear.tsx", "This Year"],
+    ["pagesContent/compare/multiYear.tsx", "All Time"],
+  ]) {
+    const text = readFileSync(join(SRC, file), "utf8");
+    assert.ok(!text.includes("<TitleLine"), `${file} still has a title line for ${title}`);
+  }
+});
+
+// The event page's team tables open at 50 rows; the same tables elsewhere keep 10.
+test("the event page's team tables set their rows per page; others do not", () => {
+  for (const f of ["insightsTable", "sos", "simulation", "tabs"]) {
+    const text = readFileSync(join(SRC, "pagesContent/event/[event_id]", `${f}.tsx`), "utf8");
+    assert.ok(text.includes("rowsPerPage={EVENT_ROWS_PER_PAGE}"), `${f}.tsx opens at the default`);
+  }
+  for (const f of ["pagesContent/teams/insightsTable.tsx", "pagesContent/events/insightsTable.tsx", "pagesContent/team/summaryOverview.tsx"]) {
+    assert.ok(!readFileSync(join(SRC, f), "utf8").includes("rowsPerPage"), `${f} changes its rows per page`);
+  }
+});
+
+// Tables whose rows come from many events draw no alliance chips.
+test("the Noteworthy and Upcoming tabs draw no alliance chips; the team match list does", () => {
+  for (const f of ["pagesContent/matches/noteworthy.tsx", "pagesContent/matches/upcoming.tsx"]) {
+    assert.ok(readFileSync(join(SRC, f), "utf8").includes("showChips={false}"), `${f} draws chips`);
+  }
+  assert.ok(!readFileSync(join(SRC, "pagesContent/team/overview.tsx"), "utf8").includes("showChips"));
 });

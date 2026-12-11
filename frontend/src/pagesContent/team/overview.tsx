@@ -4,12 +4,12 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { EpaChangeSpan, EpaChangeValue } from "../../components/EpaChangeValue";
-import TitleLine from "../../components/Help/TitleLine";
 import MatchTable, { MatchValueColumn } from "../../components/MatchTable";
 import { caHalfLabel } from "../../components/caHalf";
 import { epaChangeFor, eventEpaLine } from "../../components/epaChange";
 import { canadaOptions, districtOptions, usaOptions } from "../../components/filterConstants";
 import { teamMatchGroups } from "../../components/matchGroups";
+import { hasSeasonRecord } from "../../components/matchRow";
 import { chipTitle } from "../../components/matchNames";
 import { CURR_YEAR, Category10Colors } from "../../constants";
 import { APIMatch, APITeamEvent } from "../../types/api";
@@ -88,7 +88,7 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
 
   // EPA Change for each match (spec item 8): a dash for an unplayed match or an unrated robot.
   const epaChangeColumn: MatchValueColumn = {
-    header: "EPA Change",
+    header: "ΔEPA",
     value: (match) => <EpaChangeValue change={epaChangeFor(teamMatches, teamNum, match.key)} />,
   };
 
@@ -151,16 +151,17 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
 
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
-      <TitleLine title="Overview" panel="team.overview" />
       <div className="w-full flex flex-wrap">
         <div className={classnames("w-full", media && "lg:w-auto lg:flex-grow")}>
-          <div className="w-full mb-4">
-            Team {teamNum} ({teamName}) had a record of{" "}
-            <strong>
-              {teamYear?.record?.wins}-{teamYear?.record?.losses}-{teamYear?.record?.ties}
-            </strong>{" "}
-            in {year.year}.
-          </div>
+          {hasSeasonRecord(teamYear?.record) && (
+            <div className="w-full mb-4">
+              Team {teamNum} ({teamName}) had a record of{" "}
+              <strong>
+                {teamYear?.record?.wins}-{teamYear?.record?.losses}-{teamYear?.record?.ties}
+              </strong>{" "}
+              in {year.year}.
+            </div>
+          )}
           <div className="w-full mb-8 lg:mb-12 flex flex-wrap items-center">
             EPA Breakdown:
             {year.year >= 2016 ? (
@@ -248,7 +249,12 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
         </div>
       )}
       <div className="w-full h-1 bg-gray-300" />
-      <div className="w-full my-4 flex flex-wrap justify-center items-center">
+      <div
+        className={classnames(
+          "w-full my-4 flex-wrap justify-center items-center",
+          matches.length > 0 ? "flex" : "hidden"
+        )}
+      >
         <strong className="mr-2">Perspective: </strong>
         <div
           className="mr-4 flex items-center hover:bg-blue-50 p-1 rounded cursor-pointer"
@@ -362,6 +368,7 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
                 myAlliance={alliance}
                 groups={groups}
                 valueColumn={epaChangeColumn}
+                shortPlayoffNames
               />
             </div>
           </div>

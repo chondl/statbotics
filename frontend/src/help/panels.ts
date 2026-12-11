@@ -307,7 +307,7 @@ const PANELS: { [key in HelpPanelKey]: Build } = {
       "**Each event** shows the team's official rank there, its record with playoffs included, and its EPA after that event.",
       "**Perspective.** Team shows Win or Lose with this team's alliance's chance of winning, and turns the cell green when the team won, red when it lost or tied. Predicted Winner shows the favorite and turns the cell green when the prediction was right, red when it was wrong or the match was tied.",
       MATCH_ROWS,
-      "**EPA Change** is how many points this match moved the team's EPA: up when its alliance scored more than predicted, down when it scored less, so it can fall after a win. Playoff matches count one third as much.",
+      "**ΔEPA** is the EPA change: how many points this match moved the team's EPA. It goes up when its alliance scored more than predicted and down when it scored less, so it can fall after a win. Playoff matches count one third as much.",
       "**Underlined** numbers are this team and its alliance's score.",
     ],
   }),

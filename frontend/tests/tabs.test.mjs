@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fadeEdges, scrollToShow, tabIndex, tabSlug } from "../src/pagesContent/shared/tabsLogic.ts";
+import { fadeEdges, scrollToShow, showTabRow, tabIndex, tabSlug } from "../src/pagesContent/shared/tabsLogic.ts";
 
 const tabs = [
   { title: "Insights" },
@@ -31,4 +31,14 @@ test("the selected tab scrolls into view, centered, only when cut off", () => {
   assert.equal(scrollToShow(10, 80, 0, 390), null);
   assert.equal(scrollToShow(500, 90, 0, 390), 350);
   assert.equal(scrollToShow(0, 90, 200, 390), 0);
+});
+
+test("a lone tab's row is hidden only where the page asks, and not while loading", () => {
+  assert.equal(showTabRow(1, false, false), true);
+  assert.equal(showTabRow(1, false, true), false);
+  assert.equal(showTabRow(1, true, true), true);
+  assert.equal(showTabRow(2, false, true), true);
+  // A page whose tabs never change hides the row while loading too.
+  assert.equal(showTabRow(1, true, "always"), false);
+  assert.equal(showTabRow(2, true, "always"), true);
 });

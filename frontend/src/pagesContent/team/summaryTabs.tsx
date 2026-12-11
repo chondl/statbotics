@@ -56,6 +56,7 @@ const SummaryTabs = ({ team }: { team: number }) => {
       loading={teamData === undefined || teamYearsData === undefined}
       error={false}
       tabs={tabs}
+      hideLoneTab="always"
     />
   );
 };

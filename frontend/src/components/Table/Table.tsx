@@ -15,6 +15,7 @@ import {
 } from "@tanstack/react-table";
 
 import { classnames } from "../../utils";
+import { DEFAULT_ROWS_PER_PAGE } from "./rowsPerPage";
 
 const Table = ({
   data,
@@ -26,6 +27,7 @@ const Table = ({
   cellClassName,
   sorting: outerSorting,
   setSorting: setOuterSorting,
+  rowsPerPage = DEFAULT_ROWS_PER_PAGE,
 }: {
   data: any[];
   columns: ColumnDef<any, any>[];
@@ -37,6 +39,8 @@ const Table = ({
   // Given by a parent that needs the sort (InsightsTable's # column and CSV order).
   sorting?: SortingState;
   setSorting?: OnChangeFn<SortingState>;
+  // Rows shown at first; the Rows / Page menu still offers every size.
+  rowsPerPage?: number;
 }) => {
   const [innerSorting, setInnerSorting] = useState<SortingState>([]);
   const sorting = outerSorting ?? innerSorting;
@@ -47,7 +51,7 @@ const Table = ({
     columns,
     initialState: {
       pagination: {
-        pageSize: 10,
+        pageSize: rowsPerPage,
       },
     },
     state: {

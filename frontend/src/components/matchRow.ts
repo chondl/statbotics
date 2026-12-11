@@ -55,7 +55,8 @@ export type WinPrediction = {
   label: string; // "Red", "Blue", "Win", "Lose"
   pct: number; // whole percent
   color: "white" | "green" | "red";
-  mark: "check" | "cross" | null;
+  // Only a red cell carries a mark: green is the common case and stays clean.
+  mark: "cross" | null;
 };
 
 // The win prediction cell. On a team page in the Team perspective (`perspectiveTeam` set and
@@ -86,14 +87,30 @@ export function winPrediction(row: MatchRowData, perspectiveTeam: number | null)
   }
   if (won === null) return { label, pct, color: "white", mark: null };
   return won
-    ? { label, pct, color: "green", mark: "check" }
+    ? { label, pct, color: "green", mark: null }
     : { label, pct, color: "red", mark: "cross" };
 }
 
 export function winCell(
   row: MatchRowData,
   perspectiveTeam: number | null
-): { text: string; color: "white" | "green" | "red"; mark: "check" | "cross" | null } {
+): { text: string; color: "white" | "green" | "red"; mark: "cross" | null } {
   const w = winPrediction(row, perspectiveTeam);
   return { text: `${w.label} ${w.pct}%`, color: w.color, mark: w.mark };
+}
+
+// The width in px of the slot that holds a score's ranking point dots in a match table:
+// as wide as the most dots the season awards, so every score in a column ends on one
+// line. No slot before 2016, when no dots are drawn.
+export function dotSlotWidth(year: number): number {
+  if (year >= 2025) return 15;
+  if (year >= 2016) return 10;
+  return 0;
+}
+
+// Whether a season record has any match in it; "0-0-0" is not shown.
+export function hasSeasonRecord(
+  record: { wins?: number | null; losses?: number | null; ties?: number | null } | null | undefined
+): boolean {
+  return (record?.wins ?? 0) + (record?.losses ?? 0) + (record?.ties ?? 0) > 0;
 }

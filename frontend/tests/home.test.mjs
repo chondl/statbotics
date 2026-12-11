@@ -5,7 +5,9 @@ import { test } from "node:test";
 import { isBeingPlayed, isListed } from "../src/dates/beingPlayed.ts";
 import {
   clock,
+  championList,
   countriesText,
+  eventTypeLabel,
   dateRange,
   duration,
   homeLive,
@@ -362,15 +364,46 @@ test("preseason text helpers", () => {
   assert.equal(ordinal(22), "22nd");
   assert.equal(dateRange("2027-02-28", "2027-03-06"), "Sun 02-28 to Sat 03-06");
   assert.equal(dateRange("2027-04-28", "2027-04-28"), "Wed 04-28");
+  // The file's own type names (the backend's EventType): championship events are not counted out.
   assert.equal(
-    typesText({ regional: 61, district: 129, district_cmp: 25, cmp_division: 8, cmp_finals: 1 }),
-    "61 regionals, 129 district events, 25 district championships, Championship"
+    typesText({ regional: 61, district: 129, district_cmp: 25, champs_div: 8, einstein: 1 }),
+    "61 regionals, 129 district events, 25 district championships"
   );
   assert.equal(weekTypesText({ regional: 7, district: 18 }), "18 district, 7 regional");
-  assert.equal(weekTypesText({ cmp_division: 8, cmp_finals: 1 }), "Championship: 8 divisions and Einstein");
-  assert.equal(countriesText(["USA", "Brazil", "China", "Israel", "Mexico", "Chile", "Japan"]), "USA, Brazil, China, Israel and 3 more");
+  assert.equal(weekTypesText({ champs_div: 8, einstein: 1 }), "Championships");
+  assert.equal(weekTypesText({ district_cmp: 2, einstein: 1 }), "Championships, 2 district championships");
+  assert.equal(
+    countriesText(["USA", "Brazil", "China", "Israel", "Mexico", "Chile", "Japan"]),
+    "USA, Brazil, China, Israel, Mexico, Chile, Japan"
+  );
   assert.equal(
     teamsByCountryText({ USA: 2971, Türkiye: 257, Canada: 183, Mexico: 88, Israel: 71, Brazil: 69, China: 120, Chile: 79 }),
     "USA 2,971 · Türkiye 257 · Canada 183 · China 120 · Mexico 88 · Chile 79 · others 140"
+  );
+});
+
+// The backend's EventType values, read from its source: a type the page cannot name
+// would be printed raw (the "8 champs_div, 1 einstein" defect).
+test("every event type the backend can write has a name on the home page", () => {
+  const enums = readFileSync(new URL("../../backend/src/types/enums.py", import.meta.url), "utf8");
+  const body = enums.split("class EventType")[1].split("\n    def ")[0];
+  const types = [...body.matchAll(/= "([a-z_]+)"/g)].map((m) => m[1]);
+  assert.ok(types.includes("champs_div") && types.includes("einstein") && types.length >= 7);
+  for (const t of types) {
+    for (const text of [typesText({ [t]: 2 }), weekTypesText({ [t]: 2 })]) {
+      assert.ok(!/[a-z]_[a-z]|einstein|invalid/.test(text), `${t} printed raw: ${text}`);
+    }
+    if (t !== "invalid") assert.ok(eventTypeLabel(t), `no label for ${t}`);
+  }
+});
+
+test("champions: names from the file, else the page's lookup, else the number alone", () => {
+  assert.deepEqual(
+    championList({ teams: [4065, 4414], names: ["Nerds of Prey", "HighTide"] }, {}),
+    [{ team: 4065, name: "Nerds of Prey" }, { team: 4414, name: "HighTide" }]
+  );
+  assert.deepEqual(
+    championList({ teams: [4065, 4414] }, { 4414: "HighTide" }),
+    [{ team: 4065, name: "" }, { team: 4414, name: "HighTide" }]
   );
 });

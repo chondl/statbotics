@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 
+import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import Link from "next/link";
 
 import { createColumnHelper } from "@tanstack/react-table";
@@ -186,6 +187,7 @@ const AlliancesSection = ({
       )}
       <InsightsTable
         title={"Alliance Insights"}
+        rowsPerPage={EVENT_ROWS_PER_PAGE}
         data={tableData}
         columns={columns}
         searchCols={["team1", "team2", "team3", "team4"]}

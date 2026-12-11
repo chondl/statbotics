@@ -461,26 +461,40 @@ const TYPE_NAMES: { [type: string]: [string, string] } = {
   regional: ["regional", "regionals"],
   district: ["district event", "district events"],
   district_cmp: ["district championship", "district championships"],
-  cmp_division: ["Championship division", "Championship divisions"],
-  cmp_finals: ["Einstein", "Einstein"],
   offseason: ["offseason event", "offseason events"],
-  preseason: ["preseason event", "preseason events"],
+  invalid: ["other event", "other events"],
 };
+
+// The two championship event types, by the names the listing file gives them (the
+// backend's EventType). The home page never counts them out: the Championship line and
+// Week 8's "Championships" stand for them.
+export const CHAMPIONSHIP_TYPES = ["champs_div", "einstein"];
+const isChampionship = (type: string) => CHAMPIONSHIP_TYPES.includes(type);
+
+// An event's kind on a card: "Regional", "District Championship", "Championship".
+const TYPE_LABELS: { [type: string]: string } = {
+  regional: "Regional",
+  district: "District",
+  district_cmp: "District Championship",
+  champs_div: "Championship",
+  einstein: "Championship",
+  offseason: "Offseason",
+};
+export function eventTypeLabel(type: string): string | null {
+  return TYPE_LABELS[type] ?? null;
+}
 
 // "61 regionals, 129 district events, 25 district championships, Championship"
 export function typesText(byType: { [type: string]: number }): string {
   const parts: string[] = [];
   const order = ["regional", "district", "district_cmp"];
-  const rest = Object.keys(byType).filter(
-    (t) => !order.includes(t) && t !== "cmp_division" && t !== "cmp_finals"
-  );
+  const rest = Object.keys(byType).filter((t) => !order.includes(t) && !isChampionship(t));
   for (const t of order.concat(rest)) {
     const n = byType[t];
     if (!n) continue;
-    const names = TYPE_NAMES[t] ?? [t, t];
+    const names = TYPE_NAMES[t] ?? TYPE_NAMES.invalid;
     parts.push(`${n} ${n === 1 ? names[0] : names[1]}`);
   }
-  if (byType.cmp_division || byType.cmp_finals) parts.push("Championship");
   return parts.join(", ");
 }
 
@@ -506,23 +520,31 @@ export function weekTypesText(types: { [type: string]: number }): string {
     district_cmp: ["district championship", "district championships"],
   };
   const keys = Object.keys(types).sort((a, b) => types[b] - types[a]);
-  const champ = (types.cmp_division ?? 0) + (types.cmp_finals ?? 0);
   const parts = keys
-    .filter((t) => t !== "cmp_division" && t !== "cmp_finals" && types[t] > 0)
-    .map((t) => `${types[t]} ${(short[t] ?? TYPE_NAMES[t] ?? [t, t])[types[t] === 1 ? 0 : 1]}`);
-  if (champ) {
-    const div = types.cmp_division ?? 0;
-    parts.unshift(
-      `Championship${div ? `: ${div} divisions` : ""}${types.cmp_finals ? `${div ? " and " : ": "}Einstein` : ""}`
+    .filter((t) => !isChampionship(t) && types[t] > 0)
+    .map(
+      (t) => `${types[t]} ${(short[t] ?? TYPE_NAMES[t] ?? TYPE_NAMES.invalid)[types[t] === 1 ? 0 : 1]}`
     );
-  }
+  if (keys.some((t) => isChampionship(t) && types[t] > 0)) parts.unshift("Championships");
   return parts.join(", ");
 }
 
-// "USA, Israel, Brazil, Mexico", or the first four and "and 3 more".
+// Every country, in the file's order (most events first): "USA, Israel, Brazil, Mexico".
+// The page limits the line to two lines.
 export function countriesText(countries: string[]): string {
-  if (countries.length <= 4) return countries.join(", ");
-  return `${countries.slice(0, 4).join(", ")} and ${countries.length - 4} more`;
+  return countries.join(", ");
+}
+
+// Last season's champions with their names: from the file's `names` (parallel to
+// `teams`), else from the page's own lookup for a file written before the names.
+export function championList(
+  champions: { teams: number[]; names?: (string | null)[] | null },
+  lookup: { [team: number]: string }
+): { team: number; name: string }[] {
+  return champions.teams.map((team, i) => ({
+    team,
+    name: champions.names?.[i] || lookup[team] || "",
+  }));
 }
 
 // "USA 2,971 · Türkiye 257 · … · others 199"

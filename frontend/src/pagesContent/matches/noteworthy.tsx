@@ -96,6 +96,7 @@ const NoteworthySection = ({
             showVideo={true}
             rawTitle={true}
             stacked={false}
+            showChips={false}
           />
         </div>
       </div>

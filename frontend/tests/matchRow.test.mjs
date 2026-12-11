@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { toMatchRowData, winCell } from "../src/components/matchRow.ts";
+import { dotSlotWidth, hasSeasonRecord, toMatchRowData, winCell } from "../src/components/matchRow.ts";
 
 const fixture = JSON.parse(
   readFileSync(new URL("./fixtures/event-2026cancmp.json", import.meta.url), "utf8")
@@ -47,7 +47,7 @@ test("an unplayed match has no scores and no winner", () => {
   assert.equal(row.blue_score, null);
 });
 
-test("predicted-winner perspective: green and a check when the favorite won", () => {
+test("predicted-winner perspective: green with no mark when the favorite won, red with a cross otherwise", () => {
   // Playoff Match 4: red favored at 50%, blue won.
   assert.deepEqual(winCell(toMatchRowData(match("sf4m1")), null), {
     text: "Red 50%",
@@ -59,7 +59,7 @@ test("predicted-winner perspective: green and a check when the favorite won", ()
   assert.equal(f1.winner, "red");
   const cell = winCell(f1, null);
   assert.equal(cell.color, "green");
-  assert.equal(cell.mark, "check");
+  assert.equal(cell.mark, null);
   assert.match(cell.text, /^Red \d+%$/);
 });
 
@@ -68,7 +68,7 @@ test("team perspective: the team's own chance, green when its alliance won", () 
   const mine = qm13.red.includes(254) ? "red" : "blue";
   const cell = winCell(qm13, 254);
   assert.equal(cell.color, qm13.winner === mine ? "green" : "red");
-  assert.equal(cell.mark, qm13.winner === mine ? "check" : "cross");
+  assert.equal(cell.mark, qm13.winner === mine ? null : "cross");
   const p = Math.round(qm13.red_win_prob * 100);
   const favP = p > 50 ? p : 100 - p;
   const favored = qm13.pred_winner === mine;
@@ -103,4 +103,19 @@ test("whole percentages as today: 100 - p for the underdog's side", () => {
   assert.equal(winCell(row, 6036).text, "Win 83%");
   const blueFav = { ...row, red_win_prob: 0.2, pred_winner: "blue" };
   assert.equal(winCell(blueFav, null).text, "Blue 80%");
+});
+
+test("the dot slot is as wide as the most ranking point dots the season awards", () => {
+  assert.equal(dotSlotWidth(2015), 0);
+  assert.equal(dotSlotWidth(2016), 10);
+  assert.equal(dotSlotWidth(2024), 10);
+  assert.equal(dotSlotWidth(2025), 15);
+  assert.equal(dotSlotWidth(2027), 15);
+});
+
+test("a 0-0-0 season record is not a record", () => {
+  assert.equal(hasSeasonRecord({ wins: 0, losses: 0, ties: 0 }), false);
+  assert.equal(hasSeasonRecord(undefined), false);
+  assert.equal(hasSeasonRecord({ wins: 0, losses: 0, ties: 1 }), true);
+  assert.equal(hasSeasonRecord({ wins: 70, losses: 2, ties: 0 }), true);
 });

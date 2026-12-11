@@ -163,6 +163,7 @@ const EPABreakdownTable = ({
   data,
   csvFilename,
   help,
+  rowsPerPage,
 }: {
   year: number;
   yearData: APIYear;
@@ -170,6 +171,7 @@ const EPABreakdownTable = ({
   csvFilename: string;
   // The tab's help button, drawn at the right end of the title bar.
   help?: React.ReactNode;
+  rowsPerPage?: number;
 }) => {
   const [disableHighlight, setDisableHighlight] = useState(false);
 
@@ -241,6 +243,7 @@ const EPABreakdownTable = ({
         toggleDisableHighlight={() => setDisableHighlight(!disableHighlight)}
         rankColumn
         help={help}
+        rowsPerPage={rowsPerPage}
       />
     </>
   );

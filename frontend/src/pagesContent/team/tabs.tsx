@@ -35,11 +35,11 @@ const Tabs = ({
   }, [teamNum, year, teamYearData, fallbackTeamYearData]);
 
   const tabs = [
-    { title: "Overview", content: MemoizedOverviewSection },
+    { title: "Overview", content: MemoizedOverviewSection, panel: "team.overview" as const },
     numCompletedMatches > 0 && { title: "Figures", content: MemoizedFigureSection },
   ].filter(Boolean);
 
-  return <TabsSection loading={teamYearData === undefined} error={false} tabs={tabs} />;
+  return <TabsSection loading={teamYearData === undefined} error={false} tabs={tabs} hideLoneTab />;
 };
 
 export default Tabs;

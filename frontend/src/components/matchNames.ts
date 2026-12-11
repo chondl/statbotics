@@ -31,6 +31,12 @@ export function matchLabel(m: NamedMatch): string {
   return legacyMatchLabel(m.comp_level, m.match_number, m.set_number);
 }
 
+// The name where the words around it already say playoff (under a "Playoffs" heading, on
+// an event's Playoff Matches tab): "Match 12", "Match 5 (Play 2)". Other names are as given.
+export function matchLabelInPlayoffs(m: NamedMatch): string {
+  return matchLabel(m).replace(/^Playoff Match /, "Match ");
+}
+
 // The match page's heading: the site's name, or today's long name before the round.
 export function matchHeading(m: NamedMatch): string {
   return m.display_name || m.match_name || matchLabel(m);

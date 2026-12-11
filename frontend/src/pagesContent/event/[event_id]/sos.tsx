@@ -1,5 +1,6 @@
 "use client";
 
+import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
@@ -321,6 +322,7 @@ const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => 
       </div>
       <InsightsTable
         title={"Strength of Schedule"}
+        rowsPerPage={EVENT_ROWS_PER_PAGE}
         data={sosData}
         columns={columns}
         detailedData={sosData}
