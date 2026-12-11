@@ -112,3 +112,28 @@ def test_gc_deletes_mirror_copies_and_unreferenced_parts(bucket, mirror, trailin
     assert "v2/manifest/teams/0.oldoldoldold.bin" not in mirror.objects
     for key in referenced_parts:
         assert key + ".bin" in mirror.objects
+
+
+def test_icon_files_reach_each_store_once(mirror):
+    """The icon writer (contract 2.3) through the real site_store into the
+    fake R2 mirror: one write to each store per changed file, key plus
+    ``.bin`` in R2, the day cache in both, and nothing on a rewrite with the
+    same icons. (tests/test_team_icons.py replaces mirror_put, so only this
+    test shows the two units agree.)"""
+    from src.google import icons
+    from src.google.team_parts import TEAM_PART_STARTS
+
+    bucket = FakeBucket()
+    entries = {254: {"icon": "data:image/webp;base64,AA==", "white": False}}
+    keys = [f"icons/2026/{s}" for s in TEAM_PART_STARTS]
+
+    assert icons.write_icon_files(2026, entries, bucket) == keys
+    assert bucket.uploads == keys
+    assert mirror.puts == [k + ".bin" for k in keys]
+    for k in keys:
+        assert mirror.objects[k + ".bin"] == bucket.objects[k]
+        assert mirror.metadata[k + ".bin"]["cache_control"] == "public, max-age=86400"
+        assert bucket.metadata[k]["cache_control"] == "public, max-age=86400"
+
+    assert icons.write_icon_files(2026, entries, bucket) == []
+    assert len(bucket.uploads) == len(keys) and len(mirror.puts) == len(keys)
