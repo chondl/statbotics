@@ -105,16 +105,27 @@ function buildSeriesData(
   return { dots: points.filter((p) => !chosen.has(p.team)), icons, tiles };
 }
 
-// Point at or tap an icon: it grows to 40 pixels; leaving restores its size.
-function resizeIcon(point: any, size: number) {
+// Point at or tap an icon: it grows to 40 pixels and comes to the front; leaving
+// restores it. Done on the drawn elements, without a redraw, so the pointer events
+// are not fired again.
+function scaleIcon(point: any, grow: boolean) {
   const o = point.options;
-  const marker = o.icon
-    ? { symbol: `url(${o.icon})`, width: size, height: size }
-    : { symbol: "square", radius: size / 2 };
-  point.update({ marker }, false, false);
-  const tile = point.series.chart.get(`tile-${o.team}`);
-  if (tile) tile.update({ marker: { symbol: "square", radius: size / 2 } }, false, false);
-  point.series.chart.redraw(false);
+  const k = grow ? ICON_HOVER_SIZE / (o.size || 20) : 1;
+  const cx = point.plotX;
+  const cy = point.plotY;
+  const tile = point.series.chart.get(`tile-${o.team}`) as any;
+  [tile?.graphic?.element, point.graphic?.element].forEach((el: SVGElement | undefined) => {
+    if (!el || cx === undefined || cy === undefined) return;
+    if (grow) {
+      if (el.dataset.transform === undefined) el.dataset.transform = el.getAttribute("transform") ?? "";
+      el.setAttribute("transform", `translate(${cx},${cy}) scale(${k}) translate(${-cx},${-cy})`);
+      el.parentNode?.appendChild(el);
+    } else if (el.dataset.transform !== undefined) {
+      if (el.dataset.transform) el.setAttribute("transform", el.dataset.transform);
+      else el.removeAttribute("transform");
+      delete el.dataset.transform;
+    }
+  });
 }
 
 const BubbleChart = ({
@@ -247,12 +258,22 @@ const BubbleChart = ({
 
   // Recount the standouts over the teams in view (after a zoom, a reset or the icon
   // files arriving) and redraw the team series in place, keeping the zoom.
-  const applyStandouts = useCallback((chart: Highcharts.Chart | undefined) => {
+  const lastView = useRef("");
+  const applyStandouts = useCallback((chart: Highcharts.Chart | undefined, onlyIfMoved = false) => {
     if (!chart || !chart.xAxis?.[0] || !chart.yAxis?.[0]) return;
     const s = stateRef.current;
     const xa = chart.xAxis[0];
     const ya = chart.yAxis[0];
-    const view: View = { xMin: xa.min ?? -Infinity, xMax: xa.max ?? Infinity, yMin: ya.min ?? -Infinity, yMax: ya.max ?? Infinity };
+    const view: View = {
+      xMin: xa.min ?? -Infinity,
+      xMax: xa.max ?? Infinity,
+      yMin: ya.min ?? -Infinity,
+      yMax: ya.max ?? Infinity,
+    };
+    // Redrawing the series sets the extremes again: recount only when the view moved.
+    const key = `${view.xMin},${view.xMax},${view.yMin},${view.yMax}`;
+    if (onlyIfMoved && key === lastView.current) return;
+    lastView.current = key;
     const built = buildSeriesData(s.points, view, s);
     (chart.get("dots") as Highcharts.Series | undefined)?.setData(built.dots, false, false, false);
     (chart.get("tiles") as Highcharts.Series | undefined)?.setData(built.tiles, false, false, false);
@@ -289,7 +310,7 @@ const BubbleChart = ({
         events: {
           afterSetExtremes: function (this: Highcharts.Axis) {
             const chart = this.chart;
-            setTimeout(() => applyStandouts(chart), 0);
+            setTimeout(() => applyStandouts(chart, true), 0);
           },
         },
       },
@@ -343,6 +364,8 @@ const BubbleChart = ({
       },
       plotOptions: {
         series: {
+          // Pointing at a team leaves the other teams as they are.
+          states: { inactive: { opacity: 1 } },
           dataLabels: {
             enabled: true,
             format: "{point.num}",
@@ -398,10 +421,10 @@ const BubbleChart = ({
           point: {
             events: {
               mouseOver: function (this: any) {
-                resizeIcon(this, ICON_HOVER_SIZE);
+                scaleIcon(this, true);
               },
               mouseOut: function (this: any) {
-                resizeIcon(this, this.options.size);
+                scaleIcon(this, false);
               },
             },
           },
