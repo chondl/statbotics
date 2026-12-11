@@ -1,7 +1,8 @@
 import re
 import time
 import traceback
-from typing import Any, Dict, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 from fastapi import APIRouter, BackgroundTasks, Response
@@ -18,6 +19,7 @@ from src.data.tba import check_year_partial as check_year_partial_tba
 from src.google.snapshot import read_snapshot
 from src.google import storage as gcs_storage
 from src.google.storage import GC_GRACE_HOURS, gc_versioned_blobs
+from src.site import home
 
 data_router = APIRouter()
 site_router = APIRouter()
@@ -158,6 +160,7 @@ def trailing_gate_action() -> Optional[str]:
         return "full"
     event_objs = list(loaded[0][2].values())
     etags = list(loaded[0][5].values())
+    _remember_windows(year, event_objs)
     if check_year_partial_tba(year, event_objs, etags):
         return "partial"
     return None
@@ -203,8 +206,80 @@ def _schedule_trailing_and_chain(background_tasks: BackgroundTasks) -> Dict[str,
     return {"trailing": action, "chain": _schedule_chain(background_tasks, action)}
 
 
+# Refresh cadence (owner choice 5, community round 1). Cloud Scheduler calls
+# the gate every five minutes (deploy.sh step_scheduler, statbotics-update).
+# A tick probes TBA when an event of a live year is within its dates, or when
+# an hour has passed since the last probe in this process; otherwise it
+# answers {"status": "skipped", "reason": "idle"} without reading anything.
+# No page triggers a refresh; the ping route below stays only for the
+# frontend deployed before the round. "Within its dates" is the browser's
+# UTC fallback window (contract 5.3), wide enough for every time zone:
+# start <= date(now + 14 h) and end >= date(now - 12 h).
+IDLE_PROBE_INTERVAL_S = 3600 - 150  # hourly; absorbs scheduler jitter
+
+# Event date windows of the live years, from the snapshots the last probes
+# read: year -> [(start_date, end_date)]. Empty until the first probe.
+_event_windows: Dict[int, List[Tuple[str, str]]] = {}
+_last_probe_mono: float = float("-inf")
+
+
+def _remember_windows(year: int, events: List[Any]) -> None:
+    _event_windows[year] = [(e.start_date, e.end_date) for e in events]
+
+
+def events_in_play(windows: List[Tuple[str, str]], now: datetime) -> bool:
+    hi = (now + timedelta(hours=14)).date().isoformat()
+    lo = (now - timedelta(hours=12)).date().isoformat()
+    return any(start <= hi and end >= lo for start, end in windows)
+
+
+def probe_due(
+    windows: Optional[List[Tuple[str, str]]],
+    last_probe_mono: float,
+    now: datetime,
+    now_mono: float,
+) -> bool:
+    """Whether this gate tick probes TBA: always when nothing is known yet
+    (``windows`` None, a fresh process), when an hour has passed since the
+    last probe, or when an event is within its dates."""
+    if windows is None:
+        return True
+    if now_mono - last_probe_mono >= IDLE_PROBE_INTERVAL_S:
+        return True
+    return events_in_play(windows, now)
+
+
+def _live_windows() -> Optional[List[Tuple[str, str]]]:
+    years = [constants.CURR_YEAR]
+    if trailing.trailing_window_open():
+        years.append(trailing.trailing_year())
+    if constants.CURR_YEAR not in _event_windows:
+        return None
+    return [w for y in years for w in _event_windows.get(y, [])]
+
+
+def _probe_due_now() -> bool:
+    return probe_due(
+        _live_windows(),
+        _last_probe_mono,
+        datetime.now(timezone.utc),
+        time.monotonic(),
+    )
+
+
+def _stamp_home_checked() -> None:
+    """A successful probe found nothing new: the home live file's
+    checked_at moves (the cycle writes it otherwise). Never raises."""
+    try:
+        home.stamp_checked()
+    except Exception as e:
+        print(f"HOME: checked_at not stamped ({type(e).__name__}: {e})")
+
+
 @site_router.get("/update_curr_year")
-async def update_curr_year_site_endpoint(background_tasks: BackgroundTasks):
+async def update_curr_year_site_endpoint(
+    background_tasks: BackgroundTasks, force: bool = False
+):
     # A pipeline is running in this process (a trailing cycle, window close,
     # the sweep, a full reset): its publishes are mid-flight, so neither probe
     # can read a settled baseline. Skip without probing; the next tick runs.
@@ -215,6 +290,12 @@ async def update_curr_year_site_endpoint(background_tasks: BackgroundTasks):
             "trailing": None,
             "chain": False,
         }
+    # The five-minute tick between hourly probes while no event is within
+    # its dates. force=1 (make update-curr-year) always probes.
+    if not force and not _probe_due_now():
+        return {"status": "skipped", "reason": "idle", "trailing": None, "chain": False}
+    global _last_probe_mono
+    _last_probe_mono = time.monotonic()
     try:
         result = _curr_year_gate(background_tasks)
     except Exception as e:
@@ -250,8 +331,10 @@ def _curr_year_gate(background_tasks: BackgroundTasks) -> Dict[str, Any]:
         return {"status": "skipped", "reason": "snapshot-unreadable"}
     event_objs = list(loaded[0][2].values())
     etags = list(loaded[0][5].values())
+    _remember_windows(constants.CURR_YEAR, event_objs)
     is_new_data = check_year_partial_tba(constants.CURR_YEAR, event_objs, etags)
     if not is_new_data:
+        _stamp_home_checked()
         return {"status": "skipped"}
 
     background_tasks.add_task(update_curr_year_background)

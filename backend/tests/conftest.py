@@ -6,6 +6,17 @@ from src.google import site_store
 
 
 @pytest.fixture(autouse=True)
+def _gate_always_probes(request, monkeypatch):
+    """Gate tests probe on every call unless they test the five-minute
+    cadence itself (marker ``cadence``)."""
+    if request.node.get_closest_marker("cadence"):
+        return
+    import src.data.router as data_router
+
+    monkeypatch.setattr(data_router, "_probe_due_now", lambda: True)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_gcs(monkeypatch):
     """Tests reach nothing outside the container: a test that did not put a
     fake bucket in place gets an error at once instead of a real Google
