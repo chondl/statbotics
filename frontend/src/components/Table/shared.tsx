@@ -7,6 +7,7 @@ import { CellContext } from "@tanstack/react-table";
 import { EPAPercentiles } from "../../types/api";
 import { classnames, formatTeamNumber, truncate } from "../../utils";
 import { TeamIcon } from "../TeamIcon";
+import { PERCENTILE_KEY, RP_KEY, epaColorLevel, isRPColumn, rpColorLevel } from "./colorLevels";
 
 export const TeamLink = ({
   team,
@@ -73,50 +74,12 @@ export const getEPAColor = (
   multiplier: number = 1,
   reverse: boolean = false
 ) => {
-  let color = "";
-
-  if (reverse) {
-    if (value > multiplier * percentileStats?.p25 || 0) {
-      color = CONDITIONAL_COLORS[0];
-    } else if (value > multiplier * percentileStats?.p75 || 0) {
-      color = CONDITIONAL_COLORS[1];
-    } else if (value > multiplier * percentileStats?.p90 || 0) {
-      color = CONDITIONAL_COLORS[2];
-    } else if (value > multiplier * percentileStats?.p99 || 0) {
-      color = CONDITIONAL_COLORS[3];
-    } else {
-      color = CONDITIONAL_COLORS[4];
-    }
-  } else {
-    if (value < multiplier * percentileStats?.p25 || 0) {
-      color = CONDITIONAL_COLORS[0];
-    } else if (value < multiplier * percentileStats?.p75 || 0) {
-      color = CONDITIONAL_COLORS[1];
-    } else if (value < multiplier * percentileStats?.p90 || 0) {
-      color = CONDITIONAL_COLORS[2];
-    } else if (value < multiplier * percentileStats?.p99 || 0) {
-      color = CONDITIONAL_COLORS[3];
-    } else {
-      color = CONDITIONAL_COLORS[4];
-    }
-  }
-
-  return color;
+  // No color when the season has no percentiles for this column.
+  const level = epaColorLevel(value, percentileStats, multiplier, reverse);
+  return level === null ? "" : CONDITIONAL_COLORS[level];
 };
 
-export const getRPColor = (value: number) => {
-  let color = "";
-  if (value < 0.5) {
-    color = CONDITIONAL_COLORS[1];
-  } else if (value < 0.75) {
-    color = CONDITIONAL_COLORS[2];
-  } else if (value <= 1) {
-    color = CONDITIONAL_COLORS[3];
-  } else {
-    color = CONDITIONAL_COLORS[4];
-  }
-  return color;
-};
+export const getRPColor = (value: number) => CONDITIONAL_COLORS[rpColorLevel(value)];
 
 export const formatCell = (info: CellContext<any, number | string>) => {
   const value = info.getValue();
@@ -141,7 +104,7 @@ export const formatEPACell = (
     color = "";
   } else if (typeof value === "string") {
     color = CONDITIONAL_COLORS[1];
-  } else if (column == "rp_1_epa" || column == "rp_2_epa" || column == "rp_3_epa") {
+  } else if (isRPColumn(column)) {
     color = getRPColor(value);
   } else {
     color = getEPAColor(value, percentileStats, multiplier, reverse);
@@ -197,21 +160,15 @@ export const formatPercentileCell = (info: CellContext<any, number>, disableHigh
   );
 };
 
-export const TableKey = () => (
-  <div className="w-full flex flex-wrap justify-center items-center text-xs mt-4">
-    <p className="text-sm">Key (Percentile):</p>
+const KeyLine = ({ label, items }: { label: string; items: { level: number; text: string }[] }) => (
+  <div className="flex flex-wrap justify-center items-center">
+    <p className="text-sm">{label}</p>
     <div className="flex">
-      {[
-        { color: CONDITIONAL_COLORS[0], text: "0 - 25" },
-        { color: CONDITIONAL_COLORS[1], text: "25 - 75" },
-        { color: CONDITIONAL_COLORS[2], text: "75 - 90" },
-        { color: CONDITIONAL_COLORS[3], text: "90 - 99" },
-        { color: CONDITIONAL_COLORS[4], text: "99 - 100" },
-      ].map((item) => (
+      {items.map((item) => (
         <span
-          key={item.color}
+          key={item.level}
           className={classnames(
-            item.color,
+            CONDITIONAL_COLORS[item.level],
             "data p-1 ml-2 rounded lg:rounded-lg flex justify-center items-center"
           )}
         >
@@ -219,5 +176,13 @@ export const TableKey = () => (
         </span>
       ))}
     </div>
+  </div>
+);
+
+// The key under tables; `rp` adds the line for RP columns, which use fixed cutoffs.
+export const TableKey = ({ rp = false }: { rp?: boolean }) => (
+  <div className="w-full flex flex-wrap justify-center items-center gap-x-6 gap-y-2 text-xs mt-4">
+    <KeyLine label="Key (Percentile):" items={PERCENTILE_KEY} />
+    {rp && <KeyLine label="RP columns:" items={RP_KEY} />}
   </div>
 );

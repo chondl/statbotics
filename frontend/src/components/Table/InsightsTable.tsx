@@ -15,6 +15,7 @@ import {
 
 import { classnames } from "../../utils";
 import Table from "./Table";
+import { isRPColumn } from "./colorLevels";
 import { POSITION_TITLE, csvRows, positionMap, positions, searchRows } from "./rankColumn";
 import { TableKey } from "./shared";
 
@@ -198,7 +199,9 @@ const InsightsTable = ({
           setSorting={setSorting}
         />
       </div>
-      {includeKey && <TableKey />}
+      {includeKey && (
+        <TableKey rp={sortedTable.getAllLeafColumns().some((c) => isRPColumn(c.id))} />
+      )}
     </div>
   );
 };
