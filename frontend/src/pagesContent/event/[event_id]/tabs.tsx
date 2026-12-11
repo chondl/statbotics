@@ -14,14 +14,28 @@ import {
   divisionToMainEvent,
   mainEventToDivisions,
 } from "../../../constants";
+import { localDate } from "../../../dates/beingPlayed";
 import { EventData } from "../../../types/data";
 import TabsSection from "../../shared/tabs";
 import AlliancesSection from "./alliances";
 import FiguresSection from "./figures";
 import InsightsTable from "./insightsTable";
 import MatchSection from "./matches";
+import { legacyAlliances, playoffTabs } from "./playoffState";
 import SimulationSection from "./simulation";
 import SosSection from "./sos";
+
+// Today's date at the event; UTC when the file has no time zone.
+function eventToday(timezone: string | null | undefined, now: Date): string {
+  if (timezone) {
+    try {
+      return localDate(now, timezone);
+    } catch (err) {
+      // fall through
+    }
+  }
+  return now.toISOString().slice(0, 10);
+}
 
 const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: EventData }) => {
   const router = useRouter();
@@ -78,14 +92,21 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
     [data, year]
   );
 
-  const MemoizedAlliancesSection = useMemo(
-    () => <AlliancesSection year={year} eventId={eventId} data={data} />,
-    [year, eventId, data]
+  // The event file's alliance list; for a file written before the round, the team events'
+  // playoff records when they name alliances.
+  const alliances = useMemo(
+    () => data?.alliances ?? legacyAlliances(data?.team_events),
+    [data]
   );
 
-  const MemoizedElimMatchSection = useMemo(
-    () => <MatchSection year={year} quals={false} data={data} />,
-    [data, year]
+  const MemoizedAlliancesSection = useMemo(
+    () => <AlliancesSection year={year} eventId={eventId} data={data} alliances={alliances} />,
+    [year, eventId, data, alliances]
+  );
+
+  const MemoizedPlayoffMatchSection = useMemo(
+    () => <MatchSection year={year} quals={false} data={data} alliances={alliances} />,
+    [data, year, alliances]
   );
 
   const MemoizedFigureSection = useMemo(
@@ -104,15 +125,24 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
   );
 
   const qualsN = data?.matches?.filter((match) => !match.elim)?.length || 0;
-  const elimsN = data?.matches?.filter((match) => match.elim)?.length || 0;
+  const playoffTabsShown = playoffTabs({
+    matches: data?.matches ?? [],
+    allianceCount: alliances?.list?.length ?? 0,
+    today: eventToday(data?.event?.timezone, new Date()),
+    endDate: data?.event?.end_date ?? "",
+  });
 
   let tabs = [
     { title: "Insights", content: MemoizedInsightsTable },
     BREAKDOWN_YEARS.includes(year) && { title: "Breakdown", content: MemoizedBreakdownTable },
     { title: "Bubble Chart", content: MemoizedBubbleChart },
     qualsN > 0 && { title: "Qual Matches", content: MemoizedQualMatchSection },
-    elimsN > 0 && { title: "Alliances", content: MemoizedAlliancesSection },
-    elimsN > 0 && { title: "Elim Matches", content: MemoizedElimMatchSection },
+    playoffTabsShown.alliances && { title: "Alliances", content: MemoizedAlliancesSection },
+    playoffTabsShown.playoffs && {
+      title: "Playoff Matches",
+      content: MemoizedPlayoffMatchSection,
+      aliases: ["elim-matches"],
+    },
     { title: "Figures", content: MemoizedFigureSection },
     year !== 2015 &&
       (qualsN > 0 || data?.event?.status === "Upcoming") && {

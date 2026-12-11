@@ -146,6 +146,23 @@ export function teamMatchGroups(matches: APIMatch[], allianceName: string | null
   return out;
 }
 
+// The match page's round line: the heading's label ("Round 1 · Upper bracket"), or null.
+export function roundLabel(
+  m: { elim: boolean; playoff_round?: string | null; bracket?: string | null },
+  groups: PlayoffGroup[] | null | undefined
+): string | null {
+  if (!m.elim || !m.playoff_round || !groups) return null;
+  const g = groups.find((x) => x.round === m.playoff_round && (x.bracket ?? null) === (m.bracket ?? null));
+  return g ? g.label : null;
+}
+
+// The matches before and after `key` in an ordered list.
+export function neighbors<T extends { key: string }>(order: T[], key: string): { prev: T | null; next: T | null } {
+  const i = order.findIndex((m) => m.key === key);
+  if (i < 0) return { prev: null, next: null };
+  return { prev: order[i - 1] ?? null, next: order[i + 1] ?? null };
+}
+
 // The match page's arrows: qualification matches by number, then the playoffs in the
 // Playoff Matches tab's order. Before the round, qualification matches only, as today.
 export function playOrder(matches: APIMatch[], groups: PlayoffGroup[] | null | undefined): APIMatch[] {

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { getUpcomingMatches } from "../../api/matches";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
-import { formatMatch } from "../../components/utils";
+import { matchLabel } from "../../components/matchNames";
 import { CURR_YEAR } from "../../constants";
 import { APIMatch } from "../../types/api";
 import { truncate } from "../../utils";
@@ -30,7 +30,7 @@ const UpcomingMatch = ({ match }: { match: { match: APIMatch; event_name: string
           {truncate(match.event_name, 30)}
         </Link>
         {" - "}
-        {formatMatch(match.match.comp_level, match.match.match_number, match.match.set_number)}
+        {matchLabel(match.match)}
         <div className="flex ml-4">
           <Link
             href={"https://www.thebluealliance.com/event/" + eventId}

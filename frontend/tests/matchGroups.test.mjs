@@ -4,7 +4,9 @@ import { test } from "node:test";
 
 import {
   groupTitle,
+  neighbors,
   playOrder,
+  roundLabel,
   playoffMatchGroups,
   teamMatchGroups,
 } from "../src/components/matchGroups.ts";
@@ -167,4 +169,20 @@ test("the match page's arrows step through quals, then playoffs in play order", 
   // Before the round: qualification matches only, as today.
   const legacyOrder = playOrder(fixture.matches, null).map((m) => m.key);
   assert.ok(legacyOrder.every((k) => k.includes("_qm")));
+});
+
+test("the match page's round line and arrows", () => {
+  const all = fixture.matches.map(annotate);
+  const sf4 = all.find((m) => m.key === "2026cancmp_sf4m1");
+  assert.equal(roundLabel(sf4, GROUPS), "Round 1 · Upper bracket");
+  assert.equal(roundLabel(all.find((m) => m.key === "2026cancmp_sf13m1"), GROUPS), "Round 5 · Lower bracket final");
+  assert.equal(roundLabel(all.find((m) => m.key === "2026cancmp_f1m2"), GROUPS), "Finals");
+  assert.equal(roundLabel(all.find((m) => !m.elim), GROUPS), null);
+  assert.equal(roundLabel(sf4, null), null);
+  const order = playOrder(all, GROUPS);
+  const n = neighbors(order, "2026cancmp_sf4m1");
+  assert.equal(n.prev.key, "2026cancmp_sf3m1");
+  assert.equal(n.next.key, "2026cancmp_sf5m1");
+  assert.equal(neighbors(order, "2026cancmp_f1m3").next, null);
+  assert.deepEqual(neighbors(order, "nope"), { prev: null, next: null });
 });

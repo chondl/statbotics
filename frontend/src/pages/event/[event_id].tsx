@@ -1,14 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BsTwitch } from "react-icons/bs";
 
-import Image from "next/image";
-import Link from "next/link";
 import { useRouter } from "next/router";
 
 import { getEvent } from "../../api/event";
 import { isLiveYear } from "../../api/storage";
+import { QuickLinks, eventLinks } from "../../components/QuickLinks";
 import { BACKEND_URL } from "../../constants";
 import SiteLayout from "../../layouts/siteLayout";
 import Tabs from "../../pagesContent/event/[event_id]/tabs";
@@ -70,35 +68,14 @@ const InnerPage = () => {
   }
 
   const truncatedEventName = formatEventName(data.event.name, 30);
-  const status = data.event.status;
 
   return (
     <div className="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
-      <div className="w-full flex flex-wrap items-center justify-center mb-4 gap-4">
+      <div className="w-full flex flex-wrap items-center justify-center mb-4 gap-4 px-2">
         <p className="text-2xl lg:text-3xl max-w-full">
           {data.year.year} {truncatedEventName}
         </p>
-        <div className="flex">
-          <Link
-            href={`https://www.thebluealliance.com/event/${event_id}`}
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            <Image src="/tba.png" alt="TBA" height={28} width={28} />
-          </Link>
-
-          {status === "Ongoing" && (
-            <Link
-              href={`https://www.thebluealliance.com/gameday/${event_id}`}
-              rel="noopener noreferrer"
-              target="_blank"
-              className="ml-2 text-sm"
-              style={{ color: "#9146FD" }}
-            >
-              <BsTwitch className="text-2xl" size={28} />
-            </Link>
-          )}
-        </div>
+        <QuickLinks links={eventLinks(data.event, new Date())} />
       </div>
       <Tabs eventId={event_id as string} year={data.year.year} data={data} />
     </div>
