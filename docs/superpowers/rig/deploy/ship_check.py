@@ -121,6 +121,8 @@ def main():
             problems.append("shows the missing-data status line")
         if len(res["text"]) < 200:
             problems.append("page is nearly empty")
+        if re.search(r"\b(Event|Team|Match|Page) not found\b", res["text"]):
+            problems.append("shows a not-found state")
         if problems:
             failures.append(f"{name} {path}: " + "; ".join(problems))
             print(f"FAIL  {name:24} {path}  " + "; ".join(problems))
