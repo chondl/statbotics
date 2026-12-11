@@ -144,7 +144,7 @@ def _short_event(e: Event, *fields: str) -> Dict[str, Any]:
 
 def _strength(events: List[Event], keys: List[str]) -> Dict[str, Any]:
     ranked = sorted(
-        (e for e in events if e.epa_top_8 is not None), key=lambda e: -e.epa_top_8
+        (e for e in events if e.epa_top_8 is not None), key=lambda e: -(e.epa_top_8 or 0)
     )
     position = {e.key: i + 1 for i, e in enumerate(ranked)}
     by_key = {e.key: e for e in events}
