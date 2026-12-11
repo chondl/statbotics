@@ -12,6 +12,7 @@ import {
   clock,
   latestResult,
   nextView,
+  numberText,
   place,
   selectRecent,
   stageView,
@@ -20,6 +21,7 @@ import {
 import { followActions } from "../../home/useFollow";
 import { HomeListingEvent, HomeLiveEvent, HomeMatchRow } from "../../types/home";
 import { classnames } from "../../utils";
+import { Contain } from "./contain";
 import { Note, SectionTitle, TeamCell } from "./parts";
 
 const ROW_GRID =
@@ -233,7 +235,7 @@ function Top8({
         <TeamCell team={r.team} name={names[r.team] ?? ""} year={year} />
       </td>
       {v.byRank && <td className="text-center whitespace-nowrap">{r.record ?? ""}</td>}
-      <td className="text-center">{r.epa.toFixed(1)}</td>
+      <td className="text-center">{numberText(r.epa, 1)}</td>
     </tr>
   );
   return (
@@ -350,6 +352,7 @@ export function EventList({
   now,
   today,
   followTeams,
+  dataKey,
 }: {
   order: string[];
   isOpen: (key: string) => boolean;
@@ -359,6 +362,8 @@ export function EventList({
   now: Date;
   today: string;
   followTeams: number[];
+  // Changes with each new copy of the two files: a part that could not be drawn is tried again.
+  dataKey: string;
 }) {
   const [teamInput, setTeamInput] = useState("");
   const addTeam = () => {
@@ -419,23 +424,27 @@ export function EventList({
               open ? "border-blue-200 border-b" : "border-gray-200"
             )}
           >
-            <EventRow
-              eventKey={k}
-              e={events[k]}
-              live={live[k] ?? null}
-              open={open}
-              now={now}
-              today={today}
-              onToggle={() => followActions.setRow(k, !open)}
-            />
-            {open && (
-              <EventCardBody
+            <Contain resetKey={dataKey}>
+              <EventRow
+                eventKey={k}
                 e={events[k]}
                 live={live[k] ?? null}
-                year={year}
+                open={open}
                 now={now}
-                followTeams={followTeams}
+                today={today}
+                onToggle={() => followActions.setRow(k, !open)}
               />
+            </Contain>
+            {open && (
+              <Contain resetKey={dataKey}>
+                <EventCardBody
+                  e={events[k]}
+                  live={live[k] ?? null}
+                  year={year}
+                  now={now}
+                  followTeams={followTeams}
+                />
+              </Contain>
             )}
           </section>
         );

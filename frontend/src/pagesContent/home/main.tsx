@@ -23,6 +23,7 @@ import {
 } from "../../home/homeLogic";
 import { useFollow } from "../../home/useFollow";
 import { HomeListing, HomeLive } from "../../types/home";
+import { Contain } from "./contain";
 import { EventList } from "./eventList";
 import { NothingListed } from "./nothingListed";
 import { HeadLine, Intro } from "./parts";
@@ -106,6 +107,9 @@ export default function HomeMain() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, L, plan.current]);
 
+  // Changes with each new copy of either file.
+  const dataKey = `${L?.changed_at ?? ""}|${V?.changed_at ?? ""}|${V?.checked_at ?? ""}`;
+
   const nowS = now ? now.getTime() / 1000 : 0;
   const updated =
     L && now
@@ -140,6 +144,7 @@ export default function HomeMain() {
         now={now}
         today={today}
         followTeams={follow.teams}
+        dataKey={dataKey}
       />
     ) : null;
   } else if (L && state === "nothing") {
@@ -171,7 +176,7 @@ export default function HomeMain() {
       <div className="w-full max-w-[1280px] mx-auto flex-grow p-3 md:p-4 text-gray-800">
         <Intro />
         {(title || L) && <HeadLine title={title} updated={updated} />}
-        {body}
+        <Contain resetKey={dataKey}>{body}</Contain>
       </div>
     </HelpOverride.Provider>
   );

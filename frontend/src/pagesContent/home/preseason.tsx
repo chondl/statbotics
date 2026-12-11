@@ -8,6 +8,7 @@ import {
   countriesText,
   dateRange,
   daysBetween,
+  numberText,
   shortDate,
   teamsByCountryText,
   thousands,
@@ -82,7 +83,7 @@ export function Preseason({
           {days !== null && days > 0 ? (
             <Stat value={`${days} ${days === 1 ? "day" : "days"}`} label="to the first event" />
           ) : (
-            <Stat value={String(pre.counts.countries)} label="countries" />
+            <Stat value={thousands(pre.counts.countries)} label="countries" />
           )}
         </div>
         <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-3.5 md:gap-5 px-3 md:px-4 pb-3">
@@ -153,7 +154,7 @@ export function Preseason({
                     <td className="overflow-hidden">
                       <TeamCell team={t.team} name={t.name} year={year} />
                     </td>
-                    <td className="text-center">{Math.round(t.norm_epa)}</td>
+                    <td className="text-center">{numberText(t.norm_epa, 0)}</td>
                     <td className="overflow-hidden leading-4">
                       {t.first_event && (
                         <>
@@ -207,7 +208,7 @@ export function Preseason({
                     <td className="overflow-hidden">
                       <TeamCell team={t.team} name={t.name} year={last} />
                     </td>
-                    <td className="text-center">{Math.round(t.norm_epa)}</td>
+                    <td className="text-center">{numberText(t.norm_epa, 0)}</td>
                   </tr>
                 ))}
               </tbody>

@@ -64,11 +64,11 @@ export type HomePreseason = {
   top_projected: {
     team: number;
     name: string;
-    norm_epa: number;
+    norm_epa: number | null;
     first_event: { key: string; name: string; week: number | null } | null;
   }[];
   last_champions: { event: string; teams: number[] } | null;
-  last_top: { team: number; name: string; norm_epa: number }[];
+  last_top: { team: number; name: string; norm_epa: number | null }[];
 };
 
 export type HomeListing = {
@@ -103,14 +103,15 @@ export type HomeMatchRow = {
 
 export type HomeStage = "not_started" | "quals" | "selection" | "playoffs" | "finished";
 
-// [team, rank, wins, losses, ties, epa, rps_per_match]
+// [team, rank, wins, losses, ties, epa, rps_per_match]. The EPA is null when the builder
+// has none (Normalized EPA, sent before the season's first match, is an optional column).
 export type HomeRankingRow = [
   number,
   number | null,
   number | null,
   number | null,
   number | null,
-  number,
+  number | null,
   number | null
 ];
 

@@ -5,7 +5,16 @@ import React from "react";
 import Link from "next/link";
 
 import FollowButton from "../../components/FollowButton";
-import { dateRange, daysBetween, ordinal, place, shortDate, top8View } from "../../home/homeLogic";
+import {
+  dateRange,
+  daysBetween,
+  numberText,
+  ordinal,
+  place,
+  shortDate,
+  thousands,
+  top8View,
+} from "../../home/homeLogic";
 import { HomeListing, HomeLiveEvent } from "../../types/home";
 import { classnames } from "../../utils";
 import { Card, SectionTitle, TeamCell } from "./parts";
@@ -61,7 +70,7 @@ export function NothingListed({
         if (strength)
           facts.push([
             "Strength",
-            `${ordinal(strength.rank)} of the ${strength.of} events with teams listed, by Top 8 EPA`,
+            `${ordinal(strength.rank)} of the ${thousands(strength.of)} events with teams listed, by Top 8 EPA`,
           ]);
         facts.push(["Schedule", lv && lv.upcoming.length ? "Posted" : "Not posted yet"]);
         return (
@@ -108,7 +117,7 @@ export function NothingListed({
                               <TeamCell team={r.team} name={names[r.team] ?? ""} year={listing.year} />
                             </td>
                             <td className="text-center">
-                              {normalized ? Math.round(r.epa) : r.epa.toFixed(1)}
+                              {numberText(r.epa, normalized ? 0 : 1)}
                             </td>
                           </tr>
                         ))}

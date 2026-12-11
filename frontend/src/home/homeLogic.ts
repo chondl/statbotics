@@ -307,7 +307,7 @@ export type TeamLine = {
   pos: number;
   rank: number | null;
   record: string | null;
-  epa: number;
+  epa: number | null;
   followed: boolean;
 };
 
@@ -395,12 +395,29 @@ export function place(e: { city: string | null; state: string | null; country: s
   return [e.city, e.state, e.country].filter((x) => x).join(", ");
 }
 
-export function ordinal(n: number): string {
+// Every number the home page draws from its two files goes through these: a value the
+// file lacks or holds as null is drawn as a dash, never formatted (a null EPA once
+// blanked the whole page).
+export const DASH = "–";
+
+function isNumber(n: unknown): n is number {
+  return typeof n === "number" && Number.isFinite(n);
+}
+
+// "179.1" with one digit, "1412" with none.
+export function numberText(n: number | null | undefined, digits: 0 | 1): string {
+  if (!isNumber(n)) return DASH;
+  return digits === 0 ? String(Math.round(n)) : n.toFixed(digits);
+}
+
+export function ordinal(n: number | null | undefined): string {
+  if (!isNumber(n)) return DASH;
   const s = n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th";
   return `${n}${s}`;
 }
 
-export function thousands(n: number): string {
+export function thousands(n: number | null | undefined): string {
+  if (!isNumber(n)) return DASH;
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
@@ -464,9 +481,13 @@ export function countriesText(countries: string[]): string {
 }
 
 // "USA 2,971 · Türkiye 257 · … · others 199"
-export function teamsByCountryText(byCountry: { [c: string]: number }, shown = 6): string {
-  const list = Object.entries(byCountry).sort((a, b) => b[1] - a[1]);
+export function teamsByCountryText(
+  byCountry: { [c: string]: number | null },
+  shown = 6
+): string {
+  const count = (n: number | null) => (isNumber(n) ? n : 0);
+  const list = Object.entries(byCountry).sort((a, b) => count(b[1]) - count(a[1]));
   const head = list.slice(0, shown).map(([c, n]) => `${c} ${thousands(n)}`);
-  const others = list.slice(shown).reduce((s, [, n]) => s + n, 0);
+  const others = list.slice(shown).reduce((s, [, n]) => s + count(n), 0);
   return head.concat(others ? [`others ${thousands(others)}`] : []).join(" · ");
 }

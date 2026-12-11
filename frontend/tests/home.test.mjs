@@ -13,12 +13,14 @@ import {
   listedKeys,
   matchDue,
   nextView,
+  numberText,
   ordinal,
   pageState,
   planRows,
   selectRecent,
   stageView,
   teamsByCountryText,
+  thousands,
   top8View,
   typesText,
   updatedLine,
@@ -245,6 +247,28 @@ test("Top 8: by rank with records, by EPA before a ranking; followed teams marke
   assert.equal(pre.title, "Top 8 by EPA");
   assert.equal(pre.rows[0].record, null);
   assert.equal(top8View({ ...LIVE.events["2026wayak"], stage: "playoffs" }, []).title, "Top 8 after quals");
+});
+
+test("a null EPA in a ranking row is drawn as a dash, never formatted", () => {
+  // The builder sends Normalized EPA before the season's first match, an optional column.
+  const ev = LIVE.events["2026tuhc"];
+  const withNull = { ...ev, ranking: ev.ranking.map((r, i) => (i === 0 ? [r[0], r[1], r[2], r[3], r[4], null, r[6]] : r)) };
+  const v = top8View(withNull, []);
+  assert.equal(v.rows[0].epa, null);
+  assert.equal(numberText(v.rows[0].epa, 1), "–");
+  assert.equal(numberText(v.rows[1].epa, 1), v.rows[1].epa.toFixed(1));
+  assert.equal(numberText(1412.04, 0), "1412");
+  assert.equal(numberText(undefined, 1), "–");
+  assert.equal(numberText(NaN, 1), "–");
+  assert.equal(numberText("12", 1), "–");
+});
+
+test("counts and places from the files: a missing number is a dash", () => {
+  assert.equal(thousands(3838), "3,838");
+  assert.equal(thousands(null), "–");
+  assert.equal(thousands(undefined), "–");
+  assert.equal(ordinal(null), "–");
+  assert.equal(teamsByCountryText({ USA: 2971, Canada: null }), "USA 2,971 · Canada –");
 });
 
 // ---------- Updated line ----------
