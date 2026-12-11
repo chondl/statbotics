@@ -76,10 +76,6 @@ class EventORM(Base, ModelORM):
     current_match: MOI = mapped_column(Integer, nullable=True, default=None)
     qual_matches: MOI = mapped_column(Integer, nullable=True, default=None)
 
-    # California district half (contract 1.1: column defined by BE-1, filled by
-    # BE-2 from the location tables). Same line as BE-1's.
-    ca_half: MOS = mapped_column(String(10), nullable=True, default=None)
-
     """EPA"""
     epa_max: MOF = mapped_column(Float, nullable=True, default=None)
     epa_top_8: MOF = mapped_column(Float, nullable=True, default=None)
