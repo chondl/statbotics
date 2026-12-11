@@ -2,7 +2,7 @@
 
 import React from "react";
 
-import { MISSING_DATA_TEXT } from "../../api/core/fetched";
+import { MissingLine } from "./parts";
 
 // Keeps a part of the home page that cannot be drawn from its data (a value of a shape the
 // page does not expect) from blanking the whole page. Rows the reader opened are remembered,
@@ -27,11 +27,7 @@ export class Contain extends React.Component<Props, State> {
   render() {
     const { failedKey } = this.state;
     if (failedKey !== null && (failedKey === "" || failedKey === this.props.resetKey)) {
-      return (
-        <div className="px-3 py-2 text-sm text-gray-600" role="status">
-          {MISSING_DATA_TEXT}
-        </div>
-      );
+      return <MissingLine />;
     }
     return this.props.children;
   }

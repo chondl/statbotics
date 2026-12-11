@@ -8,6 +8,7 @@ import {
   countriesText,
   dateRange,
   duration,
+  homeLive,
   isRowOpen,
   latestResult,
   listedKeys,
@@ -24,6 +25,7 @@ import {
   top8View,
   typesText,
   updatedLine,
+  updatedStamps,
   weekMonday,
   weekTypesText,
 } from "../src/home/homeLogic.ts";
@@ -292,6 +294,36 @@ test("the Updated line's three states", () => {
     updatedLine({ ...base, checkedAt: "2026-03-21T10:00:00+00:00", changedAt: "2026-03-21T09:00:00+00:00", due: true, active: false }),
     { tone: "green", text: "Updated 2:00 AM, 8 h 30 min ago" }
   );
+});
+
+test("the live file unreadable: the listing still shows, the live parts and the Updated line do not", () => {
+  const ok = { status: "ok", data: LIVE };
+  const missing = { status: "missing", path: "home/live" };
+  // Still loading: not a failure.
+  assert.deepEqual(homeLive({ status: "ok", data: LISTING }, null), { data: null, failed: false });
+  assert.deepEqual(homeLive({ status: "ok", data: LISTING }, ok), { data: LIVE, failed: false });
+  assert.deepEqual(homeLive({ status: "ok", data: LISTING }, missing), { data: null, failed: true });
+  // A live file of another season is no live file for this listing.
+  assert.deepEqual(homeLive({ status: "ok", data: LISTING }, { status: "ok", data: { ...LIVE, year: 2025 } }), {
+    data: null,
+    failed: true,
+  });
+  // In the states drawn from the live file, its stamps alone make the Updated line: never
+  // the listing file's, so a page without results is never green.
+  for (const state of ["listed", "nothing"]) {
+    assert.deepEqual(updatedStamps(state, LISTING, { data: null, failed: true }), { changedAt: null, checkedAt: null });
+    assert.deepEqual(updatedStamps(state, LISTING, { data: null, failed: false }), { changedAt: null, checkedAt: null });
+    assert.deepEqual(updatedStamps(state, LISTING, { data: LIVE, failed: false }), {
+      changedAt: LIVE.changed_at,
+      checkedAt: LIVE.checked_at,
+    });
+  }
+  assert.equal(updatedLine({ ...updatedStamps("listed", LISTING, { data: null, failed: true }), nowSeconds: NOW_S, due: false, active: true }), null);
+  // Preseason and the season's end show only the listing file: its stamp as before.
+  assert.deepEqual(updatedStamps("preseason", LISTING, { data: null, failed: true }), {
+    changedAt: LISTING.changed_at,
+    checkedAt: null,
+  });
 });
 
 test("a match is due when a listed event's next start has passed", () => {

@@ -339,6 +339,36 @@ export function top8View(
   };
 }
 
+// ---------- The live file ----------
+
+type Read<T> = { status: "ok"; data: T } | { status: "missing" | "not_found" };
+
+// The live file that goes with the listing file. `failed` when it could not be read or is
+// of another season: the page then shows the status line in place of the rows' live parts
+// (spec item 16), never "Not started" for every event. Null while either is loading.
+export function homeLive(
+  listing: Read<HomeListing> | null,
+  live: Read<HomeLive> | null
+): { data: HomeLive | null; failed: boolean } {
+  if (!listing || listing.status !== "ok" || !live) return { data: null, failed: false };
+  if (live.status === "ok" && live.data.year === listing.data.year) return { data: live.data, failed: false };
+  return { data: null, failed: true };
+}
+
+// The stamps of the Updated line. The states drawn from the live file (the list, and the
+// card of the next event) take them from the live file only, so a page without its results
+// shows no Updated line; preseason and the season's end show the listing file's.
+export function updatedStamps(
+  state: PageState | null,
+  listing: HomeListing,
+  live: { data: HomeLive | null }
+): { changedAt: string | null; checkedAt: string | null } {
+  if (state === "listed" || state === "nothing") {
+    return { changedAt: live.data?.changed_at ?? null, checkedAt: live.data?.checked_at ?? null };
+  }
+  return { changedAt: live.data?.changed_at ?? listing.changed_at, checkedAt: live.data?.checked_at ?? null };
+}
+
 // ---------- The Updated line ----------
 
 // True when a listed event being played has a match whose start has passed.

@@ -13,6 +13,7 @@ import { isBeingPlayed, isListed } from "../../dates/beingPlayed";
 import {
   PageState,
   RowPlan,
+  homeLive,
   isRowOpen,
   listedKeys,
   matchDue,
@@ -20,6 +21,7 @@ import {
   planRows,
   readerDate,
   updatedLine,
+  updatedStamps,
 } from "../../home/homeLogic";
 import { useFollow } from "../../home/useFollow";
 import { HomeListing, HomeLive } from "../../types/home";
@@ -65,7 +67,8 @@ export default function HomeMain() {
   }, []);
 
   const L = listing?.status === "ok" ? listing.data : null;
-  const V = live?.status === "ok" && L && live.data.year === L.year ? live.data : null;
+  const liveState = homeLive(listing, live);
+  const V = liveState.data;
   const today = now ? readerDate(now) : null;
 
   const keys = useMemo(
@@ -114,8 +117,7 @@ export default function HomeMain() {
   const updated =
     L && now
       ? updatedLine({
-          changedAt: V?.changed_at ?? L.changed_at,
-          checkedAt: V?.checked_at ?? null,
+          ...updatedStamps(state, L, liveState),
           nowSeconds: nowS,
           due: matchDue(V, keys, nowS),
           active: state === "listed" && keys.some((k) => isBeingPlayed(L.events[k], now)),
@@ -145,6 +147,7 @@ export default function HomeMain() {
         today={today}
         followTeams={follow.teams}
         dataKey={dataKey}
+        liveFailed={liveState.failed}
       />
     ) : null;
   } else if (L && state === "nothing") {
@@ -157,6 +160,7 @@ export default function HomeMain() {
         today={today}
         followTeams={follow.teams}
         normalized={!!first && today < first}
+        liveFailed={liveState.failed}
       />
     );
   } else if (L && state === "season_over") {

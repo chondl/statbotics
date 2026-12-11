@@ -22,7 +22,7 @@ import { followActions } from "../../home/useFollow";
 import { HomeListingEvent, HomeLiveEvent, HomeMatchRow } from "../../types/home";
 import { classnames } from "../../utils";
 import { Contain } from "./contain";
-import { Note, SectionTitle, TeamCell } from "./parts";
+import { MissingLine, Note, SectionTitle, TeamCell } from "./parts";
 
 const ROW_GRID =
   "grid grid-cols-[16px_minmax(0,1fr)_40px] gap-x-2 gap-y-0.5 px-3 py-2.5 " +
@@ -112,6 +112,7 @@ function EventRow({
   now,
   today,
   onToggle,
+  liveFailed,
 }: {
   eventKey: string;
   e: HomeListingEvent;
@@ -120,6 +121,7 @@ function EventRow({
   now: Date;
   today: string;
   onToggle: () => void;
+  liveFailed: boolean;
 }) {
   const stage = stageView(live, e, today);
   const next = nextView(live, now.getTime() / 1000);
@@ -143,7 +145,7 @@ function EventRow({
       )}
     >
       <span className="col-start-1 row-start-1 self-start mt-1 md:mt-0 md:self-center md:col-start-1 md:row-start-1">
-        <Chevron open={open} />
+        {!liveFailed && <Chevron open={open} />}
       </span>
       <div className="col-start-2 row-start-1 min-w-0 md:col-start-2 md:row-start-1">
         <Link
@@ -161,36 +163,40 @@ function EventRow({
           <Webcast eventKey={eventKey} e={e} now={now} />
         </div>
       </div>
-      <div className="col-start-2 col-span-2 row-start-2 flex items-center gap-2 md:block md:col-start-3 md:col-span-1 md:row-start-1">
-        <span className="whitespace-nowrap">{stage.text}</span>
-        {stage.pct !== null && (
-          <div className="flex-1 h-1 bg-gray-200 rounded-sm overflow-hidden md:mt-1">
-            <div className="h-full bg-blue-500" style={{ width: `${stage.pct}%` }} />
+      {!liveFailed && (
+        <>
+          <div className="col-start-2 col-span-2 row-start-2 flex items-center gap-2 md:block md:col-start-3 md:col-span-1 md:row-start-1">
+            <span className="whitespace-nowrap">{stage.text}</span>
+            {stage.pct !== null && (
+              <div className="flex-1 h-1 bg-gray-200 rounded-sm overflow-hidden md:mt-1">
+                <div className="h-full bg-blue-500" style={{ width: `${stage.pct}%` }} />
+              </div>
+            )}
           </div>
-        )}
-      </div>
-      <div
-        className={classnames(
-          "col-start-2 col-span-2 row-start-3 min-w-0 overflow-hidden md:col-start-4 md:col-span-1 md:row-start-1",
-          notStarted ? "hidden md:block" : ""
-        )}
-      >
-        <Label>Last</Label>
-        <LatestResult live={live} />
-      </div>
-      <div
-        className={classnames(
-          "col-start-2 col-span-2 row-start-4 truncate md:col-start-5 md:col-span-1 md:row-start-1",
-          next?.brk ? "text-orange-800" : ""
-        )}
-      >
-        {next && (
-          <>
-            <Label>Next</Label>
-            {next.text}
-          </>
-        )}
-      </div>
+          <div
+            className={classnames(
+              "col-start-2 col-span-2 row-start-3 min-w-0 overflow-hidden md:col-start-4 md:col-span-1 md:row-start-1",
+              notStarted ? "hidden md:block" : ""
+            )}
+          >
+            <Label>Last</Label>
+            <LatestResult live={live} />
+          </div>
+          <div
+            className={classnames(
+              "col-start-2 col-span-2 row-start-4 truncate md:col-start-5 md:col-span-1 md:row-start-1",
+              next?.brk ? "text-orange-800" : ""
+            )}
+          >
+            {next && (
+              <>
+                <Label>Next</Label>
+                {next.text}
+              </>
+            )}
+          </div>
+        </>
+      )}
       <div className="col-start-3 row-start-1 self-start md:self-center md:col-start-6 md:row-start-1">
         <FollowButton kind="event" id={eventKey} compact />
       </div>
@@ -353,6 +359,7 @@ export function EventList({
   today,
   followTeams,
   dataKey,
+  liveFailed,
 }: {
   order: string[];
   isOpen: (key: string) => boolean;
@@ -364,6 +371,9 @@ export function EventList({
   followTeams: number[];
   // Changes with each new copy of the two files: a part that could not be drawn is tried again.
   dataKey: string;
+  // The live file could not be read: the rows keep the listing's parts, and one status
+  // line stands in place of their live parts.
+  liveFailed: boolean;
 }) {
   const [teamInput, setTeamInput] = useState("");
   const addTeam = () => {
@@ -406,16 +416,23 @@ export function EventList({
           className="w-[88px] h-8 border border-gray-300 rounded px-2 text-sm text-gray-800 placeholder-gray-400"
         />
       </div>
-      <div className="hidden md:grid md:grid-cols-[16px_minmax(0,2.4fr)_minmax(0,1.2fr)_340px_minmax(0,1.5fr)_36px] gap-3 px-3 h-9 items-center text-[13px] font-bold border-b-2 border-gray-800">
-        <span />
-        <span>Event</span>
-        <span>Progress</span>
-        <span>Latest result</span>
-        <span>Next</span>
-        <span />
-      </div>
+      {liveFailed ? (
+        <div className="border-b-2 border-gray-800">
+          <MissingLine />
+        </div>
+      ) : (
+        <div className="hidden md:grid md:grid-cols-[16px_minmax(0,2.4fr)_minmax(0,1.2fr)_340px_minmax(0,1.5fr)_36px] gap-3 px-3 h-9 items-center text-[13px] font-bold border-b-2 border-gray-800">
+          <span />
+          <span>Event</span>
+          <span>Progress</span>
+          <span>Latest result</span>
+          <span>Next</span>
+          <span />
+        </div>
+      )}
       {order.map((k, i) => {
-        const open = isOpen(k);
+        // Without the live file a row has nothing to open into.
+        const open = !liveFailed && isOpen(k);
         return (
           <section
             key={k}
@@ -432,7 +449,8 @@ export function EventList({
                 open={open}
                 now={now}
                 today={today}
-                onToggle={() => followActions.setRow(k, !open)}
+                onToggle={() => !liveFailed && followActions.setRow(k, !open)}
+                liveFailed={liveFailed}
               />
             </Contain>
             {open && (

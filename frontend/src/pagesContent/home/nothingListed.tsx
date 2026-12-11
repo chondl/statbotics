@@ -17,7 +17,7 @@ import {
 } from "../../home/homeLogic";
 import { HomeListing, HomeLiveEvent } from "../../types/home";
 import { classnames } from "../../utils";
-import { Card, SectionTitle, TeamCell } from "./parts";
+import { Card, MissingLine, SectionTitle, TeamCell } from "./parts";
 
 function districtLabel(d: string | null, type: string): string | null {
   if (d) return `${d.toUpperCase()} District`;
@@ -39,12 +39,16 @@ export function NothingListed({
   today,
   followTeams,
   normalized,
+  liveFailed,
 }: {
   listing: HomeListing;
   live: { [key: string]: HomeLiveEvent };
   today: string;
   followTeams: number[];
   normalized: boolean;
+  // The live file could not be read: the status line in place of the Top 8, and no
+  // Schedule line.
+  liveFailed: boolean;
 }) {
   const nextKeys = listing.next.filter((k) => listing.events[k]);
   const later = listing.next_five.filter((e) => !nextKeys.includes(e.key));
@@ -72,7 +76,7 @@ export function NothingListed({
             "Strength",
             `${ordinal(strength.rank)} of the ${thousands(strength.of)} events with teams listed, by Top 8 EPA`,
           ]);
-        facts.push(["Schedule", lv && lv.upcoming.length ? "Posted" : "Not posted yet"]);
+        if (!liveFailed) facts.push(["Schedule", lv && lv.upcoming.length ? "Posted" : "Not posted yet"]);
         return (
           <Card key={k}>
             <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-1.5 md:gap-3 px-3 md:px-4 pt-2.5 md:pt-3 pb-2">
@@ -92,6 +96,7 @@ export function NothingListed({
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 md:gap-5 px-3 md:px-4 pt-1 pb-3">
               <div className="min-w-0">
+                {liveFailed && <MissingLine />}
                 {top.rows.length > 0 && (
                   <>
                     <SectionTitle>Top 8 by EPA</SectionTitle>
