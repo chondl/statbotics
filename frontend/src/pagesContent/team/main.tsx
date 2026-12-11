@@ -2,12 +2,11 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 
-import Image from "next/image";
-import Link from "next/link";
-
 import { Fetched } from "../../api/core/fetched";
 import { getTeam, getTeamYear } from "../../api/team";
 import DataStatus from "../../components/DataStatus";
+import { FollowButton } from "../../components/FollowButton";
+import { QuickLinks, teamLinks } from "../../components/QuickLinks";
 import { TeamIcon } from "../../components/TeamIcon";
 import { CURR_YEAR } from "../../constants";
 import { TeamYearData } from "../../types/data";
@@ -108,23 +107,17 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
       years={yearOptions}
       includeSummary
     >
-      <div className="w-full flex items-center justify-center mb-4">
+      <div className="w-full flex flex-wrap items-center justify-center mb-4 gap-4 px-2">
         {teamName && (
-          <span className="mr-3 flex">
+          <span className="flex">
             <TeamIcon team={team} year={year >= 2002 && year <= CURR_YEAR ? year : CURR_YEAR}
               size={40}
             />
           </span>
         )}
         <div className="text-2xl lg:text-3xl">{teamName}</div>
-        <Link
-          href={`https://www.thebluealliance.com/team/${formatTeamNumber(team)}`}
-          rel="noopener noreferrer"
-          target="_blank"
-          className="ml-4"
-        >
-          <Image src="/tba.png" alt="TBA" width={28} height={28} />
-        </Link>
+        <QuickLinks links={teamLinks(team, year)} />
+        <FollowButton kind="team" id={team} />
       </div>
       {year >= 2002 && year <= CURR_YEAR ? (
         <Tabs

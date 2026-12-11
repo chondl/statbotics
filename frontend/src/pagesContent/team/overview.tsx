@@ -3,10 +3,15 @@ import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
-import MatchTable from "../../components/MatchTable";
+import { EpaChangeSpan, EpaChangeValue } from "../../components/EpaChangeValue";
+import MatchTable, { MatchValueColumn } from "../../components/MatchTable";
 import { caHalfLabel } from "../../components/caHalf";
+import { epaChangeFor, eventEpaLine } from "../../components/epaChange";
 import { canadaOptions, districtOptions, usaOptions } from "../../components/filterConstants";
+import { teamMatchGroups } from "../../components/matchGroups";
+import { chipTitle } from "../../components/matchNames";
 import { CURR_YEAR, Category10Colors } from "../../constants";
+import { APIMatch, APITeamEvent } from "../../types/api";
 import { TeamYearData } from "../../types/data";
 import { classnames, getMediaUrl } from "../../utils";
 
@@ -40,6 +45,16 @@ const rankCard = (rank: number, count: number, label: string, filter: string) =>
   );
 };
 
+// The playoff heading's alliance: the team event's alliance name ("Alliance 1", "Daly"), else
+// the name of the chip on the team's side of its first playoff match.
+const playoffAllianceName = (event: APITeamEvent, eventMatches: APIMatch[], team: number) => {
+  if (event?.record?.elim?.alliance) return event.record.elim.alliance;
+  const first = eventMatches.find((m) => m.elim);
+  if (!first) return null;
+  const chip = first.alliances.red.team_keys.includes(team) ? first.red_alliance : first.blue_alliance;
+  return chip ? chipTitle(chip, null) : null;
+};
+
 const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefined }) => {
   const [alliance, setAlliance] = useState<boolean>(true);
   const [media, setMedia] = useState<string | null>(null);
@@ -66,6 +81,13 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
   const teamYear = teamYearData?.team_year;
   const teamEvents = teamYearData?.team_events || [];
   const matches = teamYearData?.matches || [];
+  const teamMatches = teamYearData?.team_matches || [];
+
+  // EPA Change for each match (spec item 8): a dash for an unplayed match or an unrated robot.
+  const epaChangeColumn: MatchValueColumn = {
+    header: "EPA Change",
+    value: (match) => <EpaChangeValue change={epaChangeFor(teamMatches, teamNum, match.key)} />,
+  };
 
   // EventType.OFFSEASON serializes to "offseason". Key off the type, never the
   // week -- week 9 is an ingestion convention that could drift.
@@ -253,6 +275,8 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
         const eventMatches = matches
           .filter((match) => match.event === event.event)
           .sort((a, b) => a.time - b.time);
+        const epaLine = eventEpaLine(event);
+        const groups = teamMatchGroups(eventMatches, playoffAllianceName(event, eventMatches, teamNum));
         return (
           <div key={event.event} className="w-full my-4 flex flex-wrap">
             <div className="w-full lg:w-1/4 h-full flex flex-col">
@@ -278,6 +302,15 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
                       {event?.record?.total?.wins}-{event?.record?.total?.losses}-
                       {event?.record?.total?.ties}
                     </strong>
+                  </div>
+                )}
+                {epaLine && eventMatches.some((m) => m.status === "Completed") && (
+                  <div>
+                    EPA:{" "}
+                    <strong>
+                      {epaLine.start} {"→"} {epaLine.end}
+                    </strong>{" "}
+                    (<EpaChangeSpan text={epaLine.change} />)
                   </div>
                 )}
               </div>
@@ -320,6 +353,8 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
                 teamNum={teamNum}
                 matches={eventMatches}
                 myAlliance={alliance}
+                groups={groups}
+                valueColumn={epaChangeColumn}
               />
             </div>
           </div>

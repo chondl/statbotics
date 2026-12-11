@@ -1,0 +1,109 @@
+{
+ "source": "The Blue Alliance /api/v3/event/{key}, read Fri 2026-12-11; fields the quick links read",
+ "events": {
+  "2026cancmp": {
+   "key": "2026cancmp",
+   "year": 2026,
+   "name": "FIRST California Northern State Championship",
+   "event_type_string": "District Championship",
+   "start_date": "2026-04-09",
+   "end_date": "2026-04-12",
+   "timezone": "America/Los_Angeles",
+   "playoff_type": 10,
+   "first_event_code": "cancmp",
+   "webcasts": [
+    {
+     "type": "youtube",
+     "channel": "zs_AxRJusy0",
+     "date": "2026-04-10"
+    },
+    {
+     "type": "youtube",
+     "channel": "VPIY_1F3Mvg",
+     "date": "2026-04-11"
+    },
+    {
+     "type": "youtube",
+     "channel": "NQUe8VRXmwk",
+     "date": "2026-04-12"
+    }
+   ]
+  },
+  "2026isios": {
+   "key": "2026isios",
+   "year": 2026,
+   "name": "FIRST Israel Off Season",
+   "event_type_string": "Offseason",
+   "start_date": "2026-12-06",
+   "end_date": "2026-12-08",
+   "timezone": "Asia/Jerusalem",
+   "playoff_type": 10,
+   "first_event_code": null,
+   "webcasts": [
+    {
+     "type": "youtube",
+     "channel": "3KCvXGgTzYk",
+     "date": "2026-12-07"
+    },
+    {
+     "type": "youtube",
+     "channel": "Dv9GUuERYiA",
+     "date": "2026-12-08"
+    }
+   ]
+  },
+  "2026cc": {
+   "key": "2026cc",
+   "year": 2026,
+   "name": "Chezy Champs",
+   "event_type_string": "Offseason",
+   "start_date": "2026-09-18",
+   "end_date": "2026-09-20",
+   "timezone": "America/Los_Angeles",
+   "playoff_type": 10,
+   "first_event_code": null,
+   "webcasts": [
+    {
+     "type": "youtube",
+     "channel": "TZ_zlG6YAD0",
+     "date": "2026-09-18"
+    },
+    {
+     "type": "youtube",
+     "channel": "zQ8Oibbg9Ro",
+     "date": "2026-09-19"
+    },
+    {
+     "type": "youtube",
+     "channel": "mDRbJRKPziE",
+     "date": "2026-09-20"
+    },
+    {
+     "type": "twitch",
+     "channel": "robosportsnetwork"
+    }
+   ]
+  },
+  "2019casj": {
+   "key": "2019casj",
+   "year": 2019,
+   "name": "Silicon Valley Regional",
+   "event_type_string": "Regional",
+   "start_date": "2019-03-28",
+   "end_date": "2019-03-31",
+   "timezone": "America/Los_Angeles",
+   "playoff_type": null,
+   "first_event_code": "casj",
+   "webcasts": [
+    {
+     "type": "twitch",
+     "channel": "firstinspires21"
+    },
+    {
+     "type": "twitch",
+     "channel": "firstinspires22"
+    }
+   ]
+  }
+ }
+}
