@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createColumnHelper } from "@tanstack/react-table";
 
 import { BarChartNoLegend } from "../../../components/Figures/Bar";
+import TitleLine from "../../../components/Help/TitleLine";
 import InsightsTable from "../../../components/Table/InsightsTable";
 import { formatCell, formatEPACell } from "../../../components/Table/shared";
 import { TeamIcon } from "../../../components/TeamIcon";
@@ -147,10 +148,17 @@ const AlliancesSection = ({
     ].filter(Boolean);
   }, [year, data.year, disableHighlight, division, showWinEvent]);
 
+  const heading = (
+    <TitleLine
+      title={<span className="text-2xl font-bold">Alliance Insights</span>}
+      panel="event.alliances"
+    />
+  );
+
   if (rows.length === 0) {
     return (
       <div className="w-full h-auto flex flex-col px-2">
-        <div className="w-full text-2xl font-bold mb-4">Alliance Insights</div>
+        <div className="w-full mb-4">{heading}</div>
         <div className="max-w-2xl border border-gray-200 rounded-lg p-4 bg-gray-50" role="status">
           <p className="mb-2">
             <strong>{WAITING_HEAD}</strong> {WAITING_SUB}
@@ -170,7 +178,7 @@ const AlliancesSection = ({
 
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
-      <div className="w-full text-2xl font-bold mb-4">Alliance Insights</div>
+      <div className="w-full mb-4">{heading}</div>
       {underway && (
         <div className="w-full mb-4 text-gray-700" role="status">
           {UNDERWAY_LINE}

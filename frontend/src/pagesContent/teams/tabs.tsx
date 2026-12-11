@@ -3,6 +3,7 @@
 import React, { useMemo } from "react";
 
 import BubbleChart from "../../components/Figures/Bubble";
+import TitleLine from "../../components/Help/TitleLine";
 import { BREAKDOWN_YEARS, CURR_YEAR, RP_NAMES } from "../../constants";
 import { TeamYearsData, emptyTeamYearsData } from "../../types/data";
 import TabsSection from "../shared/tabs";
@@ -50,27 +51,30 @@ const Tabs = ({
 
   const MemoizedBubbleChart = useMemo(
     () => (
-      <BubbleChart
-        year={year}
-        data={data?.team_years ?? []}
-        defaultFilters={{ country: "", state: "", district: "" }}
-        filters={filters}
-        setFilters={(newFilters) => setFilters({ ...filters, ...newFilters })}
-        columnOptions={
-          [
-            "Total EPA",
-            year >= CURR_YEAR && "Unitless EPA",
-            year >= 2016 && "Auto",
-            year >= 2016 && "Teleop",
-            year >= 2016 && "Endgame",
-            year >= 2016 && "Auto + Endgame",
-            RP_NAMES[year] && `${RP_NAMES[year][0]}`,
-            RP_NAMES[year] && `${RP_NAMES[year][1]}`,
-            "Wins",
-            "Win Rate",
-          ].filter(Boolean) as string[]
-        }
-      />
+      <>
+        <TitleLine title="Bubble Chart" panel="teams.bubble" />
+        <BubbleChart
+          year={year}
+          data={data?.team_years ?? []}
+          defaultFilters={{ country: "", state: "", district: "" }}
+          filters={filters}
+          setFilters={(newFilters) => setFilters({ ...filters, ...newFilters })}
+          columnOptions={
+            [
+              "Total EPA",
+              year >= CURR_YEAR && "Unitless EPA",
+              year >= 2016 && "Auto",
+              year >= 2016 && "Teleop",
+              year >= 2016 && "Endgame",
+              year >= 2016 && "Auto + Endgame",
+              RP_NAMES[year] && `${RP_NAMES[year][0]}`,
+              RP_NAMES[year] && `${RP_NAMES[year][1]}`,
+              "Wins",
+              "Win Rate",
+            ].filter(Boolean) as string[]
+          }
+        />
+      </>
     ),
     [year, data, filters, setFilters]
   );

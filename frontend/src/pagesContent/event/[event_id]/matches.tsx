@@ -1,5 +1,6 @@
 import React from "react";
 
+import TitleLine from "../../../components/Help/TitleLine";
 import MatchTable from "../../../components/MatchTable";
 import { playoffMatchGroups } from "../../../components/matchGroups";
 import { RP_NAMES } from "../../../constants";
@@ -81,7 +82,12 @@ const MatchSection = ({
 
   return (
     <div className="flex flex-col">
-      <div className="w-full text-2xl font-bold mb-4">Match Predictions</div>
+      <div className="w-full mb-4">
+        <TitleLine
+          title={<span className="text-2xl font-bold">Match Predictions</span>}
+          panel={quals ? "event.qual_matches" : "event.playoff_matches"}
+        />
+      </div>
       <div>Remember, match predictions are just for fun, you control your own destiny!</div>
       {N > 0 && (
         <div>

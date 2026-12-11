@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { EpaChangeSpan, EpaChangeValue } from "../../components/EpaChangeValue";
+import TitleLine from "../../components/Help/TitleLine";
 import MatchTable, { MatchValueColumn } from "../../components/MatchTable";
 import { caHalfLabel } from "../../components/caHalf";
 import { epaChangeFor, eventEpaLine } from "../../components/epaChange";
@@ -51,7 +52,9 @@ const playoffAllianceName = (event: APITeamEvent, eventMatches: APIMatch[], team
   if (event?.record?.elim?.alliance) return event.record.elim.alliance;
   const first = eventMatches.find((m) => m.elim);
   if (!first) return null;
-  const chip = first.alliances.red.team_keys.includes(team) ? first.red_alliance : first.blue_alliance;
+  const chip = first.alliances.red.team_keys.includes(team)
+    ? first.red_alliance
+    : first.blue_alliance;
   return chip ? chipTitle(chip, null) : null;
 };
 
@@ -148,6 +151,7 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
 
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
+      <TitleLine title="Overview" panel="team.overview" />
       <div className="w-full flex flex-wrap">
         <div className={classnames("w-full", media && "lg:w-auto lg:flex-grow")}>
           <div className="w-full mb-4">
@@ -276,7 +280,10 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
           .filter((match) => match.event === event.event)
           .sort((a, b) => a.time - b.time);
         const epaLine = eventEpaLine(event);
-        const groups = teamMatchGroups(eventMatches, playoffAllianceName(event, eventMatches, teamNum));
+        const groups = teamMatchGroups(
+          eventMatches,
+          playoffAllianceName(event, eventMatches, teamNum)
+        );
         return (
           <div key={event.event} className="w-full my-4 flex flex-wrap">
             <div className="w-full lg:w-1/4 h-full flex flex-col">

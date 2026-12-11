@@ -3,9 +3,12 @@
 import React, { FC } from "react";
 
 import CaHalfNote from "../../components/CaHalfNote";
+import HelpButton from "../../components/Help/HelpButton";
+import TitleLine from "../../components/Help/TitleLine";
 import { filterData } from "../../components/filter";
 import { FilterBar } from "../../components/filterBar";
 import { isBeingPlayed, localDate } from "../../dates/beingPlayed";
+import { HelpPanelKey } from "../../help/panels";
 import { APIEvent } from "../../types/api";
 import { EventsData } from "../../types/data";
 import { GROUP_NAMES, GroupName, groupEvents, jumpList } from "./groups";
@@ -46,12 +49,15 @@ const EventsLayout = ({
   setFilters,
   SectionComponent,
   showJumpList = false,
+  panel,
 }: {
   data: EventsData;
   filters: { [key: string]: any };
   setFilters: (filters: { [key: string]: any }) => void;
-  SectionComponent: FC<{ name: string; data: EventsData }>;
+  // The first group shown carries the tab's help button at the end of its heading.
+  SectionComponent: FC<{ name: string; data: EventsData; help?: React.ReactNode }>;
   showJumpList?: boolean;
+  panel: HelpPanelKey;
 }) => {
   const actualFilters = Object.keys(defaultFilters).reduce(
     (acc, key) => ({ ...acc, [key]: filters[key] || defaultFilters[key] }),
@@ -77,6 +83,7 @@ const EventsLayout = ({
     Completed: groups.Completed.length,
   };
   const jumpItems = showJumpList ? jumpList(counts) : [];
+  const firstGroup = GROUP_NAMES.find((name) => counts[name] > 0);
 
   return (
     <div className="w-full h-full flex flex-col items-center">
@@ -93,9 +100,15 @@ const EventsLayout = ({
           return null;
         }
         return (
-          <SectionComponent key={name} name={name} data={{ year: data.year, events: groups[name] }} />
+          <SectionComponent
+            key={name}
+            name={name}
+            data={{ year: data.year, events: groups[name] }}
+            help={name === firstGroup ? <HelpButton panel={panel} /> : undefined}
+          />
         );
       })}
+      {N === 0 && <TitleLine title="" panel={panel} />}
       {N === 0 && (
         <div className="w-full h-full flex justify-center items-center">
           <div>No Events Found</div>

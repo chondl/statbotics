@@ -6,6 +6,8 @@ import Select from "react-select";
 import { useRouter } from "next/navigation";
 
 import BubbleChart from "../../../components/Figures/Bubble";
+import HelpButton from "../../../components/Help/HelpButton";
+import TitleLine from "../../../components/Help/TitleLine";
 import BreakdownTable from "../../../components/Table/BreakdownTable";
 import {
   BREAKDOWN_YEARS,
@@ -54,6 +56,7 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
             yearData={data.year}
             data={data.team_events}
             csvFilename={`${data.event.key}_epa_breakdown.csv`}
+            help={<HelpButton panel="event.breakdown" />}
           />
         </div>
       ),
@@ -62,27 +65,30 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
 
   const MemoizedBubbleChart = useMemo(
     () => (
-      <BubbleChart
-        year={year}
-        data={data.team_events}
-        defaultFilters={{}}
-        filters={{}}
-        setFilters={() => {}}
-        columnOptions={
-          [
-            "Total EPA",
-            year >= CURR_YEAR && "Unitless EPA",
-            year >= 2016 && "Auto",
-            year >= 2016 && "Teleop",
-            year >= 2016 && "Endgame",
-            year >= 2016 && "Auto + Endgame",
-            year >= 2016 && `${RP_NAMES[year][0]}`,
-            year >= 2016 && `${RP_NAMES[year][1]}`,
-            "Rank",
-            "RPs / Match",
-          ].filter(Boolean) as string[]
-        }
-      />
+      <>
+        <TitleLine title="Bubble Chart" panel="event.bubble" />
+        <BubbleChart
+          year={year}
+          data={data.team_events}
+          defaultFilters={{}}
+          filters={{}}
+          setFilters={() => {}}
+          columnOptions={
+            [
+              "Total EPA",
+              year >= CURR_YEAR && "Unitless EPA",
+              year >= 2016 && "Auto",
+              year >= 2016 && "Teleop",
+              year >= 2016 && "Endgame",
+              year >= 2016 && "Auto + Endgame",
+              year >= 2016 && `${RP_NAMES[year][0]}`,
+              year >= 2016 && `${RP_NAMES[year][1]}`,
+              "Rank",
+              "RPs / Match",
+            ].filter(Boolean) as string[]
+          }
+        />
+      </>
     ),
     [data, year]
   );
@@ -94,10 +100,7 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
 
   // The event file's alliance list; for a file written before the round, the team events'
   // playoff records when they name alliances.
-  const alliances = useMemo(
-    () => data?.alliances ?? legacyAlliances(data?.team_events),
-    [data]
-  );
+  const alliances = useMemo(() => data?.alliances ?? legacyAlliances(data?.team_events), [data]);
 
   const MemoizedAlliancesSection = useMemo(
     () => <AlliancesSection year={year} eventId={eventId} data={data} alliances={alliances} />,

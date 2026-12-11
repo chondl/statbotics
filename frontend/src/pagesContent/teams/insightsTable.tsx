@@ -5,6 +5,7 @@ import React, { useMemo, useState } from "react";
 import { createColumnHelper } from "@tanstack/react-table";
 
 import CaHalfNote from "../../components/CaHalfNote";
+import HelpButton from "../../components/Help/HelpButton";
 import InsightsTable from "../../components/Table/InsightsTable";
 import {
   EventLink,
@@ -203,6 +204,7 @@ const PageTeamInsightsTable = ({
         csvFilename={`${year}_insights.csv`}
         toggleDisableHighlight={() => setDisableHighlight(!disableHighlight)}
         rankColumn
+        help={<HelpButton panel="teams.insights" />}
       />
       <CaHalfNote district={actualFilters["district"]} year={year} />
     </div>

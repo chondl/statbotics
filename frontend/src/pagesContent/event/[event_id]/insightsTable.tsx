@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 
 import { createColumnHelper } from "@tanstack/react-table";
 
+import HelpButton from "../../../components/Help/HelpButton";
 import InsightsTable from "../../../components/Table/InsightsTable";
 import {
   TeamLink,
@@ -167,6 +168,7 @@ const PageEventInsightsTable = ({ eventId, data }: { eventId: string; data: Even
         csvFilename={`${eventId}_team_insights.csv`}
         toggleDisableHighlight={() => setDisableHighlight(!disableHighlight)}
         rankColumn
+        help={<HelpButton panel="event.insights" />}
       />
     </div>
   );

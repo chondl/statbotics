@@ -1,6 +1,7 @@
 import { BarChart, BarChartNoLegend } from "../../../components/Figures/Bar";
 import EventLineChart from "../../../components/Figures/EventLine";
 import ScatterPlot from "../../../components/Figures/Scatter";
+import TitleLine from "../../../components/Help/TitleLine";
 import { PLACEHOLDER_TEAMS } from "../../../constants";
 import { EventData } from "../../../types/data";
 
@@ -50,7 +51,12 @@ const FiguresSection = ({
 
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
-      <div className="w-full text-2xl font-bold mb-4">Top 16 Teams by EPA</div>
+      <div className="w-full mb-4">
+        <TitleLine
+          title={<span className="text-2xl font-bold">Top 16 Teams by EPA</span>}
+          panel="event.figures"
+        />
+      </div>
       <div className="w-full flex md:hidden">
         <BarChartNoLegend
           data={barData}

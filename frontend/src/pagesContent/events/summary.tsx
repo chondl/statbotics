@@ -7,7 +7,7 @@ import Link from "next/link";
 import { APIEvent } from "../../types/api";
 import { EventsData } from "../../types/data";
 import { formatEventName } from "../../utils";
-import { GroupName, hasShowAll, showAllLabel, shownEvents, showingLine } from "./groups";
+import { GroupName, hasShowAll, showAllLabel, showingLine, shownEvents } from "./groups";
 import EventsLayout, { groupHeadingId } from "./shared";
 
 const EventCard = ({ event }: { event: APIEvent }) => {
@@ -60,7 +60,15 @@ const ShowAllButton = ({
 
 // One event group: up to 50 cards, "Show all N" beside the heading and again after
 // the last card shown. Each group opens and closes on its own.
-const SummarySection = ({ name, data }: { name: string; data: EventsData }) => {
+const SummarySection = ({
+  name,
+  data,
+  help,
+}: {
+  name: string;
+  data: EventsData;
+  help?: React.ReactNode;
+}) => {
   const [expanded, setExpanded] = useState(false);
   const events = data?.events || [];
   const count = events.length;
@@ -78,9 +86,14 @@ const SummarySection = ({ name, data }: { name: string; data: EventsData }) => {
         <div className="text-xl md:text-2xl font-bold">{`${name} Events (${count})`}</div>
         {cut && (
           <div className="ml-4">
-            <ShowAllButton count={count} expanded={expanded} onClick={() => setExpanded(!expanded)} />
+            <ShowAllButton
+              count={count}
+              expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            />
           </div>
         )}
+        {help && <div className="ml-auto">{help}</div>}
       </div>
       <div className="w-full flex flex-wrap justify-center items-center mb-4">
         {shown.map((event) => (
@@ -121,6 +134,7 @@ const Summary = ({
       setFilters={setFilters}
       SectionComponent={SummarySection}
       showJumpList
+      panel="events.summary"
     />
   );
 };

@@ -232,12 +232,14 @@ const EventInsightsTable = ({
       data={data}
       filters={filters}
       setFilters={setFilters}
-      SectionComponent={({ name, data }) => {
+      panel="events.table"
+      SectionComponent={({ name, data, help }) => {
         const count = data.events.length;
         return (
           <div key={`${name}_section`} className="w-full">
             <div className="w-full flex mt-4 mb-4 items-center text-xl md:text-2xl font-bold">
-              {`${name} Events (${count})`}
+              <div className="flex-grow">{`${name} Events (${count})`}</div>
+              {help}
             </div>
             <div className="w-full flex flex-wrap justify-center items-center mb-4">
               <EventTable name={name} data={data} />
