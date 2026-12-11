@@ -4,8 +4,9 @@ Written Tue 2026-12-08 (Pacific) and revised Thu 12-10 with your feedback on ite
 and 11 to 15; "Where your review stands" lists what is left. This is a design for you to
 approve or redirect, item by item. Nothing in it is built. Each item says what a visitor to the mirror will see, why it
 looks that way, what happens at the edges, and its risks. The pictures come from working
-HTML mockups of the finished pages, with every item of the round drawn in together. The
-scope test is yours: the site stays "fundamentally still Statbotics", and no item makes it
+HTML mockups of the finished pages, with every item of the round drawn in together.
+Pictures made before item 10 was deferred may still show a Records link in the header; it
+is not built in this round. The scope test is yours: the site stays "fundamentally still Statbotics", and no item makes it
 dramatically more complicated. Items 1 to 15 are your list; item 16 is your rule that pages read only static files, and
 item 17 answers your question about how the site came to be slow without anyone knowing. How each item is
 built is in the [implementation overview](2026-12-07-community-round-1/implementation-overview.md).
@@ -28,7 +29,8 @@ Settled in your review of items 1 to 3 (Thu 12-10):
 - **No explanatory sentences on the page.** The original Statbotics screens have none, so
   the round adds none: no lead-in above a table, no caption saying how a number is
   computed, no notice describing what will happen. Explanation lives in the help panels.
-  A state that would otherwise be blank keeps one short status line.
+  A state that would otherwise be blank keeps one short status line (two lines on item
+  1's Alliances tab).
 - **The help button is the icon alone**, and the help panel appears and disappears with no
   transition (item 3).
 - **US spelling** in everything a visitor reads, and in this document.
@@ -44,16 +46,16 @@ Settled in your review of items 1 to 3 (Thu 12-10):
   season (item 1).
 - **Pages read only static files that Cloudflare serves** (item 16, Thu 12-10): a core
   tenet of how the mirror is built, for speed and for cost. No page has a fallback to the
-  server. The two filtered match boards stay as they are, as a list of two exceptions that
-  a test keeps from growing. The site and the prepared files are hosted by Cloudflare
-  itself, and no Cloudflare Worker runs on a request a page makes. The site's server is
-  retired; the Google server stays for the rebuilds and the public API, which stays as it
-  is. The site index is split by how often its parts change.
+  mirror's server. The filtered Noteworthy tab and the filtered Upcoming Matches tab stay
+  as they are, as a list of two exceptions that a test keeps from growing. The site and
+  the prepared files are hosted by Cloudflare itself, and no Cloudflare Worker runs on a
+  request a page makes. The site's server is retired; the mirror's server stays for the
+  rebuild and the public API, which stays as it is. The site index is split by how often its parts change.
 - **Item 10 (record leaderboards) is deferred** (Thu 12-10). Nothing of it is built in
   this round: no Records page, no Records link in the header or the phone menu, no record
   files, no Records help panels, and the Noteworthy tab stays where it is. Choices 9 and
   10 wait with it. Where another item mentions Records boards, that part waits too.
-- **Outside this round:** reworking the update of EPA and statistics to be faster and to
+- **Outside this round:** reworking the refresh to be faster and to
   run continuously on a dedicated server during the season, which you intend to do before
   the 2027 season starts. This round refreshes every five minutes while events are being
   played (choice 5).
@@ -69,7 +71,7 @@ Approving an item approves the fixes it describes. The operating cost of each it
 
 | # | Item | What the user will see | Section |
 |---|---|---|---|
-| 1 | Alliances and playoffs before the first playoff match | The Alliances and Playoff Matches tabs appear when qualifications end; the Alliances tab shows whatever alliances The Blue Alliance has posted, whether they arrive one pick at a time or all at once, within about five minutes of the posting while anyone has the event's page open (within the hour otherwise); each alliance's chance to win the event appears once all are formed | [1](#1-alliances-and-playoffs-before-the-first-playoff-match) |
+| 1 | Alliances and playoffs before the first playoff match | The Alliances and Playoff Matches tabs appear when qualifications end; the Alliances tab shows whatever alliances The Blue Alliance has posted, whether they arrive one pick at a time or all at once, within about five minutes of the posting, plus the refresh itself; each alliance's chance to win the event appears once all are formed | [1](#1-alliances-and-playoffs-before-the-first-playoff-match) |
 | 2 | The API page says no key is required | A plain API page at `/docs/api` saying no key is needed, how to fetch a whole event in two requests, what changed in the API in June 2026, and where to ask questions (GitHub issues). Not at `/api`, which the framework reserves | [2](#2-the-api-page-says-no-key-is-required) |
 | 3 | Help on every page | One help button (a question-mark icon) per tab and on the match page opens a short panel that explains what is on the page. On a phone the tab row scrolls and shows that it scrolls | [3](#3-help-on-every-page) |
 | 4 | Home page shows what is happening now | One list of every event being played or starting within four days; each row opens into a card with recent matches, upcoming matches and the top 8. Rows for followed teams, followed events and the nearest events start open. Before the season, the season ahead | [4](#4-home-page-shows-what-is-happening-now) |
@@ -80,11 +82,11 @@ Approving an item approves the fixes it describes. The operating cost of each it
 | 9 | Event quick links | Icon links to The Blue Alliance, FIRST and the webcast beside every event title, and to The Blue Alliance and FIRST beside every team name, with no words beside the icons. No YouTube playlist link: The Blue Alliance publishes none, so there is no source | [9](#9-event-quick-links) |
 | 10 | Record leaderboards | **Deferred, not in this round.** The design stays below for a later round | [10](#10-record-leaderboards) |
 | 11 | The Events page shows up to 50 events | Each event group shows up to 50 events, Completed newest first, with a jump list and Show all N. Also: Ongoing follows each event's own dates | [11](#11-the-events-page-shows-up-to-50-events) |
-| 12 | Playoff matches named and grouped as TBA does | "Playoff Match 4" under round headings with the bracket half, alliance chips, the same name on every page; a phone layout for match tables. The API keeps today's names under the recommended choice 13 | [12](#12-playoff-matches-named-and-grouped-as-tba-does) |
+| 12 | Playoff matches named and grouped as TBA does | "Playoff Match 4" under round headings with the bracket half, alliance chips, the same name on every page; a phone layout for match tables. The API keeps today's names (choice 13) | [12](#12-playoff-matches-named-and-grouped-as-tba-does) |
 | 13 | A rank column that follows the sort and filter | Team tables start with a # column that counts rows in the order shown | [13](#13-a-rank-column-that-follows-the-sort-and-filter) |
 | 14 | Team colors on the bubble chart | Dropped: it duplicates team icons. With Show team icons cleared, the charts draw today's light blue dots | [14](#14-team-colors-on-the-bubble-chart) |
 | 15 | Win-loss records at offseason events | Offseason event pages show each team's real record, Ranking Score and ranking points instead of zeros | [15](#15-win-loss-records-at-offseason-events) |
-| 16 | Pages read only static files | Every page of every season loads from static files that Cloudflare serves, without the 30 to 75 second waits seen today; no page can fall back to the server | [16](#16-pages-read-only-static-files) |
+| 16 | Pages read only static files | Every page of every season loads from static files that Cloudflare serves, without the 30 to 75 second waits seen today; no page can fall back to the mirror's server | [16](#16-pages-read-only-static-files) |
 | 17 | Knowing when the data is wrong | Nothing on the site; you get a failing test before a merge, and an email when the data drifts | [17](#17-knowing-when-the-data-is-wrong) |
 
 ## Where your review stands
@@ -97,7 +99,7 @@ Updated Thu 12-10 22:35 PT. The full record of your feedback, in your words, is 
 | 1 | Alliances and playoffs before the first playoff match | Reviewed; your changes applied | None |
 | 2 | The API page | Reviewed; your changes applied | None |
 | 3 | Help on every page | Reviewed; your changes applied | None |
-| 4 | Home page | Redesigned with you and applied; preseason approved | None; four smaller points below |
+| 4 | Home page | Redesigned with you and applied; preseason approved | None; six smaller points below |
 | 5 | Team icons before team numbers | Approved; icon files as you decided | None |
 | 6 | Team icons on the bubble chart | Approved | None |
 | 7 | NorCal and SoCal filters | Reviewed; location tables as you decided | None |
@@ -117,7 +119,7 @@ Updated Thu 12-10 22:35 PT. The full record of your feedback, in your words, is 
 Each line names a choice and the recommended option, and links to the full subsection.
 The list follows the item numbers; it is an index, not a ranking.
 
-- 17. [Email alerts (item 17)](#choice-17-email-alerts-item-17): add the email alert.
+- 17. [Email alert (item 17)](#choice-17-email-alert-item-17): add the email alert.
 
 ### Smaller points I settled while applying your feedback, for you to confirm or overrule
 
@@ -133,15 +135,16 @@ The list follows the item numbers; it is an index, not a ranking.
 6. and 7. concerned item 10 and wait with it.
 8. **Believed, not checked** (item 4): that Cloudflare can hand the visitor's approximate
    place to the page on the mirror's plan. Without it there is no "nearest".
-9. **Reprocess first, then remove the fallback** (item 16): 2017 to 2024 are reprocessed
-   in one ship and the fallback is removed in the next, so no past season shows a page
-   without data in between.
-10. **The event page's signal to the server is removed** (item 16), because it runs the
-    server and a Worker for each event page opened, and the five-minute refresh makes it
-    unnecessary.
+9. **Reprocess first, then remove the fallback** (item 16): the round ships twice, and
+   every season from 2002 to 2026 is reprocessed between the two ships, so no past season
+   shows a page without data. The order is stated once, in
+   [item 16](#16-pages-read-only-static-files), "Edge cases".
+10. **The event page's signal to the mirror's server is removed** (item 16), because it
+    runs the mirror's server and a Worker for each event page opened, and the scheduled
+    refresh makes it unnecessary.
 11. **The old addresses keep their Workers** (item 16); they carry little traffic.
-12. **Item 17 keeps three of its six changes** (the rollover rehearsal, the data checks and
-    the email alerts). The declared list of files and the check at the end of a ship moved
+12. **Item 17 keeps three of its six changes** (the rollover rehearsal, the health checks and
+    the email alert). The declared list of files and the check at the end of a ship moved
     to item 16 as guards; the count of fallbacks is dropped with the fallback.
 13. **Believed, not checked** (item 16): that Cloudflare serves hosted and stored files
     without a Worker run, and what its storage costs the mirror. The build tries both on
@@ -175,16 +178,16 @@ the mirror keeps refreshing both.
 
 | What | How often | If it is skipped, or the outside system disappears |
 |---|---|---|
-| Past-season reprocess of every season from 2002 to 2025 (items 5, 9, 12, 15, 16) | Once after the round ships: about 24 runs, one season each. While a run lasts, the hourly refresh, the nightly sweep, the daily team list update and the daily clean-up of old files are paused, and an event page's request for a refresh is answered "busy". One past-season run measured on Tue 2026-07-21 took about 5 minutes for the season itself (3 minutes of that fetching from TBA), followed by a re-render of the current season (85 to 89 seconds each on Tue 12-08) ([RIG.md, measured production timings](../rig/RIG.md)). The length for each season, and for 2017 to 2024, which must fetch from TBA again, is not measured | Past seasons keep today's match names, show no alliance chips or FIRST links, keep 0-0-0 offseason records and placeholder icons, and 2017 to 2024 stay slow. A run during an event delays that event's results until it ends |
-| Reprocess of the live seasons | Once after the round ships | New stored fields (time zone, playoff format, FIRST code, webcasts, city) stay empty on events whose data at TBA has not changed since |
-| Home page's live file (item 4) | Rewritten at each refresh check while events are being played (choice 5); an open home page re-reads it once a minute and downloads it only when it changed | The page keeps its last data, and its Updated line says how old it is |
+| Past-season reprocess of every season from 2002 to 2026 (items 5, 9, 12, 15, 16) | Once, between the round's two ships (the order is in [item 16](#16-pages-read-only-static-files), "Edge cases"): 25 runs, one season each, each pausing the refresh and the other scheduled work for a length not yet measured, so they are run away from event days. The measured timings are in the [implementation overview's "Rollout"](2026-12-07-community-round-1/implementation-overview.md#rollout) | Past seasons keep today's match names, show no alliance chips or FIRST links, keep 0-0-0 offseason records and placeholder icons, and the fallback cannot be removed (item 16). A run during an event delays that event's results until it ends |
+| Reprocess of the current season | Once after the first ship, before the past-season reprocess | New stored fields (time zone, playoff format, FIRST code, webcasts, city) stay empty on events whose data at TBA has not changed since |
+| Home page's live file (item 4) | Rewritten at each refresh while events are being played (choice 5); an open home page re-reads it once a minute and downloads it only when it changed | The page keeps its last data, and its Updated line says how old it is |
 | Home page's listing file (item 4) | Rewritten when a listed event's team list or details change | New teams or events are missing from the home page until the next rewrite |
-| Scheduled refresh while events are being played (choice 5) | Every five minutes under the recommended option, in place of today's hourly check during those hours | Home page data during an event can be up to an hour old |
+| Scheduled refresh while events are being played (choice 5) | Every five minutes (choice 5), in place of today's hourly refresh during those hours | Home page data during an event can be up to an hour old |
 | Cloudflare setting that hands the visitor's approximate place to the page (item 4) | Set once | No "nearest" events; rows start open for follows only |
 | Avatar fetch from TBA and rewrite of the icon files (items 5, 6) | Daily, one request per event of each live season (about 590 a day while two seasons are live), and once a week a full fetch of every event. Only an icon file holding a changed avatar is rewritten (about ten files a season). Runs beside the nightly sweep, outside the refresh, so it never delays results | Icons stay as last built; teams new that day show the placeholder |
 | Removing an avatar FIRST has taken down (item 5) | On request | Rerun the avatar fetch (live seasons) or reprocess that season. Otherwise it stays until the next weekly full fetch on current pages, plus the day a browser keeps an icon file, and for ever on that season's pages |
 | Location tables (items 4, 7) | Made by a script at season preparation, from FIRST's team and event data, and checked into the code: each California team's and district event's half, and every event's coordinates. 2026 and 2027 are made in this round | The new season has no NorCal or SoCal and no "nearest" events |
-| Weekly check of the location tables (items 4, 7) | A scheduled GitHub workflow runs the script once a week and opens a pull request when a table would change (a new team, a new event). Someone merges it and it reaches the site at the next ship. Scheduled workflows must be switched on once for the repository | A team or event added mid-season stays unplaced; item 17's checks report it |
+| Weekly check of the location tables (items 4, 7) | A scheduled GitHub workflow runs the script once a week and opens a pull request when a table would change (a new team, a new event). Someone merges it and it reaches the site at the next ship. Scheduled workflows must be switched on once for the repository | A team or event added mid-season stays unplaced; item 17's health checks report it |
 | California rule check (item 7) | Each season, at season preparation: FIRST's California district details and the two championship rosters | If FIRST moves the line, NorCal and SoCal are silently wrong for the new season |
 | Help text review (item 3) | Each season, with season preparation: bonus ranking point names and Breakdown columns | Panels describe last season's game |
 | GitHub issues (choice 1, decided) | As they arrive | App authors' questions go unanswered |
@@ -199,25 +202,34 @@ the mirror keeps refreshing both.
 Names a Statbotics user would not already know. Others are defined where first used.
 
 - **Mirror**: our copy of Statbotics at statbotics.popcornpenguins.com.
-- **Refresh**: the mirror asks The Blue Alliance (TBA) for changes once an hour, and at
-  most every five minutes when a page asks for it; when something changed it recomputes
-  EPA and rewrites its prepared files.
+- **Mirror's server**: the server at Google that runs the rebuild and answers the public
+  API. It stays.
+- **Site's server**: the server at Google that sends each page's HTML today. Item 16
+  retires it.
+- **Refresh**: the mirror's server asks The Blue Alliance (TBA) for changes every five
+  minutes while events are being played and once an hour otherwise, on its own schedule;
+  no page triggers it. When something changed it recomputes EPA and rewrites its prepared
+  files.
+- **Rebuild**: all the work in which the mirror's server computes EPA and writes prepared
+  files: the refresh and the past-season reprocess.
 - **Nightly sweep**: the existing nightly job that rechecks one past season against TBA.
 - **Rollover**: the day in October when the site's current season becomes the next year
   (2027 since Thu 2026-11-05).
 - **Window close**: the day the previous season stops refreshing, Mon 2026-12-28 for 2026.
 - **Prepared file**: a file the mirror writes ahead of time so a page loads without asking
-  the server to compute anything.
-- **Site index**: the list of every prepared file, 128 KB compressed, which every open page
-  re-reads each minute to find its files.
-- **Static file**: any file Cloudflare serves without the mirror's server running code: a
+  the mirror's server to compute anything.
+- **Site index**: after item 16, the small file every page reads first to find its
+  prepared files, without the per-team entries.
+- **Static file**: any file Cloudflare serves without the site's server or the mirror's
+  server running code: a
   prepared file, a page's HTML, a script. Item 16's rule is that pages read only these.
 - **Worker**: a small program Cloudflare runs, and bills, on each request to an address it
   is attached to, whether or not Cloudflare already holds the file asked for.
-- **Fallback**: what a page does when its prepared file is missing: it asks the server
-  instead, which is slow whenever the server is busy refreshing.
-- **Past-season reprocess**: the existing operator command that rebuilds one past season's
-  stored data and prepared files from TBA.
+- **Fallback**: what a page did before this round when its prepared file was missing: it
+  asked the mirror's server instead, which is slow whenever that server is busy
+  refreshing. Item 16 removes it, except for its two exceptions.
+- **Past-season reprocess**: the existing operator command that writes one past season's
+  stored data and prepared files again from TBA.
 - **Being played**: an event is being played when its dates, in its own time zone, include
   today, in any season.
 - **Listed event**: an event of the current season that is being played or starts within
@@ -246,11 +258,9 @@ Names a Statbotics user would not already know. Others are defined where first u
 - **Icon files**: the prepared files that hold a season's team icons, about ten per
   season, split by team number; every page that shows icons reads them.
 - **# column**: the first column of team tables, counting 1, 2, 3 in the order shown.
-- **Board**: one record leaderboard on the Records page; boards sit in three **board
-  groups**; the **All records view** shows the holder of every record.
 - **Event group**: one of Ongoing, Upcoming and Completed on the Events page.
-- **Health check**: one of item 17's automatic checks; a failed one is shown on the
-  server's status page and can send an email.
+- **Health check**: a check of the data that runs at every refresh (item 17); a failed
+  one is shown on the mirror's server's status page and can send an email.
 
 ## 1. Alliances and playoffs before the first playoff match
 
@@ -267,7 +277,7 @@ Under the design the tabs follow the event:
 | Moment | Alliances tab | Playoff Matches tab |
 |---|---|---|
 | Qualification matches still being played | Not shown | Not shown |
-| Last qualification match played, no alliance posted yet | Shown, with a two-line status message | Shown, with "The playoff bracket starts after alliance selection." |
+| Last qualification match played, no alliance posted yet | Shown, with a status line of two lines | Shown, with "The playoff bracket starts after alliance selection." |
 | Some alliances or picks posted, not all | The alliances as far as they are posted, with an empty cell for each pick not yet posted | As above |
 | All alliances formed, playoff schedule not posted | The alliances, their EPA after qualifications, and Win Event | Round 1 pairings with predictions; a dash where the start time will go |
 | Schedule posted, first match not played | As above | Round 1 matches with their predicted start times |
@@ -275,7 +285,7 @@ Under the design the tabs follow the event:
 | After the event | Record for each alliance; Win Event no longer shown | Complete, as in item 12 |
 | An event that ended with no playoffs | Not shown | Not shown |
 
-Before any alliance is posted the Alliances tab carries a status message and nothing
+Before any alliance is posted the Alliances tab carries a status line and nothing
 else: "**Alliance selection is next.** Qualification matches are over." and, under it,
 "The eight alliances appear here a few minutes after The Blue Alliance posts them. Reload
 the page to check."
@@ -297,7 +307,7 @@ The design therefore holds under both. The tab shows each alliance as far as it 
 posted, with an empty cell for each pick not yet posted, under the line "Alliance selection
 under way". Win Event and the predicted Round 1 wait until every alliance is formed: eight,
 or four at a 4-alliance event. If the alliances arrive all at once, the tab goes straight
-from the status message to the complete table.
+from the status line to the complete table.
 
 At the Israeli event the complete list and the playoff schedule arrived about an hour
 before the first playoff match, and no match result changed in that hour. So whether the
@@ -365,8 +375,9 @@ tab's help panel does.
 
 - The tabs stay hidden during qualifications so the tab row does not grow with tabs that
   have nothing in them.
-- The status message before alliances are posted is the only prose the item puts on a
-  page; without it the tab would be blank.
+- The item puts three status lines on a page and no other prose: the Alliances tab's
+  before alliances are posted, "Alliance selection under way" while they arrive, and the
+  Playoff Matches tab's before the bracket; without them the tabs would be blank.
 - Win Event comes from the same predictions the site makes for every match, played through
   the whole bracket, so it agrees with the match predictions on the same page in every
   season's scoring. It waits for the full list because a bracket of half-formed alliances
@@ -534,8 +545,7 @@ led by the name of the column, color or control it explains, written as on the p
 | ![](2026-12-07-community-round-1/images/help-panel-match-desktop.png) | <img src="2026-12-07-community-round-1/images/final-teams-insights-help-phone.png" width="300"> |
 
 *Proposed. Left: the match page's help panel on a computer; this picture predates the
-finished pages: the match title reads "Qual 25" in today's form and the header lacks
-Records. Right: the finished Teams page's help panel on a phone.*
+finished pages: the match title reads "Qual 25" in today's form. Right: the finished Teams page's help panel on a phone.*
 
 | Page | Tabs with a panel |
 |---|---|
@@ -554,7 +564,7 @@ code and live data; approving this item approves that text, in
 yet for the home page. It is written to the same
 standard during the build and comes to you for approval before item 3 ships. Because the
 pages carry no explanatory sentences, that text must also take in what the first drafts of
-the pages said in prose: what each record board ranks and its rules, how the preseason
+the pages said in prose: how the preseason
 projection is made, what EPA Change is and that playoff matches count one third, and that
 an offseason event has its own EPA.
 
@@ -663,7 +673,8 @@ Under it a heading says what the page shows, and on the right the Updated line. 
 reads new data every minute while open, without reloading or losing the reader's place.
 
 **The Updated line.** The line shows one of three states, worked out from two stamps the
-live file carries (the last change and the last check), with no call to the server:
+live file carries (the last change and the last check), with no call to the mirror's
+server:
 
 - Green, "Updated 11:31 PM, 2 min ago": the page's data changed recently.
 - Amber, "Checked 2 min ago. No new results for 47 min.": shown when no result has arrived
@@ -813,7 +824,8 @@ once.
 
 - One list with rows that open replaces separate layouts for a quiet week and a busy
   week: the page is the same shape every day of the season.
-- A week has 20 to 40 events and a reader cares about two to four. Follow, followed teams
+- A week has at most about 50 events (44 listed on the Saturday pictured) and a reader
+  cares about two to four. Follow, followed teams
   and nearness pick those without accounts and without asking for location.
 - The Top 8 is by rank because rank decides alliance selection, and eight is the number
   of alliance captains at most events; EPA beside it shows which leaders are strong and
@@ -862,10 +874,10 @@ once.
 - The page decides which events are listed from their dates and time zones, so it never
   shows a finished event as being played, even when no refresh has run overnight.
 - Nearness rests on Cloudflare handing the visitor's place to the page, which is believed
-  and not yet checked on the mirror's plan; without it the starting rule falls back to
+  and not yet checked on the mirror's plan; without it the starting rule uses
   follows only.
 - Event coordinates are a table in the code, remade weekly on the development side; an
-  event missing from it is found by item 17's data checks.
+  event missing from it is found by item 17's health checks.
 - Depends on items 5, 9, 12 and 15.
 - Not known: how the page feels on a real phone with four cards open (the list of other
   events then starts about four screens down); whether the projected Normalized EPA in the
@@ -890,7 +902,7 @@ same table has none:
 
 Team icons appear in the Teams page tables, the event page's Insights, Breakdown,
 Alliances, SOS and Simulation tables, the header's search results, the team page beside the
-team's name, the Compare page, the home page's team tables and the Records team boards.
+team's name, the Compare page and the home page's team tables.
 They do not appear in match rows or on the match page.
 
 | Desktop: event Insights | Phone: event Insights |
@@ -1235,7 +1247,9 @@ Mockup: [event-header.html](2026-12-07-community-round-1/mockups/matches/event-h
 ## 10. Record leaderboards
 
 **Deferred on Thu 12-10: not in this round, and not reviewed.** The design below stays as
-it was written, for a later round.
+it was written, for a later round. In this item, a **board** is one record leaderboard on
+the Records page; boards sit in three **board groups**; the **All records view** shows
+the holder of every record.
 
 ### What a user sees
 
@@ -1339,12 +1353,13 @@ Every board has its own address that keeps the year, week and region, such as
 `statbotics.popcornpenguins.com/records/biggest-upsets?year=2026&week=3`, so a shared link
 opens exactly what the sender saw.
 
-**What loads from prepared files and what asks the server.** These load from prepared
-files: the All records view, every board in its default view for a season, a team or event
-board narrowed by region, the Offseason lists of Best records and Most matches played, and
-All time. A match board with a week, region or Comp Level chosen asks the server, as a
-filtered Noteworthy board does today. The server normally answers in about half a second,
-and in 30 to 75 seconds while the mirror is in the middle of a recompute, which is most of
+**What loads from prepared files and what asks the mirror's server.** These load from
+prepared files: the All records view, every board in its default view for a season, a team
+or event board narrowed by region, the Offseason lists of Best records and Most matches
+played, and All time. A match board with a week, region or Comp Level chosen asks the
+mirror's server, as the filtered Noteworthy tab does today. The mirror's server normally
+answers in about half a second, and in 30 to 75 seconds while the mirror is in the middle
+of a refresh, which is most of
 the time while an event of the live seasons is being played (measured Mon 12-07 and
 Tue 12-08). Past seasons' boards load from prepared files only after item 16. The filtered match
 boards are one of item 16's two exceptions.
@@ -1380,10 +1395,10 @@ boards are one of item 16's two exceptions.
 
 - A filtered match board during an event weekend can take 30 to 75 seconds. Week-by-week
   views of match boards are a common use, so this is a slow path a user will meet. It
-  lasts until the server and the refresh stop sharing one process (problem 8 under
-  "Problems found on the way"); your planned continuous recompute during event weekends
-  would keep the server busy more of the time.
-- Every board's rule lives on the server, so a board, its card on the All records view and
+  lasts until the mirror's server and the refresh stop sharing one process (problem 8
+  under "Problems found on the way"); your planned continuous refresh during event
+  weekends would keep the mirror's server busy more of the time.
+- Every board's rule lives on the mirror's server, so a board, its card on the All records view and
   a filtered view always agree.
 - Not known: whether Biggest upsets and Win rate against expectation match what the site
   predicted live; predictions are recomputed whenever results change, and a later
@@ -1498,10 +1513,10 @@ in the form of the others, "Round 1 · Upper bracket · loser moves to the lower
 
 The same names appear everywhere on the website a playoff match does: the team page, the
 match page title and the browser tab ("Playoff Match 4 - 2026 FIRST California Northern
-State Championship - Statbotics"), the Records match boards ("2026cancmp Playoff Match 4"),
+State Championship - Statbotics"), the Noteworthy tab ("2026cancmp Playoff Match 4"),
 Upcoming matches and the home page. The Comp Level filter's "Elims Only" becomes "Playoffs
-Only". Qualification matches keep their names ("Quals 13"). Under the recommended choice
-13 the API keeps today's names.
+Only". Qualification matches keep their names ("Quals 13"). Under choice 13, as decided,
+the API keeps today's names.
 
 The match page title becomes the match name, with the event under it and a line saying the
 round, bracket half and which alliance is on each side; the arrows step through playoff
@@ -1516,19 +1531,18 @@ lines tall, red on top and blue below: the match name on the left, wrapping to t
 the alliance chip (playoffs only) and three team numbers on each line; the two scores
 beside their alliances, the winner's in bold; and one win prediction cell spanning both
 lines, the predicted winner above its chance ("Red 99%"; "Win 97%" on a team page). At most
-one value column may follow, such as EPA Change on a team page or a record value on a
-Records board. A header row names the columns, and gray group headings separate rounds.
+one value column may follow, such as EPA Change on a team page. A header row names the columns, and gray group headings separate rounds.
 Before a match is played, the Scores column shows its predicted start time. The video icon
 and predicted scores are left out; both are on the match page. Every proposed phone picture
 of a match table in this document draws this row, except where its caption says how it
 differs; the home page's event cards use it at every width.
 
 **The win prediction cell's color.** White until the match is played. Then, on event tabs,
-the Matches page, Records boards, the home page and a team page in the "Predicted Winner"
+the Matches page, the home page and a team page in the "Predicted Winner"
 perspective: green when the predicted winner won, red when it lost. On a team page in the
 "Team" perspective, the default: the cell shows the team's own chance ("Lose 1%") and turns
 green when the team's alliance won and red when it lost, whatever was predicted. A tie is
-red under both. Choice 12 asks whether a mark joins the color.
+red under both. A check mark joins green and a cross joins red (choice 12).
 
 **The 4-alliance bracket**, played in 2026 by the Michigan championship finals and 15
 offseason events: Round 1 is Alliance 1 against 4 and 2 against 3; Round 2 is the upper
@@ -1600,7 +1614,7 @@ help button.*
 
 - Past seasons get the new names, chips and headings only after the past-season reprocess;
   until then they show today's names.
-- Under choice 13's recommended option the website and the API name playoff matches
+- Under choice 13, as decided, the website and the API name playoff matches
   differently, one more rule to keep.
 - Not known: whether FIRST calls finals 4 to 6 "overtime" (taken from TBA's code); how the
   phone match row feels under a thumb on a real phone; every phone picture comes from a
@@ -1642,7 +1656,7 @@ help button.*
 
 **Which tables**: the Teams page Insights and Breakdown tables; the event page Insights,
 Breakdown, SOS and Simulation tables. Not the Alliances table (its rows are numbered
-alliances), the Records boards (their first column is the board's place), match tables or
+alliances), match tables or
 the Events page table.
 
 ### Why this design
@@ -1725,46 +1739,47 @@ Mockup: [event-isios.html](2026-12-07-community-round-1/mockups/final/event-isio
 ## 16. Pages read only static files
 
 **The rule.** A page of the site shows only what it reads from static files that
-Cloudflare serves. No page asks the mirror's server for data, and no page has a fallback
-to the server. A file that is missing is a defect: the page says the data could not be
+Cloudflare serves. No page asks the mirror's server for data, and no page has a fallback.
+A file that is missing is a defect: the page says the data could not be
 loaded, and a test or a check fails.
 
 You set this rule on Thu 12-10 as a core tenet of how the mirror is built, for two
 reasons. Speed: a file from Cloudflare arrives in about a tenth of a second however busy
-the server is. Cost: if the site gets used, the mirror cannot afford to run code on a
+the mirror's server is. Cost: if the site gets used, the mirror cannot afford to run code on a
 server for each page a visitor opens. That covers Cloudflare's own metered code as much
 as the mirror's server: no Cloudflare Worker runs on a request a page makes. The rule is
 written into the repository's instructions, so every later design starts from it. The
-public API is not a page and is outside the rule: it stays as it is, on the Google server,
-which also keeps doing the rebuilds.
+public API is not a page and is outside the rule: it stays as it is, on the mirror's
+server, which also keeps running the rebuild.
 
 ### What a user sees
 
 Nothing on a page changes except how long it takes, and that the time no longer depends on
-what the server is doing.
+what the mirror's server is doing.
 
-Measured on Thu 12-10 at about 22:46 PT, loading 20 pages in a browser with the server
-idle and no event being played:
+Measured on Thu 12-10 at about 22:46 PT, loading 20 pages in a browser with the mirror's
+server idle and no event being played:
 
 | | Today | After this item |
 |---|---|---|
-| The page itself (its HTML) | Every one of 20 page views ran the site's server: 0.14 to 0.27 s, 1.1 s when the server had to start | A plain file hosted by Cloudflare; the site's server is retired |
+| The page itself (its HTML) | Every one of 20 page views ran the site's server: 0.14 to 0.27 s, 1.1 s when the site's server had to start | A plain file hosted by Cloudflare; the site's server is retired |
 | Cloudflare Workers run for one page view | About 55 (measured Sun 2026-09-20): a Worker runs on every request to the site and to the prepared files, even when Cloudflare already holds the file | None |
-| Pages that asked the server for data | 7 of 20: the Teams page of 2026, 2025 and 2019, and the 2019 Events, event, team and match pages. 0.2 to 2.5 s with the server idle; 30 to 75 s while it refreshes (the 2025 Teams page took 75 and 46 seconds at 11:58 PM on Mon 12-07, during the FIRST Israel Off Season) | None, apart from the two exceptions below |
+| Pages that asked the mirror's server for data | 7 of 20: the Teams page of 2026, 2025 and 2019, and the 2019 Events, event, team and match pages. 0.2 to 2.5 s with the mirror's server idle; 30 to 75 s while it refreshes (the 2025 Teams page took 75 and 46 seconds at 11:58 PM on Mon 12-07, during the FIRST Israel Off Season) | None, apart from the two exceptions below |
 | Prepared files | Cloudflare serves them in about 0.1 s once it holds a copy | The same |
 | The site index every page reads first | 441 KB, 128 KB compressed, re-read every minute by every open page | About 11 KB compressed |
 
 A page whose file is missing shows one short status line, "Could not load this page's
-data", where today it would wait for the server.
+data", where today it would wait for the mirror's server.
 
 ### What changes
 
 1. **The fallback is removed.** Every read a page makes is a read of a static file. The
-   server's address leaves the site's code, apart from the two exceptions and the API
-   page's examples.
-2. **Every season has its files.** 2017 to 2024 are reprocessed so that their prepared
-   files are where the site looks (today none is). Each past season gets its Noteworthy
-   file, so the 2026 boards, 1 MB and 3 seconds from the server today, become one file. The
+   mirror's server's address leaves the site's code, apart from the two exceptions and
+   the API page's examples.
+2. **Every season has its files.** Every season from 2002 to 2026 is reprocessed, so that
+   its prepared files, its Noteworthy file included, are where the site looks (today 2017
+   to 2024 have none there). The 2026 Noteworthy tables, 1 MB and 3 seconds from the
+   mirror's server today, become one file. The
    Events page reads the file that already exists for each past season. The Teams page of a
    past season reads the season's full list directly; the separate file of the top 100
    teams is kept for the current season only, where it has always existed.
@@ -1775,15 +1790,15 @@ data", where today it would wait for the server.
    four rules map every event, team, team season and match address to its one file. Tried
    on Thu 12-10: the site builds as plain files with a one-line change of setting, and the
    home, Teams, event, team, team season and match pages loaded their data from those
-   files with no site server.
-4. **The prepared files move to Cloudflare's storage.** The rebuild at Google writes them
+   files without the site's server.
+4. **The prepared files move to Cloudflare's storage.** The rebuild writes them
    there, and Cloudflare serves them at the address the prepared files have today. The
    rebuild's own working files stay at Google.
 5. **No Worker on any request a page makes.** The two Workers that front the site and the
    prepared files today exist only to rewrite an address, and Cloudflare bills each run
    even for a file it already holds. Hosting the files at Cloudflare needs no rewrite, so
    both come off. The API keeps its Worker.
-6. **The site index is split by how often its parts change.** Of its 9,252 entries, 8,494
+6. **The site index is split by how often its parts change.** Of its 9,252 entries, 8,525
    are one per team and matter only to that team's page. They leave the index that every
    page reads. What remains is 727 entries, 42 KB, about 11 KB compressed. A team's page reads
    the part that holds its team, split by team number as the icon files are (item 5).
@@ -1791,8 +1806,9 @@ data", where today it would wait for the server.
 
 ### The two exceptions
 
-Two boards keep asking the server, exactly as they do today, because each filter
-combination is computed on request:
+The filtered Noteworthy tab and the filtered Upcoming Matches tab keep asking the
+mirror's server, exactly as they do today, because each filter combination is computed on
+request:
 
 - **Noteworthy with a week, region or Comp Level chosen**, in any season.
 - **Upcoming Matches with a filter chosen.**
@@ -1804,10 +1820,10 @@ and a test fails if a third is added. Removing them is not in this round.
 
 | Guard | When it runs | What it stops |
 |---|---|---|
-| The site's code may name the server's address only in the exceptions list and the API page | Tests, before a merge | A new read that goes to the server |
+| The site's code may name the mirror's server's address only in the exceptions list and the API page | Tests, before a merge | A new read that goes to the mirror's server |
 | The exceptions list has exactly two entries | Tests, before a merge | A third exception |
-| Every read a page can make is tested against static files with no server at all, and only the site's one data module may make a request | Tests, before a merge | A read that needs the server to return its data |
-| One list says which files each kind of page reads, for each kind of season. The pipeline's tests check that it writes every file on the list; the tests of the reads use the same list | Tests, before a merge | A page reading a file that nothing writes, which is how every gap of 2026 arose |
+| Every read a page can make is tested against static files with no server at all, and only the site's one data module may make a request | Tests, before a merge | A read that needs the mirror's server to return its data |
+| One list says which files each kind of page reads, for each kind of season. The rebuild's tests check that it writes every file on the list; the tests of the reads use the same list | Tests, before a merge | A page reading a file that nothing writes, which is how every gap of 2026 arose |
 | The check at the end of every ship opens one page of each kind, for the live seasons and three past ones, and fails if any request the page made went to the mirror's server, or was answered by a Worker | Every ship | A gap in the real files; a Worker or a server that has crept back into a page's path |
 
 None of the guards adds a manual step to shipping, and the tests reach nothing outside
@@ -1817,12 +1833,23 @@ real pages.
 
 ### Edge cases
 
-- **Until each season is reprocessed**, its pages would show the status line. So the
-  seasons are reprocessed first and the fallback is removed in the ship after.
+- **The order of the rollout.** Until a season is reprocessed, its pages would show the
+  status line without the fallback, so the round ships twice:
+  1. **Ship 1** carries everything in the round except the removal of the fallback and
+     the move to Cloudflare hosting. The fallback still exists after ship 1.
+  2. **Then** the current season is reprocessed, then every season from 2002 to 2026;
+     each run writes that season's prepared files, its Noteworthy file included. The
+     rebuild writes prepared files to Cloudflare's storage alongside Google's, and the
+     files that existed before are copied there once.
+  3. **Ship 2** removes the fallback. The site is served as plain files hosted by
+     Cloudflare, the prepared files are served from Cloudflare's storage, and the Workers
+     come off the site and prepared-file addresses. The site's server, the old copies of
+     the files at Google and the two Workers are kept, unused, until you confirm they can
+     be deleted, so ship 2 can be undone.
 - **A match that is not in its event's file** shows the site's "not found" state. Today
-  it asks the server.
-- **The event page's signal to the server** that someone is watching an event is removed.
-  It ran the server and a Worker on every event page a visitor opened. The refresh no
+  it asks the mirror's server.
+- **The event page's signal to the mirror's server** that someone is watching an event is
+  removed. It ran the mirror's server and a Worker on every event page a visitor opened. The refresh no
   longer needs it: it runs every five minutes while events are being played (choice 5).
 - **The old addresses** at iterativerefinement.com keep their Workers. They carry little
   traffic: the old site address redirects, and the old API and prepared-file addresses
@@ -1838,16 +1865,15 @@ real pages.
 
 - **Where the rebuild writes.** The rebuild writes the prepared files to Google's storage
   today and reads some of them back. Writing the site's files to Cloudflare's storage is a
-  change at the heart of the rebuild, and a cycle must still become visible to pages all
-  at once: the site index is written last.
+  change at the heart of the rebuild, and each refresh's files must still become visible
+  to pages all at once: the site index is written last.
 - **Cloudflare's hosting and storage are new outside systems for the mirror.** That
   Cloudflare serves a hosted file without billing a Worker run, and serves stored files at
   the prepared files' address from its cache, is believed from Cloudflare's documentation
   and not yet seen on this account. The build begins by trying both on the real account
   with a handful of files, before anything moves.
 - **What it costs is believed, not measured.** Cloudflare's storage has a free allowance
-  (as I recall it: 10 GB kept, a million writes and ten million reads a month) and bills
-  beyond it. Reads are only those Cloudflare's cache cannot answer. How much the mirror
+  and bills beyond it. Reads are only those Cloudflare's cache cannot answer. How much the mirror
   keeps and writes in a month has not been measured.
 - **Reprocessing 2017 to 2024** has no saved copy of The Blue Alliance's answers for those
   seasons, so each run reads them from The Blue Alliance again. How long each takes is
@@ -1870,14 +1896,14 @@ You asked this on learning of the missing files. The short answer is that nothin
 design or in the way the mirror is built made a slow page impossible, or even visible:
 
 - **Reading a static file was an option on each read, not a property of a page.** Every
-  read went through one function that asked the server whenever a file was absent, so a
-  page that named a file nothing wrote still worked.
-- **No test failed when a page asked the server.** Tests ran with the fallback in place.
+  read went through one function that asked the mirror's server whenever a file was
+  absent, so a page that named a file nothing wrote still worked.
+- **No test failed when a page asked the mirror's server.** Tests ran with the fallback in place.
 - **Designs accepted the fallback as a normal state.** The design for the previous season
   after the rollover (Tue 2026-11-24) removed two files on purpose, and a test asserted
   the removal.
-- **Nothing tied the files pages read to the files the pipeline writes.**
-- **It was slow only sometimes**: half a second with the server idle, 30 to 75 seconds
+- **Nothing tied the files pages read to the files the rebuild writes.**
+- **It was slow only sometimes**: half a second with the mirror's server idle, 30 to 75 seconds
   while it refreshed.
 
 Item 16 answers each of these. The dated account of which change removed which file is in
@@ -1886,17 +1912,17 @@ Item 16 answers each of these. The dated account of which change removed which f
 ### What a user sees
 
 Nothing on the site. You see a failing test before a merge, a failed health check on the
-server's status page, and, under choice 17, an email.
+mirror's server's status page, and, under choice 17, an email.
 
 | Change | What you see | Would have caught | Risk |
 |---|---|---|---|
 | The rollover to a new season and the close of the previous season's window, rehearsed in tests at three dates | A failing test | The files removed at the rollover; events stuck "Ongoing"; a running previous-season event missing from the Events page | Feasibility: the current season is a fixed value read throughout the code, and making it a test setting touches many places |
-| Data checks at every refresh: no finished live-season event Ongoing or Upcoming; a team that played has a record; every playoff team has an alliance; EPA after qualifications is right; a California team or listed event has its place in the location tables | A failed health check with counts and examples | Ten events "Ongoing", 0-0-0 offseason records, alliance numbers never saved, the early EPA figure | False alarms around an event's last day |
-| Email alerts (choice 17) | An email naming the check and its first examples | Everything above, in production | Noise: an alert that fires every event day will be ignored |
+| Health checks at every refresh: no finished live-season event Ongoing or Upcoming; a team that played has a record; every playoff team has an alliance; EPA after qualifications is right; a California team or listed event has its place in the location tables | A failed health check with counts and examples | Ten events "Ongoing", 0-0-0 offseason records, alliance numbers never saved, the early EPA figure | False alarms around an event's last day |
+| Email alert (choice 17) | An email naming the check and its first examples | Everything above, in production | Noise: an alert that fires every event day will be ignored |
 
 ### Risks
 
-- Not known: whether the alert rules stay in the free tier.
+- Not known: whether the email alert stays in Google Cloud Monitoring's free tier.
 
 ## Choices
 
@@ -2020,40 +2046,43 @@ computed figure.
 ### Choice 5: How often the mirror refreshes while events are being played (item 4)
 
 **Decided Thu 12-10: every five minutes while events are being played, for this round.**
-Before the 2027 season starts you intend to rework how EPA and statistics are updated so
-that the update is faster and runs continuously on a dedicated server during the season.
+Before the 2027 season starts you intend to rework the refresh so
+that it is faster and runs continuously on a dedicated server during the season.
 That rework is its own piece of work and is not in this round. The home page needs
 nothing changed when it arrives: it reads the live file however often the mirror writes
 it. The rest of this section is the record of what was decided
 between.
 
-**What it is.** The home page never asks the server for a refresh (your decision,
-Thu 12-10): it reads two static files, and the mirror rewrites the live file on its own
-schedule. This choice is that schedule. It sets how old a score on the home page can be,
-and what the server does all weekend.
+**What it is.** The home page never asks the mirror's server for a refresh (your
+decision, Thu 12-10): it reads two static files, and the mirror rewrites the live file on
+its own schedule. This choice is that schedule. It sets how old a score on the home page
+can be, and what the mirror's server does all weekend.
 
-**Today.** The mirror checks TBA once an hour. An event page also asks for a check when it
-loads, and the server allows one check every five minutes for the whole site. A check that
-finds a change recomputes the season's EPA and rewrites the prepared files, which took 85
-to 89 seconds on Tue 12-08; while it runs, anything that needs the server (not the
+**Today.** The mirror refreshes once an hour. An event page also asks for a refresh when
+it loads, and the mirror's server allows one refresh every five minutes for the whole
+site. A refresh that finds a change recomputes the season's EPA and rewrites the prepared
+files, which took 85 to 89 seconds on Tue 12-08; while it runs, anything that needs the
+mirror's server (not the
 prepared files) waits 30 to 75 seconds. TBA itself posts a result a median of 204 seconds
 after the match (measured at the 2026 Northern California championship).
 
 **Options.** Each applies only while some event of a live season is being played; outside
-those hours the hourly check stays.
+those hours the hourly refresh stays.
 
 - **Every five minutes** (recommended). A score reaches the home page within about five
-  minutes of TBA having it, plus the 85 to 89 seconds of the refresh. The server is busy
+  minutes of TBA having it, plus the 85 to 89 seconds of the refresh. The mirror's server
+  is busy
   refreshing about a third of the time on a busy Saturday. A home page left open downloads
   about 0.1 MB an hour. This is the pace an open event page already produces today.
-- **Every fifteen minutes.** The server is busy about a tenth of the time; scores can be
+- **Every fifteen minutes.** The mirror's server is busy about a tenth of the time; scores can be
   a quarter of an hour old, which is slow for a reader in the stands.
 - **Hourly, as today.** Nothing new to run. Home page scores are up to an hour old unless
   somebody opens an event page.
 - **Back to back, each refresh starting when the last one ends.** Scores are at most about
-  two minutes behind TBA. The server is refreshing all the time while events are played,
-  so everything that needs the server (the API and the filtered match
-  boards) is slow all weekend until the refresh has a server of its own. You have said you
+  two minutes behind TBA. The mirror's server is refreshing all the time while events
+  are played, so everything that needs it (the API, the filtered Noteworthy tab and the
+  filtered Upcoming Matches tab) is slow all weekend until the refresh has a server of
+  its own. You have said you
   expect to pay for that server; it is outside this round ("Problems found on the way",
   number 8).
 
@@ -2061,10 +2090,9 @@ those hours the hourly check stays.
 without depending on anyone having a page open.
 
 **Not known.** What a weekend of five-minute refreshes costs to run; it has not been
-measured. Whether TBA is content with a check every five minutes all weekend from one
+measured. Whether TBA is content with a refresh every five minutes all weekend from one
 client (the checks are conditional requests, which TBA answers cheaply when nothing
-changed). Whether the event page's own request for a refresh is still wanted once the
-mirror refreshes on a schedule; it stays as it is in this round.
+changed).
 
 ### Choice 6: How pages get their team icons (item 5)
 
@@ -2201,8 +2229,8 @@ the red alliance and cut off the rest.
 - **Every match table** (recommended). One look everywhere; qualification rows keep their
   ranking-point dots. All pictures show this.
 - **Playoff Matches tab only.** Qualification tables, team pages and the Matches page stay
-  cut off on a phone, and the site has two looks for one kind of table. The home page and
-  Records page use the phone match row either way.
+  cut off on a phone, and the site has two looks for one kind of table. The home page uses
+  the phone match row either way.
 
 **Recommendation.** Every match table: it fixes the most-visited broken table, the team page.
 
@@ -2337,7 +2365,7 @@ mirror's copy was behind or different.
 **Not known.** Whether the difference is a refresh delay or a different computation, and so
 whether it shares item 15's cause.
 
-### Choice 17: Email alerts (item 17)
+### Choice 17: Email alert (item 17)
 
 **What it is.** The one way item 17 reaches you: an alert rule that emails you.
 
@@ -2348,13 +2376,13 @@ someone who looks.
 
 - **Add the email alert** (recommended): any failed health check, at most one email a
   day. The second alert of the earlier design, slow server requests, is dropped: after
-  item 16 no page waits on the server.
+  item 16 no page waits on the mirror's server.
 - **No alerts.** Health checks show on the status page for whoever looks.
 
 **Recommendation.** Add it: every fault in item 17 went unseen because nothing told
 anyone.
 
-**Not known.** Whether it stays in the free tier.
+**Not known.** Whether it stays in Google Cloud Monitoring's free tier.
 
 ## Problems found on the way
 
@@ -2363,7 +2391,7 @@ described in their items.
 
 1. **Ten finished 2026 offseason events still read "Ongoing"** in the API, with a live icon
    on their pages. It corrects itself at the window close and will recur for 2027 offseason
-   events; the round's pages use dates, and item 17's data checks report it. Recommended:
+   events; the round's pages use dates, and item 17's health checks report it. Recommended:
    not in this round.
 2. **Two 2026 events read "Upcoming" nine months after their dates.** Believed to clear at
    the window close; item 17 reports it. Recommended: not in this round.
@@ -2381,9 +2409,10 @@ described in their items.
    item 16 splits the site index by how often its parts change.
 7. **A TBA key ships inside the site's code, and the browser calls TBA for team photos.**
    Item 1 removes the alliances call; photos remain. Recommended: not in this round.
-8. **The server and the refresh share one process**, so every filtered match board and
-   every API client stalls for 30 to 75 seconds while a refresh runs. Item 16 takes every
-   other page off the server. You intend to rework the update before the 2027 season
+8. **The mirror's server and the refresh share one process**, so the filtered Noteworthy
+   tab, the filtered Upcoming Matches tab and every API client stall for 30 to 75 seconds
+   while a refresh runs. Item 16 takes every other page off the mirror's server. You
+   intend to rework the refresh before the 2027 season
    so that it runs continuously on a dedicated server; that work is outside this round and
    gets its own design document.
 
@@ -2416,7 +2445,7 @@ Reviews: [reader](2026-12-07-community-round-1/reviews/review-reader.md),
 | No stand-ins or recorded evidence | Overview, "Assumptions about outside systems" |
 | Avatar fetch size unstated | One request per event, beside the nightly sweep |
 | Operator steps not put to you | "What this round adds to run" |
-| Filtered Records boards' wait misstated | Item 10 states which views ask the server and the wait |
+| Filtered Records boards' wait misstated | Item 10 states which views ask the mirror's server and the wait |
 | API values changed despite the promise of notice | Choice 13 |
 | Quick-links picture contradicted choice 8 | Caption corrected |
 
@@ -2449,19 +2478,17 @@ Labels that change:
 - Alliances tab "Rank" → "Alliance" ("Division" at division events).
 - On a phone, tabs are as wide as their words, not a fixed 128 pixels, and the tab row
   fades at an edge where tabs are cut off.
-- "Highest Clean Scores" → "Highest scores"; "Highest Combined Clean Scores" → "Highest
-  combined scores"; the losing, auto, teleop and endgame boards lose their capitals.
 - Events page "Show More" → "Show all N" and "Show first 50".
 - "Norm EPA" → "Normalized EPA" everywhere.
 - The phone menu gains "API".
 
 How pages get their data (item 16):
 
-- No page falls back to the server; a missing file shows a status line.
+- No page falls back to the mirror's server; a missing file shows a status line.
 - The site is plain files hosted by Cloudflare; the site's server is retired.
 - The prepared files are kept in Cloudflare's storage; the rebuild writes them there.
 - No Cloudflare Worker fronts the site or the prepared files.
-- The event page no longer signals the server.
+- The event page no longer signals the mirror's server.
 - The site index no longer lists one entry per team.
 - The repository's instructions state the rule that pages read only static files.
 
@@ -2492,14 +2519,18 @@ Only what bears on a decision; the rest is in the implementation overview.
 
 ## Supporting documents
 
-| Document | What it holds |
-|---|---|
-| [Implementation overview](2026-12-07-community-round-1/implementation-overview.md) | For the builder: each item's notes, owners of shared rules, prepared files, rollout, outside systems and their stand-ins, tests, and unknowns that bear on no decision |
-| [Finished pages index](2026-12-07-community-round-1/notes/final.md) | Every finished-page picture, its state, and the figure corrections |
-| [Help text](2026-12-07-community-round-1/notes/help-content.md) | The full text of the 23 written help panels and their blog anchors |
-| [Silent degradation](2026-12-07-community-round-1/notes/silent-degradation.md) | The dated account of how past seasons' files went missing (Tue 12-08). Its proposals are superseded by items 16 and 17 as rewritten on Thu 12-10 |
-| [Playoffs, alliances, EPA Change, quick links](2026-12-07-community-round-1/notes/matches.md) | Design note for items 1, 8, 9 and 12, with every playoff format |
-| [Home page](2026-12-07-community-round-1/notes/home.md), [help](2026-12-07-community-round-1/notes/help.md), [records](2026-12-07-community-round-1/notes/records.md), [icons](2026-12-07-community-round-1/notes/icons.md), [API page, Events, NorCal](2026-12-07-community-round-1/notes/small.md) | The other design notes |
-| [Recorded TBA answers for the FIRST Israel Off Season](2026-12-07-community-round-1/evidence/tba-2026isios/) | Matches, alliances and rankings recorded Tue 12-08 from 00:35 to 01:23 |
-| [Community wishlist](../research/2026-12-07-community-wishlist.md) | Who asked for what, from two years of Chief Delphi threads |
-| [Match 13, scouting, phones](../research/2026-12-07-match13-scouting-phone-scores.md) | Answers to your follow-up questions, including leaderboards and phones |
+This document is the front door: it owns what users see, the decisions, the Terms, the
+operating cost and the figures of the prepared files. Read it first; each document below
+names what to read before it.
+
+| Document | What it explains | Read before it |
+|---|---|---|
+| [Implementation overview](2026-12-07-community-round-1/implementation-overview.md) | For the builder: each item's notes, owners of shared rules, prepared files, rollout, outside systems and their stand-ins, tests, and unknowns that bear on no decision | This document |
+| [Finished pages index](2026-12-07-community-round-1/notes/final.md) | Every finished-page picture, its state, and the figure corrections | This document |
+| [Help text](2026-12-07-community-round-1/notes/help-content.md) | The full text of the 23 written help panels and their blog anchors | This document |
+| [Silent degradation](2026-12-07-community-round-1/notes/silent-degradation.md) | The dated account of how past seasons' files went missing (Tue 12-08). Its proposals are superseded by items 16 and 17 as rewritten on Thu 12-10 | This document |
+| [Playoffs, alliances, EPA Change, quick links](2026-12-07-community-round-1/notes/matches.md) | Design note for items 1, 8, 9 and 12, with every playoff format | This document |
+| [Home page](2026-12-07-community-round-1/notes/home.md), [help](2026-12-07-community-round-1/notes/help.md), [records](2026-12-07-community-round-1/notes/records.md), [icons](2026-12-07-community-round-1/notes/icons.md), [API page, Events, NorCal](2026-12-07-community-round-1/notes/small.md) | The other design notes | This document |
+| [Recorded TBA answers for the FIRST Israel Off Season](2026-12-07-community-round-1/evidence/tba-2026isios/) | Matches, alliances and rankings recorded Tue 12-08 from 00:35 to 01:23 | Nothing |
+| [Community wishlist](../research/2026-12-07-community-wishlist.md) | Who asked for what, from two years of Chief Delphi threads | Nothing |
+| [Match 13, scouting, phones](../research/2026-12-07-match13-scouting-phone-scores.md) | Answers to your follow-up questions, including leaderboards and phones | Nothing |

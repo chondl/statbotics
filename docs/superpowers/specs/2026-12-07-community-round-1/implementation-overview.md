@@ -2,12 +2,27 @@
 
 For the engineer who will plan and build this round. Read the owner's spec first,
 [2026-12-07-community-round-1-design.md](../2026-12-07-community-round-1-design.md): it
-states what users see and defines every term used here (being played, running event, help
+states what users see and defines every term used here (being played, listed event, help
 button, event card, phone match row, win prediction cell, alliance chip, division
-alliance, # column, board, event group, refresh, prepared file, fallback, past-season
-reprocess). This file is an index into the implementer notes and a synthesis of what they
-share; follow the links for code locations, measurements and evidence. Revised
-Tue 2026-12-08 after the three reviews in [reviews/](reviews/review-code.md).
+alliance, # column, event group, refresh, rebuild, prepared file, site index, fallback,
+past-season reprocess, health check, site's server, mirror's server). This file is an
+index into the implementer notes and a synthesis of what they share; follow the links for
+code locations, measurements and evidence. Revised Tue 2026-12-08 after the three reviews
+in [reviews/](reviews/review-code.md), and Fri 2026-12-11 for the owner's decisions of
+Thu 12-10 and [document review 3](reviews/review-document-3.md).
+
+The code names some of the spec's terms differently:
+
+| Name in the spec | Name in the code |
+|---|---|
+| Site index | Manifest (`manifest.json`) |
+| Prepared file | Blob, object |
+| Cloudflare's storage; Google's storage | R2 bucket; GCS bucket |
+| Refresh | Cycle, pipeline run |
+| Previous season while it is live | Trailing year |
+| Season | Year |
+| Health check | Invariant |
+| The one list of files each kind of page reads | Declared list |
 
 Implementer notes, all in [notes/](notes/):
 [help](notes/help-implementation.md), [home](notes/home-implementation.md),
@@ -17,9 +32,8 @@ Implementer notes, all in [notes/](notes/):
 [help-content.md](notes/help-content.md). The finished-page mockups are indexed in
 [final.md](notes/final.md).
 
-Every item follows the owner's decisions listed in the spec under "Decided", and assumes
-the choices under "Still to decide" resolve as recommended; where an item's work changes
-under another option, the item says so.
+Every item follows the owner's decisions listed in the spec under "Decided". The one
+choice still open, choice 17 (the email alert), is assumed to resolve as recommended.
 
 ## Owners: each rule lives in one place
 
@@ -32,15 +46,14 @@ read from one file.
 |---|---|---|
 | The API's match names (owner choice 13) | Backend: today's `get_match_name`, kept for the public API's `match_name` | Nothing else reads it |
 | Alliance list complete | Backend: a `complete` flag in the event file | Frontend shows Win Event and Round 1 only when set |
-| Playoff match names, round, bracket half, series order | Backend: `match_name` from year, the event's playoff type, level, set and match, plus `playoff_round` and `bracket` on each playoff match ([matches note](notes/matches-implementation.md#owners-each-rule-lives-in-one-place)) | Frontend renders the strings and groups by the fields; `formatMatch` and `compLevelShortNames` go. Past years without the fields fall back to today's rendering until reprocessed |
+| Playoff match names, round, bracket half, series order | Backend: `match_name` from year, the event's playoff type, level, set and match, plus `playoff_round` and `bracket` on each playoff match ([matches note](notes/matches-implementation.md#owners-each-rule-lives-in-one-place)) | Frontend renders the strings and groups by the fields; `formatMatch` and `compLevelShortNames` go. Past years without the fields keep today's rendering until reprocessed |
 | Alliances and chip text | Backend: TBA's alliance list stored on the event; `red_alliance`/`blue_alliance` chip text on each playoff match | Frontend reads the event file; the browser's TBA alliances call goes |
 | EPA after qualifications | Backend: `TeamEvent.epa_pre_elim`, fixed to the last qualification match's post value | Alliances tab reads it |
 | Match win prediction, Win Event, Round 1 predictions | Backend: the EPA model's own `predict_match`, exact bracket enumeration | Frontend renders; no win formula in TypeScript |
-| Record boards | Backend: every board's rule, ranking, minimums and tie order | Browser renders, and narrows a ranked team or event board by region without re-ranking |
-| Being played (dates in the event's time zone, any season) and running event (being played, current season) | Frontend: one function in an import-free module, used by the home page, the live Webcast and the Events page's Ongoing group | Backend only selects candidate events for the home page file with a wide window; it never decides "running". The event page's freshness ping keeps its own wider window (start date minus one day to end date plus one day), a separate rule named the freshness window |
+| Being played (dates in the event's time zone, any season) and listed event (being played or starting within four days, current season) | Frontend: one function in an import-free module, used by the home page, the live Webcast and the Events page's Ongoing group | Backend only selects candidate events for the listing and live files with a wide window; it never decides "being played" |
 | California half placement and half rank | Backend | Frontend filters on the stored field |
 | Which prepared files must exist, per kind of season, and which the frontend reads from the bucket | One shared declared list (item 16), read by backend and frontend tests | Both sides test against it |
-| Icon fallback year, B-team mapping, white-avatar tile | Backend, at build | Frontend draws cells |
+| Icon year used when a season has no avatars, B-team mapping, white-avatar flag | Backend, at build | Frontend draws the icon from the icon file |
 
 ## Items
 
@@ -85,8 +98,9 @@ read from one file.
   from the event file ("Alliance" or "Division", Win Event after the teams, ">99%"/"<1%",
   backup as Pick 3, a dash for a fourth robot that did not play and for Pick 3 EPA where
   there is no third pick); while the list is incomplete, "Alliance selection under way"
-  and empty cells for picks not yet made; before the first pick, the message naming the
-  last qualification match; Playoff Matches tab before the schedule from the published
+  and empty cells for picks not yet made; before the first pick, the status line of the
+  spec's item 1 ("**Alliance selection is next.** Qualification matches are over." and
+  the line under it); Playoff Matches tab before the schedule from the published
   Round 1 predictions.
 - **Depends on**: item 12 (names, chips, headings).
 
@@ -103,8 +117,9 @@ read from one file.
   Python manual; the blog introduction's "REST" link. Delete `apikey.tsx`.
 - **Backend**: the OpenAPI description text; delete the unused key code, route and
   `AUTH_KEY_BLACKLIST`.
-- **Depends on**: owner choice 2. Choice 1 is decided (Thu 12-10): GitHub issues, named as
-  the preferred contact, and no other contact listed.
+- **Decided** (Thu 12-10): choice 1, GitHub issues, named as the preferred contact, and no
+  other contact listed; choice 2, "6238 intends to keep the site and this API running at
+  these addresses in future seasons", with no date.
 - **Owner's decisions, Thu 12-10**:
   - The page says nothing specific about how the mirror fetches, caches or how often it
     refreshes. There is no "How long can I cache?" section and no refresh figure anywhere
@@ -129,10 +144,10 @@ read from one file.
   title bar and of headed tabs; the title line for the six untitled tabs; panel text as
   data in an import-free module, with shared sections and season-dependent parts; `id`s on
   blog headings, opening a collapsed section on hash match.
-- **To write**: the home page panel, the All records view panel and one panel per board,
-  to the standard of help-content.md.
-- **Depends on**: owner choices 3 and 4 (fixing the Breakdown colours and key line removes
-  two sentences).
+- **To write**: the home page panel, to the standard of help-content.md.
+- **Decided**: choice 3, the help button is the icon alone; choice 4, the first four
+  confusing things are fixed on the site, and the original author's blog post gets a box
+  at its top describing what has changed.
 
 ### 4. Home page
 
@@ -158,79 +173,50 @@ these win; the spec's item 4 is the statement of the design.**
 - **Kept in guarded `localStorage`, one key**: followed events, followed teams, and the
   open or closed state of rows the reader has toggled. A Follow button also goes on the
   team page (same store).
-- **No call to the server from the home page.** No ping. Two static prepared files, both
-  fixed keys outside the manifest, re-read once a minute with `If-None-Match`:
+- **No call to the mirror's server from the home page.** Two static prepared files, both
+  fixed keys outside the manifest, re-read once a minute with `If-None-Match`. Their sizes
+  are in the spec's table under item 4, "How the page gets its data".
   - *Listing file*: per listed event its name, place, dates, type, week, coordinates,
     webcast, and `[team, name]` for each registered team. Rewritten only when one of those
-    changes. Measured for 44 events and 1,623 team entries: 48 KB raw, 19 KB gzip, 16 KB
-    Brotli.
+    changes.
   - *Live file*: per listed event its stage, three recent and three upcoming matches,
     ranking rows `[team, rank, w, l, t, epa]`, by team number, no names; plus two stamps,
-    last change and last check. Rewritten at each refresh check while events are being
-    played. Measured: 22 KB raw, 8.4 to 8.7 KB gzip, 7.2 to 7.4 KB Brotli; the shipped
-    file adds predicted scores, ranking score and alliance chips.
+    last change and last check. Rewritten at each refresh while events are being played.
+    The shipped file adds predicted scores, ranking score and alliance chips to what was
+    measured. The last-check stamp is the time of the last successful TBA probe, written
+    on a skipped gate too; a probe that raises leaves it as it was.
   - The script and method: [live_size.py](evidence/home-file-sizes/live_size.py). The
     principle for every new prepared file in the round: keep small data that changes often
     apart from large data that changes rarely, and prefer one request for a page's live
     data over many small ones. The last-check stamp is in the live file, not a file of its
     own.
-- **Refresh while events are being played** runs on the server's schedule (owner choice
-  5; recommended every five minutes), not because a page asked. The event page's existing
-  ping is unchanged.
+- **Refresh while events are being played** runs on the mirror's server's schedule, every
+  five minutes (owner choice 5), not because a page asked.
 - **Nearest.** TBA publishes no `lat`/`lng` for events (all 44 checked, and 2019casj).
-  Store coordinates per event from a city table built into the backend (for example
-  GeoNames), looked up from TBA's city, state or province and country when the event is
-  read. The reader's approximate place comes from Cloudflare with no code on the mirror's
-  server and no browser permission prompt. **Believed, not checked:** which Cloudflare
-  feature delivers it to the page on the mirror's plan (candidates: a response-header
-  transform rule using the visitor-location fields, or a small Worker returning
-  `request.cf`). Check this first; if none is available, drop the nearest step. The place
-  is used in the browser only and is never stored or sent.
+  Coordinates come from the location tables (item 7). The reader's approximate place
+  comes from Cloudflare with no code on the mirror's server and no browser permission
+  prompt. **Believed, not checked:** which Cloudflare feature delivers it to the page on
+  the mirror's plan (candidate: a response-header transform rule using the
+  visitor-location fields). Check this first; if none is available, drop the nearest
+  step. The place is used in the browser only and is never stored or sent.
 
 - **Note**: [home note](notes/home-implementation.md), all sections. The note predates the
   code and outside reviews; where it differs, this section wins.
-- **Home page file** (owner choice 5):
-  - Built for `CURR_YEAR` from the in-memory objects at the end of a cycle that changed
-    something. It carries every candidate event (local dates could include today, by a
-    wide UTC window, plus the next events to start), each with start date, end date and
-    TBA's time zone, and its card content; the preseason summary; and `changed_at`.
-  - The browser decides the state (preseason, running, next, finished) from those dates
-    and the reader's clock, so a file not rewritten overnight never shows a finished event
-    as running ([code review M7](reviews/review-code.md#m7-the-live-now-file-is-not-rewritten-when-tba-has-nothing-new-and-reading-it-each-minute-costs-the-manifest-material)).
-  - Served at a fixed key outside `v2/` and outside the manifest, `Cache-Control:
-    public, max-age=60`, so the one-minute re-read does not also fetch the 128 KB manifest.
-    The frontend fetches it by its fixed URL and decodes it with the usual zlib JSON path.
-  - The Updated line tells "checked, nothing new" from "not checked"
-    ([outside review F3](reviews/review-outside.md#f3-material-the-updated-line-cannot-tell-tba-quiet-from-tba-down-from-mirror-stuck),
-    option b, which the owner's lead chose). It needs a **last-check stamp**: the gate
-    writes the time of its last successful TBA probe, on a skipped gate too, into a small
-    `no-store` object at a fixed key, as `trailing/status.json` is written today; a probe
-    that raises leaves the stamp as it was. The home page reads it with each re-read. This
-    is a new write on the hot path of every probe; it does not exist today and is a
-    dependency of item 4. States: green while `changed_at` is under 20 minutes old;
-    "Checked N min ago. No new results for M min." when the stamp is under 15 minutes old,
-    no result for 20 minutes and a match was due; "Not checked since T. Results may be
-    behind." when the stamp is 15 minutes old or more.
 - **Backend**: store each event's `timezone` from TBA's event object (all 2026 and 2027
   events have one). Add `timezone` to the season event list file too (item 11 needs it).
 - **"Result not in yet"**: an unplayed match scheduled before the latest completed match
   shows as "Quals 41, result not in yet" in Recent matches until three later matches have
   results ([outside review F11](reviews/review-outside.md#f11-minor-score-not-posted-yet-can-be-false-and-can-stay-for-hours)).
 - **Frontend**: states; event cards using the phone match row at every width; event rows;
-  Follow and the filters in `localStorage`, every read and write guarded, since blocked
+  Follow and the open or closed rows in `localStorage`, every read and write guarded, since blocked
   storage throws ([F13](reviews/review-outside.md#f13-minor-browser-storage-failures-are-described-only-as-clears-it));
-  a followed key no longer in the season is dropped ([F15](reviews/review-outside.md#f15-minor-a-cancelled-or-deleted-event-and-a-followed-key-that-no-longer-exists));
-  the freshness ping on load and with each one-minute re-read while any event is running.
-  The server's global five-minute cooldown bounds the probes. Today's event page pings only
-  on load (`pages/event/[event_id].tsx`), so a page left open alone does not keep the
-  refresh going; the home page does, by design.
+  a followed key no longer in the season is dropped ([F15](reviews/review-outside.md#f15-minor-a-cancelled-or-deleted-event-and-a-followed-key-that-no-longer-exists)).
 - **Depends on**: items 5, 9, 12, 15; the being-played rule; the last-check stamp.
 
 ### 5. Team icons in team lists
 
-**Owner's decisions, Thu 12-10. Where the rest of this section, section 6, the
-prepared-files table or the icons note differs (sprites, sprite indexes, per-event files,
-`avatars/{year}/{team}.webp`), these win.**
+**Owner's decisions, Thu 12-10. Where the icons note differs (sprites, sprite indexes,
+per-event files, one file per team), these win.**
 
 - **One set of icon files per season, read by every page.** About ten files, split by
   team number so the parts hold similar numbers of teams. No sprite images, no sprite
@@ -248,9 +234,10 @@ prepared-files table or the icons note differs (sprites, sprite indexes, per-eve
 - **Change and caching.** The daily avatar fetch rewrites only a file whose content
   changed. Files are served so that a browser keeps one for a day without asking
   (`Cache-Control: max-age=86400`) and then revalidates with `If-None-Match`. Fixed names
-  per season and part, so no manifest lookup is needed to find them; state in the
-  prepared-files rules how they are kept from garbage collection. A closed season's files
-  are written at its reprocess and never change.
+  per season and part, outside `v2/` and the manifest, overwritten in place: no manifest
+  lookup is needed to find them, and garbage collection never sees them. A closed
+  season's files are written at its reprocess, from that season's avatars (2018 on;
+  earlier seasons use 2018's), and never change.
 - **Frontend.** One small module loads a season's icon files after the page's own data,
   keeps them in memory for the visit, and gives any component a team's icon or the
   placeholder. Nothing waits on it. A failed or slow load leaves placeholders (owner: "if
@@ -262,7 +249,7 @@ prepared-files table or the icons note differs (sprites, sprite indexes, per-eve
 - **Fetch**: TBA's `/event/{key}/team_media` returns every avatar of an event in one answer
   (observed for 2026cascmp: 59 avatars). Fetch per event for each live year, daily with
   `If-None-Match` and weekly unconditionally (ETags are not content fingerprints); teams in
-  no event's answer fall back to `/team/{key}/media/{year}`. About 590 requests a day while
+  no event's answer are fetched from `/team/{key}/media/{year}`. About 590 requests a day while
   two years are live, instead of about 3,800 per team
   ([outside review F7](reviews/review-outside.md#f7-material-the-avatar-fetch-is-a-new-scheduled-job-of-unstated-trigger-and-size-and-a-bulk-form-exists)).
 - **Trigger**: beside the existing daily TBA sweep, outside `PIPELINE_LOCK` for the
@@ -271,26 +258,10 @@ prepared-files table or the icons note differs (sprites, sprite indexes, per-eve
   correct its "no second scheduler" statement.
 - **Validation**: refuse an avatar that is not 40 x 40 or is over a size cap before
   decoding ([code review m15](reviews/review-code.md#m15-outside-data-reaches-the-page-unchecked-minor-lens-8)).
-- **Storage** ([code review M6](reviews/review-code.md#m6-icon-delivery-does-not-fit-the-bucket-and-past-year-sprites-have-no-producer-material)):
-  - Season and event sprites are versioned blobs registered in `manifest.blobs`, so
-    garbage collection keeps the live one and removes superseded ones after 48 hours.
-    Upload them as `image/webp`, bypassing the legacy unversioned copy.
-  - Sprite indexes (cell, fill colour, ring colour per team) are ordinary zlib JSON blobs
-    through the manifest; the browser resolves the sprite's URL from the manifest and loads
-    it as an image, not through the JSON fetch path.
-  - Single icon files `avatars/{year}/{team}.webp` sit at fixed names outside `v2/`,
-    `image/webp`, `max-age=604800`, overwritten in place; garbage collection never sees
-    them.
-- **Past seasons**: sprites and indexes for a past year are built in `render_site_blobs`
-  during the past-season reprocess, from that year's avatars (2018 on; earlier years use
-  2018's), and live under `hist/{e}/`.
 - **Takedown**: rerun the avatar step (live years) or reprocess the year (past)
   ([F12](reviews/review-outside.md#f12-minor-avatars-removed-by-first-have-no-takedown-path)).
-- **Frontend**: icon cell (CSS background from the sprite) in every team list named in the
-  spec; single icon files for the team page, search, Compare and home tables. The
-  browser's per-team TBA media calls are not reused.
-- **Depends on**: owner choice 6; item 14 shares the index; items 16 and 17 for the path
-  grammar.
+- **Frontend**: the browser's per-team TBA media calls are not reused for icons.
+- **Depends on**: items 16 and 17 for the path grammar.
 
 ### 6. Team icons on the bubble chart
 
@@ -298,13 +269,13 @@ prepared-files table or the icons note differs (sprites, sprite indexes, per-eve
 - **Frontend only**: checkbox (guarded `localStorage`, shared by both charts); standout
   selection (150 on a computer, 40 on a phone, recounted on zoom) as a pure function;
   image markers; hover enlargement and tooltip header; square chart under 768 px.
-- **Depends on**: item 5; item 14 for the unticked state.
+- **Depends on**: item 5.
 
 ### 7. NorCal and SoCal
 
-**Owner's decisions, Thu 12-10. Where the rest of this section, the small note or the
-home page section differs (Census tables in the backend, lookup by postal code and city at
-run time, hand-written aliases, a built-in city coordinates table), these win.**
+**Owner's decisions, Thu 12-10. Where the small note differs (Census tables in the
+backend, lookup by postal code and city at run time, hand-written aliases, a built-in city
+coordinates table), these win.**
 
 - **Location tables are code.** One script, run by a developer or by CI, writes per
   season: (a) California team → half and California district event → half; (b) every
@@ -336,24 +307,21 @@ run time, hand-written aliases, a built-in city coordinates table), these win.**
   event with no coordinates, are reported.
 
 - **Note**: [small note, NorCal and SoCal](notes/small-implementation.md#3-norcal-and-socal).
-- **Backend**: keep `city` and `postal_code` from TBA's full team record
-  (`/teams/simple` omits `postal_code`) and `city` for events; a static California table of
-  ZCTAs and places to a side, built once from the 2020 Census files, with the source and
-  vintage recorded beside it; aliases North Hollywood, Winnetka, Carmel and Ventura; a half
-  on team, team-year and event from 2026; half rank on team-year; `district=norcal|socal`
+- **Backend**: keep `city` for events; a half on team, team-year and event from 2026,
+  read from the location tables; half rank on team-year; `district=norcal|socal`
   in the site's Matches filter and in the public API's team, team-year, event, team-event
   and match filters ([code review m14](reviews/review-code.md#m14-the-public-apis-district-filter-ignores-norcal-and-socal-minor)).
   An unplaced California team or event logs a `HEALTH FAIL` line (item 17), not only a
   warning.
 - **Frontend**: two District entries; a filter case for the half field; the empty-state
   line for 2025 and earlier; the fifth rank card.
-- **Depends on**: owner choice 7.
+- **Decided**: choice 7, nothing before 2026, with the one-line explanation.
 
 ### 8. EPA Change
 
 - **Note**: [matches note, EPA Change](notes/matches-implementation.md#feature-3-epa-change).
 - **Frontend only**: column on team page match tables (the value column of the phone match
-  row on a phone); "EPA: start → end" line; match page section; offseason sentence.
+  row on a phone); "EPA: start → end" line; match page section.
 - **Depends on**: item 12 (phone match row, playoff heading); item 15 (offseason Record
   line).
 
@@ -368,38 +336,16 @@ run time, hand-written aliases, a built-in city coordinates table), these win.**
   team FIRST link from 2015 ([F10](reviews/review-outside.md#f10-minor-first-team-pages-do-not-exist-before-2015));
   none for packed second-robot ids. No link checker: FIRST answers 404 for an unknown code
   ([F9](reviews/review-outside.md#f9-minor-first-answers-404-not-200-for-a-code-it-does-not-know)).
-- **Depends on**: owner choice 8.
+- **Decided**: choice 8, the FIRST link shows whenever TBA has a FIRST code.
 
 ### 10. Records page
 
-> **Owner's decision, Thu 12-10: deferred.** Nothing in this section is built in this
-> round, nor anything another section says about Records boards, record files or the
-> Records link.
+> **Owner's decision, Thu 12-10: deferred. Nothing of item 10 is built in this round:** no
+> Records page or link, no record files, no Records boards, no new Noteworthy keys; the
+> Noteworthy tab stays where it is.
 
-- **Notes**: [records note](notes/records-implementation.md); board rules in
-  [records.md, the boards one by one](notes/records.md#the-boards-one-by-one).
-- **Backend owns every board** ([code review M9](reviews/review-code.md#m9-the-same-rule-would-live-in-two-places-in-five-cases-material-lens-2)):
-  - `noteworthy_matches/{year}` gains `upsets`, `blowouts` and `closest_playoff`, 30 rows
-    each, with slim match rows. Highest losing scores counts only matches with a winner
-    ([m12](reviews/review-code.md#m12-highest-losing-scores-includes-tied-matches-minor)).
-  - `records/{year}`: every team and event board, fully ranked for the season's default
-    scope, with the region fields each row needs, so the browser can narrow by region
-    without re-ranking. Offseason variants of Best records and Most matches played are
-    separate lists. This replaces the note's `team_records/{year}`.
-  - `records_holders/{year}`: the first row of every board, for the All records view,
-    computed in the same pass.
-  - `records/all`: the All time boards (owner choice 10), recomputed when the current
-    year's results change.
-  - Filtered match boards go to the site API, as Noteworthy does today.
-- **Frontend**: `/records` and `/records/<board>` with the 18 slugs listed in the spec's
-  "New entities and identifiers"; tabs and board buttons; board list on a phone; per-board
-  filters; match boards with the phone match row; team rows on a phone. Bump the
-  IndexedDB key for noteworthy files, or tolerate missing keys
-  ([m10](reviews/review-code.md#m10-browser-caches-can-hold-the-old-noteworthy-file-minor)).
-  If the Noteworthy tab moves (owner choice 9), redirect `/matches#noteworthy` and past-year
-  Matches links in the client, since the hash never reaches the server
-  ([m11](reviews/review-code.md#m11-noteworthy-links-that-use-the-hash-cannot-be-redirected-by-the-server-minor)).
-- **Depends on**: items 12, 5, 3 and 16; the path grammar (below).
+- **Notes**, for a later round: [records note](notes/records-implementation.md); board rules
+  in [records.md, the boards one by one](notes/records.md#the-boards-one-by-one).
 
 ### 11. Events page up to 50
 
@@ -419,19 +365,18 @@ run time, hand-written aliases, a built-in city coordinates table), these win.**
   from the event when a match is serialised ([m9](reviews/review-code.md#m9-match_name-cannot-produce-the-new-names-from-the-match-key-alone-minor));
   chips including division chips; series order; the site's event status "Playoffs
   Ongoing".
-- **API match names** (owner choice 13, recommended: the API keeps today's values): the
+- **API match names** (owner choice 13, decided: the API keeps today's values): the
   site's names go to the site's files and to added API fields (name, `playoff_round`,
   `bracket`); the public API's `match_name` keeps today's `get_match_name` output and its
   `status_str` keeps "Elims Ongoing". That keeps two naming rules, both owned by the backend:
   the site's names and the API's match names. The API page's dated "What changes" list
-  records the added fields and the filled alliance field. Under the other option the API
-  takes the site's values on a date announced there.
+  records the added fields and the filled alliance field.
 - **Frontend**: render names and round headings; phone match row for every match table
   under 768 px (owner choice 11; its reference drawing is
   [mockups/matches/mock.css](mockups/matches/mock.css)); tab rename with `#elim-matches`
   kept; match page round line and playoff arrows; browser tab title; "Playoffs Only"; the
-  win prediction mark if owner choice 12 adds it.
-- **Public values that change**: under owner choice 13's recommended option, only
+  win prediction mark, a check with green and a cross with red (owner choice 12).
+- **Public values that change**: under owner choice 13, only
   `record.elim.alliance`, from null to TBA's alliance name (or the alliance's number from
   list position where TBA gives no name), plus added fields. Level, set and match number
   never change.
@@ -441,22 +386,14 @@ run time, hand-written aliases, a built-in city coordinates table), these win.**
 - **Note**: [icons note, section 6](notes/icons-implementation.md#6-the--column-to-build).
 - **Frontend only**: position from the sorted, filtered rows before paging and before the
   search box; competition ranking on the displayed value; CSV with `#` first in sort order;
-  a prop on the shared table, on for six tables. The event Insights table's width follows
-  owner choice 14.
+  a prop on the shared table, on for six tables. The event Insights table's RP column
+  headings are shortened to match the Teams page (owner choice 14).
 
 ### 14. Team colours on the bubble chart
 
 **Dropped by the owner on Thu 12-10. Nothing in this section is built:** no FRC Colors
 fetch, no stored colors, no credit line. With Show team icons cleared the charts draw
 today's light blue dots.
-
-- **Note**: [icons note, section 4](notes/icons-implementation.md#4-frc-colors-what-was-measured).
-- **Backend**: daily fetch of `?all` in the same scheduled step as avatars; keep the
-  previous colours unless the answer parses, has at least 2,000 teams, and every colour is
-  `#rrggbb` ([F14](reviews/review-outside.md#f14-minor-frc-colors-no-fail-closed-rule-and-the-values-reach-svg-unchecked)).
-  The repository is now `jonahsnider/frc-colors.com`.
-- **Frontend**: fill, ring, dark edge, near-white swap; credit line.
-- **Depends on**: items 5 and 6; owner choice 15.
 
 ### 15. Win-loss records at offseason events
 
@@ -468,19 +405,19 @@ today's light blue dots.
   TBA's recorded rankings
   ([rankings-20261208T012324.json](evidence/tba-2026isios/rankings-20261208T012324.json),
   01:23 Tue 12-08, 36 teams; the spec's picture was filled from TBA at 00:50, which was not
-  recorded). If owner choice 16 includes ranks, find why the mirror's ranks at 2026isios
+  recorded). Owner choice 16 includes ranks: find why the mirror's ranks at 2026isios
   differed from TBA's and fix it here.
 - **Frontend**: the Record line in the team page's offseason block.
 
 ### 16. Pages read only static files
 
 > **Owner's decision, Thu 12-10.** Pages read only static files served by Cloudflare; the
-> fallback is removed everywhere except the filtered Noteworthy and Upcoming Matches
-> boards, which keep working unchanged; guards keep the fallback from coming back, with a
-> test-enforced cap of two exceptions; the manifest is split by change rate; the public
-> API is untouched. Later the same evening: "let's move the static files to cloudflare and
-> ensure we do not have workers running on requests"; the Google server stays for rebuilds
-> and the API; "This may need some design to get right". Where the text below or
+> fallback is removed everywhere except the filtered Noteworthy tab and the filtered
+> Upcoming Matches tab, which keep working unchanged; guards keep the fallback from coming
+> back, with a test-enforced cap of two exceptions; the manifest is split by change rate;
+> the public API is untouched. Later the same evening: "let's move the static files to
+> cloudflare and ensure we do not have workers running on requests"; the mirror's server
+> stays for the rebuild and the API; "This may need some design to get right". Where the text below or
 > [silent degradation](notes/silent-degradation.md) disagrees, this block wins.
 
 - **Evidence**: [page-requests](evidence/page-requests/) holds the capture of 20 live pages
@@ -500,9 +437,9 @@ today's light blue dots.
   - `getTeamYears` (`/team/{n}/years`, never bucket-backed) is unused by any page; delete it.
   - The two exceptions live in one module, `frontend/src/api/serverExceptions.ts`, which is
     the only importer of `BACKEND_URL` besides the API page. They
-    call the server exactly as today (`/noteworthy_matches/{year}?…`, `/upcoming_matches?…`).
-- **Files (backend)**: 2017 to 2024 reprocessed (see "Rollout"); render the Noteworthy file
-  (and the new record and icon files) in `render_site_blobs` for past and trailing years,
+    call the mirror's server exactly as today (`/noteworthy_matches/{year}?…`, `/upcoming_matches?…`).
+- **Files (backend)**: every season from 2002 to 2026 reprocessed (see "Rollout"); render
+  the Noteworthy file (and the icon files) in `render_site_blobs` for past and trailing years,
   computed from the in-memory objects, not DuckDB, which would read the previous cycle's
   Parquet. The top-100 file stays current-year only.
 - **Static files at Cloudflare, no Worker on a page's requests**:
@@ -541,15 +478,9 @@ today's light blue dots.
     bucket behind the same storage interface; what is seen and what is believed about R2
     (consistency after write, overwrite of the index, `Cache-Control` handling) is marked
     in it after the calibration run.
-  - **One-time copy**: `hist/` and the current `v2/` objects are copied from GCS to R2
-    before the cutover; sizes and counts not measured.
-  - **Cutover**: (1) R2 filled and written by the pipeline alongside GCS, (2) site export
-    live on a second hostname and checked by the ship check, (3) the blob hostname moves
-    to R2 and the site hostname to the hosted export, Workers removed from those two
-    routes, (4) the frontend Cloud Run services and the GCS copies of site-read objects
-    removed. Each step is reversible until (4).
-  - **`make ship`** builds the export and uploads it; it no longer builds or rolls a
-    frontend service per mirror domain. The backend's `BACKEND_URL` self-trigger stays.
+  - **One-time copy and the move to Cloudflare**: in the order of "Rollout".
+  - **`make ship`**, from ship 2, builds the export and uploads it; it no longer builds or
+    rolls a frontend service per mirror domain. The backend's `BACKEND_URL` self-trigger stays.
   - **Removed**: the event page's `/ping/event/{id}` call; `statbotics-blob-proxy`; the
     site route of `statbotics-proxy` (its API route stays).
   - **Legacy zone** (iterativerefinement.com, the other Cloudflare account): its redirect
@@ -562,9 +493,9 @@ today's light blue dots.
     hostname. Calibration run in the build; without it item 4 has no "nearest".
   - All Cloudflare settings are kept as code beside `deploy.sh`, not set by hand.
 - **Manifest split**:
-  - Measured Thu 12-10: 9,252 entries, 441 KB, 128 KB gzip; 4,691 are `team/{num}` and
-    3,803 `team/{num}/2026`. Without them: 727 entries, 42 KB, 10.8 KB gzip (340 are
-    `event/2026…`, 224 `event/2027…`, 150 Parquet files).
+  - The per-team entries are `team/{num}` (4,691) and `team/{num}/{year}` (3,803 for 2026,
+    31 of other seasons); the figures, measured Thu 12-10, are in the spec's item 16,
+    "What changes", point 6.
   - Design: `manifest.json` keeps the small part and stays the commit point of a cycle.
     Per-team entries move to part files split by team-number range, each versioned and
     named in `manifest.json`, read only by team pages. Part sizes and the split are to be
@@ -586,8 +517,7 @@ today's light blue dots.
     current, trailing and three past years and fails on any request to the API hostname
     (the two exceptions are not exercised), and on a rise in the Workers invocation count
     of the site or blob routes across the run. It reports; it does not roll back.
-- **Order**: reprocess 2017 to 2024 and ship the files first; remove the fallback in the
-  next ship.
+- **Order**: see "Rollout".
 
 ### 17. Knowing when the data is wrong
 
@@ -605,16 +535,15 @@ today's light blue dots.
 
 - **Phone match row.** Defined in the spec, item 12; reference drawing
   [mockups/matches/mock.css](mockups/matches/mock.css). One component, used by every match
-  table on a phone (owner choice 11), home event cards at every width (item 4) and Records
-  match boards (item 10, with a value column and a group heading per record).
+  table on a phone (owner choice 11) and home event cards at every width (item 4).
 - **Win prediction cell colour.** Unchanged rule ([matches note](notes/matches-implementation.md#win-prediction-cell-colour)):
   Team perspective green when the team's alliance won; everywhere else green when the
   predicted winner won; ties red; white before play.
 - **Help slot in title lines.** Every table title bar and first heading has a right-end
-  slot for the help button; new pages (home, Records) leave the same slot.
+  slot for the help button; the new home page leaves the same slot.
 - **Blog anchors.** `id`s on blog headings, listed in [help-content.md, link targets](notes/help-content.md#link-targets).
 - **Season-dependent labels.** Bonus RP names per year, Unitless against Normalized EPA by
-  season, sections hidden before 2016; used by help panels, EPA leaders and table columns.
+  season, sections hidden before 2016; used by help panels and table columns.
 
 ## Prepared files
 
@@ -624,12 +553,9 @@ New families, and the rules every prepared file must satisfy
 
 | Family | Year from path | Registered in the manifest | Past years | Rewritten |
 |---|---|---|---|---|
-| Home page file | Current year only; fixed key | No; fixed key, 60 s cache | None | Each cycle that changed something |
-| `avatars/{year}` index and season sprite | Yes | Yes (sprite as `image/webp`, no legacy copy) | `hist/{e}/` at reprocess | At most daily |
-| `avatars/event/{key}` index and event sprite | Year from the event key | Yes | `hist/{e}/` at reprocess | When roster or an avatar changes |
-| `avatars/{year}/{team}.webp` | Not resolved through the manifest | No; fixed names, week cache | Written at reprocess | When the avatar changes |
-| `records/{year}`, `records_holders/{year}` | Yes | Yes | `hist/{e}/` at reprocess | Each cycle with new results |
-| `records/all` | None: always live | Yes | Never under `hist/` | Each cycle with current-year results |
+| Home page listing file | Current year only; fixed key | No; fixed key, 60 s cache | None | When a listed event's details or team list change |
+| Home page live file | Current year only; fixed key | No; fixed key, 60 s cache | None | At each refresh while events are being played |
+| Icon files, about ten per season, split by team number | Not resolved through the manifest | No; fixed names per season and part, outside `v2/`, a day's cache, overwritten in place, so garbage collection never sees them | Written at reprocess | When an avatar in the file changes, at most daily |
 | `team_years/{year}.limit=100.metric=epa`, `noteworthy_matches/{year}` | Yes (existing) | Yes | `hist/{e}/` at reprocess | As today for live years |
 
 - Add every new family to the year-from-path grammar in both copies
@@ -648,28 +574,38 @@ The past-year reprocess is an owner-visible cost; the spec lists it in "What thi
 adds to run" ([code review M3](reviews/review-code.md#m3-reprocessing-every-past-year-once-is-unplanned-and-unpriced-material-lens-9-operator-cost),
 [outside review F8](reviews/review-outside.md#f8-material-new-operator-steps-and-moving-parts-are-not-put-to-the-owner)).
 
-1. `make ship`.
-2. `make reprocess-curr-year`, so new event fields (time zone, playoff type, FIRST code,
-   webcasts, city) reach events whose etags have not moved; the trailing year too while its
-   window is open.
-3. `make reprocess-year YEAR=…` for every year from 2002 to 2025 (about 24 runs). Each run
-   pauses the hourly update, daily garbage collection, the TBA sweep and team refresh
-   (`pause-cron` in the [Makefile](../../rig/deploy/Makefile)), holds the pipeline lock so a
-   read-triggered ping answers busy, and chains a current-year re-render; avoid event days.
-   Recorded length: one production run on Tue 2026-07-21 took about 5 min 9 s for the year
-   (3 min 0 s of it a cold TBA fetch) plus the chained render
+The order is the spec's, stated in item 16, "Edge cases"; this section adds the commands.
+
+1. **Ship 1**: `make ship` with everything in the round except the removal of the fallback
+   and the move to Cloudflare hosting. The fallback still exists after ship 1. The rebuild
+   writes site-read objects to R2 alongside GCS from this ship on.
+2. Before the reprocess runs: check that DuckDB's cross-year reads
+   (`read_parquet('…/*/matches.parquet')` in `db_duckdb/main.py`) accept Parquet files of
+   two schemas; if not, set `union_by_name=true` in `_source`. Believed needed: new columns
+   on `Match`, `Event`, `Team` and `TeamYear` change the schema.
+3. `make reprocess-curr-year`, so new event fields (time zone, playoff type, FIRST code,
+   webcasts, city) reach events whose etags have not moved.
+4. `make reprocess-year YEAR=…` for every year from 2002 to 2026 (25 runs). Each run
+   pauses the hourly refresh, daily garbage collection, the TBA sweep and team refresh
+   (`pause-cron` in the [Makefile](../../rig/deploy/Makefile)), holds the pipeline lock,
+   and chains a current-year re-render; avoid event days. Recorded length: one production
+   run on Tue 2026-07-21 took about 5 min 9 s for the year (3 min 0 s of it a cold TBA
+   fetch) plus the chained render
    ([RIG.md, measured production timings](../../rig/RIG.md)); chained current-year renders
    took 85 to 89 s each on Tue 12-08 ([silent degradation](notes/silent-degradation.md#30-s-versus-18-s)).
    Per-year lengths, and the request count of the 2017 to 2024 runs, are not measured;
-   record them during the rollout. 2017 to 2024 have no TBA cache
-   archive and need `REFRESH_TBA=1`, which fetches those years from TBA again. Each run
-   advances that year's epoch and writes the icon sprites, record files, top-100 and
-   Noteworthy files, alliance lists, chips, names and offseason records.
-4. Before step 3: check that DuckDB's cross-year reads (`read_parquet('…/*/matches.parquet')`
-   in `db_duckdb/main.py`) accept Parquet files of two schemas; if not, set
-   `union_by_name=true` in `_source`. Believed needed: new columns on `Match`, `Event`,
-   `Team` and `TeamYear` change the schema.
-5. After step 3: recompute `records/all`.
+   record them during the rollout. 2017 to 2024 have no TBA cache archive and need
+   `REFRESH_TBA=1`, which fetches those years from TBA again. Each run advances that year's
+   epoch and writes the icon files, top-100 and Noteworthy files, alliance lists, chips,
+   names and offseason records, to GCS and R2.
+5. **One-time copy**: the site-read objects that existed before ship 1 (`hist/` and the
+   current `v2/` objects) are copied from GCS to R2 once; sizes and counts not measured.
+6. **Ship 2**, once every season from 2002 to 2026 has every file on the declared list:
+   the fallback is removed; the site is served as the static export hosted by Cloudflare;
+   the blob hostname is served from R2; `statbotics-blob-proxy` and the site route of
+   `statbotics-proxy` come off. The frontend Cloud Run services, the GCS copies of
+   site-read objects and the two Workers are kept, unused, until the owner confirms they
+   can be deleted, so ship 2 can be undone.
 
 ## New entities and identifiers
 
@@ -678,8 +614,6 @@ The owner's table is in the spec, "New entities and identifiers". Builder detail
 | Name | Form | Created by | Read by |
 |---|---|---|---|
 | `/docs/api`; `/apikey` → `/docs/api` | Page; permanent redirect in `next.config.js` | Frontend | Users, app authors |
-| `/records`, `/records/<board>` (18 slugs in the spec) | Pages | Frontend | Users |
-| `year` (number or `all`), `week`, `country`, `state`, `district`, `playoff`, `side`, `part` | Query string on board pages | Frontend | Records page |
 | `#playoff-matches`, `#elim-matches` alias | Tab hash | Frontend | Event page |
 | `district=norcal`, `district=socal` | Query values | Frontend, public API | Teams, Events, Matches pages; API clients |
 | Event `timezone`, `playoff_type`, `first_event_code`, dated YouTube webcasts, `city` | Stored from TBA | Backend ingest | Items 4, 9, 11, 12 |
@@ -688,10 +622,11 @@ The owner's table is in the spec, "New entities and identifiers". Builder detail
 | `win_event` per alliance; Round 1 predicted scores and win chance | Event file | Backend | Alliances and Playoff Matches tabs |
 | `TeamEvent.elim_alliance`, `is_captain` | Existing, filled once the key bug is fixed | Backend | API clients |
 | `TeamEvent.epa_pre_elim` | Existing, corrected | Backend | Alliances tab |
-| Team `city`, `postal_code`; half on team, team-year, event; half rank | Stored from 2026 | Backend | Filters, rank card, API |
+| Half on team, team-year, event; half rank | Stored from 2026, from the location tables | Backend | Filters, rank card, API |
+| Location tables (California halves; event coordinates), the script that makes them and its weekly workflow | Checked-in code data | Script, at season preparation and weekly | Backend |
 | Offseason team-event record, Ranking Score, RPs | Existing fields, now filled | Backend | Event and team pages |
 | Prepared files | See "Prepared files" | Backend | Pages |
-| Followed events; home filters; Show team icons | Guarded `localStorage` | Frontend | Home page, bubble charts |
+| Followed events and teams; open or closed home page rows; Show team icons | Guarded `localStorage` | Frontend | Home page, bubble charts |
 | Shared prepared-file list | Test data file, both suites | Item 16 | Tests |
 
 ## Assumptions about outside systems
@@ -783,9 +718,7 @@ is gone, fetch again and record the new date. The first fixture is already in th
   2026cancmp_qm25 and _sf4m1; every 2023cmptx playoff match with its stored win probability
   (the 2023 capped-scoring case, sf6m1 stored 0.361); `/v3/events?year=2026` (340 events,
   for the Sat 03-21 grouping 38/239/63); the busy-week reconstruction of Sat 2026-03-21
-  (home note); the 2026 records inputs needed for board checks, reduced to a fixture with
-  known answers. The full-season board figures (win streaks 3467, 118, 4414; expectation
-  leaders 5584, 4795) are a one-off calibration for the builder, not suite tests.
+  (home note).
 
 ### FIRST
 
@@ -795,26 +728,34 @@ is gone, fetch again and record the new date. The first fixture is already in th
   California rule document (Rev. Wed 2025-02-05) exists, no later edition found.
 - **Believed**: the California rule is unchanged for 2027; FIRST's brand rules restrict its
   logo; the FRC Events API has a season avatar list (needs credentials).
-- **Stand-in**: none. FIRST is linked, never fetched; tests check link construction only.
+- **Stand-in**: none. The site and the running mirror link to FIRST's pages and never
+  fetch them; tests check link construction only. (The location script fetches FIRST's
+  search data on the development side; see the next section.)
 - **Record**: nothing; the observations stay in the matches note.
 
-### FRC Colors
+### FIRST's team and event search (location script, item 7)
 
-- **Observed** (Mon 12-07 and Tue 12-08): `GET /v1/team?all` returns 3,206 teams in
-  329,287 bytes, no cache or rate-limit headers; 77% of 2026 teams covered; the repository is
-  `jonahsnider/frc-colors.com`, Apache-2.0, pushed Mon 12-07, no terms for the data.
-- **Believed**: unverified colours are extracted from avatars (README).
-- **Stand-in**: a fake serving the recorded answer, plus synthesised empty, reshaped and
-  malformed answers marked as synthesised.
-- **Record**: the `?all` answer.
+Fetched only by the location script, by a developer or the weekly workflow, never by the
+running mirror.
 
-### Census tables
+- **Observed** (Thu 12-10): the Elasticsearch service behind FIRST's search
+  (`es02.firstinspires.org/teams/_search` and `/events/_search`) answers with no key; 341
+  California FRC teams for `profile_year:2026`, every one with `team_postalcode` and
+  `location` (lat, lon); 376 FRC events for 2026, of which the 197 that match the mirror's
+  regional and district events by `event_code` all have `location`. Offseason events and
+  championship or district-championship divisions are not in it.
+- **Believed**: the interface is undocumented and may change shape without notice.
+- **Stand-in**: the script's tests replay its recorded answers, plus a synthesised
+  reshaped answer, marked as synthesised, on which the script must fail loudly.
+- **Record**: the answers the script used, kept beside the tables as their evidence.
+
+### Census tables (location script only)
 
 - **Observed**: the 2020 ZCTA-to-county and place-by-county files place every 2026 and 2027
-  California district team but three; no ZCTA used straddles the line.
-- **Stand-in**: none needed; the derived California table is committed code data with its
-  source and vintage, and tests use it.
-- **Record**: the California rows of both files, for rebuilding the table.
+  California district team but three; no ZCTA used straddles the line. The location
+  script uses the ZCTA-to-county file to give each team its half.
+- **Stand-in**: none needed; the script reads a checked-in copy of the California rows.
+- **Record**: the California rows, with the source and vintage, beside the script.
 
 ### YouTube, Twitch and GameDay
 
@@ -827,8 +768,8 @@ is gone, fetch again and record the new date. The first fixture is already in th
 
 - **Observed**: no alert policy or channel exists (Tue 12-08 00:55).
 - **Believed**: one log-based policy fits the free tier.
-- **Stand-in**: none in the suite; the policies are code. A calibration run once after
-  creating them: write one `HEALTH FAIL` line in production and see the email arrive.
+- **Stand-in**: none in the suite; the policy is code. A calibration run once after
+  creating it: write one `HEALTH FAIL` line in production and see the email arrive.
 
 ## Tests
 
@@ -839,25 +780,23 @@ So every behaviour below that can be a pure function moves into an import-free m
 tested there. Rendering behaviours (a panel opening and closing with focus return, image
 markers drawing, no sideways scroll at 390 pixels) are not in the suite; the builder checks
 them once in a browser while building. Adding a component harness would be a new dependency
-and CI step, an owner decision not proposed here. No test reaches TBA, FIRST, FRC Colors or
-the live mirror.
+and CI step, an owner decision not proposed here. No test reaches TBA, FIRST or the live
+mirror.
 
 | Item | Lowest level that shows the behaviour |
 |---|---|
 | 1 | Backend: alliance reader and merge over recorded answers (numbered, division, backup, 2026isios `null`, and the 2026isios partial list of 01:16, which is stored, takes chip text from list position and leaves `complete` false); `epa_pre_elim` equals the EPA before the first playoff match (5940: 216.0); Win Event enumeration over fixed predictions (2026cancmp A1 99.8%) and the 4-alliance and type 9 brackets; predictions from `predict_match` reproduce the stored 2023cmptx values; the partial-cycle and gate rules over recorded etag sequences. Frontend: tab visibility by moment, including no-playoff and no-match events (2026catstd) |
 | 2 | Frontend: the redirect list contains `/apikey` → `/docs/api`, permanent; the page module has no fetch |
 | 3 | Frontend: section selection by year and kind of season; every panel link target is a declared blog anchor |
-| 4 | Frontend: state from date and events (Sun 2027-02-21 preseason, Mon 2027-02-22 in season); being played with time zones (2026isios in Asia/Jerusalem); "result not in yet" over the recorded 2026isios matches. Backend: home page file built from fixed in-memory objects (the week 3 fixture) |
-| 5 | Backend: fallback year, B-team mapping, white-avatar detection, validation and sprite cells over recorded media answers; sprites registered in the manifest survive garbage collection in the fake bucket. Frontend: sprite cell position |
+| 4 | Frontend: state from date and events (Sun 2027-02-21 preseason, Mon 2027-02-22 in season); being played with time zones (2026isios in Asia/Jerusalem); "result not in yet" over the recorded 2026isios matches. Backend: listing file and live file built from fixed in-memory objects (the week 3 fixture) |
+| 5 | Backend: icon year used when a season has no avatars, B-team mapping, white-avatar detection, validation, and icon files (lossless WebP data URIs, split by team number) over recorded media answers; an icon file is rewritten only when an avatar in it changed |
 | 6 | Frontend: standout selection over recorded 2026 team data (limits 150 and 40) |
-| 7 | Backend: placement over the recorded 2026 and 2027 team lists: 121 of 122 roster teams by rule plus the alias, mirror totals 141 and 150; public API filters accept `norcal` and `socal`. Frontend: the filter case and the empty-state rule |
+| 7 | Location script: halves and coordinates over its recorded FIRST search answers, checked against both 2026 championship rosters; stable output; a loud failure on a reshaped answer. Backend: halves read from the location tables; public API filters accept `norcal` and `socal`. Frontend: the filter case and the empty-state rule |
 | 8 | Frontend: EPA Change from `epa` and `post_epa` over the recorded event file, including the dash cases |
 | 9 | Frontend: link set for the five mockup cases, team FIRST link cut at 2015 |
-| 10 | Backend: each board function over a reduced fixture with known answers (disqualification rule, ties excluded from losing scores, top-quarter limit, streaks across events); the three new noteworthy keys on a DuckDB fixture. Frontend: narrowing a ranked board by region keeps order |
 | 11 | Frontend: grouping, order and counts over the recorded 2026 events list at Sat 03-21 (38, 239, 63), and Ongoing by event time zone on an evening of a last day |
 | 12 | Backend: one table of (year, playoff type, level, set, match) to name, round and half over the recorded events; chip text including the letter-extension rule |
 | 13 | Frontend: position with competition ranking across pages, unaffected by search; CSV order |
-| 14 | Backend: colour validation and keep-previous rule. Frontend: colour pair to fill, ring and swap |
 | 15 | Backend: offseason record, Ranking Score and RPs from the recorded 2026isios matches, compared with its recorded rankings; season record unchanged |
 | 16 | Backend: a past-year publish against the fake bucket writes every listed file and resolves each through the manifest and epoch rule. Frontend: fetcher tests against a fake bucket built from the declared list, failing on any other origin; the import guard and the cap of two exceptions |
 | 17 | The declared-list tests above at three controlled dates; each invariant function over fixed objects |
@@ -870,14 +809,12 @@ Moved from the spec. The spec's "What is not known" keeps only what bears on a d
 - Whether a replayed match listed out of order is mislabelled "result not in yet".
 - Whether the chart library draws 150 picture markers, hover enlargement and zoom recount
   as the mockups do, and whether drag-to-zoom works under a finger.
-- Whether the Records boards' predictions match what the site showed live; predictions are
-  recomputed when results change.
 - Whether 2027 avatars stay identical to 2026's for most teams (65 of 65 checked were).
 - How long Twitch keeps recordings (believed 7 to 60 days); whether FIRST calls finals 4 to
   6 "overtime"; whether FIRST's brand rules allow its logo.
 - How long 138 Events cards take to draw on a real phone.
 - What rewrote 2002 to 2016 under the current epoch on Mon 08-03, and how many readers met a
   slow fallback.
-- Whether two alert policies stay in the free tier.
+- Whether the one alert policy stays in Google Cloud Monitoring's free tier.
 - Whether DuckDB's cross-year reads accept two Parquet schemas during the rollout (see
-  "Rollout", step 4).
+  "Rollout", step 2).

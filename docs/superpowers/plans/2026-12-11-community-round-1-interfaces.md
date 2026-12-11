@@ -1,6 +1,6 @@
 # Community round 1: interface contract
 
-> ## Orchestrator's amendments (Thu 2026-12-10 23:55 PT): these win over everything below and over the spec
+> ## Orchestrator's amendments (Thu 2026-12-10 23:41 PT): these win over everything below and over the spec
 >
 > They come from a calibration run on the real Cloudflare account
 > ([evidence](../specs/2026-12-07-community-round-1/evidence/cloudflare-calibration.md))
