@@ -1,5 +1,11 @@
 # Team icons, team colours and the # column: implementer note
 
+**Superseded in part on Thu 12-10.** The owner replaced this note's icon delivery (one
+image per list with an index, per-event files, single icon files) with one set of icon
+files per season read by every page. See
+[the implementation overview, section 5](../implementation-overview.md#5-team-icons-in-team-lists).
+What a user sees is unchanged and approved.
+
 Companion to the design note [icons.md](icons.md). Terms from the design note (team
 icon, placeholder, team colours, # column) keep their meaning here. Added here:
 

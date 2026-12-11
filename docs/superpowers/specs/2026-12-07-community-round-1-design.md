@@ -81,7 +81,7 @@ The list follows the item numbers; it is an index, not a ranking.
 3. [Help button with a word or icon alone (item 3)](#choice-3-help-button-with-a-word-or-icon-alone-item-3): decided Thu 12-10, the icon alone.
 4. [Five confusing things on the site (item 3)](#choice-4-five-confusing-things-on-the-site-item-3): fix the Breakdown colors and the key line; the help text explains the other three.
 5. [How often the mirror refreshes while events are being played (item 4)](#choice-5-how-often-the-mirror-refreshes-while-events-are-being-played-item-4): every five minutes.
-6. [How the Teams page gets its team icons (item 5)](#choice-6-how-the-teams-page-gets-its-team-icons-item-5): one season picture of every icon.
+6. [How pages get their team icons (item 5)](#choice-6-how-pages-get-their-team-icons-item-5): decided Thu 12-10, one set of icon files per season for every page.
 7. [NorCal and SoCal before 2026 (item 7)](#choice-7-norcal-and-socal-before-2026-item-7): nothing before 2026, with a one-line explanation.
 8. [The FIRST link at offseason events (item 9)](#choice-8-the-first-link-at-offseason-events-item-9): show it whenever The Blue Alliance has a FIRST code.
 9. [The Noteworthy tab (item 10)](#choice-9-the-noteworthy-tab-item-10): move it into the Records page.
@@ -109,8 +109,8 @@ the mirror keeps refreshing both.
 | Scheduled refresh while events are being played (choice 5) | Every five minutes under the recommended option, in place of today's hourly check during those hours | Home page data during an event can be up to an hour old |
 | City coordinates table (item 4) | Built into the site once; a new event city is added when item 17's checks report one missing | An event in an unknown city is never among the "nearest" |
 | Cloudflare setting that hands the visitor's approximate place to the page (item 4) | Set once | No "nearest" events; rows start open for follows only |
-| Avatar fetch from TBA (items 5, 6) | Daily, one request per event of each live season (about 590 a day while two seasons are live), and once a week a full fetch of every event. Runs beside the nightly sweep, outside the refresh, so it never delays results | Icons stay as last built; teams new that day show the placeholder |
-| Removing an avatar FIRST has taken down (item 5) | On request | Rerun the avatar fetch (live seasons) or reprocess that season. Otherwise it stays up to two weeks on current pages and for ever on that season's pages |
+| Avatar fetch from TBA and rewrite of the icon files (items 5, 6) | Daily, one request per event of each live season (about 590 a day while two seasons are live), and once a week a full fetch of every event. Only an icon file holding a changed avatar is rewritten (about ten files a season). Runs beside the nightly sweep, outside the refresh, so it never delays results | Icons stay as last built; teams new that day show the placeholder |
+| Removing an avatar FIRST has taken down (item 5) | On request | Rerun the avatar fetch (live seasons) or reprocess that season. Otherwise it stays until the next weekly full fetch on current pages, plus the day a browser keeps an icon file, and for ever on that season's pages |
 | FRC Colors fetch (item 14), a new outside dependency kept by one person | Daily, one request. A bad answer (empty, reshaped, under 2,000 teams, or a malformed color) is ignored | Colors freeze at the last good copy; new teams stay light blue; the credit line stays |
 | Census place tables for California (item 7) | Copied into the site once (2020 tables); never fetched | Nothing changes when the Census Bureau publishes new tables |
 | Hand-written California entries (item 7) | Three teams (North Hollywood, Winnetka, Carmel) and one event city (Ventura) once; one more each time a new team cannot be placed | An unplaced team appears under California but under neither half. With item 17's email, the warning reaches you |
@@ -168,6 +168,8 @@ Names a Statbotics user would not already know. Others are defined where first u
 - **Quick links**: the labeled TBA, FIRST and Webcast links beside an event's title (TBA
   and FIRST beside a team's name).
 - **Team icon**: the team's FIRST avatar for the season, a square before its number.
+- **Icon files**: the prepared files that hold a season's team icons, about ten per
+  season, split by team number; every page that shows icons reads them.
 - **Team colors**: a team's main and second color, from FRC Colors, a community list.
 - **# column**: the first column of team tables, counting 1, 2, 3 in the order shown.
 - **Board**: one record leaderboard on the Records page; boards sit in three **board
@@ -831,9 +833,14 @@ show the placeholder. Not drawn here: the header's Records link.*
 
 - Icons help a reader find a team in a long table at a glance; in match rows six numbers
   already share a line, so icons would crowd them.
-- Icons arrive as one picture per list (one per event, one per season for the Teams page),
-  so sorting, filtering and paging never wait for icons and a 100-row page does not make
-  100 requests.
+- Every page that shows icons reads them from the same **icon files**: about ten files per
+  season, split by team number, each holding its teams' icons. Once a device has them, no
+  page asks for an icon again until one changes, so sorting, filtering and paging never
+  wait for icons and a 100-row page makes no requests for them.
+- There are no files per team or per event, no icon sheets and no index of positions: one
+  set of files, one way to show an icon, on every page and in the bubble chart.
+- Icons load after the page's own data. If they are slow or fail, the page works with
+  placeholders; you decided on Thu 12-10 that this is fine.
 
 ### Edge cases
 
@@ -846,14 +853,22 @@ show the placeholder. Not drawn here: the header's Records link.*
   icon or the placeholder. 2027 pages show 2026 icons until teams post new ones. The search
   box shows the current season's.
 - **Second robots** at offseason events, such as 604B, show their team's icon.
-- **First visit**: the table draws at once with placeholders and the icons fill in
-  together. A second visit downloads nothing for icons until one changes.
+- **First visit in a season**: the table draws at once with placeholders and the icons
+  fill in as the icon files arrive, about 3 MB in all, in the background. Later visits, to
+  any page, download nothing for icons; the browser keeps each icon file for a day, then
+  asks whether it changed and downloads it again only if it did.
+- **An avatar changes**: the mirror rewrites only the icon file that holds that team, at
+  its daily avatar fetch.
 
 ### Risks
 
-- Downloads: the event page's icon picture is about 41 KB for 60 teams; the Teams page's
-  season picture about 2 MB once a season (choice 6); single icons about 1 KB each for the
-  team page, search, Compare and the home page.
+- Downloads: about 3 MB of icon files the first time a device opens a page with icons in
+  a season, whatever the page, because an event's teams are spread across all the files.
+  Measured on 59 avatars from the 2026 Northern California championship: 1.1 KB a team
+  with exact pixels, against 2.3 KB as TBA sends them (some carry 27 KB of attached color
+  data on 0.5 KB of picture). Not known: whether 3 MB in the background is felt on a phone
+  in a venue; if it is, a small file of one event's icons can be added later without
+  changing the pages.
 - Past seasons show placeholders until their past-season reprocess.
 - Not known: how often avatars change during a season (believed rare; 65 of 65 checked
   2027 avatars were identical to 2026's).
@@ -912,7 +927,8 @@ help button, the quick links and the "Playoff Matches" tab name (this picture st
 ### Risks
 
 - Not known: whether the chart library handles 150 picture markers, hover enlargement and
-  zoom recount as drawn; the mockup draws them, the library was not tried.
+  zoom recount as drawn; the mockup draws them, the library was not tried. The chart uses
+  each icon directly from the icon files (item 5), with no cutting out of a larger image.
 
 Mockup: [teams-bubble.html](2026-12-07-community-round-1/mockups/final/teams-bubble.html).
 
@@ -1857,25 +1873,36 @@ client (the checks are conditional requests, which TBA answers cheaply when noth
 changed). Whether the event page's own request for a refresh is still wanted once the
 mirror refreshes on a schedule; it stays as it is in this round.
 
-### Choice 6: How the Teams page gets its team icons (item 5)
+### Choice 6: How pages get their team icons (item 5)
 
-**What it is.** The Teams page lists up to 3,666 teams (2026) in any order.
+**Decided Thu 12-10: one set of icon files per season, used by every page.** No file per
+team, no file per event, no icon sheets.
 
-**Today.** The Teams page has no icons and downloads about 630 KB of team data for 2026.
+**What it is.** FIRST avatars are 40 by 40 pixel pictures, which TBA hands over as text.
+The Teams page lists up to 3,666 teams (2026) in any order; an event page shows about 60;
+a team page shows one.
 
-**Options.**
+**What was decided.**
 
-- **One season picture** (recommended). About 2 MB, downloaded the first time a device opens
-  the Teams page in a season, and again only when an icon changes (at most daily). Every
-  sort, filter, page and the bubble chart then show icons at once. On a slow phone
-  connection the first visit's icons appear a few seconds after the table.
-- **One file per team shown.** About 1 KB per team. After each sort or new page, icons
-  appear a moment later, one by one; a 100-row page makes 100 requests.
+- Each icon is saved again with its exact pixels and nothing attached (lossless WebP):
+  about 1.1 KB a team, about 3 MB for a season of about 2,750 avatars.
+- A season's icons are split into about ten icon files by team number, about 300 KB each.
+  Each file maps team number to icon, written as text, so a page or the bubble chart uses
+  an icon directly.
+- The mirror rewrites an icon file only when an avatar in it changed, at its daily avatar
+  fetch. A browser keeps each file for a day, then downloads it again only if it changed.
+  A closed season's files never change.
+- Every page reads the same files, after its own data.
 
-**Recommendation.** The season picture: icons do not flicker after a sort, and a 100-row
-page makes one request.
+**What was set aside.** One image per list with an index of positions (smallest, about
+2 MB a season, but the mirror must join images and the bubble chart must cut icons out of
+them); TBA's pictures passed through untouched (about 6.3 MB a season); a slightly lossy
+save (about 2.1 MB a season); a file per event (45 to 65 KB) and a file per team (about
+1 KB), which would spare a first visit the whole season's icons at the price of more kinds
+of file.
 
-**Not known.** How often avatars change during a season; believed rare.
+**Not known.** How often avatars change during a season; believed rare outside its first
+weeks. Whether 3 MB in the background is felt on a phone's first visit.
 
 ### Choice 7: NorCal and SoCal before 2026 (item 7)
 
@@ -2185,7 +2212,7 @@ and the site's match predictions for 2024 to 2026 against the code and live data
 | Blog heading anchors | Help link targets | While linked | Links land at the top of the post |
 | API: added fields for new match names, round and half, California half; alliance field filled | API values | Yes | App authors' programs break |
 | CSV download: `#` first, rows in sort order | Changed file | Yes | Spreadsheets shift |
-| Home page listing file and live file; icon pictures and indexes; single team icons; record files; top 100 and Noteworthy files for every past season | Prepared files and records | No | Pages fall back or show placeholders |
+| Home page listing file and live file; icon files (about ten per season); record files; top 100 and Noteworthy files for every past season | Prepared files and records | No | Pages fall back or show placeholders |
 | Event time zone, playoff format, FIRST code, dated webcasts, city; alliance lists, chips, rounds, Win Event; team city, postal code and California half | Stored fields | Yes | Their items lose their data |
 | Followed events; followed teams; which home page rows are open; Show team icons | Remembered in the browser | Per device | Readers lose their choices |
 

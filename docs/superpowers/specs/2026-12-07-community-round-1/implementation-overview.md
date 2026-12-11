@@ -227,6 +227,35 @@ these win; the spec's item 4 is the statement of the design.**
 
 ### 5. Team icons in team lists
 
+**Owner's decisions, Thu 12-10. Where the rest of this section, section 6, the
+prepared-files table or the icons note differs (sprites, sprite indexes, per-event files,
+`avatars/{year}/{team}.webp`), these win.**
+
+- **One set of icon files per season, read by every page.** About ten files, split by
+  team number so the parts hold similar numbers of teams. No sprite images, no sprite
+  indexes, no file per event, no file per team.
+- **Each file** is JSON mapping team number to its entry: the icon as a data URI
+  (`data:image/webp;base64,…`), the white-avatar flag, and the team's two colors for item
+  14 (which the sprite index used to carry). Pages and the bubble chart use the data URI
+  directly as an image source.
+- **Each icon** is decoded, checked to be 40 x 40, and re-saved as lossless WebP with no
+  metadata. Measured on the 59 avatars of 2026cancmp: 143 KB as TBA sends them (one icon
+  is 27.6 KB, of which 27 KB is an embedded ICC profile and 495 bytes are picture); as
+  lossless WebP inline in one JSON, 65 KB gzip, 1.1 KB a team; a season of about 2,750
+  avatars about 3 MB. The size cap in the validation step applies to the decoded picture,
+  not to TBA's bytes, or icons with large profiles would be refused.
+- **Change and caching.** The daily avatar fetch rewrites only a file whose content
+  changed. Files are served so that a browser keeps one for a day without asking
+  (`Cache-Control: max-age=86400`) and then revalidates with `If-None-Match`. Fixed names
+  per season and part, so no manifest lookup is needed to find them; state in the
+  prepared-files rules how they are kept from garbage collection. A closed season's files
+  are written at its reprocess and never change.
+- **Frontend.** One small module loads a season's icon files after the page's own data,
+  keeps them in memory for the visit, and gives any component a team's icon or the
+  placeholder. Nothing waits on it. A failed or slow load leaves placeholders (owner: "if
+  the icons don't load or take a while to load that is fine").
+- **Not to add** without the owner: a per-event or per-team icon file.
+
 - **Note**: [icons note, sections 1 to 3](notes/icons-implementation.md#3-delivery-options-compared),
   revised here for the two reviews.
 - **Fetch**: TBA's `/event/{key}/team_media` returns every avatar of an event in one answer

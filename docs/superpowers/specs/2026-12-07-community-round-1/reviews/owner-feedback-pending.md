@@ -8,8 +8,12 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: none.** The owner's review has covered items 1 to 4; it resumes at
-  item 5 (team icons).
+- **Pending feedback: none.** The owner's review has covered items 1 to 6; it resumes at
+  item 7 (NorCal and SoCal filters).
+- **Applied Thu 12-10, about 21:15 PT:** F-28 to F-31 (items 5 and 6, team icons), to the
+  spec, the implementation overview and the icons notes' headings. F-31 is what was
+  applied; F-29's and F-30's other options are the record of what was set aside. No
+  mockup or picture changed: what a user sees is as approved.
 - **Applied Thu 12-10, about 20:20 PT:** F-13 to F-27 (item 4, the home page), to the spec,
   the implementation overview, the home note's heading, and a new working mockup with its
   pictures. Where a later entry replaces an earlier one (F-14 by F-25, parts of F-15, F-18
@@ -17,6 +21,141 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 - **Applied Thu 12-10, about 17:25 PT:** F-1 to F-12 and C-1, to the spec, the help text,
   the builder's notes, the mockups and their pictures. GitHub issues were switched on for
   chondl/statbotics the same day.
+
+## Applied feedback on items 5 and 6 (the record)
+
+### F-28. Item 5: "Icons arrive as one picture per list" is unclear
+
+- **Owner's words:** "What does 'Icons arrive as one picture per list' mean"
+- **What it means:** the page does not download each team's icon as its own small file.
+  All the icons a list needs are joined into a single image, a grid of 40-pixel squares,
+  and the page shows each team's square from it. An event page downloads one such image
+  holding its teams' icons; the Teams page downloads one holding every team of the season
+  (about 2 MB, once per device per season, again only when an icon changes). One download
+  in place of a hundred, and every icon is already there when the reader sorts or pages.
+- **Change:** reword the sentence in item 5 and in choice 6 to say this plainly: "the icons
+  for a list come in one image file holding all of them (one file per event; one per
+  season for the Teams page)". Use one name for it throughout, "icon sheet", defined in
+  Terms, in place of "picture" and "season picture".
+
+### F-29. Item 5: icons inline in a data file, in place of icon sheet images (question, undecided)
+
+- **Owner's words:** "I'm not sure about dynamically creating icon sheet images for each
+  event. Might be a good idea, but maybe they should just be inline in a listings file
+  with svg or html."
+- **Two facts first:**
+  1. The icon sheets are not made when a page asks. The mirror makes them when it reads
+     avatars from TBA (at most daily) and serves them as static files.
+  2. FRC avatars are 40 by 40 pixel PNG pictures, which TBA hands over as text (base64).
+     They are not drawings, so SVG does not apply; inline means the picture's bytes
+     written as text inside a data file.
+- **Measured (Thu 12-10), TBA's avatars for the 2026 Northern California championship, 59
+  teams with one:** 143 KB of PNG in all; the middle icon is 1.4 KB but the largest is
+  27.6 KB. Passed through as TBA gives them, inline in one data file: 192 KB, 136 KB
+  compressed, about 2.3 KB a team. At that rate a whole season for the Teams page is about
+  6 MB, against about 2 MB for the icon sheet in the spec.
+- **Options:**
+  1. **Icon sheets, as in the spec.** Smallest (about 2 MB a season). The mirror joins
+     icons into one image and keeps an index of where each team sits; the page shows a
+     team's square by position. The bubble chart must cut each icon out of the sheet,
+     which the chart libraries do not do by themselves.
+  2. **Inline, as TBA gives them.** No image work on the mirror at all. About three times
+     the size: 136 KB for a 60-team event, about 6 MB for the Teams page.
+  3. **Inline, each icon made smaller first.** The mirror re-saves each icon in a compact
+     form (about 1 KB each) and writes them as text into one **icons file** per event and
+     one per season. About 60 KB for a 60-team event and about 3 MB a season (estimated,
+     not measured). The mirror still handles images, but only one at a time, with no
+     joining and no index. The page and the bubble chart use each icon directly.
+- **Where the icons would live under 2 or 3:** in their own icons file, not in the home
+  page's listing file. Icons are large and change rarely; the listing for a 44-event week
+  would grow from 19 KB to between 1.5 and 4 MB with icons in it. The home page would read
+  the icons file of each open card.
+- **My recommendation:** option 3. It costs about half as much again in download as the
+  sheet on the Teams page, once per device per season, and removes the index, the
+  positioning and the special handling in the bubble chart (item 6).
+- **Not known:** the real size under option 3; whether 3 MB on a first visit to the Teams
+  page is acceptable on a phone (the table itself appears first; icons follow).
+- **If decided, changes:** item 5, item 6, choice 6, "What this round adds to run", the
+  icons notes and mockups' captions.
+
+### F-30. Item 5: what option 3 of F-29 is, exactly (undecided)
+
+- **Owner's words:** "What does option 3 entail exactly, would this be a separate file per
+  event and per card? … I do agree that if the icons are potentially at high resolution
+  coming from the source we should re-save them to a consistent resolution appropriate for
+  how they are used."
+- **On resolution (measured Thu 12-10):** all 59 avatars checked are already 40 by 40
+  pixels; FIRST fixes that size. The heavy ones are heavy because of data attached to the
+  picture, not its size: the 27.6 KB icon holds 495 bytes of picture and 27 KB of an
+  embedded color profile. So the re-save is "decode, keep the 40 by 40 pixels, write
+  them compactly with nothing attached", the same for every icon.
+- **Measured sizes for those 59 icons, inline in one data file, compressed:**
+
+  | How each icon is saved | File for the event | Per team | A season (about 2,750 icons) |
+  |---|---|---|---|
+  | As TBA gives it | 136 KB | 2.3 KB | about 6.3 MB |
+  | Attached data stripped, picture untouched | 93 KB | 1.6 KB | about 4.3 MB |
+  | Re-saved as WebP, exact pixels | 65 KB | 1.1 KB | about 3.0 MB |
+  | Re-saved as WebP, slightly lossy (quality 80) | 45 KB | 0.8 KB | about 2.1 MB |
+
+  The last row is about the size of the icon sheet in the spec (2 MB a season).
+- **The files under option 3:**
+  1. **One icons file per event**: a data file mapping each team at the event to its icon
+     as text. 45 to 65 KB for a 60-team event. Rewritten only when one of that event's
+     avatars changes. The event page reads it for its tables and its bubble chart. The
+     home page reads the same file for each open card (so up to four, each cached by the
+     browser). There is no file per card.
+  2. **One icons file per season** for the Teams page: every team's icon for that season,
+     2 to 3 MB, read the first time a device opens the Teams page in a season and again
+     only when it changes.
+  3. **Single icon files**, one per team and season, about 1 KB each, for the places that
+     show one or two teams: a team page's title, search results, Compare. (These are in
+     the spec already.)
+- **One weakness to settle (mine):** the season file changes whenever any one team's
+  avatar changes, and then the whole 2 to 3 MB downloads again. Early in a season avatars
+  change daily. Splitting the season file into about ten parts by team number keeps a
+  change to one part.
+- **My recommendation stays option 3**, with WebP at quality 80 unless the owner sees a
+  difference in the pictures; I would show the two side by side before it is fixed.
+
+### F-31. Items 5 and 6: design agreed; one set of season icon files for every page
+
+- **Owner's words:** "The UX design for item 5 and 6 I agree with, just need to work
+  through the implementation in terms of files. Why is there a file per team and also one
+  for the whole season with 2750 icons? Can't all pages use the master icon sheet? At 3MB
+  I think you just redownload each chunk once per day if there are changes in a chunk.
+  Also, I would use exact pixels."
+- **Decided:** what a user sees in items 5 and 6 is approved as written.
+- **Decided:** icons are saved with exact pixels (WebP, lossless, nothing attached): about
+  1.1 KB a team, about 3 MB for a season.
+- **Decided:** the season's icons are split into parts, and a part is downloaded again at
+  most once a day, and only if it changed.
+- **Answer to "can't all pages use the master":** yes. The per-team files and the
+  per-event files existed so that a page showing one team or sixty would not fetch the
+  whole season. They can go. What it costs: an event's teams are spread across the whole
+  range of team numbers, so an event page touches nearly every part. The first page a
+  device opens in a season that shows icons therefore downloads up to about 3 MB of icons,
+  in the background, after the page's own data; the tables appear first and icons fill in.
+  From then on no page asks for icons at all until a part changes, on any page: Teams,
+  events, home page cards, team pages, search.
+- **The design that follows (mine, for the owner to confirm):**
+  1. One set of **icon files** per season: about ten parts by team number, each about
+     300 KB, each a data file mapping team number to its icon as text. No per-event files,
+     no per-team files, no icon sheets, no index of positions.
+  2. The mirror rewrites a part only when an avatar in it changed, at its daily avatar
+     fetch. The browser keeps each part for a day without asking, then asks with a
+     conditional request and downloads the part only if it changed.
+  3. A past season's parts never change once the season is closed.
+  4. Every page that shows icons reads from the same parts, loading only after the page's
+     own data, so icons never delay a table or a sort.
+- **Withdrawn:** F-29's options 1 and 2, and F-30's per-event and single icon files.
+- **Not known:** whether up to 3 MB in the background on a phone's first visit in a
+  season, in a venue, is felt. If it is, the remedy is a small file of just an event's
+  icons, which can be added later without changing the pages.
+- **Changes when applied:** item 5 (why this design, edge cases, risks), item 6, choice 6
+  (settled: it becomes this design), Terms ("icon files" replaces "picture" wording),
+  "What this round adds to run", "New entities and identifiers", the implementation
+  overview's prepared-files table, the icons implementer note.
 
 ## Applied feedback on item 4 (the record)
 
