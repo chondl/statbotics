@@ -12,9 +12,9 @@ const SingleYear = ({ teams }: { teams: ShortTeam[] }) => {
   const [teamYears, setTeamYears] = useState<APITeamYear[]>([]);
 
   useEffect(() => {
-    getYearTeamYears(CURR_YEAR).then((result) => {
-      if (result.status === "ok") setTeamYears(result.data.team_years);
-    });
+    getYearTeamYears(CURR_YEAR).then((result) =>
+      setTeamYears(result.status === "ok" ? result.data.team_years : [])
+    );
   }, []);
 
   const lineData = teams
