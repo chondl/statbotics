@@ -5,6 +5,7 @@ import React, { useCallback, useContext, useEffect, useState } from "react";
 import { useRouter } from "next/router";
 
 import { Fetched } from "../../api/core/fetched";
+import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getYearEvents } from "../../api/events";
 import DataStatus from "../../components/DataStatus";
 import { validateFilters } from "../../components/filter";
@@ -17,8 +18,10 @@ import { EventsData } from "../../types/data";
 const InnerPage = () => {
   const { eventDataDict, setEventDataDict, year, setYear } = useContext(AppContext);
   const data: EventsData | undefined = eventDataDict[year];
-  const [missing, setMissing] = useState<Fetched<EventsData> | null>(null);
-  const error = missing !== null;
+  // Failed reads by the season they were read for: a read that answers after the page has
+  // moved to another season never shows there.
+  const [missingByYear, setMissingByYear] = useState<ByKey<Fetched<EventsData>>>({});
+  const missing = resultAt(missingByYear, String(year));
 
   const router = useRouter();
   const { year: queryYear, week, country, state, district, search } = router.query;
@@ -56,26 +59,22 @@ const InnerPage = () => {
   }, [queryYear, year, setYear, getFilters]);
 
   useEffect(() => {
-    setMissing(null);
-  }, [year]);
-
-  useEffect(() => {
     const getDataForYear = async (year: number) => {
-      if (eventDataDict[year] || error) {
+      if (eventDataDict[year] || missingByYear[year]) {
         return;
       }
 
       const result = await getYearEvents(year);
 
       if (result.status !== "ok") {
-        setMissing(result);
+        setMissingByYear((prev) => withResult(prev, String(year), result));
       } else {
         setEventDataDict((prev) => ({ ...prev, [year]: result.data }));
       }
     };
 
     getDataForYear(year);
-  }, [eventDataDict, setEventDataDict, year, error]);
+  }, [eventDataDict, setEventDataDict, year, missingByYear]);
 
   return (
     <PageLayout title="Events" year={year} setYear={setYear}>

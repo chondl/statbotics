@@ -12,7 +12,9 @@ import { SummaryRow } from "./types";
 const SummaryTabs = ({ team }: { team: number }) => {
   const [teamData, setTeamData] = useState<APITeam | undefined>();
   const [teamYearsData, setTeamYearsData] = useState<SummaryRow[] | undefined>();
-  const [error, setError] = useState(false);
+  // The team whose read failed: a failure belongs to the team it was read for.
+  const [failedTeam, setFailedTeam] = useState<number | null>(null);
+  const error = failedTeam === team;
 
   useEffect(() => {
     const _getTeamDataForYear = async (team: number) => {
@@ -28,7 +30,7 @@ const SummaryTabs = ({ team }: { team: number }) => {
 
       const result = await getTeam(team);
       if (result.status !== "ok") {
-        setError(true);
+        setFailedTeam(team);
         return;
       }
       setTeamData(result.data.team);

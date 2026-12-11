@@ -38,7 +38,8 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
       const team = selected[selected.length - 1].value;
       if (!allData[team]) {
         const newData = await fetchData(team);
-        setAllData({ ...allData, [team]: newData });
+        // Two teams added before the first read answers both keep their data.
+        setAllData((prev) => ({ ...prev, [team]: newData }));
       }
     }
     setSelectedTeams(selected);

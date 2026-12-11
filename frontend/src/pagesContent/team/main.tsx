@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { Fetched } from "../../api/core/fetched";
+import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getTeam, getTeamYear } from "../../api/team";
 import DataStatus from "../../components/DataStatus";
 import { FollowButton } from "../../components/FollowButton";
@@ -28,30 +29,24 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
     [year]
   );
 
-  const [teamYearDataDict, setTeamYearDataDict] = useState<{
-    [key: number]: TeamYearData | undefined;
-  }>({});
-
-  const [missing, setMissing] = useState<Fetched<TeamYearData> | null>(null);
-
-  useEffect(() => {
-    setTeamYearDataDict({});
-    setMissing(null);
-  }, [team]);
-
-  useEffect(() => {
-    setMissing(null);
-  }, [year]);
+  // Reads by the team and season they were read for ("254/2026"): a read that answers
+  // after the page has moved to another team or season never shows there.
+  const keyOf = (y: number) => `${team}/${y}`;
+  const [dataByKey, setDataByKey] = useState<ByKey<TeamYearData>>({});
+  const [missingByKey, setMissingByKey] = useState<ByKey<Fetched<TeamYearData>>>({});
+  const shownTeam = useRef(team);
+  shownTeam.current = team;
 
   useEffect(() => {
     const _getTeamYearDataForYear = async (team: number, year: number) => {
-      if (teamYearDataDict[year]) {
+      const key = `${team}/${year}`;
+      if (dataByKey[key] || missingByKey[key]) {
         return;
       }
 
       const result = await getTeamYear(team, year);
       if (result.status === "missing") {
-        setMissing(result);
+        setMissingByKey((prev) => withResult(prev, key, result));
         return;
       }
 
@@ -60,22 +55,23 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         const teamResult = await getTeam(team);
         const years = teamResult.status === "ok" ? teamResult.data.team_years : [];
         const lastActiveYear = years.length ? Math.max(...years.map((ty) => ty.year)) : null;
-        if (lastActiveYear && year !== lastActiveYear) {
+        if (shownTeam.current === team && lastActiveYear && year !== lastActiveYear) {
           setYear(lastActiveYear);
         }
         return;
       }
 
-      setTeamYearDataDict((prev) => ({ ...prev, [year]: result.data }));
+      setDataByKey((prev) => withResult(prev, key, result.data));
     };
 
     if (!isNaN(team) && year >= 2002 && year <= CURR_YEAR) {
       _getTeamYearDataForYear(team, year);
     }
-  }, [team, year, teamYearDataDict, setYear]);
+  }, [team, year, dataByKey, missingByKey, setYear]);
 
-  const teamYearData = teamYearDataDict?.[year];
-  const fallbackTeamYearData = teamYearDataDict?.[prevYear];
+  const teamYearData = resultAt(dataByKey, keyOf(year)) ?? undefined;
+  const fallbackTeamYearData = resultAt(dataByKey, keyOf(prevYear)) ?? undefined;
+  const missing = resultAt(missingByKey, keyOf(year));
 
   if (missing && !teamYearData) {
     return <DataStatus result={missing} />;
@@ -96,7 +92,7 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   ).reverse();
 
   // remembers name when selecting a year without data
-  const teamName = Object.values(teamYearDataDict).find((data) => data?.team_year?.team === team)
+  const teamName = Object.values(dataByKey).find((data) => data?.team_year?.team === team)
     ?.team_year?.name;
 
   return (
@@ -110,7 +106,9 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
       <div className="w-full flex flex-wrap items-center justify-center mb-4 gap-4 px-2">
         {teamName && (
           <span className="flex">
-            <TeamIcon team={team} year={year >= 2002 && year <= CURR_YEAR ? year : CURR_YEAR}
+            <TeamIcon
+              team={team}
+              year={year >= 2002 && year <= CURR_YEAR ? year : CURR_YEAR}
               size={40}
             />
           </span>

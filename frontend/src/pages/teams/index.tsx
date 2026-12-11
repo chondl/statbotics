@@ -5,6 +5,7 @@ import React, { useCallback, useContext, useEffect, useRef, useState } from "rea
 import { useRouter } from "next/router";
 
 import { Fetched } from "../../api/core/fetched";
+import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getYearTeamYears } from "../../api/teams";
 import DataStatus from "../../components/DataStatus";
 import { validateFilters } from "../../components/filter";
@@ -18,8 +19,10 @@ import { TeamYearsData } from "../../types/data";
 const InnerPage = () => {
   const { teamYearDataDict, setTeamYearDataDict, year, setYear } = useContext(AppContext);
   const data: TeamYearsData | undefined = teamYearDataDict[year];
-  const [missing, setMissing] = useState<Fetched<TeamYearsData> | null>(null);
-  const error = missing !== null;
+  // Failed reads by the season they were read for: a read that answers after the page has
+  // moved to another season never shows there.
+  const [missingByYear, setMissingByYear] = useState<ByKey<Fetched<TeamYearsData>>>({});
+  const missing = resultAt(missingByYear, String(year));
   // Years whose full list is loaded, so the effect stops re-reading them.
   const fullYears = useRef<Set<number>>(new Set());
 
@@ -58,12 +61,8 @@ const InnerPage = () => {
   }, [queryYear, year, setYear, getFilters]);
 
   useEffect(() => {
-    setMissing(null);
-  }, [year]);
-
-  useEffect(() => {
     const getDataForYear = async (year: number) => {
-      if (error || fullYears.current.has(year)) {
+      if (missingByYear[year] || fullYears.current.has(year)) {
         return;
       }
 
@@ -74,7 +73,7 @@ const InnerPage = () => {
       const result = await getYearTeamYears(year, full ? undefined : 100);
 
       if (result.status !== "ok") {
-        setMissing(result);
+        setMissingByYear((prev) => withResult(prev, String(year), result));
       } else {
         if (full) fullYears.current.add(year);
         setTeamYearDataDict((prev) => ({ ...prev, [year]: result.data }));
@@ -82,7 +81,7 @@ const InnerPage = () => {
     };
 
     getDataForYear(year);
-  }, [teamYearDataDict, setTeamYearDataDict, year, error]);
+  }, [teamYearDataDict, setTeamYearDataDict, year, missingByYear]);
 
   return (
     <PageLayout title="Teams" year={year} setYear={setYear}>
