@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 
 import { Fetched } from "../../api/core/fetched";
+import { Keyed, resultFor } from "../../api/core/keyed";
 import { getEvent } from "../../api/event";
 import DataStatus from "../../components/DataStatus";
 import SiteLayout from "../../layouts/siteLayout";
@@ -20,7 +21,7 @@ const InnerPage = () => {
   const router = useRouter();
   const { event_id } = router.query;
 
-  const [result, setResult] = useState<{ key: string; fetched: Fetched<EventData> } | null>(null);
+  const [result, setResult] = useState<Keyed<Fetched<EventData>> | null>(null);
 
   useEffect(() => {
     if (!router.isReady || !event_id || result?.key === event_id) return;
@@ -34,7 +35,7 @@ const InnerPage = () => {
     }
   }, [event_id]);
 
-  const fetched = result?.key === event_id ? result.fetched : null;
+  const fetched = resultFor(result, event_id);
   if (fetched?.status === "missing") {
     return <DataStatus result={fetched} />;
   }
