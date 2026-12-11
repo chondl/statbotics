@@ -89,6 +89,10 @@ export const emptyAPIYear: APIYear = {
   },
 };
 
+export type CAHalf = "norcal" | "socal";
+
+export type EventWebcast = { channel: string; date: string | null };
+
 export type Record = {
   wins: number;
   losses: number;
@@ -106,6 +110,9 @@ export type APITeam = {
   rookie_year: number;
   active: boolean;
   last_active_year?: number;
+  city?: string | null;
+  postal_code?: string | null;
+  ca_half?: CAHalf | null;
   record: {
     season: Record;
     full: Record;
@@ -132,11 +139,11 @@ export type APITeamYear = {
   state?: string;
   district?: string;
   rookie_year: number;
+  ca_half?: CAHalf | null;
   epa: {
-    total_points: { mean: number; sd: number };
+    total_points: number;
     unitless: number;
     norm: number;
-    conf: [number, number];
     breakdown: { [key: string]: number };
     stats: { start: number; pre_champs: number; max: number };
     ranks: {
@@ -144,6 +151,7 @@ export type APITeamYear = {
       country: EPARank;
       state?: EPARank;
       district?: EPARank;
+      ca_half?: EPARank;
     };
   };
   record: Record;
@@ -170,6 +178,14 @@ export type APIEvent = {
   video?: string;
   status: string;
   status_str: string;
+  // Added in community round 1; absent in files written before it (contract 0).
+  display_status_str?: string;
+  timezone?: string | null;
+  playoff_type?: number | null;
+  first_event_code?: string | null;
+  webcasts?: EventWebcast[];
+  city?: string | null;
+  ca_half?: CAHalf | null;
   num_teams: number;
   current_match: number;
   qual_matches: number;
@@ -205,10 +221,9 @@ export type APITeamEvent = {
   status: string;
   first_event: boolean;
   epa: {
-    total_points: { mean: number; sd: number };
+    total_points: number;
     unitless: number;
     norm: number;
-    conf: [number, number];
     breakdown: { [key: string]: number };
     stats: { start: number; pre_elim: number; mean: number; max: number };
   };
@@ -253,6 +268,12 @@ export type APIMatch = {
   set_number: number;
   match_number: number;
   match_name: string;
+  // Added in community round 1; absent in files written before it (contract 0).
+  display_name?: string;
+  playoff_round?: string | null;
+  bracket?: "upper" | "lower" | null;
+  red_alliance?: string | null;
+  blue_alliance?: string | null;
   time: number;
   predicted_time: number;
   status: string;

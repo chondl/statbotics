@@ -1,87 +1,94 @@
 import { CURR_YEAR } from "../constants";
-import { APITeam, APITeamEvent } from "../types/api";
-import { TeamYearData, TeamYearRedirect } from "../types/data";
+import { APITeamEvent } from "../types/api";
+import { EventData, TeamData, TeamYearData } from "../types/data";
+import { Fetched } from "./core/fetched";
 import { getEvent } from "./event";
-import query, { fetchBucketData, isLiveYear, version } from "./storage";
+import { readPrepared, ttlForYear } from "./storage";
 import { getYearTeamYears } from "./teams";
 
-export async function getTeam(team: number): Promise<{ team: APITeam; team_years: any[] }> {
-  const urlSuffix = `/team/${team}`;
-  const storageKey = `team_${team}_${version}`;
-
-  return query(storageKey, urlSuffix, true, 0, 60); // 1 minute
+export async function getTeam(team: number): Promise<Fetched<TeamData>> {
+  return readPrepared<TeamData>(`team/${team}`, 60);
 }
 
-export async function getTeamYear(
+// The current season has no team/{team}/{year} file: the page is built from
+// team/{team}, team_years/{year}, team_to_events and the team's event files.
+async function buildCurrentTeamYear(
   team: number,
-  year: number
-): Promise<TeamYearData | TeamYearRedirect | undefined> {
-  const urlSuffix = `/team/${team}/${year}`;
-  const storageKey = `team_${team}_${year}_${version}`;
+  year: number,
+  teamData: TeamData
+): Promise<Fetched<TeamYearData>> {
+  const [teamYears, teamToEvents] = await Promise.all([
+    getYearTeamYears(year),
+    readPrepared<{ [team: string]: string[] }>("team_to_events", 60),
+  ]);
+  if (teamYears.status !== "ok") return teamYears;
+  if (teamToEvents.status !== "ok") return teamToEvents;
+  const teamYear = teamYears.data.team_years.find((ty) => ty.team === team);
+  if (!teamYear) return { status: "not_found" };
 
-  try {
-    // try to reconstruct output from team, team_to_events, and events
-    if (year !== CURR_YEAR) {
-      throw new Error("Not current year");
-    }
-    const eventsPromise = (
-      fetchBucketData("team_to_events") as Promise<{ [key: number]: string[] }>
-    ).then((teamToEvents) =>
-      Promise.all(teamToEvents[team].map(async (eventKey) => await getEvent(eventKey)))
-    );
-    const [teamData, teamYearData, events] = await Promise.all([
-      getTeam(team),
-      getYearTeamYears(year),
-      eventsPromise,
-    ]);
-    const teamYear = teamYearData?.team_years?.find((teamYear) => teamYear.team === team);
-    const matches = events.flatMap((event) =>
-      event.matches
-        .filter(
-          (match) =>
-            match.alliances.red.team_keys.includes(team) ||
-            match.alliances.blue.team_keys.includes(team)
-        )
-        .sort((a, b) => a.time - b.time)
-    );
-    const teamMatches = events
-      .flatMap((event) => event.team_matches.filter((match) => match.team === team))
-      .sort((a, b) => a.time - b.time);
-    const getEarliestMatch = (teamEvent: APITeamEvent) =>
-      matches
-        .filter((match) => match.event === teamEvent.event)
-        .map((match) => match.time)
-        .sort((a, b) => a - b)[0];
-    const teamEvents = events
-      .map((event) => event.team_events.find((e) => e.team === team))
-      .sort((a, b) => {
-        const aTime = getEarliestMatch(a);
-        const bTime = getEarliestMatch(b);
-        if (a.week !== b.week) {
-          return a.week - b.week;
-        } else if (aTime !== bTime) {
-          return aTime - bTime;
-        } else {
-          return a.time - b.time;
-        }
-      });
-    return {
-      year: teamYearData.year,
+  const eventResults = await Promise.all(
+    (teamToEvents.data[String(team)] ?? []).map((key) => getEvent(key))
+  );
+  const events: EventData[] = [];
+  for (const r of eventResults) {
+    if (r.status === "missing") return r;
+    if (r.status !== "ok") return { status: "missing", path: "event" };
+    events.push(r.data);
+  }
+
+  const matches = events.flatMap((event) =>
+    event.matches
+      .filter(
+        (match) =>
+          match.alliances.red.team_keys.includes(team) ||
+          match.alliances.blue.team_keys.includes(team)
+      )
+      .sort((a, b) => a.time - b.time)
+  );
+  const teamMatches = events
+    .flatMap((event) => event.team_matches.filter((match) => match.team === team))
+    .sort((a, b) => a.time - b.time);
+  const getEarliestMatch = (teamEvent: APITeamEvent) =>
+    matches
+      .filter((match) => match.event === teamEvent.event)
+      .map((match) => match.time)
+      .sort((a, b) => a - b)[0];
+  const teamEvents = events
+    .map((event) => event.team_events.find((e) => e.team === team))
+    .filter((te): te is APITeamEvent => !!te)
+    .sort((a, b) => {
+      const aTime = getEarliestMatch(a);
+      const bTime = getEarliestMatch(b);
+      if (a.week !== b.week) {
+        return a.week - b.week;
+      } else if (aTime !== bTime) {
+        return aTime - bTime;
+      } else {
+        return a.time - b.time;
+      }
+    });
+  return {
+    status: "ok",
+    data: {
+      year: teamYears.data.year,
       team: teamData.team,
       team_year: teamYear,
       team_events: teamEvents,
       matches,
       team_matches: teamMatches,
-    };
-  } catch (e) {
-    const live = await isLiveYear(year);
-    return query(storageKey, urlSuffix, true, 0, live ? 60 : 60 * 60); // 1 minute / 1 hour
-  }
+    },
+  };
 }
 
-export async function getTeamYears(team: number): Promise<any[]> {
-  const urlSuffix = `/team/${team}/years`;
-  const storageKey = `team_${team}_years_${version}`;
-
-  return query(storageKey, urlSuffix, false, 0, 60); // 1 minute
+// not_found when team/{team} loads and its team_years has no entry for the year.
+export async function getTeamYear(team: number, year: number): Promise<Fetched<TeamYearData>> {
+  const teamResult = await getTeam(team);
+  if (teamResult.status !== "ok") return teamResult;
+  if (!(teamResult.data.team_years ?? []).some((ty) => ty.year === year)) {
+    return { status: "not_found" };
+  }
+  if (year === CURR_YEAR) {
+    return buildCurrentTeamYear(team, year, teamResult.data);
+  }
+  return readPrepared<TeamYearData>(`team/${team}/${year}`, await ttlForYear(year));
 }
