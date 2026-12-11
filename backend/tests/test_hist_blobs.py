@@ -177,6 +177,10 @@ def test_render_site_blobs_matches_backfill_blobs_rendering():
     objs, teams = make_objs()
 
     rendered = storage.render_site_blobs(YEAR, objs, teams)
+    # Added in community round 1 (contract 3.6): the season's unfiltered
+    # Noteworthy file, which backfill_blobs never rendered.
+    assert f"noteworthy_matches/{YEAR}" in rendered
+    rendered.pop(f"noteworthy_matches/{YEAR}")
 
     prefix = historical_key(HIST_EPOCH, "")
     expected = {
@@ -194,11 +198,14 @@ def test_render_matches_previous_hist_bytes():
     """Bytes per path equal what the retired write_hist_blobs uploaded for
     this fixture (sha256 digests captured from it before it was deleted), so
     the first past-year visit after the switch finds every page unchanged and
-    advances no year epoch."""
+    advances no year epoch. The Noteworthy file added in community round 1
+    is new for every past year: its first reprocess advances the year epoch
+    once, as the rollout intends."""
     objs, teams = make_objs()
     expected = json.loads(DIGESTS.read_text())
 
     rendered = storage.render_site_blobs(YEAR, objs, teams)
+    rendered.pop(f"noteworthy_matches/{YEAR}")
 
     assert {p: hashlib.sha256(d).hexdigest() for p, d in rendered.items()} == expected
 

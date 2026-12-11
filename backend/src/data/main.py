@@ -9,7 +9,8 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import requests
 
-from src.constants import BACKEND_URL, CURR_YEAR, DISABLE_GCS
+import src.constants as constants
+from src.constants import BACKEND_URL, DISABLE_GCS
 from src.data import trailing
 from src.data.pipeline_lock import try_hold
 from src.data.avg import process_year as process_year_avg
@@ -90,7 +91,7 @@ def process_year(
     team_baseline_valid: bool = True,
 ) -> Tuple[List[Team], objs_type]:
     timer = Timer()
-    curr_year_gcs = year_num == CURR_YEAR and not DISABLE_GCS
+    curr_year_gcs = year_num == constants.CURR_YEAR and not DISABLE_GCS
     # Warm the local TBA cache from GCS (year + global archives) before any
     # fetch. Once per archive per process; never raises; zero TBA requests.
     tba_cache.hydrate(year_num)
@@ -255,7 +256,7 @@ def publish_curr_year(objs: objs_type, teams: List[Team]) -> List[Team]:
 
     Returns the published (pruned) teams list — the pipeline state that
     subsequent partial cycles resume from via the snapshot."""
-    if DISABLE_GCS or objs[0].year != CURR_YEAR:
+    if DISABLE_GCS or objs[0].year != constants.CURR_YEAR:
         return teams
 
     timer = Timer()
@@ -268,23 +269,23 @@ def publish_curr_year(objs: objs_type, teams: List[Team]) -> List[Team]:
     if event_teams is not None:
         event_teams |= {te.team for te in objs[3].values()}
         teams = prune_teams(teams, event_teams)
-        timer.print(str(CURR_YEAR) + " Prune Teams")
+        timer.print(str(constants.CURR_YEAR) + " Prune Teams")
 
     # INVARIANT: blobs/manifest first, snapshot last — the snapshot written
     # here is the change-gate baseline the next partial cycle diffs against,
     # so it may only record state whose blobs are already published (see the
     # partial-cycle publish in process_year for the full reasoning).
-    parquet_uploads = build_parquet_uploads(CURR_YEAR, objs, teams)
+    parquet_uploads = build_parquet_uploads(constants.CURR_YEAR, objs, teams)
     # A full render of every team page: the chained current-year re-render a
     # trailing or past-year team_years change asked for (chain_pending) is
     # done, in this same manifest write.
     write_objs_storage(
         objs, None, teams, parquet_uploads, None, mutate=_clear_chain_pending
     )
-    timer.print(str(CURR_YEAR) + " Write Storage")
+    timer.print(str(constants.CURR_YEAR) + " Write Storage")
 
-    write_snapshot(CURR_YEAR, objs, teams)
-    timer.print(str(CURR_YEAR) + " Write Snapshot")
+    write_snapshot(constants.CURR_YEAR, objs, teams)
+    timer.print(str(constants.CURR_YEAR) + " Write Snapshot")
 
     return teams
 
@@ -298,7 +299,7 @@ def _reset_all_years():
     timer = Timer()
 
     start_year = 2002
-    end_year = CURR_YEAR
+    end_year = constants.CURR_YEAR
 
     teams = load_teams_tba(cache=True)
     timer.print("Load Teams")
@@ -311,10 +312,10 @@ def _reset_all_years():
             continue
 
         teams, objs = process_year(
-            year_num, False, False, year_num < CURR_YEAR, teams, objs, all_team_years
+            year_num, False, False, year_num < constants.CURR_YEAR, teams, objs, all_team_years
         )
         all_team_years[year_num] = {ty.team: ty for ty in objs[1].values()}
-        if year_num == CURR_YEAR:
+        if year_num == constants.CURR_YEAR:
             curr_objs = objs
 
     teams = post_process(teams, all_team_years)
@@ -348,7 +349,7 @@ def _update_curr_year(partial: bool, tba_partial: bool) -> Optional[str]:
 
 
 def _update_curr_year_held(partial: bool, tba_partial: bool):
-    year = CURR_YEAR
+    year = constants.CURR_YEAR
     timer = Timer()
 
     objs: Optional[objs_type] = None
@@ -394,7 +395,7 @@ def _update_curr_year_held(partial: bool, tba_partial: bool):
         year,
         partial,
         tba_partial,
-        year < CURR_YEAR,
+        year < constants.CURR_YEAR,
         teams,
         objs,
         None,
@@ -473,7 +474,7 @@ def reprocess_year(year_num: int) -> None:
     A live trailing year is not a past year: it delegates to a full
     trailing cycle (update_trailing_year), which publishes through the
     manifest and chains the current-year re-render itself when needed."""
-    if year_num != CURR_YEAR and trailing.is_live_year(year_num):
+    if year_num != constants.CURR_YEAR and trailing.is_live_year(year_num):
         # Inline chain: a job driver's process exits when this returns, so
         # an HTTP self-call from a daemon thread would die with it.
         update_trailing_year(full=True, chain=CHAIN_INLINE)
@@ -521,12 +522,12 @@ def _refresh_teams_held() -> Dict[str, Any]:
     # from Parquet (immutable between full cycles).
     snapshot_state = None
     if not DISABLE_GCS:
-        snapshot_state = read_snapshot(CURR_YEAR)
+        snapshot_state = read_snapshot(constants.CURR_YEAR)
     if snapshot_state is not None:
         snap_objs, snap_teams = snapshot_state
         db_teams = snap_teams
         all_team_years_list = [
-            ty for ty in get_team_years_db() if ty.year != CURR_YEAR
+            ty for ty in get_team_years_db() if ty.year != constants.CURR_YEAR
         ] + list(snap_objs[1].values())
     else:
         db_teams = get_teams_db()
@@ -601,7 +602,7 @@ def _refresh_teams_held() -> Dict[str, Any]:
         # list (when a snapshot exists), so rewriting it brings the gate
         # baseline in step with the blobs just published.
         if snapshot_state is not None:
-            write_snapshot(CURR_YEAR, snapshot_state[0], db_teams)
+            write_snapshot(constants.CURR_YEAR, snapshot_state[0], db_teams)
             timer.print("Write Snapshot")
     timer.print(f"Publish Teams ({len(teams_to_update)} rows)")
     return {"teams_updated": len(teams_to_update)}

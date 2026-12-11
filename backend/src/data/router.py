@@ -7,7 +7,8 @@ import requests
 from fastapi import APIRouter, BackgroundTasks, Response
 from fastapi.responses import JSONResponse
 
-from src.constants import BACKEND_URL, CURR_YEAR
+import src.constants as constants
+from src.constants import BACKEND_URL
 from src.data import main as data_main
 from src.data import trailing
 from src.data.pipeline_lock import PIPELINE_LOCK
@@ -235,7 +236,7 @@ async def update_curr_year_site_endpoint(background_tasks: BackgroundTasks):
 
 
 def _curr_year_gate(background_tasks: BackgroundTasks) -> Dict[str, Any]:
-    loaded = read_snapshot(CURR_YEAR)
+    loaded = read_snapshot(constants.CURR_YEAR)
     if loaded is None:
         # Snapshot unreadable (read_snapshot never raises): assume no new
         # data and skip. Probing TBA with an empty etag baseline would
@@ -249,7 +250,7 @@ def _curr_year_gate(background_tasks: BackgroundTasks) -> Dict[str, Any]:
         return {"status": "skipped", "reason": "snapshot-unreadable"}
     event_objs = list(loaded[0][2].values())
     etags = list(loaded[0][5].values())
-    is_new_data = check_year_partial_tba(CURR_YEAR, event_objs, etags)
+    is_new_data = check_year_partial_tba(constants.CURR_YEAR, event_objs, etags)
     if not is_new_data:
         return {"status": "skipped"}
 
@@ -291,7 +292,7 @@ def _ping_probe():
 @site_router.get("/ping/event/{event_key}")
 async def ping_event_endpoint(event_key: str, background_tasks: BackgroundTasks):
     global _ping_last_probe, _ping_inflight
-    keys = [str(CURR_YEAR)]
+    keys = [str(constants.CURR_YEAR)]
     if trailing.trailing_window_open():
         keys.append(str(trailing.trailing_year()))
     if not re.fullmatch(rf"(?:{'|'.join(keys)})[a-z0-9]+", event_key):
