@@ -40,7 +40,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Un
 import orjson
 from PIL import Image
 
-from src.constants import CURR_YEAR
+import src.constants as constants
 from src.data import trailing
 from src.data.utils import objs_type
 from src.google import icons
@@ -284,7 +284,7 @@ def _season_rows(year: int) -> Tuple[List[str], Set[int], Set[int]]:
 
 
 def live_years() -> List[int]:
-    years = [CURR_YEAR]
+    years = [constants.CURR_YEAR]
     if trailing.trailing_window_open():
         years.append(trailing.trailing_year())
     return years

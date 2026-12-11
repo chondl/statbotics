@@ -174,7 +174,6 @@ class Event(_Event, Model):
             "first_event_code": self.first_event_code,
             "webcasts": self.webcasts,
             "city": self.city,
-            "ca_half": self.ca_half,
             "num_teams": self.num_teams,
             "current_match": self.current_match,
             "qual_matches": self.qual_matches,

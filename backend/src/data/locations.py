@@ -15,7 +15,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Tuple
 
-from src.constants import CURR_YEAR
+import src.constants as constants
 from src.data.invariants import InvariantResult
 from src.data.utils import objs_type
 from src.db.models import Team
@@ -77,8 +77,11 @@ def _event_half(loc: Optional[Locations], key: str) -> Optional[str]:
     return None if entry is None else entry.get("ca_half")
 
 
-def latest_team_half(team: int, curr_year: int = CURR_YEAR) -> Optional[str]:
-    """A team's half on its Team row: from the newest table that lists it."""
+def latest_team_half(team: int, curr_year: Optional[int] = None) -> Optional[str]:
+    """A team's half on its Team row: from the newest table that lists it.
+    The current season is read at call time (default: constants.CURR_YEAR)."""
+    if curr_year is None:
+        curr_year = constants.CURR_YEAR
     for year in range(curr_year, FIRST_HALF_YEAR - 1, -1):
         loc = load_locations(year)
         if loc is not None and str(team) in loc.teams:

@@ -505,7 +505,7 @@ def reprocess_year(year_num: int) -> None:
     timer.print(f"{year_num} Reprocess")
 
     # A past season's icon files are written at its reprocess (items 5, 6).
-    if year_num != CURR_YEAR and not DISABLE_GCS:
+    if year_num != constants.CURR_YEAR and not DISABLE_GCS:
         write_past_icons(year_num, objs)
         timer.print(f"{year_num} Icons")
 

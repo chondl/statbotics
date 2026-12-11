@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Response
 from fastapi.responses import JSONResponse
 
 import src.constants as constants
-from src.constants import BACKEND_URL, CURR_YEAR
+from src.constants import BACKEND_URL
 from src.data import avatars
 from src.data import main as data_main
 from src.data import trailing
