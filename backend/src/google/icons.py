@@ -9,9 +9,9 @@ prepared file:
     {"year": 2026, "start": 4000,
      "teams": {"4414": {"icon": "data:image/webp;base64,...", "white": true}}}
 
-A team with no icon has no key. Written to GCS like the other site objects
-and to the R2 mirror (site_store.mirror_put), each only when its bytes
-differ from what is stored, so a browser that revalidates after its day
+A team with no icon has no key. Written to the R2 mirror
+(site_store.mirror_put) and then GCS, only when its bytes differ from what
+GCS holds, so a browser that revalidates after its day
 downloads a file again only when an avatar in it changed.
 """
 
@@ -67,10 +67,12 @@ def write_icon_files(
         stored = bucket.get_blob(key)
         if stored is not None and stored.md5_hash == _md5_b64(data):
             continue
+        # R2 first: a failed R2 write leaves Google's copy old, so the next
+        # attempt sees a difference and writes both (see site_store.put_fixed).
+        site_store.mirror_put(key, data, ICON_CACHE)
         blob = bucket.blob(key)
         blob.cache_control = ICON_CACHE
         blob.upload_from_string(data, "application/octet-stream")
-        site_store.mirror_put(key, data, ICON_CACHE)
         written.append(key)
     return written
 

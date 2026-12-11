@@ -291,8 +291,13 @@ def put_fixed(
     cache_control: str,
     content_type: str = CONTENT_TYPE,
 ) -> bool:
-    """Write a fixed-name prepared file to Google's storage and R2; False
-    (nothing written) when Google's storage already holds these bytes."""
+    """Write a fixed-name prepared file to R2, then Google's storage; False
+    (nothing written) when Google's storage already holds these bytes.
+
+    R2 is written first so Google's copy changes only after R2 holds the
+    bytes: a failed R2 write leaves Google's copy old, and the next attempt
+    finds it different and writes both. That keeps the cheap skip (one read
+    of Google's storage, none of R2) and still converges."""
     import base64
     import hashlib
 
@@ -303,8 +308,8 @@ def put_fixed(
     md5 = base64.b64encode(hashlib.md5(data).digest()).decode("ascii")
     if live is not None and live.md5_hash == md5:
         return False
+    mirror_put(key, data, cache_control)
     blob = bucket.blob(key)
     blob.cache_control = cache_control
     blob.upload_from_string(data, content_type)
-    mirror_put(key, data, cache_control)
     return True

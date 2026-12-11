@@ -170,3 +170,34 @@ def test_put_fixed_writes_both_stores_only_on_change(bucket, mirror):
     assert site_store.put_fixed("home/live", b"two", "public, max-age=60") is True
     assert mirror.objects["home/live.bin"] == b"two"
     assert site_store.get_fixed("home/missing") is None
+
+
+def _fail_once(mirror):
+    def boom(key):
+        mirror.before_put.remove(boom)
+        raise OSError("network down")
+
+    mirror.before_put.append(boom)
+
+
+def test_put_fixed_retry_after_a_failed_r2_write_reaches_both_stores(bucket, mirror):
+    site_store.put_fixed("home/listing", b"old", "public, max-age=60")
+    _fail_once(mirror)
+    with pytest.raises(site_store.MirrorWriteError):
+        site_store.put_fixed("home/listing", b"new", "public, max-age=60")
+    assert site_store.put_fixed("home/listing", b"new", "public, max-age=60") is True
+    assert bucket.objects["home/listing"] == b"new"
+    assert mirror.objects["home/listing.bin"] == b"new"
+
+
+def test_icon_files_retry_after_a_failed_r2_write_reaches_both_stores(bucket, mirror):
+    from src.google import icons
+
+    entries = {4414: {"icon": "data:image/webp;base64,AA==", "white": False}}
+    _fail_once(mirror)
+    with pytest.raises(site_store.MirrorWriteError):
+        icons.write_icon_files(2020, entries, bucket=bucket)
+    icons.write_icon_files(2020, entries, bucket=bucket)
+    for key in (k for k in bucket.objects if k.startswith("icons/2020/")):
+        assert mirror.objects[key + ".bin"] == bucket.objects[key]
+    assert len(mirror.objects) == len(bucket.objects)
