@@ -62,6 +62,22 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   which is correct.
 - **No change requested.** The item stands as written unless the owner wants it dropped.
 
+### F-45. Item 15: confirmed
+
+- **Owner's words:** "OK, let's fix the win-loss record for offseason events."
+- **Decided:** item 15 stays in the round as written. Marked in the spec.
+- **My reading:** this confirms the item in the design. Nothing is built in this session;
+  the fix is built with the rest of the round after the spec is approved.
+- **Still open:** choice 16, which belongs to item 15: whether the fix also covers the
+  Rank column at offseason events, which can lag behind TBA's. Recommended: include it.
+
+### F-46. Choice 16 (item 15): include ranks in the fix
+
+- **Owner's words:** "Yes, include ranks in the fix."
+- **Decided:** item 15 also finds why the mirror's ranks at offseason events differ from
+  TBA's and makes them agree. Marked in the spec. Whether the cause is a refresh delay or
+  a different computation is not known.
+
 ## Applied feedback on items 9 and 11 to 14 (the record)
 
 ### F-36. Item 9: quick links are icons with no words; the FIRST link uses the FIRST logo

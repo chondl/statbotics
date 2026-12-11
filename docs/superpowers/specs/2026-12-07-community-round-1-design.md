@@ -91,7 +91,7 @@ The list follows the item numbers; it is an index, not a ranking.
 13. [Playoff names in the API (item 12)](#choice-13-playoff-names-in-the-api-item-12): decided Thu 12-10, the website shows the new names and the API keeps today's values.
 14. [The event Insights table at 1280 pixels (item 13)](#choice-14-the-event-insights-table-at-1280-pixels-item-13): decided Thu 12-10, shorten the RP column headings to match the Teams page.
 15. [Using FRC Colors data (item 14)](#choice-15-using-frc-colors-data-item-14): no longer needed; item 14 is dropped.
-16. [Ranks that lag at offseason events (item 15)](#choice-16-ranks-that-lag-at-offseason-events-item-15): include ranks in item 15.
+16. [Ranks that lag at offseason events (item 15)](#choice-16-ranks-that-lag-at-offseason-events-item-15): decided Thu 12-10, include ranks in item 15.
 17. [Email alerts (item 17)](#choice-17-email-alerts-item-17): add the two email alerts.
 
 ## What this round adds to run
@@ -1593,6 +1593,9 @@ line appears. The item keeps its number so that the other items keep theirs.
 
 ## 15. Win-loss records at offseason events
 
+You confirmed on Thu 12-10 that this fix is in the round. Choice 16 is decided: the fix
+includes ranks.
+
 ### What a user sees
 
 Today every team at an offseason event shows a record of 0-0-0, a Ranking Score of 0.00 and
@@ -2110,6 +2113,9 @@ within a day.
 **Not known.** The author's view.
 
 ### Choice 16: Ranks that lag at offseason events (item 15)
+
+**Decided Thu 12-10: include ranks in item 15.** The rest of this section is the record of
+what was decided between.
 
 **What it is.** At the FIRST Israel Off Season on Tue 12-08 at 00:49, the mirror's rank order
 differed from TBA's: the mirror showed 4590 second, TBA 1574.
