@@ -85,3 +85,10 @@ export function iconSizes(
   });
   return sizes;
 }
+
+// The transform of an icon under the pointer: enlarged around its point, keeping the
+// transform it already has. The chart centers an image on its point with a shift of half
+// its size; dropping that shift would move the icon's corner to the point.
+export function hoverTransform(original: string, cx: number, cy: number, k: number): string {
+  return `translate(${cx},${cy}) scale(${k}) translate(${-cx},${-cy}) ${original}`.trim();
+}

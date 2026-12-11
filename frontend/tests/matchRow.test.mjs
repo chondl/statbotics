@@ -47,19 +47,19 @@ test("an unplayed match has no scores and no winner", () => {
   assert.equal(row.blue_score, null);
 });
 
-test("predicted-winner perspective: green with no mark when the favorite won, red with a cross otherwise", () => {
+test("predicted-winner perspective: green when the favorite won, red otherwise, said in words too", () => {
   // Playoff Match 4: red favored at 50%, blue won.
   assert.deepEqual(winCell(toMatchRowData(match("sf4m1")), null), {
     text: "Red 50%",
     color: "red",
-    mark: "cross",
+    title: "Red 50%: the favorite lost or tied",
   });
   // Finals 2: red (Alliance 1) favored and won.
   const f1 = toMatchRowData(match("f1m2"));
   assert.equal(f1.winner, "red");
   const cell = winCell(f1, null);
   assert.equal(cell.color, "green");
-  assert.equal(cell.mark, null);
+  assert.match(cell.title, /^Red \d+%: the favorite won$/);
   assert.match(cell.text, /^Red \d+%$/);
 });
 
@@ -68,31 +68,35 @@ test("team perspective: the team's own chance, green when its alliance won", () 
   const mine = qm13.red.includes(254) ? "red" : "blue";
   const cell = winCell(qm13, 254);
   assert.equal(cell.color, qm13.winner === mine ? "green" : "red");
-  assert.equal(cell.mark, qm13.winner === mine ? null : "cross");
+  assert.ok(
+    cell.title.endsWith(
+      qm13.winner === mine ? ": the team's alliance won" : ": the team's alliance lost or tied"
+    )
+  );
   const p = Math.round(qm13.red_win_prob * 100);
   const favP = p > 50 ? p : 100 - p;
   const favored = qm13.pred_winner === mine;
   assert.equal(cell.text, `${favored ? "Win" : "Lose"} ${favored ? favP : 100 - favP}%`);
 });
 
-test("before play the cell is white with no mark", () => {
+test("before play the cell is white and says only the prediction", () => {
   const row = { ...toMatchRowData(match("sf4m1")), winner: null, red_score: null, blue_score: null };
-  assert.deepEqual(winCell(row, null), { text: "Red 50%", color: "white", mark: null });
-  assert.deepEqual(winCell(row, 8), { text: "Lose 50%", color: "white", mark: null });
+  assert.deepEqual(winCell(row, null), { text: "Red 50%", color: "white", title: "Red 50%" });
+  assert.deepEqual(winCell(row, 8), { text: "Lose 50%", color: "white", title: "Lose 50%" });
 });
 
 test("a tie is red under both perspectives", () => {
   const row = { ...toMatchRowData(match("sf4m1")), winner: "tie" };
   assert.equal(winCell(row, null).color, "red");
   assert.equal(winCell(row, 8).color, "red");
-  assert.equal(winCell(row, 8).mark, "cross");
+  assert.equal(winCell(row, 8).title, "Lose 50%: the team's alliance lost or tied");
 });
 
 test("a team not in the match is shown from the predicted winner's side", () => {
   assert.deepEqual(winCell(toMatchRowData(match("sf4m1")), 254), {
     text: "Red 50%",
     color: "red",
-    mark: "cross",
+    title: "Red 50%: the favorite lost or tied",
   });
 });
 

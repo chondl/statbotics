@@ -3,7 +3,10 @@
 Written Fri 2026-12-11 (Pacific) from your review of the live site that morning, and
 revised the same day with your decisions on its three choices, your approval of the help
 wording, and four more fixes (19 to 22). It holds 22 display fixes, all settled. The
-record of what you decided is under [Your decisions](#your-decisions).
+record of what you decided is under [Your decisions](#your-decisions). Four more fixes
+from your look at the shipped round are under
+[Follow-up fixes (23 to 26)](#follow-up-fixes-23-to-26); where they differ from the text
+above them, they are the design.
 
 "Before" pictures are the live site on Fri 12-11. "After" pictures of the home page are
 the live page with the changes drawn onto it; the other "after" pictures are the built
@@ -286,6 +289,40 @@ their chips, including the team's own alliance's chip.
 
 The Upcoming tab's matches have not been played, so fixes 9, 15 and 17 change nothing
 there.
+
+## Follow-up fixes (23 to 26)
+
+From your look at the shipped round on Fri 12-11. They replace two statements above:
+fix 9 now leaves no mark in the Win Pred cell at all, and fix 21's Video column has no
+header.
+
+**Fix 23, Video header.** The Video column of a match table has no header text. The play
+icon in each row says what the column is.
+
+**Fix 24, no mark on red.** A red Win Pred cell has no ✗; the cell is color only, as on
+the original Statbotics, and the green and red fills are unchanged. A visitor who cannot
+tell the two colors apart reads the outcome from the row, where the winner's score and
+team numbers are bold and, on a team's page, the team's own score is underlined. The
+cell also says its outcome in words to a screen reader and on hover: "Red 84%: the
+favorite lost or tied", or on a team's page "Win 79%: the team's alliance won". The line
+"Latest result" on the in-season home page keeps its ✓ and ✗.
+
+**Fix 25, Qual Matches heading.** The match table on an event's Qual Matches tab has no
+"Qualifications" heading row: every row there is a qualification match and the tab says
+so. The Playoff Matches tab keeps its round headings and the team match list keeps
+"Qualifications" and "Playoffs", which separate two kinds of row. The line "Remember,
+match predictions are just for fun, you control your own destiny!" stays; it is the
+original site's.
+
+**Fix 26, bubble chart icons.** A team's logo under the pointer grows around its center,
+on the Teams page and the event page. Each logo is centered on its point by a shift of
+half its size; the code that enlarged a logo replaced that shift, so the logo's corner
+jumped to the point and it grew down and to the right. The enlarging now keeps the shift.
+The dark tile behind a white logo grows with it.
+
+Tests: the Win Pred cell's words under both Perspective settings, before play and on a
+tie; the enlarging keeps a logo centered on its point. Fixes 23 and 25 are one setting
+each and are checked on the built pages.
 
 ## Your decisions
 

@@ -7,6 +7,7 @@ import {
   STANDOUT_LIMIT_COMPUTER,
   STANDOUT_LIMIT_PHONE,
   drawOrder,
+  hoverTransform,
   iconSizes,
   inView,
   isPhoneWidth,
@@ -123,4 +124,18 @@ test("icon sizes: constant without a Z column; area follows Z with one", () => {
   assert.equal(phone.get(1), 8);
   assert.equal(phone.get(3), 20);
   assert.equal(iconSizes(pts, { phone: true, constantZ: true }).get(2), ICON_SIZE_CONSTANT.phone);
+});
+
+test("an icon under the pointer grows around its point and keeps its own centering shift", () => {
+  // The chart places a 20 px image at its point and centers it with translate(-10,-10).
+  assert.equal(
+    hoverTransform("translate(-10,-10)", 300, 120, 2),
+    "translate(300,120) scale(2) translate(-300,-120) translate(-10,-10)"
+  );
+  // The image's corners after the transform: centered on (300,120), 40 px wide.
+  const apply = ([x, y]) => [300 + 2 * (x - 10 - 300), 120 + 2 * (y - 10 - 120)];
+  assert.deepEqual(apply([300, 120]), [280, 100]);
+  assert.deepEqual(apply([320, 140]), [320, 140]);
+  // An element with no transform of its own (the dark tile).
+  assert.equal(hoverTransform("", 5, 6, 1.5), "translate(5,6) scale(1.5) translate(-5,-6)");
 });

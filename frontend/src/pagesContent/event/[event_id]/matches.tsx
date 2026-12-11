@@ -109,6 +109,8 @@ const MatchSection = ({
             teamNum={null}
             matches={matches}
             groups={groups ?? undefined}
+            // Every row of the Qual Matches tab is a qualification match: no heading row.
+            showSubHeaders={!quals}
             alliances={alliances}
             shortPlayoffNames
           />

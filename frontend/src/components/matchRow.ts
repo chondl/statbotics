@@ -55,8 +55,9 @@ export type WinPrediction = {
   label: string; // "Red", "Blue", "Win", "Lose"
   pct: number; // whole percent
   color: "white" | "green" | "red";
-  // Only a red cell carries a mark: green is the common case and stays clean.
-  mark: "cross" | null;
+  // What the color says, in words, for a screen reader and on hover; null before play.
+  // The cell itself is color only: the row already shows who won in bold.
+  outcome: string | null;
 };
 
 // The win prediction cell. On a team page in the Team perspective (`perspectiveTeam` set and
@@ -85,18 +86,23 @@ export function winPrediction(row: MatchRowData, perspectiveTeam: number | null)
     pct = favPct;
     won = row.winner === null ? null : row.winner === fav;
   }
-  if (won === null) return { label, pct, color: "white", mark: null };
-  return won
-    ? { label, pct, color: "green", mark: null }
-    : { label, pct, color: "red", mark: "cross" };
+  if (won === null) return { label, pct, color: "white", outcome: null };
+  const outcome = side
+    ? won
+      ? "the team's alliance won"
+      : "the team's alliance lost or tied"
+    : won
+    ? "the favorite won"
+    : "the favorite lost or tied";
+  return { label, pct, color: won ? "green" : "red", outcome };
 }
 
 export function winCell(
   row: MatchRowData,
   perspectiveTeam: number | null
-): { text: string; color: "white" | "green" | "red"; mark: "cross" | null } {
+): { text: string; color: "white" | "green" | "red"; title: string } {
   const w = winPrediction(row, perspectiveTeam);
-  return { text: `${w.label} ${w.pct}%`, color: w.color, mark: w.mark };
+  return { text: `${w.label} ${w.pct}%`, color: w.color, title: winTitle(w) };
 }
 
 // The width in px of the slot that holds a score's ranking point dots in a match table:
@@ -113,4 +119,10 @@ export function hasSeasonRecord(
   record: { wins?: number | null; losses?: number | null; ties?: number | null } | null | undefined
 ): boolean {
   return (record?.wins ?? 0) + (record?.losses ?? 0) + (record?.ties ?? 0) > 0;
+}
+
+// The Win Pred cell in words: "Red 84%: the favorite lost or tied".
+export function winTitle(w: WinPrediction): string {
+  const text = `${w.label} ${w.pct}%`;
+  return w.outcome ? `${text}: ${w.outcome}` : text;
 }

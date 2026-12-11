@@ -6,7 +6,7 @@ import { CORRECT_COLOR, INCORRECT_COLOR } from "../constants";
 import { EventAlliances } from "../types/data";
 import { classnames, formatTeamNumber } from "../utils";
 import { chipTitle } from "./matchNames";
-import { MatchRowData, winPrediction } from "./matchRow";
+import { MatchRowData, winPrediction, winTitle } from "./matchRow";
 
 export const LIGHT_RED = "#FFEEEE";
 export const LIGHT_BLUE = "#EEEEFF";
@@ -24,7 +24,6 @@ export function formatMatchTime(timestamp: number | null | undefined): string {
 }
 
 export const WIN_COLORS = { white: "#FFFFFF", green: CORRECT_COLOR, red: INCORRECT_COLOR };
-export const MARKS = { cross: "✗" };
 
 // The alliance chip: "A3", or a division's letters; its title names the alliance.
 export function AllianceChip({
@@ -195,10 +194,12 @@ export function PhoneMatchRow({
           borderLeft: "3px double #D1D5DB",
           backgroundColor: WIN_COLORS[win.color],
         }}
+        title={winTitle(win)}
+        aria-label={winTitle(win)}
       >
         <span>{win.label}</span>
         <span>
-          {win.pct}%{win.mark && ` ${MARKS[win.mark]}`}
+          {win.pct}%
         </span>
       </div>
       {hasValue && (
