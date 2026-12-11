@@ -135,6 +135,57 @@ read from one file.
 
 ### 4. Home page
 
+**Owner's decisions, Thu 12-10. Where the rest of this section or the home note differs,
+these win; the spec's item 4 is the statement of the design.**
+
+- **Layout.** In season, one list of listed events (being played, or starting within four
+  days; current season). Each is an event row that opens into an event card. No separate
+  "one to three" and "four or more" layouts, no "Your events" block, no filters, no "Show
+  more". Reference: `mockups/final/home-collapsible.html` (`.js`, `.css`, `-data.js`).
+  Preseason and "nothing listed" stay as in `mockups/final/home.html`, with a Top 8.
+- **Row**: chevron, name (link to the event page) and place with the Webcast quick link,
+  stage and progress bar, latest result on one line (match name, winning alliance's three
+  team numbers on its color, "**W**–L", prediction check or cross), next, Follow.
+- **Card**: three recent, three upcoming (phone match row at every width), Top 8 by rank
+  (by EPA before a ranking exists); no foot line. A followed team in the Top 8 is marked;
+  one outside it gets its own line under the table.
+- **Rows open at first**: up to four. Listed events of followed teams, then followed
+  events, then nearest; events being played before events not started within each step.
+  More than four followed: the rest are rows pinned to the top. A reader's own open or
+  close of a row overrides this for that event. Following a team takes effect on the
+  order at the next page load.
+- **Kept in guarded `localStorage`, one key**: followed events, followed teams, and the
+  open or closed state of rows the reader has toggled. A Follow button also goes on the
+  team page (same store).
+- **No call to the server from the home page.** No ping. Two static prepared files, both
+  fixed keys outside the manifest, re-read once a minute with `If-None-Match`:
+  - *Listing file*: per listed event its name, place, dates, type, week, coordinates,
+    webcast, and `[team, name]` for each registered team. Rewritten only when one of those
+    changes. Measured for 44 events and 1,623 team entries: 48 KB raw, 19 KB gzip, 16 KB
+    Brotli.
+  - *Live file*: per listed event its stage, three recent and three upcoming matches,
+    ranking rows `[team, rank, w, l, t, epa]`, by team number, no names; plus two stamps,
+    last change and last check. Rewritten at each refresh check while events are being
+    played. Measured: 22 KB raw, 8.4 to 8.7 KB gzip, 7.2 to 7.4 KB Brotli; the shipped
+    file adds predicted scores, ranking score and alliance chips.
+  - The script and method: [live_size.py](evidence/home-file-sizes/live_size.py). The
+    principle for every new prepared file in the round: keep small data that changes often
+    apart from large data that changes rarely, and prefer one request for a page's live
+    data over many small ones. The last-check stamp is in the live file, not a file of its
+    own.
+- **Refresh while events are being played** runs on the server's schedule (owner choice
+  5; recommended every five minutes), not because a page asked. The event page's existing
+  ping is unchanged.
+- **Nearest.** TBA publishes no `lat`/`lng` for events (all 44 checked, and 2019casj).
+  Store coordinates per event from a city table built into the backend (for example
+  GeoNames), looked up from TBA's city, state or province and country when the event is
+  read. The reader's approximate place comes from Cloudflare with no code on the mirror's
+  server and no browser permission prompt. **Believed, not checked:** which Cloudflare
+  feature delivers it to the page on the mirror's plan (candidates: a response-header
+  transform rule using the visitor-location fields, or a small Worker returning
+  `request.cf`). Check this first; if none is available, drop the nearest step. The place
+  is used in the browser only and is never stored or sent.
+
 - **Note**: [home note](notes/home-implementation.md), all sections. The note predates the
   code and outside reviews; where it differs, this section wins.
 - **Home page file** (owner choice 5):

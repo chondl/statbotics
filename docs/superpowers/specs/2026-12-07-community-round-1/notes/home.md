@@ -1,5 +1,13 @@
 # Home page: what is happening now
 
+**Superseded in part on Thu 12-10.** The owner replaced this note's in-season layouts (one
+to three event cards, event rows above four, "Your events", filters, the request for a
+refresh) with one list of rows that open into cards, fed by two static files. The design
+is stated in [the spec, item 4](../../2026-12-07-community-round-1-design.md#4-home-page-shows-what-is-happening-now)
+and for the builder in
+[the implementation overview](../implementation-overview.md#4-home-page). This note's
+preseason section still stands; the rest is the record of the first design.
+
 Today the home page is a splash: a picture, the line "Modernizing FRC Data Analytics", one
 sentence about EPA and two buttons. It shows nothing about the events being played, so a
 student in the stands who opens the site has to go to Events, find the right year, and find

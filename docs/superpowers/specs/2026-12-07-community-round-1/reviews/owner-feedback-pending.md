@@ -8,11 +8,374 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: none.** The owner's review has covered items 1 to 3; it resumes at
-  item 4 (home page).
+- **Pending feedback: none.** The owner's review has covered items 1 to 4; it resumes at
+  item 5 (team icons).
+- **Applied Thu 12-10, about 20:20 PT:** F-13 to F-27 (item 4, the home page), to the spec,
+  the implementation overview, the home note's heading, and a new working mockup with its
+  pictures. Where a later entry replaces an earlier one (F-14 by F-25, parts of F-15, F-18
+  and F-20 by F-21 and F-24, F-26 by F-27), the later one is what was applied.
 - **Applied Thu 12-10, about 17:25 PT:** F-1 to F-12 and C-1, to the spec, the help text,
   the builder's notes, the mockups and their pictures. GitHub issues were switched on for
   chondl/statbotics the same day.
+
+## Applied feedback on item 4 (the record)
+
+### F-13. Item 4: the preseason state is approved
+
+- **Owner's words:** "The preseason state for item 4 looks good."
+- **Change:** none.
+
+### F-14. Item 4: top 10 by rank, one line per team; three recent and three upcoming stay
+
+- **Owner's words:** "Instead of having top 5 by rank, it'd be nice if we could see the top
+  10. I assume this is based on ranking points during quals but that would mean we'd need
+  a little bit more of a compact layout with a single line per team. Showing three recent
+  matches and three upcoming matches is probably right."
+- **Answer to the assumption:** yes. The order is the event's official qualification
+  ranking, which The Blue Alliance publishes and which FIRST sorts by ranking score (the
+  average ranking points per match).
+- **Change:** an event card's table is the Top 10 by rank, each team on one line (rank,
+  icon, number, name cut with "…", record, EPA). Recent matches and Upcoming matches stay
+  at three each. The same applies to the states that show a Top 5 by EPA (schedule not
+  posted, next event): Top 10 by EPA.
+- **Also affects:** the home page file's size (F-19), the mockups and pictures.
+
+### F-15. Item 4: which events get cards when the reader follows none
+
+- **Owner's words:** "The issue with only having 1-3 running events on the page is that
+  every week there are over 20 events but the human's only going to probably care about
+  2-4 of them. However we don't know which 2-4 the human cares about. … How does a reader
+  follow events? If the reader doesn't ever follow an event, what are we going to show as
+  the three or four events? Do we have any location information? I don't think we have
+  GeoIP installed and I don't think we know what team number they are. I don't want to ask
+  for location permissions from the browser but if we knew location we could show them the
+  three or four closest events to where they physically are. Maybe there's a GEOIP thing
+  we could do."
+- **How following works in the spec as written:** every event card and event row has a
+  Follow button. The choice is kept in the reader's browser; there are no accounts.
+  Followed events show first as event cards under "Your events". A reader who follows
+  nothing gets no cards in a busy week: only the event rows, alphabetical, with the
+  Country, State and District filters remembered.
+- **Location without a permission prompt:** the site is served through Cloudflare, which
+  works out each visitor's approximate place from their IP address at no charge. Cloudflare
+  can hand that to the page (country, region, city, latitude and longitude) without any
+  code running on the mirror's server and without the browser asking the reader anything.
+  The page would use it only in the browser, to sort events by distance; nothing is stored
+  or sent anywhere. Believed, from Cloudflare's documentation as I recall it; which
+  Cloudflare feature delivers it on the mirror's plan needs a check before the design
+  rests on it.
+- **What it needs from the mirror:** each event's latitude and longitude. The Blue Alliance
+  publishes them for most events; the mirror does not store them today.
+- **Limits:** a place worked out from an IP address is roughly right for home and venue
+  internet and can be off by hundreds of miles on a phone network. So it is a starting
+  guess, and Follow must override it.
+- **Proposed design (mine, for the owner to confirm):** the page shows three or four event
+  cards. Followed events fill them first. Remaining places go to the events nearest the
+  reader's approximate location, under a plain heading such as "Near you". If the location
+  is not available, remaining places go to the events matching the remembered filters, and
+  failing that to none. Every other event is an event row.
+- **A second signal the owner may want:** a reader's team number. One optional "Your team"
+  box, kept in the browser like Follow, would pick exactly the events that team is at,
+  which location cannot do for a team traveling to an event. Not requested; the owner said
+  only that the site does not know the team number.
+
+### F-16. Item 4: the event rows layout is approved; no "Show more" button
+
+- **Owner's words:** "I do like the other events running now layout. It gets most of the
+  correct information that you would want in a compact format. There should not be a 'Show
+  more' button. The most events we can possibly have is about 50 and that just fits on a
+  page with enough scrolling."
+- **Change:** all event rows are shown; the twelve-row limit and the "Show all N" button
+  are removed from item 4.
+
+### F-17. Item 4: include events starting in the next three or four days
+
+- **Owner's words:** "Midweek you may have an event running overseas but if you're in the
+  U.S. you're probably going to want to see the events that are coming up next weekend. It
+  might make sense to include in this all events that are either running or are going to
+  start in the next 3 or 4 days."
+- **Change:** in season the page lists every event that is being played and every event
+  that starts within the window, in one list. An event that has not started shows its
+  start day in place of its stage, and its card shows the Top 10 by EPA of its registered
+  teams and "Schedule not posted yet" or its first matches.
+- **To settle when applying (my suggestion):** the window is four days. From Tuesday on it
+  reaches Saturday; on Monday it reaches Friday, when most events start.
+- **Effect on the page's states:** "No events running" (one card for the next event)
+  applies only when nothing is being played or starts within the window. "One to three
+  running events" and "Four or more" merge into one layout: three or four cards (F-15),
+  then rows.
+
+### F-18. Item 4: the home page must not run code on the server for each open page
+
+- **Owner's words:** "Why does an open homepage download 13 KB a minute with 38 events
+  running? It seems like we are going to have to be careful about the rate at which this
+  refreshes the server and how the server bit is implemented. Have you given that any
+  thought about how to make this be inexpensive? Remember the design as it is so far for
+  most high traffic screens has a static file that is basically being served for free by
+  Cloudflare. It gets updated periodically. I don't want to be in a position where we're
+  running code on the server every time a user's on page and we're running code once a
+  minute."
+- **What the spec has today, in two parts:**
+  1. *The data.* The home page reads one prepared file, static, served by Cloudflare like
+     the site's other prepared files. 13 KB is that file's compressed size with 38 events;
+     the page re-reads it each minute. No server code runs for these reads.
+  2. *The refresh request.* The spec also has an open home page ask the mirror's server
+     for a refresh when it loads and with every one-minute re-read. The server does little
+     with most of them (it allows one check every five minutes for the whole site), but
+     every one is a request that reaches the server. This is the part the owner objects
+     to, and the objection is right.
+- **Change:**
+  1. The home page never calls the server. It reads static files only.
+  2. During events the mirror refreshes on its own schedule, not because a page asked.
+     This matches the owner's plan for a server that recalculates continuously on event
+     weekends, and it removes the spec's risk "open home pages become what keeps the
+     refresh going".
+  3. The page re-reads with a conditional request, so an unchanged file costs a few hundred
+     bytes and not 13 KB. Cloudflare answers these from its cache.
+  4. The file is split: one small file of event rows for the whole list, and one small
+     file per event holding that event's card (three recent, three upcoming, top 10). A
+     page reads the rows file and only the three or four cards it shows. The 38-event
+     download stops growing with F-14's top 10 and F-17's upcoming events.
+  5. The "Updated" line keeps its three states from the files' own stamps (last change,
+     last check); it needs no call to the server.
+- **For the owner to decide when applying:** how often the mirror refreshes on its own
+  while events are being played. Today: once an hour, plus a check when an event page
+  asks, at most one every five minutes. This is a cost and freshness trade-off and goes in
+  the spec as a choice with figures. The existing event page's request for a refresh is a
+  separate question; this feedback is about the home page.
+
+### F-20. Item 4: decisions on F-15, F-17 and F-18 (replaces parts of them)
+
+- **Owner's words:** "Why not just fetch the data for all events? … maybe ~200 bytes per
+  card … 40 cards that should only be something like 8kb for all the events? That way you
+  could instantly show any event card in the client and you would only need to generate
+  one file for every active event. The server refreshes the static file, clients fetch
+  periodically with etag to not fetch anything that hasn't changed. That avoids multiple
+  http requests just to show one page. I'm OK with a follow button so long as it is
+  locally. I think getting the events lat long from TBA and then filling in followed
+  events and then nearest events. I think a client side your team box would be good, not
+  sure how to make it discoverable how to set it. Four days for the window."
+- **Decided: one file for the whole home page.** It holds every listed event's row and
+  card. The server rewrites it when something changes; the page re-reads it with a
+  conditional request and downloads nothing when it is unchanged. This replaces point 4
+  of F-18 (the split into a rows file and per-event card files), which is withdrawn: any
+  card opens at once, and the page makes one request.
+- **Size (my estimate, to be measured when applying):** larger than 8 KB, small enough
+  not to matter. The earlier design measured about 13 KB compressed for 38 events with a
+  top 5, about 340 bytes an event. Numbers compress well; team names and event names do
+  not, and a top 10 adds five more names per card. Expect 20 to 25 KB for 40 events with
+  top 10, plus a little for events that have not started. On a busy Saturday some event
+  changes nearly every minute, so the conditional request rarely saves the download then:
+  about 1 to 1.5 MB an hour for a page left open at the busiest, and close to nothing
+  midweek. All of it is served by Cloudflare; none reaches the mirror's server.
+- **Decided: Follow stays, kept in the browser only.**
+- **Decided: cards are filled by followed events first, then the nearest events**, with
+  each event's latitude and longitude taken from The Blue Alliance.
+- **Decided: a "your team" setting kept in the browser.** How a reader finds it is open.
+  **My proposal:** make it the same idiom as following an event. A team page gets the
+  Follow button that event cards have; on the home page, the heading line above the cards
+  carries a small box, "Team #", at its right end. Following a team puts every listed
+  event that team is registered at among the cards, ahead of the nearest events. A reader
+  can follow more than one team. There is then one idea to learn, Follow, and it is
+  visible on every card and team page; no sentence on the page is needed.
+- **Card order (my proposal):** events of followed teams, then followed events, then the
+  nearest events until four cards show. Followed items are never cut off at four.
+- **Decided: the window is four days** (F-17).
+
+### F-21. Item 4: two files, split by how often the data changes (amends F-20)
+
+- **Owner's words:** "Seems like we should not need to download team names and event names
+  repeatedly, perhaps a single file for all events for the week that gets loaded once that
+  contains all team names for each event? That would then change rarely. We would still
+  fetch it regularly, but it would have a matching etag and not download. The principle is
+  separate small data that changes frequently from large data that changes infrequently."
+- **Decided: the home page reads two static files.**
+  1. *The listing file* changes rarely: every listed event's name, place, dates, type,
+     latitude and longitude, webcast, and its registered teams with their names. Loaded
+     once; re-read on the same schedule with a conditional request, which downloads nothing
+     unless a team list or an event detail changed.
+  2. *The live file* changes often: for each listed event its stage, the three recent and
+     three upcoming matches, and the top 10, all by team number, with scores, predictions,
+     ranks, records and EPA. No names.
+- **Effect:** the file that is downloaded again and again holds only numbers, which is
+  where the owner's estimate of about 8 KB for 40 events applies. Sizes of both files are
+  measured when applying (F-19).
+- **The principle, for the whole round:** keep small data that changes often apart from
+  large data that changes rarely. The implementation overview's section on prepared files
+  states it, and the round's other new files (team icons, record boards) are checked
+  against it when applying.
+- **Replaces** F-20's "one file for the whole home page" and its size estimate.
+
+### F-22. Item 4: measured sizes of the two files (answers F-19)
+
+- **Owner's questions:** "Can you make a better estimate for the size of the live file?"
+  and "how big would the listing file be for all events for a weekend?"
+- **How measured (Thu 12-10):** both files were built from the mirror's real 2026 data as
+  they would have stood on Sat 2026-03-21, the busiest day of the season: 38 events being
+  played and 6 more starting within four days, 44 listed. The script is
+  `/tmp/claude-1000/s/692560288724/scratchpad/live_size.py` (to be moved into the spec's
+  evidence folder when applying).
+- **Live file** (per event: stage, three recent matches with teams, win chance and scores,
+  three upcoming with teams, win chance and time, top 10 with record and EPA; by team
+  number): 22 KB raw; **8.4 to 8.7 KB with gzip, 7.2 to 7.4 KB with Brotli.** About 200
+  bytes an event compressed, as the owner estimated. My earlier 20 to 25 KB was wrong. The
+  shipped file adds a few fields left out of the measurement (predicted scores, ranking
+  score, alliance chips), so expect about 9 to 11 KB with gzip.
+- **Listing file** (per event: name, place, dates, type, week, coordinates, webcast, and
+  its teams' numbers and names; 1,623 team entries): 48 KB raw; **19 KB with gzip, 16 KB
+  with Brotli.** Downloaded once, then only when a team list or event detail changes.
+- **How often the live file changes:** on that Saturday its contents differed from the
+  minute before in 566 of the 720 minutes from 05:00 to 17:00 PT. So during a busy day
+  nearly every re-read downloads the file, if the server rewrites it that often. A page
+  left open downloads about 0.4 MB an hour when the server rewrites the file every minute,
+  and about 0.1 MB an hour when it rewrites every five minutes.
+- **Change:** these figures replace the home page figures in item 4, choice 5 and "What
+  this round adds to run".
+
+### F-23. Item 4: following a team, and following more than one
+
+- **Owner's words:** "Yes, I think a follow button on team pages might make sense. Although
+  what happens if the user follows multiple teams?"
+- **Decided:** a team page has a Follow button, kept in the browser like following an
+  event.
+- **Proposal for several followed teams (mine, for the owner to confirm):**
+  1. Each followed team's listed event counts as a followed event. Two followed teams at
+     the same event give one card.
+  2. The page shows at most four event cards. Followed events fill them first, events
+     being played before events not yet started; places left over go to the nearest
+     events.
+  3. If more than four events are followed, the rest stay in the list as event rows,
+     pinned to the top of the rows; a tap opens the card, as for any row.
+  4. In a card, a followed team's line is marked, and if the team is outside the top 10
+     its own line is added under the table with its rank, so the reader sees their team
+     without opening the event page.
+  5. The "Team #" box on the home page shows the followed teams as small removable chips,
+     so a reader can see and undo what they follow in one place.
+
+### F-24. Item 4: every event a collapsible row, some open by default (proposal, mockup requested)
+
+- **Owner's words:** "Since we now have all the data locally, how about we just have the
+  design be collapsible card / row for each event, with some number of cards expanded by
+  default based on the logic above? Could that work? Could you show it to me? We could
+  also remember collapsed/open state when the user navigates to/from the page."
+- **Answer:** it can work. With the live file holding every listed event, any row can open
+  into its card without a request. It also removes the page's separate layouts ("one to
+  three events", "four or more", "Your events"): there is one list, and the only question
+  is which rows start open.
+- **What the mockup shows:** one list of every event being played or starting within four
+  days; each a row that opens into a card (three recent, three upcoming, top 10 on one
+  line per team); up to four open at first (followed teams' events, followed events,
+  nearest); Follow on each row; a "Team #" box with removable chips; open and closed state
+  and follows remembered in the browser; no "Show more"; no explanatory text.
+- **Status:** mockup built Thu 12-10 from real data for Sat 2026-03-21 10:30 AM PT (44
+  events): `mockups/final/home-collapsible.html`, pictures `images/home-collapsible-*.png`
+  (desktop and phone, default state; desktop with every row closed; phone after toggling).
+  Not in the spec until the owner decides.
+- **Found while building, which changes F-20:** The Blue Alliance has no latitude or
+  longitude for any of the 44 events (nor a postal code or address for the 2026 events
+  checked; 2019casj also has no coordinates). It gives city, state or province, and
+  country. So "nearest" cannot use coordinates from The Blue Alliance. The mockup uses the
+  center of each event's city. The design needs a source for that: a table of city
+  coordinates built into the site (for example GeoNames, a free public list), looked up
+  when an event is first read, about 230 events a season. City-level precision is enough
+  for "nearest", since the reader's own location from the IP address is no finer.
+- **Measured in the mockup:** a closed row is 56 px tall on a computer and 152 px on a
+  phone; an open card is about 475 px on a computer and 950 to 1,150 px on a phone. With
+  four cards open the page is 4,600 px tall on a computer and 10,750 px on a phone; with
+  all rows closed, 2,934 px on a computer.
+- **Points for the owner from the mockup (mine):**
+  1. On a phone four open cards put the list of other events about four screens down.
+     Opening fewer by default on a phone (one or two) may read better.
+  2. The heading says "Events running now (38)" while the list also holds the 6 events
+     that start within four days; the heading needs a name that covers both.
+  3. Following a team changes which rows are open only at the next visit, so rows do not
+     jump while the reader is looking at them.
+  4. Team 6238 was at no event that week, so the followed-team rule opens nothing in the
+     pictures; the four open cards are one followed event and the three nearest.
+- **If adopted, replaces** the card and row layouts of item 4, F-15's and F-23's card
+  rules (kept as the rule for which rows start open), and the "Country, State and
+  District filters" above the rows.
+- **Decided: the filters go.** "Agreed, filtering probably can go. With only 40 events max
+  per week filtering isn't that much better than just making it fast to scan the list."
+  The home page has no Country, State or District filters and remembers none; the fallback
+  in F-15 ("events matching the remembered filters") is withdrawn. The list must be quick
+  to scan by eye.
+
+### F-25. Item 4: the collapsible design is adopted, with a shorter card
+
+- **Owner's words:** "I like this, only changes I would make is to move the Webcast link
+  and remove the 'Open event page' link to make the card shorter and then also only show
+  top 8 teams to also make card shorter."
+- **Decided:** the collapsible list of F-24 is the design of the home page in season.
+- **Change 1:** the card has no foot line. "Open event page" is removed; the event's name
+  in the row is already the link to its page.
+- **Change 2:** the Webcast link moves out of the foot. **Where to (my reading, the owner
+  did not say):** into the row itself, beside the event's name, as the small Webcast quick
+  link of item 9 with its green dot while the event is being played. It is then visible
+  on closed rows too.
+- **Change 3:** the table is the **Top 8** by rank, not the top 10 (and Top 8 by EPA for
+  an event with no ranking yet). This replaces F-14's top 10. Eight is also the number of
+  alliance captains at most events.
+- **Also affects:** the live file is a little smaller than measured in F-22; the mockup
+  and pictures; a followed team outside the top 8 still gets its own line under the table.
+
+### F-26. Item 4: the row's latest result shows the teams; "Rank 1" is dropped
+
+- **Owner's words:** "The Latest result doesn't really make sense. I think you need to show
+  the team numbers that won. Maybe drop 'Rank 1' since that doesn't change much and just
+  have a bit more space to show the latest result."
+- **Change 1:** the event row has no "Rank 1" column. The ranking is in the open card.
+- **Change 2:** the row's latest result uses the freed width to show who played: the match
+  name, the red alliance's three team numbers and score, the blue alliance's score and
+  three team numbers, with the winning alliance and its score in bold.
+- **How it is drawn (my proposal):** one line on a computer, "Quals 51  2926 3218 1595
+  **208** – 122 6443 4513 3876", red numbers on the light red ground and blue on the light
+  blue ground the match tables use, winner bold, and the small check or cross for the
+  site's prediction kept at the end. On a phone the same content takes two short lines,
+  red over blue, as the phone match row does.
+- **Also affects:** the mockup and pictures; the row's columns become Event, Progress,
+  Latest result, Next.
+- **Owner's question:** "Will all that info fit in the one line?"
+- **Answer (estimated from the mockup's widths, not yet drawn):** only just at 1280 px,
+  and not below it. On one line the result needs about 470 px: match name 60, six team
+  numbers of up to five digits about 46 each, two scores about 34 each, the prediction
+  mark about 56. With the other columns (event name and place about 340, progress 170,
+  next 230, chevron and Follow 64) the row comes to about 1,275 px against 1,248 px of
+  page width. A playoff name ("Playoff Match 11") adds about 45 px more, and a laptop
+  window or tablet near 1,024 px has no chance.
+- **Revised proposal (mine), replacing "one line on a computer":** stack the result red
+  over blue inside the row at every width. The row is already two text lines tall (event
+  name over place, 56 px), so a two-line result adds no height. Stacked, it needs about
+  290 px: the match name at left, then red's three numbers and score over blue's three
+  numbers and score, winner bold, the prediction mark at the right. That fits at 1,024 px
+  as well, and it is the same drawing as the phone match row, so a reader learns one
+  shape.
+
+### F-27. Item 4: the row's latest result is one line showing the winning alliance (settles F-26)
+
+- **Owner's words:** "I like it, but just not sure how it looks." Then: "Don't stack the
+  result." "Maybe just show the winning alliance?" "The additional info is available in
+  the expanded view."
+- **Decided:** the row's latest result is one line: the match name, the winning alliance's
+  three team numbers on that alliance's color, the score with the winner's first and in
+  bold ("**208**–122"), and the check or cross for the site's prediction. The losing
+  alliance's teams are not in the row; the open card has them. The stacked drawing
+  proposed in F-26 is withdrawn.
+- **Checked in the mockup (Thu 12-10):** it fits on one line at 1,280 px and at 1,024 px,
+  and on a phone it fits the row's "Last" line; the phone page does not scroll sideways.
+- **The mockup now shows F-25, F-26 and F-27 together:** no Rank 1 column, the one-line
+  result, Top 8, the Webcast link beside the place under the event's name with its green
+  dot, no foot line. Its heading reads "Events this week (44)", my stand-in for a heading
+  that covers events being played and events about to start; the owner has not chosen the
+  wording. With four cards open the page is 4,242 px tall at 1,280 px (4,602 before).
+  Pictures `home-collapsible-desktop.png` and `home-collapsible-phone.png` are retaken;
+  the all-closed and toggled pictures still show the earlier version.
+
+### F-19. Item 4: figures to restate
+
+- With F-14, F-17 and F-18 the spec's figures for the home page (13 KB a minute, under
+  1 KB with one event) are replaced by measured sizes of the rows file and one card file,
+  and by the cost of an unchanged re-read.
 
 ## For the owner's review of items 4 to 17
 
@@ -68,6 +431,24 @@ record boards is not written yet; the spec's item 3 now lists what it must take 
 6. **Two icons mockups are 6 pixels wider than a phone** (`icons/event-insights.html`,
    `icons/teams-table-page5.html`), from tooltip parts copied from the live site. It does
    not show in the pictures. The build must not copy it.
+
+7. **Home page (item 4), settled by me when applying, for the owner to overrule:**
+   - The heading is "Events this week (N)".
+   - Four rows start open on a phone as on a computer; the list of other events then
+     starts about four screens down.
+   - When more than four events are followed, the first four start open and the rest are
+     rows pinned to the top (the mockup does not draw this).
+   - The two stamps of the Updated line are in the live file, not a file of their own.
+   - "Nothing listed" keeps the first design's next-event card, with a Top 8; its picture
+     still shows a Top 5.
+   - The old in-season mockup states and their pictures (`final-home-one-*`,
+     `final-home-busy-*`, `home-busy-expanded-phone`, `home-one-*`, `home-busy-*`) are no
+     longer used by the spec and are left in the folder.
+8. **Home page: the check that the design rests on.** Which Cloudflare feature hands the
+   visitor's approximate place to the page on the mirror's plan is believed, not checked.
+   The spec says what happens without it (no "nearest"; follows only).
+9. **Choice 5 is new.** It was "where the home page data comes from" and is now "how often
+   the mirror refreshes while events are being played", recommended every five minutes.
 
 ## Applied feedback (the record)
 

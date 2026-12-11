@@ -56,7 +56,7 @@ Approving an item approves the fixes it describes. The operating cost of each it
 | 1 | Alliances and playoffs before the first playoff match | The Alliances and Playoff Matches tabs appear when qualifications end; the Alliances tab shows whatever alliances The Blue Alliance has posted, whether they arrive one pick at a time or all at once, within about five minutes of the posting while anyone has the event's page open (within the hour otherwise); each alliance's chance to win the event appears once all are formed | [1](#1-alliances-and-playoffs-before-the-first-playoff-match) |
 | 2 | The API page says no key is required | A plain API page at `/docs/api` saying no key is needed, how to fetch a whole event in two requests, what changed in the API in June 2026, and where to ask questions (GitHub issues). Not at `/api`, which the framework reserves | [2](#2-the-api-page-says-no-key-is-required) |
 | 3 | Help on every page | One help button (a question-mark icon) per tab and on the match page opens a short panel that explains what is on the page. On a phone the tab row scrolls and shows that it scrolls | [3](#3-help-on-every-page) |
-| 4 | Home page shows what is happening now | Each running event with recent matches, upcoming matches and the top 5, or the next event, or the season ahead | [4](#4-home-page-shows-what-is-happening-now) |
+| 4 | Home page shows what is happening now | One list of every event being played or starting within four days; each row opens into a card with recent matches, upcoming matches and the top 8. Rows for followed teams, followed events and the nearest events start open. Before the season, the season ahead | [4](#4-home-page-shows-what-is-happening-now) |
 | 5 | Team icons before team numbers | Every team list shows the team's avatar before its number; sorting never waits for icons | [5](#5-team-icons-before-team-numbers) |
 | 6 | Team icons on the bubble chart | Both bubble charts draw teams as their icons, with a Show team icons checkbox under the chart, ticked by default | [6](#6-team-icons-on-the-bubble-chart) |
 | 7 | NorCal and SoCal filters | The District filter gains NorCal and SoCal from 2026 on, and California team pages gain a NorCal or SoCal rank card | [7](#7-norcal-and-socal-filters) |
@@ -80,7 +80,7 @@ The list follows the item numbers; it is an index, not a ranking.
 2. [How firm the staying statement is (item 2)](#choice-2-how-firm-the-staying-statement-is-item-2): an intention without a date, as written.
 3. [Help button with a word or icon alone (item 3)](#choice-3-help-button-with-a-word-or-icon-alone-item-3): decided Thu 12-10, the icon alone.
 4. [Five confusing things on the site (item 3)](#choice-4-five-confusing-things-on-the-site-item-3): fix the Breakdown colors and the key line; the help text explains the other three.
-5. [Where the home page data comes from (item 4)](#choice-5-where-the-home-page-data-comes-from-item-4): one new prepared file holding what the home page shows.
+5. [How often the mirror refreshes while events are being played (item 4)](#choice-5-how-often-the-mirror-refreshes-while-events-are-being-played-item-4): every five minutes.
 6. [How the Teams page gets its team icons (item 5)](#choice-6-how-the-teams-page-gets-its-team-icons-item-5): one season picture of every icon.
 7. [NorCal and SoCal before 2026 (item 7)](#choice-7-norcal-and-socal-before-2026-item-7): nothing before 2026, with a one-line explanation.
 8. [The FIRST link at offseason events (item 9)](#choice-8-the-first-link-at-offseason-events-item-9): show it whenever The Blue Alliance has a FIRST code.
@@ -104,9 +104,11 @@ the mirror keeps refreshing both.
 |---|---|---|
 | Past-season reprocess of every season from 2002 to 2025 (items 5, 9, 12, 15, 16) | Once after the round ships: about 24 runs, one season each. While a run lasts, the hourly refresh, the nightly sweep, the daily team list update and the daily clean-up of old files are paused, and an event page's request for a refresh is answered "busy". One past-season run measured on Tue 2026-07-21 took about 5 minutes for the season itself (3 minutes of that fetching from TBA), followed by a re-render of the current season (85 to 89 seconds each on Tue 12-08) ([RIG.md, measured production timings](../rig/RIG.md)). The length for each season, and for 2017 to 2024, which must fetch from TBA again, is not measured | Past seasons keep today's match names, show no alliance chips or FIRST links, keep 0-0-0 offseason records and placeholder icons, and 2017 to 2024 stay slow. A run during an event delays that event's results until it ends |
 | Reprocess of the live seasons | Once after the round ships | New stored fields (time zone, playoff format, FIRST code, webcasts, city) stay empty on events whose data at TBA has not changed since |
-| Home page file (item 4) | Rewritten at each refresh that finds a change; an open home page reads it once a minute | The page keeps its last data, and its Updated line says how old it is |
-| Last-check stamp (item 4) | Written by every refresh check, whether or not anything changed | The home page cannot tell "no new results" from "not checked" |
-| An open home page asks for a refresh (item 4) | When it loads and with each one-minute re-read while an event is running; the server allows at most one check every five minutes for the whole site | Home page data during an event can be up to an hour old |
+| Home page's live file (item 4) | Rewritten at each refresh check while events are being played (choice 5); an open home page re-reads it once a minute and downloads it only when it changed | The page keeps its last data, and its Updated line says how old it is |
+| Home page's listing file (item 4) | Rewritten when a listed event's team list or details change | New teams or events are missing from the home page until the next rewrite |
+| Scheduled refresh while events are being played (choice 5) | Every five minutes under the recommended option, in place of today's hourly check during those hours | Home page data during an event can be up to an hour old |
+| City coordinates table (item 4) | Built into the site once; a new event city is added when item 17's checks report one missing | An event in an unknown city is never among the "nearest" |
+| Cloudflare setting that hands the visitor's approximate place to the page (item 4) | Set once | No "nearest" events; rows start open for follows only |
 | Avatar fetch from TBA (items 5, 6) | Daily, one request per event of each live season (about 590 a day while two seasons are live), and once a week a full fetch of every event. Runs beside the nightly sweep, outside the refresh, so it never delays results | Icons stay as last built; teams new that day show the placeholder |
 | Removing an avatar FIRST has taken down (item 5) | On request | Rerun the avatar fetch (live seasons) or reprocess that season. Otherwise it stays up to two weeks on current pages and for ever on that season's pages |
 | FRC Colors fetch (item 14), a new outside dependency kept by one person | Daily, one request. A bad answer (empty, reshaped, under 2,000 teams, or a malformed color) is ignored | Colors freeze at the last good copy; new teams stay light blue; the credit line stays |
@@ -143,12 +145,15 @@ Names a Statbotics user would not already know. Others are defined where first u
   stored data and prepared files from TBA.
 - **Being played**: an event is being played when its dates, in its own time zone, include
   today, in any season.
-- **Running event**: an event of the current season that is being played. Only running
-  events appear on the home page.
+- **Listed event**: an event of the current season that is being played or starts within
+  four days. The home page lists these in season.
+- **Listing file** and **live file**: the two prepared files the home page reads; the
+  first holds names and details that change rarely, the second the numbers that change at
+  each refresh.
 - **Help button**: the blue question-mark icon at the right end of a tab's first title
   line; it opens the **help panel** for that tab.
-- **Event card**: one event's full block on the home page; an **event row** is its
-  one-line summary, used when four or more events are running.
+- **Event row**: one listed event's line on the home page; it opens into the **event
+  card**, which adds recent matches, upcoming matches and the Top 8.
 - **Phone match row**: the phone drawing of one match, two lines tall, red over blue,
   defined in item 12.
 - **Win prediction cell**: the colored cell at the right of a match row that names the
@@ -582,10 +587,8 @@ Teams and Read Blog buttons; the picture goes.
 Under it a heading says what the page shows, and on the right the Updated line. The page
 reads new data every minute while open, without reloading or losing the reader's place.
 
-**The Updated line.** While an event is running, an open home page asks the mirror to
-refresh when it loads and with each one-minute re-read; the mirror allows at most one check
-every five minutes for the whole site. (Today an event page asks once, when it loads.) The
-line then shows one of three states:
+**The Updated line.** The line shows one of three states, worked out from two stamps the
+live file carries (the last change and the last check), with no call to the server:
 
 - Green, "Updated 11:31 PM, 2 min ago": the page's data changed recently.
 - Amber, "Checked 2 min ago. No new results for 47 min.": shown when no result has arrived
@@ -601,7 +604,8 @@ their number, their types and places; each line opens the Events page for that w
 "At a glance" block with events by type, teams by country and the Championship, and the
 first five events. The second block shows the top 10 teams by projected EPA, as Normalized
 EPA, each with its first event; and last season's champions and top 5. No sentence
-explains the projection on the page; the home page's help panel does.
+explains the projection on the page; the home page's help panel does. You approved this
+state on Thu 12-10.
 
 | Desktop | Phone |
 |---|---|
@@ -610,113 +614,188 @@ explains the projection on the page; the home page's help panel does.
 *Proposed, finished page: the preseason state with the mirror's real 2027 data on
 Tue 12-08. The phone picture shows the first two screens.*
 
-**One to three running events**: each gets an event card with its name, place, dates,
-teams, type, stage ("Quals 44 of 54") and a Follow button; a thin bar fills as
-qualification matches are played. Three parts follow, side by side on a computer and
-stacked on a phone: Recent matches (the last three with a result), Upcoming matches (the
-next three, with TBA's estimated start, which moves later when the event runs late), and
-the Top 5 by rank with each team's record and EPA. At the foot of the card: the last
-result, a Webcast link when the event has one, and "Open event page".
+**In season: one list of events.** The page lists every **listed event**: each event of
+the current season that is being played or starts within four days. Midweek, when only an
+overseas event is being played, the list already holds the coming weekend's events. The
+heading is "Events this week (44)", with the number of listed events.
+
+Each listed event is an **event row** that opens into an **event card**. Tapping the row
+opens or closes it; a chevron at its left end shows which.
+
+- **The event row** shows the event's name and place, a Webcast link when the event has
+  one (with a green dot while it is being played), its stage with a thin bar that fills as
+  qualification matches are played ("Quals 51 of 54", "Alliance selection", "Playoffs"),
+  the latest result, what is next ("Quals 52 at 10:33 AM", "Break, Quals 14 at 11:01 AM",
+  "Playoffs about 10:51 AM"), and a Follow button. The event's name is the link to its
+  page.
+- **The latest result** is one line: the match name, the winning alliance's three team
+  numbers on that alliance's color, the score with the winner's first and in bold
+  ("**208**–122"), and a check or cross for the site's prediction. The losing alliance's
+  teams are in the card.
+- **The event card** adds three parts under the row, side by side on a computer and stacked
+  on a phone: Recent matches (the last three with a result), Upcoming matches (the next
+  three, with TBA's estimated start, which moves later when the event runs late), and the
+  **Top 8 by rank**, one line per team: rank, icon, number, name, record and EPA. The rank
+  is the event's official qualification ranking. The card has no foot line.
+- **An event that has not started** shows its start day ("Starts Wed") in place of its
+  stage. Its card shows the Top 8 by EPA of its registered teams and "Schedule not posted
+  yet", or its first matches once the schedule is posted.
+
+There is no "Show more" button and there are no filters: a week has at most about 50
+events, and the list is built to be scanned by eye.
 
 | Desktop | Phone |
 |---|---|
-| ![](2026-12-07-community-round-1/images/final-home-one-desktop.png) | <img src="2026-12-07-community-round-1/images/final-home-one-phone.png" width="300"> |
+| ![](2026-12-07-community-round-1/images/home-collapsible-desktop.png) | <img src="2026-12-07-community-round-1/images/home-collapsible-phone.png" width="300"> |
 
-*Proposed, finished page, sample data: the FIRST Israel Off Season as the mirror held it
-on Mon 12-07 at 11:31 PM. Under your decision the page would not show this 2026 event now;
-it stands in for any running event. The line "Quals 41, score not posted yet" ships as
-"Quals 41, result not in yet".*
+*Proposed, working mockup, rebuilt from real 2026 data as on Sat 03-21 at 10:30 AM PT: 38
+events being played and 6 starting within four days. The reader is near San Jose and
+follows team 6238 and the PNW District SunDome Event. Four rows start open: SunDome
+(followed), then the three nearest. The phone picture shows the first two screens. Not
+drawn: alliance chips on playoff rows.*
 
-**Four or more running events**: the reader's followed events come first as event cards
-under "Your events"; the others follow as event rows, alphabetical, each with its stage
-and bar, latest result, the team at rank 1 and what is next ("Break, Quals 15 at 11:00
-AM"). The site's Country, State and District filters sit above the rows and are
-remembered, so a Michigan reader who picks FIM sees the FIM events on every visit. Twelve
-rows show at first; tapping a row opens its event card under it.
+![](2026-12-07-community-round-1/images/home-collapsible-all-closed-desktop.png)
 
-| Desktop | Phone |
-|---|---|
-| ![](2026-12-07-community-round-1/images/final-home-busy-desktop.png) | <img src="2026-12-07-community-round-1/images/final-home-busy-phone.png" width="300"> |
+*Proposed, desktop: the same page with every row closed, the whole week on one screen and
+a half.*
 
-*Proposed, finished page, rebuilt from real 2026 data as on Sat 03-21 at 10:30 AM, when 38
-official events were running and the reader follows two. Two things ship differently: the
-"Show More" button under the rows reads "Show all 36", and the Buckeye Regional's Playoff
-Match rows carry alliance chips. The phone picture shows the first two screens.*
+**Which rows start open.** Up to four, chosen in this order:
 
-On a phone an event row becomes a short block; opening one during a break shows a note
-above Upcoming matches, so the reader knows the field stopped on purpose.
+1. Listed events that a followed team is registered at.
+2. Followed events.
+3. The listed events nearest the reader, until four are open.
 
-<img src="2026-12-07-community-round-1/images/home-busy-expanded-phone.png" width="300">
+Events being played come before events not yet started within each step. If the reader
+follows more than four events, the first four start open and the rest are rows pinned to
+the top of the list. Under those, every other listed event follows in alphabetical order.
 
-*Proposed, phone: an event row opened during a break. This picture predates the finished
-pages: its match rows ship as the phone match row in the pictures above (one Win Pred
-cell, the start time in the Scores column); its times ship in 12-hour form ("Break until
-about 11:30 AM"); and team icons are not drawn in its Top 5.*
+**Follow.** A reader follows an event with the Follow button on its row, and a team with
+the same button on the team's page or by typing its number in the "Team #" box at the
+right end of the list's top line. Followed teams show beside the box as small chips with
+an × to remove them. A reader can follow several teams. Follows are kept in the reader's
+browser only; there are no accounts and nothing is sent to the mirror. In a card, a
+followed team's line in the Top 8 is marked; a followed team outside the top 8 gets its
+own line under the table with its rank. Following a team changes which rows start open at
+the next visit, so rows do not move while the reader is looking at them.
 
-**No events running**, in season: an event card for the next event to start (as on
-Mon 2027-02-22) shows its name, place, dates, week and district, "Starts in 6 days", a
-Top 5 by EPA of its registered teams, "At a glance" (teams; strength, its place among the
-season's events by Top 8 EPA, the EPA of each event's 8th-best team; events that week;
-whether the schedule is posted) and the next five events.
+**Remembered.** The page remembers, in the browser, which rows the reader opened and
+closed. Coming back to the page, or returning from an event page, shows the same rows
+open. A reader's own opening or closing of a row overrides the starting rule for that
+event.
+
+<img src="2026-12-07-community-round-1/images/home-collapsible-toggled-phone.png" width="300">
+
+*Proposed, phone: the reader has closed the SunDome card; the three nearest stay open.*
+
+**Nearest, without asking for location.** The page never asks the browser for the
+reader's location. The site is served through Cloudflare, which works out each visitor's
+approximate place from their internet address at no charge and can hand it to the page
+with no code running on the mirror's server. The page uses it in the browser only, to
+sort events by distance; it is not stored or sent anywhere. Each event's place comes from
+a table of city coordinates built into the site, looked up from the city, state and
+country that TBA gives: TBA publishes no latitude or longitude for events (checked for all
+44 events in the pictures). City precision is enough, since the reader's place is no
+finer. This rests on a belief not yet checked: which Cloudflare feature delivers the
+visitor's place to the page on the mirror's plan. If none does, step 3 is dropped and a
+reader who follows nothing sees every row closed, in alphabetical order.
+
+**Nothing listed**, in season (no event being played or starting within four days): an
+event card for the next event to start shows its name, place, dates, week and district,
+"Starts in 6 days", the Top 8 by EPA of its registered teams, "At a glance" (teams;
+strength, its place among the season's events by Top 8 EPA, the EPA of each event's
+8th-best team; events that week; whether the schedule is posted) and the next five events.
 
 | Desktop | Phone |
 |---|---|
 | ![](2026-12-07-community-round-1/images/final-home-none-desktop.png) | <img src="2026-12-07-community-round-1/images/final-home-none-phone.png" width="300"> |
 
-*Proposed, finished page: no events running, as on Mon 2027-02-22. "124th of the 190
-events with teams listed": 2027 has 224 events in the mirror, of which 34 have no teams
-yet and cannot be placed.*
+*Proposed, finished page: nothing listed, as on Mon 2027-02-22. The picture shows a Top 5;
+it ships as a Top 8. "124th of the 190 events with teams listed": 2027 has 224 events in
+the mirror, of which 34 have no teams yet and cannot be placed.*
+
+**How the page gets its data.** The home page reads two prepared files and never calls the
+mirror's server. Both are served by Cloudflare like the site's other prepared files.
+
+| File | Holds | Changes | Size for the 44 events pictured |
+|---|---|---|---|
+| **Listing file** | Each listed event's name, place, dates, type, coordinates and webcast, and its registered teams with their names | Rarely: when a team list or an event detail changes | 48 KB; 19 KB compressed |
+| **Live file** | Each listed event's stage, three recent and three upcoming matches and its ranking, by team number, with scores, predictions, records and EPA; no names. Also the two stamps of the Updated line | At each refresh during events | 22 KB; 8.4 to 8.7 KB compressed as measured, about 9 to 11 KB with the fields the measurement left out |
+
+The page re-reads both files once a minute while open, with a conditional request: a file
+that has not changed downloads nothing. The rule behind the split, which the round's other
+new files follow too: small data that changes often is kept apart from large data that
+changes rarely. On the busiest Saturday of 2026 the live file's contents differed from the
+minute before in 566 of 720 minutes, so how much a page left open downloads depends on how
+often the mirror refreshes (choice 5): about 0.1 MB an hour at a refresh every five
+minutes. Because every listed event's card is already in the live file, any row opens at
+once.
 
 ### Why this design
 
-- Rank comes first in the Top 5 because rank decides alliance selection; EPA beside it
-  shows which leaders are strong and which had a weak schedule.
-- Event rows above four running events keep the page from becoming a wall of 38 cards,
-  while still showing the latest result, rank 1 and the next match directly.
-- Followed events and remembered filters get a reader to their own event without accounts.
+- One list with rows that open replaces separate layouts for a quiet week and a busy
+  week: the page is the same shape every day of the season.
+- A week has 20 to 40 events and a reader cares about two to four. Follow, followed teams
+  and nearness pick those without accounts and without asking for location.
+- The Top 8 is by rank because rank decides alliance selection, and eight is the number
+  of alliance captains at most events; EPA beside it shows which leaders are strong and
+  which had a weak schedule.
+- The row shows only the winning alliance, so the latest result fits on one line at every
+  width; the card has the rest.
 - The event card is too narrow for the full match table, so its matches use the phone
   match row at every width.
 - The Updated line tells a delayed field apart from a mirror that cannot check.
+- The page costs the mirror's server nothing however many people leave it open.
 
 ### Edge cases
 
-- **Schedule not posted**: stage "Not started"; "No matches played yet"; "Schedule not
-  posted yet"; the table becomes Top 5 by EPA.
-- **Alliance selection**: stage "Alliance selection"; Upcoming matches reads "Then alliance
-  selection. Playoffs start about 12:30 PM."; the Top 5 keeps the final qualification
-  ranking. In the playoffs it is titled Top 5 after quals.
+- **Schedule not posted**: stage "Not started"; "No matches yet"; "Schedule not posted
+  yet"; the table is the Top 8 by EPA.
+- **Alliance selection**: stage "Alliance selection"; next reads "Playoffs about 12:30
+  PM"; the Top 8 keeps the final qualification ranking. In the playoffs it is titled Top 8
+  after quals.
 - **After the final**: stage "Finished"; Upcoming matches becomes the winning alliance; the
-  event leaves the page when its last day ends in its own time zone.
-- **Overnight**: the break note gives the day, "Break until Tue 8:00 AM".
+  event leaves the list when its last day ends in its own time zone.
+- **Overnight**: next gives the day, "Break until Tue 8:00 AM".
 - **A match played but not yet scored**: "Quals 41, result not in yet" stays among Recent
   matches until three later matches have results, then drops out.
-- **Several events share the next start date**: up to three cards, then event rows. After
-  the season's last event: "No more 2027 events are scheduled." with a link to the season.
-- **Long names**: event names wrap to two lines on a card and end in "…" on a row; team
-  names in a Top 5 end in "…".
-- **Offseason events of the current season** are running events, with their real records
-  (item 15). Events of an earlier year never appear, even while being played after the
-  rollover; their pages still work from Events and search.
+- **After the season's last event**: "No more 2027 events are scheduled." with a link to
+  the season.
+- **Long names**: event names end in "…" on a closed row and wrap on an open one; team
+  names in a Top 8 end in "…".
+- **Offseason events of the current season** are listed like any other, with their real
+  records (item 15). Events of an earlier year never appear, even while being played after
+  the rollover; their pages still work from Events and search.
 - **A canceled event** that keeps its dates shows as Not started and leaves with its
-  dates; a followed event that no longer exists drops out of Your events.
+  dates; a followed event that no longer exists drops out.
+- **A followed team at no listed event** opens nothing; its chip stays beside the box.
+- **A city the coordinate table does not have**: the event is left out of the nearest
+  step and stays in the alphabetical list.
+- **A reader on a phone network** may be placed hundreds of miles off; Follow overrides
+  nearness.
 - **The browser cannot store choices** (storage blocked, a private window, or Safari after
-  a week away from the site): Follow works for the visit, and choices may be forgotten.
+  a week away from the site): Follow and open rows work for the visit and may be forgotten.
 - **Times** appear in the reader's own clock, in the 12-hour form the site uses.
 
 ### Risks
 
-- An open home page downloads about 13 KB a minute at the busiest (38 events running), and
-  under 1 KB a minute with one event (choice 5).
-- The page decides which events are running from their dates and time zones, so it never
-  shows a finished event as running, even when no refresh has run overnight.
-- Depends on items 5, 9, 12 and 15, and on the last-check stamp, a new record the refresh
-  writes at every check, which the amber states need.
-- Open home pages become what keeps the refresh going in a competition week.
-- Not known: how the mirror behaves in a competition week with the home page as the page
-  most people open; whether the projected Normalized EPA in the preseason top 10 reads
-  oddly beside the Teams page, which shows Unitless EPA for 2027.
+- How fresh the page is depends only on how often the mirror refreshes on its own
+  (choice 5); no reader's page can hurry it.
+- The page decides which events are listed from their dates and time zones, so it never
+  shows a finished event as being played, even when no refresh has run overnight.
+- Nearness rests on Cloudflare handing the visitor's place to the page, which is believed
+  and not yet checked on the mirror's plan; without it the starting rule falls back to
+  follows only.
+- A new table of city coordinates is built into the site; a new event city missing from
+  it is found by item 17's checks.
+- Depends on items 5, 9, 12 and 15.
+- Not known: how the page feels on a real phone with four cards open (the list of other
+  events then starts about four screens down); whether the projected Normalized EPA in the
+  preseason top 10 reads oddly beside the Teams page, which shows Unitless EPA for 2027.
 
-Mockup: [home.html](2026-12-07-community-round-1/mockups/final/home.html).
+Mockups: [home-collapsible.html](2026-12-07-community-round-1/mockups/final/home-collapsible.html)
+(in season) and [home.html](2026-12-07-community-round-1/mockups/final/home.html)
+(preseason and nothing listed; its other states are superseded). How the two files were
+measured: [live_size.py](2026-12-07-community-round-1/evidence/home-file-sizes/live_size.py).
 
 ## 5. Team icons before team numbers
 
@@ -1233,7 +1312,7 @@ Show all buttons.*
   never passes 50 (the most on any day of 2026 or 2027 was 41); with a week chosen no event
   group passes 50. Without a filter, Upcoming and Completed pass 50 for most of the season,
   which is where the new order and the second button matter.
-- Ongoing follows each event's own dates, the same rule as the home page's running events,
+- Ongoing follows each event's own dates, the same rule as the home page's events being played,
   so the two pages never disagree on the evening of an event's last day.
 
 ### Edge cases
@@ -1737,32 +1816,46 @@ computed figure.
 
 **Not known.** Whether readers still stumble on the three once explained.
 
-### Choice 5: Where the home page data comes from (item 4)
+### Choice 5: How often the mirror refreshes while events are being played (item 4)
 
-**What it is.** In season the home page needs each running event's last three results, next
-three matches and top five teams; before the season, the calendar, top projected teams and
-last season's champions.
+**What it is.** The home page never asks the server for a refresh (your decision,
+Thu 12-10): it reads two static files, and the mirror rewrites the live file on its own
+schedule. This choice is that schedule. It sets how old a score on the home page can be,
+and what the server does all weekend.
 
-**Today.** The site has one prepared file per event, used by the event page, and season
-files. Built from those, one running event costs about 70 KB, but on Sat 2026-03-21, with
-38 events running, the page would load about 3.5 MB before showing anything, too much for a
-phone in a venue.
+**Today.** The mirror checks TBA once an hour. An event page also asks for a check when it
+loads, and the server allows one check every five minutes for the whole site. A check that
+finds a change recomputes the season's EPA and rewrites the prepared files, which took 85
+to 89 seconds on Tue 12-08; while it runs, anything that needs the server (not the
+prepared files) waits 30 to 75 seconds. TBA itself posts a result a median of 204 seconds
+after the match (measured at the 2026 Northern California championship).
 
-**Options.**
+**Options.** Each applies only while some event of a live season is being played; outside
+those hours the hourly check stays.
 
-- **One new prepared file holding what the home page shows** (recommended). A phone
-  downloads about 13 KB a minute with 38 events running and under 1 KB with one; the page
-  shows everything in item 4. To run: the file is rewritten at each refresh that finds a
-  change, and must agree with the event page.
-- **No new file.** Event rows show only the stage, from the season's event list; an event
-  card loads its event's file (60 to 120 KB) only for followed events and opened rows. A
-  busy week no longer shows the latest result, rank 1 and next match on the page.
+- **Every five minutes** (recommended). A score reaches the home page within about five
+  minutes of TBA having it, plus the 85 to 89 seconds of the refresh. The server is busy
+  refreshing about a third of the time on a busy Saturday. A home page left open downloads
+  about 0.1 MB an hour. This is the pace an open event page already produces today.
+- **Every fifteen minutes.** The server is busy about a tenth of the time; scores can be
+  a quarter of an hour old, which is slow for a reader in the stands.
+- **Hourly, as today.** Nothing new to run. Home page scores are up to an hour old unless
+  somebody opens an event page.
+- **Back to back, each refresh starting when the last one ends.** Scores are at most about
+  two minutes behind TBA. The server is refreshing all the time while events are played,
+  so everything that needs the server (the API, past-season fallbacks, filtered record
+  boards) is slow all weekend until the refresh has a server of its own. You have said you
+  expect to pay for that server; it is outside this round ("Problems found on the way",
+  number 8).
 
-**Recommendation.** The new file: it is the only way to show key facts for 38 events on a
-phone in a venue.
+**Recommendation.** Every five minutes: it matches what open event pages already cause,
+without depending on anyone having a page open.
 
-**Not known.** How the mirror behaves in a competition week with the home page as the most
-opened page.
+**Not known.** What a weekend of five-minute refreshes costs to run; it has not been
+measured. Whether TBA is content with a check every five minutes all weekend from one
+client (the checks are conditional requests, which TBA answers cheaply when nothing
+changed). Whether the event page's own request for a refresh is still wanted once the
+mirror refreshes on a schedule; it stays as it is in this round.
 
 ### Choice 6: How the Teams page gets its team icons (item 5)
 
@@ -2059,9 +2152,9 @@ Reviews: [reader](2026-12-07-community-round-1/reviews/review-reader.md),
 | Reprocessing every past season unplanned | In "What this round adds to run", with the one recorded run length |
 | Win Event formula wrong for 2023 | Computed by the mirror with its own predictions |
 | New prepared files outside the site's rules | Implementation overview, "Prepared files" |
-| Home page file stale when TBA is quiet | The page decides state from dates |
-| Updated line could not tell quiet from not checked | Three states, using a new last-check stamp |
-| Home page did not say whether it keeps the refresh going | It asks on load and each re-read (item 4) |
+| Home page file stale when TBA is quiet | The page decides which events are listed from dates |
+| Updated line could not tell quiet from not checked | Three states, from two stamps in the live file |
+| Home page did not say whether it keeps the refresh going | It does not: the mirror refreshes on a schedule (choice 5) |
 | Test plan assumed a missing harness | Overview, "Tests" |
 | Rules written twice | One owner each, overview |
 | Division-alliance championships not designed | Items 1 and 12 |
@@ -2092,9 +2185,9 @@ and the site's match predictions for 2024 to 2026 against the code and live data
 | Blog heading anchors | Help link targets | While linked | Links land at the top of the post |
 | API: added fields for new match names, round and half, California half; alliance field filled | API values | Yes | App authors' programs break |
 | CSV download: `#` first, rows in sort order | Changed file | Yes | Spreadsheets shift |
-| Home page file; last-check stamp; icon pictures and indexes; single team icons; record files; top 100 and Noteworthy files for every past season | Prepared files and records | No | Pages fall back or show placeholders |
+| Home page listing file and live file; icon pictures and indexes; single team icons; record files; top 100 and Noteworthy files for every past season | Prepared files and records | No | Pages fall back or show placeholders |
 | Event time zone, playoff format, FIRST code, dated webcasts, city; alliance lists, chips, rounds, Win Event; team city, postal code and California half | Stored fields | Yes | Their items lose their data |
-| Followed events; home page filters; Show team icons | Remembered in the browser | Per device | Readers lose their choices |
+| Followed events; followed teams; which home page rows are open; Show team icons | Remembered in the browser | Per device | Readers lose their choices |
 
 ## Differences from the site as built
 
@@ -2116,8 +2209,9 @@ Labels that change:
 
 Only what bears on a decision; the rest is in the implementation overview.
 
-- How the mirror behaves in a competition week with the home page as the most opened page
-  (choice 5).
+- What a weekend of five-minute refreshes costs to run (choice 5).
+- Which Cloudflare feature hands the visitor's approximate place to the page on the
+  mirror's plan (item 4, believed available).
 - How the phone layouts feel on a real phone (choices 11 and 12).
 - How long each past-season reprocess pauses the refresh: one run measured on
   Tue 2026-07-21; the length for each season, and for 2017 to 2024, is not measured.
