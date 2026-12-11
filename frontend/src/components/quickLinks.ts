@@ -56,11 +56,17 @@ export function eventLinks(e: LinkEvent, now: Date): QuickLink[] {
 const TEAM_NUMBER_SPAN = 65536;
 const FIRST_TEAM_PAGES_FROM = 2015;
 
-// TBA for every team (a second robot links to its team); FIRST from 2015, never for a
-// second robot, which is not a team at FIRST.
+const FIRST_SEASON = 2002;
+
+// TBA for every team (a second robot links to its team): its season page, or its page with
+// no year when `year` is not a season (the team page's Summary view passes -1). FIRST from
+// 2015, never for a second robot, which is not a team at FIRST.
 export function teamLinks(team: number, year: number): QuickLink[] {
   const base = team % TEAM_NUMBER_SPAN;
-  const links: QuickLink[] = [{ kind: "tba", href: `${TBA}/team/${base}/${year}` }];
+  const season = Number.isInteger(year) && year >= FIRST_SEASON;
+  const links: QuickLink[] = [
+    { kind: "tba", href: season ? `${TBA}/team/${base}/${year}` : `${TBA}/team/${base}` },
+  ];
   if (team < TEAM_NUMBER_SPAN && year >= FIRST_TEAM_PAGES_FROM) {
     links.push({ kind: "first", href: `${FIRST}/${year}/team/${team}` });
   }

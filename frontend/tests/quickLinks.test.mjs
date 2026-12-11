@@ -124,6 +124,8 @@ test("team links: FIRST from 2015 on, none for a second robot", () => {
     "first https://frc-events.firstinspires.org/2015/team/254",
   ]);
   assert.deepEqual(kinds(teamLinks(254, 2014)), ["tba https://www.thebluealliance.com/team/254/2014"]);
+  // The team page's Summary view (the year menu's -1): the team's page with no year.
+  assert.deepEqual(kinds(teamLinks(254, -1)), ["tba https://www.thebluealliance.com/team/254"]);
   // 604B is packed as 604 + (1 << 16).
   assert.deepEqual(kinds(teamLinks(604 + 65536, 2026)), [
     "tba https://www.thebluealliance.com/team/604/2026",
