@@ -3,7 +3,7 @@
 // Import-free, erasable TypeScript: type-only imports are erased, and every
 // dependency comes in as an argument.
 import type { Fetched } from "./fetched";
-import type { ManifestJson, Resolved, ResolveDeps, TeamPart } from "./resolve";
+import type { ManifestJson, ResolveDeps, Resolved, TeamPart } from "./resolve";
 
 export const INDEX_KEY = "manifest";
 export const INDEX_TTL_MS = 60 * 1000;

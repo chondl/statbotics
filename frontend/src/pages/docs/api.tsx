@@ -48,19 +48,18 @@ const CHANGES: { date: string; items: React.ReactNode[] }[] = [
       <>
         <code>district=norcal</code> and <code>district=socal</code> are accepted by{" "}
         <code>/v3/teams</code>, <code>/v3/team_years</code>, <code>/v3/events</code>,{" "}
-        <code>/v3/team_events</code> and <code>/v3/matches</code>: California teams and events
-        in the northern or southern half.
+        <code>/v3/team_events</code> and <code>/v3/matches</code>: California teams and events in
+        the northern or southern half.
       </>,
       <>
         Teams gain <code>city</code>, <code>postal_code</code> and <code>ca_half</code>; team
-        seasons gain <code>ca_half</code> and, for California teams,{" "}
-        <code>epa.ranks.ca_half</code>; events gain <code>ca_half</code>. Its values are{" "}
-        <code>&quot;norcal&quot;</code>, <code>&quot;socal&quot;</code> and <code>null</code>.
+        seasons gain <code>ca_half</code> and, for California teams, <code>epa.ranks.ca_half</code>;
+        events gain <code>ca_half</code>. Its values are <code>&quot;norcal&quot;</code>,{" "}
+        <code>&quot;socal&quot;</code> and <code>null</code>.
       </>,
       <>
-        Events gain <code>timezone</code>, <code>playoff_type</code>,{" "}
-        <code>first_event_code</code>, <code>webcasts</code>, <code>city</code> and{" "}
-        <code>display_status_str</code>.
+        Events gain <code>timezone</code>, <code>playoff_type</code>, <code>first_event_code</code>,{" "}
+        <code>webcasts</code>, <code>city</code> and <code>display_status_str</code>.
       </>,
       <>
         Matches gain <code>display_name</code> (&quot;Playoff Match 4&quot;),{" "}
@@ -68,8 +67,8 @@ const CHANGES: { date: string; items: React.ReactNode[] }[] = [
         <code>blue_alliance</code>. <code>match_name</code> is unchanged.
       </>,
       <>
-        Team events: <code>record.elim.alliance</code> and <code>record.elim.is_captain</code>{" "}
-        are filled in for every team on a playoff alliance.
+        Team events: <code>record.elim.alliance</code> and <code>record.elim.is_captain</code> are
+        filled in for every team on a playoff alliance.
       </>,
     ],
   },
@@ -95,10 +94,10 @@ const Page = () => {
       <h3>All teams at an event, in one request</h3>
       <Request>GET /v3/team_events?event=2026cascmp&amp;limit=1000</Request>
       <p>
-        This returns one record per team at the event: its EPA, the EPA breakdown into auto,
-        teleop, endgame and the season&apos;s scoring parts, its win-loss record and its rank at
-        the event. It replaces one request per team. For the 60 teams at the 2026 FIRST California
-        Southern State Championship the answer is 71 KB, or 10 KB compressed.
+        This returns one record per team at the event: its EPA, the EPA breakdown into auto, teleop,
+        endgame and the season&apos;s scoring parts, its win-loss record and its rank at the event.
+        It replaces one request per team. For the 60 teams at the 2026 FIRST California Southern
+        State Championship the answer is 71 KB, or 10 KB compressed.
       </p>
       <pre>{TEAM_EVENT_EXAMPLE}</pre>
 
@@ -112,8 +111,8 @@ const Page = () => {
         matches: 776 KB, or 95 KB compressed.
       </p>
       <p>
-        Results for single robots, such as which robot climbed, are not in it. The Blue Alliance
-        has them.
+        Results for single robots, such as which robot climbed, are not in it. The Blue Alliance has
+        them.
       </p>
       <p>
         Use any event key in place of <code>2026cascmp</code>. The key is the last part of the
@@ -130,8 +129,8 @@ const Page = () => {
           the answer;
         </li>
         <li>
-          accept compressed answers. Most HTTP libraries do this by default, and it makes match
-          data eight times smaller;
+          accept compressed answers. Most HTTP libraries do this by default, and it makes match data
+          eight times smaller;
         </li>
         <li>make large downloads one request at a time, not many at once;</li>
         <li>
@@ -143,8 +142,8 @@ const Page = () => {
       <p>
         The original Statbotics site, statbotics.io, is offline. FRC Team 6238, the Popcorn
         Penguins, runs this copy of Statbotics. 6238 intends to keep the site and this API running
-        at these addresses in future seasons. If an address or a field has to change, this page
-        will say so first.
+        at these addresses in future seasons. If an address or a field has to change, this page will
+        say so first.
       </p>
 
       <h3>Moving from api.statbotics.io</h3>

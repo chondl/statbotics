@@ -8,6 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 yarn install       # Install dependencies
 yarn dev           # Dev server at localhost:3000
 yarn build         # Production build
+yarn export        # Static export into out/, with the _shell copies (what ships)
 yarn lint          # ESLint
 yarn prettier      # Format with Prettier
 node --test tests/*.mjs  # Unit tests (node:test; modules they import must be import-free, erasable TS)
@@ -37,10 +38,11 @@ Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (c
   - `MatchTable.tsx` — Match listing component
   - `filter.tsx`, `filterBar.tsx`, `filterConstants.tsx`, `multiSelect.tsx` — Filter UI
 
-- **`src/api/`** — Data fetching:
-  - `storage.tsx` — Core fetch function. Tries GCS bucket first, falls back to backend API. Uses IndexedDB (`idb-keyval`) to cache responses client-side with a TTL. Data is zlib-compressed; decompressed with `pako`.
-  - `teams.tsx`, `events.tsx`, `matches.tsx`, `team.tsx`, `event.tsx`, `match.tsx` — Entity-specific fetch wrappers.
-  - `header.tsx` — Fetches site-wide header data.
+- **`src/api/`** — Data fetching (see "Data Flow"):
+  - `storage.tsx` — `readPrepared` (IndexedDB TTL cache over the reader), `readFixed`, `isLiveYear`.
+  - `core/` — the import-free reader, path resolution, `Fetched<T>`, team parts, fetcher paths.
+  - `teams.tsx`, `events.tsx`, `matches.tsx`, `team.tsx`, `event.tsx`, `match.tsx`, `header.tsx` — Entity-specific fetchers.
+  - `serverExceptions.ts` — the only two reads that reach the server (see the tenet).
 
 - **`src/layouts/`** — `siteLayout.tsx` (main nav/footer wrapper), `blogLayout.tsx`.
 
@@ -51,19 +53,76 @@ Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (c
   - `BREAKDOWN_YEARS` — years with full match breakdown support
   - Event name shortening maps and division-to-parent-event mappings
 
+## Tenet: pages read only static files
+
+**A page shows only what it reads from static files that Cloudflare serves.** No page
+asks the mirror's server for data, there is no fallback to the server, and no Cloudflare
+Worker runs on any request a page makes (the site itself is an assets-only Worker with no
+code). A missing file is a defect: the page shows the status line "Could not load this
+page's data" (`src/components/DataStatus.tsx`) and a test or the ship check must catch it.
+Every new design starts from this rule; the public API is not a page and is outside it.
+
+Exactly two exceptions call the server, both in `src/api/serverExceptions.ts`, because
+each filter combination is computed on request:
+
+- `getFilteredNoteworthyMatches`: the Noteworthy tab with a week, region or Comp Level chosen;
+- `getFilteredUpcomingMatches`: the Upcoming Matches tab with a filter chosen.
+
+Unfiltered, both read static files. `tests/guards.test.mjs` fails if a third export is
+added to that module, if `BACKEND_URL` is used outside it and the API pages
+(`pages/docs/api.tsx`, `pages/docs/rest.tsx`), or if `fetch(` appears outside `src/api/`,
+the TBA photo helper in `src/utils.tsx` and the simulation worker. `tests/fetchers.test.mjs`
+reads every file in the declared list `backend/tests/data/prepared_files.json` from a fake
+bucket that throws on any other origin; a page reading a new file adds it to that list.
+
 ## Data Flow
 
-Pages fetch data via `src/api/` functions, which:
-1. Check IndexedDB for a non-expired cached response
-2. Try fetching the compressed blob from GCS (`BUCKET_URL`)
-3. Fall back to the live backend site API (`BACKEND_URL`)
+Pages fetch data via `src/api/` functions, which return a `Fetched<T>`
+(`src/api/core/fetched.ts`): `ok` with the data, `missing` when the file could not be
+read, `not_found` when the file was read and the thing asked for is not in it (a match
+absent from its event file, a team with no entry for a season).
 
-All responses are JSON compressed with zlib (pako-compatible). The frontend decompresses in the browser.
+1. `readPrepared(path, ttl)` in `storage.tsx` checks IndexedDB for a fresh copy.
+2. The reader (`src/api/core/reader.ts`) resolves the logical path
+   (`src/api/core/resolve.ts`): fixed files (`home/…`, `icons/…`) at their own address;
+   a past year under `hist/{epoch}/…` by the epoch rule; a live year through the index
+   `manifest.bin` (`blobs`), and `team/…` through the team part file named in
+   `team_parts`. Every URL is `${BUCKET_URL}/${key}.bin`.
+3. When the bucket cannot be read, a stale IndexedDB copy is served if there is one;
+   otherwise the result is `missing`.
+
+The index and `home/live` are fetched with `cache: "no-cache"`; the reader keeps the index
+in memory for 60 seconds. All files are JSON compressed with zlib (pako-compatible), stored
+as `application/octet-stream` with no `Content-Encoding`; the browser inflates them.
+
+The modules under `src/api/core/`, `src/dates/` and `src/utils/safeStorage.ts` are
+import-free (type-only imports aside), erasable TypeScript so `node --test` loads them
+directly; their dependencies come in as arguments.
+
+## Static export and hosting
+
+The site is a static export: `yarn export` (`NODE_ENV=production next build`, then
+`scripts/postexport.mjs`) writes `out/`, hosted at Cloudflare as an assets-only Worker
+(`wrangler.toml`). Rules for every page:
+
+- No `getServerSideProps`, `getStaticProps`, `getStaticPaths`, API routes, middleware or
+  `next/headers`. Dynamic pages read `router.query` on the client after `router.isReady`.
+- `next.config.js` has no `redirects`, `rewrites` or `headers`: they live in
+  `public/_redirects` and `public/_headers`.
+- Each dynamic page kind is one HTML file. A rewrite whose target holds square brackets
+  answers 307 at Cloudflare, so `postexport.mjs` copies `event/[event_id].html` and the
+  like to `out/_shell/…` and `public/_redirects` rewrites to those copies. A new dynamic
+  page needs an entry in both.
+- The export fails under `NODE_ENV=development` ("invariant expected app router to be
+  mounted"); the script sets production.
 
 ## Environment
 
-- **Dev**: `PROD` is unset; `BACKEND_URL` points to `http://127.0.0.1:8000/v3/site` and `BUCKET_URL` to the dev GCS bucket.
-- **Prod**: Set `PROD=True`; deployed on Vercel, auto-deploys on push to `master`.
+- `BUCKET_URL` (build setting) is the prepared files' address, by default
+  `https://data-statbotics.popcornpenguins.com`. `BACKEND_URL` is the mirror's server,
+  used only by the two exceptions and the API reference page.
+- The repository's address is `REPO_URL` in `src/constants.tsx`, used by the source and
+  issues links.
 
 Note: uses `127.0.0.1` instead of `localhost` in dev due to a Node.js `undici` bug.
 
