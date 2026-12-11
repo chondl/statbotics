@@ -170,3 +170,45 @@ def test_invariants_pass_quietly_and_skip_years_before_2026():
     assert locations.location_invariants(objs, 2026, today=date(2026, 4, 8)) == []
     objs = _objs(2025, [_ty(254, 2025, ca_half=None)], [_event("2025zzzz", 2025)])
     assert locations.location_invariants(objs, 2025) == []
+
+
+def test_the_pipeline_sets_halves_once_per_year_before_epa(monkeypatch):
+    """process_year applies the table right after the TBA step, so the EPA
+    step (agg.py's half rank) sees every half."""
+    import src.data.main as data_main
+
+    class NoTbaCache:
+        def hydrate(self, year=None):
+            pass
+
+        def persist(self):
+            pass
+
+    def fake_tba(year, teams, objs, partial, cache):
+        objs[1]["254_2026"] = _ty(254, 2026)
+        objs[2]["2026cancmp"] = _event("2026cancmp", 2026)
+        return [], objs
+
+    calls, seen_by_epa = [], []
+    real_apply = data_main.apply_locations
+
+    def spy_apply(objs, year):
+        calls.append(year)
+        real_apply(objs, year)
+
+    def spy_epa(objs, all_team_years):
+        seen_by_epa.append((objs[1]["254_2026"].ca_half, objs[2]["2026cancmp"].ca_half))
+        return objs
+
+    monkeypatch.setattr(data_main, "DISABLE_GCS", True)
+    monkeypatch.setattr(data_main, "tba_cache", NoTbaCache())
+    monkeypatch.setattr(data_main, "process_year_tba", fake_tba)
+    monkeypatch.setattr(data_main, "process_year_avg", lambda year_obj, m: year_obj)
+    monkeypatch.setattr(data_main, "process_year_wins", lambda objs: objs)
+    monkeypatch.setattr(data_main, "process_year_epa", spy_epa)
+    monkeypatch.setattr(data_main, "apply_locations", spy_apply)
+
+    data_main.process_year(2026, False, False, True, [], create_objs(2026), {})
+
+    assert calls == [2026]
+    assert seen_by_epa == [("norcal", "norcal")]
