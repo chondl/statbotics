@@ -1,0 +1,36 @@
+
+proxy-0: add 0 ms; 72 records; baseline direct, 90 records
+  TCP connect, all hosts     median 32 ms (n=210); direct 31 ms (n=252) ok (expected ~31, measured +1)
+  TLS, all hosts             median 44 ms (n=210); direct 46 ms (n=252) ok (expected ~46, measured -2)
+  repeat document wait       median 67 ms (n=35); direct 68 ms (n=45) ok (expected ~68, measured -1)
+  data fetch wait, reused    median 80 ms (n=358); direct 82 ms (n=432) shown (expected ~82, measured -1)
+  site script wait, reused   median 115 ms (n=573); direct 110 ms (n=702) shown (expected ~110, measured +5)
+  site TCP connect           median 41 ms (n=37); direct 40 ms (n=45) shown (expected ~40, measured +1)
+  site TLS                   median 52 ms (n=37); direct 55 ms (n=45) shown (expected ~55, measured -3)
+  data TCP connect           median 40 ms (n=37); direct 43 ms (n=45) shown (expected ~43, measured -3)
+  data TLS                   median 52 ms (n=37); direct 57 ms (n=45) shown (expected ~57, measured -5)
+  disk cache start->end      median 5 ms (n=1469); direct 3 ms (n=1881) shown (expected ~3, measured +1)
+
+real-50: add 18 ms; 88 records; baseline proxy-0, 70 records
+  TCP connect, all hosts     median 48 ms (n=245); proxy-0 32 ms (n=199) ok (expected ~50, measured +16)
+  TLS, all hosts             median 65 ms (n=245); proxy-0 44 ms (n=199) ok (expected ~62, measured +21)
+  repeat document wait       median 86 ms (n=44); proxy-0 67 ms (n=35) ok (expected ~85, measured +18)
+  data fetch wait, reused    median 102 ms (n=429); proxy-0 81 ms (n=336) shown (expected ~99, measured +20)
+  site script wait, reused   median 129 ms (n=687); proxy-0 115 ms (n=546) shown (expected ~133, measured +14)
+  site TCP connect           median 64 ms (n=44); proxy-0 41 ms (n=35) shown (expected ~59, measured +23)
+  site TLS                   median 71 ms (n=44); proxy-0 52 ms (n=35) shown (expected ~70, measured +19)
+  data TCP connect           median 55 ms (n=44); proxy-0 40 ms (n=35) shown (expected ~58, measured +14)
+  data TLS                   median 72 ms (n=44); proxy-0 52 ms (n=35) shown (expected ~70, measured +20)
+  disk cache start->end      median 4 ms (n=1831); proxy-0 5 ms (n=1469) shown (expected ~5, measured -1)
+
+real-100: add 68 ms; 88 records; baseline proxy-0, 70 records
+  TCP connect, all hosts     median 99 ms (n=244); proxy-0 32 ms (n=199) ok (expected ~100, measured +68)
+  TLS, all hosts             median 115 ms (n=244); proxy-0 44 ms (n=199) ok (expected ~112, measured +71)
+  repeat document wait       median 141 ms (n=44); proxy-0 67 ms (n=35) ok (expected ~135, measured +73)
+  data fetch wait, reused    median 147 ms (n=429); proxy-0 81 ms (n=336) shown (expected ~149, measured +66)
+  site script wait, reused   median 176 ms (n=688); proxy-0 115 ms (n=546) shown (expected ~183, measured +61)
+  site TCP connect           median 111 ms (n=44); proxy-0 41 ms (n=35) shown (expected ~109, measured +70)
+  site TLS                   median 126 ms (n=44); proxy-0 52 ms (n=35) shown (expected ~120, measured +74)
+  data TCP connect           median 102 ms (n=44); proxy-0 40 ms (n=35) shown (expected ~108, measured +62)
+  data TLS                   median 118 ms (n=44); proxy-0 52 ms (n=35) shown (expected ~120, measured +66)
+  disk cache start->end      median 4 ms (n=1819); proxy-0 5 ms (n=1469) shown (expected ~5, measured -1)

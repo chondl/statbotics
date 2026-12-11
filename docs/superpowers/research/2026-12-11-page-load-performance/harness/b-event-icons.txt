@@ -1,0 +1,5 @@
+2026cur: teams 74, matches 139, team_matches 834, icon parts 11 (0,1000,2000,3000,4000,5000,6000,7000,8000,9000,10000), icon bytes 4335082
+2026cmptx: teams 24, matches 16, team_matches 96, icon parts 10 (0,1000,2000,3000,4000,5000,6000,7000,8000,9000), icon bytes 3864170
+2025casj: teams 37, matches 89, team_matches 534, icon parts 11 (0,1000,2000,3000,4000,5000,6000,7000,8000,9000,10000), icon bytes 3787498
+2024casj: teams 42, matches 93, team_matches 558, icon parts 10 (0,1000,2000,3000,4000,5000,6000,7000,8000,9000), icon bytes 3145888
+2027caetb: teams 39, matches 0, team_matches 0, icon parts 10 (0,1000,2000,4000,5000,6000,7000,8000,9000,10000), icon bytes 3622033

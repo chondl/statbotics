@@ -1,0 +1,62 @@
+{
+ "scripts": [
+  {
+   "id": "statbotics-blob-proxy",
+   "has_assets": false,
+   "has_modules": true,
+   "handlers": [
+    "fetch"
+   ],
+   "modified_on": "2026-08-28T21:10:27.117493Z",
+   "usage_model": "standard",
+   "placement_mode": null
+  },
+  {
+   "id": "statbotics-proxy",
+   "has_assets": false,
+   "has_modules": true,
+   "handlers": [
+    "fetch"
+   ],
+   "modified_on": "2026-08-28T21:10:25.705526Z",
+   "usage_model": "standard",
+   "placement_mode": null
+  },
+  {
+   "id": "statbotics-site",
+   "has_assets": true,
+   "has_modules": false,
+   "handlers": [
+    "fetch"
+   ],
+   "modified_on": "2026-12-11T13:22:59.995261Z",
+   "usage_model": "standard",
+   "placement_mode": null
+  }
+ ],
+ "invocations": {
+  "data": {
+   "viewer": {
+    "accounts": [
+     {
+      "workersInvocationsAdaptive": [
+       {
+        "dimensions": {
+         "scriptName": "statbotics-proxy"
+        },
+        "sum": {
+         "requests": 122
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "errors": null
+ },
+ "window": [
+  "2026-12-11T15:55:00Z",
+  "2026-12-11T16:25:00Z"
+ ]
+}

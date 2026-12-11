@@ -1,0 +1,60 @@
+site	html /	https://statbotics.popcornpenguins.com/
+site	html /teams	https://statbotics.popcornpenguins.com/teams
+site	html /team/254 (rewrite)	https://statbotics.popcornpenguins.com/team/254
+site	html /team/254/2026 (rewrite)	https://statbotics.popcornpenguins.com/team/254/2026
+site	html /event/2026cmptx (rewrite)	https://statbotics.popcornpenguins.com/event/2026cmptx
+site	html /match/2026cmptx_f1m1 (rewrite)	https://statbotics.popcornpenguins.com/match/2026cmptx_f1m1
+site	html /_shell/team (direct)	https://statbotics.popcornpenguins.com/_shell/team
+site	css main	https://statbotics.popcornpenguins.com/_next/static/css/46b2637bef86eafc.css
+site	js polyfills	https://statbotics.popcornpenguins.com/_next/static/chunks/polyfills-c67a75d1b6f99dc8.js
+site	js webpack	https://statbotics.popcornpenguins.com/_next/static/chunks/webpack-c0ec8b231f7d93c9.js
+site	js framework	https://statbotics.popcornpenguins.com/_next/static/chunks/framework-467b11a89995b152.js
+site	js main	https://statbotics.popcornpenguins.com/_next/static/chunks/main-39e959aec15e6831.js
+site	js _app	https://statbotics.popcornpenguins.com/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js
+site	js 252f366e	https://statbotics.popcornpenguins.com/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js
+site	js 291	https://statbotics.popcornpenguins.com/_next/static/chunks/291-ffde002bcd315bca.js
+site	js pages/index	https://statbotics.popcornpenguins.com/_next/static/chunks/pages/index-6a0981d7d8791518.js
+site	js 1a48c3c1	https://statbotics.popcornpenguins.com/_next/static/chunks/1a48c3c1-2cf6ffc3964fd9cf.js
+site	js d7eeaac4	https://statbotics.popcornpenguins.com/_next/static/chunks/d7eeaac4-8c496bcc654b544e.js
+site	js 4b358913	https://statbotics.popcornpenguins.com/_next/static/chunks/4b358913-2010cdaefbf1edd3.js
+site	js 324	https://statbotics.popcornpenguins.com/_next/static/chunks/324-7e6efe8645b0d382.js
+site	js 775	https://statbotics.popcornpenguins.com/_next/static/chunks/775-3b6794a83aaf2f0f.js
+site	js 555	https://statbotics.popcornpenguins.com/_next/static/chunks/555-47caa51f19a88a66.js
+site	js 666	https://statbotics.popcornpenguins.com/_next/static/chunks/666-86eb6a0809d161c6.js
+site	js 796	https://statbotics.popcornpenguins.com/_next/static/chunks/796-09b1705b17ac57e8.js
+site	js 171	https://statbotics.popcornpenguins.com/_next/static/chunks/171-0fb598668379d115.js
+site	js 366	https://statbotics.popcornpenguins.com/_next/static/chunks/366-22c71ce57ab03eb5.js
+site	js 824	https://statbotics.popcornpenguins.com/_next/static/chunks/824-60d05ab23a720267.js
+site	js pages/teams	https://statbotics.popcornpenguins.com/_next/static/chunks/pages/teams-4e3bbb9e39185a66.js
+site	js d0c16330	https://statbotics.popcornpenguins.com/_next/static/chunks/d0c16330-979e856a61fee586.js
+site	js 92	https://statbotics.popcornpenguins.com/_next/static/chunks/92-0c6ad559d9e0c146.js
+site	js 87	https://statbotics.popcornpenguins.com/_next/static/chunks/87-16fe00221824d538.js
+site	js 350	https://statbotics.popcornpenguins.com/_next/static/chunks/350-e7b131c1e8102747.js
+site	js pages/team/[team]	https://statbotics.popcornpenguins.com/_next/static/chunks/pages/team/%5Bteam%5D-0d21df4170824819.js
+site	js pages/team/[team]/[year]	https://statbotics.popcornpenguins.com/_next/static/chunks/pages/team/%5Bteam%5D/%5Byear%5D-9aea23529e9e7a70.js
+site	js 929	https://statbotics.popcornpenguins.com/_next/static/chunks/929-ba410430d4c63f6e.js
+site	js pages/event/[event_id]	https://statbotics.popcornpenguins.com/_next/static/chunks/pages/event/%5Bevent_id%5D-8e655abf07813ff9.js
+site	js pages/match/[match_id]	https://statbotics.popcornpenguins.com/_next/static/chunks/pages/match/%5Bmatch_id%5D-76590446c367c9be.js
+site	js _buildManifest	https://statbotics.popcornpenguins.com/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js
+site	js _ssgManifest	https://statbotics.popcornpenguins.com/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js
+site	img favicon.ico	https://statbotics.popcornpenguins.com/favicon.ico
+site	img tba.png	https://statbotics.popcornpenguins.com/tba.png
+data	index manifest	https://data-statbotics.popcornpenguins.com/manifest.bin
+data	home/listing	https://data-statbotics.popcornpenguins.com/home/listing.bin
+data	home/live	https://data-statbotics.popcornpenguins.com/home/live.bin
+data	teams/all	https://data-statbotics.popcornpenguins.com/v2/teams/all.e994d00bac0d.bin
+data	events/all	https://data-statbotics.popcornpenguins.com/v2/events/all.cc916f9949ee.bin
+data	team_to_events	https://data-statbotics.popcornpenguins.com/v2/team_to_events.eaca16e5200a.bin
+data	team_years/2027 top 100	https://data-statbotics.popcornpenguins.com/v2/team_years/2027.limit=100.metric=epa.d8821573a6e1.bin
+data	team_years/2027	https://data-statbotics.popcornpenguins.com/v2/team_years/2027.14ce39060731.bin
+data	team_years/2026	https://data-statbotics.popcornpenguins.com/v2/team_years/2026.e53799ecca89.bin
+data	team_years/2019 (hist)	https://data-statbotics.popcornpenguins.com/hist/2/team_years/2019.bin
+data	events/2026	https://data-statbotics.popcornpenguins.com/v2/events/2026.5d80f85dde33.bin
+data	team part 0	https://data-statbotics.popcornpenguins.com/v2/manifest/teams/0.ec906d5236a1.bin
+data	team/254	https://data-statbotics.popcornpenguins.com/v2/team/254.079ad394c243.bin
+data	team/254/2026	https://data-statbotics.popcornpenguins.com/v2/team/254/2026.96bf1c237031.bin
+data	event/2026cmptx	https://data-statbotics.popcornpenguins.com/v2/event/2026cmptx.66da7cabef7a.bin
+data	event/2019casj (hist)	https://data-statbotics.popcornpenguins.com/hist/2/event/2019casj.bin
+data	icons/2027/0	https://data-statbotics.popcornpenguins.com/icons/2027/0.bin
+data	icons/2026/0	https://data-statbotics.popcornpenguins.com/icons/2026/0.bin
+data	noteworthy_matches/2026	https://data-statbotics.popcornpenguins.com/v2/noteworthy_matches/2026.d4b7fc998070.bin

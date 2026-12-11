@@ -1,0 +1,68 @@
+kind | html raw/gz KiB | js files | js raw KiB | js gz KiB | js br KiB | css raw/gz KiB | hints | body text chars
+home | 20.5/3.9 | 9 | 574.5 | 178.0 | 153.3 | 78.2/13.8 | 1 | 440
+teams | 26.3/4.1 | 20 | 1331.0 | 417.6 | 357.5 | 78.2/13.8 | 1 | 279
+team | 20.3/3.7 | 18 | 941.6 | 290.0 | 248.6 | 78.2/13.8 | 1 | 209
+team-year | 20.3/3.7 | 18 | 941.7 | 290.1 | 248.7 | 78.2/13.8 | 1 | 209
+events | 25.5/4.0 | 14 | 628.3 | 193.4 | 166.9 | 78.2/13.8 | 1 | 264
+event | 20.6/3.8 | 21 | 1451.8 | 452.2 | 387.8 | 78.2/13.8 | 1 | 209
+matches | 78.9/5.6 | 13 | 581.4 | 181.0 | 155.8 | 78.2/13.8 | 1 | 406
+match | 19.6/3.6 | 10 | 611.1 | 185.3 | 159.5 | 78.2/13.8 | 1 | 209
+compare | 20.9/3.9 | 12 | 824.8 | 257.3 | 219.4 | 78.2/13.8 | 1 | 271
+blog | 21.5/4.1 | 7 | 488.1 | 151.1 | 129.4 | 78.2/13.8 | 1 | 1055
+blog/epa | 111.5/14.8 | 10 | 1128.8 | 324.1 | 271.3 | 102.1/17.6 | 2 | 16312
+blog/intro | 27.0/6.2 | 8 | 525.9 | 161.8 | 138.0 | 78.2/13.8 | 1 | 5588
+blog/models | 41.7/7.3 | 8 | 514.2 | 158.3 | 135.0 | 78.2/13.8 | 1 | 7295
+blog/sos | 37.1/8.1 | 9 | 1102.8 | 316.8 | 265.6 | 102.1/17.6 | 5 | 8216
+blog/v2 | 38.8/6.0 | 8 | 510.6 | 157.1 | 134.0 | 78.2/13.8 | 2 | 3141
+docs/api | 24.9/5.6 | 7 | 493.7 | 152.8 | 130.9 | 78.2/13.8 | 1 | 4640
+docs/python | 19.8/3.7 | 7 | 486.9 | 150.7 | 129.1 | 78.2/13.8 | 1 | 418
+docs/rest | 19.4/3.6 | 7 | 486.4 | 150.5 | 128.9 | 78.2/13.8 | 1 | 209
+not-found | 19.3/3.5 | 7 | 487.2 | 150.8 | 129.2 | 78.2/13.8 | 1 | 209
+
+chunk | raw KiB | gz KiB | br KiB
+/_next/static/chunks/311-0e21261f1b18965f.js | 334.2 | 88.1 | 73.0
+/_next/static/chunks/4b358913-2010cdaefbf1edd3.js | 293.8 | 98.0 | 83.3
+/_next/static/chunks/555-47caa51f19a88a66.js | 278.0 | 86.2 | 72.4
+/_next/static/chunks/175675d1-78cf4517df9b7a95.js | 271.5 | 74.7 | 60.9
+/_next/static/chunks/pages/_app-4bc5c0b9abb0bcb8.js | 229.4 | 71.0 | 60.0
+/_next/static/chunks/framework-467b11a89995b152.js | 137.8 | 44.4 | 38.5
+/_next/static/chunks/666-86eb6a0809d161c6.js | 114.6 | 34.2 | 29.8
+/_next/static/chunks/main-39e959aec15e6831.js | 112.9 | 32.3 | 27.9
+/_next/static/chunks/929-ba410430d4c63f6e.js | 73.9 | 22.1 | 19.2
+/_next/static/chunks/pages/index-6a0981d7d8791518.js | 51.0 | 15.0 | 13.4
+/_next/static/chunks/324-7e6efe8645b0d382.js | 50.2 | 12.0 | 10.7
+/_next/static/chunks/pages/event/%5Bevent_id%5D-8e655abf07813ff9.js | 38.9 | 10.9 | 9.6
+/_next/static/chunks/pages/match/%5Bmatch_id%5D-76590446c367c9be.js | 37.4 | 10.2 | 8.9
+/_next/static/chunks/350-e7b131c1e8102747.js | 34.3 | 10.4 | 9.2
+/_next/static/chunks/291-ffde002bcd315bca.js | 34.2 | 11.8 | 10.3
+/_next/static/chunks/pages/events-3481f92132854512.js | 28.8 | 9.0 | 8.0
+/_next/static/chunks/366-22c71ce57ab03eb5.js | 24.3 | 7.8 | 6.9
+/_next/static/chunks/313-a096e7c9f22305ed.js | 20.4 | 5.3 | 4.1
+/_next/static/chunks/92-0c6ad559d9e0c146.js | 20.0 | 5.6 | 5.0
+/_next/static/chunks/pages/blog/intro-1f6cf64c6892adcf.js | 19.6 | 6.4 | 5.3
+/_next/static/chunks/pages/matches-9994731ab273fb70.js | 19.3 | 5.9 | 5.1
+/_next/static/chunks/pages/blog/epa-c6411daebe58a891.js | 16.7 | 5.9 | 4.7
+/_next/static/chunks/pages/compare-a936213136bb0765.js | 12.0 | 4.2 | 3.6
+/_next/static/chunks/pages/blog/sos-bc51221ab4e068a4.js | 11.1 | 3.9 | 3.1
+/_next/static/chunks/824-60d05ab23a720267.js | 10.0 | 3.3 | 3.0
+/_next/static/chunks/796-09b1705b17ac57e8.js | 10.0 | 3.4 | 2.9
+/_next/static/chunks/pages/teams-4e3bbb9e39185a66.js | 9.5 | 3.2 | 2.9
+/_next/static/chunks/87-16fe00221824d538.js | 8.8 | 3.1 | 2.8
+/_next/static/chunks/775-3b6794a83aaf2f0f.js | 8.0 | 2.7 | 2.5
+/_next/static/chunks/pages/blog/models-9aaf7a1d8184440f.js | 7.9 | 2.9 | 2.3
+/_next/static/chunks/pages/docs/api-d562e817ecd7351c.js | 7.8 | 2.7 | 2.3
+/_next/static/chunks/171-0fb598668379d115.js | 7.1 | 2.7 | 2.5
+/_next/static/chunks/pages/blog/v2-3bfea6738abe2780.js | 4.2 | 1.7 | 1.3
+/_next/static/chunks/252f366e-cfcc69dcbfa7068f.js | 3.3 | 1.1 | 1.0
+/_next/static/chunks/webpack-c0ec8b231f7d93c9.js | 3.0 | 1.2 | 1.1
+/_next/static/8W_i51Wm-UBGJi5uy4APr/_buildManifest.js | 2.8 | 1.1 | 1.0
+/_next/static/chunks/pages/blog-1146474ca1e8a89c.js | 2.1 | 1.0 | 0.8
+/_next/static/chunks/d7eeaac4-8c496bcc654b544e.js | 1.3 | 0.5 | 0.5
+/_next/static/chunks/pages/404-402a4ec07885c1d0.js | 1.2 | 0.7 | 0.6
+/_next/static/chunks/d0c16330-979e856a61fee586.js | 1.0 | 0.4 | 0.3
+/_next/static/chunks/pages/docs/python-94fbe436e0a94e2e.js | 1.0 | 0.6 | 0.5
+/_next/static/chunks/pages/team/%5Bteam%5D/%5Byear%5D-9aea23529e9e7a70.js | 0.8 | 0.5 | 0.4
+/_next/static/chunks/pages/team/%5Bteam%5D-0d21df4170824819.js | 0.7 | 0.4 | 0.4
+/_next/static/chunks/1a48c3c1-2cf6ffc3964fd9cf.js | 0.6 | 0.4 | 0.4
+/_next/static/chunks/pages/docs/rest-989d02b2f7c665d5.js | 0.5 | 0.3 | 0.3
+/_next/static/8W_i51Wm-UBGJi5uy4APr/_ssgManifest.js | 0.1 | 0.1 | 0.1

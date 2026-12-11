@@ -1,0 +1,39 @@
+== strand A: 667 records, profiles direct, Fri, 12/11, 08:19 to Fri, 12/11, 09:41 PT
+host | connection | location   requests  wait median  setup median (new connections)
+data | new  | BOS        23     127     216
+data | new  | DFW        54     101     148
+data | new  | LAX       146      78      99
+data | open | BOS       250     127       -
+data | open | DFW       446      93       -
+data | open | LAX      1561      75       -
+site | new  | BOS        46     128       0
+site | new  | DFW       116     106      50
+site | new  | LAX       287      89      65
+site | new  | PDX         1     179      99
+site | open | BOS      1202     135       -
+site | open | DFW      2726     104       -
+site | open | LAX      7122      84       -
+site | open | PDX        11     142       -
+
+== strand H (/repos/popcornpenguins/statbotics/docs/superpowers/research/2026-12-11-page-load-performance/harness/teams-variant/data/live): 108 records, profiles direct, cpu4, Fri, 12/11, 13:58 to Fri, 12/11, 14:27 PT
+host | connection | location   requests  wait median  setup median (new connections)
+data | new  | LAX        23     122     105
+data | new  | SJC        13     114      64
+data | open | LAX       307      81       -
+data | open | SJC       179      53       -
+site | new  | LAX       107      78       0
+site | new  | SJC        77      62      51
+site | open | LAX       990      85       -
+site | open | SJC       774      72       -
+
+== strand H (/repos/popcornpenguins/statbotics/docs/superpowers/research/2026-12-11-page-load-performance/harness/teams-variant/data): 840 records, profiles direct, cpu4, Fri, 12/11, 13:58 to Fri, 12/11, 14:45 PT
+host | connection | location   requests  wait median  setup median (new connections)
+data | new  | LAX       119      99     101
+data | new  | SJC       161     116      64
+data | open | LAX      1375      77       -
+data | open | SJC      1897      54       -
+site | new  | LAX       130      78       0
+site | new  | SJC       155      62      50
+site | open | LAX      1215      86       -
+site | open | SJC      1529      71       -
+

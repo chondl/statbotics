@@ -1,0 +1,14 @@
+team/254 years: 2002,2003,2004,2005,2006,2007,2008,2009,2010,2011,2012,2013,2014,2015,2016,2017,2018,2019,2022,2023,2024,2025,2026,2027
+team_to_events[254]: ["2027caetb","2027casnf"]
+team_to_events teams: 3788
+team_to_events events per team max/mean: 5 1.78
+event/2027 blobs: 224 [ 'event/2027abca', 'event/2027alhu', 'event/2027arc' ]
+event/2026 blobs: 340
+non-event blobs: events/2026 events/2027 events/all noteworthy_matches/2026 noteworthy_matches/2027 team_to_events team_years/2026 team_years/2027 team_years/2027.limit=100.metric=epa teams/all upcoming_matches.limit=20.metric=diff_epa upcoming_matches.limit=20.metric=max_epa upcoming_matches.limit=20.metric=predicted_time upcoming_matches.limit=20.metric=sum_epa
+home/listing preseason keys: first_start_date,counts,weeks,events_by_type,teams_by_country,championship,first_events,top_projected,last_champions,last_top first_start_date 2027-02-28
+home/listing top_projected 10 last_top 5
+team_years/2027 row keys: team,year,name,country,state,district,ca_half,rookie_year,epa,record,competing row bytes: 855
+team_years/2027 rows 3788 with next_event 3788 with matches played 0
+teams 2027 first page teams: 4414,2056,1323,254,1690,2910,1678,2481,7769,27 icon parts: 4000,2000,1000,0,7000
+teams 2026 first page teams: 4414,254,1323,7769,1690,2056,27,2481,1114,125 icon parts: 4000,0,1000,7000,2000
+team_years/2026 rows 3666 with matches played 3666 row bytes 1004

@@ -1,0 +1,35 @@
+| scenario | network profile | runs | document end | scripts end | first data request | last data file before content drawn | content drawn | document edge |
+| home | direct | 9 | 200 | 372 | 411 | 599 | 640 | {"LAX":8,"BOS":1} |
+| home | direct-now | 7 | 208 | 368 | 426 | 677 | 751 | {"LAX":7} |
+| home | proxy-0 | 7 | 219 | 363 | 399 | 630 | 681 | {"LAX":7} |
+| home | real-50 | 7 | 287 | 479 | 538 | 820 | 863 | {"LAX":7} |
+| home | real-100 | 7 | 494 | 731 | 760 | 1204 | 1236 | {"LAX":7} |
+| teams-2027 | direct | 9 | 199 | 412 | 463 | 769 | 840 | {"LAX":8,"BOS":1} |
+| teams-2027 | direct-now | 7 | 176 | 371 | 426 | 749 | 863 | {"LAX":7} |
+| teams-2027 | proxy-0 | 7 | 239 | 469 | 516 | 820 | 933 | {"LAX":7} |
+| teams-2027 | real-50 | 7 | 280 | 565 | 605 | 984 | 1058 | {"LAX":7} |
+| teams-2027 | real-100 | 7 | 525 | 816 | 872 | 1480 | 1530 | {"LAX":7} |
+| team-254 | direct | 9 | 199 | 397 | 466 | 1137 | 1160 | {"LAX":8,"BOS":1} |
+| team-254 | direct-now | 7 | 196 | 389 | 432 | 1066 | 1084 | {"LAX":7} |
+| team-254 | proxy-0 | 7 | 234 | 532 | 609 | 1374 | 1409 | {"LAX":7} |
+| team-254 | real-50 | 7 | 273 | 453 | 524 | 1407 | 1429 | {"LAX":7} |
+| team-254 | real-100 | 7 | 537 | 807 | 854 | 2128 | 2149 | {"LAX":7} |
+| event-2026casnf | direct | 9 | 185 | 377 | 423 | 818 | 955 | {"LAX":8,"BOS":1} |
+| event-2026casnf | direct-now | 7 | 174 | 402 | 480 | 778 | 1035 | {"LAX":7} |
+| event-2026casnf | proxy-0 | 7 | 213 | 486 | 542 | 991 | 1250 | {"LAX":7} |
+| event-2026casnf | real-50 | 7 | 325 | 609 | 663 | 1076 | 1333 | {"LAX":7} |
+| event-2026casnf | real-100 | 7 | 526 | 824 | 862 | 1440 | 1710 | {"LAX":7} |
+| match-2026casnf_qm1 | direct | 9 | 203 | 352 | 384 | 735 | 769 | {"LAX":7,"BOS":2} |
+| match-2026casnf_qm1 | direct-now | 7 | 183 | 340 | 387 | 746 | 808 | {"LAX":7} |
+| match-2026casnf_qm1 | proxy-0 | 7 | 211 | 451 | 485 | 806 | 876 | {"LAX":7} |
+| match-2026casnf_qm1 | real-50 | 7 | 283 | 488 | 541 | 929 | 968 | {"LAX":7} |
+| match-2026casnf_qm1 | real-100 | 7 | 525 | 837 | 834 | 1501 | 1547 | {"LAX":7} |
+
+## responses of 300 KB or more from the network, cold: transfer (first byte to end), median ms and Mbit/s
+direct: n=216 transfer 133 ms, 23.3 Mbit/s
+direct-now: n=171 transfer 104 ms, 30.1 Mbit/s
+proxy-0: n=172 transfer 112 ms, 27.7 Mbit/s
+real-50: n=168 transfer 245 ms, 11.8 Mbit/s
+real-100: n=168 transfer 271 ms, 11.4 Mbit/s
+
+direct cold records of these scenarios: 45, from 2026-12-11T16:19:52.890Z to 2026-12-11T16:33:54.774Z (UTC)

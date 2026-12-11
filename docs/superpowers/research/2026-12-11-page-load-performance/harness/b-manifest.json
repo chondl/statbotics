@@ -1,0 +1,67 @@
+{
+ "manifest": {
+  "bytes": 8931,
+  "inflated": 30801,
+  "headers": {
+   "content-type": "application/octet-stream",
+   "content-encoding": null,
+   "cache-control": "public, max-age=14400",
+   "etag": "\"cf76e01deb4d41cedd36107b900e1982\"",
+   "cf-cache-status": "HIT",
+   "age": "59"
+  }
+ },
+ "schema": 2,
+ "cycle": "2026-12-11T13:25:25.748406+00:00",
+ "hist_epoch": 2,
+ "hist_epochs": {
+  "2002": 3,
+  "2003": 3,
+  "2004": 3,
+  "2005": 3,
+  "2006": 3,
+  "2007": 3,
+  "2008": 3,
+  "2009": 4,
+  "2010": 4,
+  "2011": 4,
+  "2012": 4,
+  "2013": 4,
+  "2014": 4,
+  "2015": 4,
+  "2016": 4,
+  "2025": 4
+ },
+ "trailing_year": 2026,
+ "blobCount": 578,
+ "blobSample": [
+  "event/2026alhu",
+  "event/2026arc",
+  "event/2026arli",
+  "event/2026aroz",
+  "event/2026audd",
+  "event/2026ausc",
+  "event/2026auwarp",
+  "event/2026azfg",
+  "event/2026azrl",
+  "event/2026azrl1",
+  "event/2026azrl2",
+  "event/2026azrl3",
+  "event/2026azrl4",
+  "event/2026azscor",
+  "event/2026bc"
+ ],
+ "teamParts": {
+  "0": "v2/manifest/teams/0.ec906d5236a1",
+  "1000": "v2/manifest/teams/1000.364a37955360",
+  "2000": "v2/manifest/teams/2000.e2e042a9868f",
+  "3000": "v2/manifest/teams/3000.3099ec87f806",
+  "4000": "v2/manifest/teams/4000.02f098b37bad",
+  "5000": "v2/manifest/teams/5000.2a4ab620e347",
+  "6000": "v2/manifest/teams/6000.f2f67f417bc7",
+  "7000": "v2/manifest/teams/7000.145782a82844",
+  "8000": "v2/manifest/teams/8000.766444731214",
+  "9000": "v2/manifest/teams/9000.cd3a43079c06",
+  "10000": "v2/manifest/teams/10000.3e269e22a25b"
+ }
+}
