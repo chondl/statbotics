@@ -51,13 +51,17 @@ def mk_objs(event_type, week):
     )
 
 
-def test_offseason_match_excluded_from_records():
+def test_offseason_match_counts_for_event_record_not_season():
+    """Item 15: an offseason match counts toward the team event's own record,
+    Ranking Score and RPs, and never toward the season record."""
     objs = mk_objs(EventType.OFFSEASON, 9)
     process_year(objs)
     ty = objs[1]["2026_1"]
     te = objs[3]["1_2026x"]
     assert (ty.wins, ty.losses, ty.ties, ty.count) == (0, 0, 0, 0)
-    assert te.count == 0
+    assert (te.wins, te.losses, te.ties, te.count) == (1, 0, 0, 1)
+    assert (te.qual_wins, te.qual_count) == (1, 1)
+    assert te.rps == 3 and te.rps_per_match == 3.0
 
 
 def test_regular_match_counted():

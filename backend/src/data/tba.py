@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional, Set, Tuple, TypeVar
+from typing import Callable, Dict, List, Optional, Set, Tuple, TypeVar, Union
 
 from src.data import trailing
 from src.data.utils import objs_type
@@ -7,7 +7,7 @@ from src.db.models import ETag, Event, Team, TeamEvent, TeamYear, match_dict_to_
 from src.tba import cache as tba_cache
 from src.tba.clean_data import format_team
 from src.tba.constants import DISTRICT_MAPPING
-from src.tba.read_tba import EventDict, MatchDict
+from src.tba.read_tba import AllianceDict, EventDict, MatchDict
 from src.tba.read_tba import get_district_teams as get_district_teams_tba
 from src.tba.read_tba import get_districts as get_districts_tba
 from src.tba.read_tba import get_event_alliances as get_event_alliances_tba
@@ -22,6 +22,9 @@ from src.types.enums import CompLevel, EventStatus, MatchStatus, MatchWinner
 from src.utils.utils import get_team_event_key, get_team_year_key
 
 OS = Optional[str]
+# get_event_alliances' answer: True keeps the stored list (a 304, or TBA could
+# not be read); otherwise the list, or None when TBA has none.
+AlliancesAnswer = Union[bool, Optional[List[AllianceDict]]]
 
 # Freshness tiers (TBA cache design §2.3). The active tier spans
 # start−1d .. end+EVENT_END_GRACE_DAYS: corrections cluster right after an
@@ -140,17 +143,22 @@ def check_year_partial(
         if new_etag != prev_etag and new_etag is not None:
             return True  # If any event has new matches, return True
 
-        if event_obj.status == EventStatus.UPCOMING:
-            continue
-
-        prev_etag = etags_dict.get(event_obj.key + "/rankings", default_etag).etag
-        _, new_etag = get_event_rankings_tba(event_obj.key, prev_etag, cache=False)
-        if new_etag != prev_etag and new_etag is not None:
-            return True  # If any event has new rankings, return True
-
         qual_matches = event_obj.qual_matches or 0
         current_match = event_obj.current_match or 0
-        if qual_matches == 0 or current_match < qual_matches:
+
+        if event_obj.status != EventStatus.UPCOMING:
+            prev_etag = etags_dict.get(event_obj.key + "/rankings", default_etag).etag
+            _, new_etag = get_event_rankings_tba(event_obj.key, prev_etag, cache=False)
+            if new_etag != prev_etag and new_etag is not None:
+                return True  # If any event has new rankings, return True
+
+        # Alliances: after the last qualification match, and at any event in
+        # its window with no qualification matches. Division-alliance events
+        # (2026cmptx, 2026micmp, 2026necmp) never have any, and are Upcoming
+        # until their first playoff match, so without the second case their
+        # alliances would never move the gate.
+        quals_over = qual_matches > 0 and current_match >= qual_matches
+        if not quals_over and qual_matches > 0:
             continue
 
         prev_etag = etags_dict.get(event_obj.key + "/alliances", default_etag).etag
@@ -298,6 +306,15 @@ def process_year(
             week=event["week"],
             video=event["video"],
             status=curr_status,
+            timezone=event.get("timezone"),
+            playoff_type=event.get("playoff_type"),
+            first_event_code=event.get("first_event_code"),
+            webcasts=event.get("webcasts", []),
+            city=event.get("city"),
+            # Not from the events list: kept from the previous cycle until
+            # re-read (alliances below; ca_half by the location tables).
+            ca_half=None if curr_obj is None else curr_obj.ca_half,
+            alliances=None if curr_obj is None else curr_obj.alliances,
         )
 
     full_live_year = not partial and trailing.is_live_year(year_num)
@@ -353,8 +370,37 @@ def process_year(
 
         event_teams: Set[int] = set()
         rankings: Dict[int, int] = {}
-        alliance_dict: Dict[int, str] = {}
-        captain_dict: Dict[int, bool] = {}
+
+        def get_event_rankings_tba_year(
+            etag: OS, cache: bool
+        ) -> Tuple[Dict[int, int], OS]:
+            return get_event_rankings_tba(event_key, etag, cache)
+
+        def get_event_alliances_tba_year(
+            etag: OS, cache: bool
+        ) -> Tuple[AlliancesAnswer, OS]:
+            return get_event_alliances_tba(event_key, etag, cache)
+
+        def read_rankings() -> Dict[int, int]:
+            raw_rankings, _ = call_tba(
+                get_event_rankings_tba_year,
+                event_key + "/rankings",
+                revalidate=revalidate_event,
+                trust=trust_path("/rankings"),
+            )
+            # A 304 (bool) leaves the stored ranks as they are.
+            return raw_rankings if isinstance(raw_rankings, dict) else {}
+
+        def read_alliances() -> None:
+            raw_alliances, _ = call_tba(
+                get_event_alliances_tba_year,
+                event_key + "/alliances",
+                revalidate=revalidate_event,
+                trust=trust_path("/alliances"),
+            )
+            # True: a 304 or an unreadable answer; keep the stored list.
+            if raw_alliances is not True:
+                event_obj.alliances = raw_alliances
 
         def add_team_event(team: int):
             all_teams.add(team)
@@ -373,11 +419,25 @@ def process_year(
         # unchanged: their stale rankings/alliances entries still need the
         # conditional GETs below, and the 304-served pickle data makes the
         # normal path recompute the same objects.
-        if partial and not matches_changed and not revalidate_event:
-            for te in team_event_objs_dict.values():
-                if te.event == event_key:
-                    add_team_event(te.team)
-            continue
+        #
+        # An active event's rankings and alliances are read BEFORE the
+        # shortcut, and a change in either is applied even when the matches
+        # did not change. Alliances are posted between the last qualification
+        # match and the playoff schedule with no match change, and TBA's
+        # rankings often move a cycle after the match that changed them;
+        # skipping on matches alone left both a step behind (item 1; choice
+        # 16, the ranks at 2026isios).
+        side_read = False
+        if partial and not revalidate_event:
+            rankings = read_rankings()
+            read_alliances()
+            side_read = True
+            if not matches_changed:
+                for te in team_event_objs_dict.values():
+                    if te.event == event_key:
+                        add_team_event(te.team)
+                        te.rank = rankings.get(te.team, te.rank)
+                continue
 
         event_status = get_event_status(matches, year_num)
         event_obj.status = event_status
@@ -400,6 +460,13 @@ def process_year(
             for team in temp_event_teams:
                 add_team_event(team)
 
+            # Division-alliance events (Einstein, district championship
+            # finals) have no qualification matches: their alliances are
+            # posted while the event is still Upcoming. Read them inside the
+            # event's date window.
+            if event_active and not side_read:
+                read_alliances()
+
         elif event_status in [EventStatus.ONGOING, EventStatus.COMPLETED]:
             for match in matches:
                 match_obj = match_dict_to_objs(match, year_num, event_obj.week)
@@ -407,33 +474,9 @@ def process_year(
                 for team in match_obj.get_red() + match_obj.get_blue():
                     add_team_event(team)
 
-            def get_event_rankings_tba_year(
-                etag: OS, cache: bool
-            ) -> Tuple[Dict[int, int], OS]:
-                return get_event_rankings_tba(event_key, etag, cache)
-
-            raw_rankings, _ = call_tba(
-                get_event_rankings_tba_year,
-                event_key + "/rankings",
-                revalidate=revalidate_event,
-                trust=trust_path("/rankings"),
-            )
-            if raw_rankings is not True:
-                rankings = raw_rankings
-
-            def get_event_alliances_tba_year(
-                etag: OS, cache: bool
-            ) -> Tuple[Tuple[Dict[int, str], Dict[int, bool]], OS]:
-                return get_event_alliances_tba(event_key, etag, cache)
-
-            raw_alliances, _ = call_tba(
-                get_event_alliances_tba_year,
-                event_key + "/alliances",
-                revalidate=revalidate_event,
-                trust=trust_path("/alliances"),
-            )
-            if raw_alliances is not True:
-                alliance_dict, captain_dict = raw_alliances
+            if not side_read:
+                rankings = read_rankings()
+                read_alliances()
 
         # For Upcoming, Ongoing, and Completed events
         for team in event_teams:
@@ -477,8 +520,8 @@ def process_year(
 
             curr_te.rank = rankings.get(team, curr_te.rank)
             curr_te.num_teams = len(event_teams)
-            curr_te.elim_alliance = alliance_dict.get(team, curr_te.elim_alliance)
-            curr_te.is_captain = captain_dict.get(team, curr_te.is_captain)
+            # elim_alliance / is_captain come from event_obj.alliances in
+            # src/data/playoffs.py, every cycle.
             team_event_objs_dict[team_event_key] = curr_te
 
     if not partial:

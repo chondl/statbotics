@@ -206,7 +206,18 @@ def process_year(objs: objs_type) -> objs_type:
             if te.event not in offseason_events:
                 curr_epas[te.team] = te.epa  # for next event epa_start
 
-        if len(qual_tms) > 0:
+        # EPA after qualifications: the last played qualification match's post
+        # value, which is what the first playoff match is predicted from. (It
+        # used to be that match's pre value, one match early: 5940 at
+        # 2026cancmp stored 223.96, entered the playoffs at 216.0.)
+        qual_posts = [
+            (m.epas or {}).get(str(te.team), {}).get("epa") for m in qual_tms
+        ]
+        qual_posts_nonnull = [x for x in qual_posts if x is not None]
+        if qual_posts_nonnull:
+            te.epa_pre_elim = r(qual_posts_nonnull[-1], 2)
+        elif len(qual_tms) > 0:
+            # No qualification match played yet: the rating it starts from.
             last_qual_pre = (
                 (qual_tms[-1].pre_epas or {}).get(str(te.team), {}).get("epa")
             )
