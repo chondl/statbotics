@@ -2,12 +2,13 @@ import { CURR_YEAR } from "../constants";
 import { APITeamEvent } from "../types/api";
 import { EventData, TeamData, TeamYearData } from "../types/data";
 import { Fetched } from "./core/fetched";
+import { hasTeamYear, paths, teamYearIsBuilt } from "./core/paths";
 import { getEvent } from "./event";
 import { readPrepared, ttlForYear } from "./storage";
 import { getYearTeamYears } from "./teams";
 
 export async function getTeam(team: number): Promise<Fetched<TeamData>> {
-  return readPrepared<TeamData>(`team/${team}`, 60);
+  return readPrepared<TeamData>(paths.team(team), 60);
 }
 
 // The current season has no team/{team}/{year} file: the page is built from
@@ -19,7 +20,7 @@ async function buildCurrentTeamYear(
 ): Promise<Fetched<TeamYearData>> {
   const [teamYears, teamToEvents] = await Promise.all([
     getYearTeamYears(year),
-    readPrepared<{ [team: string]: string[] }>("team_to_events", 60),
+    readPrepared<{ [team: string]: string[] }>(paths.teamToEvents(), 60),
   ]);
   if (teamYears.status !== "ok") return teamYears;
   if (teamToEvents.status !== "ok") return teamToEvents;
@@ -84,11 +85,11 @@ async function buildCurrentTeamYear(
 export async function getTeamYear(team: number, year: number): Promise<Fetched<TeamYearData>> {
   const teamResult = await getTeam(team);
   if (teamResult.status !== "ok") return teamResult;
-  if (!(teamResult.data.team_years ?? []).some((ty) => ty.year === year)) {
+  if (!hasTeamYear(teamResult.data, year)) {
     return { status: "not_found" };
   }
-  if (year === CURR_YEAR) {
+  if (teamYearIsBuilt(year, CURR_YEAR)) {
     return buildCurrentTeamYear(team, year, teamResult.data);
   }
-  return readPrepared<TeamYearData>(`team/${team}/${year}`, await ttlForYear(year));
+  return readPrepared<TeamYearData>(paths.teamYear(team, year), await ttlForYear(year));
 }

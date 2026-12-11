@@ -1,0 +1,322 @@
+// Every prepared file a page reads, read through the real reader from a fake
+// bucket built from the declared list (backend/tests/data/prepared_files.json).
+// The fake fetch serves only the bucket origin; any other origin is recorded and
+// throws, and every test checks that none was asked.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { deflateSync, inflateSync } from "node:zlib";
+
+import { makeReader } from "../src/api/core/reader.ts";
+import { matchFromEvent, paths, hasTeamYear, teamYearIsBuilt } from "../src/api/core/paths.ts";
+import { resolvePath } from "../src/api/core/resolve.ts";
+import { TEAM_PART_STARTS, teamPartStart } from "../src/api/core/teamParts.ts";
+import { yearFromPath } from "../src/api/yearFromPath.ts";
+
+const declared = JSON.parse(
+  readFileSync(new URL("../../backend/tests/data/prepared_files.json", import.meta.url), "utf8")
+);
+
+const BUCKET = "https://data.test";
+const CURR = 2027;
+const TRAILING = 2026;
+const PAST = [2025, 2019]; // 2025 has a per-year epoch above the global one
+const HIST_EPOCH = 2;
+const HIST_EPOCHS = { 2025: 3 };
+const TEAM = 1678;
+const START = 1000;
+
+const zip = (obj) => deflateSync(Buffer.from(JSON.stringify(obj)));
+
+function fill(template, year) {
+  return template
+    .replace("{year}", String(year))
+    .replace("{event}", `${year}casj`)
+    .replace("{team}", String(TEAM))
+    .replace("{start}", String(START));
+}
+
+// One concrete path per declared file and season kind it exists for.
+function declaredCases() {
+  const cases = [];
+  for (const file of declared.files) {
+    for (const [kind, how] of Object.entries(file.resolve)) {
+      const years =
+        kind === "current" ? [CURR] : kind === "trailing" ? [TRAILING] : kind === "past" ? PAST : [null];
+      for (const year of years) {
+        cases.push({ template: file.path, kind, how, year, path: fill(file.path, year) });
+      }
+    }
+  }
+  return cases;
+}
+
+function buildBucket() {
+  const objects = new Map();
+  const blobs = {};
+  const partBlobs = {};
+  for (const c of declaredCases()) {
+    if (c.path === "manifest.json") continue; // the index itself, below
+    const body = zip({ path: c.path });
+    if (c.how === "fixed") {
+      objects.set(`${c.path}.bin`, body);
+    } else if (c.how === "manifest") {
+      blobs[c.path] = `v2/${c.path}.a1b2c3`;
+      objects.set(`${blobs[c.path]}.bin`, body);
+    } else if (c.how === "hist") {
+      const epoch = Math.max(HIST_EPOCHS[c.year] ?? 0, HIST_EPOCH);
+      objects.set(`hist/${epoch}/${c.path}.bin`, body);
+    } else if (c.how === "team_part") {
+      partBlobs[c.path] = `v2/${c.path}.d4e5f6`;
+      objects.set(`${partBlobs[c.path]}.bin`, body);
+    } else {
+      throw new Error(`unknown resolve kind ${c.how}`);
+    }
+  }
+  const partKey = `v2/manifest/teams/${START}.0f1e2d`;
+  objects.set(`${partKey}.bin`, zip({ start: START, end: START + 1000, blobs: partBlobs }));
+  const teamParts = Object.fromEntries(
+    declared.team_part_starts.map((s) => [String(s), s === START ? partKey : `v2/manifest/teams/${s}.000000`])
+  );
+  for (const s of declared.team_part_starts) {
+    if (s !== START) objects.set(`v2/manifest/teams/${s}.000000.bin`, zip({ start: s, end: null, blobs: {} }));
+  }
+  const manifest = {
+    schema: 2,
+    cycle: "2027-03-20T17:31:02.412000+00:00",
+    hist_epoch: HIST_EPOCH,
+    hist_epochs: Object.fromEntries(Object.entries(HIST_EPOCHS).map(([k, v]) => [String(k), v])),
+    trailing_year: TRAILING,
+    chain_pending: false,
+    blobs,
+    team_parts: teamParts,
+  };
+  objects.set("manifest.bin", zip(manifest));
+  return { objects, manifest };
+}
+
+function fakeWorld() {
+  const { objects, manifest } = buildBucket();
+  const calls = [];
+  const foreign = [];
+  let clock = 1_000_000;
+  const fetch = async (url, init) => {
+    const u = new URL(url);
+    if (u.origin !== BUCKET) {
+      foreign.push(url);
+      throw new Error(`request outside the bucket: ${url}`);
+    }
+    calls.push({ key: u.pathname.slice(1), init });
+    const body = objects.get(u.pathname.slice(1));
+    if (!body) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+    const ab = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+    return { ok: true, status: 200, arrayBuffer: async () => ab };
+  };
+  const reader = makeReader({
+    fetch,
+    bucketUrl: BUCKET,
+    currYear: CURR,
+    inflate: (b) => inflateSync(Buffer.from(b)).toString("utf8"),
+    yearFromPath,
+    now: () => clock,
+    resolvePath,
+  });
+  return {
+    reader,
+    objects,
+    manifest,
+    calls,
+    foreign,
+    advance: (ms) => {
+      clock += ms;
+    },
+  };
+}
+
+test("every declared file reads from the bucket alone, for every season kind", async () => {
+  const w = fakeWorld();
+  const cases = declaredCases();
+  assert.ok(cases.length > 20);
+  for (const c of cases) {
+    if (c.path === "manifest.json") {
+      assert.equal((await w.reader.manifest()).schema, 2);
+      continue;
+    }
+    const result =
+      c.how === "fixed" ? await w.reader.readFixed(c.path) : await w.reader.read(c.path);
+    assert.deepEqual(result, { status: "ok", data: { path: c.path } }, `${c.kind} ${c.path}`);
+  }
+  assert.deepEqual(w.foreign, []);
+});
+
+test("a file that is not in the bucket is missing, never fetched elsewhere", async () => {
+  const w = fakeWorld();
+  for (const path of ["event/2027nope", "event/2025nope", "team/1678/2018", "team/4414", "noteworthy_matches/2019x"]) {
+    const result = await w.reader.read(path);
+    assert.deepEqual(result, { status: "missing", path }, path);
+  }
+  assert.deepEqual(await w.reader.readFixed("home/nothing"), { status: "missing", path: "home/nothing" });
+  assert.deepEqual(w.foreign, []);
+});
+
+test("a past year resolves by the epoch rule and never reads the index's entries or a part", async () => {
+  const w = fakeWorld();
+  await w.reader.read("event/2025casj");
+  await w.reader.read("event/2019casj");
+  await w.reader.read("team/1678/2025");
+  const keys = w.calls.map((c) => c.key);
+  assert.ok(keys.includes("hist/3/event/2025casj.bin"));
+  assert.ok(keys.includes("hist/2/event/2019casj.bin"));
+  assert.ok(keys.includes("hist/3/team/1678/2025.bin"));
+  assert.ok(!keys.some((k) => k.startsWith("v2/manifest/teams/")));
+});
+
+test("the index is fetched with cache no-cache and kept for 60 seconds", async () => {
+  const w = fakeWorld();
+  await w.reader.read("events/2027");
+  await w.reader.read("teams/all");
+  const index = () => w.calls.filter((c) => c.key === "manifest.bin");
+  assert.equal(index().length, 1);
+  assert.deepEqual(index()[0].init, { cache: "no-cache" });
+  w.advance(59_000);
+  await w.reader.read("events/2026");
+  assert.equal(index().length, 1);
+  w.advance(2_000);
+  await w.reader.read("events/2026");
+  assert.equal(index().length, 2);
+  const other = w.calls.find((c) => c.key.startsWith("v2/events/2027"));
+  assert.equal(other.init, undefined, "versioned files use the ordinary cache");
+});
+
+test("a failed index read is not kept", async () => {
+  const w = fakeWorld();
+  const saved = w.objects.get("manifest.bin");
+  w.objects.delete("manifest.bin");
+  assert.equal((await w.reader.read("events/2027")).status, "missing");
+  w.objects.set("manifest.bin", saved);
+  assert.equal((await w.reader.read("events/2027")).status, "ok");
+});
+
+test("a team part is read once for every team path it holds", async () => {
+  const w = fakeWorld();
+  await w.reader.read("team/1678");
+  await w.reader.read("team/1678/2026");
+  const partReads = w.calls.filter((c) => c.key.startsWith("v2/manifest/teams/"));
+  assert.deepEqual(
+    partReads.map((c) => c.key),
+    ["v2/manifest/teams/1000.0f1e2d.bin"]
+  );
+});
+
+test("readFixed with revalidate asks with cache no-cache", async () => {
+  const w = fakeWorld();
+  await w.reader.readFixed("home/live", { revalidate: true });
+  await w.reader.readFixed("icons/2027/1000");
+  assert.deepEqual(w.calls.map((c) => [c.key, c.init]), [
+    ["home/live.bin", { cache: "no-cache" }],
+    ["icons/2027/1000.bin", undefined],
+  ]);
+});
+
+test("live years are the current year and the trailing year", async () => {
+  const w = fakeWorld();
+  assert.equal(await w.reader.isLiveYear(CURR), true);
+  assert.equal(await w.reader.isLiveYear(TRAILING), true);
+  assert.equal(await w.reader.isLiveYear(2025), false);
+});
+
+// Each template in the declared list, as a pattern over concrete paths.
+function templatePattern(template) {
+  const esc = template.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    "^" +
+      esc
+        .replace("{year}", "\\d{4}")
+        .replace("{event}", "\\d{4}[a-z0-9]+")
+        .replace("{team}", "\\d+")
+        .replace("{start}", "\\d+") +
+      "$"
+  );
+}
+
+function seasonKind(year) {
+  if (year === null) return "yearless";
+  if (year === CURR) return "current";
+  if (year === TRAILING) return "trailing";
+  return "past";
+}
+
+// The declared entry a concrete path belongs to, and whether it exists for the
+// path's season kind.
+function declaredFor(path) {
+  for (const file of declared.files) {
+    if (templatePattern(file.path).test(path)) {
+      const year = yearFromPath(path);
+      return { file, exists: seasonKind(year) in file.resolve };
+    }
+  }
+  return null;
+}
+
+test("every path a fetcher builds is a declared file that exists for its season kind", () => {
+  const built = [paths.teamsAll(), paths.eventsAll(), paths.teamToEvents()];
+  for (const sort of ["predicted_time", "max_epa", "sum_epa", "diff_epa"]) built.push(paths.upcoming(sort));
+  for (const year of [CURR, TRAILING, ...PAST]) {
+    built.push(paths.yearEvents(year), paths.noteworthy(year), paths.event(`${year}casj`));
+    built.push(paths.yearTeamYears(year, undefined, CURR), paths.yearTeamYears(year, 100, CURR));
+    if (!teamYearIsBuilt(year, CURR)) built.push(paths.teamYear(TEAM, year));
+  }
+  built.push(paths.team(TEAM));
+  for (const path of built) {
+    const d = declaredFor(path);
+    assert.ok(d, `${path} is not in the declared list`);
+    assert.ok(d.exists, `${path} is declared but not for its season kind`);
+  }
+});
+
+test("the top-100 file is read for the current season only", () => {
+  assert.equal(paths.yearTeamYears(CURR, 100, CURR), "team_years/2027.limit=100.metric=epa");
+  assert.equal(paths.yearTeamYears(TRAILING, 100, CURR), "team_years/2026");
+  assert.equal(paths.yearTeamYears(2019, 100, CURR), "team_years/2019");
+  assert.equal(paths.yearTeamYears(CURR, undefined, CURR), "team_years/2027");
+});
+
+test("the current season's team page is built, not read: no such file is declared", () => {
+  assert.equal(teamYearIsBuilt(CURR, CURR), true);
+  assert.equal(teamYearIsBuilt(TRAILING, CURR), false);
+  const file = declared.files.find((f) => f.path === "team/{team}/{year}");
+  assert.equal("current" in file.resolve, false);
+});
+
+test("a match absent from its event file is not found", () => {
+  const eventData = {
+    year: { year: 2026 },
+    event: { key: "2026casj" },
+    team_events: [],
+    matches: [{ key: "2026casj_qm1" }, { key: "2026casj_qm2" }],
+    team_matches: [
+      { match: "2026casj_qm1", team: 1 },
+      { match: "2026casj_qm2", team: 2 },
+    ],
+  };
+  const found = matchFromEvent(eventData, "2026casj_qm2");
+  assert.equal(found.status, "ok");
+  assert.deepEqual(found.data.match, { key: "2026casj_qm2" });
+  assert.deepEqual(found.data.team_matches, [{ match: "2026casj_qm2", team: 2 }]);
+  assert.deepEqual(matchFromEvent(eventData, "2026casj_qm9"), { status: "not_found" });
+});
+
+test("a team season is not found when the team file has no entry for the year", () => {
+  const teamData = { team_years: [{ year: 2024 }, { year: 2026 }] };
+  assert.equal(hasTeamYear(teamData, 2026), true);
+  assert.equal(hasTeamYear(teamData, 2025), false);
+  assert.equal(hasTeamYear({}, 2026), false);
+});
+
+test("team part starts agree with the declared list", () => {
+  assert.deepEqual(TEAM_PART_STARTS, declared.team_part_starts);
+  assert.equal(teamPartStart(1678), 1000);
+  assert.equal(teamPartStart(254), 0);
+  assert.equal(teamPartStart(10500), 10000);
+  assert.equal(teamPartStart((1 << 16) | 604), 0, "packed B-team ids use num % 65536");
+});

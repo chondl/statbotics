@@ -1,4 +1,5 @@
 import { APIShortEvent, APIShortTeam } from "../types/api";
+import { paths } from "./core/paths";
 import { readPrepared } from "./storage";
 
 // 15 min expiry: these feed the navbar search dropdown, and a long TTL hides
@@ -7,11 +8,11 @@ import { readPrepared } from "./storage";
 const LIST_TTL_SECONDS = 60 * 15;
 
 export async function getAllTeams(): Promise<APIShortTeam[]> {
-  const result = await readPrepared<APIShortTeam[]>("teams/all", LIST_TTL_SECONDS);
+  const result = await readPrepared<APIShortTeam[]>(paths.teamsAll(), LIST_TTL_SECONDS);
   return result.status === "ok" ? result.data : [];
 }
 
 export async function getAllEvents(): Promise<APIShortEvent[]> {
-  const result = await readPrepared<APIShortEvent[]>("events/all", LIST_TTL_SECONDS);
+  const result = await readPrepared<APIShortEvent[]>(paths.eventsAll(), LIST_TTL_SECONDS);
   return result.status === "ok" ? result.data : [];
 }
