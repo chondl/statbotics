@@ -124,7 +124,10 @@ class R2Mirror:
             aws_access_key_id=key_id,
             aws_secret_access_key=secret,
             region_name="auto",
-            config=Config(retries={"max_attempts": 5, "mode": "standard"}),
+            config=Config(
+                retries={"max_attempts": 5, "mode": "standard"},
+                max_pool_connections=32,
+            ),
         )
         self.written_parts: Set[str] = set()
 

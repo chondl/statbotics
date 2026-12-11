@@ -40,6 +40,10 @@ from src.site.team_year import _read_team_years
 # statbotics-staging-site); prod/local fall back to the historical defaults.
 BUCKET_NAME = os.getenv("GCS_BUCKET") or ("site_v1" if PROD else "site_dev_v1")
 
+# Uploads are network-bound: each object goes to Google's storage and to the R2
+# mirror, so the default pool (CPU count + 4) leaves a publish waiting on the wire.
+UPLOAD_WORKERS = 32
+
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 MANIFEST_CACHE = "public, max-age=60"
 
@@ -231,7 +235,7 @@ def _publish(
             jobs.append((logical, data, None))
 
     if jobs:
-        with ThreadPoolExecutor() as executor:
+        with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as executor:
             list(executor.map(lambda job: _upload_site(bucket, *job), jobs))
 
     # manifest is written last so readers always resolve a complete blob set
