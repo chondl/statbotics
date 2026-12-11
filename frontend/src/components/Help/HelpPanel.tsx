@@ -127,7 +127,7 @@ export function HelpPanel({
         className={classnames(
           "fixed z-[61] flex flex-col bg-white text-gray-800 shadow-2xl text-left",
           "left-0 right-0 bottom-0 max-h-[85vh] rounded-t-2xl",
-          "md:left-auto md:top-0 md:w-[420px] md:max-h-none md:rounded-none md:border-l md:border-gray-200"
+          "md:left-auto md:top-0 md:w-[420px] md:max-h-screen md:rounded-none md:border-l md:border-gray-200"
         )}
       >
         <div className="md:hidden w-10 h-1 rounded bg-gray-300 mx-auto mt-2" />

@@ -234,7 +234,7 @@ test("Top 8: by rank with records, by EPA before a ranking; followed teams marke
 
 test("the Updated line's three states", () => {
   const keys = listedKeys(LISTING, NOW, 2026, isListed);
-  const base = { changedAt: "2026-03-21T17:28:00+00:00", checkedAt: "2026-03-21T17:29:00+00:00", nowSeconds: NOW_S, timeZone: PT };
+  const base = { changedAt: "2026-03-21T17:28:00+00:00", checkedAt: "2026-03-21T17:29:00+00:00", nowSeconds: NOW_S, timeZone: PT, active: true };
   assert.deepEqual(updatedLine({ ...base, due: matchDue(LIVE, keys, NOW_S) }), { tone: "green", text: "Updated 10:28 AM, 2 min ago" });
   // No result for 47 minutes while a match was due; the last check 2 minutes ago.
   const quiet = { ...base, changedAt: "2026-03-21T16:43:00+00:00", checkedAt: "2026-03-21T17:28:00+00:00" };
@@ -245,6 +245,12 @@ test("the Updated line's three states", () => {
     tone: "amber", text: "Not checked since 10:12 AM. Results may be behind.",
   });
   assert.equal(updatedLine({ ...base, changedAt: null, due: false }), null);
+  // No event being played (preseason, overnight): the live file is not rewritten, so its
+  // stamps are not judged.
+  assert.deepEqual(
+    updatedLine({ ...base, checkedAt: "2026-03-21T10:00:00+00:00", changedAt: "2026-03-21T09:00:00+00:00", due: true, active: false }),
+    { tone: "green", text: "Updated 2:00 AM, 8 h 30 min ago" }
+  );
 });
 
 test("a match is due when a listed event's next start has passed", () => {

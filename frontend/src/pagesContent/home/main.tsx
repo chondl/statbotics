@@ -114,6 +114,7 @@ export default function HomeMain() {
           checkedAt: V?.checked_at ?? null,
           nowSeconds: nowS,
           due: matchDue(V, keys, nowS),
+          active: state === "listed" && keys.some((k) => isBeingPlayed(L.events[k], now)),
         })
       : null;
 

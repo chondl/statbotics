@@ -366,18 +366,21 @@ export function updatedLine(args: {
   checkedAt: string | null;
   nowSeconds: number;
   due: boolean;
+  // Some listed event is being played, so the mirror is checking every few minutes.
+  // Outside those hours the live file is not rewritten and the checks are not judged.
+  active: boolean;
   timeZone?: string;
 }): { tone: "green" | "amber"; text: string } | null {
-  const { nowSeconds, due, timeZone } = args;
+  const { nowSeconds, due, active, timeZone } = args;
   const changed = isoSeconds(args.changedAt);
   const checked = isoSeconds(args.checkedAt);
   if (changed === null) return null;
   const at = (t: number) =>
     dayOfUnix(t, timeZone) === dayOfUnix(nowSeconds, timeZone) ? clock(t, timeZone) : dayClock(t, timeZone);
-  if (checked !== null && nowSeconds - checked >= STALE_CHECK_SECONDS) {
+  if (active && checked !== null && nowSeconds - checked >= STALE_CHECK_SECONDS) {
     return { tone: "amber", text: `Not checked since ${at(checked)}. Results may be behind.` };
   }
-  if (due && checked !== null && nowSeconds - changed >= STALE_RESULTS_SECONDS) {
+  if (active && due && checked !== null && nowSeconds - changed >= STALE_RESULTS_SECONDS) {
     return {
       tone: "amber",
       text: `Checked ${duration(nowSeconds - checked)} ago. No new results for ${duration(nowSeconds - changed)}.`,
