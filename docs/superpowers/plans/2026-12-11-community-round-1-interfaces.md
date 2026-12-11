@@ -65,12 +65,21 @@
 > Dockerfile is left alone. The orchestrator owns `docs/superpowers/rig/deploy/**` for the
 > site; BE-3 touches it only for the backend's R2 environment and the five-minute schedule.
 >
-> **A5. No "nearest" in this round.** The mirror's Cloudflare access cannot manage zone
-> rules, so nothing hands the visitor's place to the page. Delete the `x-visitor-*` headers
-> from 3.5. FE-4 keeps one function `visitorPlace(): Promise<{lat: number; lon: number} | null>`
-> in `frontend/src/api/home.ts` that returns `null`; with `null` the rows that start open
-> are the followed teams' events and followed events only. Event coordinates still go in
-> the listing file.
+> **A5. The visitor's place comes from Cloudflare's trace address, not from headers.** The
+> mirror's Cloudflare access cannot manage zone rules, so delete the `x-visitor-*` headers
+> from 3.5. Every Cloudflare-served site answers `GET /cdn-cgi/trace` (same origin as the
+> site, plain text, one `key=value` per line, no Worker) with `colo=SJC`: the airport code
+> of the Cloudflare data center serving the visitor. FE-4 owns
+> `frontend/src/api/home.ts` `visitorPlace(): Promise<{lat: number; lon: number} | null>`:
+> it fetches `/cdn-cgi/trace` (relative URL; this one `fetch(` is allowed by the guard
+> because the file is under `src/api/`), reads `colo`, and looks it up in
+> `frontend/public/data/colos.json` (`{"SJC": [37.36, -121.93], …}`, a static file made
+> once on the development side from Cloudflare's public list of its data centers with
+> their coordinates, with its source and fetch date in `frontend/public/data/README.md`),
+> loaded only by the home page. Any failure, or a code missing from the table, gives
+> `null`; with `null` the rows that start open are the followed teams' events and followed
+> events only. A pure, import-free function `parseTraceColo(text: string): string | null`
+> is tested. Event coordinates go in the listing file as section 3.5 says.
 >
 > **A6. Units do not run** `next build`, `yarn build`, `make ship`, any `make reprocess-*`,
 > `gcloud`, `wrangler`, or anything that touches production or Cloudflare. They run the
