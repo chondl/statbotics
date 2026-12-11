@@ -270,7 +270,7 @@ const PageContent = () => {
             </Link>{" "}
             and{" "}
             <Link
-              href="/docs/rest"
+              href="/docs/api"
               rel="noopener noreferrer"
               target="_blank"
               className="not-prose text_link text-blue-500"

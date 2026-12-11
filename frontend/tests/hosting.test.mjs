@@ -1,0 +1,75 @@
+// The static export and its hosting settings (contract 4.3 and amendment A4).
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+
+import { SHELLS } from "../scripts/postexport.mjs";
+
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+const require = createRequire(import.meta.url);
+
+function redirectRules() {
+  return read("public/_redirects")
+    .split("\n")
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith("#"))
+    .map((l) => l.split(/\s+/));
+}
+
+test("/apikey sends the browser to the API page, permanently", () => {
+  assert.deepEqual(redirectRules()[0], ["/apikey", "/docs/api", "301"]);
+});
+
+test("each dynamic page kind is rewritten to its shell copy, longest pattern first", () => {
+  assert.deepEqual(redirectRules().slice(1), [
+    ["/team/:team/:year", "/_shell/team-year", "200"],
+    ["/team/:team", "/_shell/team", "200"],
+    ["/event/:event_id", "/_shell/event", "200"],
+    ["/match/:match_id", "/_shell/match", "200"],
+  ]);
+});
+
+test("every rewrite target is a shell the post-export step writes, with no brackets", () => {
+  const written = SHELLS.map(([, to]) => "/" + to.replace(/\.html$/, ""));
+  const targets = redirectRules()
+    .filter((r) => r[2] === "200")
+    .map((r) => r[1]);
+  assert.deepEqual([...targets].sort(), [...written].sort());
+  for (const t of targets) assert.doesNotMatch(t, /[[\]]/);
+});
+
+test("the shells copy the dynamic pages next build exports", () => {
+  assert.deepEqual(SHELLS, [
+    ["event/[event_id].html", "_shell/event.html"],
+    ["match/[match_id].html", "_shell/match.html"],
+    ["team/[team].html", "_shell/team.html"],
+    ["team/[team]/[year].html", "_shell/team-year.html"],
+  ]);
+});
+
+test("next.config.js builds a static export with nothing a static host cannot serve", () => {
+  const config = require("../next.config.js");
+  assert.equal(config.output, "export");
+  assert.deepEqual(config.images, { unoptimized: true });
+  for (const key of ["redirects", "rewrites", "headers"]) assert.equal(config[key], undefined, key);
+});
+
+test("the export script builds in production mode and writes the shells", () => {
+  const pkg = JSON.parse(read("package.json"));
+  assert.equal(pkg.scripts.export, "NODE_ENV=production next build && node scripts/postexport.mjs");
+});
+
+test("hashed build files are cached for a year", () => {
+  assert.match(read("public/_headers"), /^\/_next\/static\/\*\n\s+Cache-Control: public, max-age=31536000, immutable$/m);
+});
+
+test("the site is an assets-only Worker: no code, no routes", () => {
+  const toml = read("wrangler.toml");
+  assert.match(toml, /^\[assets\]$/m);
+  assert.match(toml, /^directory = "\.\/out"$/m);
+  assert.match(toml, /^html_handling = "auto-trailing-slash"$/m);
+  assert.match(toml, /^not_found_handling = "404-page"$/m);
+  assert.doesNotMatch(toml, /^main\s*=/m);
+  assert.doesNotMatch(toml, /routes?\]|^route/m);
+});

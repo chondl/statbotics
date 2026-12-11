@@ -1,0 +1,10 @@
+# The site: an assets-only Worker serving the static export in ./out. No `main`,
+# so no Worker code runs on a page's requests. No routes here: the route is added
+# at deploy.
+name = "statbotics-site"
+compatibility_date = "2026-12-01"
+
+[assets]
+directory = "./out"
+html_handling = "auto-trailing-slash"
+not_found_handling = "404-page"

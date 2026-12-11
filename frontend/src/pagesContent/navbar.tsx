@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 
 import { getAllEvents, getAllTeams } from "../api/header";
 import { Option } from "../components/multiSelect";
+import { REPO_URL } from "../constants";
 import { ShortEvent, ShortTeam } from "../types/data";
 import { classnames, formatTeamNumber } from "../utils";
 import { SearchOption, buildSearchOptions } from "./searchOptions";
@@ -127,7 +128,7 @@ const Navbar = () => {
         </div>
         <div className="flex-grow" />
         <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4">
-          <Link href="/docs/rest">API</Link>
+          <Link href="/docs/api">API</Link>
         </div>
         <div className="hidden md:flex items-center text-base text-gray-300 hover:text-gray-100 font-thin mr-4">
           <Link href="/blog">Blog</Link>
@@ -140,7 +141,7 @@ const Navbar = () => {
           >
             <li>
               <Link
-                href="https://github.com/avgupta456/statbotics"
+                href={REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
               >
@@ -183,6 +184,9 @@ const Navbar = () => {
         </Link>
         <Link href="/matches" className="ml-4" onClick={() => setToggle(false)}>
           Matches
+        </Link>
+        <Link href="/docs/api" className="ml-4" onClick={() => setToggle(false)}>
+          API
         </Link>
         <Link href="/blog" className="ml-4" onClick={() => setToggle(false)}>
           Blog
