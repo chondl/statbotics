@@ -1,0 +1,57 @@
+# Weekly check of the location tables (NorCal / SoCal halves and event
+# coordinates). Reruns backend/scripts/make_location_tables.py for the live
+# seasons and opens a pull request when a table would change: a team or an
+# event added since the table was made. The answers the script read are kept
+# beside the tables; they change every week (fetch dates), so they ride along
+# only when a table changes.
+#
+# One-time repository setup: scheduled workflows are off on a fork until
+# switched on (Actions tab); "Allow GitHub Actions to create and approve pull
+# requests" on (Settings > Actions > General); the secret TBA_AUTH_KEY (a read
+# key for The Blue Alliance, which lists the mirror's events).
+name: Location tables
+
+on:
+  schedule:
+    - cron: "17 14 * * 1" # Mondays 14:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  tables:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Remake the live seasons' tables
+        env:
+          TBA_AUTH_KEY: ${{ secrets.TBA_AUTH_KEY }}
+        run: python backend/scripts/make_location_tables.py --live
+      - name: Did a table change?
+        id: diff
+        run: |
+          # glob magic: * stops at /, so evidence/ files do not count.
+          if git diff --quiet -- ':(glob)backend/src/data/locations/*.json'; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git diff --stat -- backend/src/data/locations/
+          fi
+      - name: Open a pull request
+        if: steps.diff.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v6
+        with:
+          branch: bot/location-tables
+          delete-branch: true
+          add-paths: backend/src/data/locations/**
+          commit-message: "data: location tables changed at FIRST"
+          title: "Location tables changed at FIRST"
+          body: |
+            The weekly run of `backend/scripts/make_location_tables.py --live`
+            found a team or event added or moved. Merge, then ship, for the
+            mirror to use the new table.

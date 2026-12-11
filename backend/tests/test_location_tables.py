@@ -1,0 +1,225 @@
+"""The location script (scripts/make_location_tables.py) over its recorded
+FIRST and TBA answers (src/data/locations/evidence/{year}/, fetched
+Thu 2026-12-11 07:50 UTC): halves and coordinates, checked against both 2026
+California championship rosters; stable output; a loud failure, writing
+nothing, on a reshaped answer."""
+
+import copy
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+BACKEND = Path(__file__).resolve().parents[1]
+TABLES = BACKEND / "src" / "data" / "locations"
+TBA = BACKEND / "tests" / "data" / "tba"
+
+_spec = importlib.util.spec_from_file_location(
+    "make_location_tables", BACKEND / "scripts" / "make_location_tables.py"
+)
+assert _spec is not None and _spec.loader is not None
+mlt = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(mlt)
+
+
+@pytest.fixture(scope="module")
+def zcta():
+    return mlt.load_zcta()
+
+
+@pytest.fixture(scope="module")
+def evidence_2026():
+    return mlt.read_evidence(TABLES, 2026)
+
+
+@pytest.fixture(scope="module")
+def table_2026(evidence_2026, zcta):
+    return mlt.table_from_evidence(2026, evidence_2026, zcta)
+
+
+@pytest.mark.parametrize("year", [2026, 2027])
+def test_committed_table_is_the_evidence_remade_byte_for_byte(year, zcta):
+    table = mlt.table_from_evidence(year, mlt.read_evidence(TABLES, year), zcta)
+    assert mlt.dump_table(table) == (TABLES / f"{year}.json").read_text("utf-8")
+
+
+def test_both_2026_championship_rosters_sit_on_their_own_side(table_2026):
+    north = json.loads((TBA / "event__2026cancmp__teams__keys.json").read_text())
+    south = json.loads((TBA / "event__2026cascmp__teams__keys.json").read_text())
+    assert len(north) + len(south) == 122
+    teams = table_2026["teams"]
+    assert [k for k in north if teams.get(k[3:]) != "norcal"] == []
+    assert [k for k in south if teams.get(k[3:]) != "socal"] == []
+
+
+def test_teams_tba_could_not_place_are_placed_from_first(table_2026):
+    # 11024 North Hollywood and 9772 Winnetka had no postal code at TBA; 2035
+    # Carmel's code (93923 at FIRST) is a PO-box area.
+    teams = table_2026["teams"]
+    assert (teams["11024"], teams["9772"], teams["2035"]) == ("socal", "socal", "norcal")
+    assert len(teams) == 341
+
+
+def test_2026_california_district_events_split_nine_and_nine(table_2026):
+    halves = {k: e["ca_half"] for k, e in table_2026["events"].items() if e["ca_half"]}
+    assert sorted(halves.values()).count("norcal") == 9
+    assert sorted(halves.values()).count("socal") == 9
+    assert halves["2026cancmp"] == "norcal"
+    assert halves["2026cascmp"] == "socal"
+    assert halves["2026caven"] == "socal"  # "Ventura" needs no alias
+    assert all(k.startswith("2026ca") for k in halves)
+
+
+def test_offseason_events_in_california_have_no_half(table_2026, evidence_2026):
+    tba = {e["key"]: e for e in evidence_2026["tba-events.json"]["answer"]}
+    offseason_ca = [
+        k
+        for k, e in tba.items()
+        if e["event_type"] == 99 and e["state_prov"] == "CA"
+    ]
+    assert offseason_ca
+    assert all(table_2026["events"][k]["ca_half"] is None for k in offseason_ca)
+
+
+def test_official_event_coordinates_come_from_first(table_2026):
+    assert table_2026["events"]["2026cancmp"] == {
+        "lat": 37.6895,
+        "lng": -122.4394,
+        "ca_half": "norcal",
+    }
+
+
+def test_a_division_takes_its_championship_place(table_2026):
+    events = table_2026["events"]
+    for division in ("2026arc", "2026cur", "2026dal", "2026joh"):
+        assert events[division] == events["2026cmptx"]
+    assert events["2026micmp1"] == events["2026micmp"]
+
+
+def test_offseason_event_placed_by_its_tba_city(table_2026):
+    # 2026aroz, Mountain Home AR: not in FIRST's event search.
+    place = table_2026["events"]["2026aroz"]
+    assert place["lat"] is not None and 36.0 < place["lat"] < 36.6
+    assert -92.7 < place["lng"] < -92.1
+
+
+def test_place_half_uses_coordinates_when_a_zcta_spans_the_line():
+    zcta = {
+        "93000": ((35.0, -119.0), ["06029", "06019"]),  # Kern + Fresno: spans
+        "93001": ((36.7, -119.8), ["06019"]),  # Fresno: north
+        "93002": ((35.3, -119.0), ["06029"]),  # Kern: south
+    }
+    assert mlt.place_half(zcta, "93001", None) == "norcal"
+    assert mlt.place_half(zcta, "93002-1234", None) == "socal"
+    assert mlt.place_half(zcta, "93000", (35.31, -119.01)) == "socal"
+    assert mlt.place_half(zcta, "93000", (36.69, -119.79)) == "norcal"
+    assert mlt.place_half(zcta, "99999", None) is None
+
+
+def test_dump_is_sorted_and_four_decimal(table_2026):
+    text = mlt.dump_table(table_2026)
+    assert json.loads(text) == table_2026
+    keys = list(json.loads(text)["events"])
+    assert keys == sorted(keys)
+    for e in table_2026["events"].values():
+        if e["lat"] is not None:
+            assert round(e["lat"], 4) == e["lat"]
+
+
+# ---- reshaped answers (synthesised, not observed): the script fails loudly
+
+
+def _reshaped(evidence, mutate):
+    out = copy.deepcopy(evidence)
+    mutate(out)
+    return out
+
+
+def _total_as_int(ev):
+    hits = ev["teams-search.json"]["answer"]["hits"]
+    hits["total"] = hits["total"]["value"]
+
+
+def _renamed_postal(ev):
+    for h in ev["teams-search.json"]["answer"]["hits"]["hits"]:
+        h["_source"]["postal_code"] = h["_source"].pop("team_postalcode")
+
+
+def _truncated(ev):
+    ev["events-search.json"]["answer"]["hits"]["hits"].pop()
+
+
+def _location_as_string(ev):
+    h = ev["events-search.json"]["answer"]["hits"]["hits"][0]
+    h["_source"]["location"] = "37.6,-122.4"
+
+
+def _no_teams(ev):
+    ev["teams-search.json"]["answer"]["hits"] = {"total": {"value": 0}, "hits": []}
+
+
+def _tba_missing_field(ev):
+    del ev["tba-events.json"]["answer"][0]["parent_event_key"]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        _total_as_int,
+        _renamed_postal,
+        _truncated,
+        _location_as_string,
+        _no_teams,
+        _tba_missing_field,
+    ],
+)
+def test_reshaped_answer_raises(evidence_2026, zcta, mutate):
+    with pytest.raises(mlt.ShapeError):
+        mlt.table_from_evidence(2026, _reshaped(evidence_2026, mutate), zcta)
+
+
+def test_reshaped_answer_writes_nothing(tmp_path, evidence_2026):
+    bad = _reshaped(evidence_2026, _renamed_postal)
+    edir = tmp_path / "evidence" / "2026"
+    edir.mkdir(parents=True)
+    for name, doc in bad.items():
+        (edir / name).write_text(json.dumps(doc), "utf-8")
+    with pytest.raises(mlt.ShapeError):
+        mlt.main(["2026", "--from-evidence", "--tables-dir", str(tmp_path)])
+    assert not (tmp_path / "2026.json").exists()
+
+
+def test_fetch_asks_first_for_cities_only_of_events_it_does_not_list(evidence_2026):
+    asked = []
+
+    def search(index, query, size, fields):
+        asked.append((index, query))
+        if query == evidence_2026["teams-search.json"]["query"]:
+            return evidence_2026["teams-search.json"]["answer"]
+        if query == evidence_2026["events-search.json"]["query"]:
+            return evidence_2026["events-search.json"]["answer"]
+        return evidence_2026["cities-search.json"]["answers"].get(
+            query, {"hits": {"total": {"value": 0}, "hits": []}}
+        )
+
+    ev = mlt.fetch_evidence(
+        2026, search=search, tba=lambda y: evidence_2026["tba-events.json"]["answer"]
+    )
+    city_queries = [q for _, q in asked[2:]]
+    assert "team_city:\"Mountain Home\"" in " ".join(city_queries)
+    assert not any("Daly City" in q for q in city_queries)
+    assert set(ev) == {
+        "teams-search.json",
+        "events-search.json",
+        "tba-events.json",
+        "cities-search.json",
+    }
+
+
+def test_live_years_follow_curr_year(tmp_path):
+    p = tmp_path / "constants.py"
+    p.write_text("PROD = False\nCURR_YEAR = 2027\n")
+    assert mlt.live_years(p) == [2026, 2027]
+    p.write_text("CURR_YEAR = 2026\n")
+    assert mlt.live_years(p) == [2026]
