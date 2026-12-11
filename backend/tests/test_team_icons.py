@@ -297,6 +297,15 @@ def test_daily_job_route(monkeypatch):
     assert seen == [None, True]
 
 
+def test_live_seasons_job_writes_the_trailing_season_first(monkeypatch, trailing_open):
+    # The current season's teams without an avatar take the trailing season's
+    # icon, so the trailing season's files must exist first, on the first run.
+    from src import constants
+
+    monkeypatch.setattr(constants, "CURR_YEAR", 2027)
+    assert avatars.live_years() == [2026, 2027]
+
+
 def test_live_seasons_job_runs_full_once_a_week(monkeypatch, mirror):
     bucket, tba = FakeBucket(), _tba()
     runs = []

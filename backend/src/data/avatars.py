@@ -285,9 +285,11 @@ def _season_rows(year: int) -> Tuple[List[str], Set[int], Set[int]]:
 
 
 def live_years() -> List[int]:
+    """The live seasons, oldest first: a current-season team without an
+    avatar takes the trailing season's icon, so those files come first."""
     years = [constants.CURR_YEAR]
     if trailing.trailing_window_open():
-        years.append(trailing.trailing_year())
+        years.insert(0, trailing.trailing_year())
     return years
 
 
