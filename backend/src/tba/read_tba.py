@@ -536,7 +536,8 @@ def parse_alliances(data: Any) -> Optional[List[AllianceDict]]:
     """TBA's alliance list, normalized, in TBA's (bracket) order.
 
     None when TBA has no alliances (`null` during qualifications, and every
-    event before 2010). A partial list during selection carries only `picks`
+    event before 2010; `[]` at events that played playoffs without uploading
+    a selection, such as 2025bc). A partial list during selection carries only `picks`
     and `declines` (2026isios, Tue 12-08 01:16 PT), so name and backup are
     optional; an alliance with no parseable pick is kept with no teams so the
     list position (the alliance number) stays right.
@@ -545,7 +546,7 @@ def parse_alliances(data: Any) -> Optional[List[AllianceDict]]:
     an alliance that is not an object, `picks` missing or not a list of
     strings, a backup that is not an object): a list read from it could put
     teams in the wrong alliance, so the caller keeps what it has."""
-    if data is None:
+    if data is None or data == []:
         return None
     if not isinstance(data, list):
         raise UnreadableAlliances(f"not a list: {type(data).__name__}")

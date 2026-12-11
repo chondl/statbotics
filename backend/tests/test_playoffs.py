@@ -210,6 +210,17 @@ def test_a_readable_alliance_answer_is_still_read(fake):
     assert read_tba.get_event_alliances("2026casj", None, cache=False)[0] is None
 
 
+def test_alliances_empty_list_is_none():
+    """TBA answers [] at events that played playoffs without uploading a
+    selection (2025bc, 2025cmrc, 2025isios, 2025nybal; seen Fri 12-11 on a
+    local reprocess of 2025). That is "TBA has none": the event file's
+    `alliances` is null, and playoff_team_without_alliance does not count
+    every playoff team there."""
+    assert read_tba.parse_alliances([]) is None
+    event = Event(key="2025bc", year=2025, playoff_type=8, alliances=read_tba.parse_alliances([]))
+    assert playoffs.event_file_additions(event, [])["alliances"] is None
+
+
 def test_alliances_partial_list_during_selection():
     """01:16 Tue 12-08: one alliance holding only its captain. Stored, chip
     from list position, not complete."""
