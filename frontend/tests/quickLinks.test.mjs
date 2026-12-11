@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { eventLinks, teamLinks } from "../src/components/quickLinks.ts";
+import { eventLinks, homeWebcast, teamLinks } from "../src/components/quickLinks.ts";
 
 const tba = JSON.parse(readFileSync(new URL("./fixtures/tba-events.json", import.meta.url), "utf8"));
 
@@ -112,6 +112,28 @@ test("a recording's id from the data is used only when it looks like a YouTube i
     "https://www.youtube.com/watch?v=NQUe8VRXmwk"
   );
   assert.equal(webcast([{ channel: "a-b_C1234z9", date: null }]).href, "https://www.youtube.com/watch?v=a-b_C1234z9");
+});
+
+// The home page's event row (spec item 4): a Webcast link when the listing file gives the
+// event a webcast; while it is being played, TBA's GameDay viewer with the green dot (item 9).
+test("home row webcast: from the listing file's video, live while being played", () => {
+  const listing = JSON.parse(
+    readFileSync(new URL("./fixtures/home/listing-2026-03-21.json", import.meta.url), "utf8")
+  );
+  const now = new Date("2026-03-21T17:30:00Z");
+  const row = (key, e = listing.events[key]) => homeWebcast(key, { ...e, year: 2026 }, now);
+  // Being played, with a webcast.
+  assert.deepEqual(row("2026wayak"), { href: "https://www.thebluealliance.com/gameday/2026wayak", live: true });
+  // Starts Wed: the event's own webcast address, no dot.
+  assert.deepEqual(row("2026tuhc"), { href: "https://www.youtube.com/watch?v=hCPXh9NeeNo", live: false });
+  assert.deepEqual(row("2026mxto"), { href: "https://www.twitch.tv/firstinspires27", live: false });
+  // No webcast: no link, whether or not it is being played.
+  assert.equal(row("2026wayak", { ...listing.events["2026wayak"], video: null }), null);
+  assert.equal(row("2026tuhc", { ...listing.events["2026tuhc"], video: null }), null);
+  // An address that is not an https webcast on YouTube or Twitch is not linked.
+  assert.equal(row("2026tuhc", { ...listing.events["2026tuhc"], video: "javascript:alert(1)" }), null);
+  assert.equal(row("2026tuhc", { ...listing.events["2026tuhc"], video: "https://evil.example/www.youtube.com" }), null);
+  assert.equal(row("2026tuhc", { ...listing.events["2026tuhc"], video: "http://www.twitch.tv/x" }), null);
 });
 
 test("team links: FIRST from 2015 on, none for a second robot", () => {

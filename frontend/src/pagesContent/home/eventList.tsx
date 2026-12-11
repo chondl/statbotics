@@ -7,8 +7,7 @@ import Link from "next/link";
 
 import FollowButton from "../../components/FollowButton";
 import { PhoneMatchHeader, PhoneMatchRow } from "../../components/PhoneMatchRow";
-import { eventLinks } from "../../components/quickLinks";
-import { isBeingPlayed } from "../../dates/beingPlayed";
+import { homeWebcast } from "../../components/quickLinks";
 import {
   clock,
   latestResult,
@@ -19,7 +18,6 @@ import {
   top8View,
 } from "../../home/homeLogic";
 import { followActions } from "../../home/useFollow";
-import { APIEvent } from "../../types/api";
 import { HomeListingEvent, HomeLiveEvent, HomeMatchRow } from "../../types/home";
 import { classnames } from "../../utils";
 import { Note, SectionTitle, TeamCell } from "./parts";
@@ -45,14 +43,10 @@ function Label({ children }: { children: React.ReactNode }) {
   return <span className="md:hidden text-gray-500 mr-1">{children}</span>;
 }
 
-function asApiEvent(key: string, e: HomeListingEvent, year: number): APIEvent {
-  return { ...(e as any), key, year, video: e.video ?? undefined } as APIEvent;
-}
-
-function Webcast({ eventKey, e, year, now }: { eventKey: string; e: HomeListingEvent; year: number; now: Date }) {
-  const link = eventLinks(asApiEvent(eventKey, e, year), now).find((l) => l.kind === "webcast");
+function Webcast({ eventKey, e, now }: { eventKey: string; e: HomeListingEvent; now: Date }) {
+  const link = homeWebcast(eventKey, e, now);
   if (!link) return null;
-  const live = isBeingPlayed(e, now);
+  const live = link.live;
   return (
     <>
       {" · "}
@@ -112,7 +106,6 @@ function EventRow({
   eventKey,
   e,
   live,
-  year,
   open,
   now,
   today,
@@ -121,7 +114,6 @@ function EventRow({
   eventKey: string;
   e: HomeListingEvent;
   live: HomeLiveEvent | null;
-  year: number;
   open: boolean;
   now: Date;
   today: string;
@@ -164,7 +156,7 @@ function EventRow({
         </Link>
         <div className="text-xs text-gray-500 truncate">
           {place(e)}
-          <Webcast eventKey={eventKey} e={e} year={year} now={now} />
+          <Webcast eventKey={eventKey} e={e} now={now} />
         </div>
       </div>
       <div className="col-start-2 col-span-2 row-start-2 flex items-center gap-2 md:block md:col-start-3 md:col-span-1 md:row-start-1">
@@ -431,7 +423,6 @@ export function EventList({
               eventKey={k}
               e={events[k]}
               live={live[k] ?? null}
-              year={year}
               open={open}
               now={now}
               today={today}

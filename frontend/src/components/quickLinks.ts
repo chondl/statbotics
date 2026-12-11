@@ -53,6 +53,37 @@ export function eventLinks(e: LinkEvent, now: Date): QuickLink[] {
   return links;
 }
 
+// The event's own webcast address from the data, accepted only as an https address on
+// YouTube or Twitch.
+const WEBCAST_HOSTS = ["www.youtube.com", "youtube.com", "www.twitch.tv", "twitch.tv"];
+
+function safeWebcast(video: string | null | undefined): string | null {
+  if (typeof video !== "string") return null;
+  try {
+    const u = new URL(video);
+    return u.protocol === "https:" && WEBCAST_HOSTS.includes(u.hostname) ? u.href : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+// The home page's event row (spec item 4): a Webcast link when the event has one (the
+// listing file's `video`). While the event is being played it is TBA's GameDay viewer with
+// the green dot, as beside the event's title (item 9); before, the event's own webcast.
+export function homeWebcast(
+  key: string,
+  e: Pick<APIEvent, "start_date" | "end_date"> & {
+    timezone?: string | null;
+    video?: string | null;
+  },
+  now: Date
+): { href: string; live: boolean } | null {
+  const own = safeWebcast(e.video);
+  if (!own) return null;
+  if (isBeingPlayed(e, now)) return { href: `${TBA}/gameday/${key}`, live: true };
+  return { href: own, live: false };
+}
+
 const TEAM_NUMBER_SPAN = 65536;
 const FIRST_TEAM_PAGES_FROM = 2015;
 
