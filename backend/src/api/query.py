@@ -15,7 +15,7 @@ country_query = Query(
 
 district_query = Query(
     None,
-    description="One of [`ca`, `fch`, `fim`, `fin`, `fit`, `fma`, `fnc`, `fsc`, `isr`, `ne`, `ont`, `pch`, `pnw`, `win`]",
+    description="One of [`ca`, `fch`, `fim`, `fin`, `fit`, `fma`, `fnc`, `fsc`, `isr`, `ne`, `ont`, `pch`, `pnw`, `win`], or `norcal` / `socal` for a half of the California district (2026 on).",
 )
 
 elim_query = Query(None, description="Whether the match is an elimination match.")
