@@ -1,7 +1,8 @@
 # Community round 1: what users will see
 
-Written Tue 2026-12-08 (Pacific). This is a design for you to approve or redirect, item by
-item. Nothing in it is built. Each item says what a visitor to the mirror will see, why it
+Written Tue 2026-12-08 (Pacific) and revised Thu 12-10 with your feedback on items 1 to 9
+and 11 to 15; "Where your review stands" lists what is left. This is a design for you to
+approve or redirect, item by item. Nothing in it is built. Each item says what a visitor to the mirror will see, why it
 looks that way, what happens at the edges, and its risks. The pictures come from working
 HTML mockups of the finished pages, with every item of the round drawn in together. The
 scope test is yours: the site stays "fundamentally still Statbotics", and no item makes it
@@ -71,28 +72,75 @@ Approving an item approves the fixes it describes. The operating cost of each it
 | 16 | Prepared files for past years | Every page of every past season loads from prepared files, without the 30 to 75 second waits seen today | [16](#16-prepared-files-for-past-years) |
 | 17 | Knowing when the site is slow or stale | Nothing on the site; you get a failing test before a merge, and an email when production drifts | [17](#17-knowing-when-the-site-is-slow-or-stale) |
 
-## Decisions needed from you
+## Where your review stands
+
+Updated Thu 12-10, about 23:55 PT. The full record of your feedback, in your words, is in
+[the feedback record](2026-12-07-community-round-1/reviews/owner-feedback-pending.md).
+
+| # | Item | Status | Choices still open |
+|---|---|---|---|
+| 1 | Alliances and playoffs before the first playoff match | Reviewed; your changes applied | None |
+| 2 | The API page | Reviewed; your changes applied | Choice 2 |
+| 3 | Help on every page | Reviewed; your changes applied | Choice 4 |
+| 4 | Home page | Redesigned with you and applied; preseason approved | Choice 5, and four smaller points below |
+| 5 | Team icons before team numbers | Approved; icon files as you decided | None |
+| 6 | Team icons on the bubble chart | Approved | None |
+| 7 | NorCal and SoCal filters | Reviewed; location tables as you decided | Choice 7 |
+| 8 | EPA Change for each match | Approved | None |
+| 9 | Event quick links | Reviewed; your changes applied | Choice 8 |
+| 10 | Record leaderboards | **Not yet reviewed** | Choices 9 and 10 |
+| 11 | The Events page shows up to 50 events | Approved | None |
+| 12 | Playoff matches named and grouped | Approved | None |
+| 13 | A rank column | Approved | None |
+| 14 | Team colors on the bubble chart | Dropped | None |
+| 15 | Win-loss records at offseason events | Confirmed | None |
+| 16 | Prepared files for past years | **Not yet reviewed** | None |
+| 17 | Knowing when the site is slow or stale | **Not yet reviewed** | Choice 17 |
+
+### Still to decide
 
 Each line names a choice and the recommended option, and links to the full subsection.
 The list follows the item numbers; it is an index, not a ranking.
 
-1. [Who app authors can contact (item 2)](#choice-1-who-app-authors-can-contact-item-2): decided Thu 12-10, GitHub issues, as the preferred contact.
-2. [How firm the staying statement is (item 2)](#choice-2-how-firm-the-staying-statement-is-item-2): an intention without a date, as written.
-3. [Help button with a word or icon alone (item 3)](#choice-3-help-button-with-a-word-or-icon-alone-item-3): decided Thu 12-10, the icon alone.
-4. [Five confusing things on the site (item 3)](#choice-4-five-confusing-things-on-the-site-item-3): fix the Breakdown colors and the key line; the help text explains the other three.
-5. [How often the mirror refreshes while events are being played (item 4)](#choice-5-how-often-the-mirror-refreshes-while-events-are-being-played-item-4): every five minutes.
-6. [How pages get their team icons (item 5)](#choice-6-how-pages-get-their-team-icons-item-5): decided Thu 12-10, one set of icon files per season for every page.
-7. [NorCal and SoCal before 2026 (item 7)](#choice-7-norcal-and-socal-before-2026-item-7): nothing before 2026, with a one-line explanation.
-8. [The FIRST link at offseason events (item 9)](#choice-8-the-first-link-at-offseason-events-item-9): show it whenever The Blue Alliance has a FIRST code.
-9. [The Noteworthy tab (item 10)](#choice-9-the-noteworthy-tab-item-10): move it into the Records page.
-10. [All time on three record boards (item 10)](#choice-10-all-time-on-three-record-boards-item-10): include All time.
-11. [Phone match row everywhere or on the Playoff Matches tab only (item 12)](#choice-11-phone-match-row-everywhere-or-on-the-playoff-matches-tab-only-item-12): decided Thu 12-10, every match table.
-12. [A mark beside the win prediction color (item 12)](#choice-12-a-mark-beside-the-win-prediction-color-item-12): decided Thu 12-10, add the check or cross mark everywhere.
-13. [Playoff names in the API (item 12)](#choice-13-playoff-names-in-the-api-item-12): decided Thu 12-10, the website shows the new names and the API keeps today's values.
-14. [The event Insights table at 1280 pixels (item 13)](#choice-14-the-event-insights-table-at-1280-pixels-item-13): decided Thu 12-10, shorten the RP column headings to match the Teams page.
-15. [Using FRC Colors data (item 14)](#choice-15-using-frc-colors-data-item-14): no longer needed; item 14 is dropped.
-16. [Ranks that lag at offseason events (item 15)](#choice-16-ranks-that-lag-at-offseason-events-item-15): decided Thu 12-10, include ranks in item 15.
-17. [Email alerts (item 17)](#choice-17-email-alerts-item-17): add the two email alerts.
+- 2. [How firm the staying statement is (item 2)](#choice-2-how-firm-the-staying-statement-is-item-2): an intention without a date, as written.
+- 4. [Five confusing things on the site (item 3)](#choice-4-five-confusing-things-on-the-site-item-3): fix the Breakdown colors and the key line; the help text explains the other three.
+- 5. [How often the mirror refreshes while events are being played (item 4)](#choice-5-how-often-the-mirror-refreshes-while-events-are-being-played-item-4): every five minutes. This choice is new since you last saw the list.
+- 7. [NorCal and SoCal before 2026 (item 7)](#choice-7-norcal-and-socal-before-2026-item-7): nothing before 2026, with a one-line explanation. The recommended option puts an explanatory sentence on the page, which your rule for the round forbids; the choice is yours.
+- 8. [The FIRST link at offseason events (item 9)](#choice-8-the-first-link-at-offseason-events-item-9): show it whenever The Blue Alliance has a FIRST code.
+- 9. [The Noteworthy tab (item 10)](#choice-9-the-noteworthy-tab-item-10): move it into the Records page.
+- 10. [All time on three record boards (item 10)](#choice-10-all-time-on-three-record-boards-item-10): include All time.
+- 17. [Email alerts (item 17)](#choice-17-email-alerts-item-17): add the two email alerts.
+
+### Smaller points I settled while applying your feedback, for you to confirm or overrule
+
+1. **Home page heading** (item 4): "Events this week (N)".
+2. **Home page on a phone** (item 4): four rows start open, as on a computer; the list of
+   other events then starts about four screens down.
+3. **More than four followed events** (item 4): the first four start open and the rest are
+   rows pinned to the top of the list. The mockup does not draw this.
+4. **Home page, nothing listed** (item 4): the next-event card of the first design, with a
+   Top 8; its picture still shows a Top 5.
+5. **The FIRST quick link** (item 9) is the logo's mark without the word "FIRST", which
+   would be about 5 pixels tall at this size.
+6. **Records on a phone** (item 10) use a drop-down list of boards, where the rest of the
+   site now uses the scrolling tab row. Left as it was until you review item 10.
+7. **Text removed from the Records page** (item 10) under your rule against explanatory
+   sentences: the one-line description on each of the 18 board cards, and the sentences
+   under each board's name. The feedback record lists every removal.
+8. **Believed, not checked** (item 4): that Cloudflare can hand the visitor's approximate
+   place to the page on the mirror's plan. Without it there is no "nearest".
+
+### Decided
+
+- 1. [Who app authors can contact (item 2)](#choice-1-who-app-authors-can-contact-item-2): GitHub issues, as the preferred contact.
+- 3. [Help button with a word or icon alone (item 3)](#choice-3-help-button-with-a-word-or-icon-alone-item-3): the icon alone.
+- 6. [How pages get their team icons (item 5)](#choice-6-how-pages-get-their-team-icons-item-5): one set of icon files per season for every page.
+- 11. [Phone match row everywhere or on the Playoff Matches tab only (item 12)](#choice-11-phone-match-row-everywhere-or-on-the-playoff-matches-tab-only-item-12): every match table.
+- 12. [A mark beside the win prediction color (item 12)](#choice-12-a-mark-beside-the-win-prediction-color-item-12): add the check or cross mark everywhere.
+- 13. [Playoff names in the API (item 12)](#choice-13-playoff-names-in-the-api-item-12): the website shows the new names and the API keeps today's values.
+- 14. [The event Insights table at 1280 pixels (item 13)](#choice-14-the-event-insights-table-at-1280-pixels-item-13): shorten the RP column headings to match the Teams page.
+- 15. [Using FRC Colors data (item 14)](#choice-15-using-frc-colors-data-item-14): no longer needed; item 14 is dropped.
+- 16. [Ranks that lag at offseason events (item 15)](#choice-16-ranks-that-lag-at-offseason-events-item-15): include ranks in item 15.
 
 ## What this round adds to run
 

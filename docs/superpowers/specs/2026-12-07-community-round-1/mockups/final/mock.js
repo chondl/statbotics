@@ -150,25 +150,25 @@ function matchTable(groups, opts) {
 
 // Round headings carry names only, no sentence on what happens to the winner or loser.
 const DE8_GROUPS = [
-  { key: "1U", title: "Round 1 &middot; Upper bracket" },
-  { key: "2L", title: "Round 2 &middot; Lower bracket" },
-  { key: "2U", title: "Round 2 &middot; Upper bracket" },
-  { key: "3L", title: "Round 3 &middot; Lower bracket" },
-  { key: "4U", title: "Round 4 &middot; Upper bracket final" },
-  { key: "4L", title: "Round 4 &middot; Lower bracket" },
-  { key: "5L", title: "Round 5 &middot; Lower bracket final" },
-  { key: "6F", title: "Finals" },
+  { key: "1U", title: "Round 1 &middot; Upper bracket", sub: "&middot; loser moves to the lower bracket" },
+  { key: "2L", title: "Round 2 &middot; Lower bracket", sub: "&middot; loser is eliminated" },
+  { key: "2U", title: "Round 2 &middot; Upper bracket", sub: "&middot; loser moves to the lower bracket" },
+  { key: "3L", title: "Round 3 &middot; Lower bracket", sub: "&middot; loser is eliminated" },
+  { key: "4U", title: "Round 4 &middot; Upper bracket final", sub: "&middot; winner goes to the Finals" },
+  { key: "4L", title: "Round 4 &middot; Lower bracket", sub: "&middot; loser is eliminated" },
+  { key: "5L", title: "Round 5 &middot; Lower bracket final", sub: "&middot; winner goes to the Finals" },
+  { key: "6F", title: "Finals", sub: "&middot; best of three" },
 ];
 
 // FIRST's 4-alliance bracket, as played at 2026micmp and 2026orwv: set 1 A1 v A4,
 // set 2 A2 v A3, set 3 W1 v W2 (upper final), set 4 L1 v L2 (lower), set 5 L3 v W4
 // (lower final), then Finals W3 v W5.
 const DE4_GROUPS = [
-  { key: "1U", title: "Round 1 &middot; Upper bracket" },
-  { key: "2U", title: "Round 2 &middot; Upper bracket final" },
-  { key: "2L", title: "Round 2 &middot; Lower bracket" },
-  { key: "3L", title: "Round 3 &middot; Lower bracket final" },
-  { key: "6F", title: "Finals" },
+  { key: "1U", title: "Round 1 &middot; Upper bracket", sub: "&middot; loser moves to the lower bracket" },
+  { key: "2U", title: "Round 2 &middot; Upper bracket final", sub: "&middot; winner goes to the Finals" },
+  { key: "2L", title: "Round 2 &middot; Lower bracket", sub: "&middot; loser is eliminated" },
+  { key: "3L", title: "Round 3 &middot; Lower bracket final", sub: "&middot; winner goes to the Finals" },
+  { key: "6F", title: "Finals", sub: "&middot; best of three" },
 ];
 
 function groupDE4(rows) {

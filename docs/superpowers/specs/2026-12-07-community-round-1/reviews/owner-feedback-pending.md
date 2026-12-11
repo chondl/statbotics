@@ -8,8 +8,13 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: F-44, a question on item 15.** Items 10, 16 and 17 are not yet
-  reviewed.
+- **Pending feedback: none.** Items 10, 16 and 17 are not yet reviewed. What is left to
+  review and decide is listed in the spec under
+  [Where your review stands](../../2026-12-07-community-round-1-design.md#where-your-review-stands).
+- **Applied Thu 12-10, about 23:55 PT:** F-44 to F-46 (item 15 confirmed, ranks included).
+  The finished-page pictures of the Playoff Matches tab again show the round headings with
+  their notes, as approved in item 12. The spec's list of decisions is split into "Still
+  to decide", "Decided" and the smaller points settled while applying.
 - **Applied Thu 12-10, about 23:15 PT:** F-36 to F-43. Item 9's quick links are icons with
   no words and the FIRST logo (mockups redrawn, 41 pictures retaken; the logo is the mark
   without the word FIRST, which would be about 5 pixels tall at this size). Items 11, 12
@@ -36,7 +41,7 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   the builder's notes, the mockups and their pictures. GitHub issues were switched on for
   chondl/statbotics the same day.
 
-## Pending feedback
+## Applied feedback on item 15 (the record)
 
 ### F-44. Item 15: where the offseason 0-0-0 records come from (question)
 
