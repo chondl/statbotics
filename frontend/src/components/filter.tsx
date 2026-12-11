@@ -1,3 +1,4 @@
+import { matchesDistrict } from "./caHalf";
 import {
   canadaOptions,
   competingOptions,
@@ -102,8 +103,8 @@ export const filterData = (data: any[] | undefined, filter: any) => {
           const startDate = datum["competing"]?.["next_event_start_date"];
           return startDate && startDate >= today && startDate <= sevenDaysFromNow;
         });
-      } else if (key === "district" && value === "regionals") {
-        filteredData = filteredData.filter((datum) => datum["district"] === null);
+      } else if (key === "district") {
+        filteredData = filteredData.filter((datum) => matchesDistrict(datum, value));
       } else if (key === "country" && value === "Europe") {
         let countries = [
           "albania",

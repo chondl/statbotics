@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import { getAllEvents, getAllTeams } from "../api/header";
-import { Option } from "../components/multiSelect";
+import { TeamSearchOption } from "../components/TeamSearchOption";
 import { ShortEvent, ShortTeam } from "../types/data";
 import { classnames, formatTeamNumber } from "../utils";
 import { SearchOption, buildSearchOptions } from "./searchOptions";
@@ -52,7 +52,7 @@ const SearchSelect = ({ options, loading, onSelect }: SearchSelectProps) => {
       filterOption={createFilter({ ignoreAccents: false })}
       windowThreshold={50}
       components={{
-        Option: Option,
+        Option: TeamSearchOption,
       }}
     />
   );

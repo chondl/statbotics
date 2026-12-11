@@ -5,11 +5,15 @@ import React, { useMemo, useState } from "react";
 import { createColumnHelper } from "@tanstack/react-table";
 
 import InsightsTable from "../../../components/Table/InsightsTable";
-import { TeamLink, formatCell, formatEPACell } from "../../../components/Table/shared";
+import {
+  TeamLink,
+  TeamNumberCell,
+  formatCell,
+  formatEPACell,
+} from "../../../components/Table/shared";
 import { CURR_YEAR, RP_NAMES } from "../../../constants";
-import { APITeamEvent } from "../../../types/api";
 import { EventData } from "../../../types/data";
-import { formatTeamNumber, round, truncate } from "../../../utils";
+import { round, truncate } from "../../../utils";
 
 export type TeamEventInsights = {
   num: number;
@@ -75,7 +79,7 @@ const PageEventInsightsTable = ({ eventId, data }: { eventId: string; data: Even
     () =>
       [
         columnHelper.accessor("num", {
-          cell: (info) => formatTeamNumber(info.getValue()),
+          cell: (info) => <TeamNumberCell num={info.getValue()} year={year} />,
           header: "Number",
         }),
         columnHelper.accessor("team", {
@@ -100,7 +104,7 @@ const PageEventInsightsTable = ({ eventId, data }: { eventId: string; data: Even
         year < CURR_YEAR &&
           columnHelper.accessor("norm_epa", {
             cell: (info) => formatCell(info),
-            header: "Norm EPA",
+            header: "Normalized EPA",
           }),
         columnHelper.accessor("total_epa", {
           cell: (info) => formatEPACell(data.year.percentiles.total_points, info, disableHighlight),
@@ -127,17 +131,17 @@ const PageEventInsightsTable = ({ eventId, data }: { eventId: string; data: Even
         year >= 2016 &&
           columnHelper.accessor("rp_1_epa", {
             cell: (info) => formatEPACell(data.year.percentiles.rp_1, info, disableHighlight),
-            header: `${RP_NAMES?.[data.year.year]?.[0]} EPA`,
+            header: `${RP_NAMES?.[data.year.year]?.[0]}`,
           }),
         year >= 2016 &&
           columnHelper.accessor("rp_2_epa", {
             cell: (info) => formatEPACell(data.year.percentiles.rp_2, info, disableHighlight),
-            header: `${RP_NAMES?.[data.year.year]?.[1]} EPA`,
+            header: `${RP_NAMES?.[data.year.year]?.[1]}`,
           }),
         year >= 2025 &&
           columnHelper.accessor("rp_3_epa", {
             cell: (info) => formatEPACell(data.year.percentiles.rp_3, info, disableHighlight),
-            header: `${RP_NAMES?.[data.year.year]?.[2]} EPA`,
+            header: `${RP_NAMES?.[data.year.year]?.[2]}`,
           }),
         maxRank > 0 &&
           columnHelper.accessor("record", {
@@ -162,6 +166,7 @@ const PageEventInsightsTable = ({ eventId, data }: { eventId: string; data: Even
         searchCols={["num", "team"]}
         csvFilename={`${eventId}_team_insights.csv`}
         toggleDisableHighlight={() => setDisableHighlight(!disableHighlight)}
+        rankColumn
       />
     </div>
   );

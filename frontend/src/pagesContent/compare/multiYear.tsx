@@ -6,6 +6,7 @@ import WindowedSelect from "react-windowed-select";
 
 import { getTeam } from "../../api/team";
 import LineChart from "../../components/Figures/Line";
+import { TeamSearchOption } from "../../components/TeamSearchOption";
 import { multiSelectStyles } from "../../components/multiSelect";
 import { CURR_YEAR } from "../../constants";
 import { ShortTeam } from "../../types/data";
@@ -21,9 +22,10 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
   }));
 
   const fetchData = async (teamNum: number) => {
-    const data = await getTeam(teamNum);
+    const result = await getTeam(teamNum);
+    if (result.status !== "ok") return [];
 
-    const sortedData: any[] = data.team_years
+    const sortedData: any[] = result.data.team_years
       .filter((x) => x.year <= CURR_YEAR)
       .sort((a: any, b: any) => a.year - b.year);
 
@@ -107,13 +109,14 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
           value={selectedTeams}
           filterOption={createFilter({ ignoreAccents: false })}
           windowThreshold={100}
+          components={{ Option: TeamSearchOption }}
         />
       </div>
       <div className="flex">
         <LineChart
           data={lineData}
           xAxis="Year"
-          yAxis="Norm EPA"
+          yAxis="Normalized EPA"
           xMin={xMin}
           xMax={xMax}
           yMin={roundedYMin}

@@ -19,7 +19,7 @@ export const getColumnOptions = (year: number) => [
     label: "Unitless EPA",
     accessor: (datum: EYu) => round(datum?.epa?.unitless, 0),
   },
-  { label: "Norm EPA", accessor: (datum: EYu) => round(datum?.epa?.norm, 0) },
+  { label: "Normalized EPA", accessor: (datum: EYu) => round(datum?.epa?.norm, 0) },
   ...(year >= 2016
     ? [
         {

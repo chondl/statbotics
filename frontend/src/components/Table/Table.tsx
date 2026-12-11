@@ -5,6 +5,7 @@ import Select from "react-select";
 
 import {
   ColumnDef,
+  OnChangeFn,
   SortingState,
   flexRender,
   getCoreRowModel,
@@ -23,6 +24,8 @@ const Table = ({
   headerCellClassName,
   rowClassName,
   cellClassName,
+  sorting: outerSorting,
+  setSorting: setOuterSorting,
 }: {
   data: any[];
   columns: ColumnDef<any, any>[];
@@ -31,8 +34,13 @@ const Table = ({
   headerCellClassName: (header: any) => string;
   rowClassName: (row: any) => string;
   cellClassName: (cell: any) => string;
+  // Given by a parent that needs the sort (InsightsTable's # column and CSV order).
+  sorting?: SortingState;
+  setSorting?: OnChangeFn<SortingState>;
 }) => {
-  const [sorting, setSorting] = useState<SortingState>([]);
+  const [innerSorting, setInnerSorting] = useState<SortingState>([]);
+  const sorting = outerSorting ?? innerSorting;
+  const setSorting = setOuterSorting ?? setInnerSorting;
 
   const table = useReactTable({
     data: data,
