@@ -56,7 +56,7 @@ def _upload_all(bucket: Any, epoch: int, rendered: Dict[str, bytes]) -> None:
         # The R2 copy; a failed write raises before the epoch switch.
         site_store.mirror_put(key, data, storage.IMMUTABLE_CACHE)
 
-    with ThreadPoolExecutor() as executor:
+    with ThreadPoolExecutor(max_workers=storage.UPLOAD_WORKERS) as executor:
         list(executor.map(upload, rendered.items()))
 
 
@@ -97,7 +97,7 @@ def publish_past_year(year: int, rendered: Dict[str, bytes], bucket: Any = None)
             return _MISSING
         return _SAME if blob.md5_hash == _md5_b64(data) else _DIFFERS
 
-    with ThreadPoolExecutor() as executor:
+    with ThreadPoolExecutor(max_workers=storage.UPLOAD_WORKERS) as executor:
         states = list(executor.map(probe, rendered.items()))
 
     if states and all(s == _MISSING for s in states):
