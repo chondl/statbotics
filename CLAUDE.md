@@ -16,8 +16,15 @@ Statbotics is an open-source data analytics platform for the FIRST Robotics Comp
 ## Deploying & operating the staging mirror
 
 This fork is deployed as a live mirror at **statbotics.popcornpenguins.com**
-(the PRIMARY domain — one backend + one frontend Cloud Run service, proxied by
-the Popcorn Penguins Cloudflare account). The former domain
+(the PRIMARY domain, in the Popcorn Penguins Cloudflare account). The site is
+a static export of `frontend/`, hosted by Cloudflare as the assets-only Worker
+`statbotics-site`; its pages read the prepared files from the R2 bucket
+`statbotics-site` at data-statbotics.popcornpenguins.com. The mirror's server
+is one backend Cloud Run service (`statbotics-api`), behind
+api-statbotics.popcornpenguins.com, which serves the API and runs the rebuild.
+The site's server, the old frontend Cloud Run service (`statbotics-web-pp`),
+keeps its last image, unused, as the way back (`make site-route-back`; see
+DEPLOY.md §10). The former domain
 statbotics.iterativerefinement.com 301s there since 2026-08-29;
 api-statbotics.iterativerefinement.com and
 blobs-statbotics.iterativerefinement.com stay up as legacy aliases of the same
@@ -40,10 +47,12 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 > the docs exist so you don't.
 
 > **`make ship` is the ONLY way to deploy. Every deploy is identical.** Never
-> `gcloud builds submit` / `gcloud run deploy` by hand, and never build or roll
-> a single service because "only the backend changed" — `make ship` always
-> builds all images and rolls all services (backend + one frontend per mirror
-> domain). The component targets
+> `gcloud builds submit` / `gcloud run deploy` / `wrangler deploy` by hand, and
+> never ship one part because "only the backend changed" or "only the frontend
+> changed" — `make ship` always builds the backend image, rolls the backend
+> service, and builds and uploads the static site. It needs `gcloud` auth and
+> `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` / `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID`
+> in the environment, and `make ship-check` runs after it. The component targets
 > (`build-api`, `deploy-api`, …) are guarded and will refuse to run outside
 > `make ship`; a deliberate partial deploy requires an explicit
 > `ALLOW_PARTIAL=1` and a reason. Do not reason your way to a shortcut because
