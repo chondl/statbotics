@@ -99,6 +99,14 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   consistent performance through static pages"
 - **Owner's words:** "If we establish that a page is design to load static data then a
   fallback shouldn't even need to exist...."
+- **Owner's words, on my answer:** "The public API is fine." "Agreed that we should serve
+  the HTML from Cloudflare". "Also splitting manifest by change rate makes a lot of sense".
+- **Owner's question, answered in the conversation:** how much of the site already has
+  static files, how much scope removing the fallback adds, and whether there is an
+  intermediate step. My answer: most reads are already designed static; the additions are
+  small except the filtered Noteworthy and Upcoming Matches boards, which can stay as an
+  explicit, tested list of exceptions until item 10 is settled. The owner has not yet
+  chosen between the full step and the intermediate one.
 - **What would change (my reading):** items 16 and 17 are rewritten around one rule: a
   page reads only static files that Cloudflare serves, and no page has a path to the
   server. The rule is written into the repository's instructions as a core tenet and is
