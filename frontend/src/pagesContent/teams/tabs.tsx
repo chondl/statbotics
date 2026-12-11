@@ -3,7 +3,6 @@
 import React, { useMemo } from "react";
 
 import BubbleChart from "../../components/Figures/Bubble";
-import TitleLine from "../../components/Help/TitleLine";
 import { BREAKDOWN_YEARS, CURR_YEAR, RP_NAMES } from "../../constants";
 import { TeamYearsData, emptyTeamYearsData } from "../../types/data";
 import TabsSection from "../shared/tabs";
@@ -52,7 +51,6 @@ const Tabs = ({
   const MemoizedBubbleChart = useMemo(
     () => (
       <>
-        <TitleLine title="Bubble Chart" panel="teams.bubble" />
         <BubbleChart
           year={year}
           data={data?.team_years ?? []}
@@ -87,7 +85,7 @@ const Tabs = ({
   const tabs = [
     { title: "Insights", content: MemoizedInsightsTable },
     BREAKDOWN_YEARS.includes(year) && { title: "Breakdown", content: MemoizedBreakdownTable },
-    { title: "Bubble Chart", content: MemoizedBubbleChart },
+    { title: "Bubble Chart", content: MemoizedBubbleChart, panel: "teams.bubble" as const },
     { title: "Figures", content: MemoizedFigureSection },
   ].filter(Boolean);
 

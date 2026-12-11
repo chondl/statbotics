@@ -67,7 +67,7 @@ export type HomePreseason = {
     norm_epa: number | null;
     first_event: { key: string; name: string; week: number | null } | null;
   }[];
-  last_champions: { event: string; teams: number[] } | null;
+  last_champions: { event: string; teams: number[]; names?: (string | null)[] | null } | null;
   last_top: { team: number; name: string; norm_epa: number | null }[];
 };
 

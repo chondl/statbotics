@@ -54,7 +54,7 @@ export function HeadLine({
   updated: { tone: "green" | "amber"; text: string } | null;
 }) {
   return (
-    <div className="w-full flex flex-wrap items-center justify-between gap-x-3 mt-3 mb-2 md:mt-5 md:mb-3">
+    <div className="w-full flex flex-wrap items-center justify-between gap-x-3 mt-6 mb-3 md:mt-9 md:mb-4">
       <h2 className="text-xl md:text-2xl font-bold leading-tight whitespace-nowrap">{title}</h2>
       <div className="ml-auto flex items-center gap-1.5 text-[13px] md:text-sm text-gray-600">
         {updated && (
@@ -114,11 +114,11 @@ export function TeamCell({ team, name, year }: { team: number; name: string; yea
 }
 
 export function SectionTitle({ children }: { children: React.ReactNode }) {
-  return <h3 className="text-base font-bold mb-1.5">{children}</h3>;
+  return <h3 className="text-base font-bold mb-2.5">{children}</h3>;
 }
 
 export function Card({ children }: { children: React.ReactNode }) {
   return (
-    <section className="border border-gray-200 rounded shadow-sm bg-white mb-4">{children}</section>
+    <section className="border border-gray-200 rounded shadow-sm bg-white mb-6 md:mb-8">{children}</section>
   );
 }

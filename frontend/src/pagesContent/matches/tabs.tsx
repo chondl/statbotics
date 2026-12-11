@@ -39,7 +39,7 @@ const Tabs = ({
   );
 
   const tabs = [
-    year === CURR_YEAR && { title: "Upcoming", content: MemoizedUpcoming },
+    year === CURR_YEAR && { title: "Upcoming", content: MemoizedUpcoming, panel: "matches.upcoming" as const },
     { title: "Noteworthy", content: MemoizedNoteworthy },
   ].filter(Boolean);
 

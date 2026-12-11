@@ -56,6 +56,7 @@ const InsightsTable = ({
   toggleDisableHighlight,
   includeKey = true,
   rankColumn = false,
+  rowsPerPage,
   help,
 }: {
   title: string;
@@ -69,6 +70,7 @@ const InsightsTable = ({
   includeKey?: boolean;
   // The # column (contract 5.8).
   rankColumn?: boolean;
+  rowsPerPage?: number;
   // The help button, drawn at the right end of the title bar (contract 5.2).
   help?: React.ReactNode;
 }) => {
@@ -191,6 +193,7 @@ const InsightsTable = ({
           data={filteredData}
           columns={tableColumns}
           paginate={true}
+          rowsPerPage={rowsPerPage}
           headerClassName={headerClassName}
           headerCellClassName={headerCellClassName}
           rowClassName={rowClassName}

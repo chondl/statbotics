@@ -12,6 +12,7 @@ const PageLayout = ({
   setYear,
   years,
   includeSummary,
+  titleExtra,
   children,
 }: {
   title: string;
@@ -19,6 +20,8 @@ const PageLayout = ({
   setYear?: (year: number) => void;
   years?: number[];
   includeSummary?: boolean;
+  // Drawn on the title line after the title (a team's Follow star).
+  titleExtra?: React.ReactNode;
   children: React.ReactNode;
 }) => {
   const finalYears = years ? years : yearOptions.map((option) => parseInt(option.value));
@@ -50,6 +53,7 @@ const PageLayout = ({
             />
           )}
           <p className="text-2xl lg:text-3xl ml-3">{title}</p>
+          {titleExtra && <div className="ml-1 -my-1 self-center flex items-center">{titleExtra}</div>}
         </div>
         {children}
       </div>

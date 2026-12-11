@@ -110,6 +110,7 @@ const MatchSection = ({
             matches={matches}
             groups={groups ?? undefined}
             alliances={alliances}
+            shortPlayoffNames
           />
         </div>
       )}

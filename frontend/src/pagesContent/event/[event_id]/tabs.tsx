@@ -1,5 +1,6 @@
 "use client";
 
+import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import React, { useMemo } from "react";
 import Select from "react-select";
 
@@ -7,7 +8,6 @@ import { useRouter } from "next/navigation";
 
 import BubbleChart from "../../../components/Figures/Bubble";
 import HelpButton from "../../../components/Help/HelpButton";
-import TitleLine from "../../../components/Help/TitleLine";
 import BreakdownTable from "../../../components/Table/BreakdownTable";
 import {
   BREAKDOWN_YEARS,
@@ -57,6 +57,7 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
             data={data.team_events}
             csvFilename={`${data.event.key}_epa_breakdown.csv`}
             help={<HelpButton panel="event.breakdown" />}
+            rowsPerPage={EVENT_ROWS_PER_PAGE}
           />
         </div>
       ),
@@ -66,7 +67,6 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
   const MemoizedBubbleChart = useMemo(
     () => (
       <>
-        <TitleLine title="Bubble Chart" panel="event.bubble" />
         <BubbleChart
           year={year}
           data={data.team_events}
@@ -138,7 +138,7 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
   let tabs = [
     { title: "Insights", content: MemoizedInsightsTable },
     BREAKDOWN_YEARS.includes(year) && { title: "Breakdown", content: MemoizedBreakdownTable },
-    { title: "Bubble Chart", content: MemoizedBubbleChart },
+    { title: "Bubble Chart", content: MemoizedBubbleChart, panel: "event.bubble" as const },
     qualsN > 0 && { title: "Qual Matches", content: MemoizedQualMatchSection },
     playoffTabsShown.alliances && { title: "Alliances", content: MemoizedAlliancesSection },
     playoffTabsShown.playoffs && {
@@ -151,6 +151,7 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
       (qualsN > 0 || data?.event?.status === "Upcoming") && {
         title: "Simulation",
         content: MemoizedSimulationSection,
+        panel: "event.simulation" as const,
       },
     year !== 2015 && qualsN > 0 && { title: "SOS", content: MemoizedSosSection },
   ].filter(Boolean);

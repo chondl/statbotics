@@ -104,7 +104,14 @@ def place(key):
 
 
 def no_prev(year):
-    return {"last_champions": {"event": "2026cmptx", "teams": [4065, 4414]}, "last_top": [(4414, "HighTide", 2101.2)]}
+    return {
+        "last_champions": {
+            "event": "2026cmptx",
+            "teams": [4065, 4414],
+            "names": ["Nerds of Prey", "HighTide"],
+        },
+        "last_top": [(4414, "HighTide", 2101.2)],
+    }
 
 
 def test_candidates_window_and_next():
@@ -177,7 +184,17 @@ def test_listing_preseason():
     assert [e["key"] for e in pre["first_events"]][:2] == ["2027cafin", "2027wasun"]
     assert [t["team"] for t in pre["top_projected"]] == [254, 9999]
     assert pre["top_projected"][0]["name"] == "The 254s"
-    assert pre["last_champions"] == {"event": "2026cmptx", "teams": [4065, 4414]}
+    # A champion outside every top list still has its name, beside the numbers.
+    assert pre["last_champions"] == {
+        "event": "2026cmptx",
+        "teams": [4065, 4414],
+        "names": ["Nerds of Prey", "HighTide"],
+    }
+    # Countries of a week: most events first, then by name.
+    for w in pre["weeks"]:
+        assert w["countries"] == home.countries_by_count(
+            [e.country for e in objs[2].values() if e.week == w["week"]]
+        )
     assert pre["last_top"] == [{"team": 4414, "name": "HighTide", "norm_epa": 2101.2}]
 
 
@@ -289,3 +306,13 @@ def test_stamp_checked_only_while_an_event_is_within_its_dates(bucket, mirror):
 def test_stamp_checked_without_files_writes_nothing(bucket):
     assert home.stamp_checked(NOW) is False
     assert bucket.objects == {}
+
+
+def test_countries_by_count_then_name():
+    got = home.countries_by_count(["Israel", "USA", "Brazil", "USA", None, "Israel", "USA", "Mexico"])
+    assert got == ["USA", "Israel", "Brazil", "Mexico"]
+
+
+def test_champion_names_come_from_last_seasons_records():
+    names = home.champion_names([4065, 4414, 99999], 2026, lambda t, y: {4065: "Nerds of Prey", 4414: "HighTide"}.get(t))
+    assert names == ["Nerds of Prey", "HighTide", None]

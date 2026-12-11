@@ -24,7 +24,7 @@ export function formatMatchTime(timestamp: number | null | undefined): string {
 }
 
 export const WIN_COLORS = { white: "#FFFFFF", green: CORRECT_COLOR, red: INCORRECT_COLOR };
-export const MARKS = { check: "✓", cross: "✗" };
+export const MARKS = { cross: "✗" };
 
 // The alliance chip: "A3", or a division's letters; its title names the alliance.
 export function AllianceChip({
@@ -88,6 +88,7 @@ export function PhoneMatchRow({
   value,
   onClickHref,
   dots,
+  showChips = true,
 }: {
   row: MatchRowData;
   perspectiveTeam?: number | null;
@@ -95,6 +96,7 @@ export function PhoneMatchRow({
   value?: React.ReactNode;
   onClickHref?: string;
   dots?: { red: number; blue: number } | null;
+  showChips?: boolean;
 }) {
   const year = yearOf(row.key);
   const played = row.red_score !== null && row.blue_score !== null;
@@ -115,7 +117,7 @@ export function PhoneMatchRow({
           backgroundColor: color === "red" ? LIGHT_RED : LIGHT_BLUE,
         }}
       >
-        <AllianceChip chip={chip} alliances={alliances} small />
+        {showChips && <AllianceChip chip={chip} alliances={alliances} small />}
         {teams.map((team) => (
           <Link
             key={`${row.key}-${team}`}

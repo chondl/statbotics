@@ -18,8 +18,8 @@ import {
   formatMatchTime,
 } from "./PhoneMatchRow";
 import { MatchGroup, compLevelGroups } from "./matchGroups";
-import { matchLabel } from "./matchNames";
-import { toMatchRowData, winPrediction } from "./matchRow";
+import { matchLabel, matchLabelInPlayoffs } from "./matchNames";
+import { dotSlotWidth, toMatchRowData, winPrediction } from "./matchRow";
 
 export type MatchValueColumn = {
   header: string;
@@ -34,6 +34,15 @@ const rawMatchTitle = (match: APIMatch) =>
     : `${match.event} - ${match.comp_level}${
         match.comp_level === "qm" ? "" : match.set_number + "-"
       }${match.match_number}`;
+
+// Column shares of the table's flexible part in the computer layout, in percent: the
+// Match column, one alliance, one score cell (Scores, Score Preds and Win Pred are two
+// score cells each). A table whose Match cell also names the event keeps a wider Match
+// column; the others give that room to the team numbers.
+type Shares = { match: number; side: number; score: number };
+const SHARES: Shares = { match: 12, side: 22.5, score: 43 / 6 };
+const SHARES_WITH_EVENT: Shares = { match: 100 / 7, side: 300 / 14, score: 100 / 14 };
+const pct = (n: number) => ({ width: `${n}%` });
 
 // Ranking-point dots earned by each side (qualification matches, 2016 on).
 const rpDots = (year: number, match: APIMatch) => {
@@ -55,6 +64,8 @@ const MatchRow = ({
   stacked,
   alliances,
   valueColumn,
+  showChips,
+  shortPlayoffNames,
 }: {
   year: number;
   teamNum: number | null;
@@ -65,13 +76,16 @@ const MatchRow = ({
   stacked: boolean;
   alliances: EventAlliances | null;
   valueColumn: MatchValueColumn | null;
+  showChips: boolean;
+  shortPlayoffNames: boolean;
 }) => {
+  const shares = rawTitle ? SHARES_WITH_EVENT : SHARES;
   let alliance = match?.alliances?.red?.team_keys.includes(teamNum) ? "red" : "";
   alliance = match?.alliances?.blue?.team_keys.includes(teamNum) ? "blue" : alliance;
   const win = winPrediction(toMatchRowData(match), perspectiveTeam);
 
   const Video = () => (
-    <div className="w-16 h-full flex justify-center items-center border-r border-b border-gray-300">
+    <div className="w-12 flex-none h-full flex justify-center items-center border-r border-b border-gray-300">
       {match.video && match.key && (
         <Link href={`/match/${match.key}`}>
           <BsPlayCircle className="text-blue-600 hover:text-blue-700 cursor-pointer" />
@@ -82,20 +96,28 @@ const MatchRow = ({
 
   const titleClass = classnames(
     "h-full flex justify-center items-center text-center leading-tight border-r border-b border-gray-300",
-    stacked ? "w-2/9" : "w-1/7",
+    stacked && "w-2/9",
     rawTitle && "text-xs lg:text-sm"
   );
-  const titleText = rawTitle ? rawMatchTitle(match) : matchLabel(match);
+  const titleStyle = stacked ? undefined : pct(shares.match);
+  const titleText = rawTitle
+    ? rawMatchTitle(match)
+    : shortPlayoffNames
+    ? matchLabelInPlayoffs(match)
+    : matchLabel(match);
   const Title = () =>
     match.key ? (
       <Link
         href={`/match/${match.key}`}
         className={classnames(titleClass, "text-blue-600 hover:text-blue-700 cursor-pointer")}
+        style={titleStyle}
       >
         {titleText}
       </Link>
     ) : (
-      <div className={titleClass}>{titleText}</div>
+      <div className={titleClass} style={titleStyle}>
+        {titleText}
+      </div>
     );
 
   const side = (color: "red" | "blue") => (
@@ -106,10 +128,12 @@ const MatchRow = ({
         stacked ? "w-full h-1/2" : "w-1/2 h-full"
       )}
     >
-      <AllianceChip
-        chip={color === "red" ? match.red_alliance : match.blue_alliance}
-        alliances={alliances}
-      />
+      {showChips && (
+        <AllianceChip
+          chip={color === "red" ? match.red_alliance : match.blue_alliance}
+          alliances={alliances}
+        />
+      )}
       {match?.alliances?.[color]?.team_keys?.map((team) => (
         <Link
           href={`/team/${team}/${year}`}
@@ -128,60 +152,86 @@ const MatchRow = ({
   );
 
   const Alliances = () => (
-    <div className={stacked ? "w-1/3 flex flex-col" : "w-3/7 flex"}>
+    <div
+      className={stacked ? "w-1/3 flex flex-col" : "flex"}
+      style={stacked ? undefined : pct(2 * shares.side)}
+    >
       {side("red")}
       {side("blue")}
     </div>
   );
 
+  // A score with its ranking point dots. In the computer layout of a season with dots the
+  // number ends on a fixed line and the dots sit in a slot of fixed width to its right, so
+  // a column of scores lines up on the last digit; otherwise the dots follow the number.
+  const slot = stacked ? 0 : dotSlotWidth(year);
+  const scoreCell = (
+    color: "red" | "blue",
+    value: React.ReactNode,
+    bold: boolean,
+    dots: number,
+    className: string,
+    style?: React.CSSProperties
+  ) => (
+    <div
+      style={{
+        backgroundColor: color === "red" ? LIGHT_RED : LIGHT_BLUE,
+        fontVariantNumeric: "tabular-nums",
+        ...style,
+      }}
+      className={classnames(
+        "flex items-center",
+        slot > 0 ? "justify-end pr-0.5" : "justify-center",
+        className
+      )}
+    >
+      <span className={classnames(bold ? "font-bold" : "font-thin", alliance === color ? "underline" : "")}>
+        {value}
+      </span>
+      {slot > 0 ? (
+        <span
+          className="flex-none self-start text-left"
+          style={{ width: slot, fontSize: 9, lineHeight: "18px", letterSpacing: -1 }}
+        >
+          {"●".repeat(dots)}
+        </span>
+      ) : (
+        Array.from({ length: dots }, (_, i) => <sup key={i}>●</sup>)
+      )}
+    </div>
+  );
+
+  const actualDots = rpDots(year, match);
+  const predDots = (color: "red" | "blue") =>
+    year < 2016 || match.elim
+      ? 0
+      : [1, 2, 3]
+          .filter((i) => i < 3 || year >= 2025)
+          .filter((i) => match?.pred?.[`${color}_rp_${i}`] > 0.5).length;
+
   const Scores = () =>
     match.status === "Completed" ? (
       <>
-        <div
-          style={{ backgroundColor: LIGHT_RED }}
-          className={classnames(
-            "h-full flex justify-center items-center",
-            stacked ? "w-1/9" : "w-1/14"
-          )}
-        >
-          <span
-            className={classnames(
-              match?.result?.winner === "red" ? "font-bold" : "font-thin",
-              alliance === "red" ? "underline" : ""
+        {(["red", "blue"] as const).map((color) => (
+          <React.Fragment key={color}>
+            {scoreCell(
+              color,
+              match?.result?.[`${color}_score`],
+              match?.result?.winner === color,
+              actualDots[color],
+              classnames("h-full", stacked && "w-1/9"),
+              stacked ? undefined : pct(shares.score)
             )}
-          >
-            {match?.result?.red_score}
-          </span>
-          {year >= 2016 && match?.result?.red_rp_1 > 0.5 && <sup>●</sup>}
-          {year >= 2016 && match?.result?.red_rp_2 > 0.5 && <sup>●</sup>}
-          {year >= 2025 && match?.result?.red_rp_3 > 0.5 && <sup>●</sup>}
-        </div>
-        <div
-          style={{ backgroundColor: LIGHT_BLUE }}
-          className={classnames(
-            "h-full flex justify-center items-center",
-            stacked ? "w-1/9" : "w-1/14"
-          )}
-        >
-          <span
-            className={classnames(
-              match?.result?.winner === "blue" ? "font-bold" : "font-thin",
-              alliance === "blue" ? "underline" : ""
-            )}
-          >
-            {match?.result?.blue_score}
-          </span>
-          {year >= 2016 && match?.result?.blue_rp_1 > 0.5 && <sup>●</sup>}
-          {year >= 2016 && match?.result?.blue_rp_2 > 0.5 && <sup>●</sup>}
-          {year >= 2025 && match?.result?.blue_rp_3 > 0.5 && <sup>●</sup>}
-        </div>
+          </React.Fragment>
+        ))}
       </>
     ) : (
       <div
         className={classnames(
           "flex justify-center items-center text-xs lg:text-base",
-          stacked ? "w-2/9" : "w-1/7"
+          stacked && "w-2/9"
         )}
+        style={stacked ? undefined : pct(2 * shares.score)}
       >
         {match.predicted_time ? (
           <span className="italic">{formatMatchTime(match.predicted_time)}</span>
@@ -193,47 +243,29 @@ const MatchRow = ({
 
   const ScorePreds = () => (
     <>
-      <div className={stacked ? "w-1/9 flex flex-col" : "w-1/7 flex"}>
-        <div
-          className={classnames(
-            "border-double border-l-4 border-gray-300 flex justify-center items-center",
-            stacked ? "w-full h-1/2" : "w-1/2 h-full"
-          )}
-          style={{ backgroundColor: LIGHT_RED }}
-        >
-          <span
-            className={classnames(
-              match?.pred?.winner === "red" ? "font-bold" : "font-thin",
-              alliance === "red" ? "underline" : ""
+      <div
+        className={stacked ? "w-1/9 flex flex-col" : "flex"}
+        style={stacked ? undefined : pct(2 * shares.score)}
+      >
+        {(["red", "blue"] as const).map((color) => (
+          <React.Fragment key={color}>
+            {scoreCell(
+              color,
+              round(match?.pred?.[`${color}_score`], 0),
+              match?.pred?.winner === color,
+              predDots(color),
+              classnames(
+                "border-double border-l-4 border-gray-300",
+                stacked ? "w-full h-1/2" : "w-1/2 h-full"
+              )
             )}
-          >
-            {round(match?.pred?.red_score, 0)}
-          </span>
-          {year >= 2016 && !match.elim && match?.pred?.red_rp_1 > 0.5 && <sup>●</sup>}
-          {year >= 2016 && !match.elim && match?.pred?.red_rp_2 > 0.5 && <sup>●</sup>}
-          {year >= 2025 && !match.elim && match?.pred?.red_rp_3 > 0.5 && <sup>●</sup>}
-        </div>
-        <div
-          className={classnames(
-            "border-double border-l-4 border-gray-300 flex justify-center items-center",
-            stacked ? "w-full h-1/2" : "w-1/2 h-full"
-          )}
-          style={{ backgroundColor: LIGHT_BLUE }}
-        >
-          <span
-            className={classnames(
-              match?.pred?.winner === "blue" ? "font-bold" : "font-thin",
-              alliance === "blue" ? "underline" : ""
-            )}
-          >
-            {round(match?.pred?.blue_score, 0)}
-          </span>
-          {year >= 2016 && !match.elim && match?.pred?.blue_rp_1 > 0.5 && <sup>●</sup>}
-          {year >= 2016 && !match.elim && match?.pred?.blue_rp_2 > 0.5 && <sup>●</sup>}
-          {year >= 2025 && !match.elim && match?.pred?.blue_rp_3 > 0.5 && <sup>●</sup>}
-        </div>
+          </React.Fragment>
+        ))}
       </div>
-      <div className={stacked ? "w-1/9 flex flex-col" : "w-1/7 flex"}>
+      <div
+        className={stacked ? "w-1/9 flex flex-col" : "flex"}
+        style={stacked ? undefined : pct(2 * shares.score)}
+      >
         <div
           className={classnames(
             "flex justify-center items-center",
@@ -265,7 +297,7 @@ const MatchRow = ({
         <ScorePreds />
       </div>
       {valueColumn && (
-        <div className="w-24 flex-none flex justify-center items-center border-double border-l-4 border-gray-300">
+        <div className="w-16 flex-none flex justify-end items-center pr-3">
           {valueColumn.value(match)}
         </div>
       )}
@@ -300,6 +332,8 @@ const MatchTable = ({
   groups,
   alliances = null,
   valueColumn = null,
+  showChips = true,
+  shortPlayoffNames = false,
 }: {
   year: number;
   teamNum: number;
@@ -316,7 +350,13 @@ const MatchTable = ({
   groups?: MatchGroup[];
   alliances?: EventAlliances | null;
   valueColumn?: MatchValueColumn | null;
+  // False where rows come from many events (Noteworthy, Upcoming): a chip there names an
+  // alliance out of its event and pushes only some rows' team numbers sideways.
+  showChips?: boolean;
+  // True where the words around the table already say playoff: "Match 12".
+  shortPlayoffNames?: boolean;
 }) => {
+  const shares = rawTitle ? SHARES_WITH_EVENT : SHARES;
   const shownGroups: MatchGroup[] = groups
     ? groups
     : sorted
@@ -340,6 +380,7 @@ const MatchTable = ({
             {group.matches.map((match, i) => {
               const row = toMatchRowData(match);
               if (rawTitle) row.name = rawMatchTitle(match);
+              else if (shortPlayoffNames) row.name = matchLabelInPlayoffs(match);
               return (
                 <PhoneMatchRow
                   key={match.key || `${group.key}-${i}`}
@@ -348,6 +389,7 @@ const MatchTable = ({
                   alliances={alliances}
                   value={valueColumn ? valueColumn.value(match) : undefined}
                   dots={rpDots(year, match)}
+                  showChips={showChips}
                 />
               );
             })}
@@ -366,7 +408,7 @@ const MatchTable = ({
             style={{ backgroundColor: LIGHT_GRAY }}
             className="w-full h-8 flex text-center items-center"
           >
-            {showVideo && <div className="w-16">Video</div>}
+            {showVideo && <div className="w-12 flex-none text-sm">Video</div>}
             <div className="flex-grow flex">
               {stacked ? (
                 <>
@@ -377,16 +419,16 @@ const MatchTable = ({
                 </>
               ) : (
                 <>
-                  <div className="w-1/7">Match</div>
-                  <div className="w-3/14">Red Alliance</div>
-                  <div className="w-3/14">Blue Alliance</div>
-                  <div className="w-1/7">Scores</div>
-                  <div className="w-1/7">Score Preds</div>
-                  <div className="w-1/7">Win Pred</div>
+                  <div style={pct(shares.match)}>Match</div>
+                  <div style={pct(shares.side)}>Red Alliance</div>
+                  <div style={pct(shares.side)}>Blue Alliance</div>
+                  <div style={pct(2 * shares.score)}>Scores</div>
+                  <div style={pct(2 * shares.score)}>Score Preds</div>
+                  <div style={pct(2 * shares.score)}>Win Pred</div>
                 </>
               )}
             </div>
-            {valueColumn && <div className="w-24 flex-none">{valueColumn.header}</div>}
+            {valueColumn && <div className="w-16 flex-none text-right pr-3">{valueColumn.header}</div>}
           </div>
         )}
         {shownGroups.map((group) => (
@@ -404,6 +446,8 @@ const MatchTable = ({
                 stacked={stacked}
                 alliances={alliances}
                 valueColumn={valueColumn}
+                showChips={showChips}
+                shortPlayoffNames={shortPlayoffNames}
               />
             ))}
           </div>

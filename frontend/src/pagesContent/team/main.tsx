@@ -107,6 +107,7 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
       setYear={setYear}
       years={yearOptions}
       includeSummary
+      titleExtra={<FollowButton kind="team" id={team} bare />}
     >
       <div className="w-full flex flex-wrap items-center justify-center mb-4 gap-4 px-2">
         {teamName && (
@@ -120,7 +121,6 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         )}
         <div className="text-2xl lg:text-3xl">{teamName}</div>
         <QuickLinks links={teamLinks(team, year)} />
-        <FollowButton kind="team" id={team} />
       </div>
       {missing && !teamYearData ? (
         // The status line under the year menu, so the visitor can move to another season.

@@ -4,7 +4,9 @@ import { test } from "node:test";
 import {
   chipTitle,
   legacyMatchLabel,
+  matchHeading,
   matchLabel,
+  matchLabelInPlayoffs,
   matchPageTitle,
 } from "../src/components/matchNames.ts";
 
@@ -60,4 +62,16 @@ test("a chip names its alliance in full", () => {
   assert.equal(chipTitle("A2", partial), "Alliance 2");
   // A chip the list does not hold keeps its text.
   assert.equal(chipTitle("NEW", cmptx), "NEW");
+});
+
+test("where the context already says playoff, a playoff match is just a match", () => {
+  const m = (display_name) => ({ display_name, comp_level: "sf", set_number: 12, match_number: 1 });
+  assert.equal(matchLabelInPlayoffs(m("Playoff Match 12")), "Match 12");
+  assert.equal(matchLabelInPlayoffs(m("Playoff Match 5 (Play 2)")), "Match 5 (Play 2)");
+  for (const name of ["Finals 1", "Finals 4 (Overtime)", "Round Robin Match 3", "Quarterfinal 1 Match 2", "Quals 12"]) {
+    assert.equal(matchLabelInPlayoffs(m(name)), name);
+  }
+  // The full name everywhere else.
+  assert.equal(matchLabel(m("Playoff Match 12")), "Playoff Match 12");
+  assert.equal(matchHeading(m("Playoff Match 12")), "Playoff Match 12");
 });

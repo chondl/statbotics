@@ -12,6 +12,21 @@ export function tabIndex(tabs: { title: string; aliases?: string[] }[], hash: st
   return i >= 0 ? i : 0;
 }
 
+// Whether the tab row is drawn. A page that asks for it hides a row with a single tab,
+// which has nothing to switch to; while loading the row stays, since the tabs are not
+// known yet and most pages gain a second one.
+// "always" is for a page whose tabs never change (a team's all-years view): no row even
+// while loading, so nothing jumps.
+export function showTabRow(
+  tabCount: number,
+  loading: boolean,
+  hideLoneTab: boolean | "always"
+): boolean {
+  if (!hideLoneTab) return true;
+  if (loading && hideLoneTab !== "always") return true;
+  return tabCount !== 1;
+}
+
 // Which edges of a sideways-scrolling row have tabs cut off.
 export function fadeEdges(
   scrollLeft: number,

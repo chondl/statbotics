@@ -12,6 +12,7 @@ import {
   ordinal,
   place,
   shortDate,
+  eventTypeLabel,
   thousands,
   top8View,
   weekFact,
@@ -22,15 +23,7 @@ import { Card, MissingLine, SectionTitle, TeamCell } from "./parts";
 
 function districtLabel(d: string | null, type: string): string | null {
   if (d) return `${d.toUpperCase()} District`;
-  const t: { [k: string]: string } = {
-    regional: "Regional",
-    district: "District",
-    district_cmp: "District Championship",
-    cmp_division: "Championship",
-    cmp_finals: "Championship",
-    offseason: "Offseason",
-  };
-  return t[type] ?? null;
+  return eventTypeLabel(type);
 }
 
 // Nothing listed this week: a card for each next event to start.
@@ -82,7 +75,7 @@ export function NothingListed({
         if (!liveFailed) facts.push(["Schedule", lv && lv.upcoming.length ? "Posted" : "Not posted yet"]);
         return (
           <Card key={k}>
-            <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-1.5 md:gap-3 px-3 md:px-4 pt-2.5 md:pt-3 pb-2">
+            <div className="flex flex-col md:flex-row md:justify-between md:items-start gap-1.5 md:gap-3 px-4 md:px-6 pt-4 md:pt-6 pb-2">
               <div className="min-w-0">
                 <div className="text-[13px] font-bold tracking-wide uppercase text-gray-500">Next event</div>
                 <Link href={`/event/${k}`} className="text-lg md:text-xl font-bold text-blue-600 leading-snug">
@@ -97,7 +90,7 @@ export function NothingListed({
                 <FollowButton kind="event" id={k} />
               </div>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 md:gap-5 px-3 md:px-4 pt-1 pb-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-8 px-4 md:px-6 pt-2 pb-4 md:pb-6">
               <div className="min-w-0">
                 {liveFailed && <MissingLine />}
                 {top.rows.length > 0 && (

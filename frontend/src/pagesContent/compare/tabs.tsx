@@ -20,8 +20,8 @@ const Tabs = () => {
   const MemoizedMultiYear = useMemo(() => <MultiYear teams={teams} />, [teams]);
 
   let tabs = [
-    { title: "This Year", content: MemoizedSingleYear },
-    { title: "All Time", content: MemoizedMultiYear },
+    { title: "This Year", content: MemoizedSingleYear, panel: "compare.this_year" as const },
+    { title: "All Time", content: MemoizedMultiYear, panel: "compare.all_time" as const },
   ].filter((tab) => tab.title !== "");
 
   return (

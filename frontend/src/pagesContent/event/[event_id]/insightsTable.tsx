@@ -1,5 +1,6 @@
 "use client";
 
+import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import React, { useMemo, useState } from "react";
 
 import { createColumnHelper } from "@tanstack/react-table";
@@ -168,6 +169,7 @@ const PageEventInsightsTable = ({ eventId, data }: { eventId: string; data: Even
     <div className="w-full flex flex-col justify-center items-center">
       <InsightsTable
         title={"Team Insights"}
+        rowsPerPage={EVENT_ROWS_PER_PAGE}
         data={eventInsightsData}
         columns={columns}
         searchCols={["num", "team"]}
