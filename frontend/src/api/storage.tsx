@@ -4,6 +4,7 @@ import pako from "pako";
 import { BUCKET_URL, CURR_YEAR } from "../constants";
 import { log } from "../utils";
 import { Fetched } from "./core/fetched";
+import { makeMemo } from "./core/memo";
 import { Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
 import { yearFromPath } from "./yearFromPath";
@@ -68,7 +69,15 @@ async function cachePut(key: string, data: any, ttlSeconds: number) {
 
 // Reads a prepared file by logical path, kept in IndexedDB for ttlSeconds. When the
 // bucket cannot be read, a stale copy is served if there is one.
-export async function readPrepared<T>(path: string, ttlSeconds: number): Promise<Fetched<T>> {
+// Reads of one file on a page share one request (the match page reads its event file
+// for the match and again for the event's alliances and other matches).
+const memo = makeMemo(() => Date.now());
+
+export function readPrepared<T>(path: string, ttlSeconds: number): Promise<Fetched<T>> {
+  return memo.get(path, ttlSeconds, () => readPreparedOnce<T>(path, ttlSeconds));
+}
+
+async function readPreparedOnce<T>(path: string, ttlSeconds: number): Promise<Fetched<T>> {
   const key = `${version}_${path}`;
   const cached = await cacheGet(key);
   if (cached && Date.now() <= cached.expiry) {
