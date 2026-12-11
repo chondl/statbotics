@@ -362,6 +362,18 @@ step_scheduler() {
     --attempt-deadline=1800s \
     --description="Daily refresh_teams (TBA team-field re-sync; republish db-less)" \
     2>/dev/null || true
+  # Daily avatar fetch for the live seasons (community round 1, items 5, 6):
+  # rewrites the icon files icons/{year}/{start} holding a changed avatar
+  # (conditional requests; a full fetch once a week, decided by the job).
+  # Past seasons' icon files are written by their reprocess instead. 07:30 UTC
+  # offsets it from statbotics-gc (04:30), the TBA sweep (05:30) and
+  # refresh-teams (06:30).
+  gc scheduler jobs create http statbotics-update-icons \
+    --location="$REGION" --schedule="30 7 * * *" \
+    --uri="$api_url/v3/data/update_icons" --http-method=GET \
+    --attempt-deadline=1800s \
+    --description="Daily avatar fetch for the live seasons (icon files; full fetch weekly)" \
+    2>/dev/null || true
 }
 
 # deploy_cf_target TOKEN ACCOUNT ZONE_NAME FRONTEND_DOMAIN API_DOMAIN BLOB_DOMAIN WEB_SERVICE

@@ -41,7 +41,9 @@ the trailing year. There is no other mechanism — no TBA webhook, no
 frontend polling, no second refresh scheduler. Beside the refresh,
 Cloud Scheduler also runs daily side jobs that never recompute EPA: the TBA
 sweep, `refresh_teams`, and the **avatar fetch** (`GET /v3/data/update_icons`,
-daily, beside the sweep): it rewrites a live season's icon files
+scheduler job `statbotics-update-icons`, daily 07:30 UTC; by hand
+`make update-icons`): it rewrites a live season's icon files, the trailing
+season's before the current season's,
 (`icons/{year}/{start}`) only where an avatar changed, with conditional TBA
 requests and once a week a full fetch, and takes no pipeline lock, so it never
 delays results. Past seasons' icon files are written at their reprocess.
@@ -347,7 +349,7 @@ automatic:
 | curl (no make target) | `/v3/data/update_trailing_year?full=1` | One trailing cycle by hand (`full=0` resumes from the snapshot). Answers `{"status": "busy"}` without waiting when the pipeline lock is held, `skipped` when the window is closed. Normally the gate does this. |
 | curl (no make target) | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
 | `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` as the frontend does and compares with the API. Non-zero exit on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
-| curl (no make target) | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
+| `make update-icons` | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
 | `make info` | `/info` | `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use; `null` when the manifest is unreadable), `MANIFEST_CONFLICTS`. |
 | full history | `reset_all_years` | Rebuild 2002→present. See [historical-backfill.md](../deliverables/historical-backfill.md). |
 

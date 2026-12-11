@@ -79,6 +79,7 @@ UPDATE_SCHED ?= statbotics-update
 GC_SCHED     ?= statbotics-gc
 TBA_SWEEP_SCHED ?= statbotics-tba-sweep
 REFRESH_TEAMS_SCHED ?= statbotics-refresh-teams
+ICONS_SCHED  ?= statbotics-update-icons
 # The R2 mirror of the site's prepared files (mirrors deploy.sh). Jobs get the
 # mirror's settings when the account id is set and both secrets exist.
 R2_ACCOUNT_ID ?= $(POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)
@@ -215,6 +216,10 @@ tba-sweep: ## Manually run the daily TBA historical revalidation sweep (one roun
 refresh-teams: ## Manually run the daily team-fields refresh (TBA team re-sync + targeted artifact republish). Normally the statbotics-refresh-teams scheduler runs this at 06:30 UTC.
 	curl -s --max-time 1800 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/refresh_teams"
 
+.PHONY: update-icons
+update-icons: ## Run the daily avatar fetch for the live seasons once, as a full fetch (no ETags). Normally the statbotics-update-icons scheduler runs it at 07:30 UTC.
+	curl -s --max-time 1800 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/update_icons?full=true"
+
 # --------------------------- DATA: HISTORICAL YEAR ---------------------------
 # Targeted single-year reprocess as a Cloud Run JOB (jobs allow long timeouts;
 # the service HTTP path caps at 3600s). process_year(partial=False) re-ingests
@@ -274,7 +279,7 @@ reprocess-year: require-YEAR pause-cron ## Reprocess ONE historical year end-to-
 	  --command python --args "^@@@^-c@@@$(REPROCESS_DRIVER)" \
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
 	$(GC) run jobs execute $(JOB_NAME) --region $(REGION) --wait; \
-	for j in $(UPDATE_SCHED) $(GC_SCHED) $(TBA_SWEEP_SCHED) $(REFRESH_TEAMS_SCHED); do \
+	for j in $(UPDATE_SCHED) $(GC_SCHED) $(TBA_SWEEP_SCHED) $(REFRESH_TEAMS_SCHED) $(ICONS_SCHED); do \
 	  $(GC) scheduler jobs resume $$j --location $(REGION) || true; \
 	done
 
@@ -305,17 +310,19 @@ mirror-copy: ## One-time copy of every v2/, hist/, home/, icons/ object from GCS
 # Pause the update tick + daily GC around a manual data rebuild so their
 # manifest writes cannot race the rebuild's.
 .PHONY: pause-cron resume-cron
-pause-cron: ## Pause the five-minute update tick + daily GC + daily TBA sweep + daily refresh-teams schedulers
+pause-cron: ## Pause the five-minute update tick + daily GC + daily TBA sweep + daily refresh-teams + daily avatar fetch schedulers
 	-$(GC) scheduler jobs pause $(UPDATE_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs pause $(GC_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs pause $(TBA_SWEEP_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs pause $(REFRESH_TEAMS_SCHED) --location $(REGION)
+	-$(GC) scheduler jobs pause $(ICONS_SCHED) --location $(REGION)
 
 resume-cron: ## Resume the schedulers
 	-$(GC) scheduler jobs resume $(UPDATE_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs resume $(GC_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs resume $(TBA_SWEEP_SCHED) --location $(REGION)
 	-$(GC) scheduler jobs resume $(REFRESH_TEAMS_SCHED) --location $(REGION)
+	-$(GC) scheduler jobs resume $(ICONS_SCHED) --location $(REGION)
 
 # --------------------------------- VERIFY ------------------------------------
 .PHONY: smoke verify-web verify-event logs pipeline-logs info

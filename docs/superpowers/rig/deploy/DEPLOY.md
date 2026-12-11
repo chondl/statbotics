@@ -21,7 +21,10 @@ GCP project `statbotics-staging` · Cloud Run services `statbotics-api` /
 GCS bucket `statbotics-staging-site` ·
 Cloud Scheduler `statbotics-update` (every five minutes; the gate probes TBA on a
 tick only while an event is within its dates, hourly otherwise) + `statbotics-gc` (daily 04:30 UTC) +
-`statbotics-tba-sweep` (daily 05:30 UTC — one historical year's TBA revalidation).
+`statbotics-tba-sweep` (daily 05:30 UTC — one historical year's TBA revalidation) +
+`statbotics-refresh-teams` (daily 06:30 UTC — team fields from TBA) +
+`statbotics-update-icons` (daily 07:30 UTC — the live seasons' icon files; by hand
+`make update-icons`). `make schedule` creates any that are missing.
 
 **There is NO database.** DB retirement completed 2026-07-27 (Phase 4): the
 Cloud SQL instance, the `db-password` secret, the `cloudsql.client` IAM grant,
