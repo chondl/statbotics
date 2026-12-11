@@ -12,7 +12,9 @@ import requests
 from src.constants import BACKEND_URL, CURR_YEAR, DISABLE_GCS
 from src.data import trailing
 from src.data.pipeline_lock import try_hold
+from src.data.avatars import write_past_icons
 from src.data.avg import process_year as process_year_avg
+from src.data.locations import apply_locations, latest_team_half
 from src.data.backend import get_team_event_teams as get_team_event_teams_db
 from src.data.backend import get_team_years as get_team_years_db
 from src.data.backend import get_teams as get_teams_db
@@ -129,6 +131,9 @@ def process_year(
 
     new_teams, objs = process_year_tba(year_num, teams, objs, tba_partial, cache)
     teams += new_teams
+    # California halves from the location tables, before EPA ranks them.
+    # (Team rows get theirs in refresh_teams, with their other TBA fields.)
+    apply_locations(objs, year_num)
     timer.print(str(year_num) + " TBA")
 
     year_obj = process_year_avg(objs[0], list(objs[4].values()))
@@ -481,8 +486,15 @@ def reprocess_year(year_num: int) -> None:
 
     timer = Timer()
     teams = load_teams_tba(cache=True)
-    process_year(year_num, False, False, True, teams, create_objs(year_num), None)
+    _, objs = process_year(
+        year_num, False, False, True, teams, create_objs(year_num), None
+    )
     timer.print(f"{year_num} Reprocess")
+
+    # A past season's icon files are written at its reprocess (items 5, 6).
+    if year_num != CURR_YEAR and not DISABLE_GCS:
+        write_past_icons(year_num, objs)
+        timer.print(f"{year_num} Icons")
 
     update_curr_year(partial=False, tba_partial=False)
     refresh_teams()
@@ -556,11 +568,23 @@ def _refresh_teams_held() -> Dict[str, Any]:
         fresh = fresh_team_map.get(t.team)
 
         if fresh is not None:
-            for field in ("name", "country", "state", "rookie_year"):
+            for field in (
+                "name",
+                "country",
+                "state",
+                "rookie_year",
+                "city",
+                "postal_code",
+            ):
                 fresh_val = getattr(fresh, field)
                 if fresh_val is not None and getattr(t, field) != fresh_val:
                     setattr(t, field, fresh_val)
                     dirty = True
+
+        half = latest_team_half(t.team)
+        if half != t.ca_half:
+            t.ca_half = half
+            dirty = True
 
         cleaned = clean_district(t.district)
         if cleaned != t.district:

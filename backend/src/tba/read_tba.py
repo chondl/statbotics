@@ -12,7 +12,7 @@ from src.tba.constants import (
     EVENT_TYPE_OVERRIDES,
     MATCH_BLACKLIST,
 )
-from src.tba.main import get_tba
+from src.tba.main import _get_tba, get_tba
 from src.tba.types import AllianceDict, EventDict, MatchDict, TeamDict
 from src.types.enums import CompLevel, EventType, MatchStatus, MatchWinner
 
@@ -49,6 +49,8 @@ def get_teams(cache: bool = True) -> List[TeamDict]:
                 "rookie_year": data_team["rookie_year"],
                 "country": data_team["country"],
                 "state": clean_state(data_team["state_prov"]),
+                "city": data_team.get("city"),
+                "postal_code": data_team.get("postal_code"),
             }
             out.append(new_data)
     return out
@@ -579,3 +581,12 @@ def get_event_alliances(
     if data is True or data is False:
         return True, new_etag
     return parse_alliances(data), new_etag
+
+
+def get_media(path: str, etag: Optional[str]) -> Tuple[Union[Any, bool], Optional[str]]:
+    """A media answer for the avatar fetch (items 5, 6): `event/{key}/team_media`
+    or `team/frc{n}/media/{year}`. Straight to TBA, conditional when `etag` is
+    given, never through the pickle cache or its GCS archives (an event's
+    media answer is about 150 KB and only its avatars are kept). Returns
+    (answer, etag), (True, etag) on 304, (False, None) on any other answer."""
+    return _get_tba(path, etag)

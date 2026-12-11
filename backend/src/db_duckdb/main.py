@@ -150,6 +150,12 @@ def _query(
         if "No files found" in str(e):
             return []
         raise
+    except duckdb.BinderException as e:
+        # district=norcal|socal on a season whose Parquet predates the
+        # ca_half column (not yet reprocessed): no team is in a half.
+        if "ca_half" in str(e):
+            return []
+        raise
     names = [d[0] for d in cursor.description]
     return [
         from_row(model_cls, cols, dict(zip(names, row))) for row in cursor.fetchall()
@@ -183,7 +189,7 @@ def get_teams(
     offset: Optional[int] = None,
 ) -> List[Model]:
     model, orm = SPECS["teams"]
-    where, params = _eq(
+    where, params = _filters(
         {"country": country, "state": state, "district": district, "active": active}
     )
     return _query(
@@ -240,7 +246,7 @@ def get_team_years(
     offset: Optional[int] = None,
 ) -> List[Model]:
     model, orm = SPECS["team_years"]
-    where, params = _eq(
+    where, params = _filters(
         {
             "team": team,
             "year": year,
@@ -283,7 +289,7 @@ def get_events(
     offset: Optional[int] = None,
 ) -> List[Model]:
     model, orm = SPECS["events"]
-    where, params = _eq(
+    where, params = _filters(
         {
             "year": year,
             "country": country,
@@ -333,7 +339,7 @@ def get_team_events(
     offset: Optional[int] = None,
 ) -> List[Model]:
     model, orm = SPECS["team_events"]
-    where, params = _eq(
+    where, params = _filters(
         {
             "team": team,
             "year": year,
@@ -343,8 +349,13 @@ def get_team_events(
             "district": district,
             "type": type,
             "week": week,
-        }
+        },
+        half_column=False,
     )
+    if district in CA_HALVES:
+        half_where, half_params = _event_district(year, district)
+        where += half_where
+        params += half_params
     if teams is not None:
         where.append(f'"team" IN ({", ".join("?" for _ in teams)})')
         params.extend(teams)
@@ -400,9 +411,13 @@ def get_matches(
     ascending: Optional[bool] = None,
     limit: Optional[int] = None,
     offset: Optional[int] = None,
+    district: Optional[str] = None,
 ) -> List[Model]:
     model, orm = SPECS["matches"]
     where, params = _eq({"year": year, "event": event, "week": week, "elim": elim})
+    district_where, district_params = _event_district(year, district)
+    where += district_where
+    params += district_params
     if team is not None:
         cols = ["red_1", "red_2", "red_3", "blue_1", "blue_2", "blue_3"]
         where.append("(" + " OR ".join(f'"{c}" = ?' for c in cols) + ")")
@@ -417,6 +432,42 @@ def get_matches(
         ascending,
         limit,
         offset,
+    )
+
+
+# District filter values that name a half of the California district
+# (contract 2.2): district == "ca" AND ca_half == value.
+CA_HALVES = ("norcal", "socal")
+
+
+def _filters(
+    filters: Dict[str, Any], half_column: bool = True
+) -> Tuple[List[str], List[Any]]:
+    """_eq, reading district=norcal|socal as the California district's half.
+    A table with its own ca_half column (teams, team_years, events) filters on
+    it; one without (team_events, matches) joins through the event."""
+    district = filters.get("district")
+    if district not in CA_HALVES:
+        return _eq(filters)
+    where, params = _eq({**filters, "district": None})
+    if half_column:
+        where += ['"district" = ?', '"ca_half" = ?']
+        params += ["ca", district]
+    return where, params
+
+
+def _event_district(
+    year: Optional[int], district: Optional[str]
+) -> Tuple[List[str], List[Any]]:
+    """For tables without their own district or ca_half column: the row's
+    event must be in the district (or half)."""
+    if district is None:
+        return [], []
+    where, params = _filters({"district": district})
+    events = _source(_sync(), "events", year)
+    return (
+        [f'"event" IN (SELECT "key" FROM {events} WHERE {" AND ".join(where)})'],
+        params,
     )
 
 
@@ -443,6 +494,11 @@ def _event_filters(
         params.append(state)
     if district == "regionals":
         where.append("e.district IS NULL")
+    elif district in CA_HALVES:
+        where.append("e.district = ?")
+        params.append("ca")
+        where.append("e.ca_half = ?")
+        params.append(district)
     elif district is not None:
         where.append("e.district = ?")
         params.append(district)

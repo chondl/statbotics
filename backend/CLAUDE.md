@@ -319,6 +319,58 @@ Offseason typing already keeps them out of season standings and out of the
 
 See `src/data/CLAUDE.md` for the query and instructions.
 
+## Teams and location: NorCal / SoCal, coordinates, team icons
+
+**Location tables are code.** `scripts/make_location_tables.py YEAR` (or
+`--live`) writes `src/data/locations/{year}.json`: each California FRC team's
+half (`norcal` / `socal`), each California district event's half, and every
+event's coordinates. Sources: FIRST's team and event search
+(`es02.firstinspires.org/{teams,events}/_search`, no key, undocumented),
+TBA's `/events/{year}` (`TBA_AUTH_KEY`), and the Census 2020 ZCTA table
+checked in at `scripts/data/ca_zcta_2020.csv` (remade by
+`scripts/make_ca_zcta_table.py`). The answers it read go to
+`src/data/locations/evidence/{year}/`; `--from-evidence` remakes a table
+without fetching, and the tests check the committed tables equal that remake
+byte for byte. An answer of an unknown shape raises `ShapeError` and nothing
+is written. The weekly workflow `.github/workflows/location-tables.yml` opens
+a pull request when a live season's table would change. The running mirror
+only reads the tables (`src/data/locations.py`); there is no table, so no
+half, before 2026.
+
+- `ca_half` is set on `TeamYear` (California district team-years only) and
+  `Event` right after the TBA step, so `agg.py` ranks the halves
+  (`ca_half_epa_rank`, `…_percentile`, `…_team_count`; `epa.ranks.ca_half` in
+  `to_dict`, absent when there is no half). `Team.ca_half`, `city` and
+  `postal_code` are set by `refresh_teams` (the half from the newest table
+  listing the team).
+- `district=norcal|socal` means `district == "ca" AND ca_half == value` in
+  `/v3/teams`, `/v3/team_years`, `/v3/events`; team events and matches join
+  through the event (`/v3/matches` takes `district` too); the site's Matches
+  filter (`_event_filters`) likewise. A season whose Parquet predates
+  `ca_half` answers no rows.
+- Health checks: `ca_team_without_half`, `listed_event_without_coordinates`
+  (`location_invariants`). FIRST does not list every offseason event; one
+  placed by TBA's city alone can stay without coordinates (11 of 362 in 2026,
+  misspelt cities among them).
+
+**Team icons** (`src/data/avatars.py`, `src/google/icons.py`). Avatars come
+from TBA's `/event/{key}/team_media` (one request per event) and
+`/team/frc{n}/media/{year}` for teams at no event, through
+`read_tba.get_media` (no pickle cache). Each is checked (PNG or JPEG — 2 of
+59 at 2026cascmp are JPEG — 40 x 40, at most 64 KB) and saved again as
+lossless WebP, exact pixels, no metadata; `white` flags under 8% ink on
+white. Icon files `icons/{year}/{start}` (one per `TEAM_PART_STARTS` entry,
+`public, max-age=86400`) are written to GCS and `site_store.mirror_put` only
+when their bytes change. A team without an avatar takes its latest earlier
+season's icon; seasons before 2018 take 2018's; packed B-team ids take their
+team's. ETags and converted avatars per answer: `state/avatars/{year}`; last
+full fetch per season: `state/avatars/last_full`.
+
+**Season prep:** make the new season's location table
+(`python backend/scripts/make_location_tables.py YEAR`, `TBA_AUTH_KEY` set)
+once TBA and FIRST list its events, and check FIRST's California district
+rule (the county line) and both championship rosters against it.
+
 ## GCS / Deployment
 
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.

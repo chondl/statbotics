@@ -369,11 +369,15 @@ def test_reprocess_year_dbless_chains_curr_year_re_render(monkeypatch):
     monkeypatch.setattr(
         data_main, "refresh_teams", lambda: calls.append(("refresh_teams",))
     )
+    monkeypatch.setattr(
+        data_main, "write_past_icons", lambda year, objs: calls.append(("icons", year))
+    )
 
     data_main.reprocess_year(YEAR)
 
     assert calls == [
         ("process_year", YEAR, False, False, True, None),
+        ("icons", YEAR),
         ("update_curr_year", False, False),
         ("refresh_teams",),
     ]

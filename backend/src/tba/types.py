@@ -9,6 +9,8 @@ class TeamDict(TypedDict):
     rookie_year: int
     country: Optional[str]
     state: Optional[str]
+    city: Optional[str]
+    postal_code: Optional[str]
 
 
 class EventDict(TypedDict):
