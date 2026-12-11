@@ -48,7 +48,7 @@ Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (c
 
 - **`src/constants.tsx`** — **Update this each season.** Contains:
   - `CURR_YEAR`, `CURR_WEEK`
-  - `BACKEND_URL` and `BUCKET_URL` (GCS) — controlled by `PROD` env var
+  - `BACKEND_URL` and `BUCKET_URL` (the prepared files' address in R2) — build settings, see "Environment"
   - `RP_KEYS` / `RP_NAMES` — year-keyed ranking point names for the filter/display layer
   - `BREAKDOWN_YEARS` — years with full match breakdown support
   - Event name shortening maps and division-to-parent-event mappings
@@ -136,6 +136,14 @@ The site is a static export: `yarn export` (`NODE_ENV=production next build`, th
   page needs an entry in both.
 - The export fails under `NODE_ENV=development` ("invariant expected app router to be
   mounted"); the script sets production.
+
+The mirror's site ships only through `make ship`
+([DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md) §1 and §10), which runs the
+export and uploads `out/` to the Worker `statbotics-site`; never `wrangler deploy`
+by hand. There is no `next start` server in production: `yarn start` and the
+`Dockerfile` (a `next start` image) are what the site's server, the old frontend
+Cloud Run service kept only as the way back, was built from, and they no longer
+work with `output: "export"`.
 
 ## Environment
 
