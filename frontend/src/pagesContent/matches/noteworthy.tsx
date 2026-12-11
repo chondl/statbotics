@@ -4,6 +4,7 @@ import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getNoteworthyMatches } from "../../api/matches";
 import { getFilteredNoteworthyMatches } from "../../api/serverExceptions";
+import CaHalfNote from "../../components/CaHalfNote";
 import DataStatus from "../../components/DataStatus";
 import HelpButton from "../../components/Help/HelpButton";
 import MatchTable from "../../components/MatchTable";
@@ -269,6 +270,7 @@ const NoteworthyMatches = ({
           </div>
         )}
       </div>
+      <CaHalfNote district={actualFilters["district"]} year={year} />
     </div>
   );
 };
