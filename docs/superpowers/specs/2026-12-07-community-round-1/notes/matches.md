@@ -469,20 +469,21 @@ The match page's EPA Change heading has no sentence under it.
 
 ### What a user sees
 
-Beside the event title, up to three links, each an icon with a word, so nobody has to
-guess what an icon means:
+Beside the event title, up to three links, each its icon alone with no word beside it:
 
-1. **TBA**: the event on The Blue Alliance (exists today as a bare icon). Always shown.
-2. **FIRST**: the event on FIRST's official results site, frc-events.firstinspires.org.
+1. **TBA**: The Blue Alliance's logo, the event on The Blue Alliance (exists today as a
+   bare icon). Always shown.
+2. **FIRST**: the FIRST logo's mark, the event on FIRST's official results site, frc-events.firstinspires.org.
    Shown whenever The Blue Alliance gives the event a FIRST code. Every 2026 regional,
    district and championship event has one, and 108 of 134 offseason events do; of those 108, FIRST has a page for
    105, and the other 3 lead to FIRST's own "Team or Event Not Found" page.
-3. **Webcast**: while the event is being played, The Blue Alliance's GameDay viewer, with
-   a green dot for live. This holds for an event of any season, so a previous season's
+3. **Webcast**: a camera icon; while the event is being played, The Blue Alliance's GameDay
+   viewer, with a green dot at the icon's corner for live. This holds for an event of any season, so a previous season's
    offseason event played in December keeps its live link. After the event, the recording
    of the last day's stream on YouTube, the day the playoffs were played.
 
-Each link is a 36-pixel-tall rounded button, opens in a new tab, and has a full name for
+Each link is a 36-pixel round button (a 40 by 40 pixel tap area), the three in a row 8
+pixels apart, opens in a new tab, and has a full name for
 screen readers and a hover title: "The Blue Alliance: event page", "FIRST: official event
 page", "Webcast: recording of Sun 04-12".
 
@@ -502,7 +503,7 @@ A link that does not exist is left out, not greyed:
   and after an event whose stream was on Twitch, because Twitch deletes recordings after
   weeks. Most events before 2023 streamed on Twitch.
 
-On a phone the links sit centred on one row under the title; all three fit at 390 pixels:
+On a phone the links sit centered on their own row under the title:
 
 ![Event quick links, phone](../images/matches-event-links-proposed-phone.png)
 

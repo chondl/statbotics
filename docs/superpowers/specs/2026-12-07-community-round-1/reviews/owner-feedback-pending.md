@@ -8,8 +8,16 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: none.** The owner's review has covered items 1 to 8; it resumes at
-  item 9 (event quick links).
+- **Pending feedback: F-44, a question on item 15.** Items 10, 16 and 17 are not yet
+  reviewed.
+- **Applied Thu 12-10, about 23:15 PT:** F-36 to F-43. Item 9's quick links are icons with
+  no words and the FIRST logo (mockups redrawn, 41 pictures retaken; the logo is the mark
+  without the word FIRST, which would be about 5 pixels tall at this size). Items 11, 12
+  and 13 are marked approved; choices 11, 12, 13 and 14 are decided as recommended. Item 14
+  (team colors) is dropped, with choice 15, the FRC Colors fetch and the credit line.
+  Left as they were: the Playoff Matches finished-page pictures still show the short round
+  headings (item 12's own pictures show the approved ones); the pictures of the bubble
+  chart with icons off still show colored dots but are no longer used by the spec.
 - **Applied Thu 12-10, about 22:00 PT:** F-32 to F-35 (item 7, the home page's event
   coordinates, item 8 approved), to the spec and the implementation overview. The weekly
   check is a scheduled GitHub workflow ("Yes, do GH workflow to keep this up to date").
@@ -27,6 +35,139 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 - **Applied Thu 12-10, about 17:25 PT:** F-1 to F-12 and C-1, to the spec, the help text,
   the builder's notes, the mockups and their pictures. GitHub issues were switched on for
   chondl/statbotics the same day.
+
+## Pending feedback
+
+### F-44. Item 15: where the offseason 0-0-0 records come from (question)
+
+- **Owner's words:** "For Item 15 'Win-loss records at offseason events' - I'm not sure
+  where this came from, I don't recall seeing the bad data when we were at Chezy Champs."
+- **Where the item came from:** I found the zeros while researching on Mon 12-07, and the
+  owner then wrote "we'll want to fix those offseason bugs on the event page where it is
+  showing 0-0-0".
+- **Checked again (Thu 12-10, the mirror's API):** every team at 2026 Chezy Champs has a
+  qualification record of 0-0 and 0 ranking points (42 of 42 teams); the same at 2025
+  Chezy Champs (41 of 41) and the 2026 FIRST Israel Off Season (38 of 38). The Rank column
+  is filled, because rank is read from TBA.
+- **Cause:** the step that counts wins and losses skips every match at an offseason event
+  (`backend/src/data/wins.py`, lines 35 to 40). That line is in the original author's
+  code, last changed in January 2025; the mirror did not introduce it. The original site
+  did not show offseason events through its API at all (it answers with no teams for
+  2024, 2025 and 2026 Chezy Champs), so the zeros became visible only on the mirror, which
+  does show offseason event pages.
+- **Why it may not have been noticed at Chezy Champs:** the code was the same in
+  September 2026, so the event's Record column read 0-0-0 then too (believed; no picture
+  from that weekend was kept). EPA, matches, predictions and Rank on the same page were
+  right, and the owner's Chezy Champs reference documents use each team's season record,
+  which is correct.
+- **No change requested.** The item stands as written unless the owner wants it dropped.
+
+## Applied feedback on items 9 and 11 to 14 (the record)
+
+### F-36. Item 9: quick links are icons with no words; the FIRST link uses the FIRST logo
+
+- **Owner's words:** "For Item 9, use the FIRST logo and then don't use words next to the
+  icons."
+- **Change 1:** each quick link is its icon alone, with no word beside it: The Blue
+  Alliance's logo, the FIRST logo, and the camera icon for the webcast (with its green dot
+  while the event is being played). This applies beside an event's title, beside a team's
+  name, and in the home page's event rows.
+- **Change 2:** the FIRST link's icon is the FIRST logo, replacing the calendar drawing.
+- **Mine, to keep the links usable without words:** each icon keeps its name for screen
+  readers and as hover text ("The Blue Alliance", "FIRST", "Webcast"), which puts no word
+  on the screen, and keeps a tap area of at least 40 pixels on a phone.
+- **To note when applying:** the FIRST logo is FIRST's trademark. The site already shows
+  The Blue Alliance's logo as a link to it; using FIRST's logo only as the link to FIRST's
+  own page for the event or team is the same kind of use. FIRST's brand guidelines were
+  not checked.
+- **Also affects:** the "Quick links" term ("labeled" goes), the Summary row for item 9,
+  item 4's row description, every picture that shows the quick links (most finished-page
+  pictures), and item 9's phone layout, which gets narrower.
+
+### F-37. Item 11: approved
+
+- **Owner's words:** "Item 11 looks good."
+- **Change:** none to the design. Mark item 11 (the Events page shows up to 50 events)
+  approved in the spec. The owner went from item 9 to item 11; item 10 (record
+  leaderboards) has not been reviewed.
+
+### F-38. Item 12: approved
+
+- **Owner's words:** "Item 12 looks good. I have not reviewed Item 10 yet."
+- **Change:** none to the design. Mark item 12 (playoff matches named and grouped as TBA
+  does) approved in the spec.
+- **What the approval settles (my reading):** the round headings keep their notes, as item
+  12's text and its own pictures show them ("Round 1 · Upper bracket · loser moves to the
+  lower bracket", "Finals · best of three"). That closes open point 1 under "For the
+  owner's review of items 4 to 17". The finished-page pictures of the Playoff Matches tab
+  (`final-event-playoffs-*`) still show the short form from the earlier cut and are to be
+  put back in step with item 12.
+- **Not settled by "looks good" (my reading):** choices 11, 12 and 13, which belong to
+  item 12 (phone match row everywhere; a mark beside the win prediction color; playoff
+  names in the API). Each has a recommended option the pictures show; they stay listed as
+  decisions needed until the owner says the recommendations stand.
+- **Item 10** (record leaderboards) is not yet reviewed.
+
+### F-39. Choice 12 (item 12): add the mark beside the win prediction color
+
+- **Owner's words:** "Add the mark beside win prediction color."
+- **Decided:** choice 12 as recommended: a check or cross beside the color in every win
+  prediction cell and every home page event row, so the result of the site's pick does
+  not rest on color alone.
+- **Still open:** choice 11 (phone match row on every match table or only on the Playoff
+  Matches tab) and choice 13 (playoff names in the API).
+
+### F-40. Choices 11 and 13 (item 12): as recommended
+
+- **Owner's words:** "Choice 13 - do your recommendation; Choice 11 - do your
+  recommendation."
+- **Decided, choice 11:** the phone match row is used on every match table on a phone.
+- **Decided, choice 13:** the website shows the new playoff names; the API keeps today's
+  values and gains the new names as added fields.
+- Item 12 now has no open choice.
+
+### F-41. Item 13: approved
+
+- **Owner's words:** "Item 13 looks good."
+- **Change:** none to the design. Mark item 13 (a rank column that follows the sort and
+  filter) approved in the spec.
+- **Not settled by "looks good" (my reading):** choice 14, which belongs to item 13: with
+  the # column added, the event Insights table is a little wider than a 1,280-pixel
+  window, and the recommended option shortens the RP column headings to match the Teams
+  page.
+
+### F-42. Choice 14 (item 13): shorten the RP column headings
+
+- **Owner's words:** "Do #1."
+- **Decided:** on the event Insights table the RP columns are headed as on the Teams page
+  ("Energized RP", "Supercharged RP", "Traversal RP"). Whether that frees enough width for
+  the table to fit a 1,280-pixel window is not measured; if not, the table scrolls
+  sideways inside itself, as narrower windows do today.
+
+### F-43. Item 14: dropped (team colors on the bubble chart)
+
+- **Owner's words:** "For team colors, let's not do this since it is duplicative of icons
+  which we are doing instead."
+- **Decided:** item 14 is not part of the round. (The owner had earlier said he was
+  "pretty happy to add team colors"; this replaces that.)
+- **What a user sees instead:** with Show team icons cleared, both bubble charts draw
+  today's light blue dots.
+- **What goes with it:**
+  - Choice 15 (using FRC Colors data) and the courtesy note to its author.
+  - The daily FRC Colors fetch, a new outside dependency kept by one person, from "What
+    this round adds to run".
+  - The credit line "Team colors from FRC Colors" under the bubble charts.
+  - The two colors in each icon file entry (item 5's implementation).
+  - The term "Team colors"; item 14's row in the Summary; its mentions in items 5 and 6
+    and in "Settled decisions".
+- **Numbering (mine):** items 15, 16 and 17 keep their numbers, and item 14's section
+  stays as a two-line note saying it was dropped and why, so that earlier references and
+  the review records still point at the right things.
+- **Pictures:** the bubble chart pictures with icons off (`icons-*-bubble-off-*`,
+  `final-teams-bubble-*` where the credit line shows) are retaken with light blue dots and
+  no credit line.
+- **Not applied yet:** the quick-links helper is working in the same mockups; this is
+  applied after it returns, on the owner's word.
 
 ## Applied feedback on items 7 and 8 (the record)
 

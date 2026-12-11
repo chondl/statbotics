@@ -17,11 +17,17 @@ a { color: inherit; text-decoration: none; }
 
 /* ---------- quick links (feature 4) ---------- */
 .ql-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
-.ql { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 12px;
-  border: 1px solid #d1d5db; border-radius: 18px; font-size: 14px; color: #374151; background: #fff; }
-.ql:hover { border-color: #9ca3af; color: #2563eb; }
+/* each link is its icon alone in a 36 px round button; ::before widens the tap area to 40 x 40 */
+.ql { position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; padding: 0; border: 1px solid #d1d5db; border-radius: 18px; background: #fff; }
+.ql::before { content: ""; position: absolute; inset: -3px; }
+.ql:hover { border-color: #9ca3af; }
 .ql img, .ql svg { width: 20px; height: 20px; flex: none; }
-.ql .live { width: 8px; height: 8px; border-radius: 4px; background: #16a34a; display: inline-block; }
+.ql svg.first { width: 24px; height: 15px; }
+.ql .live { position: absolute; top: 1px; right: 1px; width: 10px; height: 10px; border-radius: 5px;
+  background: #16a34a; border: 2px solid #fff; box-sizing: border-box; }
+/* phone: the links keep their own row under the title or name */
+@media (max-width: 767px) { .ql-row, #links { flex-basis: 100%; } }
 
 /* ---------- match table ---------- */
 .mt { border: 2px solid #d1d5db; font-size: 16px; text-align: center; }

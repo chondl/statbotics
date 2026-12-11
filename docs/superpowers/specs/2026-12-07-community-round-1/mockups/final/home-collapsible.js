@@ -102,7 +102,7 @@ function rowHTML(e, open) {
   const on = S.events.includes(e.key);
   return `<div class="row ${e.st === "pre" ? "pre" : ""}" role="button" tabindex="0" aria-expanded="${open}">
     <span class="chev" aria-hidden="true">${F_CHEV}</span>
-    <div class="ev"><div class="rn">${e.name}</div><div class="rl">${e.p}${e.v ? ` · <a class="wc" href="#">Webcast${e.st === "pre" ? "" : '<span class="live"></span>'}</a>` : ""}</div></div>
+    <div class="ev"><div class="rn">${e.name}</div><div class="rl">${e.p}${e.v ? ` · <a class="wc" href="#" title="Webcast" aria-label="Webcast">${ICON_WEBCAST}${e.st === "pre" ? "" : '<span class="live" aria-hidden="true"></span>'}</a>` : ""}</div></div>
     ${stageCell(e)}
     <div class="rs res"><span class="lab">Last</span>${lastCell(e)}</div>
     <div class="nx ${nx.brk ? "brk" : ""}"><span class="lab">Next</span>${nx.txt}</div>

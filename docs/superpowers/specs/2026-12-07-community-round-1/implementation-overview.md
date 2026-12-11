@@ -235,8 +235,8 @@ prepared-files table or the icons note differs (sprites, sprite indexes, per-eve
   team number so the parts hold similar numbers of teams. No sprite images, no sprite
   indexes, no file per event, no file per team.
 - **Each file** is JSON mapping team number to its entry: the icon as a data URI
-  (`data:image/webp;base64,…`), the white-avatar flag, and the team's two colors for item
-  14 (which the sprite index used to carry). Pages and the bubble chart use the data URI
+  (`data:image/webp;base64,…`) and the white-avatar flag. No team colors: item 14 is
+  dropped (owner, Thu 12-10). Pages and the bubble chart use the data URI
   directly as an image source.
 - **Each icon** is decoded, checked to be 40 x 40, and re-saved as lossless WebP with no
   metadata. Measured on the 59 avatars of 2026cancmp: 143 KB as TBA sends them (one icon
@@ -440,6 +440,10 @@ run time, hand-written aliases, a built-in city coordinates table), these win.**
   owner choice 14.
 
 ### 14. Team colours on the bubble chart
+
+**Dropped by the owner on Thu 12-10. Nothing in this section is built:** no FRC Colors
+fetch, no stored colors, no credit line. With Show team icons cleared the charts draw
+today's light blue dots.
 
 - **Note**: [icons note, section 4](notes/icons-implementation.md#4-frc-colors-what-was-measured).
 - **Backend**: daily fetch of `?all` in the same scheduled step as avatars; keep the

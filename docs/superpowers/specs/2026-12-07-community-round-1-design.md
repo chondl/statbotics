@@ -61,12 +61,12 @@ Approving an item approves the fixes it describes. The operating cost of each it
 | 6 | Team icons on the bubble chart | Both bubble charts draw teams as their icons, with a Show team icons checkbox under the chart, ticked by default | [6](#6-team-icons-on-the-bubble-chart) |
 | 7 | NorCal and SoCal filters | The District filter gains NorCal and SoCal from 2026 on, and California team pages gain a NorCal or SoCal rank card | [7](#7-norcal-and-socal-filters) |
 | 8 | EPA Change for each match | Team pages and match pages show how far each match moved each team's EPA | [8](#8-epa-change-for-each-match) |
-| 9 | Event quick links | Labeled TBA, FIRST and Webcast links beside every event title, TBA and FIRST beside every team name. No YouTube playlist link: The Blue Alliance publishes none, so there is no source | [9](#9-event-quick-links) |
+| 9 | Event quick links | Icon links to The Blue Alliance, FIRST and the webcast beside every event title, and to The Blue Alliance and FIRST beside every team name, with no words beside the icons. No YouTube playlist link: The Blue Alliance publishes none, so there is no source | [9](#9-event-quick-links) |
 | 10 | Record leaderboards | A Records page with 18 boards in three board groups, the All records view of who holds each record, and a phone layout | [10](#10-record-leaderboards) |
 | 11 | The Events page shows up to 50 events | Each event group shows up to 50 events, Completed newest first, with a jump list and Show all N. Also: Ongoing follows each event's own dates | [11](#11-the-events-page-shows-up-to-50-events) |
 | 12 | Playoff matches named and grouped as TBA does | "Playoff Match 4" under round headings with the bracket half, alliance chips, the same name on every page; a phone layout for match tables. The API keeps today's names under the recommended choice 13 | [12](#12-playoff-matches-named-and-grouped-as-tba-does) |
 | 13 | A rank column that follows the sort and filter | Team tables start with a # column that counts rows in the order shown | [13](#13-a-rank-column-that-follows-the-sort-and-filter) |
-| 14 | Team colors on the bubble chart | With Show team icons cleared, each team is a dot in its two team colors | [14](#14-team-colors-on-the-bubble-chart) |
+| 14 | Team colors on the bubble chart | Dropped: it duplicates team icons. With Show team icons cleared, the charts draw today's light blue dots | [14](#14-team-colors-on-the-bubble-chart) |
 | 15 | Win-loss records at offseason events | Offseason event pages show each team's real record, Ranking Score and ranking points instead of zeros | [15](#15-win-loss-records-at-offseason-events) |
 | 16 | Prepared files for past years | Every page of every past season loads from prepared files, without the 30 to 75 second waits seen today | [16](#16-prepared-files-for-past-years) |
 | 17 | Knowing when the site is slow or stale | Nothing on the site; you get a failing test before a merge, and an email when production drifts | [17](#17-knowing-when-the-site-is-slow-or-stale) |
@@ -86,11 +86,11 @@ The list follows the item numbers; it is an index, not a ranking.
 8. [The FIRST link at offseason events (item 9)](#choice-8-the-first-link-at-offseason-events-item-9): show it whenever The Blue Alliance has a FIRST code.
 9. [The Noteworthy tab (item 10)](#choice-9-the-noteworthy-tab-item-10): move it into the Records page.
 10. [All time on three record boards (item 10)](#choice-10-all-time-on-three-record-boards-item-10): include All time.
-11. [Phone match row everywhere or on the Playoff Matches tab only (item 12)](#choice-11-phone-match-row-everywhere-or-on-the-playoff-matches-tab-only-item-12): every match table.
-12. [A mark beside the win prediction color (item 12)](#choice-12-a-mark-beside-the-win-prediction-color-item-12): add a check or cross mark everywhere.
-13. [Playoff names in the API (item 12)](#choice-13-playoff-names-in-the-api-item-12): the website shows the new names; the API keeps today's values.
-14. [The event Insights table at 1280 pixels (item 13)](#choice-14-the-event-insights-table-at-1280-pixels-item-13): shorten the RP column headings to match the Teams page.
-15. [Using FRC Colors data (item 14)](#choice-15-using-frc-colors-data-item-14): go ahead with the credit line and send its author a courtesy note.
+11. [Phone match row everywhere or on the Playoff Matches tab only (item 12)](#choice-11-phone-match-row-everywhere-or-on-the-playoff-matches-tab-only-item-12): decided Thu 12-10, every match table.
+12. [A mark beside the win prediction color (item 12)](#choice-12-a-mark-beside-the-win-prediction-color-item-12): decided Thu 12-10, add the check or cross mark everywhere.
+13. [Playoff names in the API (item 12)](#choice-13-playoff-names-in-the-api-item-12): decided Thu 12-10, the website shows the new names and the API keeps today's values.
+14. [The event Insights table at 1280 pixels (item 13)](#choice-14-the-event-insights-table-at-1280-pixels-item-13): decided Thu 12-10, shorten the RP column headings to match the Teams page.
+15. [Using FRC Colors data (item 14)](#choice-15-using-frc-colors-data-item-14): no longer needed; item 14 is dropped.
 16. [Ranks that lag at offseason events (item 15)](#choice-16-ranks-that-lag-at-offseason-events-item-15): include ranks in item 15.
 17. [Email alerts (item 17)](#choice-17-email-alerts-item-17): add the two email alerts.
 
@@ -110,7 +110,6 @@ the mirror keeps refreshing both.
 | Cloudflare setting that hands the visitor's approximate place to the page (item 4) | Set once | No "nearest" events; rows start open for follows only |
 | Avatar fetch from TBA and rewrite of the icon files (items 5, 6) | Daily, one request per event of each live season (about 590 a day while two seasons are live), and once a week a full fetch of every event. Only an icon file holding a changed avatar is rewritten (about ten files a season). Runs beside the nightly sweep, outside the refresh, so it never delays results | Icons stay as last built; teams new that day show the placeholder |
 | Removing an avatar FIRST has taken down (item 5) | On request | Rerun the avatar fetch (live seasons) or reprocess that season. Otherwise it stays until the next weekly full fetch on current pages, plus the day a browser keeps an icon file, and for ever on that season's pages |
-| FRC Colors fetch (item 14), a new outside dependency kept by one person | Daily, one request. A bad answer (empty, reshaped, under 2,000 teams, or a malformed color) is ignored | Colors freeze at the last good copy; new teams stay light blue; the credit line stays |
 | Location tables (items 4, 7) | Made by a script at season preparation, from FIRST's team and event data, and checked into the code: each California team's and district event's half, and every event's coordinates. 2026 and 2027 are made in this round | The new season has no NorCal or SoCal and no "nearest" events |
 | Weekly check of the location tables (items 4, 7) | A scheduled GitHub workflow runs the script once a week and opens a pull request when a table would change (a new team, a new event). Someone merges it and it reaches the site at the next ship. Scheduled workflows must be switched on once for the repository | A team or event added mid-season stays unplaced; item 17's checks report it |
 | California rule check (item 7) | Each season, at season preparation: FIRST's California district details and the two championship rosters | If FIRST moves the line, NorCal and SoCal are silently wrong for the new season |
@@ -118,7 +117,6 @@ the mirror keeps refreshing both.
 | Help text review (item 3) | Each season, with season preparation: bonus ranking point names and Breakdown columns | Panels describe last season's game |
 | GitHub issues (choice 1, decided) | As they arrive | App authors' questions go unanswered |
 | Recording The Blue Alliance through alliance selection (item 1) | Once, at the first official events of the 2027 season: its alliances, matches and rankings answers every five minutes from the last qualification match to the first playoff result | Item 1 rests on one offseason event's behavior; a difference at official events is found by users |
-| Courtesy note to FRC Colors' author (choice 15) | Once | See choice 15 |
 | Health checks (item 17) | Each refresh; daily for every past season (about 100 reads of the prepared files' storage); at the end of every ship; a count on every server request | Problems are visible only to someone who looks |
 | Email alerts (choice 17) | At most one email a day per alert | Failed health checks are seen only on request |
 
@@ -164,12 +162,11 @@ Names a Statbotics user would not already know. Others are defined where first u
   the division and with no alliance number.
 - **Win Event**: an alliance's predicted chance to win the playoffs.
 - **EPA Change**: how far one match moved a team's EPA.
-- **Quick links**: the labeled TBA, FIRST and Webcast links beside an event's title (TBA
+- **Quick links**: the icon links to The Blue Alliance, FIRST and the webcast beside an event's title (TBA
   and FIRST beside a team's name).
 - **Team icon**: the team's FIRST avatar for the season, a square before its number.
 - **Icon files**: the prepared files that hold a season's team icons, about ten per
   season, split by team number; every page that shows icons reads them.
-- **Team colors**: a team's main and second color, from FRC Colors, a community list.
 - **# column**: the first column of team tables, counting 1, 2, 3 in the order shown.
 - **Board**: one record leaderboard on the Records page; boards sit in three **board
   groups**; the **All records view** shows the holder of every record.
@@ -241,7 +238,7 @@ columns show each team's EPA after qualifications, which is what the playoff pre
 use. **Total EPA** is computed as the site does today: the captain, pick 1, and the higher
 of pick 2 and pick 3. A backup robot called in is listed as Pick 3. The table has no
 lead-in sentence; the tab's help panel explains Win Event, the EPA columns and Total EPA.
-The "Webcast" link has a green dot: the event is being played.
+The webcast link has a green dot: the event is being played.
 
 | Desktop | Phone |
 |---|---|
@@ -884,7 +881,7 @@ Mockup: [event-insights.html](2026-12-07-community-round-1/mockups/final/event-i
 
 Both bubble charts, on the Teams page and the event page, draw each team as its icon
 instead of a dot. A **Show team icons** checkbox below the chart is ticked by default;
-clearing it draws dots in team colors (item 14). The setting is remembered on that device
+clearing it draws today's light blue dots. The setting is remembered on that device
 for both charts. Today the event chart draws light blue dots:
 
 ![](2026-12-07-community-round-1/images/icons-today-event-bubble-desktop.png)
@@ -1099,13 +1096,17 @@ Ongoing.
 
 *Today, desktop: the 2026 Northern championship's title.*
 
-Beside the event title, up to three quick links, each an icon with a word:
+Beside the event title, up to three quick links, each an icon with no word beside it:
 
-1. **TBA**: the event on The Blue Alliance. Always shown.
-2. **FIRST**: the event on FIRST's official results site, whenever TBA gives the event a
-   FIRST code (choice 8).
-3. **Webcast**: while the event is being played, TBA's GameDay viewer with a green dot;
-   after the event, the YouTube recording of the last day, when the playoffs were played.
+1. **The Blue Alliance's logo**: the event on The Blue Alliance. Always shown.
+2. **The FIRST logo**: the event on FIRST's official results site, whenever TBA gives the
+   event a FIRST code (choice 8).
+3. **A camera**: the webcast. While the event is being played, TBA's GameDay viewer, with
+   a green dot on the icon; after the event, the YouTube recording of the last day, when
+   the playoffs were played.
+
+Each icon names itself on hover and to a screen reader ("The Blue Alliance", "FIRST",
+"Webcast"). You chose icons without words, and the FIRST logo, on Thu 12-10.
 
 A link that does not exist is left out, not grayed. The five cases, top to bottom: a
 finished official event, the same event while being played, a previous season's offseason
@@ -1121,15 +1122,16 @@ event with no page on FIRST's site (2026 Chezy Champs): the FIRST link is left o
 fact TBA has no FIRST code for Chezy Champs, so the link is left out under either option of
 choice 8. Not drawn here: the header's Records link.*
 
-The team page gets the matching pair, **TBA** and **FIRST**, beside the team's name and
-icon; item 8's picture of team 254 shows them.
+The team page gets the matching pair, The Blue Alliance's logo and the FIRST logo, beside
+the team's name and icon; item 8's picture of team 254 shows them.
 
 There is no YouTube playlist link: TBA does not publish match playlists, so there is no
 source for one. Each match's own video stays on its match page.
 
 ### Why this design
 
-- An icon with a word, so nobody guesses what an icon means.
+- Icons alone, as on the site today, where the TBA link is already a bare logo; the two
+  logos are known to every FRC reader and the camera is a common sign for video.
 - The live link follows the event's dates, not its status, so a finished event whose status
   never closed shows no live link, and a previous season's offseason event in December keeps
   its live link.
@@ -1147,8 +1149,9 @@ source for one. Each match's own video stays on its match page.
 
 ### Risks
 
-- Not known: how long Twitch keeps recordings (believed 7 to 60 days); whether FIRST's
-  brand rules allow its logo (the mockups use a generic calendar icon).
+- Not known: how long Twitch keeps recordings (believed 7 to 60 days).
+- The FIRST logo is FIRST's trademark. You confirmed on Thu 12-10 that this use is within
+  FIRST's brand guidelines for use affiliated with teams.
 
 Mockup: [event-header.html](2026-12-07-community-round-1/mockups/matches/event-header.html).
 
@@ -1309,6 +1312,8 @@ Mockup: [records-entry.html](2026-12-07-community-round-1/mockups/final/records-
 
 ## 11. The Events page shows up to 50 events
 
+You approved this item's design on Thu 12-10.
+
 ### What a user sees
 
 Today each event group shows 8 summary cards and a "Show More" button, and only one event
@@ -1369,6 +1374,9 @@ Show all buttons.*
 Mockup: [events.html](2026-12-07-community-round-1/mockups/final/events.html).
 
 ## 12. Playoff matches named and grouped as TBA does
+
+You approved this item's design on Thu 12-10. Choices 11, 12 and 13 are decided
+as recommended.
 
 ### What a user sees
 
@@ -1522,6 +1530,8 @@ Mockup: [event-playoffs.html](2026-12-07-community-round-1/mockups/final/event-p
 
 ## 13. A rank column that follows the sort and filter
 
+You approved this item's design on Thu 12-10. Choice 14 is decided as recommended.
+
 ### What a user sees
 
 Three people asked for a rank number that follows the current sort and filter. Team tables
@@ -1576,41 +1586,10 @@ Mockup: [teams-insights.html](2026-12-07-community-round-1/mockups/final/teams-i
 
 ## 14. Team colors on the bubble chart
 
-### What a user sees
-
-Three people asked for team colors on the bubble charts. With **Show team icons**
-cleared, each team is a dot in its team colors: the main color fills the dot and the
-second forms a ring; a thin dark edge keeps white and yellow teams visible; when a main
-color is near white the two swap, so no dot looks hollow. While the checkbox is cleared, a
-line under it credits the source: "Team colors from FRC Colors".
-
-| Desktop | Phone |
-|---|---|
-| ![](2026-12-07-community-round-1/images/icons-event-bubble-off-desktop.png) | <img src="2026-12-07-community-round-1/images/icons-event-bubble-off-phone.png" width="300"> |
-
-*Proposed: the 2026 Southern California State Championship's chart with the checkbox
-cleared. Not drawn here: the title line and help button, the quick links, the "Playoff
-Matches" tab name and, on the phone, the square chart of item 6.*
-
-### Why this design
-
-- Dots grow slightly so the two colors can be told apart; with a Z-Axis column chosen they
-  follow it but never shrink to a speck.
-- The colors are copied by the mirror once a day, so a visitor's browser never contacts
-  FRC Colors and the chart works when FRC Colors is down.
-
-### Edge cases
-
-- **A team without colors** keeps today's light blue dot. FRC Colors covers about 3 in 4 of
-  2026's teams (77%), nearly all of them teams with an avatar; 59 of the 60 teams on this
-  chart have colors.
-
-### Risks
-
-- FRC Colors states no terms for its data (choice 15); its code is under an open license.
-
-Mockup: [event-bubble.html](2026-12-07-community-round-1/mockups/icons/event-bubble.html)
-(clear the checkbox).
+**Dropped on Thu 12-10.** You decided not to do this: team colors duplicate the team
+icons, which the round does add (items 5 and 6). With **Show team icons** cleared, both
+bubble charts draw today's light blue dots. Nothing is read from FRC Colors, and no credit
+line appears. The item keeps its number so that the other items keep theirs.
 
 ## 15. Win-loss records at offseason events
 
@@ -2002,6 +1981,9 @@ ranking whole team histories since 2002. People praised such boards on BrennanB'
 
 ### Choice 11: Phone match row everywhere or on the Playoff Matches tab only (item 12)
 
+**Decided Thu 12-10: the phone match row is used on every match table.** The rest of this section is the record of what
+was decided between.
+
 **What it is.** The phone match row of item 12, which fixes the cut-off blue alliance and
 scores.
 
@@ -2022,6 +2004,9 @@ the red alliance and cut off the rest.
 **Not known.** How it feels under a thumb on a real phone.
 
 ### Choice 12: A mark beside the win prediction color (item 12)
+
+**Decided Thu 12-10: add the check or cross mark beside the win prediction color,
+everywhere.** The rest of this section is the record of what was decided between.
 
 **What it is.** Whether the win prediction cell carries a check or cross mark as well as its
 green or red color, for readers who cannot tell red from green.
@@ -2044,6 +2029,9 @@ color alone.
 line; the home page's first drawing fit "53% ✓" in it.
 
 ### Choice 13: Playoff names in the API (item 12)
+
+**Decided Thu 12-10: the website shows the new names; the API keeps today's values.** The rest of this section is the record of what
+was decided between.
 
 **What it is.** Two values outside programs read change with item 12 unless the API keeps
 them: playoff match names ("Semis 4 Match 1" becomes "Playoff Match 4") and the event status
@@ -2072,6 +2060,10 @@ stability, and choice 2 promises notice before a field changes.
 
 ### Choice 14: The event Insights table at 1280 pixels (item 13)
 
+**Decided Thu 12-10: shorten the RP column headings to match the Teams page.** If that
+does not free enough width, the table's own sideways scroll is what remains. The rest of
+this section is the record of what was decided between.
+
 **What it is.** With the # column and team icons, the event Insights table no longer fits a
 1,280-pixel window; its last column, RPs, goes under the table's own sideways scroll. Today
 it just fits.
@@ -2094,6 +2086,9 @@ scroll is what remains.
 **Not known.** Whether the shorter headings free enough width; not measured.
 
 ### Choice 15: Using FRC Colors data (item 14)
+
+**No longer needed (Thu 12-10): item 14 is dropped, so the mirror does not use FRC Colors
+data.** The rest of this section is the record of the choice as it stood.
 
 **What it is.** FRC Colors publishes its code under an open license but states no terms for
 its color data. The mirror would copy the colors daily and credit FRC Colors under the
@@ -2274,7 +2269,6 @@ Only what bears on a decision; the rest is in the implementation overview.
   and RPs share the record's cause (item 15, believed).
 - Whether FIRST's California rule is unchanged for 2027 (choice 7).
 - How many outside programs parse the API's playoff names (choice 13).
-- Whether FRC Colors' author objects (choice 15).
 
 ## Supporting documents
 

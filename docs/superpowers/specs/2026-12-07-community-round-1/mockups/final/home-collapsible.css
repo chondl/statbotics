@@ -142,7 +142,9 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 .stack .ln.w{font-weight:700}
 .stack .sc{font-variant-numeric:tabular-nums}
 .res .mk{padding:1px 5px}
-.wc{color:#2563eb}
+.wc{position:relative;display:inline-block;width:16px;height:16px;vertical-align:-4px}
+.wc svg{width:16px;height:16px;display:block}
+.wc .live{position:absolute;top:1px;right:-3px;width:8px;height:8px;border:1.5px solid #fff;box-sizing:border-box;margin:0}
 .live{display:inline-block;width:7px;height:7px;border-radius:50%;background:#16a34a;margin-left:4px;vertical-align:middle}
 .cbody{padding-bottom:12px}
 
