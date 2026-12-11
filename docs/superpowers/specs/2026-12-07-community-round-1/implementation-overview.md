@@ -25,7 +25,7 @@ under another option, the item says so.
 
 The code review (M9) found rules the draft would have written twice, once in Python and
 once in TypeScript. Each now has one owner. With these owners no rule needs shared test
-vectors in both languages, except the prepared-file list of item 17, which both sides
+vectors in both languages, except the prepared-file list of item 16, which both sides
 read from one file.
 
 | Rule | Owner | The other side |
@@ -39,7 +39,7 @@ read from one file.
 | Record boards | Backend: every board's rule, ranking, minimums and tie order | Browser renders, and narrows a ranked team or event board by region without re-ranking |
 | Being played (dates in the event's time zone, any season) and running event (being played, current season) | Frontend: one function in an import-free module, used by the home page, the live Webcast and the Events page's Ongoing group | Backend only selects candidate events for the home page file with a wide window; it never decides "running". The event page's freshness ping keeps its own wider window (start date minus one day to end date plus one day), a separate rule named the freshness window |
 | California half placement and half rank | Backend | Frontend filters on the stored field |
-| Which prepared files must exist, per kind of season, and which the frontend reads from the bucket | One shared declared list (item 17), read by backend and frontend tests | Both sides test against it |
+| Which prepared files must exist, per kind of season, and which the frontend reads from the bucket | One shared declared list (item 16), read by backend and frontend tests | Both sides test against it |
 | Icon fallback year, B-team mapping, white-avatar tile | Backend, at build | Frontend draws cells |
 
 ## Items
@@ -468,48 +468,87 @@ today's light blue dots.
   differed from TBA's and fix it here.
 - **Frontend**: the Record line in the team page's offseason block.
 
-### 16. Prepared files for past years
+### 16. Pages read only static files
 
-- **Notes**: [silent degradation](notes/silent-degradation.md#how-the-past-year-files-went-missing);
+> **Owner's decision, Thu 12-10.** Pages read only static files served by Cloudflare; the
+> fallback is removed everywhere except the filtered Noteworthy and Upcoming Matches
+> boards, which keep working unchanged; guards keep the fallback from coming back, with a
+> test-enforced cap of two exceptions; Cloudflare serves the HTML; the manifest is split by
+> change rate; the public API is untouched. Where the text below or
+> [silent degradation](notes/silent-degradation.md) disagrees, this block wins.
+
+- **Evidence**: [page-requests](evidence/page-requests/) holds the capture of 20 live pages
+  (Thu 12-10 22:46 PT), the script that took it and the script that probes each request's
+  cache headers. Notes: [silent degradation](notes/silent-degradation.md#how-the-past-year-files-went-missing);
   [code review M2 and M3](reviews/review-code.md#m2-item-16-the-cause-is-confirmed-but-the-scope-is-larger-and-the-frontend-must-change-material).
-- **True size**:
-  - 2017 to 2024 have no prepared files under the current epoch (every kind answers 404
-    under `hist/2/`; they exist only under `hist/1/`).
-  - The top-100 file has never been written for a past year, nor for the trailing year
-    since Tue 11-24.
-  - The frontend never reads a past year's Noteworthy file or event list file from the
-    bucket (`live` is passed as the bucket flag).
-- **Backend**: render the top-100 and Noteworthy files (and the new record, icon files) in
-  `render_site_blobs` for past and trailing years, computed from the in-memory objects, not
-  DuckDB, which would read the previous cycle's Parquet.
-- **Frontend**: bucket-first for past years in the Noteworthy and event list fetchers.
-- **Operator step**: see "Rollout".
-
-### 17. Knowing when the site is slow or stale
-
-- **Note**: [silent degradation, what to change](notes/silent-degradation.md#what-to-change).
-  The spec orders the six changes by risk; build items:
+- **The tenet in the instructions**: add the rule to the repository's `CLAUDE.md` and to
+  `frontend/CLAUDE.md`, with the two exceptions named and a pointer to the guards.
+- **Fallback removal (frontend)**:
+  - `query()` in `frontend/src/api/storage.tsx` loses its `checkBucket` flag and its
+    `BACKEND_URL` branch: it reads the bucket or returns a typed "missing" result that pages
+    show as the status line. The unversioned `?t=` URL branch of `resolveBucketUrl` goes.
+  - `getYearEvents` and `getNoteworthyMatches` (no filter) read the bucket for every year.
+  - `getYearTeamYears(year, 100)` is called for the current year only; past and trailing
+    years read `team_years/{year}` directly.
+  - `getMatch` returns "not found" when the match is absent from the event file.
+  - `getTeamYears` (`/team/{n}/years`, never bucket-backed) is unused by any page; delete it.
+  - The two exceptions live in one module, `frontend/src/api/serverExceptions.ts`, which is
+    the only importer of `BACKEND_URL` besides the API page and the event page's ping. They
+    call the server exactly as today (`/noteworthy_matches/{year}?…`, `/upcoming_matches?…`).
+- **Files (backend)**: 2017 to 2024 reprocessed (see "Rollout"); render the Noteworthy file
+  (and the new record and icon files) in `render_site_blobs` for past and trailing years,
+  computed from the in-memory objects, not DuckDB, which would read the previous cycle's
+  Parquet. The top-100 file stays current-year only.
+- **HTML from Cloudflare**:
+  - Measured: the HTML of a kind of page is byte-identical for every address
+    (`/event/2026cancmp` = `/event/2019casj`; `/team/6238` = `/team/254`; `/teams?year=2019`
+    = `/teams`); the pages are Next's automatically exported pages (`"autoExport":true`) and
+    today answer `cf-cache-status: DYNAMIC`.
+  - Design: a Cloudflare cache rule makes HTML eligible for caching, and URL rewrite rules
+    map `/event/*`, `/team/*`, `/team/*/*` and `/match/*` to one origin path each, so the
+    cache holds one copy per kind. `make ship` purges them after the roll. Believed, not
+    checked: that the plan's rule limits allow this and that a rewrite precedes the cache
+    lookup. First build step: a calibration run against the real zone, recorded.
+  - Rules are kept as code beside `deploy.sh`, not set by hand.
+- **Manifest split**:
+  - Measured Thu 12-10: 9,252 entries, 441 KB, 128 KB gzip; 4,691 are `team/{num}` and
+    3,803 `team/{num}/2026`. Without them: 727 entries, 42 KB, 10.8 KB gzip (340 are
+    `event/2026…`, 224 `event/2027…`, 150 Parquet files).
+  - Design: `manifest.json` keeps the small part and stays the commit point of a cycle.
+    Per-team entries move to part files split by team-number range, each versioned and
+    named in `manifest.json`, read only by team pages. Part sizes and the split are to be
+    measured against in-season data in the build; the Parquet entries can move out too.
+- **Guards**:
+  - Lint or test: `BACKEND_URL` is imported only by the exceptions module, the API page
+    and the ping; the exceptions module exports exactly two functions.
+  - The frontend has no browser harness (see "Tests"), so the guard is at the data layer:
+    every fetcher in `frontend/src/api/`, in import-free form, runs under `node --test`
+    with a fake `fetch` that serves fixture files for the bucket origin and throws on any
+    other. A second test fails if `fetch(` appears in site code outside `src/api/`, the
+    TBA photo helper and the simulation worker's schedule download.
   - **Declared list**: one shared file beside `year_from_path_vectors.json` listing, per kind
-    of year, every prepared file that must exist and whether the frontend reads it from the
-    bucket. Backend tests run a current-year cycle, a trailing cycle, a past-year publish
-    and a window close on a small fixed year against `fake_gcs.py`, then resolve every
-    listed path through the manifest and epoch rule. A frontend test checks each fetcher's
-    bucket flag, moved into an import-free function, against the list. At publish time the
-    pipeline checks the year it wrote; the daily sweep checks every past year (about 100
-    metadata reads). Misses go to `/info` as `PREPARED_MISSING` and to the log as `HEALTH
-    FAIL prepared …`.
+    of year, every prepared file each kind of page reads. Backend tests run a current-year
+    cycle, a trailing cycle, a past-year publish and a window close on a small fixed year
+    against `fake_gcs.py`, then resolve every listed path through the manifest and epoch
+    rule. The fetcher tests build their fixtures from the same list.
+  - **Check at the end of `make ship`**: a browser opens one page of each kind for the
+    current, trailing and three past years and fails on a data request outside the bucket
+    origin (the two exceptions are not exercised) or an HTML response whose
+    `cf-cache-status` is `DYNAMIC` or `BYPASS`. It reports; it does not roll back.
+- **Order**: reprocess 2017 to 2024 and ship the files first; remove the fallback in the
+  next ship.
+
+### 17. Knowing when the data is wrong
+
+- **Note**: [silent degradation, what to change](notes/silent-degradation.md#what-to-change),
+  of which C2, C3 and C5 remain; C1 and C6 moved to item 16 as guards and C4 is dropped.
   - **Rollover rehearsal**: `CURR_YEAR` becomes a setting the tests control in both code
     bases; the list, invariant and "default events list" tests run at three dates.
   - **Invariants**: pure functions over the in-memory objects at the end of each cycle;
     `/info` `INVARIANTS`; `HEALTH FAIL invariant …`. The record invariant now agrees with
     item 15.
-  - **Email alerts** (owner choice 17): two log-based Cloud Monitoring policies and one
+  - **Email alert** (owner choice 17): one log-based Cloud Monitoring policy and one
     email channel, kept as code beside `deploy.sh`.
-  - **Fallback count**: the site API counts requests for paths the list says the frontend
-    reads from the bucket, filtered by `Origin`; `/info` `FALLBACKS`.
-  - **Live check at the end of `make ship`**: smoke resolves prepared files through the
-    manifest and epoch for the current, trailing and three past years, reads the `/info`
-    health fields, and drops its legacy-path reads.
 
 ## Shared pieces
 
@@ -602,7 +641,7 @@ The owner's table is in the spec, "New entities and identifiers". Builder detail
 | Offseason team-event record, Ranking Score, RPs | Existing fields, now filled | Backend | Event and team pages |
 | Prepared files | See "Prepared files" | Backend | Pages |
 | Followed events; home filters; Show team icons | Guarded `localStorage` | Frontend | Home page, bubble charts |
-| Shared prepared-file list | Test data file, both suites | Item 17 | Tests |
+| Shared prepared-file list | Test data file, both suites | Item 16 | Tests |
 
 ## Assumptions about outside systems
 
@@ -736,7 +775,7 @@ is gone, fetch again and record the new date. The first fixture is already in th
 ### Google Cloud Monitoring (item 17)
 
 - **Observed**: no alert policy or channel exists (Tue 12-08 00:55).
-- **Believed**: two log-based policies fit the free tier.
+- **Believed**: one log-based policy fits the free tier.
 - **Stand-in**: none in the suite; the policies are code. A calibration run once after
   creating them: write one `HEALTH FAIL` line in production and see the email arrive.
 
@@ -769,8 +808,8 @@ the live mirror.
 | 13 | Frontend: position with competition ranking across pages, unaffected by search; CSV order |
 | 14 | Backend: colour validation and keep-previous rule. Frontend: colour pair to fill, ring and swap |
 | 15 | Backend: offseason record, Ranking Score and RPs from the recorded 2026isios matches, compared with its recorded rankings; season record unchanged |
-| 16 | Backend: a past-year publish against the fake bucket writes every listed file and resolves each through the manifest and epoch rule. Frontend: bucket flags match the declared list |
-| 17 | The declared-list tests above at three controlled dates; each invariant function over fixed objects; the fallback counter over fixed request paths |
+| 16 | Backend: a past-year publish against the fake bucket writes every listed file and resolves each through the manifest and epoch rule. Frontend: fetcher tests against a fake bucket built from the declared list, failing on any other origin; the import guard and the cap of two exceptions |
+| 17 | The declared-list tests above at three controlled dates; each invariant function over fixed objects |
 
 ## Not known, bearing on no owner decision
 

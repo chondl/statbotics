@@ -1,5 +1,11 @@
 # Silent degradation: how the mirror came to serve slow and stale data unnoticed
 
+> **Superseded in part on Thu 12-10.** The owner set the rule that pages read only static
+> files served by Cloudflare, with no fallback to the server. The account of how the files
+> went missing stands. Of "What to change", C2, C3 and C5 remain as item 17; C1 and C6
+> became guards of item 16; C4 (the fallback count) is dropped with the fallback. See the
+> spec's [item 16](../../2026-12-07-community-round-1-design.md#16-pages-read-only-static-files).
+
 Investigation of Tue 2026-12-08, 00:47 to 01:05 PT. Read-only: GET and HEAD requests
 to the live site, read-only `gcloud logging read` on the backend's logs, and git
 history. Nothing was changed or deployed.

@@ -8,10 +8,13 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: F-49 (items 16 and 17), given Thu 12-10 shortly before 22:46 PT, not
-  applied.** Item 10 is not yet reviewed; choices 9, 10 and 17 are open. The spec's
+- **Pending feedback: none.** Item 10 is not yet reviewed; items 16 and 17 are rewritten
+  and await the owner's reading; choices 9, 10 and 17 are open. The spec's
   [Where your review stands](../../2026-12-07-community-round-1-design.md#where-your-review-stands)
   lists them.
+- **Applied Thu 12-10 23:05 PT:** F-49. Items 16 and 17 rewritten around the rule that pages read
+  only static files; the implementation overview and the silent degradation note carry
+  the decision.
 - **Applied Thu 12-10 22:32 PT:** F-47 (choices 2, 4, 5, 7, 8).
 - **Applied Thu 12-10 22:08 PT:** F-44 to F-46 (item 15 confirmed, ranks included).
   The finished-page pictures of the Playoff Matches tab again show the round headings with
@@ -82,7 +85,7 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   rework is planned before the 2027 season and is outside this round, and that the home
   page needs no change when it arrives.
 
-## Pending feedback on items 16 and 17
+## Applied feedback on items 16 and 17 (the record)
 
 ### F-49. Items 16 and 17 do not answer why slow pages can ship; the target is static data from Cloudflare for essentially every page
 
@@ -105,13 +108,21 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   static files, how much scope removing the fallback adds, and whether there is an
   intermediate step. My answer: most reads are already designed static; the additions are
   small except the filtered Noteworthy and Upcoming Matches boards, which can stay as an
-  explicit, tested list of exceptions until item 10 is settled. The owner has not yet
-  chosen between the full step and the intermediate one.
+  explicit, tested list of exceptions until item 10 is settled. The owner chose the intermediate step (below).
 - **What would change (my reading):** items 16 and 17 are rewritten around one rule: a
   page reads only static files that Cloudflare serves, and no page has a path to the
   server. The rule is written into the repository's instructions as a core tenet and is
-  enforced by a test, so code that breaks it cannot merge. Not applied until the owner
-  says.
+  enforced by a test, so code that breaks it cannot merge.
+- **Owner's decision:** "Let's go with your recommendation: remove the fallback with the
+  exception of the filtered noteworthy and upcoming boards. Add guards to prevent
+  fallbacks from coming back. I don't think we need to change how the work with an
+  explicitly named server call, presumably they can continue to work unchanged. There just
+  need to be a test enforced cap to ensure there are no more exceptions added"
+- **Change, applied Thu 12-10 23:05 PT:** item 16 is now "Pages read only static files" (the rule,
+  what changes, the two exceptions working unchanged, the guards, HTML from Cloudflare,
+  the site index split). Item 17 is now "Knowing when the data is wrong", with three of
+  its six changes; choice 17 has one alert, not two. Five smaller points I settled are
+  listed in the spec (numbers 9 to 13) for the owner to confirm or overrule.
 
 ## Applied feedback on item 15 (the record)
 
