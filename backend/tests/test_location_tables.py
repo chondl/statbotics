@@ -104,6 +104,37 @@ def test_offseason_event_placed_by_its_tba_city(table_2026):
     assert -92.7 < place["lng"] < -92.1
 
 
+@pytest.mark.parametrize("year", [2026, 2027])
+def test_first_unknown_location_is_no_place(year, zcta):
+    """FIRST's event search answers lat 0, lon 0 for events it has not placed
+    (2027isde1 Tel Aviv, 2027bcvi Langley, 2027cttc Taipei, ... in the
+    evidence of 12-11). That is "unknown", never a point in the Gulf of
+    Guinea: the table holds no such coordinates, and those events are placed
+    by their city or left null."""
+    table = mlt.table_from_evidence(year, mlt.read_evidence(TABLES, year), zcta)
+    zero = [k for k, e in table["events"].items() if (e["lat"], e["lng"]) == (0.0, 0.0)]
+    assert zero == []
+    assert mlt.first_point({"location": [{"lat": 0.0, "lon": 0.0}]}) is None
+
+
+def test_fetch_asks_for_the_city_of_an_event_first_cannot_place(evidence_2026):
+    asked = []
+
+    def search(index, query, size, fields):
+        asked.append(query)
+        if query == evidence_2026["teams-search.json"]["query"]:
+            return evidence_2026["teams-search.json"]["answer"]
+        if query == evidence_2026["events-search.json"]["query"]:
+            return evidence_2026["events-search.json"]["answer"]
+        return {"hits": {"total": {"value": 0}, "hits": []}}
+
+    mlt.fetch_evidence(
+        2026, search=search, tba=lambda y: evidence_2026["tba-events.json"]["answer"]
+    )
+    # 2026isde1 (Natanya at TBA) is in FIRST's event search, at 0, 0.
+    assert any("Natanya" in q for q in asked[2:])
+
+
 def test_place_half_uses_coordinates_when_a_zcta_spans_the_line():
     zcta = {
         "93000": ((35.0, -119.0), ["06029", "06019"]),  # Kern + Fresno: spans

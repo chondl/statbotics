@@ -92,22 +92,22 @@
   },
   "2026bcvi": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026brba": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026brsp": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026caab": {
    "ca_half": null,
-   "lat": 53.4531,
+   "lat": 53.4745,
    "lng": -113.4466
   },
   "2026caasv": {
@@ -272,8 +272,8 @@
   },
   "2026cnsh": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026code": {
    "ca_half": null,
@@ -502,43 +502,43 @@
   },
   "2026iscmp": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026isde1": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026isde2": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026isde3": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026isde4": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026isios": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026isist": {
    "ca_half": null,
-   "lat": 40.1982,
-   "lng": 32.4839
+   "lat": 40.2405,
+   "lng": 32.4993
   },
   "2026isrtp": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026joh": {
    "ca_half": null,
@@ -1257,7 +1257,7 @@
   },
   "2026onccc": {
    "ca_half": null,
-   "lat": 45.3635,
+   "lat": 45.4794,
    "lng": -75.4626
   },
   "2026oncmp": {
@@ -1282,13 +1282,13 @@
   },
   "2026onham1": {
    "ca_half": null,
-   "lat": 43.2507,
-   "lng": -79.898
+   "lat": 43.2522,
+   "lng": -79.9
   },
   "2026onham2": {
    "ca_half": null,
-   "lat": 43.2507,
-   "lng": -79.898
+   "lat": 43.2522,
+   "lng": -79.9
   },
   "2026onnob": {
    "ca_half": null,
@@ -1302,18 +1302,18 @@
   },
   "2026onsca": {
    "ca_half": null,
-   "lat": 43.7679,
-   "lng": -79.1961
+   "lat": 43.8018,
+   "lng": -79.247
   },
   "2026onsca1": {
    "ca_half": null,
-   "lat": 43.7679,
-   "lng": -79.1961
+   "lat": 43.8018,
+   "lng": -79.247
   },
   "2026onsi": {
    "ca_half": null,
-   "lat": 42.2545,
-   "lng": -82.8614
+   "lat": 42.2972,
+   "lng": -83.0216
   },
   "2026ontor": {
    "ca_half": null,
@@ -1477,8 +1477,8 @@
   },
   "2026tacy": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2026tnkn": {
    "ca_half": null,

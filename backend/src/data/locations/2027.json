@@ -37,23 +37,23 @@
   },
   "2027bcvi": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027brba": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027brmt": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027brsp": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027caasv": {
    "ca_half": "socal",
@@ -162,13 +162,13 @@
   },
   "2027cngu1": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027cngu2": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027code": {
    "ca_half": null,
@@ -187,8 +187,8 @@
   },
   "2027cttc": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027ctwat": {
    "ca_half": null,
@@ -312,33 +312,33 @@
   },
   "2027iscmp": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027isde1": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027isde2": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027isde3": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027isde4": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027isde5": {
    "ca_half": null,
-   "lat": 0.0,
-   "lng": 0.0
+   "lat": null,
+   "lng": null
   },
   "2027joh": {
    "ca_half": null,

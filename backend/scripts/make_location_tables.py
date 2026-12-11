@@ -281,10 +281,13 @@ def place_half(
 
 
 def first_point(src: Dict[str, Any]) -> Optional[Tuple[float, float]]:
+    """A FIRST document's point, or None. FIRST answers lat 0, lon 0 for
+    a place it does not know (2027isde1, 2027bcvi, 2027cttc, ...): None."""
     loc = src.get("location") or []
     if not loc:
         return None
-    return (float(loc[0]["lat"]), float(loc[0]["lon"]))
+    point = (float(loc[0]["lat"]), float(loc[0]["lon"]))
+    return None if point == (0.0, 0.0) else point
 
 
 def _median(values: List[float]) -> float:
@@ -369,8 +372,10 @@ def place_city(
 
 
 def needs_city(e: Dict[str, Any], first_codes: Dict[str, Dict[str, Any]]) -> bool:
+    """FIRST does not list the event, or lists it without a point."""
+    doc = _first_match(e, first_codes)
     return (
-        _first_match(e, first_codes) is None
+        (doc is None or first_point(doc) is None)
         and not e.get("parent_event_key")
         and bool(clean_city(e.get("city")))
     )
@@ -421,10 +426,10 @@ def build_table(
             postal = doc.get("event_postalcode")
         else:
             postal = e.get("postal_code")
-            if clean_city(e.get("city")):
-                point = place_city(
-                    city_answers, e["city"], e.get("state_prov"), e.get("country"), year
-                )
+        if point is None and clean_city(e.get("city")):
+            point = place_city(
+                city_answers, e["city"], e.get("state_prov"), e.get("country"), year
+            )
         if e.get("district") == "ca":
             half = place_half(zcta, postal, point)
         return {"point": point, "ca_half": half}
