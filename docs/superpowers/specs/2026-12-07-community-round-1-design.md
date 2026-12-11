@@ -80,14 +80,14 @@ Updated Thu 12-10, about 23:55 PT. The full record of your feedback, in your wor
 | # | Item | Status | Choices still open |
 |---|---|---|---|
 | 1 | Alliances and playoffs before the first playoff match | Reviewed; your changes applied | None |
-| 2 | The API page | Reviewed; your changes applied | Choice 2 |
-| 3 | Help on every page | Reviewed; your changes applied | Choice 4 |
-| 4 | Home page | Redesigned with you and applied; preseason approved | Choice 5, and four smaller points below |
+| 2 | The API page | Reviewed; your changes applied | None |
+| 3 | Help on every page | Reviewed; your changes applied | None |
+| 4 | Home page | Redesigned with you and applied; preseason approved | None; four smaller points below |
 | 5 | Team icons before team numbers | Approved; icon files as you decided | None |
 | 6 | Team icons on the bubble chart | Approved | None |
-| 7 | NorCal and SoCal filters | Reviewed; location tables as you decided | Choice 7 |
+| 7 | NorCal and SoCal filters | Reviewed; location tables as you decided | None |
 | 8 | EPA Change for each match | Approved | None |
-| 9 | Event quick links | Reviewed; your changes applied | Choice 8 |
+| 9 | Event quick links | Reviewed; your changes applied | None |
 | 10 | Record leaderboards | **Not yet reviewed** | Choices 9 and 10 |
 | 11 | The Events page shows up to 50 events | Approved | None |
 | 12 | Playoff matches named and grouped | Approved | None |
@@ -102,11 +102,6 @@ Updated Thu 12-10, about 23:55 PT. The full record of your feedback, in your wor
 Each line names a choice and the recommended option, and links to the full subsection.
 The list follows the item numbers; it is an index, not a ranking.
 
-- 2. [How firm the staying statement is (item 2)](#choice-2-how-firm-the-staying-statement-is-item-2): an intention without a date, as written.
-- 4. [Five confusing things on the site (item 3)](#choice-4-five-confusing-things-on-the-site-item-3): fix the Breakdown colors and the key line; the help text explains the other three.
-- 5. [How often the mirror refreshes while events are being played (item 4)](#choice-5-how-often-the-mirror-refreshes-while-events-are-being-played-item-4): every five minutes. This choice is new since you last saw the list.
-- 7. [NorCal and SoCal before 2026 (item 7)](#choice-7-norcal-and-socal-before-2026-item-7): nothing before 2026, with a one-line explanation. The recommended option puts an explanatory sentence on the page, which your rule for the round forbids; the choice is yours.
-- 8. [The FIRST link at offseason events (item 9)](#choice-8-the-first-link-at-offseason-events-item-9): show it whenever The Blue Alliance has a FIRST code.
 - 9. [The Noteworthy tab (item 10)](#choice-9-the-noteworthy-tab-item-10): move it into the Records page.
 - 10. [All time on three record boards (item 10)](#choice-10-all-time-on-three-record-boards-item-10): include All time.
 - 17. [Email alerts (item 17)](#choice-17-email-alerts-item-17): add the two email alerts.
@@ -133,8 +128,13 @@ The list follows the item numbers; it is an index, not a ranking.
 ### Decided
 
 - 1. [Who app authors can contact (item 2)](#choice-1-who-app-authors-can-contact-item-2): GitHub issues, as the preferred contact.
+- 2. [How firm the staying statement is (item 2)](#choice-2-how-firm-the-staying-statement-is-item-2): "6238 intends to keep the site and this API running at these addresses in future seasons", with no date.
 - 3. [Help button with a word or icon alone (item 3)](#choice-3-help-button-with-a-word-or-icon-alone-item-3): the icon alone.
+- 4. [Five confusing things on the site (item 3)](#choice-4-five-confusing-things-on-the-site-item-3): fix the first four on the site; leave the original author's blog post as written and add a box at its top describing what has changed.
+- 5. [How often the mirror refreshes while events are being played (item 4)](#choice-5-how-often-the-mirror-refreshes-while-events-are-being-played-item-4): every five minutes.
 - 6. [How pages get their team icons (item 5)](#choice-6-how-pages-get-their-team-icons-item-5): one set of icon files per season for every page.
+- 7. [NorCal and SoCal before 2026 (item 7)](#choice-7-norcal-and-socal-before-2026-item-7): nothing before 2026, with the one-line explanation (your one exception to the rule against explanatory sentences).
+- 8. [The FIRST link at offseason events (item 9)](#choice-8-the-first-link-at-offseason-events-item-9): show it whenever The Blue Alliance has a FIRST code.
 - 11. [Phone match row everywhere or on the Playoff Matches tab only (item 12)](#choice-11-phone-match-row-everywhere-or-on-the-playoff-matches-tab-only-item-12): every match table.
 - 12. [A mark beside the win prediction color (item 12)](#choice-12-a-mark-beside-the-win-prediction-color-item-12): add the check or cross mark everywhere.
 - 13. [Playoff names in the API (item 12)](#choice-13-playoff-names-in-the-api-item-12): the website shows the new names and the API keeps today's values.
@@ -407,8 +407,8 @@ author's questions in order:
    seasons do not change, so fetch them once), accept compressed answers, make large
    downloads one at a time, name your app. The page gives no figure for how or how often
    the mirror fetches or refreshes its data.
-5. Will it stay? FRC Team 6238 runs the mirror and intends to keep it at these addresses
-   (choice 2).
+5. Will it stay? The page says: "6238 intends to keep the site and this API running at
+   these addresses in future seasons." No date (choice 2, decided).
 6. How do I move from the original API? Change the address. The mirror answers exactly as
    the original API does today. The original API changed its answers in June 2026, and the
    page says so plainly, because most apps written before then are expected to meet it:
@@ -603,7 +603,8 @@ already means site navigation in the top bar. A fuller phone design may replace 
   means anything.
 - **A tab with nothing in it yet** keeps its help button; its panel says what will appear.
 - **No signal in the stands**: panels open once the page has loaded.
-- **Five confusing things on the site**: see choice 4.
+- **Five confusing things on the site**: four are fixed on the site and the blog post gains
+  a box describing what changed (choice 4, decided).
 
 ### Risks
 
@@ -1811,6 +1812,10 @@ and about ten asked for API conveniences.
 
 ### Choice 2: How firm the staying statement is (item 2)
 
+**Decided Thu 12-10: the page says "6238 intends to keep the site and this API running at
+these addresses in future seasons", with no date.** The rest of this section is the record of what was decided
+between.
+
 **What it is.** The API page's paragraph "The mirror is staying".
 
 **Today.** Nothing on the site says whether the mirror will last. The original site is
@@ -1856,6 +1861,20 @@ likely to try an unlabeled icon.
 
 ### Choice 4: Five confusing things on the site (item 3)
 
+**Decided Thu 12-10: fix the first four on the site; do not modify the original author's
+blog post, and add a box at its top describing what has changed.** The four fixes: the
+Breakdown columns are colored like every other; the key gains a line for RP columns;
+Ranking Score shows the official figure; the Simulation tab's EPA column shows the EPA the
+run used. The fifth: the blog's EPA post keeps the original author's words untouched. A
+box at the top of the post, marked as added by the mirror with its date, describes the
+update rule as it is now and how ranking points are predicted now. The help text is
+revised to match: the sentences that explained the four faults go, and its links may
+point at the new box. The box's text is written during the build and comes to you for
+approval with the remaining help text. Two of the fixes change what the site shows as
+figures (Ranking Score, and the Simulation tab's EPA column); both go into the API page's
+dated list of changes if they change an API value. The rest of this section is the record of what was decided
+between.
+
 **What it is.** While checking the help text, five things on the site proved wrong or
 confusing in themselves. The help text explains each as it is today. A sixth, two labels for
 Normalized EPA, is settled: the site uses "Normalized EPA" everywhere.
@@ -1883,6 +1902,9 @@ computed figure.
 **Not known.** Whether readers still stumble on the three once explained.
 
 ### Choice 5: How often the mirror refreshes while events are being played (item 4)
+
+**Decided Thu 12-10: every five minutes while events are being played.** The rest of this section is the record of what was decided
+between.
 
 **What it is.** The home page never asks the server for a refresh (your decision,
 Thu 12-10): it reads two static files, and the mirror rewrites the live file on its own
@@ -1956,6 +1978,10 @@ weeks. Whether 3 MB in the background is felt on a phone's first visit.
 
 ### Choice 7: NorCal and SoCal before 2026 (item 7)
 
+**Decided Thu 12-10: nothing before 2026, with the one-line explanation.** This line is the
+one explanatory sentence the round adds to a page; you chose it knowingly. The rest of this section is the record of what was decided
+between.
+
 **What it is.** What NorCal and SoCal do on the Teams, Events and Matches pages for 2025 and
 earlier, when California held regionals.
 
@@ -1975,6 +2001,9 @@ table with no explanation.
 **Not known.** Whether FIRST's rule is unchanged for 2027.
 
 ### Choice 8: The FIRST link at offseason events (item 9)
+
+**Decided Thu 12-10: show the FIRST link whenever The Blue Alliance has a FIRST code.** The rest of this section is the record of what was decided
+between.
 
 **What it is.** Whether to show the FIRST link for offseason events. FIRST answers its "Team
 or Event Not Found" page, with a not-found status, for a code it does not know.

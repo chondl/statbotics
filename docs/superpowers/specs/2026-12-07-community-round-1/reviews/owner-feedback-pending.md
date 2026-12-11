@@ -8,9 +8,11 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: none.** Items 10, 16 and 17 are not yet reviewed. What is left to
-  review and decide is listed in the spec under
-  [Where your review stands](../../2026-12-07-community-round-1-design.md#where-your-review-stands).
+- **Pending feedback: none.** Items 10, 16 and 17 are not yet reviewed; choices 9, 10 and
+  17 are open. The spec's
+  [Where your review stands](../../2026-12-07-community-round-1-design.md#where-your-review-stands)
+  lists them.
+- **Applied around midnight PT, Thu 12-10 to Fri 12-11:** F-47 (choices 2, 4, 5, 7, 8).
 - **Applied Thu 12-10, about 23:55 PT:** F-44 to F-46 (item 15 confirmed, ranks included).
   The finished-page pictures of the Playoff Matches tab again show the round headings with
   their notes, as approved in item 12. The spec's list of decisions is split into "Still
@@ -40,6 +42,35 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 - **Applied Thu 12-10, about 17:25 PT:** F-1 to F-12 and C-1, to the spec, the help text,
   the builder's notes, the mockups and their pictures. GitHub issues were switched on for
   chondl/statbotics the same day.
+
+## Applied feedback: choices 2, 4, 5, 7 and 8 (the record)
+
+### F-47. Five choices decided
+
+- **Owner's words:** "Mirror refreshes every five minutes, NorCal/SoCal before 2026 has
+  nothing with one-line explanation, show the FIRST link at offseason whenever The Blue
+  Alliance has a FIRST code, the staying statement should be '6238 intends to keep the
+  site and this API running at these addresses in future seasons'; for choice 4 fix the
+  first four, don't modify the original author's blog text but add a box at the top
+  describing new changes for the new update rule and predicting ranking points."
+- **Choice 5:** every five minutes while events are being played.
+- **Choice 7:** nothing before 2026, with the one-line explanation. This is the one
+  explanatory sentence the round adds to a page; the owner chose it after I pointed out
+  that it departs from his rule.
+- **Choice 8:** the FIRST link shows whenever TBA has a FIRST code.
+- **Choice 2:** the statement reads "6238 intends to keep the site and this API running at
+  these addresses in future seasons", with no date.
+- **Choice 4:** fix the first four (Breakdown colors, the key line for RP columns, the
+  official Ranking Score, the Simulation tab's EPA column). The blog's EPA post is not
+  modified; a box at its top, marked as the mirror's addition, describes the current
+  update rule and how ranking points are predicted now. This goes further than the
+  recommended option, which fixed two.
+- **Applied Thu 12-10 / Fri 12-11 around midnight PT** to the spec: the choices are marked
+  decided, moved to "Decided", and items 2 and 3 are updated.
+- **Follows from choice 4 (mine):** the help text loses the sentences that explained the
+  four faults; the box's text is written in the build and comes to the owner for approval;
+  the Ranking Score and Simulation fixes are entered in the API page's list of changes if
+  an API value changes.
 
 ## Applied feedback on item 15 (the record)
 
