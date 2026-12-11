@@ -528,6 +528,10 @@ def get_event_rankings(
     return out, new_etag
 
 
+class UnreadableAlliances(ValueError):
+    """An alliance answer not of TBA's shape."""
+
+
 def parse_alliances(data: Any) -> Optional[List[AllianceDict]]:
     """TBA's alliance list, normalized, in TBA's (bracket) order.
 
@@ -535,28 +539,42 @@ def parse_alliances(data: Any) -> Optional[List[AllianceDict]]:
     event before 2010). A partial list during selection carries only `picks`
     and `declines` (2026isios, Tue 12-08 01:16 PT), so name and backup are
     optional; an alliance with no parseable pick is kept with no teams so the
-    list position (the alliance number) stays right."""
-    if not isinstance(data, list):
+    list position (the alliance number) stays right.
+
+    Raises UnreadableAlliances for an answer not of TBA's shape (not a list,
+    an alliance that is not an object, `picks` missing or not a list of
+    strings, a backup that is not an object): a list read from it could put
+    teams in the wrong alliance, so the caller keeps what it has."""
+    if data is None:
         return None
+    if not isinstance(data, list):
+        raise UnreadableAlliances(f"not a list: {type(data).__name__}")
     out: List[AllianceDict] = []
-    for alliance in data:
+    for position, alliance in enumerate(data, start=1):
+        if not isinstance(alliance, dict):
+            raise UnreadableAlliances(f"alliance {position} is {type(alliance).__name__}")
+        raw_picks = alliance.get("picks")
+        if not isinstance(raw_picks, list) or not all(isinstance(p, str) for p in raw_picks):
+            raise UnreadableAlliances(f"alliance {position} picks: {raw_picks!r}"[:200])
         picks: List[int] = []
-        for pick in (alliance or {}).get("picks") or []:
+        for pick in raw_picks:
             try:
                 picks.append(parse_team(pick))
-            except (ValueError, TypeError):
+            except ValueError:
                 continue
         backup: Optional[Dict[str, int]] = None
-        raw_backup = (alliance or {}).get("backup")
+        raw_backup = alliance.get("backup")
+        if raw_backup is not None and not isinstance(raw_backup, dict):
+            raise UnreadableAlliances(f"alliance {position} backup: {raw_backup!r}"[:200])
         if raw_backup and raw_backup.get("in") and raw_backup.get("out"):
             try:
                 backup = {
                     "in": parse_team(raw_backup["in"]),
                     "out": parse_team(raw_backup["out"]),
                 }
-            except (ValueError, TypeError):
+            except (ValueError, TypeError, AttributeError):
                 backup = None
-        name = (alliance or {}).get("name")
+        name = alliance.get("name")
         out.append(
             {
                 "name": name if isinstance(name, str) and name else None,
@@ -580,7 +598,13 @@ def get_event_alliances(
         return True, None
     if data is True or data is False:
         return True, new_etag
-    return parse_alliances(data), new_etag
+    try:
+        return parse_alliances(data), new_etag
+    except Exception as e:
+        # One event's odd answer must not fail the season's cycle: keep the
+        # stored list, and drop the ETag so the next read asks again.
+        print(f"ALLIANCES UNREADABLE {event} ({type(e).__name__}: {e}); keeping the stored list")
+        return True, None
 
 
 def get_media(path: str, etag: Optional[str]) -> Tuple[Union[Any, bool], Optional[str]]:

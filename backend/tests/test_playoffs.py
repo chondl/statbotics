@@ -164,6 +164,52 @@ def test_alliances_null_during_quals():
     assert read_tba.parse_alliances(rec("2026isios", "alliances-20261208T003558")) is None
 
 
+GOOD_ALLIANCE = {"name": "Alliance 1", "picks": ["frc254", "frc1323"], "backup": None}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "not a list",
+        [None],
+        [GOOD_ALLIANCE, None],
+        [{"name": "Alliance 1", "picks": ["frc254", None]}],
+        [{"name": "Alliance 1", "picks": ["frc254", 1323]}],
+        [{"name": "Alliance 1", "declines": []}],
+        [{"name": "Alliance 1", "picks": "frc254"}],
+        [{"name": "Alliance 1", "picks": ["frc254"], "backup": "frc604"}],
+        ["frc254"],
+    ],
+)
+def test_an_unreadable_alliance_answer_keeps_the_stored_list(fake, answer, capsys):
+    """An odd answer from TBA for one event must not fail the season: the
+    event keeps what it has (True), no ETag is kept so the next read asks
+    again, and a line names the event."""
+    fake.answer("event/2026casj/alliances", answer)
+    alliances, etag = read_tba.get_event_alliances("2026casj", None, cache=False)
+    assert alliances is True and etag is None
+    assert "ALLIANCES UNREADABLE 2026casj" in capsys.readouterr().out
+
+
+def test_every_recorded_alliance_answer_is_readable():
+    import json
+    from pathlib import Path
+
+    files = sorted((Path(__file__).parent / "data" / "tba").rglob("*alliances*.json"))
+    assert len(files) >= 14
+    for f in files:
+        read_tba.parse_alliances(json.loads(f.read_text()))
+
+
+def test_a_readable_alliance_answer_is_still_read(fake):
+    fake.answer("event/2026casj/alliances", [GOOD_ALLIANCE])
+    alliances, etag = read_tba.get_event_alliances("2026casj", None, cache=False)
+    assert alliances == [{"name": "Alliance 1", "picks": [254, 1323], "backup": None}]
+    assert etag is not None
+    fake.answer("event/2026casj/alliances", None)
+    assert read_tba.get_event_alliances("2026casj", None, cache=False)[0] is None
+
+
 def test_alliances_partial_list_during_selection():
     """01:16 Tue 12-08: one alliance holding only its captain. Stored, chip
     from list position, not complete."""
