@@ -91,6 +91,10 @@ Approving an item approves the fixes it describes. The operating cost of each it
 
 ## Where your review stands
 
+**Built and live since Fri 2026-12-11 05:30 PT.** What shipped, what was checked, what is
+left for you and how to go back are in the
+[build report](2026-12-07-community-round-1/build-report.md).
+
 Updated Thu 12-10 22:35 PT. The full record of your feedback, in your words, is in
 [the feedback record](2026-12-07-community-round-1/reviews/owner-feedback-pending.md).
 
