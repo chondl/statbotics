@@ -101,6 +101,24 @@ def test_dry_run_writes_nothing(source):
     assert result["copied"] == 0 and dest.objects == {}
 
 
+def test_copies_icon_files_with_the_day_cache():
+    """Icon files as the icon writer leaves them in Google's storage, and one
+    stored without a header, reach R2 under key plus .bin with a day's cache."""
+    from src.google import icons
+
+    source = FakeBucket()
+    icons.write_icon_files(2026, {254: {"icon": "data:image/webp;base64,AA==", "white": False}}, source)
+    source.put("icons/2025/0", b"older")
+    dest = Dest()
+    result = copy.copy_all(source, dest, workers=2)
+    assert result["failed"] == 0
+    icon_keys = {k for k in dest.objects if k.startswith("icons/")}
+    assert "icons/2026/0.bin" in icon_keys and "icons/2025/0.bin" in icon_keys
+    assert len(icon_keys) == len(icons.TEAM_PART_STARTS) + 1
+    assert dest.objects["icons/2026/0.bin"] == source.objects["icons/2026/0"]
+    assert {dest.cache[k] for k in icon_keys} == {icons.ICON_CACHE}
+
+
 def test_missing_variable_is_named(monkeypatch):
     for var in copy.R2_VARS:
         monkeypatch.setenv(var, "x")
