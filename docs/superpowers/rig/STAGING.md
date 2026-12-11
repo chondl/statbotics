@@ -43,8 +43,10 @@ Health: `curl https://api-statbotics.popcornpenguins.com/info`.
   `statbotics-web` was deleted 2026-08-29 with the domain migration); jobs
   `statbotics-seed` (db-less stand-up, created on demand by `deploy.sh seed`),
   transient `statbotics-reprocess-{year}` jobs from `make reprocess-year`.
-- Scheduler: `statbotics-update` (hourly), `statbotics-gc` (daily 04:30 UTC, v2/ GC).
-  How the hourly cron + read-triggered ping drive EPA recompute:
+- Scheduler: `statbotics-update` (every five minutes), `statbotics-gc` (daily 04:30 UTC,
+  v2/ GC), `statbotics-tba-sweep` (daily 05:30 UTC), `statbotics-refresh-teams`
+  (daily 06:30 UTC), `statbotics-update-icons` (daily 07:30 UTC, the live seasons'
+  icon files). How the tick + read-triggered ping drive EPA recompute:
   [DATA-REFRESH.md](DATA-REFRESH.md).
 
 ## Full-stack env vars (backend `statbotics-api`)
@@ -75,7 +77,7 @@ whole year to a new epoch). The trailing year (`CURR_YEAR − 1`) is the
 exception while its trailing window is open (until Dec 28 00:00
 America/Los_Angeles): it is a live year and publishes versioned blobs and
 Parquet through the manifest, with no hist blobs, until window close retires
-it. See [DATA-REFRESH.md §3](DATA-REFRESH.md#3-when-it-runs--two-automatic-triggers-one-gate).
+it. See [DATA-REFRESH.md §3](DATA-REFRESH.md#3-when-it-runs--the-tick-the-legacy-ping-one-gate).
 The one-off DB-reading scripts (`backfill_parquet.py`, `backfill_blobs.py`)
 and their jobs are retired.
 Rebuild one year with `make reprocess-year YEAR=…`; full history via a

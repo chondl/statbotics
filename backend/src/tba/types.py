@@ -1,4 +1,4 @@
-from typing import Optional, TypedDict, Union
+from typing import Dict, List, Optional, TypedDict, Union
 
 from src.types.enums import CompLevel, EventType, MatchStatus, MatchWinner
 
@@ -9,6 +9,8 @@ class TeamDict(TypedDict):
     rookie_year: int
     country: Optional[str]
     state: Optional[str]
+    city: Optional[str]
+    postal_code: Optional[str]
 
 
 class EventDict(TypedDict):
@@ -24,6 +26,20 @@ class EventDict(TypedDict):
     type: EventType
     week: int
     video: Optional[str]
+    timezone: Optional[str]
+    playoff_type: Optional[int]
+    first_event_code: Optional[str]
+    webcasts: List[Dict[str, Optional[str]]]
+    city: Optional[str]
+
+
+class AllianceDict(TypedDict):
+    """One alliance as TBA lists it, normalized. A partial list during
+    alliance selection carries only picks (no name, no backup)."""
+
+    name: Optional[str]
+    picks: List[int]
+    backup: Optional[Dict[str, int]]
 
 
 class BreakdownDict(TypedDict):

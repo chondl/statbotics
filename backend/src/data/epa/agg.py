@@ -1,9 +1,9 @@
 import statistics
 from collections import defaultdict
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, Iterable, List, Set, Tuple
 
 from src.data.utils import objs_type
-from src.db.models import Match, TeamEvent
+from src.db.models import Match, TeamEvent, TeamYear
 from src.models.epa.unitless import epa_to_unitless_epa, get_epa_to_norm_epa_func
 from src.tba.clean_data import is_synthetic_team
 from src.types.enums import EventType
@@ -45,6 +45,27 @@ def compact_from_match(
         **pre,
         "post_epa": post.get("epa"),
     }
+
+
+def set_ca_half_ranks(team_years: Iterable[TeamYear]) -> None:
+    """Rank, percentile and count within the California half (NorCal /
+    SoCal), ordered by epa like the district rank. Team-years without a half,
+    and synthetic teams, get None."""
+    halves: Dict[str, List[TeamYear]] = defaultdict(list)
+    tys = list(team_years)
+    for ty in tys:
+        ty.ca_half_epa_rank = None
+        ty.ca_half_epa_percentile = None
+        ty.ca_half_team_count = None
+        if ty.ca_half is not None and not is_synthetic_team(ty.team):
+            halves[ty.ca_half].append(ty)
+    for members in halves.values():
+        ordered = sorted(members, reverse=True, key=lambda ty: ty.epa)
+        count = len(ordered)
+        for i, ty in enumerate(ordered):
+            ty.ca_half_epa_rank = i + 1
+            ty.ca_half_epa_percentile = r(1 - (i + 1) / count, 4)
+            ty.ca_half_team_count = count
 
 
 def process_year(objs: objs_type) -> objs_type:
@@ -150,6 +171,8 @@ def process_year(objs: objs_type) -> objs_type:
         ty.district_epa_rank = district_epa_rank
         ty.district_team_count = district_team_count
 
+    set_ca_half_ranks(objs[1].values())
+
     # YEAR
     def get_percentiles(arr: List[float]) -> Tuple[float, float, float, float]:
         sorted_arr = sorted(arr, reverse=True)
@@ -206,7 +229,18 @@ def process_year(objs: objs_type) -> objs_type:
             if te.event not in offseason_events:
                 curr_epas[te.team] = te.epa  # for next event epa_start
 
-        if len(qual_tms) > 0:
+        # EPA after qualifications: the last played qualification match's post
+        # value, which is what the first playoff match is predicted from. (It
+        # used to be that match's pre value, one match early: 5940 at
+        # 2026cancmp stored 223.96, entered the playoffs at 216.0.)
+        qual_posts = [
+            (m.epas or {}).get(str(te.team), {}).get("epa") for m in qual_tms
+        ]
+        qual_posts_nonnull = [x for x in qual_posts if x is not None]
+        if qual_posts_nonnull:
+            te.epa_pre_elim = r(qual_posts_nonnull[-1], 2)
+        elif len(qual_tms) > 0:
+            # No qualification match played yet: the rating it starts from.
             last_qual_pre = (
                 (qual_tms[-1].pre_epas or {}).get(str(te.team), {}).get("epa")
             )

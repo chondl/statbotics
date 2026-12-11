@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Event, Simulation tab: help panel (mockup)</title>
+<link rel="stylesheet" href="site.css">
+<style>
+.rs{display:flex;align-items:center;height:38px;border:1px solid hsl(0,0%,80%);border-radius:4px;background:#fff;color:hsl(0,0%,20%);font-size:16px}
+.rs .v{flex:1;padding:2px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs .v.ph{color:#a0aec0}
+.rs .sep{width:1px;align-self:stretch;margin:8px 0;background:hsl(0,0%,80%)}
+.rs .ch{width:36px;display:flex;justify-content:center;color:hsl(0,0%,80%)}
+.rs .ch svg{width:20px;height:20px}
+.track{position:relative;height:10px;margin:16px 0;background:#f3f4f6;border-radius:9999px}
+.track .thumb{position:absolute;left:0;top:-7px;width:24px;height:24px;border-radius:9999px;background:#1e40af}
+.track .marks{position:absolute;left:28px;right:8px;top:1px;height:8px;background:repeating-linear-gradient(90deg,#3b82f6 0 2px,transparent 2px 9px)}
+
+/* Heading line with the help button at its right end */
+.title-line{width:100%;display:flex;align-items:center;margin-bottom:16px}
+.title-line .h{flex:1;min-width:0}
+
+/* ---------- The help pattern ---------- */
+.help-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;font-weight:400;cursor:pointer;white-space:nowrap}
+.help-btn svg{width:24px;height:24px}
+.help-btn:hover{background:#eff6ff}
+.help-backdrop{position:fixed;inset:0;background:rgba(17,24,39,.35);z-index:60;display:none}
+.help-panel{position:fixed;z-index:61;display:none;flex-direction:column;background:#fff;color:#1f2937;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+body.help-open .help-backdrop{display:block}
+body.help-open .help-panel{display:flex}
+@media (min-width:768px){
+  .help-panel{top:0;right:0;bottom:0;width:420px;border-left:1px solid #e5e7eb}
+  .help-grab{display:none}
+}
+@media (max-width:767px){
+  .help-panel{left:0;right:0;bottom:0;max-height:85vh;border-radius:16px 16px 0 0}
+  body.help-open{overflow:hidden}
+}
+.help-grab{width:40px;height:4px;border-radius:2px;background:#d1d5db;margin:8px auto 0}
+.help-head{display:flex;align-items:flex-start;padding:12px 8px 10px 20px;border-bottom:1px solid #e5e7eb}
+.help-head .t{flex:1;min-width:0}
+.help-eyebrow{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#6b7280}
+.help-head h2{margin:2px 0 0;font-size:20px;line-height:28px;font-weight:600}
+.help-close{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border:0;border-radius:.5rem;background:none;color:#4b5563;cursor:pointer}
+.help-close:hover{background:#f3f4f6}
+.help-close svg{width:24px;height:24px}
+.help-body{overflow-y:auto;padding:4px 20px 16px;font-size:14px;line-height:22px;color:#374151}
+.help-body p{margin:12px 0 0}
+.help-body b{color:#1f2937;font-weight:600}
+.help-foot{border-top:1px solid #e5e7eb;padding:12px 20px;font-size:14px;color:#374151}
+@media (max-width:767px){.help-foot{padding-bottom:20px}}
+/* Tab row at phone width: each tab fits its words, the row scrolls sideways, cut-off edges fade */
+.tabwrap{position:relative}
+.tabfade{display:none}
+@media (max-width:767px){
+  .tabrow{position:relative;overflow-x:auto;scrollbar-width:none}
+  .tabrow::-webkit-scrollbar{display:none}
+  .tabrow>div{flex-shrink:0}
+  .tabrow button{width:auto;padding-left:12px;padding-right:12px;white-space:nowrap}
+  .tabfade{position:absolute;top:0;bottom:0;width:24px;pointer-events:none;z-index:1}
+  .tabfade.l{left:0;background:linear-gradient(to right,#fff,rgba(255,255,255,0))}
+  .tabfade.r{right:0;background:linear-gradient(to left,#fff,rgba(255,255,255,0))}
+  .tabfade.on{display:block}
+}
+</style>
+</head>
+<body>
+<div id="__next"><div class="min-h-screen flex flex-col bg-white text-gray-800">
+
+<div class="w-full flex flex-col shadow-md text-gray-100" style="background:#343A40">
+ <div class="body-font sticky top-0 z-50 px-4 py-3 flex">
+  <a class="flex items-center gap-2 text-xl font-thin mr-8" href="#"><img alt="logo" width="30" height="30" src="circ_favicon.ico">Statbotics</a>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Teams</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Events</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin"><a href="#">Matches</a></div>
+  <div class="hidden md:flex items-center ml-4"><p class="h-auto text-base text-gray-300 font-thin">Misc</p></div>
+  <div class="flex-grow"></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">API</a></div>
+  <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Blog</a></div>
+  <svg viewBox="0 0 16 16" class="no_hover_icon mr-4 text-gray-300" fill="currentColor"><path d="M3 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"/></svg>
+  <div class="hidden md:flex items-center"><div class="rs" style="width:240px;font-size:12px"><span class="v ph">Search Teams and Events</span><span class="sep"></span><span class="ch"><svg viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"/></svg></span></div></div>
+  <div class="md:hidden flex ml-auto items-center"><svg viewBox="0 0 512 512" class="w-6 h-6" fill="currentColor"><path d="M32 96v64h448V96H32zm0 128v64h448v-64H32zm0 128v64h448v-64H32z"/></svg></div>
+ </div>
+</div>
+
+<div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+ <div class="w-full flex flex-wrap items-center justify-center mb-4 gap-4"><p class="text-2xl lg:text-3xl max-w-full">2026 FIRST California Northern S...</p><div class="flex"><img alt="TBA" width="28" height="28" src="tba.png"></div></div>
+ <div class="w-full flex-grow flex flex-col">
+  <div class="tabwrap"><div class="tabfade l"></div><div class="tabfade r"></div>
+  <div class="tabrow w-full flex flex-row text-sm md:text-base overflow-x-scroll md:overflow-x-auto scrollbar-hide" id="tabs">
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Insights</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Breakdown</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Bubble Chart</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Qual Matches</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Alliances</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Elim Matches</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Figures</button></div>
+   <div data-selected><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Simulation</button></div>
+   <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">SOS</button></div>
+   <div class="flex-grow border-b-[1px] border-gray-200"></div></div>
+  </div>
+  <div class="w-full flex-grow pt-4 px-4 shadow">
+   <div class="w-full flex flex-col justify-center items-center">
+    <!-- The tab's first title is its heading, so the help button sits at its right end -->
+    <div class="title-line">
+     <div class="h text-2xl font-bold">Simulation</div>
+     <button class="help-btn" type="button" aria-label="Help" title="Help" aria-haspopup="dialog" onclick="openHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg></button>
+    </div>
+    <div class="w-full mb-4">Using EPA ratings and RP strengths from a snapshot in time, we can simulate the remainder of the event. The entire event is simulated 1000 times. Surrogates and DQed teams are correctly handled. The first tiebreaker is included from 2016 onwards. <strong>The simulation happens live, and may take a few seconds to load.</strong></div>
+    <div class="w-full mb-4 flex"><p>Run </p><input type="number" class="w-16 text-center ring-2 rounded mx-2" value="1000"><p> simulations.</p><p class="text-blue-500 ml-4 cursor-pointer">Reload</p></div>
+    <div class="w-full mb-4 flex flex-col">
+     <div>Simulate from: <strong>Before Schedule Release</strong></div>
+     <div class="px-4 md:px-16"><div class="track"><div class="marks"></div><div class="thumb"></div></div></div>
+    </div>
+    <div class="w-full md:w-fit md:max-w-full text-sm mb-4">
+     <div class="w-full px-2 py-1 flex items-center justify-center">
+      <div class="flex-grow"><div class="text-lg text-gray-800">Simulation</div></div>
+      <svg viewBox="0 0 24 24" class="hover_icon ml-2" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
+      <svg viewBox="0 0 24 24" class="hover_icon ml-2" fill="currentColor"><path d="M19.35 10.04A7.49 7.49 0 0012 4C9.11 4 6.6 5.64 5.35 8.04A5.994 5.994 0 000 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/></svg>
+      <svg viewBox="0 0 24 24" class="hover_icon ml-2" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
+     </div>
+     <div class="h-2"></div>
+     <div class="overflow-x-scroll overflow-y-hidden scrollbar-hide">
+      <div class="text-sm"><table>
+       <thead class="border-b-2 border-gray-800"><tr><th class="px-1 md:px-2 py-2">Predicted Rank</th><th class="px-1 md:px-2 py-2">Number</th><th class="px-1 md:px-2 py-2">Team</th><th class="px-1 md:px-2 py-2">EPA</th><th class="px-1 md:px-2 py-2">Mean Rank</th><th class="px-1 md:px-2 py-2">5% Rank</th><th class="px-1 md:px-2 py-2">Median Rank</th><th class="px-1 md:px-2 py-2">95% Rank</th><th class="px-1 md:px-2 py-2">Mean RPs</th></tr></thead>
+       <tbody id="rows"></tbody>
+      </table></div>
+     </div>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+</div></div>
+
+<div class="help-backdrop" onclick="closeHelp()"></div>
+<aside class="help-panel" role="dialog" aria-modal="true" aria-labelledby="help-title">
+ <div class="help-grab"></div>
+ <header class="help-head"><div class="t"><div class="help-eyebrow">Help</div><h2 id="help-title">Simulation</h2></div>
+  <button class="help-close" type="button" aria-label="Close help" onclick="closeHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></header>
+ <div class="help-body">
+  <p>The simulation plays out the qualification matches 1,000 times (change it in the Run box) and counts where each team finishes. Results change a little every run.</p>
+  <p><b>Simulate from.</b> Drag the slider to pick a starting point. Matches before it keep their real results; the rest are simulated. Before Schedule Release uses random schedules; Schedule Release uses the real one with nothing played.</p>
+  <p><b>Each simulated match</b> picks a winner with the same win chance as the match predictions, from each team's EPA at the starting point, and draws bonus RPs from the RP chances. EPAs stay fixed through a run, so it cannot foresee a robot improving or breaking.</p>
+  <p><b>Columns.</b> Predicted Rank orders teams by Mean Rank, their average finish. 5% Rank and 95% Rank hold the middle 90% of finishes: 1 and 6 means 1st to 6th in 9 runs out of 10. Mean RPs is the average RP total. The + button shows P(1), P(2) and so on: the share of runs finishing in each place.</p>
+  <p><b>The EPA column</b> is each team's EPA now (or after the event), not the EPA the run used. At the 2026 California Northern State Championship, Before Schedule Release puts Citrus Circuits (1678) first: it arrived with the highest EPA, 358.7, and left with 274.3.</p>
+ </div>
+ <footer class="help-foot">New to EPA? <a class="text_link" href="#">Read the short introduction</a></footer>
+</aside>
+
+<script>
+// Real run of the live simulation for 2026cancmp, Before Schedule Release, 1000 runs (Mon 12-07 about 23:55 PT).
+var C=["text-red-700 bg-red-100","text-gray-800","text-green-800 bg-green-50","text-green-800 bg-green-100","text-blue-800 bg-blue-200"];
+var P=[22.43,71.16,126.21,230.66];
+function epaC(v){return v<P[0]?C[0]:v<P[1]?C[1]:v<P[2]?C[2]:v<P[3]?C[3]:C[4];}
+var R=[[1,1678,"Citrus Circuits",274.3,2.18,1,2,5,54.4],[2,254,"The Cheesy Poofs",343.4,2.42,1,2,5,53.6],[3,1323,"MadTown Robotics",315.3,2.66,1,2,6,53.18],[4,9470,"Ctrl-Alt-Defeat",253.7,6.55,2,5,15,46.88],[5,604,"Quixilver",202.6,9.19,3,8,22,44.27],[6,581,"Blazing Bulldogs",209.9,10.75,4,9,24,42.89],[7,3256,"WarriorBorgs",179.1,11.32,4,9,26,42.59],[8,5940,"BREAD",213.9,12.61,4,11,28,41.51]];
+function cell(x){return '<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center">'+x+'</div></td>';}
+var h="";R.forEach(function(r){h+='<tr class="text-center h-14 md:hover:bg-blue-100">'+cell(r[0])+'<td class="py-2">'+r[1]+'</td><td class="py-2"><div class="mx-auto h-full flex justify-center items-center text-sm w-24 md:w-32"><a class="text_link" href="#">'+r[2]+'</a></div></td><td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center"><div class="'+epaC(r[3])+' w-12 px-2 py-1 rounded-lg">'+r[3]+'</div></div></td>'+cell(r[4])+cell(r[5])+cell(r[6])+cell(r[7])+cell(r[8])+'</tr>';});
+document.getElementById("rows").innerHTML=h;
+function openHelp(){document.body.classList.add("help-open");}
+function closeHelp(){document.body.classList.remove("help-open");}
+document.addEventListener("keydown",function(e){if(e.key==="Escape")closeHelp();});
+function fromHash(){if(location.hash==="#help")openHelp();else closeHelp();}
+window.addEventListener("hashchange",fromHash);fromHash();
+// Tab row at phone width: scroll the selected tab into view, fade the edges where tabs are cut off.
+(function(){
+  var row=document.querySelector(".tabrow"),wrap=row.parentNode;
+  var l=wrap.querySelector(".tabfade.l"),r=wrap.querySelector(".tabfade.r");
+  function upd(){var max=row.scrollWidth-row.clientWidth;l.classList.toggle("on",row.scrollLeft>1);r.classList.toggle("on",row.scrollLeft<max-1);}
+  var sel=row.querySelector("[data-selected]");
+  if(sel&&sel.offsetLeft+sel.offsetWidth>row.clientWidth){row.scrollLeft=sel.offsetLeft+sel.offsetWidth-row.clientWidth+24;}
+  row.addEventListener("scroll",upd);window.addEventListener("resize",upd);upd();
+})();
+</script>
+</body>
+</html>

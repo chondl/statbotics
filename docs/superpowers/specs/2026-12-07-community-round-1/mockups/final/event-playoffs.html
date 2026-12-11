@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playoff Matches - 2026 FIRST California Northern State Championship - Statbotics (composite mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<script src="final.js"></script>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+    <div id="title"></div>
+    <div id="tabs"></div>
+    <div class="panel">
+      <div class="headline mb-4"><div class="ttl text-2xl font-bold">Match Predictions</div><span id="help"></span></div>
+      <div>Remember, match predictions are just for fun, you control your own destiny!</div>
+      <div><strong>Accuracy: 62.5%</strong></div>
+      <div class="w-full my-4" id="table"></div>
+    </div>
+  </div>
+</div>
+<script>
+// Composite of: matches designer's Playoff Matches tab (playoff-tab.html, data.js) and the
+// help designer's help button at the right end of the tab's first heading.
+document.getElementById("hdr").innerHTML = siteHeaderFinal("Events");
+document.getElementById("help").outerHTML = helpBtn();
+document.getElementById("title").innerHTML = eventTitle("2026 FIRST California Northern S...", [
+  { kind: "tba", href: "https://www.thebluealliance.com/event/2026cancmp", aria: "The Blue Alliance: event page" },
+  { kind: "first", href: "https://frc-events.firstinspires.org/2026/cancmp", aria: "FIRST: official event page" },
+  { kind: "webcast", href: "https://www.youtube.com/watch?v=NQUe8VRXmwk", aria: "Webcast: recording of Sun 04-12" },
+]);
+document.getElementById("tabs").innerHTML = tabsRow(
+  ["Insights", "Breakdown", "Bubble Chart", "Qual Matches", "Alliances", "Playoff Matches", "Figures", "Simulation", "SOS"],
+  "Playoff Matches"
+);
+document.getElementById("table").innerHTML = matchTable(groupDE8(DATA.cancmp_playoffs), {});
+// Help panel text: help designer, event page, the playoff tab (help-content.md).
+helpPanel("Match Predictions", `
+  <p>Every playoff match, with the prediction made before it and the result. Tap a match for its full breakdown.</p>
+  <p><b>Accuracy</b> is the share of played playoff matches the favorite won.</p>
+  <p><b>Match rows.</b> Bold marks the winner in Scores and the favorite in Score Preds. Playoff predictions have no dots, because playoffs award no ranking points. Win Pred shows the favorite and its chance of winning; once the match is played, it turns green if the favorite won and red if it lost. Before a match is played, Scores shows its expected start, in your time zone.</p>
+  <p><b>Playoffs and EPA.</b> A playoff match moves EPA a third as much as a qualification match, because the same three teams play together every time and it is hard to tell who did what.</p>`);
+</script>
+</body>
+</html>

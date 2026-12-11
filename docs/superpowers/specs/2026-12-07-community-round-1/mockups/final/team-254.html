@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team 254 (2026) - Statbotics (composite mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<script src="final.js"></script>
+<style>
+  /* from the matches designer's team-event.html */
+  .ev { display: flex; flex-wrap: wrap; margin: 16px 0; width: 100%; }
+  .ev-left { width: 100%; }
+  .ev-right { width: 100%; }
+  @media (min-width: 1024px) { .ev-left { width: 25%; } .ev-right { width: 75%; padding-left: 16px; } }
+  .epa-card { padding: 4px 8px; border-radius: 4px; color: #f9fafb; font-size: 14px; margin: 4px; display: inline-block; }
+  .persp { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 16px 0; }
+  .persp label { display: flex; align-items: center; gap: 4px; }
+  /* from the small designer's team.html */
+  .rank { width: 8rem; }
+  .tname { display: flex; align-items: center; gap: 12px; }
+</style>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+    <div class="w-full flex flex-row items-end justify-center mb-4">
+      <div id="year" style="width:112px"></div>
+      <p class="text-2xl lg:text-3xl ml-3">Team 254</p>
+    </div>
+    <div class="w-full flex flex-wrap items-center justify-center mb-4 gap-4 px-2">
+      <div class="tname"><span id="bigicon"></span><span class="text-2xl lg:text-3xl">The Cheesy Poofs</span></div>
+      <div id="links"></div>
+    </div>
+    <div id="tabs"></div>
+    <div class="panel" id="overview">
+      <div id="tline"></div>
+      <div class="w-full mb-4">Team 254 (The Cheesy Poofs) had a record of <strong>65-6-0</strong> in 2026.</div>
+      <div class="w-full mb-8 lg:mb-12 flex flex-wrap items-center">EPA Breakdown:
+        <span style="background-color:#1f77b4" class="px-2 py-1 rounded text-gray-50 text-sm m-1">Auto: <strong>78.4</strong></span>
+        <span style="background-color:#ff7f0e" class="px-2 py-1 rounded text-gray-50 text-sm m-1">Teleop: <strong>169.7</strong></span>
+        <span style="background-color:#2ca02c" class="px-2 py-1 rounded text-gray-50 text-sm m-1">Endgame: <strong>79.6</strong></span>
+        <span style="background-color:#d62728" class="px-2 py-1 rounded text-gray-50 text-sm m-1">Total: <strong>327.8</strong></span>
+      </div>
+      <div class="w-full mb-8 lg:mb-12 flex justify-center gap-2 md:gap-4" id="ranks"></div>
+      <div class="w-full h-1 bg-gray-300 rounded mb-4"></div>
+      <div class="persp"><strong>Perspective:</strong>
+        <label><input type="radio" checked> Team (Green = Team Won Match)</label>
+        <label><input type="radio"> Predicted Winner (Green = Correct Prediction)</label>
+      </div>
+      <div id="events"></div>
+      <div class="w-full text-center text-sm text-gray-500 mb-4">The season's other events follow here.</div>
+    </div>
+  </div>
+</div>
+<script>
+// Composite of: matches designer (quick links, event block with EPA Change and the EPA line,
+// playoff names, alliance chips, phone match row: team-event.html, data.js), small designer
+// (rank cards with NorCal: team.html), icons designer (team icon beside the name, 40 px on a
+// computer, 32 on a phone), help designer (title line with the help button on the Overview tab,
+// which has no title today). Real data: mirror team_year 254/2026 and team_event 254/2026cancmp.
+document.getElementById("hdr").innerHTML = siteHeaderFinal("Teams");
+document.getElementById("year").innerHTML = fsel("2026", true);
+document.getElementById("bigicon").innerHTML = ti(254, true);
+document.getElementById("links").innerHTML = quickLinks([
+  { kind: "tba", href: "https://www.thebluealliance.com/team/254/2026", aria: "The Blue Alliance: team page" },
+  { kind: "first", href: "https://frc-events.firstinspires.org/2026/team/254", aria: "FIRST: official team page" },
+]);
+document.getElementById("tabs").innerHTML = tabsRow(["Overview", "Figures"], "Overview");
+document.getElementById("tline").innerHTML = titleLine("Overview");
+// Rank cards: team_year 254/2026 ranks (total 3729, country 2940, state 292); NorCal from the
+// small designer (1 of 141).
+const RK = [[2, "Worldwide", 3729], [2, "USA", 2940], [2, "California", 292], [1, "NorCal", 141]];
+document.getElementById("ranks").innerHTML = RK.map(([r, l, n]) =>
+  `<a href="#" style="background-color:#1f77b4" class="rank h-auto p-2 flex flex-col justify-center items-center text-center rounded-lg"><div class="text-2xl font-bold text-white">${r}</div><div class="text-xs md:text-sm text-white">${l}</div><div class="text-xs text-white">out of ${n}</div></a>`).join("");
+
+const C = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"];
+function cards(s) {
+  return `<span class="epa-card" style="background:${C[0]}">Auto: <strong>${s.auto.toFixed(1)}</strong></span>` +
+    `<span class="epa-card" style="background:${C[1]}">Teleop: <strong>${s.teleop.toFixed(1)}</strong></span>` +
+    `<span class="epa-card" style="background:${C[2]}">Endgame: <strong>${s.endgame.toFixed(1)}</strong></span>` +
+    `<span class="epa-card" style="background:${C[3]}">Total: <strong>${s.end.toFixed(1)}</strong></span>`;
+}
+function signed(v) {
+  return v > 0 ? `<span class="up">+${v.toFixed(1)}</span>` : `<span class="down">&minus;${Math.abs(v).toFixed(1)}</span>`;
+}
+function section(name, week, s, rows, extra) {
+  const quals = rows.filter((r) => r.name.startsWith("Quals"));
+  const po = rows.filter((r) => !r.name.startsWith("Quals"));
+  const me = 254;
+  const al = po.length ? (po[0].red.includes(me) ? po[0].ra : po[0].ba) : null;
+  const rec = s.w !== undefined ? `<div>Record: <strong>${s.w}-${s.l}-${s.t}</strong></div>` : "";
+  return `
+  <div class="ev">
+    <div class="ev-left">
+      <div class="flex flex-col mb-2"><a href="#" class="text_link text-xl">${name}</a>${week}</div>
+      <div class="flex flex-col mb-2">
+        <div>Rank: <strong>${s.rank} of ${s.n}</strong></div>${rec}
+        <div>EPA: <strong>${s.start.toFixed(1)} &rarr; ${s.end.toFixed(1)}</strong> (${signed(s.end - s.start)})</div>
+        ${extra || ""}
+      </div>
+      <div class="flex flex-row flex-wrap mb-2">${cards(s)}</div>
+    </div>
+    <div class="ev-right">${matchTable(
+      [
+        { title: "Qualifications", rows: quals },
+        { title: "Playoffs", sub: al ? `&middot; Alliance ${al}` : "", rows: po },
+      ],
+      { me, chg: true }
+    )}</div>
+  </div>`;
+}
+document.getElementById("events").innerHTML =
+  section("FIRST California Northern State Championship", "Week 6", DATA.t254_cancmp_summary, DATA.t254_cancmp);
+
+// Help panel: help designer's Season Overview text, plus the EPA Change sentence the matches
+// designer wrote for it.
+helpPanel("Season Overview", `
+  <p><b>EPA boxes.</b> The colored boxes are the team's EPA this season: Auto, Teleop, Endgame and Total. The blue boxes rank it by EPA worldwide, in its country, district and state; tap one to see that list.</p>
+  <p><b>Offseason line.</b> The team's EPA at each offseason event. It never changes the season EPA.</p>
+  <p><b>Each event</b> shows the team's official rank there, its record with playoffs included, and its EPA after that event.</p>
+  <p><b>EPA Change</b> is how many points this match moved the team's EPA: up when its alliance scored more than predicted, down when it scored less, so it can fall after a win. Playoff matches count one third as much.</p>
+  <p><b>Perspective.</b> Team shows Win or Lose with this team's alliance's chance of winning, and turns the cell green when the team won, red when it lost. Predicted Winner shows the favorite and turns the cell green when the prediction was right.</p>
+  <p><b>Underlined</b> numbers are this team and its alliance's score.</p>`);
+</script>
+</body>
+</html>

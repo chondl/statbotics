@@ -1,0 +1,32 @@
+
+Route (pages)                              Size     First Load JS
+┌ ○ /                                      927 B           151 kB
+├   /_app                                  0 B             150 kB
+├ ○ /404                                   593 B           150 kB
+├ ○ /apikey                                968 B           151 kB
+├ ○ /blog                                  1.02 kB         151 kB
+├ ○ /blog/epa (355 ms)                     5.46 kB         326 kB
+├ ○ /blog/intro                            5.97 kB         161 kB
+├ ○ /blog/models                           2.99 kB         158 kB
+├ ○ /blog/sos                              4.03 kB         319 kB
+├ ○ /blog/v2                               1.76 kB         157 kB
+├ ○ /compare                               6.03 kB         244 kB
+├ ○ /docs/python                           353 B           150 kB
+├ ○ /docs/rest                             353 B           150 kB
+├ ○ /event/[event_id]                      32 kB           435 kB
+├ ○ /events                                8.12 kB         179 kB
+├ ○ /match/[match_id]                      7.62 kB         170 kB
+├ ○ /matches                               7.33 kB         164 kB
+├ ○ /team/[team]                           439 B           271 kB
+├ ○ /team/[team]/[year]                    513 B           271 kB
+└ ○ /teams                                 4.83 kB         406 kB
++ First Load JS shared by all              162 kB
+  ├ chunks/framework-c83809fec9f7e154.js   45.4 kB
+  ├ chunks/main-2f7d4bca220c2c8e.js        33 kB
+  ├ chunks/pages/_app-74ad1dc38c3c1fcd.js  70.2 kB
+  ├ chunks/webpack-79dd6351a6f52d12.js     1.26 kB
+  └ css/a0870e16534be5ba.css               12.3 kB
+
+○  (Static)  automatically rendered as static HTML (uses no initial props)
+
+exit 0

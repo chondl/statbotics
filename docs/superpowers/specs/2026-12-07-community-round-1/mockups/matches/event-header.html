@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Event quick links - Statbotics (mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<script src="mock.js"></script>
+<style>
+  .case { border-bottom: 1px solid #e5e7eb; padding: 8px 0 4px; }
+  .case .mk-caption { margin: 0 16px 8px; }
+</style>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div class="w-full flex-grow flex flex-col pt-4 md:px-4" id="cases"></div>
+</div>
+<script>
+document.getElementById("hdr").innerHTML = siteHeader();
+const cases = [
+  {
+    cap: "Finished official event (2026cancmp): all three links. Webcast opens the YouTube recording of the last day, Sun 04-12, when the playoffs were played.",
+    title: "2026 FIRST California Northern S...",
+    links: [
+      { kind: "tba", href: "#", aria: "The Blue Alliance: event page" },
+      { kind: "first", href: "#", aria: "FIRST: official event page" },
+      { kind: "webcast", href: "#", aria: "Webcast: recording of Sun 04-12" },
+    ],
+  },
+  {
+    cap: "Event being played (the same event on Sun 04-12): Webcast opens The Blue Alliance GameDay; the green dot means live.",
+    title: "2026 FIRST California Northern S...",
+    links: [
+      { kind: "tba", href: "#", aria: "The Blue Alliance: event page" },
+      { kind: "first", href: "#", aria: "FIRST: official event page" },
+      { kind: "webcast", href: "#", aria: "Webcast: watch live on The Blue Alliance GameDay", live: true },
+    ],
+  },
+  {
+    cap: "Previous season's offseason event being played (2026 FIRST Israel Off Season, Sun 12-06 to Tue 12-08, seen Tue 12-08): live Webcast as for any event whose dates include today. No FIRST link: The Blue Alliance has no FIRST code for it.",
+    title: "2026 FIRST Israel Off Season",
+    links: [
+      { kind: "tba", href: "#", aria: "The Blue Alliance: event page" },
+      { kind: "webcast", href: "#", aria: "Webcast: watch live on The Blue Alliance GameDay", live: true },
+    ],
+  },
+  {
+    cap: "Offseason event with no page on FIRST's site (2026 Chezy Champs): the FIRST link is left out.",
+    title: "2026 Chezy Champs",
+    links: [
+      { kind: "tba", href: "#", aria: "The Blue Alliance: event page" },
+      { kind: "webcast", href: "#", aria: "Webcast: recording of the last day" },
+    ],
+  },
+  {
+    cap: "Older event streamed on Twitch (2019 Silicon Valley Regional): Twitch recordings expire, so Webcast is left out after the event.",
+    title: "2019 Silicon Valley Regional",
+    links: [
+      { kind: "tba", href: "#", aria: "The Blue Alliance: event page" },
+      { kind: "first", href: "#", aria: "FIRST: official event page" },
+    ],
+  },
+];
+document.getElementById("cases").innerHTML = cases
+  .map((c) => `<div class="case"><div class="mk-caption">${c.cap}</div>${eventTitle(c.title, c.links)}</div>`)
+  .join("");
+</script>
+</body>
+</html>

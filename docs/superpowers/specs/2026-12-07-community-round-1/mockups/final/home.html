@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Statbotics home page (composite mockup)</title>
+<!-- Composite: the home designer's page (mockups/home/home.html) with the matches designer's
+     phone match row (mock.css, mock.js), the icons designer's team icons in the top 5 tables,
+     the help designer's help button, and the round's final names ("Webcast", "Normalized EPA",
+     "Playoff Match 1"). -->
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="mock.js"></script>
+<script src="final.js"></script>
+<style>
+/* Matches the live mirror: Tailwind defaults, Roboto then sans-serif, gray-800 ink. */
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{font-family:Roboto,sans-serif;font-size:16px;line-height:1.5;color:#1f2937;background:#fff}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.mockbar{font:12px/1.4 monospace;background:#fffbe6;border-bottom:1px dashed #b45309;color:#78350f;padding:6px 16px;display:flex;gap:16px;flex-wrap:wrap}
+.mockbar a{text-decoration:underline}
+.mockbar b{font-weight:700}
+/* Navbar, as on the site */
+.nav{background:#343A40;color:#f3f4f6;box-shadow:0 4px 6px -1px rgba(0,0,0,.1),0 2px 4px -2px rgba(0,0,0,.1)}
+.nav-in{display:flex;align-items:center;padding:12px 16px;height:64px}
+.brand{display:flex;align-items:center;gap:8px;font-size:20px;font-weight:300;margin-right:32px}
+.brand img{width:30px;height:30px}
+.nl{color:#d1d5db;font-weight:300;margin-right:16px}
+.grow{flex-grow:1}
+.dots{color:#d1d5db;margin-right:16px;font-size:18px;letter-spacing:1px}
+.search{width:240px;height:38px;background:#fff;border:1px solid #ccc;border-radius:4px;color:#808080;font-size:12px;display:flex;align-items:center;padding-left:10px;margin-right:8px}
+.burger{display:none;width:22px;height:16px;flex-direction:column;justify-content:space-between}
+.burger i{display:block;height:3px;background:#f3f4f6;border-radius:2px}
+.footer{border-top:1px solid #d1d5db;text-align:center;color:#4b5563;padding:12px 8px;font-size:16px;display:flex;justify-content:center;align-items:center;gap:6px;flex-wrap:wrap}
+.footer a{color:#3b82f6}
+.footer img.tba{width:24px;height:24px}
+.footer img.wcp{height:22px}
+/* Page */
+.page{max-width:1280px;margin:0 auto;padding:16px}
+.intro{display:flex;align-items:center;gap:24px;padding:12px 16px;border:1px solid #e5e7eb;border-radius:4px;background:#f9fafb;margin-bottom:16px}
+.intro .grad{font-size:24px;font-weight:300;white-space:nowrap;background:linear-gradient(to right,#F50608,#8b5cf6,#0D37F1);-webkit-background-clip:text;background-clip:text;color:transparent}
+.intro p{font-size:15px;flex:1}
+.btns{display:flex;gap:12px;flex-shrink:0}
+.btn{font-size:15px;padding:8px 20px;border-radius:2px;white-space:nowrap}
+.btn.dark{background:#374151;color:#fff}
+.btn.light{background:#f3f4f6;color:#1f2937}
+.sechead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:20px 0 12px}
+.sechead h2{font-size:24px;font-weight:700}
+.fresh{font-size:14px;color:#4b5563;display:flex;align-items:center;gap:6px}
+.fresh .dot{width:8px;height:8px;border-radius:50%;background:#22c55e;display:inline-block}
+/* Event card */
+.card{border:1px solid #e5e7eb;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.1),0 1px 2px -1px rgba(0,0,0,.1);margin-bottom:16px;background:#fff}
+.chead{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:12px 16px 8px}
+.ename{font-size:20px;font-weight:700;color:#2563eb;line-height:1.3}
+.meta{font-size:14px;color:#4b5563;margin-top:2px}
+.hright{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.stage{font-size:14px;font-weight:700;background:#eff6ff;color:#1e40af;border-radius:999px;padding:4px 12px;white-space:nowrap}
+.follow{font-size:14px;border:1px solid #d1d5db;border-radius:4px;padding:0 12px;height:36px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:#374151}
+.follow .star{font-size:18px;line-height:1;color:#9ca3af}
+.follow.on{background:#fefce8;border-color:#eab308;color:#713f12}
+.follow.on .star{color:#ca8a04}
+.bar{height:4px;background:#e5e7eb;margin:0 16px;border-radius:2px;overflow:hidden}
+.bar>div{height:100%;background:#3b82f6}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;padding:12px 16px 4px}
+.col h3{font-size:16px;font-weight:700;margin-bottom:6px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.col h3 small{font-size:13px;font-weight:400;color:#6b7280}
+.note{font-size:14px;color:#374151;background:#f9fafb;border:1px solid #e5e7eb;border-radius:4px;padding:6px 10px;margin-top:6px}
+.note.brk{background:#fff7ed;border-color:#fed7aa;color:#7c2d12;margin:0 0 6px}
+.cfoot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:8px 16px 12px;font-size:14px;color:#4b5563}
+.cfoot a{color:#2563eb}
+/* Matches: the site's stacked match table */
+.mt{border:2px solid #d1d5db;font-size:14px}
+.mh{display:grid;grid-template-columns:62px 1fr 48px 64px;background:#F0F0F0;text-align:center;height:28px;align-items:center;font-size:13px}
+.mr{display:grid;grid-template-columns:62px 1fr 48px 64px;grid-template-rows:24px 24px;text-align:center;border-top:1px solid #d1d5db}
+.mr .mn{grid-row:1/3;display:flex;align-items:center;justify-content:center;color:#2563eb;border-right:1px solid #d1d5db;font-size:13px}
+.mr .red{background:#FFEEEE}
+.mr .blue{background:#EEEEFF}
+.mr .mn{grid-column:1}
+.mr>.red:not(.sc){grid-column:2;grid-row:1}.mr>.blue:not(.sc){grid-column:2;grid-row:2}
+.mr .sc.red{grid-column:3;grid-row:1}.mr .sc.blue{grid-column:3;grid-row:2}
+.mr .tt{grid-column:3}
+.mr .pw{grid-column:4;grid-row:1}.mr .pp{grid-column:4;grid-row:2}
+.mr .tm{display:flex;align-items:center;justify-content:space-around}
+.mr .tm a{color:#2563eb;font-weight:300;min-width:44px;line-height:24px}
+.mr .tm.w a,.mr .sc.w{font-weight:700}
+.mr .sc{display:flex;align-items:center;justify-content:center;font-weight:300}
+.mr .pw{display:flex;align-items:center;justify-content:center;border-left:4px double #d1d5db;font-size:13px}
+.mr .pp{display:flex;align-items:center;justify-content:center;gap:3px;border-left:4px double #d1d5db;font-size:13px}
+.ok{background:#86CFA3}
+.bad{background:#F77F84}
+.mr .tt{grid-row:1/3;display:flex;align-items:center;justify-content:center;font-style:italic;font-size:13px;line-height:1.2}
+.pend{display:flex;justify-content:space-between;border-top:1px solid #d1d5db;padding:4px 8px;font-size:13px;color:#6b7280;font-style:italic}
+.pend b{color:#2563eb;font-style:normal;font-weight:400}
+/* Top 5 table, site table style */
+.t5{width:100%;border-collapse:collapse;font-size:14px}
+.t5 th{font-weight:700;text-align:center;border-bottom:2px solid #1f2937;padding:4px 2px}
+.t5 td{text-align:center;padding:0 2px;height:34px;border-bottom:1px solid #e5e7eb}
+.t5 td.tn{text-align:left}
+.t5 td.tn a{color:#2563eb}
+.t5 td.tn span{color:#4b5563;display:block;font-size:12px;line-height:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+.t5 td.tn{line-height:16px}
+.t5 td.tn span.ti{display:inline-block;max-width:none}
+.t5 td.tn span:not(.ti){padding-left:26px}
+@media (max-width:767px){.t5 td.tn span:not(.ti){padding-left:20px}}
+.chip{display:inline-block;min-width:48px;padding:2px 6px;border-radius:8px}
+.c1{background:#bfdbfe;color:#1e3a8a}.c2{background:#dcfce7;color:#166534}.c3{background:#f0fdf4;color:#166534}
+.t5n{font-size:12px;color:#6b7280;margin-top:4px}
+/* Filters, as the site's react-select boxes */
+.filters{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.sel{width:144px;height:38px;border:1px solid #ccc;border-radius:4px;display:flex;align-items:center;justify-content:space-between;padding-left:10px;color:#808080;font-size:14px}
+.sel.set{color:#1f2937}
+.sel i{border-left:1px solid #ccc;height:22px;width:36px;display:flex;align-items:center;justify-content:center;font-style:normal;color:#ccc}
+/* Rows for many events */
+.rows{border:1px solid #e5e7eb;border-radius:4px}
+.rhead,.row{display:grid;grid-template-columns:44px minmax(0,2.3fr) minmax(0,1.2fr) minmax(0,1.6fr) minmax(0,1.6fr) minmax(0,1.5fr);align-items:center;gap:12px;padding:0 12px}
+.rhead{font-size:13px;font-weight:700;border-bottom:2px solid #1f2937;height:36px}
+.row{min-height:56px;border-top:1px solid #e5e7eb;font-size:14px;cursor:pointer}
+.row:hover{background:#dbeafe}
+.row .fs{width:36px;height:36px;border:1px solid #d1d5db;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#9ca3af;font-size:18px}
+.rn{color:#2563eb;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rl{font-size:12px;color:#6b7280}
+.pg .mini{height:4px;background:#e5e7eb;border-radius:2px;margin-top:4px;overflow:hidden}
+.pg .mini div{height:100%;background:#3b82f6}
+.res{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.sr{background:#FFEEEE;padding:0 6px}.sb{background:#EEEEFF;padding:0 6px}
+.res .w{font-weight:700}
+.mk{font-size:12px;padding:0 5px;border-radius:3px}
+.lead{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lead a{color:#2563eb}
+.nx.brk{color:#9a3412}
+.lab{display:none}
+.more{display:flex;justify-content:center;padding:12px}
+.morebtn{background:#3b82f6;color:#fff;border-radius:4px;font-size:14px;padding:8px 16px}
+.expanded{border-top:1px solid #e5e7eb;background:#f8fafc}
+.expanded .card{margin:8px;box-shadow:none}
+.nextfacts{list-style:none;font-size:14px}
+.nextfacts li{padding:6px 0;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;gap:12px}
+.nextfacts li span:first-child{color:#4b5563}
+.nextfacts li span:last-child{text-align:right}
+.later{list-style:none;font-size:14px}
+.later li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid #e5e7eb}
+.later li a{color:#2563eb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.later li span{white-space:nowrap;color:#4b5563}
+/* Preseason */
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;padding:12px 16px}
+.stat{border:1px solid #e5e7eb;border-radius:4px;padding:8px 12px;display:flex;flex-direction:column}
+.stat b{font-size:24px;line-height:1.2}
+.stat span{font-size:14px;color:#4b5563}
+.cols.two{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)}
+.wk{display:grid;grid-template-columns:64px 168px minmax(0,1fr) minmax(0,1.3fr);gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid #e5e7eb;font-size:14px;min-height:48px}
+.wk:hover{background:#dbeafe}
+.wn{color:#2563eb;font-weight:700}
+.wb{display:flex;align-items:center;gap:6px}
+.wb i{display:block;height:12px;background:#3b82f6;border-radius:2px}
+.wb em{font-style:normal;font-weight:700}
+.ww{font-size:13px;line-height:1.3}
+.t5 td.fe{text-align:left;line-height:16px}
+.t5 td.fe a{color:#2563eb;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}
+.t5 td.fe span{font-size:12px;color:#4b5563}
+/* Below md (768px), as Tailwind's md breakpoint on the site */
+@media (max-width:767px){
+  .nl,.search,.nav .grow+.nl{display:none}
+  .burger{display:flex}
+  .brand{margin-right:0}
+  .page{padding:12px}
+  .intro{flex-direction:column;align-items:stretch;gap:8px;padding:10px 12px}
+  .intro .grad{display:none}
+  .intro p{font-size:14px}
+  .btns .btn{flex:1;text-align:center;padding:10px 8px}
+  .sechead{margin:12px 0 8px}
+  .sechead h2{font-size:20px}
+  .chead{flex-direction:column;padding:10px 12px 6px;gap:6px}
+  .ename{font-size:18px}
+  .hright{width:100%;justify-content:space-between}
+  .bar{margin:0 12px}
+  .cols{grid-template-columns:1fr;gap:14px;padding:10px 12px 2px}
+  .cfoot{padding:8px 12px 10px}
+  .filters .sel{flex:1;width:auto;min-width:0}
+  .rhead{display:none}
+  .row{grid-template-columns:minmax(0,1fr) 40px;grid-template-areas:"ev fs" "pg pg" "res res" "nx nx" "ld ld";gap:2px 8px;padding:10px 12px}
+  .row .fs{grid-area:fs;align-self:start}
+  .row .ev{grid-area:ev}.row .pg{grid-area:pg}.row .rs{grid-area:res}.row .nx{grid-area:nx}.row .ld{grid-area:ld}
+  .lab{display:inline;color:#6b7280;margin-right:4px}
+  .pg{display:flex;align-items:center;gap:8px}
+  .pg .mini{flex:1;margin-top:0}
+  .t5 td.tn span{max-width:150px}
+  .mr{grid-template-rows:30px 30px}
+  .mr .tm a{line-height:30px}
+  .t5 td{height:40px}
+  .follow{height:40px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));padding:10px 12px}
+  .cols.two{grid-template-columns:1fr}
+  .wk{grid-template-columns:58px minmax(0,1fr) 72px;grid-template-areas:"wn wd wb" "ww ww ww";gap:2px 8px;padding:8px 0}
+  .wn{grid-area:wn}.wd{grid-area:wd;font-size:13px}.wb{grid-area:wb}.ww{grid-area:ww;color:#374151}
+  .t5 td.fe a{max-width:120px}
+}
+</style>
+</head>
+<body>
+<div class="mockbar" id="mockbar">
+  <span><b>Mockup, not the live site.</b> State:</span>
+  <a href="?state=one">One event running (sample data: 2026isios)</a>
+  <a href="?state=busy">Busy week</a>
+  <a href="?state=none">No events running (in season)</a>
+  <a href="?state=pre">Preseason</a>
+</div>
+<div class="nav"><div class="nav-in">
+  <a class="brand" href="#"><img src="circ_favicon.ico" alt="logo">Statbotics</a>
+  <a class="nl" href="#">Teams</a><a class="nl" href="#">Events</a><a class="nl" href="#">Matches</a><a class="nl" href="#">Records</a><a class="nl" href="#">Misc</a>
+  <div class="grow"></div>
+  <a class="nl" href="#">API</a><a class="nl" href="#">Blog</a>
+  <span class="dots">&#8226;&#8226;&#8226;</span>
+  <div class="search">Search Teams and Events</div>
+  <div class="burger"><i></i><i></i><i></i></div>
+</div></div>
+<main class="page" id="page"></main>
+<div class="footer">Powered by <a href="#">The Blue Alliance</a> <img class="tba" src="tba.png" alt=""> | Sponsored by <img class="wcp" src="wcp.png" alt="WCP"></div>
+
+<script>
+// ---------- Real data, embedded. Sources: the mirror's API and TBA (see the implementer note). ----------
+
+// One event running: 2026isios as the mirror held it after its Mon 12-07 23:31 PT update.
+// Records and ranks: TBA rankings. Upcoming times: TBA's predicted times.
+const ISIOS = {
+  key: "2026isios", name: "FIRST Israel Off Season",
+  meta: "Israel · Sun 12-06 to Tue 12-08 · 38 teams · Offseason",
+  stage: "Quals 44 of 54", pct: 81, watch: true,
+  recent: [
+    {n:"Quals 44", r:[2230,8223,5990], b:[6740,9740,1574], rs:253, bs:191, w:"red", pw:"red", pp:53},
+    {n:"Quals 43", r:[10695,2679,2231], b:[5715,3065,1690], rs:368, bs:403, w:"blue", pw:"blue", pp:77},
+    {n:"Quals 42", r:[7039,9739,10935], b:[6104,11390,4586], rs:259, bs:69, w:"red", pw:"red", pp:54},
+  ],
+  pending: ["Quals 41"],
+  upcoming: [
+    {n:"Quals 45", r:[2096,11329,7845], b:[9739,1942,3388], pw:"red", pp:78, t:"23:31"},
+    {n:"Quals 46", r:[5614,5951,4744], b:[7039,4320,6104], pw:"red", pp:95, t:"23:43"},
+    {n:"Quals 47", r:[5928,4661,4590], b:[11070,3211,10935], pw:"red", pp:90, t:"23:53"},
+  ],
+  top5Title: "Top 5 by rank",
+  top5: [
+    {rk:1,t:1690,nm:"Orbit",rec:"8-0-0",epa:293.7},
+    {rk:2,t:2630,nm:"Thunderbolts",rec:"5-1-0",epa:240.1},
+    {rk:3,t:1574,nm:"MisCar",rec:"7-1-0",epa:177.9},
+    {rk:4,t:4590,nm:"GreenBlitz",rec:"5-1-0",epa:173.3},
+    {rk:5,t:4744,nm:"Da Vinci",rec:"6-1-0",epa:153.0},
+  ],
+  foot: "Last result: Quals 44.",
+};
+
+// Busy week: 2026 week 3, as at Sat 03-21 10:30 PT, rebuilt from real 2026 matches.
+const WAYAK = {
+  key:"2026wayak", name:"PNW District SunDome Event",
+  meta:"WA, USA · Thu 03-19 to Sat 03-21 · 27 teams · PNW District", stage:"Quals 53 of 54", pct:98, followed:true,
+  recent:[
+    {n:"Quals 53",r:[10416,5920,5468],b:[4131,9023,9613],rs:319,bs:282,w:"red",pw:"red",pp:78},
+    {n:"Quals 52",r:[9450,3712,5295],b:[2811,6845,2147],rs:71,bs:165,w:"blue",pw:"red",pp:55},
+    {n:"Quals 51",r:[2926,3218,1595],b:[6443,4513,3876],rs:208,bs:122,w:"red",pw:"red",pp:84},
+  ],
+  upcoming:[{n:"Quals 54",r:[8532,10423,4980],b:[4125,11347,753],pw:"blue",pp:54,t:"10:36"}],
+  top5Title:"Top 5 by rank",
+  top5:[
+    {rk:1,t:5468,nm:"Chaos Theory",rec:"11-1-0",epa:183.8},
+    {rk:2,t:9023,nm:"Future Martians",rec:"9-3-0",epa:168.3},
+    {rk:3,t:753,nm:"High Desert Droids",rec:"7-4-0",epa:77.2},
+    {rk:4,t:2926,nm:"Robo Sparks",rec:"8-4-0",epa:69.8},
+    {rk:5,t:10423,nm:"CB Tech",rec:"8-3-0",epa:45.8},
+  ],
+  foot:"Last result: Quals 53.",
+};
+const OHCL = {
+  key:"2026ohcl", name:"Buckeye Regional",
+  meta:"OH, USA · Wed 03-18 to Sat 03-21 · 41 teams · Regional", stage:"Playoffs", pct:100, followed:true,
+  recent:[
+    {n:"Semis 1-1",r:[27,10208,4611],b:[10011,1014,2603],rs:478,bs:106,w:"red",pw:"red",pp:99},
+    {n:"Quals 76",r:[6916,6834,5811],b:[1507,7885,27],rs:73,bs:468,w:"blue",pw:"blue",pp:99},
+    {n:"Quals 75",r:[2172,5413,10011],b:[8145,8243,2252],rs:85,bs:159,w:"blue",pw:"blue",pp:55},
+  ],
+  upcoming:[
+    {n:"Semis 2-1",r:[2399,6964,4145],b:[4121,3201,8393],pw:"red",pp:52,t:"10:39"},
+    {n:"Semis 3-1",r:[1507,695,5811],b:[7165,9767,4085],pw:"red",pp:97,t:"10:48"},
+    {n:"Semis 4-1",r:[291,5413,2252],b:[2172,9075,7885],pw:"red",pp:77,t:"10:57"},
+  ],
+  top5Title:"Top 5 after quals",
+  top5:[
+    {rk:1,t:27,nm:"Team RUSH",rec:"12-0-0",epa:245.5},
+    {rk:2,t:695,nm:"Bison Robotics",rec:"11-0-0",epa:178.2},
+    {rk:3,t:4611,nm:"OZone",rec:"10-1-0",epa:151.6},
+    {rk:4,t:291,nm:"CIA - Creativity In Action",rec:"9-2-0",epa:55.2},
+    {rk:5,t:1507,nm:"Warlocks",rec:"9-3-0",epa:116.7},
+  ],
+  foot:"Last result: Playoff Match 1.",
+};
+const ONHAM_FULL = {
+  key:"2026onham", name:"ONT District McMaster University Event",
+  meta:"ON, Canada · Fri 03-20 to Sun 03-22 · 30 teams · ONT District", stage:"Quals 14 of 60", pct:23,
+  recent:[
+    {n:"Quals 14",r:[10554,11002,2200],b:[2852,11428,5032],rs:255,bs:195,w:"red",pw:"red",pp:63},
+    {n:"Quals 13",r:[8850,6162,4308],b:[2056,9659,4917],rs:30,bs:366,w:"blue",pw:"blue",pp:95},
+    {n:"Quals 12",r:[7902,6978,10167],b:[6632,3560,7200],rs:226,bs:66,w:"red",pw:"red",pp:85},
+  ],
+  brk:"Break until about 11:30 AM",
+  upcoming:[
+    {n:"Quals 15",r:[1325,4907,9575],b:[4327,11362,9098],pw:"red",pp:91,t:"11:30"},
+    {n:"Quals 16",r:[4308,6978,9062],b:[8850,1229,3560],pw:"red",pp:74,t:"11:39"},
+    {n:"Quals 17",r:[1114,2056,6632],b:[4917,6135,11428],pw:"red",pp:97,t:"11:48"},
+  ],
+  top5Title:"Top 5 by rank",
+  top5:[
+    {rk:1,t:1114,nm:"Simbotics",rec:"3-0-0",epa:149.6},
+    {rk:2,t:9098,nm:"FireHawks",rec:"2-0-0",epa:94.6},
+    {rk:3,t:1325,nm:"Inverse Paradox",rec:"2-0-0",epa:177.1},
+    {rk:4,t:2056,nm:"OP Robotics",rec:"3-0-0",epa:183.6},
+    {rk:5,t:11362,nm:"RoBumpers",rec:"2-0-0",epa:29.0},
+  ],
+  foot:"Last result: Quals 14.",
+};
+// [key, name, location, stage, quals played, quals total, last [match, red, blue, winner, predicted winner, prob], next [match, time], minutes to next, rank 1 [team, name, record], district]
+const ROWS = [["2026arli","Arkansas Regional","AR, USA","Alliance selection",50,50,["Qual 50",50,180,"blue","blue",71],["Match 1","11:00"],30,[4499,"The Highlanders","12-0-0"],null],["2026calas","CA District Los Angeles Event","CA, USA","Quals start 10:50",0,77,null,["Qual 1","10:50"],20,null,"ca"],["2026casac","CA District Sacramento Event","CA, USA","Qual 2 of 76",2,76,["Qual 2",225,152,"red","red",64],["Qual 3","10:38"],8,[2204,"Rambots","1-0-0"],"ca"],["2026casnd","CA District San Diego Event presented by Qualcomm","CA, USA","Qual 2 of 80",2,80,["Qual 2",152,13,"red","blue",60],["Qual 3","10:38"],8,[3647,"Millennium Falcons","1-0-0"],"ca"],["2026ilpe","Central Illinois Regional","IL, USA","Alliance selection",62,62,["Qual 62",309,141,"red","red",63],["Match 1","11:30"],60,[2481,"Roboteers","12-0-0"],null],["2026mdbet","FCH District Bethesda MD Event presented by Bechtel","MD, USA","Qual 13 of 66",13,66,["Qual 13",81,103,"blue","blue",59],["Qual 14","10:56"],26,[888,"Robotiators","2-0-0"],"fch"],["2026vache","FCH District Chesapeake VA Event presented by Newport News Ship Yard / Hampton Roads Community Found","VA, USA","Qual 13 of 60",13,60,["Qual 13",184,270,"blue","blue",69],["Qual 14","11:00"],30,[422,"The Mech Tech Dragons","3-0-0"],"fch"],["2026mibel","FIM District Belleville Event presented by DTE","MI, USA","Alliance selection",78,78,["Qual 78",50,81,"blue","blue",59],["Match 1","11:00"],30,[3641,"The Flying Toasters","11-1-0"],"fim"],["2026miber","FIM District Berrien Springs Event presented by Edgewater Automation","MI, USA","Qual 14 of 72",14,72,["Qual 14",25,77,"blue","blue",62],["Qual 15","11:00"],30,[6002,"ZooBOTix","2-0-0"],"fim"],["2026mibkn","FIM District Jackson at Columbia Event presented by Consumers Energy Foundation","MI, USA","Qual 14 of 74",14,74,["Qual 14",97,179,"blue","blue",54],["Qual 15","11:00"],30,[3668,"TroBots","2-0-0"],"fim"],["2026mifli","FIM District Kearsley Event presented by BAE Systems","MI, USA","Qual 14 of 82",14,82,["Qual 14",282,36,"red","red",85],["Qual 15","11:00"],30,[2337,"EngiNERDs","3-0-0"],"fim"],["2026mimus","FIM District Muskegon Event presented by RENK","MI, USA","Alliance selection",70,70,["Qual 70",272,57,"red","red",84],["Match 1","11:00"],30,[2075,"Enigma Robotics","11-1-0"],"fim"],["2026mitvc","FIM District Traverse City Event presented by Cone Drive","MI, USA","Alliance selection",76,76,["Qual 76",148,123,"red","red",64],["Match 1","11:00"],30,[5193,"Pantheon","12-0-0"],"fim"],["2026incol","FIN District Columbus Event","IN, USA","Qual 14 of 74",14,74,["Qual 14",60,107,"blue","red",52],["Qual 15","11:00"],30,[7457,"suPURDUEper Robotics","2-0-0"],"fin"],["2026nyli2","FIRST Long Island Regional","NY, USA","Alliance selection",72,72,["Qual 72",80,55,"red","red",51],["Match 1","11:45"],75,[5736,"Kingsmen Robotics","9-0-0"],null],["2026txfor","FIT District Fort Worth Event","TX, USA","Alliance selection",48,48,["Qual 48",208,293,"blue","blue",92],["Match 1","11:00"],30,[148,"Robowranglers","11-1-0"],"fit"],["2026txhou","FIT District Houston Event","TX, USA","Alliance selection",60,60,["Qual 60",85,102,"blue","red",55],["Match 1","11:05"],35,[118,"Robonauts","12-0-0"],"fit"],["2026txwac","FIT District Waco Event","TX, USA","Alliance selection",50,50,["Qual 50",196,146,"red","red",63],["Match 1","11:00"],30,[6369,"Mercenary Robotics","12-0-0"],"fit"],["2026pawar","FMA District Centennial Event","PA, USA","Qual 14 of 66",14,66,["Qual 14",133,145,"blue","red",62],["Qual 15","10:56"],26,[341,"Miss Daisy","2-0-0"],"fma"],["2026njrob","FMA District Robbinsville Event","NJ, USA","Qual 12 of 58",12,58,["Qual 12",84,52,"red","blue",55],["Qual 13","11:00"],30,[1403,"Cougar Robotics","2-0-0"],"fma"],["2026ncelo","FNC District Elon University Event","NC, USA","Qual 12 of 58",12,58,["Qual 12",158,67,"red","red",71],["Qual 13","10:35"],5,[587,"The Hedgehogs","2-0-0"],"fnc"],["2026ncwk2","FNC District Wake County Event #2","NC, USA","Qual 10 of 58",10,58,["Qual 10",34,169,"blue","blue",77],["Qual 11","10:43"],13,[9496,"LYNK","2-0-0"],"fnc"],["2026paca","Greater Pittsburgh Regional","PA, USA","Alliance selection",67,67,["Qual 67",22,171,"blue","blue",76],["Match 1","10:40"],10,[340,"G.R.R. (Greater Rochester Robotics)","8-0-0"],null],["2026hiho","Hawaii Regional","HI, USA","Quals start 12:00",0,60,null,["Qual 1","12:00"],90,null,null],["2026ksla","Heartland Regional","KS, USA","Alliance selection",69,69,["Qual 69",79,84,"blue","blue",63],["Match 1","11:30"],60,[1987,"Broncobots","10-0-0"],null],["2026nysu","Hudson Valley Regional","NY, USA","Alliance selection",80,80,["Qual 80",55,178,"blue","blue",77],["Match 1","11:00"],30,[1796,"RoboTigers","10-0-0"],null],["2026mslr","Magnolia Regional","MS, USA","Alliance selection",69,69,["Qual 69",128,53,"red","blue",64],["Match 1","11:29"],59,[4400,"Cerbotics - Peñoles","9-0-0"],null],["2026rikin","NE District URI Event","RI, USA","Alliance selection",64,64,["Qual 64",362,170,"red","red",84],["Match 1","11:00"],30,[1768,"Nashoba Robotics","12-0-0"],"ne"],["2026ctwat","NE District Waterbury Event","CT, USA","Qual 13 of 64",13,64,["Qual 13",106,33,"red","red",91],["Qual 14","11:00"],30,[176,"Aces High","2-0-0"],"ne"],["2026onham","ONT District McMaster University Event","ON, Canada","Qual 14 of 60",14,60,["Qual 14",255,195,"red","red",63],["Qual 15","11:30"],60,[1114,"Simbotics","3-0-0"],"ont"],["2026onnob","ONT District North Bay Event","ON, Canada","Qual 12 of 50",12,50,["Qual 12",275,247,"red","blue",62],["Qual 13","11:30"],60,[2708,"Lake Effect Robotics","2-0-0"],"ont"],["2026flor","Orlando Regional","FL, USA","Alliance selection",78,78,["Qual 78",169,318,"blue","blue",80],["Match 1","10:45"],15,[180,"S.P.A.M.","9-0-0"],null],["2026gacol","PCH District Columbus Event presented by Muscogee County School District (CTAE) and Columbus Develop","GA, USA","Alliance selection",58,58,["Qual 58",186,68,"red","red",69],["Match 1","11:05"],35,[2974,"Walton Robotics","12-0-0"],"pch"],["2026wasam","PNW District Sammamish Event","WA, USA","Quals start 11:15",0,58,null,["Qual 1","11:15"],45,null,"pnw"],["2026tnkn","Smoky Mountains Regional","TN, USA","Alliance selection",77,77,["Qual 77",107,40,"red","blue",51],["Match 1","10:45"],15,[4020,"Cyber Tribe","10-0-0"],null],["2026wiapp","WIN District Appleton Event","WI, USA","Qual 11 of 76",11,76,["Qual 11",290,86,"red","red",88],["Qual 12","10:37"],7,[2194,"Fondy Fire","1-0-0"],"win"]];
+
+// No events running: the first in-season day of 2027, Mon 02-22, with the mirror's 2027 data as of Tue 12-08.
+const NEXT = {
+  key:"2027isde1", name:"ISR District Event #1",
+  meta:"Israel · Sun 02-28 to Tue 03-02, 2027 · Week 1 · ISR District", stage:"Starts in 6 days",
+  strongest:[
+    {t:1690,nm:"Orbit",norm:1968},{t:2231,nm:"OnyxTronix",norm:1783},{t:5951,nm:"Makers Assemble",norm:1682},
+    {t:1942,nm:"Cinderella Tel-Nof",norm:1630},{t:1577,nm:"Steampunk",norm:1615},
+  ],
+  facts:[
+    ["Teams","26"],
+    // 190 of the 224 events of 2027 have teams listed; the other 34 have none yet, so no Top 8 EPA.
+    ["Strength","124th of the 190 events with teams listed, by Top 8 EPA"],
+    ["Week 1","25 events, this one first"],
+    ["Schedule","Not posted yet"],
+  ],
+  later:[
+    ["ISR District Event #2","Tue 03-02","25 teams"],
+    ["Lake Superior Regional","Wed 03-03","45 teams"],
+    ["Northern Lights Regional","Wed 03-03","41 teams"],
+    ["Oklahoma Regional","Wed 03-03","38 teams"],
+    ["Regional Monterrey presented by PrepaTec","Wed 03-03","37 teams"],
+  ],
+};
+
+// Preseason: the 2027 season as the mirror holds it on Tue 12-08 (events/2027, team_years/2027),
+// plus last season from the 2026 Einstein finals and the 2026 team ratings.
+const PRE = {
+  stats:[["224","events"],["3,838","teams"],["298","rookie teams"],["82 days","to the first event"]],
+  facts:[
+    ["Events","61 regionals, 129 district events, 25 district championships, Championship"],
+    ["Teams by country","USA 2,971 · Türkiye 257 · Canada 183 · Mexico 88 · Israel 71 · Brazil 69 · others 199"],
+    ["Championship","Wed 04-28 to Sat 05-01, Texas, 8 divisions and Einstein"],
+  ],
+  // week, first and last start date, events, split, where
+  weeks:[
+    [1,"Sun 02-28 to Sat 03-06",25,"18 district, 7 regional","USA 20, Israel 3, Brazil, Mexico"],
+    [2,"Wed 03-10 to Sun 03-14",35,"28 district, 7 regional","USA 29, Canada 2, Australia, China"],
+    [3,"Tue 03-16 to Fri 03-19",42,"28 district, 14 regional","USA 36, Brazil, China, Israel and 3 more"],
+    [4,"Tue 03-23 to Sun 03-28",23,"13 district, 9 regional, 1 district championship","USA 19, Türkiye 2, Canada, Israel"],
+    [5,"Mon 03-29 to Fri 04-02",41,"29 district, 12 regional","USA 33, Canada 4, Türkiye 2, Brazil and 1 more"],
+    [6,"Mon 04-05 to Fri 04-09",25,"13 district, 9 regional, 3 district championships","USA 21, Canada 3, Türkiye"],
+    [7,"Wed 04-14 to Fri 04-16",24,"21 district championships, 3 regional","USA 20, Canada 3, Mexico"],
+    [8,"Wed 04-28",9,"Championship: 8 divisions and Einstein","USA"],
+  ],
+  first:[
+    ["ISR District Event #1","Sun 02-28"],["ISR District Event #2","Tue 03-02"],
+    ["Lake Superior Regional","Wed 03-03"],["Northern Lights Regional","Wed 03-03"],["Oklahoma Regional","Wed 03-03"],
+  ],
+  top:[
+    [4414,"HighTide",2011,"CA District Channel Islands Event",2],
+    [2056,"OP Robotics",1994,"ONT District Durham College Event",2],
+    [1323,"MadTown Robotics",1987,"CA District Central Valley Event",2],
+    [254,"The Cheesy Poofs",1969,"CA District San Francisco Event",2],
+    [1690,"Orbit",1968,"ISR District Event #1",1],
+    [2910,"Jack in the Bot",1954,"PNW District Sammamish Event",3],
+    [1678,"Citrus Circuits",1932,"CA District Pinnacles Event",1],
+    [2481,"Roboteers",1930,"Central Illinois Regional",3],
+    [7769,"The CREW",1910,"FIM District Troy Event",5],
+    [27,"Team RUSH",1895,"FIM District Mt Pleasant Event",1],
+  ],
+  champs:[[4414,"HighTide"],[1323,"MadTown Robotics"],[4065,"Nerds of Prey"],[1538,"The Holy Cows"]],
+  last5:[[4414,"HighTide",356.9],[254,"The Cheesy Poofs",327.8],[1323,"MadTown Robotics",310.0],[7769,"The CREW",309.3],[1690,"Orbit",302.5]],
+};
+
+// ---------- Rendering ----------
+const qs = new URLSearchParams(location.search);
+const state = qs.get("state") || "one";
+if (qs.get("shot")) document.getElementById("mockbar").style.display = "none";
+const page = document.getElementById("page");
+
+// Match names as The Blue Alliance gives them (matches designer): "Semis 2-1" and the raw
+// "Match 2" become "Playoff Match 2"; "Final 1" becomes "Finals 1".
+const nm = s => s.replace(/^Qual (\d+)/, "Quals $1").replace(/^Semis (\d+)-1$/, "Playoff Match $1").replace(/^Match (\d+)/, "Playoff Match $1").replace(/^Final (\d+)/, "Finals $1");
+// Clock times in the site's 12-hour form, as the matches designer's rows write them.
+const t12 = s => { const [h, m] = s.split(":").map(Number); return `${((h + 11) % 12) + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`; };
+const DAY = qs => (qs === "one" ? "Mon" : "Sat");
+const cap = s => s[0].toUpperCase() + s.slice(1);
+const teams = (arr, win) => `<div class="tm ${win ? "w" : ""}">${arr.map(t => `<a href="#">${t}</a>`).join("")}</div>`;
+
+// Match tables: the matches designer's phone match row (mock.js matchRow, mock.css), on a
+// computer too, because an event card's column is narrower than a phone. The home
+// designer's "score not posted yet" line stays under the rows.
+function homeMatches(list, done, pending) {
+  const day = state === "one" ? "Mon" : "Sat";
+  const rows = list.map(m => matchRow({
+    name: nm(m.n), red: m.r, blue: m.b, rs: done ? m.rs : null, bs: done ? m.bs : null,
+    w: m.w, pw: m.pw, wp: m.pw === "red" ? m.pp : 100 - m.pp, prs: "", pbs: "",
+  }, done ? {} : { unplayed: true, time: `${day}<br>${t12(m.t)}` })).join("");
+  const pend = (pending || []).map(p => `<div class="pend"><b>${p}</b><span>score not posted yet</span></div>`).join("");
+  return `<div class="force-phone"><div class="mt">${tableHeader({})}${rows}${pend}</div></div>`;
+}
+function epaChip(v) {
+  const c = v >= 200 ? "c1" : v >= 120 ? "c2" : v >= 60 ? "c3" : "";
+  return `<span class="chip ${c}">${v.toFixed(1)}</span>`;
+}
+function top5(ev) {
+  const rows = ev.top5.map(r => `<tr><td>${r.rk}</td><td class="tn">${tnum(r.t)}<span>${r.nm}</span></td><td>${r.rec}</td><td>${epaChip(r.epa)}</td></tr>`).join("");
+  return `<table class="t5"><thead><tr><th>Rank</th><th style="text-align:left">Team</th><th>Record</th><th>EPA</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+// Team number with its team icon (icons designer). A 2027 page shows each team's most recent
+// icon, here its 2026 one.
+function tnum(t) {
+  return `<div style="display:flex;align-items:center;gap:6px">${ti(t)}<a href="#">${t}</a></div>`;
+}
+function followBtn(on) {
+  return `<button class="follow ${on ? "on" : ""}"><span class="star">${on ? "&#9733;" : "&#9734;"}</span>${on ? "Following" : "Follow"}</button>`;
+}
+function card(ev) {
+  const up = (ev.brk ? `<div class="note brk">${ev.brk}</div>` : "") +
+    homeMatches(ev.upcoming, false) + (ev.upAfter ? `<div class="note">${ev.upAfter}</div>` : "");
+  return `<section class="card">
+    <div class="chead">
+      <div><a class="ename" href="#">${ev.name}</a><div class="meta">${ev.meta}</div></div>
+      <div class="hright"><span class="stage">${ev.stage}</span>${followBtn(ev.followed)}</div>
+    </div>
+    <div class="bar"><div style="width:${ev.pct}%"></div></div>
+    <div class="cols">
+      <div class="col"><h3>Recent matches</h3>${homeMatches(ev.recent, true, ev.pending)}</div>
+      <div class="col"><h3>Upcoming matches</h3>${up}</div>
+      <div class="col"><h3>${ev.top5Title}</h3>${top5(ev)}</div>
+    </div>
+    <div class="cfoot"><span>${ev.foot}</span><span>${ev.watch ? '<a href="#">Webcast</a> · ' : ""}<a href="#">Open event page</a></span></div>
+  </section>`;
+}
+function intro() {
+  return `<div class="intro">
+    <div class="grad">Modernizing FRC Data Analytics</div>
+    <p>The <strong>Expected Points Added (EPA)</strong> metric is a highly predictive measure of team performance. Use our live-updating data to find actionable insights or analyze historical trends.</p>
+    <div class="btns"><a class="btn dark" href="#">Explore Teams</a><a class="btn light" href="#">Read Blog</a></div>
+  </div>`;
+}
+function head(title, fresh) {
+  // The help button sits at the right end of the page's first title line (help designer's rule),
+  // after the Updated line.
+  return `<div class="sechead"><h2>${title}</h2><span class="fresh"><span class="dot"></span>${fresh}${helpBtn()}</span></div>`;
+}
+function rowHTML(r, expanded) {
+  const [key, name, loc, stage, qd, nq, last, next, gap, lead] = r;
+  let st = stage.replace(/^Qual (\d+) of/, "Quals $1 of");
+  const pct = nq ? Math.round(100 * qd / nq) : 0;
+  let res = '<span class="rl">No matches yet</span>';
+  if (last) {
+    const [n, rs, bs, w, pw, pp] = last;
+    const right = w === pw;
+    res = `<span>${nm(n)}</span><span class="sr ${w === "red" ? "w" : ""}">${rs}</span><span class="sb ${w === "blue" ? "w" : ""}">${bs}</span><span class="mk ${right ? "ok" : "bad"}">${right ? "&#10003;" : "&#10007;"} ${pp}%</span>`;
+  }
+  let nx = "", brk = false;
+  if (stage === "Alliance selection") nx = `Playoffs about ${t12(next[1])}`;
+  else if (stage.startsWith("Quals start")) { nx = `Quals 1 at ${t12(next[1])}`; st = "Not started"; }
+  else if (gap >= 20) { nx = `Break, ${nm(next[0])} at ${t12(next[1])}`; brk = true; }
+  else nx = `${nm(next[0])} at ${t12(next[1])}`;
+  const ld = lead ? `<a href="#">${lead[0]}</a> ${lead[1]} <span class="rl">${lead[2]}</span>` : '<span class="rl">No rankings yet</span>';
+  const row = `<div class="row">
+    <span class="fs">&#9734;</span>
+    <div class="ev"><div class="rn">${name}</div><div class="rl">${loc}</div></div>
+    <div class="pg"><span>${st}</span><div class="mini"><div style="width:${pct}%"></div></div></div>
+    <div class="rs res"><span class="lab">Last</span>${res}</div>
+    <div class="ld lead"><span class="lab">Rank 1</span>${ld}</div>
+    <div class="nx ${brk ? "brk" : ""}"><span class="lab">Next</span>${nx}</div>
+  </div>`;
+  return expanded ? row + `<div class="expanded">${card(ONHAM_FULL)}</div>` : row;
+}
+function filters() {
+  return `<div class="filters"><div class="sel">Country<i>&#8964;</i></div><div class="sel">State<i>&#8964;</i></div><div class="sel">District<i>&#8964;</i></div></div>`;
+}
+
+if (state === "one") {
+  page.innerHTML = intro() + head("Events running now (1)", "Updated 11:31 PM, 2 min ago") + card(ISIOS);
+} else if (state === "busy") {
+  const expand = qs.get("expand");
+  const cutoff = qs.get("all") ? ROWS.length : 12;
+  const shown = ROWS.slice(0, cutoff);
+  page.innerHTML = intro() + head("Your events (2)", "Updated 10:28 AM, 2 min ago") + card(WAYAK) + card(OHCL) +
+    `<div class="sechead"><h2>Other events running now (36)</h2></div>` + filters() +
+    `<div class="rows"><div class="rhead"><span></span><span>Event</span><span>Progress</span><span>Latest result</span><span>Rank 1</span><span>Next</span></div>` +
+    shown.map(r => rowHTML(r, expand && r[0] === expand)).join("") +
+    (cutoff < ROWS.length ? `<div class="more"><button class="morebtn">Show More</button></div>` : "") + `</div>`;
+} else if (state === "pre") {
+  const max = 42;
+  const stats = PRE.stats.map(s => `<div class="stat"><b>${s[0]}</b><span>${s[1]}</span></div>`).join("");
+  const weeks = PRE.weeks.map(w => `<a class="wk" href="#"><span class="wn">Week ${w[0]}</span><span class="wd">${w[1]}</span><span class="wb"><i style="width:${Math.round(100 * w[2] / max)}%"></i><em>${w[2]}</em></span><span class="ww">${w[3]}<br><span class="rl">${w[4]}</span></span></a>`).join("");
+  const top = PRE.top.map((t, i) => `<tr><td>${i + 1}</td><td class="tn">${tnum(t[0])}<span>${t[1]}</span></td><td>${t[2]}</td><td class="fe"><a href="#">${t[3]}</a><span>Week ${t[4]}</span></td></tr>`).join("");
+  page.innerHTML = intro() + head("The 2027 season", "Updated 11:58 PM, 2 min ago") +
+    `<section class="card">
+      <div class="stats">${stats}</div>
+      <div class="cols two">
+        <div class="col"><h3>Calendar by week</h3><div class="weeks">${weeks}</div></div>
+        <div class="col"><h3>At a glance</h3><ul class="nextfacts">${PRE.facts.map(f => `<li><span>${f[0]}</span><span>${f[1]}</span></li>`).join("")}</ul>
+          <h3 style="margin-top:16px">First events</h3><ul class="later">${PRE.first.map(l => `<li><a href="#">${l[0]}</a><span>${l[1]}</span></li>`).join("")}</ul>
+          <div class="cfoot" style="padding:8px 0 0"><a href="#">All 224 events of 2027</a></div></div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="cols two">
+        <div class="col"><h3>Top 10 projected teams</h3>
+          <table class="t5"><thead><tr><th>#</th><th style="text-align:left">Team</th><th>Normalized EPA</th><th style="text-align:left">First event</th></tr></thead><tbody>${top}</tbody></table>          <div class="cfoot" style="padding:8px 0 0"><a href="#">All 3,838 teams</a></div>
+        </div>
+        <div class="col"><h3>Last season: 2026</h3>
+          <div class="note" style="margin:0 0 12px"><b>Champions:</b> ${PRE.champs.map(c => `<a href="#" style="color:#2563eb">${c[0]}</a> ${c[1]}`).join(", ")}</div>
+          <table class="t5"><thead><tr><th>#</th><th style="text-align:left">Team</th><th>2026 EPA</th></tr></thead><tbody>${PRE.last5.map((t, i) => `<tr><td>${i + 1}</td><td class="tn">${tnum(t[0])}<span>${t[1]}</span></td><td>${t[2].toFixed(1)}</td></tr>`).join("")}</tbody></table>          <div class="cfoot" style="padding:8px 0 0"><a href="#">2026 teams</a><a href="#">2026 events</a></div>
+        </div>
+      </div>
+    </section>`;
+} else {
+  const s = NEXT.strongest.map((r, i) => `<tr><td>${i + 1}</td><td class="tn">${tnum(r.t)}<span>${r.nm}</span></td><td>${r.norm}</td></tr>`).join("");
+  page.innerHTML = intro() + head("No events running", "Updated 7:58 AM, 2 min ago") +
+    `<section class="card">
+      <div class="chead">
+        <div><div class="rl" style="font-size:13px;font-weight:700;letter-spacing:.04em">NEXT EVENT</div><a class="ename" href="#">${NEXT.name}</a><div class="meta">${NEXT.meta}</div></div>
+        <div class="hright"><span class="stage">${NEXT.stage}</span>${followBtn(false)}</div>
+      </div>
+      <div class="cols">
+        <div class="col"><h3>Top 5 by EPA</h3>
+          <table class="t5"><thead><tr><th>#</th><th style="text-align:left">Team</th><th>Normalized EPA</th></tr></thead><tbody>${s}</tbody></table>        </div>
+        <div class="col"><h3>At a glance</h3><ul class="nextfacts">${NEXT.facts.map(f => `<li><span>${f[0]}</span><span>${f[1]}</span></li>`).join("")}</ul></div>
+        <div class="col"><h3>Next to start after it</h3><ul class="later">${NEXT.later.map(l => `<li><a href="#">${l[0]}</a><span>${l[1]}</span></li>`).join("")}</ul>
+          <div class="cfoot" style="padding:8px 0 0"><a href="#">All 224 events of 2027</a></div></div>
+      </div>
+      <div class="cfoot"><span></span><a href="#">Open event page</a></div>
+    </section>`;
+}
+</script>
+</body>
+</html>

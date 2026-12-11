@@ -8,9 +8,10 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TypeVar
 
 import orjson
 
+import src.constants as constants
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import storage
-from src.constants import CURR_YEAR, HIST_EPOCH, PROD
+from src.constants import HIST_EPOCH, PROD
 from src.data.backend import get_events as get_events_db
 from src.data.backend import get_team_years as get_team_years_db
 from src.data.backend import get_teams as get_teams_db
@@ -25,9 +26,12 @@ from src.google.publish import (
     plan_uploads,
     versioned_key,
 )
+from src.google import site_store
+from src.google.team_parts import build_r2_index
 from src.site.backend import get_noteworthy_matches, get_upcoming_matches
 from src.site.event import _read_all_events, _read_event, _read_events
 from src.site.match import _read_noteworthy_matches, _read_upcoming_matches
+from src.site.noteworthy import render_noteworthy
 from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
 
@@ -65,6 +69,25 @@ def _upload_bytes(
     if cache_control is not None:
         blob.cache_control = cache_control
     blob.upload_from_string(data, "application/octet-stream")
+
+
+def is_site_object(object_name: str) -> bool:
+    """Objects a page reads, which the R2 mirror holds: versioned site blobs
+    and hist blobs. Parquet (read only by the API's DuckDB) stays in Google's
+    storage."""
+    return (
+        object_name.startswith(f"{VERSION_PREFIX}/") or object_name.startswith("hist/")
+    ) and not object_name.startswith(f"{VERSION_PREFIX}/parquet/")
+
+
+def _upload_site(
+    bucket: Any, object_name: str, data: bytes, cache_control: Optional[str]
+) -> None:
+    """Upload to Google's storage, then mirror a site object to R2. A failed
+    mirror write raises, before any index is written."""
+    _upload_bytes(bucket, object_name, data, cache_control)
+    if is_site_object(object_name):
+        site_store.mirror_put(object_name, data, cache_control or IMMUTABLE_CACHE)
 
 
 def upload_file_to_gcs(data: Any, object_name: str) -> None:
@@ -177,6 +200,9 @@ def update_manifest(
             )
         except PreconditionFailed:
             continue
+        # The R2 index (manifest.bin and its team parts) follows the Google
+        # index it is built from, so it never names an object R2 lacks.
+        site_store.publish_index(manifest)
         return manifest
     manifest_conflicts += 1
     raise ManifestConflictError(
@@ -206,7 +232,7 @@ def _publish(
 
     if jobs:
         with ThreadPoolExecutor() as executor:
-            list(executor.map(lambda job: _upload_bytes(bucket, *job), jobs))
+            list(executor.map(lambda job: _upload_site(bucket, *job), jobs))
 
     # manifest is written last so readers always resolve a complete blob set
     def apply(manifest: Manifest) -> None:
@@ -286,7 +312,7 @@ def write_objs(
 ) -> None:
     """Current-year site publish. ``mutate`` is applied inside the same
     manifest write (publish_curr_year clears chain_pending with it)."""
-    year = CURR_YEAR
+    year = constants.CURR_YEAR
     year_obj = objs[0]
 
     rendered: Dict[str, bytes] = {}
@@ -477,7 +503,11 @@ def publish_team_artifacts(
     _fold_parquet(
         plan,
         prev,
-        {parquet_logical(CURR_YEAR, "teams"): serialize_table(team_rows, TeamORM)},
+        {
+            parquet_logical(constants.CURR_YEAR, "teams"): serialize_table(
+                team_rows, TeamORM
+            )
+        },
     )
 
     _publish(plan)
@@ -515,11 +545,21 @@ def gc_versioned_blobs(
 
     if not dry_run:
         for i in range(0, len(stale), GC_BATCH_SIZE):
-            bucket.delete_blobs(stale[i : i + GC_BATCH_SIZE])
+            batch = stale[i : i + GC_BATCH_SIZE]
+            bucket.delete_blobs(batch)
+            # The R2 copies go with them.
+            site_store.mirror_delete(
+                [b.name for b in batch if is_site_object(b.name)]
+            )
+
+    # Team part files live only in R2: keep the ones the current index names.
+    _, parts = build_r2_index(manifest)
+    part_gc = site_store.gc_team_parts(set(parts), cutoff, dry_run)
 
     print(
         f"GC {VERSION_PREFIX}/: scanned {scanned}, kept {kept}, "
-        f"deleted {len(stale)}{' (dry run)' if dry_run else ''}, freed {freed} bytes"
+        f"deleted {len(stale)}{' (dry run)' if dry_run else ''}, freed {freed} bytes; "
+        f"R2 team parts scanned {part_gc['scanned']}, deleted {part_gc['deleted']}"
     )
     return {
         "scanned": scanned,
@@ -527,6 +567,7 @@ def gc_versioned_blobs(
         "deleted": len(stale),
         "bytes_freed": freed,
         "dry_run": dry_run,
+        "team_parts_deleted": part_gc["deleted"],
     }
 
 
@@ -545,6 +586,8 @@ def render_site_blobs(
         event/{key}          _read_event      (one per event)
         team/{num}/{year}    _read_team_year  (one per TeamYear with a
                                                known team row)
+        noteworthy_matches/{year}  render_noteworthy (unfiltered, from these
+                                               objects, not DuckDB)
     """
     # Input lists in the objs dicts' natural order, never sorted here:
     # renderers that need a specific order sort internally
@@ -576,6 +619,7 @@ def render_site_blobs(
     payloads: List[Any] = [
         (f"team_years/{year}", _read_team_years(year, year_obj, team_years)),
         (f"events/{year}", _read_events(year_obj, events)),
+        (f"noteworthy_matches/{year}", render_noteworthy(objs)),
     ]
     for event in events:
         payloads.append(

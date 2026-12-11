@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026cancmp between alliance selection and the first playoff match - Statbotics (mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<style>
+  .al-wrap { overflow-x: auto; scrollbar-width: none; }
+  .al-wrap::-webkit-scrollbar { display: none; }
+  .it th.sticky, .it td.sticky { position: sticky; left: 0; background: #fff; }
+  .win-ev { font-weight: 700; }
+  .waiting { max-width: 640px; }
+</style>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div id="cap" class="mk-caption"></div>
+  <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+    <div id="title"></div>
+    <div id="tabs"></div>
+    <div class="panel" id="panel"></div>
+  </div>
+</div>
+<script>
+// State is chosen by the address: #waiting, #alliances, #bracket
+const state = (location.hash || "#alliances").slice(1);
+document.getElementById("hdr").innerHTML = siteHeader();
+document.getElementById("title").innerHTML = eventTitle("2026 FIRST California Northern S...", [
+  { kind: "tba", href: "https://www.thebluealliance.com/event/2026cancmp", aria: "The Blue Alliance: event page" },
+  { kind: "first", href: "https://frc-events.firstinspires.org/2026/cancmp", aria: "FIRST: official event page" },
+  { kind: "webcast", href: "https://www.thebluealliance.com/gameday/2026cancmp", aria: "Webcast: watch live on The Blue Alliance GameDay", live: true },
+]);
+const TABS = ["Insights", "Breakdown", "Bubble Chart", "Qual Matches", "Alliances", "Playoff Matches", "Figures", "Simulation", "SOS"];
+const caption = {
+  waiting: "Mockup, Alliances tab: after Quals 120 (scheduled Sun 04-12 11:54 AM PT), while alliance selection is under way.",
+  alliances: "Mockup, Alliances tab: The Blue Alliance has posted the eight alliances; the playoff schedule is not posted yet.",
+  bracket: "Mockup, Playoff Matches tab: alliances posted, playoff schedule not posted yet.",
+}[state];
+document.getElementById("cap").textContent = caption;
+
+const panel = document.getElementById("panel");
+const activeTab = state === "bracket" ? "Playoff Matches" : "Alliances";
+document.getElementById("tabs").innerHTML = tabsRow(TABS, activeTab);
+
+if (state === "waiting") {
+  panel.innerHTML = `
+    <div class="w-full text-2xl font-bold mb-4">Alliance Insights</div>
+    <div class="state-box waiting">
+      <p class="mb-2"><strong>Alliance selection is next.</strong> Qualification matches are over.</p>
+      <p class="note">The eight alliances appear here a few minutes after The Blue Alliance posts them. Reload the page to check.</p>
+    </div>`;
+} else if (state === "alliances") {
+  const A = DATA.cancmp_alliances;
+  const fmtWin = (v) => (v >= 99.5 ? "&gt;99%" : v < 1 ? "&lt;1%" : Math.round(v) + "%");
+  let rows = A.map((a) => `
+    <tr>
+      <td class="sticky">${a.n}</td>
+      <td><a href="#">${a.teams[0]}</a></td><td><a href="#">${a.teams[1]}</a></td><td><a href="#">${a.teams[2]}</a></td><td></td>
+      <td class="win-ev">${fmtWin(a.win_event)}</td>
+      <td><span class="epa-pill ${pctClass(a.total, P2026, 2.5)}">${Math.round(a.total)}</span></td>
+      <td><span class="epa-pill ${pctClass(a.epas[0], P2026)}">${a.epas[0]}</span></td>
+      <td><span class="epa-pill ${pctClass(a.epas[1], P2026)}">${a.epas[1]}</span></td>
+      <td><span class="epa-pill ${pctClass(a.epas[2], P2026)}">${a.epas[2]}</span></td>
+      <td>0</td><td>&ndash;</td>
+    </tr>`).join("");
+  panel.innerHTML = `
+    <div class="w-full text-2xl font-bold mb-4">Alliance Insights</div>
+    <div class="al-wrap"><table class="it mx-auto">
+      <thead><tr><th class="sticky">Alliance</th><th>Captain</th><th>Pick 1</th><th>Pick 2</th><th>Pick 3</th><th>Win Event</th><th>Total EPA</th><th>Captain EPA</th><th>Pick 1 EPA</th><th>Pick 2 EPA</th><th>Pick 3 EPA</th><th>Record</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`;
+} else {
+  const P = DATA.cancmp_playoffs.slice(0, 4).map((m) => Object.assign({}, m, { rs: null, bs: null, w: null }));
+  panel.innerHTML = `
+    <div class="w-full text-2xl font-bold mb-4">Match Predictions</div>
+    <div>Remember, match predictions are just for fun, you control your own destiny!</div>
+    <p class="note mt-2">The playoff schedule is not posted yet.</p>
+    <div class="w-full my-4" id="table">${matchTable(groupDE8(P), { time: "&ndash;" })}</div>`;
+}
+initTabs();
+</script>
+</body>
+</html>

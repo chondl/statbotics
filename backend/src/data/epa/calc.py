@@ -1,9 +1,12 @@
 from collections import defaultdict
-from typing import Dict
+from typing import Dict, List
 
+from src.data.playoffs import Predictor
+from src.data.playoffs import process_year as process_year_playoffs
 from src.data.utils import objs_type
-from src.db.models import Event, TeamEvent, TeamYear
+from src.db.models import Event, Match, TeamEvent, TeamYear
 from src.models.epa.main import EPA
+from src.types.enums import CompLevel
 from src.utils.utils import get_team_event_key, get_team_year_key
 
 
@@ -44,15 +47,52 @@ def process_year(
 
     # Records TeamEvent EPA stats if no matches played yet.
     #
-    # qual_count is 0 for EVERY offseason team event -- wins.py excludes
-    # offseason matches from records -- so this fallback also fires for
-    # offseason events that did play a full schedule. Run it inside the event's
-    # sandbox so it records that event's evolved fork; outside the sandbox it
-    # would overwrite the fork with the team's frozen season rating and pin
-    # every offseason TeamEvent.epa to its seed.
+    # Run it inside the event's sandbox so an offseason team event records
+    # that event's evolved fork; outside the sandbox it would overwrite the
+    # fork with the team's frozen season rating. (qual_count counts offseason
+    # matches since community round 1, item 15; before that it was 0 for every
+    # offseason team event and this fallback fired for all of them.)
     for team_event in team_events.values():
         with model._sandbox(events[team_event.event]):
             if team_event.qual_count == 0:
                 model.post_record_team(team_event.team, team_event, None)
 
+    # Playoff names, chips, alliances, Win Event: predicted with this model in
+    # its state after the replay (src/data/playoffs.py).
+    objs = process_year_playoffs(objs, make_predictor(model))
+
     return objs
+
+
+def make_predictor(model: EPA) -> Predictor:
+    """The EPA model's own predict_match for any three robots against any
+    three at an event, inside the event's sandbox for offseason events.
+    Returns (red_score, blue_score, red_win_prob)."""
+
+    def predict(event: Event, red: List[int], blue: List[int]):
+        red3 = list(red) + [None] * (3 - len(red))
+        blue3 = list(blue) + [None] * (3 - len(blue))
+        match = Match(
+            key=f"{event.key}_sf1m1",
+            year=event.year,
+            event=event.key,
+            elim=True,
+            comp_level=CompLevel.SEMI,
+            set_number=1,
+            match_number=1,
+            red_1=red3[0],
+            red_2=red3[1],
+            red_3=red3[2],
+            blue_1=blue3[0],
+            blue_2=blue3[1],
+            blue_3=blue3[2],
+            red_dq="",
+            red_surrogate="",
+            blue_dq="",
+            blue_surrogate="",
+        )
+        with model._sandbox(event):
+            win_prob, red_pred, blue_pred = model.predict_match(match, event)
+        return float(red_pred.score), float(blue_pred.score), float(win_prob)
+
+    return predict

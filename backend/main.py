@@ -3,7 +3,7 @@ from typing import Any, Callable, Dict, Optional
 
 from dotenv import load_dotenv  # type: ignore
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pyinstrument import Profiler
@@ -12,7 +12,6 @@ load_dotenv()
 
 # flake8: noqa E402
 from src.api.router import router as api_router
-from src.auth import generate_api_key, get_api_key
 from src.constants import HIST_EPOCH, PROD
 from src.data.router import (
     data_router as data_data_router,
@@ -24,19 +23,21 @@ from src.site.router import router as site_router
 SETUP
 """
 
-app = FastAPI(
-    title="Statbotics REST API",
-    description="The REST API for Statbotics. Please be nice to our servers! If you are looking to do large-scale data science projects, use the CSV exports on the GitHub repo.",
-    version="3.0.0",
-    # dependencies=[Depends(get_api_key)],
-    swagger_ui_parameters={"persistAuthorization": True},
+# The API reference's heading text (item 2). The API needs no key and has no
+# rate limit; the API page explains how to use it.
+API_DESCRIPTION = (
+    "The Statbotics API, served by the Popcorn Penguins mirror of Statbotics. "
+    "No key is needed and there is no rate limit. Fetch a whole event at once "
+    "with /v3/team_events?event=<key>&limit=1000 and "
+    "/v3/matches?event=<key>&limit=1000, and keep a copy of what you fetched. "
+    "More: statbotics.popcornpenguins.com/docs/api"
 )
 
-origins = [
-    "http://localhost:3000",
-    "https://statbotics.io",
-    "https://www.statbotics.io",
-]
+app = FastAPI(
+    title="Statbotics REST API",
+    description=API_DESCRIPTION,
+    version="3.0.0",
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -92,10 +93,13 @@ def _read_hist_epochs() -> Optional[Dict[str, int]]:
 
 @router.get("/info")
 def get_info():
+    from src.data import invariants
     from src.data import main as data_main
     from src.data import trailing
+    from src.google import site_store
     from src.google import storage as gcs_storage
     from src.google import trailing_publish
+    from src.site import home
 
     hist_epochs = _read_hist_epochs()
     try:
@@ -115,15 +119,15 @@ def get_info():
         "SEED_INCOMPLETE": data_main.seed_incomplete,
         "PUBLISH_SKIPPED": data_main.publish_skipped,
         "PARTIAL_SKIPPED": data_main.partial_skipped,
+        # Health checks of the last cycle (item 17): failing invariants by
+        # name, {} when all held, null before the first cycle.
+        "INVARIANTS": invariants.last_results,
+        # "r2" when the R2 mirror is on; "off" in production without the R2
+        # variables; "fake" locally.
+        "R2_MIRROR": site_store.mirror_mode(),
+        # The last home-file publish's error, null when it succeeded.
+        "HOME_FILES_ERROR": home.last_error,
     }
-
-
-@router.get("/generate_key/{counter}")
-def get_generate_key(counter: int, request: Request):
-    origin = request.headers.get("origin", "")
-    if origin not in origins:
-        raise HTTPException(status_code=403, detail="Forbidden")
-    return {"key": generate_api_key(counter)}
 
 
 app.include_router(router, include_in_schema=False)

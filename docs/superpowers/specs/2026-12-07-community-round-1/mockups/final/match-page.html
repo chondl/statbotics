@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playoff Match 4 - 2026 FIRST California Northern State Championship - Statbotics</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<script src="final.js"></script>
+<style>
+  /* from the matches designer's match-page.html */
+  .mh { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 8px; }
+  .mh .arrow { font-size: 30px; color: #3b82f6; width: 40px; text-align: center; }
+  .mh .t { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .sub2 { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; font-size: 16px; color: #4b5563; margin-bottom: 8px; }
+  .side { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 14px; font-size: 15px; }
+  .side.red { background: #ffeeee; color: #b91c1c; } .side.blue { background: #eeeeff; color: #1d4ed8; }
+  .summ { display: flex; justify-content: center; gap: 64px; flex-wrap: wrap; }
+  .summ .col { display: flex; flex-direction: column; align-items: center; }
+  .summ .big { font-size: 30px; display: flex; }
+  .summ .lbl { font-size: 18px; margin-top: 16px; }
+  .vbar { width: 4px; background: #d1d5db; align-self: stretch; }
+  .chg-wrap { display: flex; justify-content: center; gap: 32px; flex-wrap: wrap; }
+  .chg-t { border-collapse: collapse; font-size: 16px; min-width: 300px; }
+  .chg-t th { font-size: 14px; padding: 6px 12px; border-bottom: 2px solid #1f2937; }
+  .chg-t td { padding: 0 12px; height: 40px; text-align: center; font-variant-numeric: tabular-nums; }
+  .chg-t.red td:first-child { background: #ffeeee; } .chg-t.blue td:first-child { background: #eeeeff; }
+  .chg-t td a { color: #3b82f6; text-decoration: underline; }
+  .chg-t caption { font-size: 14px; padding-bottom: 4px; color: #4b5563; }
+  @media (max-width: 767px) {
+    .summ { flex-direction: column; gap: 16px; align-items: center; }
+    .vbar { display: none; }
+    .chg-wrap { gap: 16px; }
+    .chg-t { min-width: 0; width: 100%; font-size: 15px; }
+    .chg-t th, .chg-t td { padding: 0 6px; }
+  }
+  /* from the help designer's match.html: the Summary line carries the help button */
+  .head-row { width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; margin: 32px 0 16px; }
+  .head-row .r { justify-self: end; }
+</style>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div class="w-full h-full p-4">
+    <div class="mh">
+      <a class="arrow" href="#" aria-label="Previous match: Playoff Match 3">&larr;</a>
+      <div class="t">
+        <p class="text-3xl lg:text-4xl">Playoff Match 4</p>
+        <a href="#" class="lg:text-2xl text_link">FIRST California Northern State Champ...</a>
+      </div>
+      <a class="arrow" href="#" aria-label="Next match: Playoff Match 5">&rarr;</a>
+    </div>
+    <div class="sub2">
+      <span>Round 1 &middot; upper bracket</span>
+      <span style="display:inline-flex;gap:8px;align-items:center;white-space:nowrap"><span class="side red">Red: Alliance 3</span><span>vs</span><span class="side blue">Blue: Alliance 6</span></span>
+    </div>
+
+    <div class="w-full flex flex-col items-center">
+      <div class="head-row"><span></span><p class="text-3xl">Summary</p><span class="r" id="help"></span></div>
+      <div class="summ">
+        <div class="col"><div class="big"><span class="text-red-500 font-bold">566</span><span class="mx-2">-</span><span class="text-blue-500">566</span></div>
+          <div class="lbl">Projected Winner: <span class="text-red-500 ml-2">RED</span></div></div>
+        <div class="vbar"></div>
+        <div class="col"><div class="big"><span class="text-red-500">50%</span></div><div class="lbl">Win Probability</div></div>
+        <div class="vbar"></div>
+        <div class="col"><div class="big"><span class="text-red-500">486</span><span class="mx-2">-</span><span class="text-blue-500 font-bold">495</span></div>
+          <div class="lbl">Actual Winner: <span class="text-blue-500 ml-2">BLUE</span></div></div>
+      </div>
+    </div>
+
+    <div class="w-full flex flex-col items-center" id="chg">
+      <p class="text-2xl lg:text-3xl mt-8 mb-4">EPA Change</p>
+      <div class="chg-wrap" id="chgtables"></div>
+    </div>
+
+    <div class="w-full flex flex-col items-center">
+      <p class="text-2xl lg:text-3xl mt-8 mb-4">Match Breakdown</p>
+      <p class="note">(unchanged; continues as today)</p>
+    </div>
+  </div>
+</div>
+<script>
+// Composite of: matches designer's match page (match-page.html, data.js) and the help
+// designer's help button at the right end of the Summary line. No team icons: the match page
+// is not a team list.
+document.getElementById("hdr").innerHTML = siteHeaderFinal("Matches");
+document.getElementById("help").innerHTML = helpBtn();
+function sgn(v) {
+  const cls = v > 0.05 ? "up" : v < -0.05 ? "down" : "flat";
+  const txt = v > 0.05 ? "+" + v.toFixed(1) : v < -0.05 ? "&minus;" + Math.abs(v).toFixed(1) : "0.0";
+  return `<span class="${cls}">${txt}</span>`;
+}
+function tbl(color, label) {
+  const rows = DATA.sf4m1_six.filter((r) => r.color === color).map((r) =>
+    `<tr><td><a href="#">${r.team}</a></td><td>${r.pre.toFixed(1)}</td><td>${r.post.toFixed(1)}</td><td>${sgn(r.chg)}</td></tr>`).join("");
+  return `<table class="chg-t ${color}"><caption>${label}</caption><thead><tr><th>Team</th><th>Before</th><th>After</th><th>Change</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+document.getElementById("chgtables").innerHTML = tbl("red", "Red: Alliance 3, lost 486-495") + tbl("blue", "Blue: Alliance 6, won 495-486");
+// Help panel text: help designer, match page (help-content.md).
+helpPanel("Match", `
+  <p>What Statbotics predicted for this match, and what happened.</p>
+  <p><b>Summary</b> shows the predicted score, the favorite's chance of winning and the final score. A predicted score is three EPAs added up, plus an allowance for penalty points (about 4% in 2026). The chance comes from the gap between predicted scores: in 2026 a 30-point gap meant about 61%, a 100-point gap about 81%. 100% means 99.5% or more, not a certainty.</p>
+  <p><b>Match Breakdown.</b> Each team column is that team's EPA going into the match (for a match not yet played, its EPA today). Predicted adds up the three teams; Actual is the official score. Fouls is penalty points awarded to the alliance. RP1, RP2 and RP3 are the season's bonus ranking points (Energized, Supercharged, Traversal). In those rows Predicted is the chance of earning it and Actual is 1 if the alliance did.</p>
+  <p><b>Colors.</b> Team cells use the key below the table. Predicted and Actual use three times those cut-offs, the level of three such teams together.</p>
+  <p><b>Why EPA can fall after a win.</b> EPA follows points, not wins. In Qual 25 at the 2026 California Northern State Championship, red (6962, 254, 1678) won 617 to 294 but fell far short of its predicted 835, so each red team's EPA dropped 14.2. Blue lost but scored about 100 more than its three EPAs, so each blue team's rose 6.7. <a class="text_link more" href="#">How EPA works</a></p>`);
+</script>
+</body>
+</html>

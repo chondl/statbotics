@@ -128,6 +128,17 @@ class MatchORM(Base, ModelORM):
         JSON, nullable=True, default=None
     )
 
+    """PLAYOFFS (community round 1)"""
+    # The site's playoff naming and grouping, set by src/data/playoffs.py from
+    # the year and the event's playoff type. The public API's match_name keeps
+    # get_match_name (owner choice 13).
+    display_name: MOS = mapped_column(String(40), nullable=True, default=None)
+    playoff_round: MOS = mapped_column(String(12), nullable=True, default=None)
+    bracket: MOS = mapped_column(String(5), nullable=True, default=None)
+    # Alliance chip text ("A3", "DAL"); None for quals and unmatched sides.
+    red_alliance: MOS = mapped_column(String(12), nullable=True, default=None)
+    blue_alliance: MOS = mapped_column(String(12), nullable=True, default=None)
+
 
 _Match = generate_attr_class("Match", MatchORM)
 
@@ -228,6 +239,11 @@ class Match(_Match, Model):
             "set_number": self.set_number,
             "match_number": self.match_number,
             "match_name": get_match_name(self.key),
+            "display_name": self.display_name,
+            "playoff_round": self.playoff_round,
+            "bracket": self.bracket,
+            "red_alliance": self.red_alliance,
+            "blue_alliance": self.blue_alliance,
             "time": self.time,
             "predicted_time": self.predicted_time,
             "status": self.status,

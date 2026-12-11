@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026 Einstein Field - Statbotics (mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<style>
+  .al-wrap { overflow-x: auto; scrollbar-width: none; }
+  .al-wrap::-webkit-scrollbar { display: none; }
+  .it th.sticky, .it td.sticky { position: sticky; left: 0; background: #fff; text-align: left; }
+  .mh { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 8px; }
+  .mh .arrow { font-size: 30px; color: #3b82f6; width: 40px; text-align: center; }
+  .mh .t { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  .sub2 { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; font-size: 16px; color: #4b5563; margin-bottom: 8px; }
+  .side { display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 14px; font-size: 15px; }
+  .side.red { background: #ffeeee; color: #b91c1c; } .side.blue { background: #eeeeff; color: #1d4ed8; }
+</style>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div id="cap" class="mk-caption"></div>
+  <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4" id="page"></div>
+</div>
+<script>
+// State from the address: #playoffs (default), #alliances, #waiting, #finals, #match
+const state = (location.hash || "#playoffs").slice(1);
+document.getElementById("hdr").innerHTML = siteHeader();
+const page = document.getElementById("page");
+const fmtEpa = (v) => (v === null ? "&ndash;" : `<span class="epa-pill ${pctClass(v, P2026)}">${v}</span>`);
+const einsteinLinks = [
+  { kind: "tba", href: "https://www.thebluealliance.com/event/2026cmptx", aria: "The Blue Alliance: event page" },
+  { kind: "first", href: "https://frc-events.firstinspires.org/2026/cmptx", aria: "FIRST: official event page" },
+  { kind: "webcast", href: "https://www.youtube.com/watch?v=MFGaMe0zSA8", aria: "Webcast: recording of Sat 05-02" },
+];
+const EIN_TABS = ["Insights", "Breakdown", "Bubble Chart", "Alliances", "Playoff Matches", "Figures"];
+
+function eventPage(title, links, tabs, active, panelHtml) {
+  page.innerHTML = eventTitle(title, links) + tabsRow(tabs, active) + `<div class="panel">${panelHtml}</div>`;
+  initTabs();
+}
+
+const caps = {
+  playoffs: "Mockup: Einstein 2026. Alliances are the eight division winners; the chip shows the first three letters of the division's name.",
+  alliances: "Mockup: Einstein 2026, Alliances tab after the event. The first column names the division.",
+  waiting: "Mockup: Einstein 2026, Alliances tab on Sat 05-02 while divisions are still playing their finals (three of eight known).",
+  finals: "Mockup: New England District Championship 2026, finals between two division winners: no rounds, Finals only.",
+  match: "Mockup: match page header for Finals 1 at Einstein 2026.",
+};
+document.getElementById("cap").textContent = caps[state];
+
+if (state === "playoffs") {
+  eventPage("2026 Einstein Field", einsteinLinks, EIN_TABS, "Playoff Matches", `
+    <div class="w-full text-2xl font-bold mb-4">Match Predictions</div>
+    <div>Remember, match predictions are just for fun, you control your own destiny!</div>
+    <div><strong>Accuracy: 68.8%</strong></div>
+    <div class="w-full my-4">${matchTable(groupDE8(DATA2.cmptx), {})}</div>`);
+} else if (state === "alliances" || state === "waiting") {
+  let A = DATA2.cmptx_alliances;
+  if (state === "waiting") A = A.filter((a) => ["Archimedes", "Galileo", "Newton"].includes(a.name));
+  const rows = A.map((a) => `
+    <tr>
+      <td class="sticky"><span class="chip-inline" title="${a.name}">${a.name}</span></td>
+      ${a.teams.map((t) => `<td><a href="#">${t}</a></td>`).join("")}
+      ${state === "waiting" ? "" : fmtCells(a)}
+      ${state === "waiting" ? "" : `<td>${a.record}</td>`}
+    </tr>`).join("");
+  function fmtCells(a) {
+    // as today: captain + pick 1 + the larger of pick 2 and pick 3
+    const tot = (a.epas[0] || 0) + (a.epas[1] || 0) + Math.max(a.epas[2] || 0, a.epas[3] || 0);
+    return `<td><span class="epa-pill ${pctClass(tot, P2026, 2.5)}">${Math.round(tot)}</span></td>` +
+      a.epas.map((v) => `<td>${fmtEpa(v)}</td>`).join("");
+  }
+  const head = state === "waiting"
+    ? "<th class='sticky'>Division</th><th>Captain</th><th>Pick 1</th><th>Pick 2</th><th>Pick 3</th>"
+    : "<th class='sticky'>Division</th><th>Captain</th><th>Pick 1</th><th>Pick 2</th><th>Pick 3</th><th>Total EPA</th><th>Captain EPA</th><th>Pick 1 EPA</th><th>Pick 2 EPA</th><th>Pick 3 EPA</th><th>Record</th>";
+  eventPage("2026 Einstein Field", einsteinLinks, state === "waiting" ? ["Insights", "Breakdown", "Bubble Chart", "Alliances", "Figures"] : EIN_TABS, "Alliances", `
+    <div class="w-full text-2xl font-bold mb-4">Alliance Insights</div>
+    <div class="al-wrap"><table class="it mx-auto"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`);
+} else if (state === "finals") {
+  eventPage("2026 New England FIRST District Cha...", [
+    { kind: "tba", href: "#", aria: "The Blue Alliance: event page" },
+    { kind: "first", href: "#", aria: "FIRST: official event page" },
+    { kind: "webcast", href: "#", aria: "Webcast: recording of Sat 04-18" },
+  ], ["Insights", "Breakdown", "Bubble Chart", "Alliances", "Playoff Matches", "Figures"], "Playoff Matches", `
+    <div class="w-full text-2xl font-bold mb-4">Match Predictions</div>
+    <div>Remember, match predictions are just for fun, you control your own destiny!</div>
+    <div><strong>Accuracy: 33.3%</strong></div>
+    <div class="w-full my-4">${matchTable([{ title: "Finals", sub: "&middot; best of three, Newsom against Burns", rows: DATA2.necmp }], {})}</div>`);
+} else {
+  page.innerHTML = `
+    <div class="mh">
+      <a class="arrow" href="#" aria-label="Previous match: Playoff Match 13">&larr;</a>
+      <div class="t"><p class="text-3xl lg:text-4xl">Finals 1</p><a href="#" class="lg:text-2xl text_link">Einstein Field</a></div>
+      <a class="arrow" href="#" aria-label="Next match: Finals 2">&rarr;</a>
+    </div>
+    <div class="sub2"><span>Finals &middot; best of three</span>
+      <span style="display:inline-flex;gap:8px;align-items:center;white-space:nowrap"><span class="side red">Red: Daly</span><span>vs</span><span class="side blue">Blue: Newton</span></span>
+    </div>`;
+}
+</script>
+<style>.chip-inline { font-weight: 600; }</style>
+</body>
+</html>

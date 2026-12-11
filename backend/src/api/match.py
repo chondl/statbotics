@@ -5,6 +5,7 @@ from fastapi import APIRouter, Response
 
 from src.api.query import (
     ascending_query,
+    district_query,
     elim_query,
     event_query,
     limit_query,
@@ -50,6 +51,7 @@ async def get_matches_cached(
     offset: Optional[int] = None,
     site: bool = False,
     no_cache: bool = False,
+    district: Optional[str] = None,
 ) -> Tuple[bool, List[Match]]:
     if not site:
         limit = min(limit or 1000, 1000)
@@ -66,6 +68,7 @@ async def get_matches_cached(
             ascending=ascending,
             limit=limit,
             offset=offset,
+            district=district,
         ),
     )
 
@@ -97,6 +100,7 @@ async def read_matches(
     event: Optional[str] = event_query,
     week: Optional[int] = week_query,
     elim: Optional[bool] = elim_query,
+    district: Optional[str] = district_query,
     metric: Optional[str] = metric_query,
     ascending: Optional[bool] = ascending_query,
     limit: Optional[int] = limit_query,
@@ -112,5 +116,6 @@ async def read_matches(
         ascending=ascending,
         limit=limit,
         offset=offset,
+        district=district,
     )
     return [match.to_dict() for match in matches]

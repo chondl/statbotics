@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team 254 (2026) - Statbotics (mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<style>
+  .ev { display: flex; flex-wrap: wrap; margin: 16px 0; width: 100%; }
+  .ev-left { width: 100%; }
+  .ev-right { width: 100%; }
+  @media (min-width: 1024px) { .ev-left { width: 25%; } .ev-right { width: 75%; padding-left: 16px; } }
+  .epa-card { padding: 4px 8px; border-radius: 4px; color: #f9fafb; font-size: 14px; margin: 4px; display: inline-block; }
+  .yearsel { width: 112px; height: 38px; border: 1px solid #ccc; border-radius: 4px; display: flex; align-items: center;
+    justify-content: space-between; padding: 0 8px; font-size: 16px; }
+  .persp { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: 16px 0; }
+  .persp label { display: flex; align-items: center; gap: 4px; }
+</style>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+    <div class="w-full flex flex-row items-end justify-center mb-4">
+      <div class="yearsel">2026 <span>&#8964;</span></div>
+      <p class="text-2xl lg:text-3xl ml-3">Team 254</p>
+    </div>
+    <div class="w-full flex flex-wrap items-center justify-center mb-4 gap-4 px-2">
+      <div class="text-2xl lg:text-3xl">The Cheesy Poofs</div>
+      <div id="links"></div>
+    </div>
+    <div id="tabs"></div>
+    <div class="panel">
+      <div class="persp"><strong>Perspective:</strong>
+        <label><input type="radio" checked> Team (Green = Team Won Match)</label>
+        <label><input type="radio"> Predicted Winner (Green = Correct Prediction)</label>
+      </div>
+      <div id="events"></div>
+    </div>
+  </div>
+</div>
+<script>
+document.getElementById("hdr").innerHTML = siteHeader();
+document.getElementById("links").innerHTML = quickLinks([
+  { kind: "tba", href: "https://www.thebluealliance.com/team/254/2026", aria: "The Blue Alliance: team page" },
+  { kind: "first", href: "https://frc-events.firstinspires.org/2026/team/254", aria: "FIRST: official team page" },
+]);
+document.getElementById("tabs").innerHTML = tabsRow(["Overview", "Figures"], "Overview");
+
+const C = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728"];
+function cards(s) {
+  return `<span class="epa-card" style="background:${C[0]}">Auto: <strong>${s.auto.toFixed(1)}</strong></span>` +
+    `<span class="epa-card" style="background:${C[1]}">Teleop: <strong>${s.teleop.toFixed(1)}</strong></span>` +
+    `<span class="epa-card" style="background:${C[2]}">Endgame: <strong>${s.endgame.toFixed(1)}</strong></span>` +
+    `<span class="epa-card" style="background:${C[3]}">Total: <strong>${s.end.toFixed(1)}</strong></span>`;
+}
+function signed(v) {
+  return v > 0 ? `<span class="up">+${v.toFixed(1)}</span>` : `<span class="down">&minus;${Math.abs(v).toFixed(1)}</span>`;
+}
+function section(name, week, s, rows, extra) {
+  const quals = rows.filter((r) => r.name.startsWith("Quals"));
+  const po = rows.filter((r) => !r.name.startsWith("Quals"));
+  const me = 254;
+  const al = po.length ? (po[0].red.includes(me) ? po[0].ra : po[0].ba) : null;
+  const rec = s.w !== undefined ? `<div>Record: <strong>${s.w}-${s.l}-${s.t}</strong></div>` : "";
+  return `
+  <div class="ev">
+    <div class="ev-left">
+      <div class="flex flex-col mb-2"><a href="#" class="text_link text-xl">${name}</a>${week}</div>
+      <div class="flex flex-col mb-2">
+        <div>Rank: <strong>${s.rank} of ${s.n}</strong></div>${rec}
+        <div>EPA: <strong>${s.start.toFixed(1)} &rarr; ${s.end.toFixed(1)}</strong> (${signed(s.end - s.start)})</div>
+        ${extra || ""}
+      </div>
+      <div class="flex flex-row flex-wrap mb-2">${cards(s)}</div>
+    </div>
+    <div class="ev-right">${matchTable(
+      [
+        { title: "Qualifications", rows: quals },
+        { title: "Playoffs", sub: al ? `&middot; Alliance ${al}` : "", rows: po },
+      ],
+      { me, chg: true }
+    )}</div>
+  </div>`;
+}
+document.getElementById("events").innerHTML =
+  section("FIRST California Northern State Championship", "Week 6", DATA.t254_cancmp_summary, DATA.t254_cancmp) +
+  section("Chezy Champs", "Offseason", DATA.t254_cc_summary, DATA.t254_cc);
+initTabs();
+</script>
+</body>
+</html>

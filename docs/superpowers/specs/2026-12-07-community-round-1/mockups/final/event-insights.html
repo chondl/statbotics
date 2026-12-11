@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026 FIRST California Northern State Championship - Statbotics (composite mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<link rel="stylesheet" href="final.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+<script src="final.js"></script>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+ <div id="hdr"></div>
+ <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+  <div id="title"></div>
+  <div id="tabs"></div>
+  <div class="w-full flex-grow pt-4 px-4 shadow">
+   <div class="w-full flex flex-col justify-center items-center">
+    <div class="w-full md:w-fit md:max-w-full text-sm mb-4">
+     <div id="titlebar"></div>
+     <div class="h-2"></div>
+     <div class="overflow-x-scroll overflow-y-hidden scrollbar-hide">
+      <div class="text-sm"><table>
+       <thead class="border-b-2 border-gray-800"><tr id="head"></tr></thead>
+       <tbody id="rows"></tbody>
+      </table></div>
+     </div>
+     <div class="w-full flex flex-wrap justify-center items-center text-xs mt-4"><p class="text-sm">Key (Percentile):</p><div class="flex"><span class="text-red-700 bg-red-100 p-1 ml-2 rounded lg:rounded-lg">0 - 25</span><span class="text-gray-800 p-1 ml-2 rounded">25 - 75</span><span class="text-green-800 bg-green-50 p-1 ml-2 rounded lg:rounded-lg">75 - 90</span><span class="text-green-800 bg-green-100 p-1 ml-2 rounded lg:rounded-lg">90 - 99</span><span class="text-blue-800 bg-blue-200 p-1 ml-2 rounded lg:rounded-lg">99 - 100</span></div></div>
+    </div>
+   </div>
+  </div>
+ </div>
+</div>
+<script>
+// Real data (from the help designer's mockup): 2026cancmp team events from the mirror's API,
+// the first 10 of 60 teams in the default order (Rank); season percentiles from /v3/year/2026.
+// Fields: team, name, Rank, Ranking Score, Normalized EPA, EPA, Auto, Teleop, Endgame,
+// Energized RP EPA, Supercharged RP EPA, Traversal RP EPA, Record, RPs.
+const R = [[254,"The Cheesy Poofs",1,"5.00",1975,343.4,73.1,183.2,87.2,0.72,0.96,-0.34,"12-0-0",60],
+[9470,"Ctrl-Alt-Defeat",2,"4.58",1830,253.7,53.9,140.4,59.5,0.64,0.72,-0.34,"11-1-0",55],
+[1323,"MadTown Robotics",3,"4.73",1930,315.3,71.7,178.5,65.1,0.81,1.01,-0.34,"10-1-0",52],
+[6036,"Peninsula Robotics",4,"4.25",1727,189.6,43.7,106.5,39.4,0.74,0.32,-0.34,"11-1-0",51],
+[3045,"Gear Gremlins",5,"3.92",1745,201,39.7,107.6,53.6,0.59,0.31,-0.34,"9-3-0",47],
+[1678,"Citrus Circuits",6,"3.92",1864,274.3,63.5,150.4,60.5,0.81,0.88,-0.34,"9-3-0",47],
+[972,"Iron Claw",7,"3.92",1695,169.6,23.6,98,47.9,0.65,0.31,-0.34,"9-3-0",47],
+[8,"Paly Robotics",8,"3.75",1671,151,27.1,87.8,36.1,0.66,0.13,-0.34,"8-4-0",45],
+[581,"Blazing Bulldogs",9,"3.67",1760,209.9,44.1,117.9,47.9,0.67,0.5,-0.34,"8-4-0",44],
+[2813,"Gear Heads",10,"3.58",1704,175.2,27.6,97.7,49.9,0.49,0.32,-0.34,"8-4-0",43]];
+const P = {total:[22.43,71.16,126.21,230.66],auto:[5.57,14.17,24.74,52.65],tele:[10.02,37.8,69.31,127.87],end:[5.88,18.66,33.11,58.4]};
+const C = ["text-red-700 bg-red-100","text-gray-800","text-green-800 bg-green-50","text-green-800 bg-green-100","text-blue-800 bg-blue-200"];
+const epaC = (v,p) => v<p[0]?C[0]:v<p[1]?C[1]:v<p[2]?C[2]:v<p[3]?C[3]:C[4];
+const rpC = (v) => v<0.5?C[1]:v<0.75?C[2]:v<=1?C[3]:C[4];
+
+document.getElementById("hdr").innerHTML = siteHeaderFinal("Events");
+document.getElementById("title").innerHTML = eventTitle("2026 FIRST California Northern S...", [
+  { kind: "tba", href: "https://www.thebluealliance.com/event/2026cancmp", aria: "The Blue Alliance: event page" },
+  { kind: "first", href: "https://frc-events.firstinspires.org/2026/cancmp", aria: "FIRST: official event page" },
+  { kind: "webcast", href: "https://www.youtube.com/watch?v=NQUe8VRXmwk", aria: "Webcast: recording of Sun 04-12" },
+]);
+// ?tab=Playoff%20Matches selects another tab in the row only (for the picture of the scrolled tab row).
+document.getElementById("tabs").innerHTML = tabsRow(
+  ["Insights", "Breakdown", "Bubble Chart", "Qual Matches", "Alliances", "Playoff Matches", "Figures", "Simulation", "SOS"],
+  new URLSearchParams(location.search).get("tab") || "Insights");
+document.getElementById("titlebar").innerHTML = tableTitleBar("Team Insights");
+const HEAD = ["Number","Name","Rank","Ranking Score","Normalized EPA","EPA","Auto EPA","Teleop EPA","Endgame EPA","Energized RP EPA","Supercharged RP EPA","Traversal RP EPA","Record","RPs"];
+document.getElementById("head").innerHTML =
+  `<th class="posh px-1 md:px-2 py-2" title="Position in this list as sorted and filtered">#</th>` +
+  HEAD.map((h) => `<th class="px-1 md:px-2 py-2">${h}</th>`).join("");
+const cell = (x) => `<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center">${x}</div></td>`;
+const vchip = (v,c) => `<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center"><div class="${c} w-12 px-2 py-1 rounded-lg">${v}</div></div></td>`;
+document.getElementById("rows").innerHTML = R.map((r,i) => `<tr class="text-center h-14 md:hover:bg-blue-100">
+  <td class="py-2"><div class="poscell">${i+1}</div></td><td class="py-2">${numCell(r[0])}</td>
+  <td class="py-2"><div class="mx-auto h-full flex justify-center items-center text-sm w-24 md:w-32"><a class="text_link" href="#">${r[1]}</a></div></td>
+  ${cell(r[2])}${cell(r[3])}${cell(r[4])}${vchip(r[5],epaC(r[5],P.total))}${vchip(r[6],epaC(r[6],P.auto))}${vchip(r[7],epaC(r[7],P.tele))}${vchip(r[8],epaC(r[8],P.end))}
+  ${vchip(r[9],rpC(r[9]))}${vchip(r[10],rpC(r[10]))}${vchip(r[11],rpC(r[11]))}${cell(r[12])}${cell(r[13])}</tr>`).join("");
+
+// Help panel text: help designer, event page, Insights tab, with "Normalized EPA" as the one label.
+helpPanel("Team Insights", `
+  <p>Every team at this event, with its EPA after its latest match here (or today, before the event starts).</p>
+  <p><b>Rank</b> is the official ranking. It orders teams by ranking points (RPs), not by EPA. At the 2026 California Northern State Championship, Ctrl-Alt-Defeat (9470) ranked 2nd with an EPA of 253.7, and Citrus Circuits (1678) 6th with 274.3.</p>
+  <p><b>Ranking Score</b> is RPs per qualification match. It skips matches where a team was disqualified, so it can be higher than the official figure. <b>Record</b> and <b>RPs</b> count qualification matches only.</p>
+  <p><b>EPA</b> (Expected Points Added) estimates how many points a team adds to its alliance's score in a typical match, leaving out penalty points. Add three EPAs to get an alliance's predicted score. <a class="text_link more" href="#">How EPA works</a></p>
+  <p><b>Normalized EPA</b> puts EPA on a scale that is the same every season: 1500 is about average, 1800 about the top 1%. <a class="text_link more" href="#">Normalized EPA</a></p>
+  <p><b>RP columns</b> (Energized RP, Supercharged RP, Traversal RP) show how much a team helps its alliance earn each bonus ranking point. They are not chances. Add the three partners' values: 0.5 means about a 50% chance, 1.0 about 88%, 0 about 12%.</p>
+  <p><b>Yellow rows</b> are teams at their first event of the season, before rankings exist. Their EPA is a projection from past seasons.</p>`);
+</script>
+</body>
+</html>

@@ -87,6 +87,14 @@ class TeamYearORM(Base, ModelORM):
     district_epa_percentile: MOF = mapped_column(Float, nullable=True, default=None)
     district_team_count: MOI = mapped_column(Integer, nullable=True, default=None)
 
+    # California district half, "norcal" | "socal", from the location tables
+    # (src/data/locations.py); None outside the California district and
+    # before 2026. Ranked among the half's team-years like the district rank.
+    ca_half: MOS = mapped_column(String(10), nullable=True, default=None)
+    ca_half_epa_rank: MOI = mapped_column(Integer, nullable=True, default=None)
+    ca_half_epa_percentile: MOF = mapped_column(Float, nullable=True, default=None)
+    ca_half_team_count: MOI = mapped_column(Integer, nullable=True, default=None)
+
     """MATCHES (JSON list of compact match entries)"""
     team_matches: Mapped[Optional[List[Any]]] = mapped_column(
         JSON, nullable=True, default=None
@@ -120,6 +128,7 @@ class TeamYear(_TeamYear, Model):
             "country": self.country,
             "state": self.state,
             "district": self.district,
+            "ca_half": self.ca_half,
             "rookie_year": self.rookie_year,
             "epa": {
                 "total_points": self.epa,
@@ -162,6 +171,13 @@ class TeamYear(_TeamYear, Model):
                 "winrate": self.winrate,
             },
         }
+
+        if self.ca_half is not None:
+            clean["epa"]["ranks"]["ca_half"] = {
+                "rank": self.ca_half_epa_rank,
+                "percentile": self.ca_half_epa_percentile,
+                "team_count": self.ca_half_team_count,
+            }
 
         bd = clean["epa"]["breakdown"]
         bd["total_points"] = self.epa

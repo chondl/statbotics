@@ -17,7 +17,7 @@ from typing import Any, Dict, List
 
 from src.constants import HIST_EPOCH
 from src.data import trailing
-from src.google import storage
+from src.google import site_store, storage
 from src.google.publish import Manifest, historical_key
 from src.google.year_path import effective_hist_epoch, year_from_path
 
@@ -49,9 +49,12 @@ def _shadowing_keys(manifest: Manifest, year: int) -> List[str]:
 def _upload_all(bucket: Any, epoch: int, rendered: Dict[str, bytes]) -> None:
     def upload(item: Any) -> None:
         path, data = item
-        blob = bucket.blob(historical_key(epoch, path))
+        key = historical_key(epoch, path)
+        blob = bucket.blob(key)
         blob.cache_control = storage.IMMUTABLE_CACHE
         blob.upload_from_string(data, "application/octet-stream")
+        # The R2 copy; a failed write raises before the epoch switch.
+        site_store.mirror_put(key, data, storage.IMMUTABLE_CACHE)
 
     with ThreadPoolExecutor() as executor:
         list(executor.map(upload, rendered.items()))

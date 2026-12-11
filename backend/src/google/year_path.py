@@ -19,12 +19,15 @@ _YEAR_PATTERNS = [
     re.compile(r"^parquet/(\d{4})/"),
     # team/{num}/Y — exactly three segments, Y four digits.
     re.compile(r"^team/[^/]+/(\d{4})$"),
+    # icons/Y/{start}: fixed icon files, one per season and team part.
+    re.compile(r"^icons/(\d{4})/\d+$"),
 ]
 
 
 def year_from_path(path: str) -> Optional[int]:
     """The season a logical blob path belongs to, or None for paths with no
-    year (team/{num}, teams/all, events/all, upcoming_matches…, …)."""
+    year (team/{num}, teams/all, events/all, upcoming_matches…, home/listing,
+    home/live, manifest/teams/{start}, …)."""
     for pattern in _YEAR_PATTERNS:
         match = pattern.match(path)
         if match:

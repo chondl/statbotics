@@ -5,9 +5,57 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 > **This is the `cph-staging` branch — what runs in production (the mirror).**
 > Its architecture differs from the `cph-master`/upstream line: **no database** —
 > DuckDB-over-Parquet serving in a single Cloud Run container, plus offseason
-> support and a read-triggered freshness ping. For how and *when* EPA recomputes
+> support and a five-minute refresh tick (the read-triggered freshness ping
+> stays only for the frontend deployed before community round 1). For how and *when* EPA recomputes
 > and data refreshes in production, read
 > [`docs/superpowers/rig/DATA-REFRESH.md`](../docs/superpowers/rig/DATA-REFRESH.md).
+
+## Tenet: pages read only static files
+
+A page of the site reads only static files served by Cloudflare. No page asks
+the mirror's server for data and no page has a fallback to it; no Cloudflare
+Worker runs on a request a page makes. The only exceptions are the filtered
+Noteworthy and filtered Upcoming Matches tabs (the `/v3/site/noteworthy_matches`
+and `/v3/site/upcoming_matches` routes with a filter), a list of two that a
+frontend test keeps from growing. The public API is outside the rule. See the
+repository's [CLAUDE.md](../CLAUDE.md#tenet-pages-read-only-static-files).
+
+For the backend this means: **every file a page reads is written by the
+pipeline**, for every kind of season it is listed for in
+`tests/data/prepared_files.json`, and reaches R2 through `site_store`. A new
+prepared file is added to that list, to the path grammar
+(`src/google/year_path.py`, `tests/data/year_from_path_vectors.json`), and to
+`render_site_blobs` for past and trailing years; `tests/test_rollover_rehearsal.py`
+then proves it is written and resolvable at three dates of the season's turn.
+Never add a `/v3/site` route for a page to read.
+
+### Publishing to R2 (`src/google/site_store.py`)
+
+- Google's storage stays the pipeline's store and keeps its layout
+  (`manifest.json` schema 1 with the full `blobs` map, `v2/…`, `hist/…`): the
+  frontend deployed before the round reads it.
+- Every site-read object written to Google's storage (`v2/…` except Parquet,
+  `hist/…`, `home/…`, `icons/…`) is mirrored at the same point with
+  `mirror_put` (key + `.bin`); deletes with `mirror_delete`. Fixed-name files
+  go through `put_fixed`/`get_fixed`. A fixed-name file (`put_fixed`,
+  `icons.write_icon_files`) is skipped when Google's copy already holds its
+  bytes, so it is written to R2 **before** Google: a failed R2 write leaves
+  Google's copy old and the next attempt writes both. Writing Google first
+  left the two stores apart for good.
+- A reprocess job made by `make reprocess-year` carries `SERVICE_R2_MIRROR`
+  (the service's `/info` `R2_MIRROR`); `reprocess_year` refuses to start
+  when that is `r2` and the job's own mirror is not.
+- `update_manifest` writes the R2 index after `manifest.json`: team part files
+  (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
+  then `manifest.bin` (schema 2) last.
+- A failed mirror write raises `MirrorWriteError` before either index.
+- Mode: `r2` with `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+  `R2_BUCKET`; `off` in production without them; `fake` (in memory,
+  `site_store.FAKE`) in tests and local runs. Tests never reach Google or
+  Cloudflare: `tests/conftest.py` refuses a real Google client and resets the
+  fake mirror for every test.
+- The current season is read as `constants.CURR_YEAR` at call time on the
+  publishing path, so tests can set it.
 
 ## Commands (run from `backend/`)
 
@@ -220,10 +268,12 @@ else; `post_record_team` gets `ty=None` so `TeamYear` is never stamped.
 Containment lives in `src/data/epa/agg.py` — see the
 [design spec](../docs/superpowers/specs/2026-07-30-per-event-offseason-epa-design.md).
 
-> **Gotcha — `team_event.qual_count == 0` for EVERY offseason team event**,
-> including ones that played a full schedule, because `src/data/wins.py`
-> excludes offseason matches from records. Anything gated on "no matches
-> played yet" therefore fires for offseason events that *did* play. This bit
+> **History — until community round 1, `team_event.qual_count == 0` for EVERY
+> offseason team event**, because `src/data/wins.py` excluded offseason
+> matches from records. It now counts them for the team event's own record
+> (never the season record), so `qual_count` is real at offseason events.
+> Anything gated on "no matches played yet" used to fire for offseason events
+> that *did* play. This bit
 > the sandbox once: `calc.py`'s trailing `post_record_team` fallback ran
 > outside the sandbox and overwrote every offseason `TeamEvent.epa` with the
 > team's frozen season rating, while `epa_mean`/`epa_max` still showed the
@@ -317,8 +367,94 @@ Offseason typing already keeps them out of season standings and out of the
 
 See `src/data/CLAUDE.md` for the query and instructions.
 
+## Teams and location: NorCal / SoCal, coordinates, team icons
+
+**Location tables are code.** `scripts/make_location_tables.py YEAR` (or
+`--live`) writes `src/data/locations/{year}.json`: each California FRC team's
+half (`norcal` / `socal`), each California district event's half, and every
+event's coordinates. Sources: FIRST's team and event search
+(`es02.firstinspires.org/{teams,events}/_search`, no key, undocumented),
+TBA's `/events/{year}` (`TBA_AUTH_KEY`), and the Census 2020 ZCTA table
+checked in at `scripts/data/ca_zcta_2020.csv` (remade by
+`scripts/make_ca_zcta_table.py`). The answers it read go to
+`src/data/locations/evidence/{year}/`; `--from-evidence` remakes a table
+without fetching, and the tests check the committed tables equal that remake
+byte for byte. An answer of an unknown shape raises `ShapeError` and nothing
+is written. The weekly workflow `.github/workflows/location-tables.yml` opens
+a pull request when a live season's table would change. The running mirror
+only reads the tables (`src/data/locations.py`); there is no table, so no
+half, before 2026.
+
+- `ca_half` is set on `TeamYear` (California district team-years only) and
+  `Event` right after the TBA step, so `agg.py` ranks the halves
+  (`ca_half_epa_rank`, `…_percentile`, `…_team_count`; `epa.ranks.ca_half` in
+  `to_dict`, absent when there is no half). `Team.ca_half`, `city` and
+  `postal_code` are set by `refresh_teams` (the half from the newest table
+  listing the team).
+- `district=norcal|socal` means `district == "ca" AND ca_half == value` in
+  `/v3/teams`, `/v3/team_years`, `/v3/events`; team events and matches join
+  through the event (`/v3/matches` takes `district` too); the site's Matches
+  filter (`_event_filters`) likewise. A season whose Parquet predates
+  `ca_half` answers no rows.
+- Health checks: `ca_team_without_half`, `listed_event_without_coordinates`
+  (`location_invariants`). FIRST does not list every offseason event; one
+  placed by TBA's city alone can stay without coordinates (11 of 362 in 2026,
+  misspelt cities among them).
+
+**Team icons** (`src/data/avatars.py`, `src/google/icons.py`). Avatars come
+from TBA's `/event/{key}/team_media` (one request per event) and
+`/team/frc{n}/media/{year}` for teams at no event, through
+`read_tba.get_media` (no pickle cache). Each is checked (PNG or JPEG — 2 of
+59 at 2026cascmp are JPEG — 40 x 40, at most 64 KB) and saved again as
+lossless WebP, exact pixels, no metadata; `white` flags under 8% ink on
+white. Icon files `icons/{year}/{start}` (one per `TEAM_PART_STARTS` entry,
+`public, max-age=86400`) are written to GCS and `site_store.mirror_put` only
+when their bytes change. A team without an avatar takes its latest earlier
+season's icon; seasons before 2018 take 2018's; packed B-team ids take their
+team's. ETags and converted avatars per answer: `state/avatars/{year}`; last
+full fetch per season: `state/avatars/last_full`.
+
+**Season prep:** make the new season's location table
+(`python backend/scripts/make_location_tables.py YEAR`, `TBA_AUTH_KEY` set)
+once TBA and FIRST list its events, and check FIRST's California district
+rule (the county line) and both championship rosters against it.
+
 ## GCS / Deployment
 
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.
 - GCS buckets: `site_v1` (prod), `site_dev_v1` (dev). The frontend reads from these buckets first, falling back to the site API.
 - Set env var `PROD=True` to select the production bucket and backend URL.
+
+## Event data: playoffs, alliances, Win Event (community round 1)
+
+- **One owner for playoff rules: `src/data/playoffs.py`.** It runs every cycle at
+  the end of the EPA replay (`src/data/epa/calc.py`, which hands it the model as a
+  predictor) and sets each match's `display_name`, `playoff_round`, `bracket` and
+  alliance chips (`red_alliance`/`blue_alliance`), each team event's
+  `elim_alliance`/`is_captain`, and the event's `win_event` and
+  `round_1_predictions`. `_read_event` adds the event file's `alliances`,
+  `playoff_groups` and `round_1_predictions` from it. The public API's
+  `match_name` and `status_str` keep today's values (owner choice 13); the site
+  reads `display_name` and `display_status_str`.
+- **The alliance list is stored on the event** (`Event.alliances`, TBA's order,
+  number = list position) and carried across cycles that do not re-read it.
+  `read_tba.get_event_alliances` answers `True` for "keep what you have" (a 304 or
+  an unreadable answer), else the list or `None`. TBA's partial list during
+  selection has only `picks`; 2026isios kept no `name` even after the event.
+- **Partial cycles read an active event's rankings and alliances before the
+  matches shortcut**, and apply them even when matches are unchanged. Skipping on
+  matches alone left alliances unread until the playoff schedule arrived and ranks
+  one cycle behind TBA. The gate also probes alliances at events with no
+  qualification matches (division-alliance events stay Upcoming until their first
+  playoff match).
+- **`TeamEvent.epa_pre_elim` is the last played qualification match's post EPA**
+  (it was that match's pre EPA, one match early).
+- **Tests replay TBA**: `tests/fake_tba.py` serves recorded answers from
+  `tests/data/tba/` by path (README there gives the fetch dates); the conftest
+  fails any test that reaches TBA. To record more, fetch with the
+  `TBA_AUTH_KEY` environment variable in the `X-TBA-Auth-Key` header and note
+  the date in that README.
+- **Event-data health checks** (`src/data/invariants_event.py`, registered by
+  `src/data/invariants.py`):
+  `live_event_past_end_not_completed`, `played_team_without_record`,
+  `playoff_team_without_alliance`, `epa_pre_elim_mismatch`.

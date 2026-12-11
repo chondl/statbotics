@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Playoff Matches - 2026 FIRST California Northern State Championship - Statbotics (mockup)</title>
+<link rel="stylesheet" href="site.css">
+<link rel="stylesheet" href="mock.css">
+<script src="data.js"></script>
+<script src="mock.js"></script>
+</head>
+<body>
+<div class="min-h-screen flex flex-col bg-white text-gray-800">
+  <div id="hdr"></div>
+  <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
+    <div id="title"></div>
+    <div id="tabs"></div>
+    <div class="panel">
+      <div class="w-full text-2xl font-bold mb-4">Match Predictions</div>
+      <div>Remember, match predictions are just for fun, you control your own destiny!</div>
+      <div><strong>Accuracy: 62.5%</strong></div>
+      <div class="w-full my-4" id="table"></div>
+    </div>
+  </div>
+</div>
+<script>
+document.getElementById("hdr").innerHTML = siteHeader();
+document.getElementById("title").innerHTML = eventTitle("2026 FIRST California Northern S...", [
+  { kind: "tba", href: "https://www.thebluealliance.com/event/2026cancmp", aria: "The Blue Alliance: event page" },
+  { kind: "first", href: "https://frc-events.firstinspires.org/2026/cancmp", aria: "FIRST: official event page" },
+  { kind: "webcast", href: "https://www.youtube.com/watch?v=NQUe8VRXmwk", aria: "Webcast: recording of Sun 04-12" },
+]);
+document.getElementById("tabs").innerHTML = tabsRow(
+  ["Insights", "Breakdown", "Bubble Chart", "Qual Matches", "Alliances", "Playoff Matches", "Figures", "Simulation", "SOS"],
+  "Playoff Matches"
+);
+document.getElementById("table").innerHTML = matchTable(groupDE8(DATA.cancmp_playoffs), {});
+initTabs();
+</script>
+</body>
+</html>

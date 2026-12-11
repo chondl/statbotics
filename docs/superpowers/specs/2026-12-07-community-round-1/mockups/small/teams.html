@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teams - Statbotics (mockup: NorCal and SoCal in the District filter)</title>
+<link rel="stylesheet" href="site.css">
+<style>
+  .rs { position: relative; display: flex; align-items: center; height: 38px; border: 1px solid hsl(0, 0%, 80%);
+        border-radius: 4px; background: #fff; box-sizing: border-box; }
+  .rs.open { border-color: #2684ff; box-shadow: 0 0 0 1px #2684ff; }
+  .rs .v { flex: 1; min-width: 0; padding: 2px 8px; white-space: nowrap; overflow: hidden;
+           text-overflow: ellipsis; color: #a0aec0; }
+  .rs .v.set { color: #2d3748; }
+  .rs .sep { width: 1px; align-self: stretch; margin: 8px 0; background: hsl(0, 0%, 80%); }
+  .rs .chev { padding: 8px; color: hsl(0, 0%, 80%); display: flex; }
+  .rs.open .chev { color: hsl(0, 0%, 40%); }
+  .menu { position: absolute; top: 100%; left: 0; width: 100%; margin-top: 8px; z-index: 9999; background: #fff;
+          border-radius: 4px; box-shadow: 0 0 0 1px hsla(0, 0%, 0%, 0.1), 0 4px 11px hsla(0, 0%, 0%, 0.1); }
+  .menu ul { max-height: 300px; overflow-y: auto; padding: 4px 0; }
+  .menu li { padding: 8px 12px; color: #2d3748; cursor: default; }
+  .menu li.sel { background: #2684ff; color: #fff; }
+  .menu li.new:not(.sel) { background: #deebff; }
+  .ann { font-size: 12px; color: #6b7280; text-align: center; margin: -8px 0 12px; }
+  /* Tab row at phone width: each tab fits its words, the row scrolls sideways, cut-off edges fade */
+  .tabwrap { position: relative; }
+  .tabfade { display: none; }
+  @media (max-width: 767px) {
+    .tabrow { position: relative; overflow-x: auto; scrollbar-width: none; }
+    .tabrow::-webkit-scrollbar { display: none; }
+    .tabrow > div { flex-shrink: 0; }
+    .tabrow button { width: auto; padding-left: 12px; padding-right: 12px; white-space: nowrap; }
+    .tabfade { position: absolute; top: 0; bottom: 0; width: 24px; pointer-events: none; z-index: 1; }
+    .tabfade.l { left: 0; background: linear-gradient(to right, #fff, rgba(255,255,255,0)); }
+    .tabfade.r { right: 0; background: linear-gradient(to left, #fff, rgba(255,255,255,0)); }
+    .tabfade.on { display: block; }
+  }
+</style>
+</head>
+<body>
+<div id="__next"><div><div class="min-h-screen flex flex-col bg-white text-gray-800">
+<div class="w-full flex flex-col shadow-md text-gray-100" style="background:#343A40">
+  <div class="body-font sticky top-0 z-50 px-4 py-3 flex">
+    <a class="flex items-center gap-2 text-xl font-thin mr-8" href="#"><img alt="logo" width="30" height="30" src="circ_favicon.ico">Statbotics</a>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Teams</a></div>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Events</a></div>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin"><a href="#">Matches</a></div>
+    <div class="hidden md:flex items-center ml-4 text-base text-gray-300 font-thin">Misc</div>
+    <div class="flex-grow"></div>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">API</a></div>
+    <div class="hidden md:flex items-center text-base text-gray-300 font-thin mr-4"><a href="#">Blog</a></div>
+    <div class="flex items-center mr-4 text-gray-300"><svg viewBox="0 0 16 16" height="1em" width="1em" fill="currentColor"><path d="M3 9.5a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3zm5 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3z"></path></svg></div>
+    <div class="hidden md:flex items-center gap-2 font-thin text-gray-800"><div class="w-60 text-xs mr-2" id="search"></div></div>
+    <div class="md:hidden flex ml-auto items-center"><svg viewBox="0 0 512 512" class="w-6 h-6" fill="currentColor"><path d="M32 96v64h448V96H32zm0 128v64h448v-64H32zm0 128v64h448v-64H32z"></path></svg></div>
+  </div>
+</div>
+
+<div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4"><div class="w-full h-full flex-grow flex flex-col">
+  <div class="w-full flex flex-row items-end justify-center mb-4">
+    <div class="w-28" id="year"></div>
+    <p class="text-2xl lg:text-3xl ml-3">Teams</p>
+  </div>
+  <div class="w-full flex-grow flex flex-col">
+    <div class="tabwrap"><div class="tabfade l"></div><div class="tabfade r"></div>
+    <div class="tabrow w-full flex flex-row text-sm md:text-base overflow-x-scroll md:overflow-x-auto scrollbar-hide">
+      <div data-selected><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Insights</button></div>
+      <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Breakdown</button></div>
+      <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Bubble Chart</button></div>
+      <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Figures</button></div>
+      <div class="flex-grow border-b-[1px] border-gray-200"></div></div>
+    </div>
+    <div class="w-full flex-grow pt-4 px-4 shadow">
+      <div class="w-full flex flex-col justify-center items-center">
+        <div class="flex items-center justify-center"><div class="flex flex-row flex-wrap items-end justify-center" id="filters"></div></div>
+        <div class="w-full md:w-fit md:max-w-full text-sm mb-4">
+          <div class="w-full px-2 py-1 flex items-center justify-center"><div class="flex-grow"><div class="text-lg text-gray-800">Team Insights</div></div></div>
+          <div class="h-2"></div>
+          <div class="overflow-x-scroll overflow-y-hidden scrollbar-hide"><div class="text-sm"><table>
+            <thead class="border-b-2 border-gray-800"><tr id="head"></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <div class="w-full h-10 flex items-center justify-center gap-2 mt-4 text-xs" id="pager"></div>
+          </div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div></div>
+
+<footer class="w-full border-t border-gray-300 text-gray-600 text-center pt-3 pb-2">
+  <div class="h-4 sm:h-5 lg:h-6 flex justify-center items-center gap-1 text-xs sm:text-sm lg:text-base">Powered by <a class="text-blue-500" href="#">The Blue Alliance</a><img alt="TBA" src="tba.png" class="h-4 sm:h-5 lg:h-6 mx-1">| Sponsored by <img alt="WCP" src="wcp.png" class="ml-1 h-4 sm:h-5 lg:h-6"></div>
+</footer>
+</div></div></div>
+
+<script>
+// Real 2026 data from the mirror: the ten NorCal teams with the highest EPA, of 141.
+const DATA = {"north":[[254,"The Cheesy Poofs",2,1950,327.8,78.4,169.7,79.6,0.71,0.85,-0.34,"65-6-0",0.915],[1323,"MadTown Robotics",3,1921,309.9,73.8,169.5,66.6,0.82,1.06,-0.34,"69-4-0",0.945],[1678,"Citrus Circuits",13,1872,279.7,59.8,148.3,71.6,0.83,0.72,-0.34,"61-9-0",0.871],[9470,"Ctrl-Alt-Defeat",14,1871,278.9,61.4,148.1,69.4,0.65,0.79,-0.28,"60-13-0",0.822],[581,"Blazing Bulldogs",30,1826,251.3,56.6,126.5,68.1,0.69,0.54,-0.34,"47-19-0",0.712],[604,"Quixilver",46,1780,222.5,43.3,123.6,55.5,0.65,0.43,-0.34,"47-16-0",0.746],[3045,"Gear Gremlins",57,1766,213.7,48.4,114.2,51.1,0.6,0.4,-0.34,"43-20-0",0.682],[4698,"Raider Robotics",79,1748,202.5,48.8,104.9,48.9,0.6,0.25,-0.34,"36-25-0",0.59],[5940,"BREAD",81,1747,202.1,42.2,94.7,65.2,0.68,0.4,-0.34,"57-13-0",0.814],[2813,"Gear Heads",82,1745,200.7,43.9,100.8,55.9,0.35,0.26,-0.34,"38-22-0",0.633]],"northN":141};
+const PCT = { epa: [230.66, 126.21, 71.16, 22.43], auto: [52.65, 24.74, 14.17, 5.57], tele: [127.87, 69.31, 37.8, 10.02], end: [58.4, 33.11, 18.66, 5.88] };
+const C = ["text-red-700 bg-red-100", "text-gray-800", "text-green-800 bg-green-50", "text-green-800 bg-green-100", "text-blue-800 bg-blue-200"];
+const epaColor = (v, p) => v < p[3] ? C[0] : v < p[2] ? C[1] : v < p[1] ? C[2] : v < p[0] ? C[3] : C[4];
+const rpColor = (v) => v < 0.5 ? C[1] : v < 0.75 ? C[2] : v <= 1 ? C[3] : C[4];
+
+const CHEV = '<svg height="20" width="20" viewBox="0 0 20 20" fill="currentColor"><path d="M4.516 7.548c0.436-0.446 1.043-0.481 1.576 0l3.908 3.747 3.908-3.747c0.533-0.481 1.141-0.446 1.574 0 0.436 0.445 0.408 1.197 0 1.615-0.406 0.418-4.695 4.502-4.695 4.502-0.217 0.223-0.502 0.335-0.787 0.335s-0.57-0.112-0.789-0.335c0 0-4.287-4.084-4.695-4.502s-0.436-1.17 0-1.615z"></path></svg>';
+const EYE = '<svg viewBox="0 0 24 24" class="hover_icon" height="1em" width="1em" fill="currentColor"><path d="M12 9a3.02 3.02 0 0 0-3 3c0 1.642 1.358 3 3 3 1.641 0 3-1.358 3-3 0-1.641-1.359-3-3-3z"></path><path d="M12 5c-7.633 0-9.927 6.617-9.948 6.684L1.946 12l.105.316C2.073 12.383 4.367 19 12 19s9.927-6.617 9.948-6.684l.106-.316-.105-.316C21.927 11.617 19.633 5 12 5zm0 12c-5.351 0-7.424-3.846-7.926-5C4.578 10.842 6.652 7 12 7c5.351 0 7.424 3.846 7.926 5-.504 1.158-2.578 5-7.926 5z"></path></svg>';
+const rs = (label, set, menu) => `<div class="rs${menu ? " open" : ""}"><span class="v${set ? " set" : ""}">${label}</span><span class="sep"></span><span class="chev">${CHEV}</span>${menu || ""}</div>`;
+document.getElementById("search").innerHTML = '<div class="rs"><span class="v" style="color:#808080">Search Teams and Events</span><span class="sep"></span><span class="chev">' + CHEV + "</span></div>";
+document.getElementById("year").innerHTML = rs("2026", true);
+
+const DISTRICTS = ["All", "California", "NorCal", "SoCal", "FIRST Chesapeake", "Michigan", "Indiana", "Texas", "Mid-Atlantic", "North Carolina", "South Carolina", "Israel", "New England", "Ontario", "Peachtree", "Pacific NW", "Wisconsin", "Regionals"];
+const menu = `<div class="menu"><ul>${DISTRICTS.map((d) => `<li class="${d === "NorCal" ? "sel" : ""}">${d}</li>`).join("")}</ul></div>`;
+const sel = (html) => `<div class="text-xs w-24 ml-1 md:text-sm md:w-36 md:ml-2 mb-4 text-gray-800">${html}</div>`;
+document.getElementById("filters").innerHTML =
+  `<div class="tooltip mb-4">${EYE}</div>` + sel(rs("Country")) + sel(rs("State")) + sel(rs("NorCal", true, menu));
+
+const HEAD = ["Number", "Name", "EPA Rank", "Normalized EPA", "EPA", "Auto EPA", "Teleop EPA", "Endgame EPA", "Energized RP", "Supercharged RP", "Traversal RP", "Record", "Winrate"];
+document.getElementById("head").innerHTML = HEAD.map((h) => `<th class="px-1 md:px-2 py-2"><div class="cursor-pointer select-none">${h}</div></th>`).join("");
+const cell = (v) => `<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center">${v}</div></td>`;
+const chip = (v, c) => `<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center"><div class="${c} w-12 px-2 py-1 rounded-lg">${v}</div></div></td>`;
+document.getElementById("rows").innerHTML = DATA.north.map((r) => `<tr class="text-center h-14 md:hover:bg-blue-100">
+  <td class="py-2">${r[0]}</td><td class="py-2"><div class="mx-auto h-full flex justify-center items-center text-sm w-24 md:w-32"><a class="text_link" href="#">${r[1]}</a></div></td>
+  ${cell(r[2])}${cell(r[3])}${chip(r[4], epaColor(r[4], PCT.epa))}${chip(r[5], epaColor(r[5], PCT.auto))}${chip(r[6], epaColor(r[6], PCT.tele))}${chip(r[7], epaColor(r[7], PCT.end))}
+  ${chip(r[8], rpColor(r[8]))}${chip(r[9], rpColor(r[9]))}${chip(r[10], rpColor(r[10]))}${cell(r[11])}${cell(r[12])}</tr>`).join("");
+document.getElementById("pager").innerHTML = `<div class="flex gap-2"><div class="flex items-center">Rows / Page:</div><div class="w-20">${rs("10", true)}</div></div><span class="w-24 flex items-center gap-1"><div>1 - 10 of ${DATA.northN}</div></span><div><button class="border rounded py-1 px-2 mr-2 opacity-50">&lt;</button><button class="border rounded py-1 px-2">&gt;</button></div>`;
+
+// Tab row at phone width: scroll the selected tab into view, fade the edges where tabs are cut off.
+(function () {
+  const row = document.querySelector(".tabrow"), wrap = row.parentNode;
+  const l = wrap.querySelector(".tabfade.l"), r = wrap.querySelector(".tabfade.r");
+  const upd = () => { const max = row.scrollWidth - row.clientWidth;
+    l.classList.toggle("on", row.scrollLeft > 1); r.classList.toggle("on", row.scrollLeft < max - 1); };
+  const sel = row.querySelector("[data-selected]");
+  if (sel && sel.offsetLeft + sel.offsetWidth > row.clientWidth) row.scrollLeft = sel.offsetLeft + sel.offsetWidth - row.clientWidth + 24;
+  row.addEventListener("scroll", upd); window.addEventListener("resize", upd); upd();
+})();
+</script>
+</body>
+</html>
