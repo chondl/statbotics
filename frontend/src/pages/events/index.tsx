@@ -4,7 +4,9 @@ import React, { useCallback, useContext, useEffect, useState } from "react";
 
 import { useRouter } from "next/router";
 
+import { Fetched } from "../../api/core/fetched";
 import { getYearEvents } from "../../api/events";
+import DataStatus from "../../components/DataStatus";
 import { validateFilters } from "../../components/filter";
 import SiteLayout from "../../layouts/siteLayout";
 import { AppContext } from "../../pagesContent/context";
@@ -15,7 +17,8 @@ import { EventsData } from "../../types/data";
 const InnerPage = () => {
   const { eventDataDict, setEventDataDict, year, setYear } = useContext(AppContext);
   const data: EventsData | undefined = eventDataDict[year];
-  const [error, setError] = useState(false);
+  const [missing, setMissing] = useState<Fetched<EventsData> | null>(null);
+  const error = missing !== null;
 
   const router = useRouter();
   const { year: queryYear, week, country, state, district, search } = router.query;
@@ -53,7 +56,7 @@ const InnerPage = () => {
   }, [queryYear, year, setYear, getFilters]);
 
   useEffect(() => {
-    setError(false);
+    setMissing(null);
   }, [year]);
 
   useEffect(() => {
@@ -62,12 +65,12 @@ const InnerPage = () => {
         return;
       }
 
-      const data: EventsData = await getYearEvents(year);
+      const result = await getYearEvents(year);
 
-      if (!data) {
-        setError(true);
+      if (result.status !== "ok") {
+        setMissing(result);
       } else {
-        setEventDataDict((prev) => ({ ...prev, [year]: data }));
+        setEventDataDict((prev) => ({ ...prev, [year]: result.data }));
       }
     };
 
@@ -76,7 +79,11 @@ const InnerPage = () => {
 
   return (
     <PageLayout title="Events" year={year} setYear={setYear}>
-      <Tabs data={data} error={error} filters={filters} setFilters={setFilters} />
+      {missing ? (
+        <DataStatus result={missing} />
+      ) : (
+        <Tabs data={data} error={false} filters={filters} setFilters={setFilters} />
+      )}
     </PageLayout>
   );
 };

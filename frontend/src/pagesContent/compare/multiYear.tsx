@@ -21,9 +21,10 @@ const MultiYear = ({ teams }: { teams: ShortTeam[] }) => {
   }));
 
   const fetchData = async (teamNum: number) => {
-    const data = await getTeam(teamNum);
+    const result = await getTeam(teamNum);
+    if (result.status !== "ok") return [];
 
-    const sortedData: any[] = data.team_years
+    const sortedData: any[] = result.data.team_years
       .filter((x) => x.year <= CURR_YEAR)
       .sort((a: any, b: any) => a.year - b.year);
 

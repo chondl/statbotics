@@ -4,7 +4,9 @@ import { BsTwitch } from "react-icons/bs";
 import Image from "next/image";
 import Link from "next/link";
 
-import { getUpcomingMatches } from "../../api/matches";
+import { UpcomingSort, getUpcomingMatches } from "../../api/matches";
+import { getFilteredUpcomingMatches } from "../../api/serverExceptions";
+import DataStatus from "../../components/DataStatus";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
 import { formatMatch } from "../../components/utils";
@@ -99,16 +101,23 @@ const UpcomingMatches = ({
     }
 
     setLoading(true);
-    getUpcomingMatches(
-      actualFilters.country,
-      actualFilters.state,
-      actualFilters.district,
-      actualFilters.playoff,
-      actualFilters.filterMatches,
-      actualFilters.sortMatches
-    ).then((data) => {
-      if (data) {
-        setData(data);
+    const { country, state, district, playoff, filterMatches, sortMatches } = actualFilters;
+    const filtered = !!(country || state || district || playoff || filterMatches);
+    const request = filtered
+      ? getFilteredUpcomingMatches(
+          {
+            country: country || null,
+            state: state || null,
+            district: district || null,
+            elim: playoff || null,
+            minutes: filterMatches || null,
+          },
+          sortMatches
+        )
+      : getUpcomingMatches(sortMatches as UpcomingSort);
+    request.then((result) => {
+      if (result.status === "ok") {
+        setData(result.data);
         setCurrFilters(actualFilters);
       } else {
         setError(true);
@@ -118,11 +127,7 @@ const UpcomingMatches = ({
   }, [actualFilters, currFilters]);
 
   if (error) {
-    return (
-      <div className="w-full flex-grow flex flex-col items-center justify-center">
-        <div className="text-gray-700 mt-4">Error loading data</div>
-      </div>
-    );
+    return <DataStatus result={{ status: "missing", path: "upcoming_matches" }} />;
   }
 
   return (

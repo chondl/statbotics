@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 
 import { getTeam } from "../../api/team";
+import DataStatus from "../../components/DataStatus";
 import { APITeam } from "../../types/api";
 import TabsSection from "../shared/tabs";
 import SummaryOverviewSection from "./summaryOverview";
@@ -11,6 +12,7 @@ import { SummaryRow } from "./types";
 const SummaryTabs = ({ team }: { team: number }) => {
   const [teamData, setTeamData] = useState<APITeam | undefined>();
   const [teamYearsData, setTeamYearsData] = useState<SummaryRow[] | undefined>();
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     const _getTeamDataForYear = async (team: number) => {
@@ -24,9 +26,13 @@ const SummaryTabs = ({ team }: { team: number }) => {
         }
       }
 
-      const data = await getTeam(team);
-      setTeamData(data.team);
-      setTeamYearsData(data.team_years);
+      const result = await getTeam(team);
+      if (result.status !== "ok") {
+        setError(true);
+        return;
+      }
+      setTeamData(result.data.team);
+      setTeamYearsData(result.data.team_years);
     };
 
     _getTeamDataForYear(team);
@@ -38,6 +44,10 @@ const SummaryTabs = ({ team }: { team: number }) => {
   );
 
   const tabs = [{ title: "Overview", content: MemoizedSummaryOverviewSection }];
+
+  if (error) {
+    return <DataStatus result={{ status: "missing", path: `team/${team}` }} />;
+  }
 
   return (
     <TabsSection

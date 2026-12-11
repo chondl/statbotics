@@ -6,7 +6,9 @@ import { BsArrowLeft, BsArrowRight } from "react-icons/bs";
 import Link from "next/link";
 import { useRouter } from "next/router";
 
+import { Fetched } from "../../api/core/fetched";
 import { getMatch } from "../../api/match";
+import DataStatus from "../../components/DataStatus";
 import SiteLayout from "../../layouts/siteLayout";
 import ImageRow from "../../pagesContent/match/[match_id]/imageRow";
 import Summary from "../../pagesContent/match/[match_id]/summary";
@@ -19,22 +21,13 @@ import { formatEventName } from "../../utils";
 const InnerPage = () => {
   const router = useRouter();
   const { match_id } = router.query;
-  const [data, setData] = useState<MatchData | undefined>();
+  const [result, setResult] = useState<{ key: string; fetched: Fetched<MatchData> } | null>(null);
 
   useEffect(() => {
-    const fetchMatchData = async () => {
-      if (!match_id || data?.match?.key == match_id) return;
-
-      try {
-        const matchData = await getMatch(match_id as string);
-        setData(matchData);
-      } catch (error) {
-        console.error("Error fetching match data:", error);
-      }
-    };
-
-    fetchMatchData();
-  }, [match_id, data]);
+    if (!router.isReady || !match_id || result?.key === match_id) return;
+    const key = match_id as string;
+    getMatch(key).then((fetched) => setResult({ key, fetched }));
+  }, [router.isReady, match_id, result]);
 
   useEffect(() => {
     if (match_id) {
@@ -42,9 +35,14 @@ const InnerPage = () => {
     }
   }, [match_id]);
 
-  if (!data) {
+  const fetched = result?.key === match_id ? result.fetched : null;
+  if (fetched?.status === "missing") {
+    return <DataStatus result={fetched} />;
+  }
+  if (fetched?.status !== "ok") {
     return <NotFound type="Match" />;
   }
+  const data = fetched.data;
 
   const truncatedEventName = formatEventName(data.event.name, 40);
 

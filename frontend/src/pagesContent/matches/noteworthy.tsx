@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 
 import { getNoteworthyMatches } from "../../api/matches";
+import { getFilteredNoteworthyMatches } from "../../api/serverExceptions";
+import DataStatus from "../../components/DataStatus";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
 import { APIMatch } from "../../types/api";
@@ -129,16 +131,20 @@ const NoteworthyMatches = ({
     }
 
     setLoading(true);
-    getNoteworthyMatches(
-      year,
-      actualFilters.country,
-      actualFilters.state,
-      actualFilters.district,
-      actualFilters.playoff,
-      actualFilters.week
-    ).then((data) => {
-      if (data) {
-        setData(data);
+    const { country, state, district, playoff, week } = actualFilters;
+    const filtered = !!(country || state || district || playoff || week);
+    const request = filtered
+      ? getFilteredNoteworthyMatches(year, {
+          country: country || null,
+          state: state || null,
+          district: district || null,
+          elim: playoff || null,
+          week: week ? Number(week) : null,
+        })
+      : getNoteworthyMatches(year);
+    request.then((result) => {
+      if (result.status === "ok") {
+        setData(result.data as MatchData);
         setCurrYear(year);
         setCurrFilters(actualFilters);
       } else {
@@ -149,11 +155,7 @@ const NoteworthyMatches = ({
   }, [year, actualFilters, currYear, currFilters]);
 
   if (error) {
-    return (
-      <div className="w-full flex-grow flex flex-col items-center justify-center">
-        <div className="text-gray-700 mt-4">Error loading data</div>
-      </div>
-    );
+    return <DataStatus result={{ status: "missing", path: `noteworthy_matches/${year}` }} />;
   }
 
   return (

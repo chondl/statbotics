@@ -5,9 +5,11 @@ import React, { useCallback, useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 
-import { getTeamYear } from "../../api/team";
+import { Fetched } from "../../api/core/fetched";
+import { getTeam, getTeamYear } from "../../api/team";
+import DataStatus from "../../components/DataStatus";
 import { CURR_YEAR } from "../../constants";
-import { TeamYearData, TeamYearRedirect } from "../../types/data";
+import { TeamYearData } from "../../types/data";
 import { formatTeamNumber } from "../../utils";
 import PageLayout from "../shared/layout";
 import NotFound from "../shared/notFound";
@@ -30,9 +32,16 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
     [key: number]: TeamYearData | undefined;
   }>({});
 
+  const [missing, setMissing] = useState<Fetched<TeamYearData> | null>(null);
+
   useEffect(() => {
     setTeamYearDataDict({});
+    setMissing(null);
   }, [team]);
+
+  useEffect(() => {
+    setMissing(null);
+  }, [year]);
 
   useEffect(() => {
     const _getTeamYearDataForYear = async (team: number, year: number) => {
@@ -40,20 +49,24 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         return;
       }
 
-      const data = await getTeamYear(team, year);
-      if (!data) return;
+      const result = await getTeamYear(team, year);
+      if (result.status === "missing") {
+        setMissing(result);
+        return;
+      }
 
-      if (!("team_year" in data)) {
+      if (result.status === "not_found") {
         // No data for this year (e.g. before rookie year); redirect to most recent valid year
-        const redirect = data as TeamYearRedirect;
-        const lastActiveYear = redirect.team_active_years?.last_active_year;
+        const teamResult = await getTeam(team);
+        const years = teamResult.status === "ok" ? teamResult.data.team_years : [];
+        const lastActiveYear = years.length ? Math.max(...years.map((ty) => ty.year)) : null;
         if (lastActiveYear && year !== lastActiveYear) {
           setYear(lastActiveYear);
         }
         return;
       }
 
-      setTeamYearDataDict((prev) => ({ ...prev, [year]: data as TeamYearData }));
+      setTeamYearDataDict((prev) => ({ ...prev, [year]: result.data }));
     };
 
     if (!isNaN(team) && year >= 2002 && year <= CURR_YEAR) {
@@ -63,6 +76,10 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
 
   const teamYearData = teamYearDataDict?.[year];
   const fallbackTeamYearData = teamYearDataDict?.[prevYear];
+
+  if (missing && !teamYearData) {
+    return <DataStatus result={missing} />;
+  }
 
   if (!teamYearData && !fallbackTeamYearData) {
     return <NotFound type="Team" />;

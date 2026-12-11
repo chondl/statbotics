@@ -1,10 +1,12 @@
 "use client";
 
-import React, { useCallback, useContext, useEffect, useState } from "react";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { useRouter } from "next/router";
 
+import { Fetched } from "../../api/core/fetched";
 import { getYearTeamYears } from "../../api/teams";
+import DataStatus from "../../components/DataStatus";
 import { validateFilters } from "../../components/filter";
 import { CURR_YEAR } from "../../constants";
 import SiteLayout from "../../layouts/siteLayout";
@@ -16,7 +18,10 @@ import { TeamYearsData } from "../../types/data";
 const InnerPage = () => {
   const { teamYearDataDict, setTeamYearDataDict, year, setYear } = useContext(AppContext);
   const data: TeamYearsData | undefined = teamYearDataDict[year];
-  const [error, setError] = useState(false);
+  const [missing, setMissing] = useState<Fetched<TeamYearsData> | null>(null);
+  const error = missing !== null;
+  // Years whose full list is loaded, so the effect stops re-reading them.
+  const fullYears = useRef<Set<number>>(new Set());
 
   const router = useRouter();
   const { year: queryYear, country, state, district } = router.query;
@@ -53,30 +58,26 @@ const InnerPage = () => {
   }, [queryYear, year, setYear, getFilters]);
 
   useEffect(() => {
-    setError(false);
+    setMissing(null);
   }, [year]);
 
   useEffect(() => {
     const getDataForYear = async (year: number) => {
-      if (error) {
+      if (error || fullYears.current.has(year)) {
         return;
       }
 
-      const numTeamYears = teamYearDataDict[year]?.team_years?.length ?? 0;
+      // The current season shows its top-100 file first, then the full list.
+      // Other seasons have no top-100 file and read the full list at once.
+      const haveTop = (teamYearDataDict[year]?.team_years?.length ?? 0) > 0;
+      const full = year !== CURR_YEAR || haveTop;
+      const result = await getYearTeamYears(year, full ? undefined : 100);
 
-      let data: TeamYearsData | null = null;
-      if (numTeamYears < 100) {
-        data = await getYearTeamYears(year, 100);
-      } else if (numTeamYears < 101) {
-        data = await getYearTeamYears(year);
+      if (result.status !== "ok") {
+        setMissing(result);
       } else {
-        return;
-      }
-
-      if (!data) {
-        setError(true);
-      } else {
-        setTeamYearDataDict((prev) => ({ ...prev, [year]: data }));
+        if (full) fullYears.current.add(year);
+        setTeamYearDataDict((prev) => ({ ...prev, [year]: result.data }));
       }
     };
 
@@ -85,7 +86,11 @@ const InnerPage = () => {
 
   return (
     <PageLayout title="Teams" year={year} setYear={setYear}>
-      <Tabs year={year} data={data} error={error} filters={filters} setFilters={setFilters} />
+      {missing ? (
+        <DataStatus result={missing} />
+      ) : (
+        <Tabs year={year} data={data} error={false} filters={filters} setFilters={setFilters} />
+      )}
     </PageLayout>
   );
 };
