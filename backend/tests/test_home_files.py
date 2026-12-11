@@ -135,6 +135,26 @@ def test_listing_in_season():
     assert listing["preseason"] is None
 
 
+def test_listed_event_takes_its_coordinates_from_the_location_table():
+    """No place stub: the listing reads the committed 2027 location table
+    through src/data/locations.py (contract 2.1, 3.5)."""
+    objs = (
+        Year(year=YEAR),
+        {},
+        {
+            "2027arc": event("2027arc", "2027-03-19", "2027-03-21"),
+            "2027zzzz": event("2027zzzz", "2027-03-19", "2027-03-21"),
+        },
+        {},
+        {},
+        {},
+    )
+    listing = home.build_listing(objs, [], TODAY, None, no_prev)
+    assert listing["events"]["2027arc"]["lat"] == 29.7548
+    assert listing["events"]["2027arc"]["lng"] == -95.3613
+    assert listing["events"]["2027zzzz"]["lat"] is None
+
+
 def test_listing_nothing_listed_has_strength():
     objs, teams = fixture()
     listing = home.build_listing(objs, teams, date(2027, 4, 10), place, no_prev)

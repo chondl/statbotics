@@ -25,6 +25,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import orjson
 
+from src.data.locations import event_place, load_locations
 from src.data.utils import objs_type
 from src.db.models import Event, Match, Team, TeamEvent
 from src.google import site_store
@@ -105,11 +106,7 @@ def being_checked(listing_events: Dict[str, Any], now: datetime) -> bool:
 
 def _places(year: int) -> PlaceLookup:
     """Event coordinates from the location tables (contract 2.1, BE-2).
-    Without the tables every place is unknown."""
-    try:
-        from src.data.locations import event_place, load_locations  # type: ignore
-    except ImportError:
-        return lambda key: None
+    A season without a table has every place unknown."""
     loc = load_locations(year)
     if loc is None:
         return lambda key: None
