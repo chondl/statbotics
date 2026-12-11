@@ -8,7 +8,8 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: none.** Item 10 is not yet reviewed; items 16 and 17 are rewritten
+- **Pending feedback: F-50 (the Cloudflare Workers; item 10 deferred), not applied.**
+  Items 16 and 17 are rewritten
   and await the owner's reading; choices 9, 10 and 17 are open. The spec's
   [Where your review stands](../../2026-12-07-community-round-1-design.md#where-your-review-stands)
   lists them.
@@ -84,6 +85,23 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   way" (number 8) now say that the five-minute refresh is this round's pace, that the
   rework is planned before the 2027 season and is outside this round, and that the home
   page needs no change when it arrives.
+
+## Pending feedback on item 16
+
+### F-50. The Cloudflare Worker in front of every request adds expense and latency
+
+- **Owner's words:** "I'm going to defer item 10." and, on learning that every request
+  passes through a Cloudflare Worker: "When did the Cloudflare Worker arrive? That adds
+  expense and latency on every request!"
+- **Facts (from the deploy code and [BILLING.md](../../../rig/BILLING.md)):** the Workers
+  have fronted every hostname since the mirror's deploy code was first committed
+  (Fri 2026-07-17); they exist only to rewrite the Host header for Cloud Run and the path
+  for the bucket; a Worker runs, and is metered, on every request including cache hits;
+  the free plan's 100,000 a day cap was passed on Sat 2026-09-19 and the account has been
+  on the paid plan since Sun 2026-09-20.
+- **What would change (my reading):** item 16 gains the removal of the Workers from the
+  routes that serve pages and prepared files. Item 10 is marked deferred. Not applied
+  until the owner says.
 
 ## Applied feedback on items 16 and 17 (the record)
 
