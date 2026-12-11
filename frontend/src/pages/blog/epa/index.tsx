@@ -18,6 +18,32 @@ const Page = () => {
       title="The EPA Model"
       lead="The Expected Points Added (EPA) model builds upon the Elo rating system, but transforms ratings to point units and makes several modifications"
     >
+      <div
+        id="what-has-changed"
+        className="not-prose my-6 border border-blue-200 bg-blue-50 rounded p-4 text-sm leading-6 text-gray-800"
+      >
+        <p className="font-bold">Added by the Statbotics mirror, December 2026</p>
+        <p className="mt-2">
+          The post below is the original author&apos;s, unchanged. Two parts of it describe an
+          earlier version of the model.
+        </p>
+        <ul className="list-disc pl-5 mt-2 space-y-2">
+          <li>
+            <strong>How EPA updates.</strong> After each match, an alliance&apos;s miss is its
+            score without penalty points minus its predicted score. Each team takes a third of the
+            miss, and its EPA moves by a share of that: a third early in the season, falling to a
+            fifth after a dozen qualification matches (before 2016, a quarter falling to 15%).
+            Playoff matches count a third as much. The margin parameter is 0 in every season since
+            2004, so a team&apos;s update uses its own alliance&apos;s score only.
+          </li>
+          <li>
+            <strong>Ranking point predictions.</strong> Each team has an EPA for each bonus ranking
+            point. An alliance&apos;s chance of earning it comes from the three partners&apos;
+            values added together and passed through an S-shaped curve: 0.5 gives about 50%, 1.0
+            about 88%, 0 about 12%. The ILS model is no longer used.
+          </li>
+        </ul>
+      </div>
       <h3>Motivation</h3>
       <p>
         Prior to 2023, Statbotics displayed both Elo and OPR ratings for each team. OPR was
@@ -166,7 +192,7 @@ const Page = () => {
       )}
       In 2015, teams had no interaction so the margin parameter was set to 0. In 2018, teams
       competed for fixed points, so the margin parameter was set to 1.
-      <h3>Component EPA</h3>
+      <h3 id="component-epa">Component EPA</h3>
       <p>
         The EPA model is an extension of the Elo model, but its output is in point space, more
         analogous to the Offensive Power Rating (OPR). Since 2016, FRC games have been played with
@@ -214,7 +240,7 @@ const Page = () => {
         EPA model. For simplicity and consistency, we use the same units as the Elo model, where
         1500 is roughly average, 1800 is the top 1%, and 2000 is an all-time great season.
       </p>
-      <h4>Unitless EPA</h4>
+      <h4 id="unitless-epa">Unitless EPA</h4>
       <p>
         One interpretation of the Elo model is that the difference in Elo ratings between two teams
         is proportional to the probability of the higher rated team winning a match. For example, a
@@ -226,7 +252,7 @@ const Page = () => {
       {renderMathBlock(
         "\\text{Unitless EPA} = 1500 + 250 \\times \\frac{\\text{EPA} - \\text{Week 1 Mean Score} / 3}{\\text{Week 1 Standard Deviation}}"
       )}
-      <h4>Year Normalized EPA</h4>
+      <h4 id="year-normalized-epa">Year Normalized EPA</h4>
       <p>
         Top Elo ratings tend to vary year-to-year depending on game characteristics, an undesirable
         feature we attempt to correct for in the year normalized EPA. The central idea behind year
