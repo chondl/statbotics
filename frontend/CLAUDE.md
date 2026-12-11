@@ -89,7 +89,11 @@ bucket that throws on any other origin; a page reading a new file adds it to tha
 Pages fetch data via `src/api/` functions, which return a `Fetched<T>`
 (`src/api/core/fetched.ts`): `ok` with the data, `missing` when the file could not be
 read, `not_found` when the file was read and the thing asked for is not in it (a match
-absent from its event file, a team with no entry for a season).
+absent from its event file, a team with no entry for a season). An event or team whose
+file cannot be read and which `events/all` or `teams/all` does not hold is `not_found`
+too (`unlistedIsNotFound` in `src/api/core/paths.ts`): a mistyped address says "not
+found", not the status line. A page keeps a failed read only for `RETRY_FAILED_MS`
+(`src/api/core/failedReads.ts`) or until the visitor chooses that season again.
 
 1. `readPrepared(path, ttl)` in `storage.tsx` checks IndexedDB for a fresh copy.
 2. The reader (`src/api/core/reader.ts`) resolves the logical path
