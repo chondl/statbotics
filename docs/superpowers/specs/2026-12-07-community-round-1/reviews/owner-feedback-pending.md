@@ -72,6 +72,16 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   the Ranking Score and Simulation fixes are entered in the API page's list of changes if
   an API value changes.
 
+### F-48. Choice 5: the five-minute pace is for this round; a continuous update is planned outside it
+
+- **Owner's words:** "before the season starts I intend to rework the process for updating
+  EPA and stats to be faster and run more frequently (essentially have it run continuously
+  on a dedicated instance during the season). That is not in scope for this current spec."
+- **Change, applied Thu 12-10:** choice 5, "Settled decisions" and "Problems found on the
+  way" (number 8) now say that the five-minute refresh is this round's pace, that the
+  rework is planned before the 2027 season and is outside this round, and that the home
+  page needs no change when it arrives.
+
 ## Applied feedback on item 15 (the record)
 
 ### F-44. Item 15: where the offseason 0-0-0 records come from (question)

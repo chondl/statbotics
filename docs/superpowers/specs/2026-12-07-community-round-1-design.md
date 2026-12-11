@@ -42,6 +42,10 @@ Settled in your review of items 1 to 3 (Thu 12-10):
 - **Item 1 works however alliances arrive**, one pick at a time or all at once. What The
   Blue Alliance does at an official event is recorded at the first events of the 2027
   season (item 1).
+- **Outside this round:** reworking the update of EPA and statistics to be faster and to
+  run continuously on a dedicated server during the season, which you intend to do before
+  the 2027 season starts. This round refreshes every five minutes while events are being
+  played (choice 5).
 - **Outside this round:** moving the repository from chondl/statbotics to the 6238
   organization, and restructuring the branches around a normal main branch. The round
   keeps the repository's address in one place on the site, so the move is a one-line
@@ -1903,7 +1907,12 @@ computed figure.
 
 ### Choice 5: How often the mirror refreshes while events are being played (item 4)
 
-**Decided Thu 12-10: every five minutes while events are being played.** The rest of this section is the record of what was decided
+**Decided Thu 12-10: every five minutes while events are being played, for this round.**
+Before the 2027 season starts you intend to rework how EPA and statistics are updated so
+that the update is faster and runs continuously on a dedicated server during the season.
+That rework is its own piece of work and is not in this round. The home page needs
+nothing changed when it arrives: it reads the live file however often the mirror writes
+it. The rest of this section is the record of what was decided
 between.
 
 **What it is.** The home page never asks the server for a refresh (your decision,
@@ -2258,7 +2267,9 @@ described in their items.
    Item 1 removes the alliances call; photos remain. Recommended: not in this round.
 8. **The server and the refresh share one process**, so every fallback, every filtered
    match board and every API client stalls for 30 to 75 seconds while a refresh runs. This
-   is the root of item 16's slowness. Recommended: its own design document.
+   is the root of item 16's slowness. You intend to rework the update before the 2027 season
+   so that it runs continuously on a dedicated server; that work is outside this round and
+   gets its own design document.
 
 ## Adversarial review (folded in)
 
