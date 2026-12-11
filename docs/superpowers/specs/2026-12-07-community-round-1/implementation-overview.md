@@ -17,8 +17,9 @@ Implementer notes, all in [notes/](notes/):
 [help-content.md](notes/help-content.md). The finished-page mockups are indexed in
 [final.md](notes/final.md).
 
-Every item assumes the owner's choices resolve as the spec's "Decisions needed from you"
-recommends; where an item's work changes under another option, the item says so.
+Every item follows the owner's decisions listed in the spec under "Decided", and assumes
+the choices under "Still to decide" resolve as recommended; where an item's work changes
+under another option, the item says so.
 
 ## Owners: each rule lives in one place
 
