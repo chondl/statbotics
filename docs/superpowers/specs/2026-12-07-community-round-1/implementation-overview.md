@@ -372,6 +372,10 @@ run time, hand-written aliases, a built-in city coordinates table), these win.**
 
 ### 10. Records page
 
+> **Owner's decision, Thu 12-10: deferred.** Nothing in this section is built in this
+> round, nor anything another section says about Records boards, record files or the
+> Records link.
+
 - **Notes**: [records note](notes/records-implementation.md); board rules in
   [records.md, the boards one by one](notes/records.md#the-boards-one-by-one).
 - **Backend owns every board** ([code review M9](reviews/review-code.md#m9-the-same-rule-would-live-in-two-places-in-five-cases-material-lens-2)):
@@ -473,8 +477,10 @@ today's light blue dots.
 > **Owner's decision, Thu 12-10.** Pages read only static files served by Cloudflare; the
 > fallback is removed everywhere except the filtered Noteworthy and Upcoming Matches
 > boards, which keep working unchanged; guards keep the fallback from coming back, with a
-> test-enforced cap of two exceptions; Cloudflare serves the HTML; the manifest is split by
-> change rate; the public API is untouched. Where the text below or
+> test-enforced cap of two exceptions; the manifest is split by change rate; the public
+> API is untouched. Later the same evening: "let's move the static files to cloudflare and
+> ensure we do not have workers running on requests"; the Google server stays for rebuilds
+> and the API; "This may need some design to get right". Where the text below or
 > [silent degradation](notes/silent-degradation.md) disagrees, this block wins.
 
 - **Evidence**: [page-requests](evidence/page-requests/) holds the capture of 20 live pages
@@ -493,23 +499,68 @@ today's light blue dots.
   - `getMatch` returns "not found" when the match is absent from the event file.
   - `getTeamYears` (`/team/{n}/years`, never bucket-backed) is unused by any page; delete it.
   - The two exceptions live in one module, `frontend/src/api/serverExceptions.ts`, which is
-    the only importer of `BACKEND_URL` besides the API page and the event page's ping. They
+    the only importer of `BACKEND_URL` besides the API page. They
     call the server exactly as today (`/noteworthy_matches/{year}?…`, `/upcoming_matches?…`).
 - **Files (backend)**: 2017 to 2024 reprocessed (see "Rollout"); render the Noteworthy file
   (and the new record and icon files) in `render_site_blobs` for past and trailing years,
   computed from the in-memory objects, not DuckDB, which would read the previous cycle's
   Parquet. The top-100 file stays current-year only.
-- **HTML from Cloudflare**:
-  - Measured: the HTML of a kind of page is byte-identical for every address
-    (`/event/2026cancmp` = `/event/2019casj`; `/team/6238` = `/team/254`; `/teams?year=2019`
-    = `/teams`); the pages are Next's automatically exported pages (`"autoExport":true`) and
-    today answer `cf-cache-status: DYNAMIC`.
-  - Design: a Cloudflare cache rule makes HTML eligible for caching, and URL rewrite rules
-    map `/event/*`, `/team/*`, `/team/*/*` and `/match/*` to one origin path each, so the
-    cache holds one copy per kind. `make ship` purges them after the roll. Believed, not
-    checked: that the plan's rule limits allow this and that a rewrite precedes the cache
-    lookup. First build step: a calibration run against the real zone, recorded.
-  - Rules are kept as code beside `deploy.sh`, not set by hand.
+- **Static files at Cloudflare, no Worker on a page's requests**:
+  - **Today** ([BILLING.md](../../rig/BILLING.md#cloudflare-workers-the-second-meter-and-it-does-scale-with-requests),
+    `deploy.sh` `deploy_cf_target`): Worker `statbotics-proxy` on the site and API
+    hostnames rewrites Host to Cloud Run; Worker `statbotics-blob-proxy` on the blob
+    hostname path-rewrites onto GCS with `cacheEverything`. A Worker runs on cache hits;
+    one page view is about 55 runs; paid Workers plan since Sun 2026-09-20.
+  - **Site**: `next build` with `output: "export"` and `images: { unoptimized: true }`.
+    Seen Thu 12-10 ([static-export](evidence/static-export/)): the export succeeds with
+    `NODE_ENV=production` (it fails under `NODE_ENV=development`, which is what the agent
+    container's shell sets, with "invariant expected app router to be mounted"); output
+    8.6 MB, 19 HTML files including `event/[event_id].html`, `match/[match_id].html`,
+    `team/[team].html`, `team/[team]/[year].html`; served by a plain file server with four
+    rewrites, `/`, `/teams?year=2026`, `/event/2026cancmp`, `/team/6238`,
+    `/team/6238/2026` and `/match/2026cancmp_qm10` rendered their data. The Dockerfile's
+    "next export fails upstream" is therefore out of date for this code, cause not traced.
+  - **Site hosting** (believed, from Cloudflare's documentation, not seen on this account):
+    Cloudflare Pages, or Workers static assets, serves the export on the site's hostname;
+    static asset requests do not run or bill a Worker; four rewrites (status 200) map
+    `/event/*`, `/match/*`, `/team/*` and `/team/*/*` to their files. The builder's first
+    step is a calibration run on the real account with the export under a throwaway
+    hostname: the rewrites, clean URLs for `teams.html`, a 404 page, and the Workers
+    invocation count staying flat over 200 requests (the method BILLING.md used).
+  - **Prepared files** (believed likewise): an R2 bucket with the blob hostname as its
+    custom domain, a cache rule making every path on that hostname eligible (the files have
+    no extension), object `Cache-Control` as today (`immutable` for versioned files, 60 s
+    for the index), and a CORS policy for the site's origins. Calibration run: 200 requests
+    for one object, `cf-cache-status: HIT`, no Worker invocations, and the R2 read count.
+  - **Pipeline**: `backend/src/google/storage.py` and `year_epoch.py` publish site-read
+    objects (`manifest.json`, `v2/…`, `hist/…`, the manifest's part files) through an
+    S3-compatible client to R2; DEPLOY.md's porting notes already list the five call sites.
+    The pipeline's own state stays in GCS: `tba-cache/`, `state/`, `backups/`, `trailing/`,
+    snapshots and the Parquet files the API's DuckDB loads. The publish order keeps today's
+    rule: objects first, the index last. The fake for R2 in tests is the existing fake
+    bucket behind the same storage interface; what is seen and what is believed about R2
+    (consistency after write, overwrite of the index, `Cache-Control` handling) is marked
+    in it after the calibration run.
+  - **One-time copy**: `hist/` and the current `v2/` objects are copied from GCS to R2
+    before the cutover; sizes and counts not measured.
+  - **Cutover**: (1) R2 filled and written by the pipeline alongside GCS, (2) site export
+    live on a second hostname and checked by the ship check, (3) the blob hostname moves
+    to R2 and the site hostname to the hosted export, Workers removed from those two
+    routes, (4) the frontend Cloud Run services and the GCS copies of site-read objects
+    removed. Each step is reversible until (4).
+  - **`make ship`** builds the export and uploads it; it no longer builds or rolls a
+    frontend service per mirror domain. The backend's `BACKEND_URL` self-trigger stays.
+  - **Removed**: the event page's `/ping/event/{id}` call; `statbotics-blob-proxy`; the
+    site route of `statbotics-proxy` (its API route stays).
+  - **Legacy zone** (iterativerefinement.com, the other Cloudflare account): its redirect
+    and API Workers stay; its blob Worker proxies the new blob hostname instead of GCS.
+  - **Operator steps**: the PRIMARY Cloudflare token gains the permission to manage hosted
+    sites (it answers "Authentication error" for Pages today, and succeeds for R2 and
+    Workers); an R2 access key for the pipeline, stored as a secret under a new name.
+  - **Visitor location (item 4)**: no Worker may supply it. Believed: a response-header
+    transform rule can add the visitor's latitude and longitude to a response on the site's
+    hostname. Calibration run in the build; without it item 4 has no "nearest".
+  - All Cloudflare settings are kept as code beside `deploy.sh`, not set by hand.
 - **Manifest split**:
   - Measured Thu 12-10: 9,252 entries, 441 KB, 128 KB gzip; 4,691 are `team/{num}` and
     3,803 `team/{num}/2026`. Without them: 727 entries, 42 KB, 10.8 KB gzip (340 are
@@ -519,8 +570,8 @@ today's light blue dots.
     named in `manifest.json`, read only by team pages. Part sizes and the split are to be
     measured against in-season data in the build; the Parquet entries can move out too.
 - **Guards**:
-  - Lint or test: `BACKEND_URL` is imported only by the exceptions module, the API page
-    and the ping; the exceptions module exports exactly two functions.
+  - Lint or test: `BACKEND_URL` is imported only by the exceptions module and the API
+    page; the exceptions module exports exactly two functions.
   - The frontend has no browser harness (see "Tests"), so the guard is at the data layer:
     every fetcher in `frontend/src/api/`, in import-free form, runs under `node --test`
     with a fake `fetch` that serves fixture files for the bucket origin and throws on any
@@ -532,9 +583,9 @@ today's light blue dots.
     against `fake_gcs.py`, then resolve every listed path through the manifest and epoch
     rule. The fetcher tests build their fixtures from the same list.
   - **Check at the end of `make ship`**: a browser opens one page of each kind for the
-    current, trailing and three past years and fails on a data request outside the bucket
-    origin (the two exceptions are not exercised) or an HTML response whose
-    `cf-cache-status` is `DYNAMIC` or `BYPASS`. It reports; it does not roll back.
+    current, trailing and three past years and fails on any request to the API hostname
+    (the two exceptions are not exercised), and on a rise in the Workers invocation count
+    of the site or blob routes across the run. It reports; it does not roll back.
 - **Order**: reprocess 2017 to 2024 and ship the files first; remove the fallback in the
   next ship.
 

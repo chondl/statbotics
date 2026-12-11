@@ -8,11 +8,12 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: F-50 (the Cloudflare Workers; item 10 deferred), not applied.**
-  Items 16 and 17 are rewritten
+- **Pending feedback: none.** Item 10 is deferred. Items 16 and 17 are rewritten
   and await the owner's reading; choices 9, 10 and 17 are open. The spec's
   [Where your review stands](../../2026-12-07-community-round-1-design.md#where-your-review-stands)
   lists them.
+- **Applied Thu 12-10 23:23 PT:** F-50. Item 16 hosts the site and the prepared files at Cloudflare
+  with no Worker on a page's requests; item 10 is marked deferred throughout.
 - **Applied Thu 12-10 23:05 PT:** F-49. Items 16 and 17 rewritten around the rule that pages read
   only static files; the implementation overview and the silent degradation note carry
   the decision.
@@ -86,7 +87,7 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   rework is planned before the 2027 season and is outside this round, and that the home
   page needs no change when it arrives.
 
-## Pending feedback on item 16
+## Applied feedback on item 16 and item 10 (the record)
 
 ### F-50. The Cloudflare Worker in front of every request adds expense and latency
 
@@ -100,8 +101,16 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   the free plan's 100,000 a day cap was passed on Sat 2026-09-19 and the account has been
   on the paid plan since Sun 2026-09-20.
 - **What would change (my reading):** item 16 gains the removal of the Workers from the
-  routes that serve pages and prepared files. Item 10 is marked deferred. Not applied
-  until the owner says.
+  routes that serve pages and prepared files. Item 10 is marked deferred.
+- **Owner's decision:** "Yes, let's move the static files to cloudflare and ensure we do
+  not have workers running on requests." "I think you stil lneed the googler server for
+  rebuilds and serving the API?" (yes) "This may need some design to get right"
+- **Change, applied Thu 12-10 23:23 PT:** item 16 gains the site as plain files hosted by
+  Cloudflare (tried: the export builds and six pages load from it), the prepared files in
+  Cloudflare's storage, both Workers off the page and file routes, the site's server
+  retired, and the event page's signal removed. What is believed and not yet seen on the
+  account is listed under item 16's risks. Item 10, choices 9 and 10 and their mentions
+  are marked deferred.
 
 ## Applied feedback on items 16 and 17 (the record)
 
