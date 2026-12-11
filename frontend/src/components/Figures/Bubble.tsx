@@ -23,6 +23,7 @@ import {
   isPhoneWidth,
   selectStandouts,
   standoutLimit,
+  hoverTransform,
 } from "./bubbleIcons";
 
 if (typeof Highcharts === "object") {
@@ -118,7 +119,7 @@ function scaleIcon(point: any, grow: boolean) {
     if (!el || cx === undefined || cy === undefined) return;
     if (grow) {
       if (el.dataset.transform === undefined) el.dataset.transform = el.getAttribute("transform") ?? "";
-      el.setAttribute("transform", `translate(${cx},${cy}) scale(${k}) translate(${-cx},${-cy})`);
+      el.setAttribute("transform", hoverTransform(el.dataset.transform, cx, cy, k));
       el.parentNode?.appendChild(el);
     } else if (el.dataset.transform !== undefined) {
       if (el.dataset.transform) el.setAttribute("transform", el.dataset.transform);

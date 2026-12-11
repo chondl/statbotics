@@ -11,7 +11,6 @@ import {
   LIGHT_BLUE,
   LIGHT_GRAY,
   LIGHT_RED,
-  MARKS,
   PhoneMatchHeader,
   PhoneMatchRow,
   WIN_COLORS,
@@ -19,7 +18,7 @@ import {
 } from "./PhoneMatchRow";
 import { MatchGroup, compLevelGroups } from "./matchGroups";
 import { matchLabel, matchLabelInPlayoffs } from "./matchNames";
-import { dotSlotWidth, toMatchRowData, winPrediction } from "./matchRow";
+import { dotSlotWidth, toMatchRowData, winPrediction, winTitle } from "./matchRow";
 
 export type MatchValueColumn = {
   header: string;
@@ -276,12 +275,14 @@ const MatchRow = ({
         </div>
         <div
           style={{ backgroundColor: WIN_COLORS[win.color] }}
+          title={winTitle(win)}
+          aria-label={winTitle(win)}
           className={classnames(
             "flex justify-center items-center whitespace-nowrap",
             stacked ? "w-full h-1/2" : "w-1/2 h-full"
           )}
         >
-          {win.pct}%{win.mark && <span className="ml-0.5">{MARKS[win.mark]}</span>}
+          {win.pct}%
         </div>
       </div>
     </>
@@ -408,7 +409,7 @@ const MatchTable = ({
             style={{ backgroundColor: LIGHT_GRAY }}
             className="w-full h-8 flex text-center items-center"
           >
-            {showVideo && <div className="w-12 flex-none text-sm">Video</div>}
+            {showVideo && <div className="w-12 flex-none" />}
             <div className="flex-grow flex">
               {stacked ? (
                 <>
