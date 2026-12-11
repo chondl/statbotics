@@ -37,7 +37,14 @@ Never add a `/v3/site` route for a page to read.
 - Every site-read object written to Google's storage (`v2/…` except Parquet,
   `hist/…`, `home/…`, `icons/…`) is mirrored at the same point with
   `mirror_put` (key + `.bin`); deletes with `mirror_delete`. Fixed-name files
-  go through `put_fixed`/`get_fixed`.
+  go through `put_fixed`/`get_fixed`. A fixed-name file (`put_fixed`,
+  `icons.write_icon_files`) is skipped when Google's copy already holds its
+  bytes, so it is written to R2 **before** Google: a failed R2 write leaves
+  Google's copy old and the next attempt writes both. Writing Google first
+  left the two stores apart for good.
+- A reprocess job made by `make reprocess-year` carries `SERVICE_R2_MIRROR`
+  (the service's `/info` `R2_MIRROR`); `reprocess_year` refuses to start
+  when that is `r2` and the job's own mirror is not.
 - `update_manifest` writes the R2 index after `manifest.json`: team part files
   (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
   then `manifest.bin` (schema 2) last.
