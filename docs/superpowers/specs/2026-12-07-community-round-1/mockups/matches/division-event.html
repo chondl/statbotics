@@ -12,7 +12,6 @@
   .al-wrap { overflow-x: auto; scrollbar-width: none; }
   .al-wrap::-webkit-scrollbar { display: none; }
   .it th.sticky, .it td.sticky { position: sticky; left: 0; background: #fff; text-align: left; }
-  .waiting { max-width: 640px; }
   .mh { display: flex; align-items: center; justify-content: center; gap: 16px; margin-bottom: 8px; }
   .mh .arrow { font-size: 30px; color: #3b82f6; width: 40px; text-align: center; }
   .mh .t { display: flex; flex-direction: column; align-items: center; text-align: center; }
@@ -42,8 +41,7 @@ const EIN_TABS = ["Insights", "Breakdown", "Bubble Chart", "Alliances", "Playoff
 
 function eventPage(title, links, tabs, active, panelHtml) {
   page.innerHTML = eventTitle(title, links) + tabsRow(tabs, active) + `<div class="panel">${panelHtml}</div>`;
-  const on = document.querySelector(".tabs .t.on");
-  if (window.innerWidth < 768) on.parentElement.scrollLeft = on.offsetLeft - 130;
+  initTabs();
 }
 
 const caps = {
@@ -80,13 +78,8 @@ if (state === "playoffs") {
   const head = state === "waiting"
     ? "<th class='sticky'>Division</th><th>Captain</th><th>Pick 1</th><th>Pick 2</th><th>Pick 3</th>"
     : "<th class='sticky'>Division</th><th>Captain</th><th>Pick 1</th><th>Pick 2</th><th>Pick 3</th><th>Total EPA</th><th>Captain EPA</th><th>Pick 1 EPA</th><th>Pick 2 EPA</th><th>Pick 3 EPA</th><th>Record</th>";
-  const msg = state === "waiting" ? `
-    <div class="state-box waiting mb-4">
-      <p class="mb-2"><strong>Einstein is played by the eight division winners.</strong> Three divisions have finished.</p>
-      <p class="note">Each division's alliance appears here when its finals end. The bracket and predictions appear when all eight are known.</p>
-    </div>` : "";
   eventPage("2026 Einstein Field", einsteinLinks, state === "waiting" ? ["Insights", "Breakdown", "Bubble Chart", "Alliances", "Figures"] : EIN_TABS, "Alliances", `
-    <div class="w-full text-2xl font-bold mb-4">Alliance Insights</div>${msg}
+    <div class="w-full text-2xl font-bold mb-4">Alliance Insights</div>
     <div class="al-wrap"><table class="it mx-auto"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`);
 } else if (state === "finals") {
   eventPage("2026 New England FIRST District Cha...", [

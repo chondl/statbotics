@@ -56,11 +56,23 @@ read from one file.
     when matches and alliances are both unchanged. Without the third, nothing changes for
     users.
   - Fix `epa_pre_elim` (one match early today).
-  - TBA publishes the alliance list pick by pick during selection, and the partial answer
+  - TBA can answer with a partial alliance list during selection, and the partial answer
     carries only `picks` and `declines`, no `name`, `status` or `backup` (observed, see
-    "Assumptions about outside systems"). Store partial lists as they come; derive chip
-    text from list position when `name` is absent. Each changed list counts as a change for
-    the partial-cycle rule, so the tab fills in within the refresh interval.
+    "Assumptions about outside systems"). Whether it keeps up pick by pick is not known:
+    at the one event recorded it held one captain for 55 minutes and then all eight
+    complete alliances at once. The design must hold under both. Store partial lists as
+    they come; derive chip text from list position when `name` is absent. Each changed
+    list, and a newly posted playoff schedule, counts as a change for the partial-cycle
+    rule, so the tab fills in within the refresh interval.
+  - Calibration run (owner's decision, Thu 12-10): at the first official events of the
+    2027 season, record `/alliances`, `/matches/simple` and `/rankings` every five minutes
+    from the last qualification match to the first playoff result, as was done for
+    2026isios; compare with that recording; correct the fake and item 1 where they differ.
+    Official events run through FIRST's field system and may not behave as the offseason
+    event did.
+  - Alliances tab, Total EPA: unchanged from the site as built, captain + pick 1 + the
+    higher of pick 2 and pick 3 (`alliances.tsx`). A team with no team event at the event
+    (never fielded there) shows a dash, not 0, and counts as 0 in the sum.
   - Win Event and Round 1 predictions with `predict_match`, published in the event file,
     only when the list is complete and while a live year's playoffs are unfinished, for
     playoff types 10, 11 and 9. Complete means as many alliances as the bracket (8 for
@@ -90,8 +102,21 @@ read from one file.
   Python manual; the blog introduction's "REST" link. Delete `apikey.tsx`.
 - **Backend**: the OpenAPI description text; delete the unused key code, route and
   `AUTH_KEY_BLACKLIST`.
-- **Depends on**: owner choices 1 and 2. The caching paragraph rests on
-  [DATA-REFRESH.md](../../rig/DATA-REFRESH.md); if refresh timing changes, the page changes.
+- **Depends on**: owner choice 2. Choice 1 is decided (Thu 12-10): GitHub issues, named as
+  the preferred contact, and no other contact listed.
+- **Owner's decisions, Thu 12-10**:
+  - The page says nothing specific about how the mirror fetches, caches or how often it
+    refreshes. There is no "How long can I cache?" section and no refresh figure anywhere
+    on the page; the conduct section keeps general advice only.
+  - The API does not change shape. The migration section says the original API changed
+    on Thu 2026-06-11 (upstream commit 169330e): `epa.total_points` went from
+    `{mean, sd}` to a number and `epa.conf` was removed; the mirror answers as the
+    original API does today. Show the before-and-after as a two-line example.
+  - GitHub issues were switched on for the repository on Thu 12-10; nothing to do at
+    ship time but link them.
+  - Keep the repository's address in one constant used by the issues link, the source
+    link and the changes list: the repository is expected to move to the 6238
+    organization later.
 
 ### 3. Help on every page
 
@@ -483,7 +508,10 @@ is gone, fetch again and record the new date. The first fixture is already in th
     (318 type 10, 16 type 11, 3 type 9, …), Tue 12-08 00:25 to 00:50.
   - Alliances answer `null` with `max-age=61` during qualifications: 2026isios at 00:35
     Tue 12-08 (`alliances-20261208T003558.json`).
-  - **Alliances are published pick by pick during selection.** At 01:16 Tue 12-08, with
+  - **A partial alliance list is published during selection, but it was not seen to keep
+    up pick by pick** (one captain from 01:16 to 02:11, then all eight complete alliances
+    with the 16-match playoff schedule at 02:11; first playoff result 03:16; one offseason
+    event, so believed and not seen for official events). At 01:16 Tue 12-08, with
     alliance selection under way and no playoff match in the data, the answer was one
     alliance holding only its captain: `[{"picks":["frc1690"],"declines":[]}]`
     (`alliances-20261208T011601.json`). The partial answer has no `name`, `status` or

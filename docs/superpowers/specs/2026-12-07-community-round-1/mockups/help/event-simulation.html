@@ -21,7 +21,7 @@
 .title-line .h{flex:1;min-width:0}
 
 /* ---------- The help pattern ---------- */
-.help-btn{display:inline-flex;align-items:center;gap:4px;height:40px;padding:0 10px 0 6px;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;font-weight:400;cursor:pointer;white-space:nowrap}
+.help-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;font-weight:400;cursor:pointer;white-space:nowrap}
 .help-btn svg{width:24px;height:24px}
 .help-btn:hover{background:#eff6ff}
 .help-backdrop{position:fixed;inset:0;background:rgba(17,24,39,.35);z-index:60;display:none}
@@ -49,6 +49,19 @@ body.help-open .help-panel{display:flex}
 .help-body b{color:#1f2937;font-weight:600}
 .help-foot{border-top:1px solid #e5e7eb;padding:12px 20px;font-size:14px;color:#374151}
 @media (max-width:767px){.help-foot{padding-bottom:20px}}
+/* Tab row at phone width: each tab fits its words, the row scrolls sideways, cut-off edges fade */
+.tabwrap{position:relative}
+.tabfade{display:none}
+@media (max-width:767px){
+  .tabrow{position:relative;overflow-x:auto;scrollbar-width:none}
+  .tabrow::-webkit-scrollbar{display:none}
+  .tabrow>div{flex-shrink:0}
+  .tabrow button{width:auto;padding-left:12px;padding-right:12px;white-space:nowrap}
+  .tabfade{position:absolute;top:0;bottom:0;width:24px;pointer-events:none;z-index:1}
+  .tabfade.l{left:0;background:linear-gradient(to right,#fff,rgba(255,255,255,0))}
+  .tabfade.r{right:0;background:linear-gradient(to left,#fff,rgba(255,255,255,0))}
+  .tabfade.on{display:block}
+}
 </style>
 </head>
 <body>
@@ -73,7 +86,8 @@ body.help-open .help-panel{display:flex}
 <div class="w-full h-full flex-grow flex flex-col pt-4 md:pt-8 md:pb-4 md:px-4">
  <div class="w-full flex flex-wrap items-center justify-center mb-4 gap-4"><p class="text-2xl lg:text-3xl max-w-full">2026 FIRST California Northern S...</p><div class="flex"><img alt="TBA" width="28" height="28" src="tba.png"></div></div>
  <div class="w-full flex-grow flex flex-col">
-  <div class="w-full flex flex-row text-sm md:text-base overflow-x-scroll md:overflow-x-auto scrollbar-hide" id="tabs">
+  <div class="tabwrap"><div class="tabfade l"></div><div class="tabfade r"></div>
+  <div class="tabrow w-full flex flex-row text-sm md:text-base overflow-x-scroll md:overflow-x-auto scrollbar-hide" id="tabs">
    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Insights</button></div>
    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Breakdown</button></div>
    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Bubble Chart</button></div>
@@ -81,16 +95,16 @@ body.help-open .help-panel{display:flex}
    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Alliances</button></div>
    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Elim Matches</button></div>
    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Figures</button></div>
-   <div><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Simulation</button></div>
+   <div data-selected><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Simulation</button></div>
    <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">SOS</button></div>
-   <div class="flex-grow border-b-[1px] border-gray-200"></div>
+   <div class="flex-grow border-b-[1px] border-gray-200"></div></div>
   </div>
   <div class="w-full flex-grow pt-4 px-4 shadow">
    <div class="w-full flex flex-col justify-center items-center">
     <!-- The tab's first title is its heading, so the help button sits at its right end -->
     <div class="title-line">
      <div class="h text-2xl font-bold">Simulation</div>
-     <button class="help-btn" type="button" aria-haspopup="dialog" onclick="openHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>Help</button>
+     <button class="help-btn" type="button" aria-label="Help" title="Help" aria-haspopup="dialog" onclick="openHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg></button>
     </div>
     <div class="w-full mb-4">Using EPA ratings and RP strengths from a snapshot in time, we can simulate the remainder of the event. The entire event is simulated 1000 times. Surrogates and DQed teams are correctly handled. The first tiebreaker is included from 2016 onwards. <strong>The simulation happens live, and may take a few seconds to load.</strong></div>
     <div class="w-full mb-4 flex"><p>Run </p><input type="number" class="w-16 text-center ring-2 rounded mx-2" value="1000"><p> simulations.</p><p class="text-blue-500 ml-4 cursor-pointer">Reload</p></div>
@@ -143,12 +157,20 @@ var R=[[1,1678,"Citrus Circuits",274.3,2.18,1,2,5,54.4],[2,254,"The Cheesy Poofs
 function cell(x){return '<td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center">'+x+'</div></td>';}
 var h="";R.forEach(function(r){h+='<tr class="text-center h-14 md:hover:bg-blue-100">'+cell(r[0])+'<td class="py-2">'+r[1]+'</td><td class="py-2"><div class="mx-auto h-full flex justify-center items-center text-sm w-24 md:w-32"><a class="text_link" href="#">'+r[2]+'</a></div></td><td class="py-2"><div class="w-16 md:w-20 mx-auto h-full flex justify-center items-center"><div class="'+epaC(r[3])+' w-12 px-2 py-1 rounded-lg">'+r[3]+'</div></div></td>'+cell(r[4])+cell(r[5])+cell(r[6])+cell(r[7])+cell(r[8])+'</tr>';});
 document.getElementById("rows").innerHTML=h;
-document.getElementById("tabs").scrollLeft=9999;
 function openHelp(){document.body.classList.add("help-open");}
 function closeHelp(){document.body.classList.remove("help-open");}
 document.addEventListener("keydown",function(e){if(e.key==="Escape")closeHelp();});
 function fromHash(){if(location.hash==="#help")openHelp();else closeHelp();}
 window.addEventListener("hashchange",fromHash);fromHash();
+// Tab row at phone width: scroll the selected tab into view, fade the edges where tabs are cut off.
+(function(){
+  var row=document.querySelector(".tabrow"),wrap=row.parentNode;
+  var l=wrap.querySelector(".tabfade.l"),r=wrap.querySelector(".tabfade.r");
+  function upd(){var max=row.scrollWidth-row.clientWidth;l.classList.toggle("on",row.scrollLeft>1);r.classList.toggle("on",row.scrollLeft<max-1);}
+  var sel=row.querySelector("[data-selected]");
+  if(sel&&sel.offsetLeft+sel.offsetWidth>row.clientWidth){row.scrollLeft=sel.offsetLeft+sel.offsetWidth-row.clientWidth+24;}
+  row.addEventListener("scroll",upd);window.addEventListener("resize",upd);upd();
+})();
 </script>
 </body>
 </html>

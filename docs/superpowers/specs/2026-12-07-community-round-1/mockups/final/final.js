@@ -29,8 +29,38 @@ function numCell(team) {
 const HELP_ICON =
   '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>';
 function helpBtn() {
-  return `<button class="help-btn" type="button" aria-haspopup="dialog" onclick="openHelp()">${HELP_ICON}Help</button>`;
+  return `<button class="help-btn" type="button" aria-label="Help" title="Help" aria-haspopup="dialog" onclick="openHelp()">${HELP_ICON}</button>`;
 }
+
+// Tab row on a phone (final.css, "Tab row on a phone"): wrap each row in .tabfade, show the
+// fade on an edge only where tabs are cut off, and scroll the selected tab into view on load.
+function setupTabRows() {
+  const rows = document.querySelectorAll(".tabs, .tabrow");
+  rows.forEach((row) => {
+    if (!row.parentElement.classList.contains("tabfade")) {
+      const wrap = document.createElement("div");
+      wrap.className = "tabfade";
+      row.parentNode.insertBefore(wrap, row);
+      wrap.appendChild(row);
+    }
+    const wrap = row.parentElement;
+    const update = () => {
+      const max = row.scrollWidth - row.clientWidth;
+      wrap.classList.toggle("fade-l", row.scrollLeft > 1);
+      wrap.classList.toggle("fade-r", row.scrollLeft < max - 1);
+    };
+    const on = row.querySelector(".t.on, button.text-gray-800");
+    if (on && window.innerWidth < 768) {
+      const left = on.offsetLeft, right = left + on.offsetWidth;
+      if (right > row.scrollLeft + row.clientWidth || left < row.scrollLeft)
+        row.scrollLeft = left - (row.clientWidth - on.offsetWidth) / 2;
+    }
+    row.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    update();
+  });
+}
+window.addEventListener("load", setupTabRows);
 // The slim title line for a tab that has no title (help designer).
 function titleLine(name) {
   return `<div class="titleline"><div class="ttl">${name}</div>${helpBtn()}</div>`;

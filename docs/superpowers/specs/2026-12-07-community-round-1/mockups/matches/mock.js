@@ -50,9 +50,29 @@ function eventTitle(title, links) {
 }
 
 function tabsRow(titles, active) {
-  return `<div class="tabs">${titles
+  return `<div class="tabs-wrap"><div class="tabs">${titles
     .map((t) => `<div class="t${t === active ? " on" : ""}">${t}</div>`)
-    .join("")}<div class="fill"></div></div>`;
+    .join("")}<div class="fill"></div></div></div>`;
+}
+
+// Call once the tab row is on the page. On a phone (below 768 px) it scrolls the selected
+// tab into view and shows the edge fade on each side where tabs are cut off.
+function initTabs() {
+  document.querySelectorAll(".tabs-wrap").forEach((wrap) => {
+    const row = wrap.querySelector(".tabs");
+    const fades = () => {
+      const max = row.scrollWidth - row.clientWidth;
+      wrap.classList.toggle("fade-l", row.scrollLeft > 1);
+      wrap.classList.toggle("fade-r", row.scrollLeft < max - 1);
+    };
+    const on = row.querySelector(".t.on");
+    if (window.innerWidth < 768 && on) {
+      const left = on.offsetLeft - row.offsetLeft;
+      row.scrollLeft = left - (row.clientWidth - on.offsetWidth) / 2;
+    }
+    row.addEventListener("scroll", fades);
+    fades();
+  });
 }
 
 // Alliance chip. n is an alliance number (1-8) or, at events whose alliances are

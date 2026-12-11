@@ -306,17 +306,16 @@ During alliance selection:
 
 ![Alliances tab during selection](../images/matches-before-playoffs-waiting-desktop.png)
 
-The message reads: "Alliance selection is next. Qualification matches are over; the last
-was Quals 120. The eight alliances appear here a few minutes after The Blue Alliance
-posts them, with each alliance's EPA and its predicted chance to win the event. Reload the
-page to check." It names the last match, not a time, because the mirror keeps the time a
-match was scheduled, not the time it was played.
+The message reads: "**Alliance selection is next.** Qualification matches are over. The
+eight alliances appear here a few minutes after The Blue Alliance posts them. Reload the
+page to check."
 
 Alliances posted, schedule not posted:
 
 ![Alliances tab after selection, desktop](../images/matches-before-playoffs-alliances-desktop.png)
 
-The Alliances table changes in four ways:
+The table has no sentence above it; what Win Event and the EPA columns mean is in the help
+panel. The Alliances table changes in four ways:
 
 - The first column is headed **Alliance**, not "Rank", because it is the alliance number
   (**Division** at events whose alliances are divisions).
@@ -332,7 +331,8 @@ The Alliances table changes in four ways:
 
 The Playoff Matches tab at the same moment lists Round 1, which the bracket fixes by
 alliance number (1 plays 8, 4 plays 5, 2 plays 7, 3 plays 6), with predicted scores and
-win chances. The times show a dash until the schedule is posted.
+win chances. The times show a dash until the schedule is posted, and one line above the
+table says "The playoff schedule is not posted yet."
 
 ![Playoff tab before the schedule, desktop](../images/matches-before-playoffs-bracket-desktop.png)
 
@@ -365,11 +365,8 @@ are no qualification matches and no alliance selection. There:
 
 - **Before any division has finished**: the Alliances and Playoff Matches tabs are not
   shown.
-- **As divisions finish**: the Alliances tab appears with the divisions known so far and
-  this message instead of the selection message: "Einstein is played by the eight
-  division winners. Three divisions have finished. Each division's alliance appears here
-  when its finals end. The bracket and predictions appear when all eight are known."
-  (For the district championship finals the message names their own number of divisions.)
+- **As divisions finish**: the Alliances tab appears with the table of the divisions known
+  so far and nothing else: no message. The Playoff Matches tab is not shown yet.
 - **All divisions known**: as for numbered alliances, from "Alliances posted" on.
 
 ![Einstein while divisions finish](../images/matches-division-waiting-desktop.png)
@@ -450,7 +447,7 @@ row would not fit a phone, and the match page has them one tap away.
 | Playoff match | The change, which is smaller: a playoff match moves EPA one third as much as a qualification match, and does not move the ranking-point parts of EPA at all |
 | Playoff match where a whole alliance was disqualified, or a match whose points all came from fouls | 0.0: the site does not update EPA from such matches |
 | A fourth robot on an alliance that played in a match (older seasons) | A dash: the site rates three robots per alliance |
-| Offseason event | The change to that event's own EPA. The mirror computes a separate EPA inside each offseason event, starting from the team's season EPA, and offseason matches never move the season EPA. The event's summary says so: "Offseason: this event has its own EPA. Its EPA changes do not move the season EPA." |
+| Offseason event | The change to that event's own EPA. The mirror computes a separate EPA inside each offseason event, starting from the team's season EPA, and offseason matches never move the season EPA. The page carries no sentence about it; the help panel explains it. |
 | Old seasons, 2002 to 2015 | The change in total EPA, as for later years |
 
 The offseason case, Chezy Champs 2026, where 254's event EPA went from 327.8 to 301.0:
@@ -466,7 +463,7 @@ EPA Change:
 > scored more than predicted, down when it scored less, so it can fall after a win.
 > Playoff matches count one third as much.
 
-The match page repeats the short form under its heading.
+The match page's EPA Change heading has no sentence under it.
 
 ## 4. Quick links
 

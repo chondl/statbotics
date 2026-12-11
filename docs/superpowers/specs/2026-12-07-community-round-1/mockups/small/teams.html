@@ -22,6 +22,19 @@
   .menu li.sel { background: #2684ff; color: #fff; }
   .menu li.new:not(.sel) { background: #deebff; }
   .ann { font-size: 12px; color: #6b7280; text-align: center; margin: -8px 0 12px; }
+  /* Tab row at phone width: each tab fits its words, the row scrolls sideways, cut-off edges fade */
+  .tabwrap { position: relative; }
+  .tabfade { display: none; }
+  @media (max-width: 767px) {
+    .tabrow { position: relative; overflow-x: auto; scrollbar-width: none; }
+    .tabrow::-webkit-scrollbar { display: none; }
+    .tabrow > div { flex-shrink: 0; }
+    .tabrow button { width: auto; padding-left: 12px; padding-right: 12px; white-space: nowrap; }
+    .tabfade { position: absolute; top: 0; bottom: 0; width: 24px; pointer-events: none; z-index: 1; }
+    .tabfade.l { left: 0; background: linear-gradient(to right, #fff, rgba(255,255,255,0)); }
+    .tabfade.r { right: 0; background: linear-gradient(to left, #fff, rgba(255,255,255,0)); }
+    .tabfade.on { display: block; }
+  }
 </style>
 </head>
 <body>
@@ -48,12 +61,13 @@
     <p class="text-2xl lg:text-3xl ml-3">Teams</p>
   </div>
   <div class="w-full flex-grow flex flex-col">
-    <div class="w-full flex flex-row text-sm md:text-base overflow-x-scroll md:overflow-x-auto scrollbar-hide">
-      <div><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Insights</button></div>
+    <div class="tabwrap"><div class="tabfade l"></div><div class="tabfade r"></div>
+    <div class="tabrow w-full flex flex-row text-sm md:text-base overflow-x-scroll md:overflow-x-auto scrollbar-hide">
+      <div data-selected><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Insights</button></div>
       <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Breakdown</button></div>
       <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Bubble Chart</button></div>
       <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Figures</button></div>
-      <div class="flex-grow border-b-[1px] border-gray-200"></div>
+      <div class="flex-grow border-b-[1px] border-gray-200"></div></div>
     </div>
     <div class="w-full flex-grow pt-4 px-4 shadow">
       <div class="w-full flex flex-col justify-center items-center">
@@ -107,6 +121,17 @@ document.getElementById("rows").innerHTML = DATA.north.map((r) => `<tr class="te
   ${cell(r[2])}${cell(r[3])}${chip(r[4], epaColor(r[4], PCT.epa))}${chip(r[5], epaColor(r[5], PCT.auto))}${chip(r[6], epaColor(r[6], PCT.tele))}${chip(r[7], epaColor(r[7], PCT.end))}
   ${chip(r[8], rpColor(r[8]))}${chip(r[9], rpColor(r[9]))}${chip(r[10], rpColor(r[10]))}${cell(r[11])}${cell(r[12])}</tr>`).join("");
 document.getElementById("pager").innerHTML = `<div class="flex gap-2"><div class="flex items-center">Rows / Page:</div><div class="w-20">${rs("10", true)}</div></div><span class="w-24 flex items-center gap-1"><div>1 - 10 of ${DATA.northN}</div></span><div><button class="border rounded py-1 px-2 mr-2 opacity-50">&lt;</button><button class="border rounded py-1 px-2">&gt;</button></div>`;
+
+// Tab row at phone width: scroll the selected tab into view, fade the edges where tabs are cut off.
+(function () {
+  const row = document.querySelector(".tabrow"), wrap = row.parentNode;
+  const l = wrap.querySelector(".tabfade.l"), r = wrap.querySelector(".tabfade.r");
+  const upd = () => { const max = row.scrollWidth - row.clientWidth;
+    l.classList.toggle("on", row.scrollLeft > 1); r.classList.toggle("on", row.scrollLeft < max - 1); };
+  const sel = row.querySelector("[data-selected]");
+  if (sel && sel.offsetLeft + sel.offsetWidth > row.clientWidth) row.scrollLeft = sel.offsetLeft + sel.offsetWidth - row.clientWidth + 24;
+  row.addEventListener("scroll", upd); window.addEventListener("resize", upd); upd();
+})();
 </script>
 </body>
 </html>

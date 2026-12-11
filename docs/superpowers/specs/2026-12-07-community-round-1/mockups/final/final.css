@@ -14,7 +14,8 @@
 @media (min-width:768px){.rsel.sm{font-size:14px}}
 
 /* ---------- The help pattern (help designer) ---------- */
-.help-btn{display:inline-flex;align-items:center;gap:4px;height:40px;padding:0 10px 0 6px;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;font-weight:400;cursor:pointer;white-space:nowrap;flex:none}
+/* The icon alone, no word beside it; aria-label and title carry "Help". */
+.help-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;font-weight:400;cursor:pointer;white-space:nowrap;flex:none}
 .help-btn svg{width:24px;height:24px}
 .help-btn:hover{background:#eff6ff}
 .help-backdrop{position:fixed;inset:0;background:rgba(17,24,39,.35);z-index:60;display:none}
@@ -100,6 +101,26 @@ th.posh{color:#6b7280;font-weight:400}
 .force-phone .mt .grp { font-size: 14px; flex-wrap: wrap; padding: 4px 6px; line-height: 18px; }
 .force-phone .mt .grp .sub { font-size: 12px; }
 .force-phone .mt sup { font-size: 7px; }
+
+/* ---------- Tab row on a phone ----------
+   Desktop unchanged (each tab 128 px). Below 768 px each tab is as wide as its words plus
+   12 px each side, the row scrolls sideways with no scrollbar, and a cut edge fades to white
+   over 24 px (an overlay that final.js shows only where tabs are cut off). Rows: mock.js's
+   .tabs, and the site's own markup marked .tabrow. The help panel and backdrop have no
+   transition or animation: they appear and disappear at once. */
+.tabfade{position:relative}
+.tabfade::before,.tabfade::after{content:"";position:absolute;top:0;bottom:1px;width:24px;pointer-events:none;display:none;z-index:1}
+.tabfade::before{left:0;background:linear-gradient(to left,rgba(255,255,255,0),#fff)}
+.tabfade::after{right:0;background:linear-gradient(to right,rgba(255,255,255,0),#fff)}
+.tabrow{scrollbar-width:none}
+.tabrow::-webkit-scrollbar{display:none}
+@media (max-width:767px){
+  .tabfade.fade-l::before,.tabfade.fade-r::after{display:block}
+  .tabs,.tabrow{position:relative;overflow-x:auto;flex-wrap:nowrap}
+  .tabs .t{width:auto;padding:8px 12px;white-space:nowrap}
+  .tabrow>div:not(:last-child){flex:none}
+  .tabrow button{width:auto;padding-left:12px;padding-right:12px;white-space:nowrap}
+}
 
 /* Mockup captions (not part of the page) */
 .mk-caption{background:#fff8e1;border:1px dashed #d4a72c;color:#5c4a00;font-size:13px;padding:6px 10px;margin:8px 16px 0;border-radius:4px}

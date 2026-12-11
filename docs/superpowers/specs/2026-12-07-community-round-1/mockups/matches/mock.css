@@ -1,6 +1,6 @@
 /* Styles for the "matches" mockups. site.css is the live mirror's compiled stylesheet
    (Google Fonts import removed); this file adds only what the proposals introduce and a
-   static stand-in for the header's search box. Colours are the ones the mirror's match
+   static stand-in for the header's search box. Colors are the ones the mirror's match
    table uses today: light red #FFEEEE, light blue #EEEEFF, light gray #F0F0F0, borders
    gray-300 #D1D5DB, links blue-600 #2563EB, prediction right #86CFA3, wrong #F77F84. */
 
@@ -117,7 +117,18 @@ a { color: inherit; text-decoration: none; }
 .tabs .t.on { color: #1f2937; border-color: #e5e7eb; border-bottom-color: transparent; }
 .tabs .fill { flex: 1 1 auto; border-bottom: 1px solid #e5e7eb; }
 .panel { padding: 16px 16px 24px; box-shadow: 0 1px 3px 0 rgba(0,0,0,.1), 0 1px 2px -1px rgba(0,0,0,.1); }
-@media (max-width: 767px) { .tabs { font-size: 14px; } }
+/* phone: tabs as wide as their words, row scrolls sideways with no scrollbar, and the
+   edge where tabs are cut off fades to white over 24 px (classes set by initTabs) */
+.tabs-wrap { position: relative; }
+@media (max-width: 767px) {
+  .tabs { font-size: 14px; }
+  .tabs .t { width: auto; padding: 8px 12px; white-space: nowrap; }
+  .tabs-wrap::before, .tabs-wrap::after { content: ""; position: absolute; top: 0; bottom: 0; width: 24px;
+    pointer-events: none; display: none; }
+  .tabs-wrap::before { left: 0; background: linear-gradient(to right, #fff, rgba(255,255,255,0)); }
+  .tabs-wrap::after { right: 0; background: linear-gradient(to left, #fff, rgba(255,255,255,0)); }
+  .tabs-wrap.fade-l::before, .tabs-wrap.fade-r::after { display: block; }
+}
 
 .note { color: #4b5563; font-size: 14px; }
 .state-box { border: 1px solid #e5e7eb; border-radius: 8px; padding: 16px; background: #f9fafb; }

@@ -60,8 +60,10 @@ document.getElementById("title").innerHTML = eventTitle("2026 FIRST California N
   { kind: "first", href: "https://frc-events.firstinspires.org/2026/cancmp", aria: "FIRST: official event page" },
   { kind: "webcast", href: "https://www.youtube.com/watch?v=NQUe8VRXmwk", aria: "Webcast: recording of Sun 04-12" },
 ]);
+// ?tab=Playoff%20Matches selects another tab in the row only (for the picture of the scrolled tab row).
 document.getElementById("tabs").innerHTML = tabsRow(
-  ["Insights", "Breakdown", "Bubble Chart", "Qual Matches", "Alliances", "Playoff Matches", "Figures", "Simulation", "SOS"], "Insights");
+  ["Insights", "Breakdown", "Bubble Chart", "Qual Matches", "Alliances", "Playoff Matches", "Figures", "Simulation", "SOS"],
+  new URLSearchParams(location.search).get("tab") || "Insights");
 document.getElementById("titlebar").innerHTML = tableTitleBar("Team Insights");
 const HEAD = ["Number","Name","Rank","Ranking Score","Normalized EPA","EPA","Auto EPA","Teleop EPA","Endgame EPA","Energized RP EPA","Supercharged RP EPA","Traversal RP EPA","Record","RPs"];
 document.getElementById("head").innerHTML =
@@ -74,8 +76,6 @@ document.getElementById("rows").innerHTML = R.map((r,i) => `<tr class="text-cent
   <td class="py-2"><div class="mx-auto h-full flex justify-center items-center text-sm w-24 md:w-32"><a class="text_link" href="#">${r[1]}</a></div></td>
   ${cell(r[2])}${cell(r[3])}${cell(r[4])}${vchip(r[5],epaC(r[5],P.total))}${vchip(r[6],epaC(r[6],P.auto))}${vchip(r[7],epaC(r[7],P.tele))}${vchip(r[8],epaC(r[8],P.end))}
   ${vchip(r[9],rpC(r[9]))}${vchip(r[10],rpC(r[10]))}${vchip(r[11],rpC(r[11]))}${cell(r[12])}${cell(r[13])}</tr>`).join("");
-const on = document.querySelector(".tabs .t.on");
-if (window.innerWidth < 768) on.parentElement.scrollLeft = 0;
 
 // Help panel text: help designer, event page, Insights tab, with "Normalized EPA" as the one label.
 helpPanel("Team Insights", `

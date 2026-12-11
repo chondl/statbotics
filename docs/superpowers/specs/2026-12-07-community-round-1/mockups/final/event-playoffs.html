@@ -40,13 +40,11 @@ document.getElementById("tabs").innerHTML = tabsRow(
   "Playoff Matches"
 );
 document.getElementById("table").innerHTML = matchTable(groupDE8(DATA.cancmp_playoffs), {});
-const on = document.querySelector(".tabs .t.on");
-if (window.innerWidth < 768) on.parentElement.scrollLeft = on.offsetLeft - 130;
 // Help panel text: help designer, event page, the playoff tab (help-content.md).
 helpPanel("Match Predictions", `
   <p>Every playoff match, with the prediction made before it and the result. Tap a match for its full breakdown.</p>
-  <p><b>Accuracy</b> is the share of played playoff matches the favourite won.</p>
-  <p><b>Match rows.</b> Bold marks the winner in Scores and the favourite in Score Preds. Playoff predictions have no dots, because playoffs award no ranking points. Win Pred shows the favourite and its chance of winning; once the match is played, it turns green if the favourite won and red if it lost. Before a match is played, Scores shows its expected start, in your time zone.</p>
+  <p><b>Accuracy</b> is the share of played playoff matches the favorite won.</p>
+  <p><b>Match rows.</b> Bold marks the winner in Scores and the favorite in Score Preds. Playoff predictions have no dots, because playoffs award no ranking points. Win Pred shows the favorite and its chance of winning; once the match is played, it turns green if the favorite won and red if it lost. Before a match is played, Scores shows its expected start, in your time zone.</p>
   <p><b>Playoffs and EPA.</b> A playoff match moves EPA a third as much as a qualification match, because the same three teams play together every time and it is hard to tell who did what.</p>`);
 </script>
 </body>

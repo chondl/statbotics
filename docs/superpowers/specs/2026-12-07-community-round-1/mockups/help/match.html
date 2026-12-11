@@ -15,12 +15,12 @@
 .arrow{width:36px;height:36px;color:#3b82f6}
 .arrow.off{color:#fff}
 
-/* Heading row with the help button at its right end; the heading stays centred */
+/* Heading row with the help button at its right end; the heading stays centered */
 .head-row{width:100%;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;margin:32px 0 16px}
 .head-row .r{justify-self:end}
 
 /* ---------- The help pattern ---------- */
-.help-btn{display:inline-flex;align-items:center;gap:4px;height:40px;padding:0 10px 0 6px;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
+.help-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;margin-left:8px;border:0;border-radius:.5rem;background:none;color:#2563eb;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
 .help-btn svg{width:24px;height:24px}
 .help-btn:hover{background:#eff6ff}
 .help-backdrop{position:fixed;inset:0;background:rgba(17,24,39,.35);z-index:60;display:none}
@@ -82,7 +82,7 @@ body.help-open .help-panel{display:flex}
    <div class="head-row" id="summary-head">
     <span></span>
     <p class="text-3xl">Summary</p>
-    <span class="r"><button class="help-btn" type="button" aria-haspopup="dialog" onclick="openHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>Help</button></span>
+    <span class="r"><button class="help-btn" type="button" aria-label="Help" title="Help" aria-haspopup="dialog" onclick="openHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg></button></span>
    </div>
    <div class="w-full flex flex-col md:flex-row justify-center gap-4 md:gap-16">
     <div class="flex flex-col items-center">
@@ -122,9 +122,9 @@ body.help-open .help-panel{display:flex}
   <button class="help-close" type="button" aria-label="Close help" onclick="closeHelp()"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button></header>
  <div class="help-body">
   <p>What Statbotics predicted for this match, and what happened.</p>
-  <p><b>Summary</b> shows the predicted score, the favourite's chance of winning and the final score. A predicted score is three EPAs added up, plus an allowance for penalty points (about 4% in 2026). The chance comes from the gap between predicted scores: in 2026 a 30-point gap meant about 61%, a 100-point gap about 81%. 100% means 99.5% or more, not a certainty.</p>
+  <p><b>Summary</b> shows the predicted score, the favorite's chance of winning and the final score. A predicted score is three EPAs added up, plus an allowance for penalty points (about 4% in 2026). The chance comes from the gap between predicted scores: in 2026 a 30-point gap meant about 61%, a 100-point gap about 81%. 100% means 99.5% or more, not a certainty.</p>
   <p><b>Match Breakdown.</b> Each team column is that team's EPA going into the match (for a match not yet played, its EPA today). Predicted adds up the three teams; Actual is the official score. Fouls is penalty points awarded to the alliance. RP1, RP2 and RP3 are the season's bonus ranking points (Energized RP, Supercharged RP, Traversal RP). In those rows Predicted is the chance of earning it and Actual is 1 if the alliance did.</p>
-  <p><b>Colours.</b> Team cells use the key below the table. Predicted and Actual use three times those cut-offs, the level of three such teams together.</p>
+  <p><b>Colors.</b> Team cells use the key below the table. Predicted and Actual use three times those cutoffs, the level of three such teams together.</p>
   <p><b>Why EPA can fall after a win.</b> EPA follows points, not wins. In Qual 25 at the 2026 California Northern State Championship, red (6962, 254, 1678) won 617 to 294 but fell far short of its predicted 835, so each red team's EPA dropped 14.2. Blue lost but scored about 100 more than its three EPAs, so each blue team's rose 6.7. <a class="text_link more" href="#">How EPA works</a></p>
  </div>
  <footer class="help-foot">New to EPA? <a class="text_link" href="#">Read the short introduction</a></footer>

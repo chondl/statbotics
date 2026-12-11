@@ -53,23 +53,20 @@ const rows = A.map((a) => `
     <td><span class="epa-pill ${pctClass(a.epas[0], P2026)}">${a.epas[0]}</span></td>
     <td><span class="epa-pill ${pctClass(a.epas[1], P2026)}">${a.epas[1]}</span></td>
     <td><span class="epa-pill ${pctClass(a.epas[2], P2026)}">${a.epas[2]}</span></td>
-    <td>0</td><td>&ndash;</td>
+    <td>&ndash;</td><td>&ndash;</td>
   </tr>`).join("");
 document.getElementById("panel").innerHTML = `
   <div class="headline mb-4"><div class="ttl text-2xl font-bold">Alliance Insights</div>${helpBtn()}</div>
-  <p class="note mb-4">Win Event: each alliance's chance to win the playoffs, from the same EPA predictions as every match, played through the whole bracket. EPA is each team's rating after qualifications.</p>
   <div class="al-wrap"><table class="it mx-auto">
     <thead><tr><th class="sticky">Alliance</th><th>Captain</th><th>Pick 1</th><th>Pick 2</th><th>Pick 3</th><th>Win Event</th><th>Total EPA</th><th>Captain EPA</th><th>Pick 1 EPA</th><th>Pick 2 EPA</th><th>Pick 3 EPA</th><th>Record</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
-const on = document.querySelector(".tabs .t.on");
-if (window.innerWidth < 768) on.parentElement.scrollLeft = on.offsetLeft - 130;
 // Help panel text: help designer, event page, Alliances tab (help-content.md).
 helpPanel("Alliance Insights", `
   <p>The playoff alliances, in seed order (Rank).</p>
   <p><b>Total EPA</b> adds the captain, the first pick and the stronger of the second and third picks, because only three robots play in a match. Each team's EPA is the one it left the event with. At the 2026 California Northern State Championship, alliance 1 (254, 1323, 6238) had a Total EPA of 773 and won the event.</p>
   <p><b>Record</b> is the alliance's playoff wins, losses and ties, from The Blue Alliance.</p>
-  <p><b>Colours.</b> Team EPA cells use the season colour key. Total EPA is compared with 2.5 times the single-team cut-offs.</p>
+  <p><b>Colors.</b> Team EPA cells use the season color key. Total EPA is compared with 2.5 times the single-team cut-offs.</p>
   <p><b>Alliance Bar Chart</b> stacks each alliance's captain, first pick and second pick EPA.</p>`);
 </script>
 </body>

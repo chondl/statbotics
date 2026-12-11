@@ -45,12 +45,21 @@ relative to `frontend/src/` unless they start with `backend/`.
 
 ## What the design needs
 
-- **Components.** A `HelpButton` (react-icons `MdHelpOutline`, already a dependency, plus
-  the word "Help"; 40 px tall like `hover_icon`; `aria-haspopup="dialog"`) and a
+- **Components.** A `HelpButton` (react-icons `MdHelpOutline`, already a dependency, the
+  icon alone with no word; `aria-label="Help"` and `title="Help"`; 40 px tall like
+  `hover_icon`; `aria-haspopup="dialog"`) and a
   `HelpPanel` (right drawer at `md:` and up, 420 px; bottom sheet below `md`, max 85vh,
   inner scroll; dimmed backdrop; close button 44×44; Escape and backdrop tap close; focus
-  moves into the panel on open and back to the button on close). The mockups' CSS is a
-  working reference.
+  moves into the panel on open and back to the button on close; no transition or
+  animation on the panel or the backdrop, it appears and disappears at once). The mockups'
+  CSS is a working reference.
+- **Tab row on a phone** (owner's decision, Thu 12-10; `pagesContent/shared/tabs.tsx`).
+  Below `md`: each tab button loses `w-32` and takes its text width plus 12 px padding
+  each side, `whitespace-nowrap`; the row keeps `overflow-x-scroll scrollbar-hide`; a
+  24 px fade to white at each edge where tabs are cut off (tracked from the row's scroll
+  position); the selected tab is scrolled into view on mount and on hash change. `md` and
+  up are unchanged. The page must be exactly the viewport's width at 390 px (today the
+  tab row makes it 6 to 7 px wider).
 - **Placement.** `InsightsTable` gains an optional `help` prop rendered after the existing
   icons. A small `TitleLine` wrapper (heading left, help button right) replaces the
   headings listed above and provides the slim title line for untitled tabs. On the match

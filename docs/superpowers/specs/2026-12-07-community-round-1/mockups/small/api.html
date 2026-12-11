@@ -68,25 +68,11 @@
 <p>Results for single robots, such as which robot climbed, are not in it. The Blue Alliance has them.</p>
 <p>Use any event key in place of <code>2026cascmp</code>. The key is the last part of the address of every event page on this site. A request returns at most 1000 records; to get more, repeat it with <code>offset=1000</code>, then <code>offset=2000</code>, and so on.</p>
 
-<h3>How often the data changes</h3>
-<p>The current season updates all year. The previous season also updates until December 27, so that its offseason events fill in.</p>
-<ul>
-<li>For those seasons the mirror asks The Blue Alliance for changes once an hour. While someone has the page of an event in progress open on this site, it asks at most every five minutes. When something changed, the mirror recomputes EPA and the API answers with the new numbers.</li>
-<li>Older seasons change rarely: when The Blue Alliance corrects an old result, or when the mirror improves how it computes EPA.</li>
-</ul>
-<p>So it is safe to cache:</p>
-<ul>
-<li>during an event, repeat a request no more than once every five minutes;</li>
-<li>outside an event, once an hour is enough;</li>
-<li>for older seasons, fetch once and keep the answer;</li>
-<li>before you travel to an event, fetch both event requests above and keep them on the device. Venue internet is often poor.</li>
-</ul>
-
 <h3>Please use it considerately</h3>
 <p>The API has no rate limit. It runs on one small server that a team pays for. Please:</p>
 <ul>
 <li>use the event-wide requests above instead of one request per team or per match;</li>
-<li>cache as described above;</li>
+<li>keep a copy of what you fetched. Older seasons do not change, so fetch them once and keep the answer;</li>
 <li>accept compressed answers. Most HTTP libraries do this by default, and it makes match data eight times smaller;</li>
 <li>make large downloads one request at a time, not many at once;</li>
 <li>send a <code>User-Agent</code> header that names your app.</li>
@@ -96,7 +82,10 @@
 <p>The original Statbotics site, statbotics.io, is offline. FRC Team 6238, the Popcorn Penguins, runs this copy of Statbotics and intends to keep the site and this API running at these addresses in future seasons. If an address or a field has to change, this page will say so first.</p>
 
 <h3>Moving from api.statbotics.io</h3>
-<p>Change the base address. Requests and field names are those of version 3 of the original API. Apps written before June 2026 need two changes: <code>epa.total_points</code> is now a number instead of an object with <code>mean</code> and <code>sd</code>, and <code>epa.conf</code> no longer exists.</p>
+<p>Change the base address. The original API changed its answers in June 2026, and the mirror answers exactly as the original API does today.</p>
+<p>If your app was written before June 2026, <code>epa.total_points</code> is now a number where it used to be an object with <code>mean</code> and <code>sd</code>, so read <code>total_points</code> where you read <code>total_points.mean</code>. <code>epa.conf</code> is gone.</p>
+<pre>epa = team["epa"]["total_points"]["mean"]   # before June 2026
+epa = team["epa"]["total_points"]           # now</pre>
 <p>With the Python package <code>statbotics</code>, set the address once after creating the client:</p>
 <pre>import statbotics
 
@@ -105,7 +94,7 @@ sb.BASE_URL = "https://api-statbotics.popcornpenguins.com/v3"
 teams = sb.get_team_events(event="2026cascmp", limit=1000)</pre>
 
 <h3>Questions and problems</h3>
-<p>Open an issue at <a href="#">github.com/chondl/statbotics</a>.</p>
+<p>GitHub issues are the best way to reach the maintainers: <a href="https://github.com/chondl/statbotics/issues">github.com/chondl/statbotics/issues</a>.</p>
 </div>
 </div>
 

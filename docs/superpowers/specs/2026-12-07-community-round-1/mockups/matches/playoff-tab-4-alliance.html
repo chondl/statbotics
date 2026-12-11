@@ -36,8 +36,7 @@ document.getElementById("tabs").innerHTML = tabsRow(
   "Playoff Matches"
 );
 document.getElementById("table").innerHTML = matchTable(groupDE4(DATA2.orwv), {});
-const on = document.querySelector(".tabs .t.on");
-if (window.innerWidth < 768) on.parentElement.scrollLeft = on.offsetLeft - 130;
+initTabs();
 </script>
 </body>
 </html>

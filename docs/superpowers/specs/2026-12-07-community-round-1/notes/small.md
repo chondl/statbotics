@@ -32,8 +32,8 @@ remembers the old address finds a broken page that tells them the wrong thing.
 
 ### What a user sees
 
-The page moves to **/api** and becomes the page for app authors. The old address /apikey
-sends the browser to /api, so old links and bookmarks keep working. The "API" item in the
+The page moves to **/docs/api** and becomes the page for app authors. The old address
+/apikey sends the browser to /docs/api, so old links and bookmarks keep working. The "API" item in the
 top bar opens this page instead of the long reference page, and the same "API" item is
 added to the phone menu, which has none today. The reference page stays at its address
 and the API page links to it as "API reference".
@@ -48,20 +48,19 @@ in order, the questions an app author has:
    event with its score breakdown. Each is one request, shown with a real example from the
    2026 Southern California championship and its size. One picklist author believed he
    needed one request per team and saw loads of over 30 seconds; this section is for him.
-4. How long can I cache? What is true today: the current season and, until December 27,
-   the previous season are checked against The Blue Alliance once an hour, and at most
-   every five minutes while someone has a live event's page open. Older seasons change
-   rarely. From that the page gives four plain rules, including "fetch before you travel,
-   venue internet is poor".
-5. How do I behave? Five short requests: use the event-wide requests, cache, accept
-   compressed answers (match data is eight times smaller), download one request at a
-   time, name your app.
-6. Will it stay? A short statement that FRC Team 6238 runs the mirror and intends to keep
+4. How do I behave? Five short requests: use the event-wide requests, keep a copy of what
+   you fetched (older seasons do not change, so fetch them once), accept compressed
+   answers (match data is eight times smaller), download one request at a time, name your
+   app. The page says nothing about how or how often the mirror fetches its data.
+5. Will it stay? A short statement that FRC Team 6238 runs the mirror and intends to keep
    it running at these addresses. Two scouting-app authors have said they may leave
    Statbotics because they do not know its future; this paragraph is for them.
-7. How do I move from the original API? Change the address. The page names the two field
-   changes from June 2026 that break older apps, and shows the three lines that point the
-   Python package at the mirror. I ran those lines; they work.
+6. How do I move from the original API? Change the address; the API itself does not
+   change. The mirror answers exactly as the original API does today, which changed its
+   answers in June 2026. For apps written before then, the page names the two field
+   changes with a two-line before-and-after example, and shows the three lines that point
+   the Python package at the mirror. I ran those lines; they work.
+7. Where do I ask? GitHub issues, with a link.
 
 ![The API page on a desktop](../images/small-api-desktop.png)
 
@@ -70,7 +69,7 @@ the longer code examples scroll sideways inside their own boxes. The page itself
 scrolls sideways.
 
 ![The API page on a phone](../images/small-api-phone.png)
-![The caching section on a phone](../images/small-api-caching-phone.png)
+![The section "Please use it considerately" on a phone](../images/small-api-caching-phone.png)
 
 ### The page's full text
 
@@ -105,27 +104,11 @@ scrolls sideways.
 > every event page on this site. A request returns at most 1000 records; to get more,
 > repeat it with `offset=1000`, then `offset=2000`, and so on.
 >
-> **How often the data changes**
-> The current season updates all year. The previous season also updates until December
-> 27, so that its offseason events fill in.
-> - For those seasons the mirror asks The Blue Alliance for changes once an hour. While
->   someone has the page of an event in progress open on this site, it asks at most every
->   five minutes. When something changed, the mirror recomputes EPA and the API answers
->   with the new numbers.
-> - Older seasons change rarely: when The Blue Alliance corrects an old result, or when
->   the mirror improves how it computes EPA.
->
-> So it is safe to cache:
-> - during an event, repeat a request no more than once every five minutes;
-> - outside an event, once an hour is enough;
-> - for older seasons, fetch once and keep the answer;
-> - before you travel to an event, fetch both event requests above and keep them on the
->   device. Venue internet is often poor.
->
 > **Please use it considerately**
 > The API has no rate limit. It runs on one small server that a team pays for. Please:
 > - use the event-wide requests above instead of one request per team or per match;
-> - cache as described above;
+> - keep a copy of what you fetched. Older seasons do not change, so fetch them once and
+>   keep the answer;
 > - accept compressed answers. Most HTTP libraries do this by default, and it makes match
 >   data eight times smaller;
 > - make large downloads one request at a time, not many at once;
@@ -138,23 +121,28 @@ scrolls sideways.
 > this page will say so first.
 >
 > **Moving from api.statbotics.io**
-> Change the base address. Requests and field names are those of version 3 of the
-> original API. Apps written before June 2026 need two changes: `epa.total_points` is now
-> a number instead of an object with `mean` and `sd`, and `epa.conf` no longer exists.
+> Change the base address. The original API changed its answers in June 2026, and the
+> mirror answers exactly as the original API does today.
+> If your app was written before June 2026, `epa.total_points` is now a number where it
+> used to be an object with `mean` and `sd`, so read `total_points` where you read
+> `total_points.mean`. `epa.conf` is gone.
+> *(two lines of Python follow, before and now:
+> `team["epa"]["total_points"]["mean"]` and `team["epa"]["total_points"]`)*
 > With the Python package `statbotics`, set the address once after creating the client:
 > *(three lines of Python follow)*
 >
 > **Questions and problems**
-> Open an issue at github.com/chondl/statbotics. *(See "Choice for the owner" below.)*
+> GitHub issues are the best way to reach the maintainers:
+> github.com/chondl/statbotics/issues.
 
 ### Every other mention of keys, and its replacement
 
 | Where a user meets it | Today | Replacement |
 |---|---|---|
-| /apikey | The broken key page | Sends the browser to /api |
+| /apikey | The broken key page | Sends the browser to /docs/api |
 | "API" in the top bar (desktop) | Opens the long reference page | Opens the API page |
 | The phone menu | Has no API item | "API" between "Matches" and "Blog", opening the API page |
-| The API reference's heading text (seen at /docs/rest and api-statbotics.popcornpenguins.com/docs) | "The REST API for Statbotics. Please be nice to our servers! If you are looking to do large-scale data science projects, use the CSV exports on the GitHub repo." The CSV exports are the original author's and were last updated in February 2025 | "The Statbotics API, served by the Popcorn Penguins mirror of Statbotics. No key is needed and there is no rate limit. Fetch a whole event at once with /v3/team_events?event=&lt;key&gt;&limit=1000 and /v3/matches?event=&lt;key&gt;&limit=1000, and cache answers. How often the data changes: statbotics.popcornpenguins.com/api" |
+| The API reference's heading text (seen at /docs/rest and api-statbotics.popcornpenguins.com/docs) | "The REST API for Statbotics. Please be nice to our servers! If you are looking to do large-scale data science projects, use the CSV exports on the GitHub repo." The CSV exports are the original author's and were last updated in February 2025 | "The Statbotics API, served by the Popcorn Penguins mirror of Statbotics. No key is needed and there is no rate limit. Fetch a whole event at once with /v3/team_events?event=&lt;key&gt;&limit=1000 and /v3/matches?event=&lt;key&gt;&limit=1000, and keep a copy of what you fetched. More: statbotics.popcornpenguins.com/docs/api" |
 | /docs/python | The Python package's manual, which says "Visit statbotics.io"; the package calls the original site unless told otherwise | One line above the manual: "This package calls statbotics.io unless told otherwise. To use this site's API, set `sb.BASE_URL = "https://api-statbotics.popcornpenguins.com/v3"` after creating the client. See the API page." |
 | Blog, "Statbotics introduction", question "Where can I access EPA data?" | Links "REST" to the reference page | Same words; "REST" links to the API page |
 | The API's own error messages "Missing API key", "Invalid API key", "Rate limit exceeded. Max 100 requests per minute." | Never shown today, because the key check is switched off | Removed with the unused key code |
@@ -214,7 +202,8 @@ smaller problem than it sounds, because of the order change below: the 50 shown 
 
 ![The end of a long group, desktop](../images/small-events-group-end-desktop.png)
 
-On a phone the cards stand one above another as today. A card is now only as tall as its
+On a phone the cards stand one above another as today, and the tab row's tabs are only as
+wide as their names. A card is now only as tall as its
 text: a one-line name no longer sits in a fixed box with empty space under it. That makes
 a card about a quarter shorter, which matters with 50 of them.
 
@@ -267,7 +256,7 @@ in the 2026 California district:
 
 - 231 are placed by postal code, and 62 by city where the postal code is missing or is
   not a mapped postal area.
-- 3 need a hand-written entry, because their city is a neighbourhood or a nickname:
+- 3 need a hand-written entry, because their city is a neighborhood or a nickname:
   North Hollywood and Winnetka (both Los Angeles, so SoCal), and Carmel (Monterey County,
   so NorCal).
 - Where a team had both, postal code and city never disagreed.
@@ -276,7 +265,7 @@ in the 2026 California district:
 
 Result for 2026: **NorCal 145 teams, SoCal 151** at The Blue Alliance; in the mirror,
 which counts only teams that played, **NorCal 141, SoCal 150**. No team is left ambiguous.
-New teams each year are placed by the same rule; one whose city is not a recognised place
+New teams each year are placed by the same rule; one whose city is not a recognized place
 would need a hand-written entry like the three above.
 
 **Events** are placed by the county of the city they are held in. The 18 California
@@ -295,7 +284,7 @@ today, and Match 13 uses "NorCal" for the same thing.
 ![The District filter with NorCal and SoCal, Teams page, phone](../images/small-norcal-filter-phone.png)
 
 - **Teams page:** NorCal lists the teams whose address is in NorCal, wherever they
-  played. The table, sorting and colours are unchanged; "EPA Rank" stays the world rank.
+  played. The table, sorting and colors are unchanged; "EPA Rank" stays the world rank.
 - **Events page:** NorCal lists the California district events held in NorCal.
   Offseason events in California are not in any district today and stay out of both
   halves, as they stay out of "California".
@@ -324,27 +313,6 @@ or SoCal card.
 address, from the next season on. A team with no address in The Blue Alliance's data and
 no hand-written entry gets no half: it appears under California but under neither NorCal
 nor SoCal, and its page shows no half card. In 2026 there is no such team.
-
-## Choice for the owner: who app authors can contact
-
-**What it is.** The last section of the API page tells app authors where to send questions
-and problem reports. The mockup says "Open an issue at github.com/chondl/statbotics".
-
-**Today.** Issues are switched off on that repository, so the line would lead nowhere
-until they are switched on. Nothing on the site gives a contact today.
-
-**Options.**
-
-- **Switch on issues for chondl/statbotics and link them** (recommended). Reports arrive
-  where the code is, in public, and other authors see the answers. Cost: issues to read;
-  spam is possible.
-- **An e-mail address.** Private and simple. Cost: an address published on the web.
-- **A Chief Delphi thread.** Where the community already talks about Statbotics. Cost:
-  the owner has to watch a thread; answers are scattered.
-- **No contact line.** Cost: the authors who most need reassurance have no way to ask.
-
-**Not known:** how many messages to expect. Six people asked the original site for keys
-and limits, and about ten asked for API conveniences, over two years.
 
 ## Choice for the owner: how firm the "staying" statement is
 

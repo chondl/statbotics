@@ -160,7 +160,7 @@ With **Show team icons** cleared, each team is a dot in its team colours: the ma
 fills the dot and the second colour forms a ring around it. A thin dark edge around every
 dot keeps white and yellow teams visible on the white chart. When a team's main colour
 is close to white, the two colours swap places, so the dot never looks hollow. A line
-under the checkbox credits the source: "Team colours from FRC Colors".
+under the checkbox credits the source: "Team colors from FRC Colors".
 
 ![Event bubble chart with team colours](../images/icons-event-bubble-off-desktop.png)
 ![Teams page bubble chart with team colours](../images/icons-teams-bubble-off-desktop.png)

@@ -73,8 +73,7 @@
     </div>
 
     <div class="w-full flex flex-col items-center" id="chg">
-      <p class="text-2xl lg:text-3xl mt-8 mb-2">EPA Change</p>
-      <p class="note mb-4 text-center">How far this match moved each team's EPA. Playoff matches count one third as much as qualification matches.</p>
+      <p class="text-2xl lg:text-3xl mt-8 mb-4">EPA Change</p>
       <div class="chg-wrap" id="chgtables"></div>
     </div>
 
@@ -104,9 +103,9 @@ document.getElementById("chgtables").innerHTML = tbl("red", "Red: Alliance 3, lo
 // Help panel text: help designer, match page (help-content.md).
 helpPanel("Match", `
   <p>What Statbotics predicted for this match, and what happened.</p>
-  <p><b>Summary</b> shows the predicted score, the favourite's chance of winning and the final score. A predicted score is three EPAs added up, plus an allowance for penalty points (about 4% in 2026). The chance comes from the gap between predicted scores: in 2026 a 30-point gap meant about 61%, a 100-point gap about 81%. 100% means 99.5% or more, not a certainty.</p>
+  <p><b>Summary</b> shows the predicted score, the favorite's chance of winning and the final score. A predicted score is three EPAs added up, plus an allowance for penalty points (about 4% in 2026). The chance comes from the gap between predicted scores: in 2026 a 30-point gap meant about 61%, a 100-point gap about 81%. 100% means 99.5% or more, not a certainty.</p>
   <p><b>Match Breakdown.</b> Each team column is that team's EPA going into the match (for a match not yet played, its EPA today). Predicted adds up the three teams; Actual is the official score. Fouls is penalty points awarded to the alliance. RP1, RP2 and RP3 are the season's bonus ranking points (Energized, Supercharged, Traversal). In those rows Predicted is the chance of earning it and Actual is 1 if the alliance did.</p>
-  <p><b>Colours.</b> Team cells use the key below the table. Predicted and Actual use three times those cut-offs, the level of three such teams together.</p>
+  <p><b>Colors.</b> Team cells use the key below the table. Predicted and Actual use three times those cut-offs, the level of three such teams together.</p>
   <p><b>Why EPA can fall after a win.</b> EPA follows points, not wins. In Qual 25 at the 2026 California Northern State Championship, red (6962, 254, 1678) won 617 to 294 but fell far short of its predicted 835, so each red team's EPA dropped 14.2. Blue lost but scored about 100 more than its three EPAs, so each blue team's rose 6.7. <a class="text_link more" href="#">How EPA works</a></p>`);
 </script>
 </body>

@@ -49,6 +49,14 @@ written.
 | [final-events-phone](../images/final-events-phone.png) | The same at 390 px | 11, 3 |
 | [final-title-line-desktop](../images/final-title-line-desktop.png) | Team page Overview tab, top: the title line on a tab with no title today | 3 (title line), 5, 9 |
 | [final-title-line-phone](../images/final-title-line-phone.png) | The same at 390 px | 3, 5, 9 |
+| [final-tab-row-phone](../images/final-tab-row-phone.png) | `event-insights.html` at 390 px, cropped to the event title, quick links and tab row (panel below hidden for the crop); row at its start, fade on the right edge | Phone tab row |
+| [final-tab-row-scrolled-phone](../images/final-tab-row-scrolled-phone.png) | The same with Playoff Matches selected (`event-insights.html?tab=Playoff%20Matches`), scrolled into view on load; fade on both cut edges | Phone tab row |
+
+On a phone every tab is as wide as its words plus 12 px each side, the row scrolls sideways
+with no scrollbar, a cut edge fades to white over 24 px, and the selected tab is scrolled
+into view on load (`final.css` and `final.js`, "Tab row on a phone"). The Records tabs are
+not drawn on a phone (a picker replaces them). The help control is the icon alone, and the
+help panel opens and closes with no transition.
 
 No page scrolls sideways at 390 px (`scrollWidth` equals `clientWidth` on every page).
 Tables that scroll inside themselves: the Teams and event Insights tables and the
@@ -101,7 +109,7 @@ Each true figure is read from the mirror's API or The Blue Alliance on Tue 2026-
   narrow for the desktop match table. The cards use the phone match row at every width,
   from a copy of the matches designer's phone rules scoped to the card (`final.css`,
   `.force-phone`). The home designer's check and cross marks beside the win chance are gone
-  (the phone match row has no marks); the colour alone now carries right and wrong, which
+  (the phone match row has no marks); the color alone now carries right and wrong, which
   the home designer added the marks to avoid. The matches designer should decide whether
   the win prediction cell gets a mark everywhere. The home designer's "score not posted
   yet" line stays under the rows. Upcoming times wrap to three lines ("Mon / 11:31 / PM")

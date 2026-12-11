@@ -51,8 +51,8 @@ if (state === "waiting") {
   panel.innerHTML = `
     <div class="w-full text-2xl font-bold mb-4">Alliance Insights</div>
     <div class="state-box waiting">
-      <p class="mb-2"><strong>Alliance selection is next.</strong> Qualification matches are over; the last was Quals 120.</p>
-      <p class="note">The eight alliances appear here a few minutes after The Blue Alliance posts them, with each alliance's EPA and its predicted chance to win the event. Reload the page to check.</p>
+      <p class="mb-2"><strong>Alliance selection is next.</strong> Qualification matches are over.</p>
+      <p class="note">The eight alliances appear here a few minutes after The Blue Alliance posts them. Reload the page to check.</p>
     </div>`;
 } else if (state === "alliances") {
   const A = DATA.cancmp_alliances;
@@ -70,7 +70,6 @@ if (state === "waiting") {
     </tr>`).join("");
   panel.innerHTML = `
     <div class="w-full text-2xl font-bold mb-4">Alliance Insights</div>
-    <p class="note mb-4">Win Event: each alliance's chance to win the playoffs, from the same EPA predictions as every match, played through the whole bracket. EPA is each team's rating after qualifications.</p>
     <div class="al-wrap"><table class="it mx-auto">
       <thead><tr><th class="sticky">Alliance</th><th>Captain</th><th>Pick 1</th><th>Pick 2</th><th>Pick 3</th><th>Win Event</th><th>Total EPA</th><th>Captain EPA</th><th>Pick 1 EPA</th><th>Pick 2 EPA</th><th>Pick 3 EPA</th><th>Record</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -80,11 +79,10 @@ if (state === "waiting") {
   panel.innerHTML = `
     <div class="w-full text-2xl font-bold mb-4">Match Predictions</div>
     <div>Remember, match predictions are just for fun, you control your own destiny!</div>
-    <p class="note mt-2">The playoff schedule is not posted yet. Round 1 is set by the bracket: Alliance 1 plays Alliance 8, 4 plays 5, 2 plays 7, 3 plays 6. Times appear when the schedule is posted; later rounds appear as the bracket fills in.</p>
+    <p class="note mt-2">The playoff schedule is not posted yet.</p>
     <div class="w-full my-4" id="table">${matchTable(groupDE8(P), { time: "&ndash;" })}</div>`;
 }
-const on = document.querySelector(".tabs .t.on");
-if (window.innerWidth < 768) on.parentElement.scrollLeft = on.offsetLeft - 130;
+initTabs();
 </script>
 </body>
 </html>

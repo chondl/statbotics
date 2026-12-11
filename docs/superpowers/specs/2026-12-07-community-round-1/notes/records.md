@@ -30,8 +30,7 @@ The boards fall into three groups:
 ## The All records view
 
 Opening Records shows the **All records** view: one card per board, under the three group
-headings. Each card names the board, says in one line what it measures, and shows the
-record holder with the record value in a green box, so a visitor sees the season's records
+headings. Each card names the board and shows the record holder with the record value in a green box, so a visitor sees the season's records
 without opening anything. Tapping a card opens that board.
 
 ![All records on a desktop](../images/records-entry-desktop.png)
@@ -40,8 +39,8 @@ The All records view shows the whole season only. Week and region choices belong
 boards themselves (see "Scope controls" below), which keeps the first view to one small
 download.
 
-On a phone the cards stack in one column and drop the one-line description; the board's
-own page carries it.
+On a phone the cards stack in one column. What each board measures is in the help panel
+of its group, not on the card.
 
 ![All records on a phone](../images/records-entry-phone.png)
 
@@ -72,12 +71,11 @@ link shared in a team chat opens exactly the board and scope the sender saw.
 Each board has, from top to bottom:
 
 - the board title, with the **Show More** button beside it as on today's Noteworthy
-  boards, and the **help control** (a small "?" in a circle) at the right edge of the
-  same line. The help control opens an overlay with the full rules of the board; its look
-  and behaviour belong to the designer of the help control, and this design only reserves
-  its place;
-- one or two sentences saying exactly what the board ranks, including any minimum and how
-  ties are ordered;
+  boards, and the **help control** (a "?" in a circle, with no word beside it) at the
+  right edge of the same line. The help control opens the help panel with the full rules
+  of the board, including any minimum and how ties are ordered; the page itself carries no
+  sentence explaining the board. The help panel's look and behavior belong to the designer
+  of the help control, and this design only reserves its place;
 - the table, 10 rows long;
 - a line saying how many rows are shown out of how many.
 
@@ -113,7 +111,7 @@ won 644 to 627 by an alliance given 1.9%.
 
 ### A team board: Win rate against expectation
 
-Team boards use the look of the Teams table: number, name as a link, EPA in a coloured
+Team boards use the look of the Teams table: number, name as a link, EPA in a colored
 box, then the board's own columns. Win rate against expectation has an **Above
 expectation** and **Below expectation** switch beside its title; each side has its own
 address.

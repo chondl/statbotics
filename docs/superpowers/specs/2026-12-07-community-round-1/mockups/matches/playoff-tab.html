@@ -35,9 +35,7 @@ document.getElementById("tabs").innerHTML = tabsRow(
   "Playoff Matches"
 );
 document.getElementById("table").innerHTML = matchTable(groupDE8(DATA.cancmp_playoffs), {});
-// on a phone, scroll the tab row so the open tab is in view (as the page would)
-const on = document.querySelector(".tabs .t.on");
-if (window.innerWidth < 768) on.parentElement.scrollLeft = on.offsetLeft - 130;
+initTabs();
 </script>
 </body>
 </html>

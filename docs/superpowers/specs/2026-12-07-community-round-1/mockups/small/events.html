@@ -28,6 +28,19 @@
   .card { min-height: 0; }
   @media (min-width: 768px) { .card { height: 10rem; } }
   .scroll-mt { scroll-margin-top: 8px; }
+  /* Tab row at phone width: each tab fits its words, the row scrolls sideways, cut-off edges fade */
+  .tabwrap { position: relative; }
+  .tabfade { display: none; }
+  @media (max-width: 767px) {
+    .tabrow { position: relative; overflow-x: auto; scrollbar-width: none; }
+    .tabrow::-webkit-scrollbar { display: none; }
+    .tabrow > div { flex-shrink: 0; }
+    .tabrow button { width: auto; padding-left: 12px; padding-right: 12px; white-space: nowrap; }
+    .tabfade { position: absolute; top: 0; bottom: 0; width: 24px; pointer-events: none; z-index: 1; }
+    .tabfade.l { left: 0; background: linear-gradient(to right, #fff, rgba(255,255,255,0)); }
+    .tabfade.r { right: 0; background: linear-gradient(to left, #fff, rgba(255,255,255,0)); }
+    .tabfade.on { display: block; }
+  }
 </style>
 </head>
 <body>
@@ -54,10 +67,11 @@
     <p class="text-2xl lg:text-3xl ml-3">Events</p>
   </div>
   <div class="w-full flex-grow flex flex-col">
-    <div class="w-full flex flex-row text-sm md:text-base">
-      <div><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Summary</button></div>
+    <div class="tabwrap"><div class="tabfade l"></div><div class="tabfade r"></div>
+    <div class="tabrow w-full flex flex-row text-sm md:text-base">
+      <div data-selected><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-gray-800 border-gray-200">Summary</button></div>
       <div class="border-b-[1px] border-gray-200"><button class="w-32 border-t-[1px] border-x-[1px] py-2 rounded-t text-blue-500 border-white">Table</button></div>
-      <div class="flex-grow border-b-[1px] border-gray-200"></div>
+      <div class="flex-grow border-b-[1px] border-gray-200"></div></div>
     </div>
     <div class="w-full flex-grow pt-4 px-4 shadow">
       <div class="w-full h-full flex flex-col items-center">
@@ -122,6 +136,17 @@ function render() {
   }));
 }
 render();
+
+// Tab row at phone width: scroll the selected tab into view, fade the edges where tabs are cut off.
+(function () {
+  const row = document.querySelector(".tabrow"), wrap = row.parentNode;
+  const l = wrap.querySelector(".tabfade.l"), r = wrap.querySelector(".tabfade.r");
+  const upd = () => { const max = row.scrollWidth - row.clientWidth;
+    l.classList.toggle("on", row.scrollLeft > 1); r.classList.toggle("on", row.scrollLeft < max - 1); };
+  const sel = row.querySelector("[data-selected]");
+  if (sel && sel.offsetLeft + sel.offsetWidth > row.clientWidth) row.scrollLeft = sel.offsetLeft + sel.offsetWidth - row.clientWidth + 24;
+  row.addEventListener("scroll", upd); window.addEventListener("resize", upd); upd();
+})();
 </script>
 </body>
 </html>

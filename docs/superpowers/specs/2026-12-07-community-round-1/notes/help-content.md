@@ -1,6 +1,6 @@
 # Help panels: the complete text
 
-This is the text of every help panel, organised by page and tab, as it would ship. The
+This is the text of every help panel, organized by page and tab, as it would ship. The
 pattern that shows it (the help button and the help panel) is described in
 [help.md](help.md). Every claim was checked against the site's code and the live mirror;
 [help-implementation.md](help-implementation.md) lists the checks and the figures behind
@@ -17,7 +17,7 @@ each example.
 - `{RP names}` is filled in from the season's ranking point names. For 2026 it reads
   "Energized RP, Supercharged RP, Traversal RP"; seasons from 2016 to 2024 have two.
 - "Shared:" means the panel includes that shared section here, word for word.
-- Chip names in code style, such as `top 1%`, are drawn as the real colour chips.
+- Chip names in code style, such as `top 1%`, are drawn as the real color chips.
 - Every panel ends with the shared footer.
 - Each panel is written to be read on a phone in about a minute: 150 to 280 words with
   its shared sections.
@@ -33,12 +33,12 @@ Written once so that the same thing is always explained the same way.
 score in a typical match, leaving out penalty points. Add three EPAs to get an alliance's
 predicted score. [How EPA works](/blog/intro#how-does-the-epa-model-work)
 
-### Shared: Colours
+### Shared: Colors
 
-**Colours** place each number among every team this season, not only the teams shown:
-`bottom 25%`, no colour for the middle half, `top 25%`, `top 10%`, `top 1%`. RP columns
-use fixed cut-offs instead: `0.5 and up`, `0.75 and up`, `above 1`. The palette button
-turns colours off. [What the colours mean](/blog/intro#what-do-the-colors-mean)
+**Colors** place each number among every team this season, not only the teams shown:
+`bottom 25%`, no color for the middle half, `top 25%`, `top 10%`, `top 1%`. RP columns
+use fixed cutoffs instead: `0.5 and up`, `0.75 and up`, `above 1`. The palette button
+turns colors off. [What the colors mean](/blog/intro#what-do-the-colors-mean)
 
 ### Shared: RP columns *[2016 on]*
 
@@ -53,11 +53,11 @@ nothing in that part of the game. Read it as zero.
 
 ### Shared: Match rows
 
-**Match rows.** Bold marks the winner in Scores and the favourite in Score Preds. A dot
+**Match rows.** Bold marks the winner in Scores and the favorite in Score Preds. A dot
 (●) after a score is a bonus ranking point: earned, after an actual score; more likely
 than not, after a predicted one. Playoff predictions have no dots, because playoffs award
-no ranking points. Win Pred shows the favourite and its chance of winning, and stays white
-until the match is played. Then it turns green if the favourite won and red if it lost or
+no ranking points. Win Pred shows the favorite and its chance of winning, and stays white
+until the match is played. Then it turns green if the favorite won and red if it lost or
 the match was tied. On a team page in the Team perspective, Win Pred shows this team's own
 chance ("Win 97%", "Lose 1%") and turns green when the team's alliance won and red when it
 lost or tied, whatever was predicted. Before a match is played, Scores shows its expected
@@ -96,14 +96,14 @@ same low value. *[2016 on]*
 1800 about the top 1%, 2000 an all-time great season. HighTide (4414) led 2026 with an EPA
 of 356.9, which became 1997. [Normalized EPA](/blog/epa#year-normalized-epa)
 
-**Unitless EPA** *[current season]* turns EPA into the same 1500-centred scale with a
+**Unitless EPA** *[current season]* turns EPA into the same 1500-centered scale with a
 fixed formula based on Week 1 scores, so it can run past 2000. Once the season is over,
 this column shows Normalized EPA instead. [Unitless EPA](/blog/epa#unitless-epa)
 
 **EPA Rank** ignores filters. **Record** includes playoffs but not offseason events;
 Winrate counts a tie as half a win.
 
-Shared: Colours
+Shared: Colors
 
 **Yellow rows** are teams with no matches yet this season. Their EPA is a projection: 70%
 from their last season's Normalized EPA, 30% from the one before, pulled 40% of the way
@@ -132,9 +132,9 @@ columns are tower points. Total Points is Total Fuel plus Total Tower.
 **Columns** *[2024 and 2025]*. Each column is one scoring action of that season's game,
 grouped under the headings above the column names.
 
-**Colours** compare each cell with all teams' values in that column this season, using
+**Colors** compare each cell with all teams' values in that column this season, using
 the key below the table. *[2026, until fixed:]* Total Fuel, Teleop Fuel and Total Tower
-show blue for every team; ignore their colour.
+show blue for every team; ignore their color.
 
 Shared: Negative numbers
 
@@ -146,7 +146,7 @@ Shared: Footer
 
 **Panel title: Bubble Chart**
 
-Each team is drawn as its team icon, or as a dot in its team colours when Show team icons
+Each team is drawn as its team icon, or as a dot in its team colors when Show team icons
 is cleared, placed by two of its numbers this season. On a crowded chart only the teams
 that stand out most are drawn as icons; the rest are light blue dots.
 
@@ -222,11 +222,11 @@ alliances of three need 24 teams. Mean EPA averages every team. At the 2026 Cali
 Northern State Championship they were 343.4, 201.0, 125.5 and 119.7. A finished event uses
 each team's EPA after the event; an upcoming one, its EPA today.
 
-**Colours** use the team colour key: a blue Top 8 EPA means the 8th-best team there is in
+**Colors** use the team color key: a blue Top 8 EPA means the 8th-best team there is in
 the top 1% of all teams.
 
 **More columns.** The + button adds date, location, Matches, Accuracy and MSE. Accuracy is
-the share of played matches the favourite won. MSE measures how far the win chances were
+the share of played matches the favorite won. MSE measures how far the win chances were
 from what happened: 0 is perfect, 0.25 no better than calling every match 50–50. The
 California Northern State Championship scored 80.9% and 0.117.
 [Predictive power](/blog/models#predictive-power)
@@ -257,12 +257,12 @@ Shared: EPA
 **Normalized EPA** *[past seasons]* puts EPA on a scale that is the same every season: 1500 is
 about average, 1800 about the top 1%. [Normalized EPA](/blog/epa#year-normalized-epa)
 
-**Unitless EPA** *[current season]* puts EPA on the same 1500-centred scale with a fixed
+**Unitless EPA** *[current season]* puts EPA on the same 1500-centered scale with a fixed
 formula. [Unitless EPA](/blog/epa#unitless-epa)
 
 Shared: RP columns
 
-Shared: Colours
+Shared: Colors
 
 **Yellow rows** are teams at their first event of the season, before rankings exist.
 Their EPA is a projection from past seasons.
@@ -282,7 +282,7 @@ actions of this season's game.
 
 **Panel title: Bubble Chart**
 
-Each team at this event is drawn as its team icon, or as a dot in its team colours when
+Each team at this event is drawn as its team icon, or as a dot in its team colors when
 Show team icons is cleared, placed by two of its numbers here.
 
 **Axes.** *[2016 on]* By default, across is Teleop EPA and up is Auto + Endgame EPA, so
@@ -308,7 +308,7 @@ Shared: Footer
 Every qualification match, with the prediction made before it and the result. Tap a match
 for its full breakdown.
 
-**Accuracy** is the share of played matches the favourite won. Across 2026 it was 79%.
+**Accuracy** is the share of played matches the favorite won. Across 2026 it was 79%.
 *[2016 on]* Each RP accuracy counts every alliance in every match: right when the RP was
 given better than even odds and earned, or worse odds and not earned.
 
@@ -333,15 +333,20 @@ picks, because only three robots play in a match. Each team's EPA is its EPA aft
 qualifications, the one the playoff predictions use. At the 2026 California Northern
 State Championship, alliance 1 (254, 1323, 6238) had a Total EPA of 825 and won the event.
 
+**A dash in an EPA column** means that team did not play in any match at this event, so
+there is no EPA for it here. You see this at Einstein, where each alliance brings four
+teams and some alliances play the same three every match. In 2026 Archimedes never fielded
+3006, so its Pick 2 EPA is a dash.
+
 **Win Event** is the alliance's chance of winning the playoffs, from the same predictions
 as every match, played through the whole bracket. It is shown from the moment every
 alliance is formed until the last final is played. During alliance selection the table
-fills in pick by pick.
+shows the picks The Blue Alliance has posted so far.
 
 **Record** is the alliance's playoff wins, losses and ties, from The Blue Alliance.
 
-**Colours.** Team EPA cells use the season colour key. Total EPA is compared with 2.5
-times the single-team cut-offs.
+**Colors.** Team EPA cells use the season color key. Total EPA is compared with 2.5
+times the single-team cutoffs.
 
 **Alliance Bar Chart** stacks each alliance's captain, first pick and second pick EPA.
 
@@ -354,7 +359,7 @@ Shared: Footer
 Every playoff match, with the prediction made before it and the result. Tap a match for
 its full breakdown.
 
-**Accuracy** is the share of played playoff matches the favourite won.
+**Accuracy** is the share of played playoff matches the favorite won.
 
 Shared: Match rows
 
@@ -457,7 +462,7 @@ Shared: Footer
 
 **Panel title: Season Overview**
 
-**EPA boxes.** The coloured boxes are the team's EPA this season: Auto, Teleop, Endgame
+**EPA boxes.** The colored boxes are the team's EPA this season: Auto, Teleop, Endgame
 and Total. The blue boxes rank it by EPA worldwide, in its country, district and state;
 tap one to see that list.
 
@@ -469,7 +474,7 @@ and its EPA after that event.
 
 **Perspective.** Team shows Win or Lose with this team's alliance's chance of winning, and
 turns the cell green when the team won, red when it lost or tied. Predicted Winner shows
-the favourite and turns the cell green when the prediction was right, red when it was
+the favorite and turns the cell green when the prediction was right, red when it was
 wrong or the match was tied.
 
 Shared: Match rows
@@ -487,7 +492,7 @@ Shared: Footer
 **Panel title: EPA Over Time**
 
 The team's EPA after each of its matches this season, offseason matches left out. The
-menu switches between EPA, Auto, Teleop, Endgame and RP EPA; Split Events colours each
+menu switches between EPA, Auto, Teleop, Endgame and RP EPA; Split Events colors each
 event separately.
 
 **Ups and downs.** EPA follows points, not wins. It drops after a win if the alliance
@@ -510,7 +515,7 @@ Shared: Footer
 
 What Statbotics predicted for this match, and what happened.
 
-**Summary** shows the predicted score, the favourite's chance of winning and the final
+**Summary** shows the predicted score, the favorite's chance of winning and the final
 score. A predicted score is three EPAs added up, plus an allowance for penalty
 points (about 4% in 2026). The chance comes from the gap between predicted scores: in 2026
 a 30-point gap meant about 61%, a 100-point gap about 81%. 100% means 99.5% or more, not a
@@ -522,8 +527,8 @@ score. Fouls is penalty points awarded to the alliance. *[2016 on]* RP1, RP2 and
 the season's bonus ranking points ({RP names}). In those rows Predicted is the chance of
 earning it and Actual is 1 if the alliance did.
 
-**Colours.** Team cells use the key below the table. Predicted and Actual use three times
-those cut-offs, the level of three such teams together.
+**Colors.** Team cells use the key below the table. Predicted and Actual use three times
+those cutoffs, the level of three such teams together.
 
 **Why EPA can fall after a win.** EPA follows points, not wins. In Qual 25 at the 2026
 California Northern State Championship, red (6962, 254, 1678) won 617 to 294 but fell far
@@ -544,7 +549,7 @@ Shared: Footer
 Matches expected to start soon at events happening now, with their predictions.
 
 **Each match** shows its event, the alliances, the expected start in your time zone, and
-under Preds the predicted scores, the favourite and its chance of winning. A dot (●) after
+under Preds the predicted scores, the favorite and its chance of winning. A dot (●) after
 a predicted score is a bonus ranking point the alliance is more likely than not to earn.
 
 **Filters.** Country, State and District pick events by location. Comp Level picks
@@ -561,7 +566,7 @@ Shared: Footer
 
 **Panel title: Noteworthy Matches**
 
-The season's record-setting matches. The coloured score shows which alliance set it.
+The season's record-setting matches. The colored score shows which alliance set it.
 
 **Clean scores** *[2016 on]*. Highest Clean Scores and Highest Combined Clean Scores leave
 out penalty points. Highest Losing Scores includes them.
@@ -621,7 +626,7 @@ a link to them must open the section as well as scroll to it.
 | How EPA works | `/blog/intro#how-does-the-epa-model-work` | Heading "How does the EPA model work?" |
 | Team history; Quals vs playoffs; What else the model considers | `/blog/intro#what-other-factors-does-the-epa-model-consider` | Heading "What other factors does the EPA model consider?" (collapsed: must open) |
 | How to use EPA | `/blog/intro#how-can-i-use-the-epa-model` | Heading "How can I use the EPA model?" |
-| What the colours mean | `/blog/intro#what-do-the-colors-mean` | FAQ list item "What do the colors mean?" (needs an `id` on the list item) |
+| What the colors mean | `/blog/intro#what-do-the-colors-mean` | FAQ list item "What do the colors mean?" (needs an `id` on the list item) |
 | Read the short introduction | `/blog/intro` | The page itself (works today) |
 | Normalized EPA | `/blog/epa#year-normalized-epa` | Heading "Year Normalized EPA" |
 | Unitless EPA | `/blog/epa#unitless-epa` | Heading "Unitless EPA" |

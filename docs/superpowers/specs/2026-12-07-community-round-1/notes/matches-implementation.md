@@ -118,8 +118,10 @@ today orders by time. The mockups use TBA's order.
   "Curie", "Daly", "Galileo", "Hopper", "Johnson", "Milstein", "Newton", in bracket order
   (sf1m1 is Archimedes against Newton, list 1 against 8); 2026micmp "DTE Energy",
   "Consumers", "Hemlock", "Aptiv"; 2026necmp "Newsom", "Burns". Division alliances list
-  four robots; at Einstein the fourth did not play, so the mirror has no team event for it
-  (24 team events at 2026cmptx, verified) and the tab shows a dash for its EPA.
+  four robots. An alliance may field a different three in each match; a robot never fielded
+  at the event has no team event there, and the tab shows a dash for its EPA. At 2026cmptx
+  every alliance fielded the same three throughout (24 team events for 32 members,
+  verified), so each row has one dash.
 - Match a side to its alliance by its first robot among `picks` plus `backup.in`
   (TBA `findAllianceNumber` does the same).
 - TBA has alliances from 2010 on. None of 2002ca, 2003ca, 2005ca, 2007ca, 2009ca, 2007cmp

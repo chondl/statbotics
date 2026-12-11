@@ -66,7 +66,9 @@ flowchart TB
 ## What every visitor sees first
 
 The intro band sits at the top of every state of the page. On a desktop it keeps the
-"Modernizing FRC Data Analytics" title, one sentence on what EPA is, and the two buttons.
+"Modernizing FRC Data Analytics" title, one sentence on what EPA is ("The Expected Points
+Added (EPA) metric rates each team by the points it adds to its alliance's score."), and
+the two buttons.
 On a phone it keeps the sentence and the buttons and drops the title, so the content
 starts about 200 pixels from the top. The picture is gone. A first-time visitor still
 learns what EPA is and where to read more, but the introduction is no longer the whole
@@ -103,13 +105,11 @@ The first card is the season's shape:
 The second card is about teams:
 
 - **Top 10 projected teams**: the ten highest projected EPAs, shown as Norm EPA, each with
-  the first event the team is registered for and its week. A plain sentence under the
-  table says that nobody has played a 2027 match, that these are projections carried over
-  from each team's past seasons, and that ratings in 2027 points start after the first
-  week 1 matches.
+  the first event the team is registered for and its week. No sentence under the table
+  explains the projection; the column header says Norm EPA.
 - **Last season: 2026**: the champions (the Einstein-winning alliance of 4414, 1323, 4065
-  and 1538, who beat 868, 2910 and 2046 2-1 in the finals) and the top 5 teams by final
-  2026 EPA, in 2026 points, with links to 2026's teams and events.
+  and 1538), listed by number and name, and the top 5 teams by final 2026 EPA, in 2026
+  points, with links to 2026's teams and events.
 
 The site gives every 2027 team a stand-in EPA in points (split evenly over auto, teleop
 and endgame) and stand-in ranking-point values. These numbers come from no game and the
@@ -151,8 +151,7 @@ The card has three parts, side by side on a desktop and stacked on a phone:
   each team's record and EPA. Rank is what decides alliance selection, so it comes
   first; EPA beside it shows which leaders are strong and which have had an easy schedule.
 
-Under the card: what the last result was, a Watch link when the event has a webcast, and
-"Open event page".
+Under the card: a Watch link when the event has a webcast, and "Open event page".
 
 ![One event running (sample data), phone](../images/home-one-phone.png)
 
@@ -193,7 +192,7 @@ On a phone each event row becomes a short block: name and Follow star, stage and
 ![A busy week, phone: an event row opened into its event card, with a break](../images/home-busy-expanded-phone.png)
 
 The opened row above is the ONT District McMaster University Event during its break. The
-note "Break until about 11:30. Quals 14 ended at 10:27." sits above Upcoming matches, so a
+note "Break until about 11:30." sits above Upcoming matches, so a
 reader knows the field has stopped on purpose rather than that the data is stuck.
 
 ## No events running, in season
@@ -215,7 +214,7 @@ The Next event card shows:
   Follow button.
 - **Top 5 by EPA**: the five highest-rated teams registered, the same table a running
   event shows before it has rankings. Until the season's first matches are played the
-  ratings are projected EPA, so the table shows Norm EPA and says so under the table.
+  ratings are projected EPA, so the table shows Norm EPA, named in its column header.
   Once the season has started it shows EPA in points.
 - **At a glance**: number of teams; strength as its place among the season's events by
   Top 8 EPA, the same measure as the Events page column ("124th of 190 events"); how many
@@ -240,8 +239,8 @@ season's events list.
   Next column says "Break, Quals 15 at 11:00" in orange. Overnight the note gives the day:
   "Break until Tue 08:00".
 - **Between quals and playoffs.** After the last qualification match the stage is
-  "Alliance selection". Upcoming matches reads "Then alliance selection. Playoffs start
-  about 12:30." The Top 5 keeps the final qualification ranking.
+  "Alliance selection". Under the last qualification match, Upcoming matches reads
+  "Alliance selection, then playoffs about 12:30." The Top 5 keeps the final qualification ranking.
 - **Playoffs.** Upcoming matches lists the next playoff matches once they are posted. The
   table is titled **Top 5 after quals**.
 - **After the final.** The stage is "Finished" and Upcoming matches is replaced by the
