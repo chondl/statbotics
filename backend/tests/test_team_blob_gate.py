@@ -6,7 +6,7 @@ from src.google.publish import Manifest, UploadPlan
 from src.google.storage import _team_render_set
 from src.types.enums import CompLevel, EventStatus, EventType, MatchStatus, MatchWinner
 
-YEAR = storage.CURR_YEAR
+YEAR = storage.constants.CURR_YEAR
 
 
 # ------------------------- _team_render_set (unit) ---------------------------

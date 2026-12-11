@@ -282,9 +282,9 @@ def test_bootstrap_removes_unrendered_year_keys(pipe, bucket, trailing_open):
     data_main.update_trailing_year(full=True)
 
     m = stored(bucket)
+    # The top-100 file is current-year only (contract 3.2).
     for gone in (
         f"team_years/{Y}.limit=100.metric=epa",
-        f"noteworthy_matches/{Y}",
         f"event/{Y}gone",
     ):
         assert gone not in m.blobs
@@ -293,6 +293,9 @@ def test_bootstrap_removes_unrendered_year_keys(pipe, bucket, trailing_open):
     assert m.blobs["teams/all"] == "v2/f.1"
     for kept in (f"events/{Y}", f"team_years/{Y}", f"event/{Y}casj", f"team/254/{Y}"):
         assert kept in m.blobs
+    # The trailing publish renders the season's Noteworthy file from its own
+    # objects (contract 3.6), replacing the stale entry.
+    assert m.blobs[f"noteworthy_matches/{Y}"] != "v2/b.1"
 
 
 def test_trailing_publish_is_hash_gated(bucket, trailing_open):

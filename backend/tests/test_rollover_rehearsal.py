@@ -1,0 +1,301 @@
+"""The declared list of prepared files (contract 3.2) against real publishes,
+rehearsed across the rollover at three dates (item 16 guards, item 17 C2).
+
+The pipeline runs against the fake bucket and the in-memory R2 mirror with
+TBA replaced by a fixture source per season; the season and the clock are
+test settings. At each date the test runs what production runs there (a
+current-year cycle, past-year publishes, a trailing cycle, window close),
+then resolves every path the declared list names for that date's seasons,
+in both layouts:
+
+- Google's layout, which the frontend deployed before the round reads:
+  ``manifest.json`` (full ``blobs``), ``v2/…``, ``hist/…``;
+- the R2 layout, which the static frontend reads: ``manifest.bin``, team
+  parts, every key plus ``.bin``.
+
+This is the only test that runs the publishes end to end; it shows what no
+lower test can: that what the pipeline writes is exactly what the pages'
+list says they read, at each point of the season's turn.
+"""
+
+import gzip
+import json
+import zlib
+from copy import deepcopy
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import pytest
+
+import src.constants as constants
+import src.data.main as data_main
+import src.google.parquet as parquet
+import src.google.snapshot as snapshot
+import src.google.storage as storage
+from src.data import invariants, trailing
+from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
+from src.google import team_parts
+from src.google.publish import MANIFEST_OBJECT, Manifest
+from src.google.year_path import effective_hist_epoch, year_from_path
+from src.site import home
+from src.types.enums import CompLevel, EventStatus, EventType, MatchStatus, MatchWinner
+from tests.fake_gcs import FakeBucket
+
+DECLARED = json.loads(
+    (Path(__file__).parent / "data" / "prepared_files.json").read_text()
+)
+
+# Written by BE-2's icon job (contract 2.3), not by this publishing path.
+# The orchestrator removes this once BE-2's icon files are merged and
+# produced on these publishes.
+PRODUCED_ELSEWHERE = {"icons/{year}/{start}"}
+
+TEAMS = [
+    Team(team=254, name="The Cheesy Poofs", rookie_year=1999),
+    Team(team=1678, name="Citrus Circuits", rookie_year=2004),
+    Team(team=6238, name="Popcorn Penguins", rookie_year=2017),
+]
+
+
+def season_source(y: int):
+    """One small season: a week 1 regional and an October offseason event,
+    three teams, a qualification match at each."""
+    events = {
+        f"{y}casj": Event(
+            key=f"{y}casj", year=y, name="Silicon Valley", time=100, country="USA",
+            state="CA", start_date=f"{y}-03-20", end_date=f"{y}-03-22",
+            type=EventType.REGIONAL, week=1, status=EventStatus.COMPLETED,
+        ),
+        f"{y}cc": Event(
+            key=f"{y}cc", year=y, name="Chezy Champs", time=200, country="USA",
+            state="CA", start_date=f"{y}-10-01", end_date=f"{y}-10-03",
+            type=EventType.OFFSEASON, week=9, status=EventStatus.COMPLETED,
+        ),
+    }
+    team_years = {
+        f"{t.team}_{y}": TeamYear(team=t.team, year=y, name=t.name, count=1) for t in TEAMS
+    }
+    team_events = {
+        f"{t.team}_{ev}": TeamEvent(
+            team=t.team, year=y, event=ev, team_name=t.name, event_name=ev, time=0,
+            type=events[ev].type, week=events[ev].week, status=EventStatus.COMPLETED,
+            first_event=True,
+        )
+        for t in TEAMS
+        for ev in events
+    }
+    matches = {
+        f"{ev}_qm1": Match(
+            key=f"{ev}_qm1", year=y, event=ev, week=events[ev].week, elim=False,
+            comp_level=CompLevel.QUAL, set_number=1, match_number=1,
+            status=MatchStatus.COMPLETED, winner=MatchWinner.RED,
+            red_1=254, red_2=1678, blue_1=6238, blue_2=118, red_dq="",
+            red_surrogate="", blue_dq="", blue_surrogate="", red_score=100,
+            blue_score=90, red_no_foul=95, blue_no_foul=85, time=events[ev].time + 10,
+        )
+        for ev in events
+    }
+    return (Year(year=y), team_years, events, team_events, matches, {})
+
+
+class NoTbaCache:
+    def hydrate(self, year=None):
+        pass
+
+    def persist(self):
+        pass
+
+    def set_force_refresh(self, on):
+        pass
+
+
+class Clock:
+    now = datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def rig(monkeypatch):
+    bucket = FakeBucket()
+    for module in (storage, parquet, snapshot):
+        monkeypatch.setattr(module, "_bucket", lambda: bucket)
+
+    def fake_tba(year_num, teams, objs, partial, cache):
+        src = season_source(year_num)
+        for i in range(1, 5):
+            objs[i].clear()
+            objs[i].update(deepcopy(src[i]))
+        return [], objs
+
+    monkeypatch.setattr(data_main, "DISABLE_GCS", False)
+    monkeypatch.setattr(data_main, "tba_cache", NoTbaCache())
+    monkeypatch.setattr(data_main, "process_year_tba", fake_tba)
+    monkeypatch.setattr(data_main, "process_year_avg", lambda year_obj, m: year_obj)
+    monkeypatch.setattr(data_main, "process_year_wins", lambda objs: objs)
+    monkeypatch.setattr(data_main, "process_year_epa", lambda objs, aty: objs)
+    monkeypatch.setattr(data_main, "post_process", lambda teams, aty: teams)
+    monkeypatch.setattr(data_main, "get_team_years_db", lambda **kw: [])
+    monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [])
+    monkeypatch.setattr(data_main, "load_teams_tba", lambda cache=True: deepcopy(TEAMS))
+    monkeypatch.setattr(data_main, "_schedule_reset_curr_year", lambda: None)
+    monkeypatch.setattr(storage, "get_team_years_db", lambda **kw: [])
+    monkeypatch.setattr(
+        storage,
+        "get_events_db",
+        lambda **kw: [e for y in (2024, 2025, 2026, 2027) for e in season_source(y)[2].values()],
+    )
+    monkeypatch.setattr(storage, "get_noteworthy_matches", lambda **kw: {"high_score": []})
+    monkeypatch.setattr(storage, "get_upcoming_matches", lambda **kw: [])
+    monkeypatch.setattr(home, "prev_season", lambda y: {"last_champions": None, "last_top": []})
+    monkeypatch.setattr(home, "_now", lambda now: now or Clock.now)
+    monkeypatch.setattr(
+        trailing, "trailing_window_open", lambda now=None: trailing._window_open_at(Clock.now)
+    )
+    return bucket
+
+
+def at(monkeypatch, when: datetime, curr_year: int) -> None:
+    Clock.now = when
+    monkeypatch.setattr(constants, "CURR_YEAR", curr_year)
+
+
+def run_current_cycle() -> None:
+    assert data_main.update_curr_year(partial=False, tba_partial=False) is None
+
+
+def run_past_publish(year: int) -> None:
+    data_main.process_year(
+        year, False, False, True, deepcopy(TEAMS), data_main.create_objs(year), None
+    )
+
+
+# ------------------------------------------------------------- resolution
+
+
+def instances(entry: Dict[str, Any], year: Optional[int]) -> List[str]:
+    path = entry["path"]
+    if year is None:
+        if "{team}" in path:
+            return [path.format(team=t.team) for t in TEAMS]
+        return [path]
+    events = season_source(year)[2]
+    out = []
+    for e in events if "{event}" in path else [None]:
+        for t in TEAMS if "{team}" in path else [None]:
+            out.append(
+                path.replace("{year}", str(year))
+                .replace("{event}", e or "")
+                .replace("{team}", str(t.team) if t else "")
+            )
+    return out
+
+
+def gcs_resolve(bucket: FakeBucket, manifest: Manifest, path: str, kind: str) -> Optional[str]:
+    """The object the deployed frontend reads: manifest.blobs first, then
+    the year's hist epoch (storage.tsx resolveBucketUrl)."""
+    if kind == "fixed":
+        return path if path in bucket.objects else None
+    if path in manifest.blobs:
+        assert kind != "hist", f"{path}: a past-year path must not be in blobs"
+        key = manifest.blobs[path]
+    elif kind == "hist":
+        key = f"hist/{effective_hist_epoch(manifest, year_from_path(path))}/{path}"
+    else:
+        return None
+    return key if key in bucket.objects else None
+
+
+def r2_resolve(mirror: Any, index: Dict[str, Any], path: str, kind: str, curr: int) -> Optional[str]:
+    if kind == "fixed":
+        key = "manifest" if path == MANIFEST_OBJECT else path
+        return key if key + ".bin" in mirror.objects else None
+
+    def read_part(key: str) -> Dict[str, Any]:
+        return json.loads(zlib.decompress(mirror.objects[key + ".bin"]))
+
+    key = team_parts.resolve_r2(path, index, read_part, curr)
+    if key is None:
+        return None
+    if kind == "manifest":
+        assert path in index["blobs"], f"{path}: expected in manifest.bin blobs"
+    if kind == "team_part":
+        assert path not in index["blobs"], f"{path}: per-team entry left in manifest.bin"
+    if kind == "hist":
+        assert key.startswith("hist/"), f"{path}: past year must resolve under hist/"
+    return key if key + ".bin" in mirror.objects else None
+
+
+def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]]) -> List[str]:
+    """Every listed path for the given seasons, in both layouts; returns the
+    misses."""
+    manifest = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    index = json.loads(zlib.decompress(mirror.objects["manifest.bin"]))
+    curr = constants.CURR_YEAR
+    missing = []
+    for entry in DECLARED["files"]:
+        if entry["path"] in PRODUCED_ELSEWHERE:
+            continue
+        for season_kind, kind in entry["resolve"].items():
+            years = [None] if season_kind == "yearless" else seasons.get(season_kind, [])
+            for year in years:
+                for path in instances(entry, year):
+                    if gcs_resolve(bucket, manifest, path, kind) is None:
+                        missing.append(f"google {season_kind} {path}")
+                    if r2_resolve(mirror, index, path, kind, curr) is None:
+                        missing.append(f"r2 {season_kind} {path}")
+    return missing
+
+
+# ------------------------------------------------------------------ dates
+
+
+def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
+    bucket = rig
+
+    # Date 1, in season: Sat 2026-03-21. 2025's trailing window closed on
+    # Sun 2025-12-28, so 2024 and 2025 are past years.
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    run_past_publish(2024)
+    run_past_publish(2025)
+    run_current_cycle()
+    assert check_declared(bucket, mirror, {"current": [2026], "past": [2024, 2025]}) == []
+    assert invariants.last_results == {}
+
+    # Date 2, after the October rollover with a trailing-year event running:
+    # Sun 2026-11-01. 2027 is current; 2026 is the trailing year.
+    at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    run_current_cycle()
+    assert data_main.update_trailing_year(full=True)["status"] == "success"
+    run_current_cycle()  # the chained current-year re-render
+    assert check_declared(
+        bucket, mirror, {"current": [2027], "trailing": [2026], "past": [2024, 2025]}
+    ) == []
+    assert invariants.last_results == {}
+
+    # Date 3, after window close: Tue 2027-01-05. 2026 is a past year.
+    at(monkeypatch, datetime(2027, 1, 5, 18, 0, tzinfo=timezone.utc), 2027)
+    assert data_main.close_trailing_year()["status"] == "closed"
+    run_current_cycle()
+    assert check_declared(
+        bucket, mirror, {"current": [2027], "past": [2024, 2025, 2026]}
+    ) == []
+    assert invariants.last_results == {}
+    m = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    assert m.trailing_year is None
+
+
+def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):
+    """The check fails when a listed file is missing: here a past year whose
+    Noteworthy file was never written."""
+    bucket = rig
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    run_past_publish(2025)
+    run_current_cycle()
+    for name in [n for n in bucket.objects if n.endswith("noteworthy_matches/2025")]:
+        del bucket.objects[name]
+        del mirror.objects[name + ".bin"]
+    missing = check_declared(bucket, mirror, {"current": [2026], "past": [2025]})
+    assert missing == [
+        "google past noteworthy_matches/2025",
+        "r2 past noteworthy_matches/2025",
+    ]

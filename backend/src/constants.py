@@ -1,5 +1,4 @@
 import os
-from typing import List
 
 # GLOBAL
 
@@ -16,12 +15,13 @@ BACKEND_URL = os.getenv("BACKEND_URL") or (
     "https://api.statbotics.io" if PROD else "http://localhost:8001"
 )
 
-# API
-
-AUTH_KEY_BLACKLIST: List[str] = []
-
 # CONFIG
 
+# The current season. The publishing path (src/google/storage.py,
+# src/data/main.py, src/data/router.py, src/data/trailing.py, src/site/home.py)
+# reads it as `constants.CURR_YEAR` at call time, so the rollover rehearsal
+# tests (tests/test_rollover_rehearsal.py) can set it; do not copy it into a
+# module-level name there.
 CURR_YEAR = 2027
 DISABLE_GCS = False
 # The GLOBAL hist epoch, stamped into the manifest's hist_epoch. A past year

@@ -27,7 +27,8 @@ and **all work happens on this branch by default. This is the primary checkout a
 the repository root.** The only exception is preparing a minimal PR back to the
 upstream maintainer, which happens on `cph-master` — checked out in the
 `.worktrees/cph-master` worktree, never here. For how and when the mirror
-recomputes EPA and re-ingests TBA data (the hourly cron + read-triggered ping),
+recomputes EPA and re-ingests TBA data (the five-minute tick that probes while events are within their dates and
+hourly otherwise; the read-triggered ping is legacy),
 see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.md).
 
 > **STOP — before ANY deploy or data rebuild, you MUST read
@@ -61,6 +62,31 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 - **Work a pre-deploy checklist every time.** Create the checklist from
   DEPLOY.md §2 as todos and complete each item, recording evidence, before
   calling a deploy finished.
+
+## Tenet: pages read only static files
+
+Set by the owner on Thu 2026-12-10 (community round 1, item 16); every design
+starts from it.
+
+- **A page of the site reads only static files served by Cloudflare**: the
+  site itself and the prepared files in the R2 bucket (written by the
+  pipeline through `backend/src/google/site_store.py`).
+- **No page asks the mirror's server for data, and no page has a fallback
+  to it.** A missing file is a defect: the page shows its status line and a
+  test or the ship check fails.
+- **No Cloudflare Worker runs on a request a page makes.**
+- **The only exceptions are the filtered Noteworthy tab and the filtered
+  Upcoming Matches tab**, which call the mirror's server as before. They are a
+  list of two in `frontend/src/api/serverExceptions.ts`, and a frontend test
+  (`frontend/tests/guards.test.mjs`) keeps the list from growing.
+- The public API is not a page and is outside the rule; it stays on the
+  mirror's server, which also runs the rebuild.
+
+The guards: the declared list of prepared files
+(`backend/tests/data/prepared_files.json`, checked against real publishes by
+`backend/tests/test_rollover_rehearsal.py` and by the frontend's fetcher
+tests), the frontend import and `fetch(` guards, and the check at the end of
+a ship.
 
 ## Working Style
 

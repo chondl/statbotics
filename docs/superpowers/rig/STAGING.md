@@ -75,7 +75,7 @@ whole year to a new epoch). The trailing year (`CURR_YEAR − 1`) is the
 exception while its trailing window is open (until Dec 28 00:00
 America/Los_Angeles): it is a live year and publishes versioned blobs and
 Parquet through the manifest, with no hist blobs, until window close retires
-it. See [DATA-REFRESH.md §3](DATA-REFRESH.md#3-when-it-runs--two-automatic-triggers-one-gate).
+it. See [DATA-REFRESH.md §3](DATA-REFRESH.md#3-when-it-runs--the-tick-the-legacy-ping-one-gate).
 The one-off DB-reading scripts (`backfill_parquet.py`, `backfill_blobs.py`)
 and their jobs are retired.
 Rebuild one year with `make reprocess-year YEAR=…`; full history via a

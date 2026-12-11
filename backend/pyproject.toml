@@ -38,6 +38,8 @@ duckdb = "^1.5.4"
 pyarrow = "^20.0.0"
 zstandard = "^0.23"
 orjson = "^3.10"
+# The R2 mirror of the site's prepared files (src/google/site_store.py).
+boto3 = "^1.38"
 
 [tool.poetry.group.dev.dependencies]
 pyinstrument = "^4.6.1"

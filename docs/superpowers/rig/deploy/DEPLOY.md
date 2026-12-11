@@ -19,7 +19,8 @@ legacy API hostname is a permanent alias, not a redirect.
 GCP project `statbotics-staging` · Cloud Run services `statbotics-api` /
 `statbotics-web-pp` (the frontend keeps its historical `-pp` suffix) ·
 GCS bucket `statbotics-staging-site` ·
-Cloud Scheduler `statbotics-update` (hourly) + `statbotics-gc` (daily 04:30 UTC) +
+Cloud Scheduler `statbotics-update` (every five minutes; the gate probes TBA on a
+tick only while an event is within its dates, hourly otherwise) + `statbotics-gc` (daily 04:30 UTC) +
 `statbotics-tba-sweep` (daily 05:30 UTC — one historical year's TBA revalidation).
 
 **There is NO database.** DB retirement completed 2026-07-27 (Phase 4): the
@@ -252,9 +253,10 @@ page, list, and API after each cycle.
 | Blob store | **GCS** bucket `statbotics-staging-site` | uniform access, `allUsers:objectViewer`, CORS for the frontend origin. **World-readable — never put dumps or private data here.** |
 | Seed / stand-up | **Cloud Run job** `statbotics-seed` (created on demand by `deploy.sh seed`) | db-less: `reset_all_years` + `refresh_teams` + a trailing partial cycle. See also [historical-backfill.md](../../deliverables/historical-backfill.md). |
 | Frontend container | **Cloud Run** `statbotics-web-pp` | `BACKEND_URL`/`BUCKET_URL` are inlined at `next build` via `--build-arg BACKEND_URL=…/v3/site BUCKET_URL=https://$BLOB_DOMAIN PROD=True`, so the image is domain-specific. (`statbotics-web`, the old iterativerefinement frontend, was deleted 2026-08-29.) |
-| Scheduler | **Cloud Scheduler** `statbotics-update` | `0 * * * *` → backend `/v3/site/update_curr_year` |
+| Prepared-file mirror | **Cloudflare R2** bucket `statbotics-site` | Every site-read object is also written there as key + `.bin`, plus the index `manifest.bin` (backend `src/google/site_store.py`). On when the backend has `R2_ACCOUNT_ID`, `R2_BUCKET` and the secrets below (`./deploy.sh secrets`, then `make mirror-env`); `make mirror-copy` copies what existed before. See [DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files). |
+| Scheduler | **Cloud Scheduler** `statbotics-update` | `*/5 * * * *` → backend `/v3/site/update_curr_year` (`make schedule` creates or updates it) |
 | CDN/DNS/TLS | **Cloudflare** Workers `statbotics-proxy` (+ `statbotics-blob-proxy`), in **two accounts** — PRIMARY zone `popcornpenguins.com` (`deploy.sh dns-pp`) and legacy zone `iterativerefinement.com` (`deploy.sh dns-legacy`) | Primary worker rewrites Host to the `*.run.app` origin; edge TLS. Legacy worker 301s the frontend hostname to the primary (path+query preserved; `REDIRECT_STATUS=302` env overrides for a staged cutover) and still proxies the legacy api hostname; the legacy blob worker still proxies the bucket. run.app hosts are stable across revisions, so redeploys need no DNS change. |
-| Secrets | **Secret Manager** `tba-auth-key` | compute SA granted `secretAccessor`. `db-password` was deleted with Cloud SQL on 2026-07-27. |
+| Secrets | **Secret Manager** `tba-auth-key`, `r2-access-key-id`, `r2-secret-access-key` | compute SA granted `secretAccessor`. The R2 pair comes from `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the operator's environment (`./deploy.sh secrets`). `db-password` was deleted with Cloud SQL on 2026-07-27. |
 | Images | **Artifact Registry** repo `statbotics` | built by Cloud Build |
 
 First-time stand-up order (`deploy.sh all`): `apis → bucket → secrets → images →

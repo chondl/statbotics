@@ -5,9 +5,50 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 > **This is the `cph-staging` branch — what runs in production (the mirror).**
 > Its architecture differs from the `cph-master`/upstream line: **no database** —
 > DuckDB-over-Parquet serving in a single Cloud Run container, plus offseason
-> support and a read-triggered freshness ping. For how and *when* EPA recomputes
+> support and a five-minute refresh tick (the read-triggered freshness ping
+> stays only for the frontend deployed before community round 1). For how and *when* EPA recomputes
 > and data refreshes in production, read
 > [`docs/superpowers/rig/DATA-REFRESH.md`](../docs/superpowers/rig/DATA-REFRESH.md).
+
+## Tenet: pages read only static files
+
+A page of the site reads only static files served by Cloudflare. No page asks
+the mirror's server for data and no page has a fallback to it; no Cloudflare
+Worker runs on a request a page makes. The only exceptions are the filtered
+Noteworthy and filtered Upcoming Matches tabs (the `/v3/site/noteworthy_matches`
+and `/v3/site/upcoming_matches` routes with a filter), a list of two that a
+frontend test keeps from growing. The public API is outside the rule. See the
+repository's [CLAUDE.md](../CLAUDE.md#tenet-pages-read-only-static-files).
+
+For the backend this means: **every file a page reads is written by the
+pipeline**, for every kind of season it is listed for in
+`tests/data/prepared_files.json`, and reaches R2 through `site_store`. A new
+prepared file is added to that list, to the path grammar
+(`src/google/year_path.py`, `tests/data/year_from_path_vectors.json`), and to
+`render_site_blobs` for past and trailing years; `tests/test_rollover_rehearsal.py`
+then proves it is written and resolvable at three dates of the season's turn.
+Never add a `/v3/site` route for a page to read.
+
+### Publishing to R2 (`src/google/site_store.py`)
+
+- Google's storage stays the pipeline's store and keeps its layout
+  (`manifest.json` schema 1 with the full `blobs` map, `v2/…`, `hist/…`): the
+  frontend deployed before the round reads it.
+- Every site-read object written to Google's storage (`v2/…` except Parquet,
+  `hist/…`, `home/…`, `icons/…`) is mirrored at the same point with
+  `mirror_put` (key + `.bin`); deletes with `mirror_delete`. Fixed-name files
+  go through `put_fixed`/`get_fixed`.
+- `update_manifest` writes the R2 index after `manifest.json`: team part files
+  (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
+  then `manifest.bin` (schema 2) last.
+- A failed mirror write raises `MirrorWriteError` before either index.
+- Mode: `r2` with `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+  `R2_BUCKET`; `off` in production without them; `fake` (in memory,
+  `site_store.FAKE`) in tests and local runs. Tests never reach Google or
+  Cloudflare: `tests/conftest.py` refuses a real Google client and resets the
+  fake mirror for every test.
+- The current season is read as `constants.CURR_YEAR` at call time on the
+  publishing path, so tests can set it.
 
 ## Commands (run from `backend/`)
 

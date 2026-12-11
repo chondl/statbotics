@@ -12,9 +12,17 @@ code as of 2026-11-24, before its first production run.
 
 ## 1. Design intent
 
-- **While people are actively viewing an event, its match and event pages update
-  within ~5 minutes** of TBA posting new schedules or results.
-- **When no one is watching, the system refreshes once an hour or less.**
+> **Community round 1 (Thu 2026-12-10, owner choice 5).** The refresh no longer
+> depends on anyone viewing a page. The scheduler ticks every five minutes; a
+> tick probes TBA **while an event of a live year is within its dates**, and
+> **hourly otherwise**. No page triggers a refresh: the event-page ping (B)
+> stays only for the frontend deployed before the round, and nothing new
+> depends on it. Sections 3(A) and 3(B) below say how.
+
+- **While events are being played, their pages and the home page update
+  within ~5 minutes** of TBA posting new schedules or results (plus the
+  cycle's own length).
+- **When no event is being played, the system refreshes once an hour or less.**
 - **Both live years get these bounds.** A *live year* is `CURR_YEAR`, and the
   *trailing year* (`CURR_YEAR − 1`) while the *trailing window* is open: from
   the October rollover until **Dec 28 00:00 America/Los_Angeles** of the
@@ -25,12 +33,12 @@ code as of 2026-11-24, before its first production run.
   the design is the
   [trailing-year refresh spec](../specs/2026-11-24-trailing-year-refresh-design.md).
 
-Two triggers deliver this: a **read-triggered ping** (fast path, active use) and
-an **hourly scheduler** (backstop, idle). Both call the *same* gate, which
-probes the current year and then the trailing year. There is no third
-refresh mechanism — no TBA webhook, no frontend polling. Refresh
-*cadence* is the only lever, and it is set by infrastructure (Cloud Scheduler
-frequency + how often pages are viewed), not by the code. Beside the refresh,
+One trigger delivers this: the **five-minute scheduler tick**, whose cadence
+rule lives in the gate (`probe_due` in `backend/src/data/router.py`). The
+legacy **read-triggered ping** calls the same gate and is subject to the
+same rule. Both call the *same* gate, which probes the current year and then
+the trailing year. There is no other mechanism — no TBA webhook, no
+frontend polling, no second refresh scheduler. Beside the refresh,
 Cloud Scheduler also runs daily side jobs that never recompute EPA: the TBA
 sweep, `refresh_teams`, and the **avatar fetch** (`GET /v3/data/update_icons`,
 daily, beside the sweep): it rewrites a live season's icon files
@@ -76,7 +84,7 @@ and noteworthy leaderboards. `2026isrtp` is overridden to `DISTRICT` via
 offseason event refreshes that event's schedule, scores, and predictions while
 leaving every rating unchanged.
 
-## 3. When it runs — two automatic triggers, one gate
+## 3. When it runs — the tick, the legacy ping, one gate
 
 Both automatic triggers call the **same gate**,
 `GET /v3/site/update_curr_year`. It probes the current year, then the
@@ -85,8 +93,11 @@ self-call:
 
 ```mermaid
 flowchart TB
-  cron["(A) hourly cron<br/>statbotics-update"] --> gate
-  ping["(B) event-page ping"] -->|"cold ping only"| gate
+  cron["(A) five-minute tick<br/>statbotics-update"] --> due
+  ping["(B) legacy event-page ping"] -->|"cold ping only"| due
+  due{"probe due?<br/>event within its dates,<br/>or an hour since the last"}
+  due -->|"no"| idle0["status: skipped, idle"]
+  due -->|"yes"| gate
   gate["gate<br/>GET /v3/site/update_curr_year"] --> cy{"CURR_YEAR<br/>TBA changed?"}
   cy -->|"yes"| ucy["/v3/data/update_curr_year"]
   cy -->|"no"| skip["status: skipped"]
@@ -119,15 +130,37 @@ If the current-year probe raises, the gate still schedules the trailing
 action and answers HTTP 500 with `status: "error"`, `error`, `trailing` and
 `chain`.
 
-### (A) Hourly scheduler — the idle backstop
+### (A) Five-minute scheduler tick
 
-Cloud Scheduler job `statbotics-update`, cron `0 * * * *`, hits
-`GET /v3/site/update_curr_year` (attempt deadline 1800s). This is the correctness
-backstop: even with no viewers, every live event refreshes within the hour.
-(Companion job `statbotics-gc`, daily 04:30 UTC, garbage-collects unreferenced
-blobs — it does not touch EPA.)
+Cloud Scheduler job `statbotics-update`, cron `*/5 * * * *` (created or
+updated by `make schedule`, which runs `deploy.sh scheduler`), hits
+`GET /v3/site/update_curr_year` (attempt deadline 1800s). Before probing,
+the gate asks `probe_due`:
 
-### (B) Read-triggered ping — the fast path (added in fork PR #13)
+- **an event of a live year is within its dates**, by the browser's UTC
+  fallback window (`start_date <= date(now + 14 h)` and
+  `end_date >= date(now - 12 h)`, wide enough for every time zone), from the
+  event lists of the snapshots the last probes read: probe on every tick;
+- **an hour has passed** since the last probe in this process
+  (`IDLE_PROBE_INTERVAL_S`, 57.5 min to absorb scheduler jitter): probe;
+- a fresh process (nothing known yet): probe;
+- otherwise answer `{"status": "skipped", "reason": "idle", "trailing": null,
+  "chain": false}` without reading anything.
+
+`make update-curr-year` sends `force=1`, which always probes. A probe that
+finds nothing new still stamps the home page's live file (§8). (Companion
+job `statbotics-gc`, daily 04:30 UTC, garbage-collects unreferenced blobs and
+R2 team parts — it does not touch EPA.)
+
+A five-minute refresh keeps the server busy about a third of the time on a
+busy Saturday (spec, choice 5); what a weekend of it costs has not been
+measured.
+
+### (B) Read-triggered ping — legacy (added in fork PR #13)
+
+Kept only for the frontend deployed before community round 1; the new
+frontend never calls it, and nothing depends on it. A ping's self-call goes
+through the same `probe_due` rule as a tick.
 
 The frontend event page ([`frontend/src/pages/event/[event_id].tsx`](../../../frontend/src/pages/event/[event_id].tsx))
 fires `GET /v3/site/ping/event/{key}` fire-and-forget, **on page view**, only for
@@ -308,7 +341,9 @@ automatic:
 |---|---|---|
 | `make reprocess-curr-year` | `/v3/data/reset_curr_year` | Full current-year recompute, fresh TBA fetch, **no etag gate**. Picks up events already on TBA; clears `chain_pending`. ~4–6 min. Answers `{"status": "busy"}` (nothing ran) when the pipeline lock is held, as do `/v3/data/update_curr_year` and `/v3/data/refresh_teams`. |
 | `make reprocess-year YEAR=` | Cloud Run job | One past year via `reprocess_year()`: `process_year(partial=False)` + Parquet + `publish_past_year` (year epoch) + chained current-year re-render. For the trailing year while the trailing window is open it runs a full trailing cycle instead, chain inline. |
-| `make update-curr-year` | `/v3/site/update_curr_year` | Same cheap gated path as the hourly cron (manual poke). The JSON response carries `trailing`. |
+| `make update-curr-year` | `/v3/site/update_curr_year?force=1` | Same cheap gated path as the five-minute tick (manual poke), probing even when idle. The JSON response carries `trailing`. |
+| `make schedule` | `deploy.sh scheduler` | Creates the scheduler jobs, or moves `statbotics-update` to its `*/5 * * * *` tick. |
+| `make mirror-env`, `make mirror-copy` | `deploy.sh backend-r2`; `backend/scripts/copy_gcs_to_r2.py` | One-time R2 setup: give the live backend the mirror's settings; copy what existed before (§8). |
 | curl (no make target) | `/v3/data/update_trailing_year?full=1` | One trailing cycle by hand (`full=0` resumes from the snapshot). Answers `{"status": "busy"}` without waiting when the pipeline lock is held, `skipped` when the window is closed. Normally the gate does this. |
 | curl (no make target) | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
 | `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` as the frontend does and compares with the API. Non-zero exit on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
@@ -348,9 +383,11 @@ automatic:
   America/Los_Angeles, a code rule, not a per-year constant. A trailing
   publish that commits after that instant aborts; window close then retires
   the year on the next gate tick.
-- **Cadence lives in infrastructure, not git.** Upstream statbotics.io catches
-  matches within minutes by running this same probe at a high scheduler frequency
-  in-season. The mirror stays hourly and leans on the ping instead.
+- **Cadence: the tick is infrastructure, the rule is code.** The scheduler's
+  five-minute tick is set in `deploy.sh` (`make schedule`); whether a tick
+  probes is `probe_due` in the gate. The hourly memory (`_last_probe_mono`)
+  and the remembered event dates are per process, like the ping cooldown: a
+  redeploy or a scale-from-zero probes on the first tick.
 
 ## 7. `cph-master` vs `cph-staging`
 
@@ -360,3 +397,48 @@ CockroachDB, three separate App Engine services, no ping. **Production runs
 Run container, the ping, the offseason freeze, trailing cycles with window
 close, and year epochs (none of which `cph-master` has). When reasoning
 about live behavior, read `cph-staging`. See [STAGING.md](STAGING.md) and [DEPLOY.md](deploy/DEPLOY.md).
+
+## 8. The R2 mirror and the home page files
+
+Community round 1 moves the site's pages onto static files served by
+Cloudflare. The pipeline's store stays Google's storage; what pages read is
+mirrored to the Cloudflare R2 bucket `statbotics-site` at the point it is
+written (`backend/src/google/site_store.py`):
+
+- every `v2/…` site blob (not Parquet), every `hist/…` blob, and the fixed
+  `home/…` and `icons/…` files, under the same key plus `.bin`;
+- after each `manifest.json` write, the R2 index: the team part files
+  `v2/manifest/teams/{start}.{hash}.bin` (per-team entries, split by team
+  number; R2 only), then `manifest.bin` (schema 2, `max-age=60`) last;
+- a failed mirror write raises before either index is written, so the cycle
+  fails rather than publish an index naming an object R2 lacks;
+- garbage collection deletes the R2 copies of what it deletes in Google's
+  storage, and R2 team parts no longer named and older than 48 hours.
+
+The mirror is on when the backend has `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY` and `R2_BUCKET`; `/info` `R2_MIRROR` says `r2`.
+Without them production runs with the mirror `off`, exactly as before.
+Objects written before the mirror was on are copied once with `make
+mirror-copy` (resumable, safe to rerun). Google's `manifest.json` keeps
+schema 1 and its full `blobs` map, so the frontend deployed before the round
+works unchanged.
+
+**Home page files** (built for `CURR_YEAR` from each cycle's objects,
+`backend/src/site/home.py`): `home/listing` (candidate events, those with
+`start_date <= today + 5` and `end_date >= today - 1` in UTC, or the next
+events when none; rewritten only when its content changes) and `home/live`
+(stage, recent and upcoming matches, ranking, champion; rewritten every
+cycle). A gate probe that finds nothing new rewrites only the live file's
+`checked_at`, while a listed event is within its dates. A failure is logged
+`HOME FILES FAILED` and shown in `/info` `HOME_FILES_ERROR`; it does not fail
+the cycle.
+
+**Noteworthy per season.** Past and trailing years render
+`noteworthy_matches/{year}` from their own in-memory objects
+(`backend/src/site/noteworthy.py`); the current year keeps the DuckDB render.
+
+**Health checks.** Every `process_year` ends with the invariants
+(`backend/src/data/invariants.py`); each failing one logs
+`HEALTH FAIL invariant {name} year={year} count={count} examples=…` and
+shows in `/info` `INVARIANTS`. No alert is wired to the line (owner choice
+17 is open).

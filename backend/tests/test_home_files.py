@@ -1,0 +1,271 @@
+"""The home page's listing file and live file (contract 3.5, A5), built from
+fixed in-memory objects: a week 3 Saturday, Sat 2027-03-20."""
+
+import zlib
+from datetime import date, datetime, timedelta, timezone
+
+import orjson
+import pytest
+
+import src.google.storage as storage
+from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
+from src.site import home
+from src.types.enums import CompLevel, EventStatus, EventType, MatchStatus, MatchWinner
+from tests.fake_gcs import FakeBucket
+
+YEAR = 2027
+TODAY = date(2027, 3, 20)
+NOW = datetime(2027, 3, 20, 17, 31, 2, tzinfo=timezone.utc)
+
+
+def event(key, start, end, type_=EventType.REGIONAL, week=3, top_8=None, **kw):
+    return Event(
+        key=key, year=YEAR, name=key.upper(), time=0, country="USA", state="CA",
+        district=None, start_date=start, end_date=end, type=type_, week=week,
+        video="https://www.twitch.tv/firstinspires", status=EventStatus.ONGOING,
+        epa_top_8=top_8, **kw,
+    )
+
+
+def match(key, t, done=True, red=(254, 1678, 604), blue=(8, 100, 199), level=CompLevel.QUAL,
+          winner=MatchWinner.RED, predicted=None, set_number=1, number=1):
+    ev = key.split("_")[0]
+    return Match(
+        key=key, year=YEAR, event=ev, week=3, elim=level != CompLevel.QUAL,
+        comp_level=level, set_number=set_number, match_number=number, time=t,
+        predicted_time=predicted if predicted is not None else t + 60,
+        status=MatchStatus.COMPLETED if done else MatchStatus.UPCOMING,
+        red_1=red[0], red_2=red[1], red_3=red[2], blue_1=blue[0], blue_2=blue[1],
+        blue_3=blue[2], red_dq="", red_surrogate="", blue_dq="", blue_surrogate="",
+        winner=winner if done else None,
+        red_score=208 if done else None, blue_score=122 if done else None,
+        epa_winner=MatchWinner.RED, epa_win_prob=0.83, epa_red_score_pred=190.1,
+        epa_blue_score_pred=130.2,
+    )
+
+
+def team_event(team, ev, rank=None, epa=50.0, norm=1500.0):
+    return TeamEvent(
+        team=team, year=YEAR, event=ev, team_name=f"Team {team}", time=0,
+        event_name=ev, type=EventType.REGIONAL, week=3, status=EventStatus.ONGOING,
+        first_event=True, rank=rank, qual_wins=3, qual_losses=1, qual_ties=0,
+        epa=epa, norm_epa=norm, rps_per_match=2.5,
+    )
+
+
+def fixture():
+    events = {
+        e.key: e
+        for e in [
+            event("2027cafr", "2027-03-19", "2027-03-21", top_8=60.0),
+            event("2027wasun", "2027-03-18", "2027-03-19", top_8=55.0),  # ended yesterday: in
+            event("2027txaus", "2027-03-25", "2027-03-27", top_8=40.0),  # today + 5: in
+            event("2027mitry", "2027-03-26", "2027-03-28", top_8=70.0),  # today + 6: out
+            event("2027cafin", "2027-03-12", "2027-03-18"),  # ended two days ago: out
+            event("2027cmptx", "2027-04-28", "2027-05-01", EventType.EINSTEIN, week=8),
+        ]
+    }
+    ms = [
+        match("2027cafr_qm1", 1000),
+        match("2027cafr_qm2", 2000),
+        match("2027cafr_qm3", 3000, done=False),  # played, result not in yet
+        match("2027cafr_qm4", 4000),
+        match("2027cafr_qm5", 5000),
+        match("2027cafr_qm6", 6000, done=False, predicted=6500),
+        match("2027cafr_qm7", 7000, done=False, predicted=6400),
+        match("2027cafr_qm8", 8000, done=False),
+        match("2027cafr_qm9", 9000, done=False),
+    ]
+    tes = [
+        team_event(254, "2027cafr", rank=2, epa=80.0),
+        team_event(1678, "2027cafr", rank=1, epa=70.0),
+        team_event(604, "2027cafr", rank=3, epa=90.0),
+        team_event(8, "2027txaus", epa=30.0, norm=1600.0),
+        team_event(100, "2027txaus", epa=40.0, norm=1550.0),
+    ]
+    tys = {
+        254: TeamYear(team=254, year=YEAR, name="Team 254", country="USA", rookie_year=1999, norm_epa=1800.0),
+        9999: TeamYear(team=9999, year=YEAR, name="Rookies", country="Canada", rookie_year=YEAR, norm_epa=1400.0),
+    }
+    objs = (
+        Year(year=YEAR),
+        {f"{t}_{YEAR}": ty for t, ty in tys.items()},
+        events,
+        {f"{te.team}_{te.event}": te for te in tes},
+        {m.key: m for m in ms},
+        {},
+    )
+    teams = [Team(team=t, name=f"The {t}s") for t in (254, 1678, 604, 8, 100)]
+    return objs, teams
+
+
+def place(key):
+    return {"2027cafr": (36.7378, -119.7871, "norcal")}.get(key)
+
+
+def no_prev(year):
+    return {"last_champions": {"event": "2026cmptx", "teams": [4065, 4414]}, "last_top": [(4414, "HighTide", 2101.2)]}
+
+
+def test_candidates_window_and_next():
+    objs, _ = fixture()
+    events = list(objs[2].values())
+    cands, nxt = home.candidates(events, TODAY)
+    assert cands == ["2027cafr", "2027txaus", "2027wasun"] and nxt == []
+    # Nothing within the window: the events sharing the next start date.
+    cands, nxt = home.candidates(events, date(2027, 4, 10))
+    assert cands == [] and nxt == ["2027cmptx"]
+    assert home.candidates(events, date(2027, 6, 1)) == ([], [])
+
+
+def test_listing_in_season():
+    objs, teams = fixture()
+    listing = home.build_listing(objs, teams, TODAY, place, no_prev)
+    assert listing["year"] == YEAR
+    assert sorted(listing["events"]) == ["2027cafr", "2027txaus", "2027wasun"]
+    fr = listing["events"]["2027cafr"]
+    assert fr["lat"] == 36.7378 and fr["lng"] == -119.7871
+    assert fr["type"] == "regional" and fr["week"] == 3 and fr["start_date"] == "2027-03-19"
+    assert fr["video"] == "https://www.twitch.tv/firstinspires"
+    assert "timezone" in fr and "city" in fr
+    assert fr["teams"] == [[254, "The 254s"], [604, "The 604s"], [1678, "The 1678s"]]
+    assert listing["events"]["2027txaus"]["lat"] is None
+    assert listing["next"] == [] and listing["strength"] == {}
+    assert [e["key"] for e in listing["next_five"]] == ["2027txaus", "2027mitry", "2027cmptx"]
+    assert listing["preseason"] is None
+
+
+def test_listing_nothing_listed_has_strength():
+    objs, teams = fixture()
+    listing = home.build_listing(objs, teams, date(2027, 4, 10), place, no_prev)
+    assert listing["next"] == ["2027cmptx"]
+    assert list(listing["events"]) == ["2027cmptx"]
+    assert listing["strength"] == {"2027cmptx": {"rank": None, "of": 4, "top_8_epa": None}}
+
+
+def test_listing_preseason():
+    objs, teams = fixture()
+    listing = home.build_listing(objs, teams, date(2027, 2, 1), place, no_prev)
+    pre = listing["preseason"]
+    assert pre["first_start_date"] == "2027-03-12"
+    assert pre["counts"] == {"events": 6, "teams": 2, "rookies": 1, "countries": 2}
+    assert pre["events_by_type"] == {"einstein": 1, "regional": 5}
+    assert pre["teams_by_country"] == {"Canada": 1, "USA": 1}
+    assert pre["championship"]["key"] == "2027cmptx"
+    assert [w["week"] for w in pre["weeks"]] == [3, 8]
+    assert pre["weeks"][0]["first_start"] == "2027-03-12"
+    assert [e["key"] for e in pre["first_events"]][:2] == ["2027cafin", "2027wasun"]
+    assert [t["team"] for t in pre["top_projected"]] == [254, 9999]
+    assert pre["top_projected"][0]["name"] == "The 254s"
+    assert pre["last_champions"] == {"event": "2026cmptx", "teams": [4065, 4414]}
+    assert pre["last_top"] == [{"team": 4414, "name": "HighTide", "norm_epa": 2101.2}]
+
+
+def test_live_recent_upcoming_and_stage():
+    objs, _ = fixture()
+    live = home.build_live_events(objs, ["2027cafr", "2027txaus"])
+    fr = live["2027cafr"]
+    assert fr["stage"] == "quals"
+    assert (fr["qual_played"], fr["qual_total"], fr["playoff_played"]) == (4, 9, 0)
+    assert [r["key"] for r in fr["recent"]] == [
+        "2027cafr_qm5", "2027cafr_qm4", "2027cafr_qm3", "2027cafr_qm2",
+    ]
+    pending = fr["recent"][2]
+    assert pending["red_score"] is None and pending["winner"] is None
+    assert [r["key"] for r in fr["upcoming"]] == ["2027cafr_qm7", "2027cafr_qm6", "2027cafr_qm8"]
+    row = fr["recent"][0]
+    assert row == {
+        "key": "2027cafr_qm5", "name": row["name"], "red": [254, 1678, 604],
+        "blue": [8, 100, 199], "red_alliance": None, "blue_alliance": None,
+        "red_score": 208, "blue_score": 122, "winner": "red", "pred_winner": "red",
+        "red_win_prob": 0.83, "red_score_pred": 190.1, "blue_score_pred": 130.2,
+        "time": 5000, "predicted_time": 5060, "status": "Completed",
+    }
+    assert row["name"]
+    # Ranked: by rank; rows [team, rank, w, l, t, epa, rps_per_match].
+    assert fr["ranking"] == [
+        [1678, 1, 3, 1, 0, 70.0, 2.5], [254, 2, 3, 1, 0, 80.0, 2.5], [604, 3, 3, 1, 0, 90.0, 2.5],
+    ]
+    assert fr["champion"] is None
+    tx = live["2027txaus"]
+    assert tx["stage"] == "not_started" and tx["recent"] == [] and tx["upcoming"] == []
+    # No ranking yet: by EPA.
+    assert [r[0] for r in tx["ranking"]] == [100, 8]
+
+
+def test_live_ranking_uses_normalized_epa_before_the_season():
+    objs, _ = fixture()
+    objs[4].clear()
+    tx = home.build_live_events(objs, ["2027txaus"])["2027txaus"]
+    assert tx["ranking"] == [[8, None, 3, 1, 0, 1600.0, 2.5], [100, None, 3, 1, 0, 1550.0, 2.5]]
+
+
+def test_live_stages_through_the_playoffs():
+    quals = [match(f"2027cafr_qm{i}", i * 100) for i in range(1, 4)]
+    assert home._stage(quals) == "selection"
+    sf = match("2027cafr_sf1m1", 1000, level=CompLevel.SEMI)
+    assert home._stage(quals + [sf]) == "playoffs"
+    f1 = match("2027cafr_f1m1", 2000, level=CompLevel.FINAL, winner=MatchWinner.BLUE,
+               blue=(4414, 1323, 4065))
+    f2 = match("2027cafr_f1m2", 3000, level=CompLevel.FINAL, winner=MatchWinner.BLUE,
+               blue=(4414, 1323, 1538), number=2)
+    assert home._stage(quals + [sf, f1]) == "playoffs"
+    ms = quals + [sf, f1, f2]
+    assert home._stage(ms) == "finished"
+    assert home._champion(ms) == {"chip": None, "name": None, "teams": [4414, 1323, 4065, 1538]}
+
+
+@pytest.fixture
+def bucket(monkeypatch):
+    b = FakeBucket()
+    monkeypatch.setattr(storage, "_bucket", lambda: b)
+    return b
+
+
+def stored(bucket, key):
+    return orjson.loads(zlib.decompress(bucket.objects[key]))
+
+
+def test_publish_rewrites_listing_only_on_change_and_keeps_changed_at(bucket, mirror):
+    objs, teams = fixture()
+    first = home.publish_home(objs, teams, NOW, place, no_prev)
+    assert first == {"listing": True, "live": True}
+    assert mirror.objects["home/listing.bin"] == bucket.objects["home/listing"]
+    assert bucket.metadata["home/live"]["cache_control"] == "public, max-age=60"
+    live1 = stored(bucket, "home/live")
+    assert live1["changed_at"] == live1["checked_at"] == NOW.isoformat()
+    listing1 = stored(bucket, "home/listing")
+    assert listing1["changed_at"] == NOW.isoformat()
+    assert set(listing1["events"]) == set(live1["events"])
+
+    later = NOW + timedelta(minutes=5)
+    second = home.publish_home(objs, teams, later, place, no_prev)
+    assert second == {"listing": False, "live": True}
+    live2 = stored(bucket, "home/live")
+    assert live2["changed_at"] == NOW.isoformat() and live2["checked_at"] == later.isoformat()
+
+    objs[4]["2027cafr_qm6"] = match("2027cafr_qm6", 6000)
+    third = home.publish_home(objs, teams, later + timedelta(minutes=5), place, no_prev)
+    assert third["listing"] is False
+    assert stored(bucket, "home/live")["changed_at"] == (later + timedelta(minutes=5)).isoformat()
+
+
+def test_stamp_checked_only_while_an_event_is_within_its_dates(bucket, mirror):
+    objs, teams = fixture()
+    home.publish_home(objs, teams, NOW, place, no_prev)
+    before = stored(bucket, "home/live")
+
+    later = NOW + timedelta(minutes=5)
+    assert home.stamp_checked(later) is True
+    after = stored(bucket, "home/live")
+    assert after["checked_at"] == later.isoformat()
+    assert after["changed_at"] == before["changed_at"] and after["events"] == before["events"]
+    assert mirror.objects["home/live.bin"] == bucket.objects["home/live"]
+
+    # A month later no listed event is within its dates.
+    assert home.stamp_checked(NOW + timedelta(days=30)) is False
+
+
+def test_stamp_checked_without_files_writes_nothing(bucket):
+    assert home.stamp_checked(NOW) is False
+    assert bucket.objects == {}
