@@ -85,14 +85,33 @@ test("several webcasts on the last day: the first listed", () => {
   const e = {
     ...stored("2026cancmp"),
     webcasts: [
-      { channel: "a", date: "2026-04-11" },
-      { channel: "b", date: "2026-04-12" },
-      { channel: "c", date: "2026-04-12" },
-      { channel: "d", date: null },
+      { channel: "aaaaaaaaaaa", date: "2026-04-11" },
+      { channel: "bbbbbbbbbbb", date: "2026-04-12" },
+      { channel: "ccccccccccc", date: "2026-04-12" },
+      { channel: "ddddddddddd", date: null },
     ],
   };
   const w = eventLinks(e, new Date("2026-12-11T16:00:00Z")).find((l) => l.kind === "webcast");
-  assert.equal(w.href, "https://www.youtube.com/watch?v=b");
+  assert.equal(w.href, "https://www.youtube.com/watch?v=bbbbbbbbbbb");
+});
+
+test("a recording's id from the data is used only when it looks like a YouTube id", () => {
+  const at = new Date("2026-12-11T16:00:00Z");
+  const webcast = (webcasts) =>
+    eventLinks({ ...stored("2026cancmp"), webcasts }, at).find((l) => l.kind === "webcast");
+  // A value that would change the address's other parts gives no link.
+  assert.equal(webcast([{ channel: "abc&list=1#x", date: "2026-04-12" }]), undefined);
+  assert.equal(webcast([{ channel: "NQUe8VRXmw/", date: "2026-04-12" }]), undefined);
+  assert.equal(webcast([{ channel: "firstinspires", date: "2026-04-12" }]), undefined);
+  // A bad last-day value does not hide a good recording of an earlier day.
+  assert.equal(
+    webcast([
+      { channel: "NQUe8VRXmwk", date: "2026-04-11" },
+      { channel: "x?y", date: "2026-04-12" },
+    ]).href,
+    "https://www.youtube.com/watch?v=NQUe8VRXmwk"
+  );
+  assert.equal(webcast([{ channel: "a-b_C1234z9", date: null }]).href, "https://www.youtube.com/watch?v=a-b_C1234z9");
 });
 
 test("team links: FIRST from 2015 on, none for a second robot", () => {

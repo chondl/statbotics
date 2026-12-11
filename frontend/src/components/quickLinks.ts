@@ -25,14 +25,18 @@ function eventToday(e: LinkEvent, now: Date): string {
   return now.toISOString().slice(0, 10);
 }
 
+// A YouTube video id: 11 letters, digits, "-" or "_". Anything else from the data is
+// not a recording and is never put into an address.
+const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+
 // The YouTube webcast of the event's last dated day; the first listed on that day.
 function lastDayRecording(e: LinkEvent): string | null {
   let best: { channel: string; date: string | null } | null = null;
   for (const w of e.webcasts ?? []) {
-    if (!w?.channel) continue;
+    if (typeof w?.channel !== "string" || !YOUTUBE_ID.test(w.channel)) continue;
     if (best === null || (w.date ?? "") > (best.date ?? "")) best = w;
   }
-  return best ? `https://www.youtube.com/watch?v=${best.channel}` : null;
+  return best ? `https://www.youtube.com/watch?v=${encodeURIComponent(best.channel)}` : null;
 }
 
 export function eventLinks(e: LinkEvent, now: Date): QuickLink[] {
