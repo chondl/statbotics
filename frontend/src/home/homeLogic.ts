@@ -9,6 +9,7 @@ import type {
   HomeLiveEvent,
   HomeMatchRow,
   HomeRankingRow,
+  HomeWeek,
 } from "../types/home";
 
 export const MAX_OPEN = 4;
@@ -481,6 +482,20 @@ export function typesText(byType: { [type: string]: number }): string {
   }
   if (byType.cmp_division || byType.cmp_finals) parts.push("Championship");
   return parts.join(", ");
+}
+
+// The next event's "events that week" line in the nothing-listed card: "Week 1",
+// "25 events, this one first". The count comes from the listing file's preseason weeks,
+// which the file carries only until the season's first event starts; null without it.
+export function weekFact(
+  e: { week: number | null; start_date: string },
+  weeks: HomeWeek[] | null | undefined
+): [string, string] | null {
+  if (e.week === null || e.week === undefined || !weeks) return null;
+  const w = weeks.find((x) => x.week === e.week);
+  if (!w || !isNumber(w.events)) return null;
+  const count = `${thousands(w.events)} ${w.events === 1 ? "event" : "events"}`;
+  return [`Week ${e.week}`, e.start_date === w.first_start ? `${count}, this one first` : count];
 }
 
 // "18 district, 7 regional" for one week, largest first.

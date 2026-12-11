@@ -14,6 +14,7 @@ import {
   shortDate,
   thousands,
   top8View,
+  weekFact,
 } from "../../home/homeLogic";
 import { HomeListing, HomeLiveEvent } from "../../types/home";
 import { classnames } from "../../utils";
@@ -76,6 +77,8 @@ export function NothingListed({
             "Strength",
             `${ordinal(strength.rank)} of the ${thousands(strength.of)} events with teams listed, by Top 8 EPA`,
           ]);
+        const week = weekFact(e, listing.preseason?.weeks);
+        if (week) facts.push(week);
         if (!liveFailed) facts.push(["Schedule", lv && lv.upcoming.length ? "Posted" : "Not posted yet"]);
         return (
           <Card key={k}>
