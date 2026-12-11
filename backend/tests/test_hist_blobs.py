@@ -194,7 +194,11 @@ def test_render_matches_previous_hist_bytes():
     """Bytes per path equal what the retired write_hist_blobs uploaded for
     this fixture (sha256 digests captured from it before it was deleted), so
     the first past-year visit after the switch finds every page unchanged and
-    advances no year epoch."""
+    advances no year epoch.
+
+    Re-captured for community round 1, whose new event and match fields
+    change every past-year page on purpose: the past-season reprocess
+    advances each year's epoch once."""
     objs, teams = make_objs()
     expected = json.loads(DIGESTS.read_text())
 

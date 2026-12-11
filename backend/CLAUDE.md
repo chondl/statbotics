@@ -220,10 +220,12 @@ else; `post_record_team` gets `ty=None` so `TeamYear` is never stamped.
 Containment lives in `src/data/epa/agg.py` — see the
 [design spec](../docs/superpowers/specs/2026-07-30-per-event-offseason-epa-design.md).
 
-> **Gotcha — `team_event.qual_count == 0` for EVERY offseason team event**,
-> including ones that played a full schedule, because `src/data/wins.py`
-> excludes offseason matches from records. Anything gated on "no matches
-> played yet" therefore fires for offseason events that *did* play. This bit
+> **History — until community round 1, `team_event.qual_count == 0` for EVERY
+> offseason team event**, because `src/data/wins.py` excluded offseason
+> matches from records. It now counts them for the team event's own record
+> (never the season record), so `qual_count` is real at offseason events.
+> Anything gated on "no matches played yet" used to fire for offseason events
+> that *did* play. This bit
 > the sandbox once: `calc.py`'s trailing `post_record_team` fallback ran
 > outside the sandbox and overwrote every offseason `TeamEvent.epa` with the
 > team's frozen season rating, while `epa_mean`/`epa_max` still showed the
@@ -322,3 +324,37 @@ See `src/data/CLAUDE.md` for the query and instructions.
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.
 - GCS buckets: `site_v1` (prod), `site_dev_v1` (dev). The frontend reads from these buckets first, falling back to the site API.
 - Set env var `PROD=True` to select the production bucket and backend URL.
+
+## Event data: playoffs, alliances, Win Event (community round 1)
+
+- **One owner for playoff rules: `src/data/playoffs.py`.** It runs every cycle at
+  the end of the EPA replay (`src/data/epa/calc.py`, which hands it the model as a
+  predictor) and sets each match's `display_name`, `playoff_round`, `bracket` and
+  alliance chips (`red_alliance`/`blue_alliance`), each team event's
+  `elim_alliance`/`is_captain`, and the event's `win_event` and
+  `round_1_predictions`. `_read_event` adds the event file's `alliances`,
+  `playoff_groups` and `round_1_predictions` from it. The public API's
+  `match_name` and `status_str` keep today's values (owner choice 13); the site
+  reads `display_name` and `display_status_str`.
+- **The alliance list is stored on the event** (`Event.alliances`, TBA's order,
+  number = list position) and carried across cycles that do not re-read it.
+  `read_tba.get_event_alliances` answers `True` for "keep what you have" (a 304 or
+  an unreadable answer), else the list or `None`. TBA's partial list during
+  selection has only `picks`; 2026isios kept no `name` even after the event.
+- **Partial cycles read an active event's rankings and alliances before the
+  matches shortcut**, and apply them even when matches are unchanged. Skipping on
+  matches alone left alliances unread until the playoff schedule arrived and ranks
+  one cycle behind TBA. The gate also probes alliances at events with no
+  qualification matches (division-alliance events stay Upcoming until their first
+  playoff match).
+- **`TeamEvent.epa_pre_elim` is the last played qualification match's post EPA**
+  (it was that match's pre EPA, one match early).
+- **Tests replay TBA**: `tests/fake_tba.py` serves recorded answers from
+  `tests/data/tba/` by path (README there gives the fetch dates); the conftest
+  fails any test that reaches TBA. To record more, fetch with the
+  `TBA_AUTH_KEY` environment variable in the `X-TBA-Auth-Key` header and note
+  the date in that README.
+- **Event-data health checks** (`src/data/invariants_event.py`, registered by
+  `src/data/invariants.py`):
+  `live_event_past_end_not_completed`, `played_team_without_record`,
+  `playoff_team_without_alliance`, `epa_pre_elim_mismatch`.
