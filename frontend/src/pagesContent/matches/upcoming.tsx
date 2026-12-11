@@ -7,6 +7,7 @@ import Link from "next/link";
 import { UpcomingSort, getUpcomingMatches } from "../../api/matches";
 import { getFilteredUpcomingMatches } from "../../api/serverExceptions";
 import DataStatus from "../../components/DataStatus";
+import TitleLine from "../../components/Help/TitleLine";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
 import { matchLabel } from "../../components/matchNames";
@@ -132,6 +133,7 @@ const UpcomingMatches = ({
 
   return (
     <div className="flex flex-col">
+      <TitleLine title="Upcoming" panel="matches.upcoming" />
       <FilterBar defaultFilters={defaultFilters} filters={actualFilters} setFilters={setFilters} />
       <div className="mt-8 flex flex-col gap-8">
         {data && data?.length > 0 && !loading ? (

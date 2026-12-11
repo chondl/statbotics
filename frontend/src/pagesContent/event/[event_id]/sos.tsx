@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { createColumnHelper } from "@tanstack/react-table";
 
+import TitleLine from "../../../components/Help/TitleLine";
 import InsightsTable from "../../../components/Table/InsightsTable";
 import {
   TeamLink,
@@ -262,7 +263,7 @@ const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => 
 
   return (
     <div className="w-full flex flex-col justify-center items-center">
-      <div className="w-full text-2xl font-bold mb-4">Strength of Schedule</div>
+      <div className="w-full mb-4"><TitleLine title={<span className="text-2xl font-bold">Strength of Schedule</span>} panel="event.sos" /></div>
       <div className="w-full mb-4">
         Using EPA ratings and RP strengths from before and after the event, we estimate the impact
         of each team&apos;s schedule.{" "}

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { getNoteworthyMatches } from "../../api/matches";
 import { getFilteredNoteworthyMatches } from "../../api/serverExceptions";
 import DataStatus from "../../components/DataStatus";
+import HelpButton from "../../components/Help/HelpButton";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
 import { APIMatch } from "../../types/api";
@@ -31,7 +32,9 @@ const NoteworthySection = ({
   accessor,
   redAccessor,
   blueAccessor,
+  help,
 }: {
+  help?: React.ReactNode;
   year: number;
   matches: APIMatch[];
   mainHeader: string;
@@ -54,6 +57,7 @@ const NoteworthySection = ({
             {more ? "Show Less" : "Show More"}
           </button>
         )}
+        {help && <div className="ml-auto">{help}</div>}
       </div>
       <div className="flex overflow-x-scroll scrollbar-hide">
         <div className="min-w-[100px] md:min-w-[135px] flex flex-col border-2 border-gray-300">
@@ -172,6 +176,7 @@ const NoteworthyMatches = ({
         {data !== null && !loading ? (
           <>
             <NoteworthySection
+              help={<HelpButton panel="matches.noteworthy" />}
               year={year}
               matches={data?.high_score || []}
               mainHeader={year < 2016 ? "Highest Scores" : "Highest Clean Scores"}
