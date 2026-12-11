@@ -3,9 +3,9 @@ import React, { useMemo, useState } from "react";
 import { createColumnHelper } from "@tanstack/react-table";
 
 import { APITeamEvent, APITeamYear, APIYear } from "../../types/api";
-import { formatTeamNumber, round, truncate } from "../../utils";
+import { round, truncate } from "../../utils";
 import InsightsTable from "./InsightsTable";
-import { TeamLink, formatEPACell } from "./shared";
+import { TeamLink, TeamNumberCell, formatEPACell } from "./shared";
 
 const columnHelper = createColumnHelper<any>();
 
@@ -201,7 +201,7 @@ const EPABreakdownTable = ({
         header: "Team",
         columns: [
           columnHelper.accessor("num", {
-            cell: (info) => formatTeamNumber(info.getValue()),
+            cell: (info) => <TeamNumberCell num={info.getValue()} year={year} />,
             header: "Number",
           }),
           columnHelper.accessor("team", {
@@ -236,6 +236,7 @@ const EPABreakdownTable = ({
         searchCols={["num", "team"]}
         csvFilename={csvFilename}
         toggleDisableHighlight={() => setDisableHighlight(!disableHighlight)}
+        rankColumn
       />
     </>
   );

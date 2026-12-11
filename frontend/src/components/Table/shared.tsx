@@ -6,6 +6,7 @@ import { CellContext } from "@tanstack/react-table";
 
 import { EPAPercentiles } from "../../types/api";
 import { classnames, formatTeamNumber, truncate } from "../../utils";
+import { TeamIcon } from "../TeamIcon";
 
 export const TeamLink = ({
   team,
@@ -31,6 +32,14 @@ export const TeamLink = ({
     </div>
   );
 };
+
+// The Number cell of a team table: the team's icon, then its number, on one line.
+export const TeamNumberCell = ({ num, year }: { num: number; year: number }) => (
+  <div className="w-14 md:w-[72px] mx-auto flex items-center justify-start gap-1 md:gap-1.5">
+    <TeamIcon team={num} year={year} />
+    <span>{formatTeamNumber(num)}</span>
+  </div>
+);
 
 export const EventLink = ({ key, event }: { key: string; event: string }) => {
   if (event === "N/A") {

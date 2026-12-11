@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import MatchTable from "../../components/MatchTable";
+import { caHalfLabel } from "../../components/caHalf";
 import { canadaOptions, districtOptions, usaOptions } from "../../components/filterConstants";
 import { CURR_YEAR, Category10Colors } from "../../constants";
 import { TeamYearData } from "../../types/data";
@@ -191,6 +192,12 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
               teamYear?.epa?.ranks?.state?.team_count,
               state,
               `?state=${teamState}`
+            )}
+            {rankCard(
+              teamYear?.epa?.ranks?.ca_half?.rank,
+              teamYear?.epa?.ranks?.ca_half?.team_count,
+              caHalfLabel(teamYear?.ca_half),
+              `?district=${teamYear?.ca_half}`
             )}
           </div>
         </div>

@@ -8,13 +8,14 @@ import { createColumnHelper } from "@tanstack/react-table";
 import InsightsTable from "../../../components/Table/InsightsTable";
 import {
   TeamLink,
+  TeamNumberCell,
   formatCell,
   formatEPACell,
   formatProbCell,
 } from "../../../components/Table/shared";
 import { APITeamEvent } from "../../../types/api";
 import { EventData } from "../../../types/data";
-import { formatTeamNumber, round } from "../../../utils";
+import { round } from "../../../utils";
 
 type SimResults = {
   index: number;
@@ -168,7 +169,7 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
   const detailedColumns = useMemo<any>(
     () => [
       detailedColumnHelper.accessor("num", {
-        cell: (info) => formatTeamNumber(info.getValue()),
+        cell: (info) => <TeamNumberCell num={info.getValue()} year={year} />,
         header: "Number",
       }),
       detailedColumnHelper.accessor("team", {
@@ -207,7 +208,7 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
         header: "Predicted Rank",
       }),
       columnHelper.accessor("num", {
-        cell: (info) => formatTeamNumber(info.getValue()),
+        cell: (info) => <TeamNumberCell num={info.getValue()} year={year} />,
         header: "Number",
       }),
       columnHelper.accessor("team", {
@@ -325,6 +326,7 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
         searchCols={["num", "team"]}
         csvFilename={`${eventId}_simulation.csv`}
         includeKey={false}
+        rankColumn
       />
     </div>
   );

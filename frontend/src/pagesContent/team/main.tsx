@@ -8,6 +8,7 @@ import Link from "next/link";
 import { Fetched } from "../../api/core/fetched";
 import { getTeam, getTeamYear } from "../../api/team";
 import DataStatus from "../../components/DataStatus";
+import { TeamIcon } from "../../components/TeamIcon";
 import { CURR_YEAR } from "../../constants";
 import { TeamYearData } from "../../types/data";
 import { formatTeamNumber } from "../../utils";
@@ -108,6 +109,13 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
       includeSummary
     >
       <div className="w-full flex items-center justify-center mb-4">
+        {teamName && (
+          <span className="mr-3 flex">
+            <TeamIcon team={team} year={year >= 2002 && year <= CURR_YEAR ? year : CURR_YEAR}
+              size={40}
+            />
+          </span>
+        )}
         <div className="text-2xl lg:text-3xl">{teamName}</div>
         <Link
           href={`https://www.thebluealliance.com/team/${formatTeamNumber(team)}`}

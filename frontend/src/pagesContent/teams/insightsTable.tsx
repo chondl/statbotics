@@ -4,14 +4,21 @@ import React, { useMemo, useState } from "react";
 
 import { createColumnHelper } from "@tanstack/react-table";
 
+import CaHalfNote from "../../components/CaHalfNote";
 import InsightsTable from "../../components/Table/InsightsTable";
-import { EventLink, TeamLink, formatCell, formatEPACell } from "../../components/Table/shared";
+import {
+  EventLink,
+  TeamLink,
+  TeamNumberCell,
+  formatCell,
+  formatEPACell,
+} from "../../components/Table/shared";
 import { filterData } from "../../components/filter";
 import { FilterBar } from "../../components/filterBar";
 import { CURR_YEAR, RP_NAMES } from "../../constants";
 import { APITeamYear } from "../../types/api";
 import { TeamYearsData } from "../../types/data";
-import { formatTeamNumber, round, truncate } from "../../utils";
+import { round, truncate } from "../../utils";
 
 export type TeamYearInsights = {
   num: number;
@@ -102,7 +109,7 @@ const PageTeamInsightsTable = ({
   const columns = useMemo<any>(() => {
     return [
       columnHelper.accessor("num", {
-        cell: (info) => formatTeamNumber(info.getValue()),
+        cell: (info) => <TeamNumberCell num={info.getValue()} year={year} />,
         header: "Number",
       }),
       columnHelper.accessor("team", {
@@ -195,7 +202,9 @@ const PageTeamInsightsTable = ({
         searchCols={["num", "team"]}
         csvFilename={`${year}_insights.csv`}
         toggleDisableHighlight={() => setDisableHighlight(!disableHighlight)}
+        rankColumn
       />
+      <CaHalfNote district={actualFilters["district"]} year={year} />
     </div>
   );
 };

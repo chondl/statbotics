@@ -133,8 +133,7 @@ The list follows the item numbers; it is an index, not a ranking.
 5. **The FIRST quick link** (item 9) is the logo's mark without the word "FIRST", which
    would be about 5 pixels tall at this size.
 6. and 7. concerned item 10 and wait with it.
-8. **Believed, not checked** (item 4): that Cloudflare can hand the visitor's approximate
-   place to the page on the mirror's plan. Without it there is no "nearest".
+8. Replaced by point 14.
 9. **Reprocess first, then remove the fallback** (item 16): the round ships twice, and
    every season from 2002 to 2026 is reprocessed between the two ships, so no past season
    shows a page without data. The order is stated once, in
@@ -146,12 +145,18 @@ The list follows the item numbers; it is an index, not a ranking.
 12. **Item 17 keeps three of its six changes** (the rollover rehearsal, the health checks and
     the email alert). The declared list of files and the check at the end of a ship moved
     to item 16 as guards; the count of fallbacks is dropped with the fallback.
-13. **Believed, not checked** (item 16): that Cloudflare serves hosted and stored files
-    without a Worker run, and what its storage costs the mirror. The build tries both on
-    the real account first.
-14. **The visitor's place for "nearest"** (item 4) can no longer come from a Worker. It
-    rests on a Cloudflare rule that adds the place to a response, which is believed and
-    not checked. Without it there is no "nearest", as item 4 already says.
+13. **The prepared files get a new address** (item 16), data-statbotics.popcornpenguins.com,
+    because Cloudflare's storage cannot take over an address that a Worker already serves.
+    The old address keeps working.
+14. **Where "nearest" gets the visitor's place** (item 4). Not from a Worker, and the
+    mirror's Cloudflare access cannot set a rule for it. Every site Cloudflare serves has
+    a built-in address that names the Cloudflare data center serving the visitor (it
+    answered "SJC", San Jose, when tried on Thu 12-10). The home page reads that, with no
+    permission prompt and no Worker, and places the visitor at that data center's city.
+    The place is as coarse as a metropolitan area, and it is wrong for a visitor whom
+    Cloudflare happens to serve from a distant data center.
+15. **The rebuild's storage key reaches every storage bucket in the account** (item 16)
+    until you replace it with one limited to the mirror's bucket.
 
 ### Decided
 
@@ -183,7 +188,7 @@ the mirror keeps refreshing both.
 | Home page's live file (item 4) | Rewritten at each refresh while events are being played (choice 5); an open home page re-reads it once a minute and downloads it only when it changed | The page keeps its last data, and its Updated line says how old it is |
 | Home page's listing file (item 4) | Rewritten when a listed event's team list or details change | New teams or events are missing from the home page until the next rewrite |
 | Scheduled refresh while events are being played (choice 5) | Every five minutes (choice 5), in place of today's hourly refresh during those hours | Home page data during an event can be up to an hour old |
-| Cloudflare setting that hands the visitor's approximate place to the page (item 4) | Set once | No "nearest" events; rows start open for follows only |
+| Table of Cloudflare's data centers and their coordinates (item 4) | Made once on the development side and checked into the site; remade when "nearest" is seen to fail for a new data center | A visitor served by a data center missing from the table gets no "nearest"; rows start open for follows only |
 | Avatar fetch from TBA and rewrite of the icon files (items 5, 6) | Daily, one request per event of each live season (about 590 a day while two seasons are live), and once a week a full fetch of every event. Only an icon file holding a changed avatar is rewritten (about ten files a season). Runs beside the nightly sweep, outside the refresh, so it never delays results | Icons stay as last built; teams new that day show the placeholder |
 | Removing an avatar FIRST has taken down (item 5) | On request | Rerun the avatar fetch (live seasons) or reprocess that season. Otherwise it stays until the next weekly full fetch on current pages, plus the day a browser keeps an icon file, and for ever on that season's pages |
 | Location tables (items 4, 7) | Made by a script at season preparation, from FIRST's team and event data, and checked into the code: each California team's and district event's half, and every event's coordinates. 2026 and 2027 are made in this round | The new season has no NorCal or SoCal and no "nearest" events |
@@ -774,9 +779,10 @@ event.
 *Proposed, phone: the reader has closed the SunDome card; the three nearest stay open.*
 
 **Nearest, without asking for location.** The page never asks the browser for the
-reader's location. The site is served through Cloudflare, which works out each visitor's
-approximate place from their internet address at no charge and can hand it to the page
-with no code running on the mirror's server. The page uses it in the browser only, to
+reader's location. Cloudflare serves the site from the data center nearest each visitor,
+and every site it serves has a built-in address that names that data center. The page
+reads it, with no code running on the mirror's server and no Worker, and takes the data
+center's city as the reader's place. The page uses it in the browser only, to
 sort events by distance; it is not stored or sent anywhere. Each event's coordinates come
 from a table checked into the code, made by a script at season preparation and kept
 current by a weekly check (item 7 describes both). The script takes the coordinates from
@@ -873,9 +879,10 @@ once.
   (choice 5); no reader's page can hurry it.
 - The page decides which events are listed from their dates and time zones, so it never
   shows a finished event as being played, even when no refresh has run overnight.
-- Nearness rests on Cloudflare handing the visitor's place to the page, which is believed
-  and not yet checked on the mirror's plan; without it the starting rule uses
-  follows only.
+- Nearness rests on Cloudflare's built-in address naming the data center that serves the
+  visitor (seen on Thu 12-10). The place is a metropolitan area at best, and wrong when
+  Cloudflare serves a visitor from a distant data center; when the page cannot read it,
+  the starting rule uses follows only.
 - Event coordinates are a table in the code, remade weekly on the development side; an
   event missing from it is found by item 17's health checks.
 - Depends on items 5, 9, 12 and 15.
@@ -1792,7 +1799,9 @@ data", where today it would wait for the mirror's server.
    home, Teams, event, team, team season and match pages loaded their data from those
    files without the site's server.
 4. **The prepared files move to Cloudflare's storage.** The rebuild writes them
-   there, and Cloudflare serves them at the address the prepared files have today. The
+   there, and Cloudflare serves them at a new address, data-statbotics.popcornpenguins.com.
+   The address the prepared files have today keeps working unchanged, for pages already
+   open and for other readers. The
    rebuild's own working files stay at Google.
 5. **No Worker on any request a page makes.** The two Workers that front the site and the
    prepared files today exist only to rewrite an address, and Cloudflare bills each run
@@ -1867,23 +1876,32 @@ real pages.
   today and reads some of them back. Writing the site's files to Cloudflare's storage is a
   change at the heart of the rebuild, and each refresh's files must still become visible
   to pages all at once: the site index is written last.
-- **Cloudflare's hosting and storage are new outside systems for the mirror.** That
-  Cloudflare serves a hosted file without billing a Worker run, and serves stored files at
-  the prepared files' address from its cache, is believed from Cloudflare's documentation
-  and not yet seen on this account. The build begins by trying both on the real account
-  with a handful of files, before anything moves.
-- **What it costs is believed, not measured.** Cloudflare's storage has a free allowance
-  and bills beyond it. Reads are only those Cloudflare's cache cannot answer. How much the mirror
-  keeps and writes in a month has not been measured.
+- **Cloudflare's hosting and storage are new outside systems for the mirror.** Both were
+  tried on the real account on Thu 12-10
+  ([calibration run](2026-12-07-community-round-1/evidence/cloudflare-calibration.md)):
+  200 requests to the site hosted as plain files billed no Worker run, every kind of page
+  loaded from it, and stored files were served from Cloudflare's cache. Two things the run
+  changed: stored files are cached only if their names end in a known extension, so they
+  are named `.bin`; and Cloudflare stretches the site index's one minute to four hours in
+  the browser, so a page asks "has it changed?" each time it reads the index, which
+  Cloudflare answers without sending the file.
+- **What it costs is not measured.** Cloudflare's storage has a free allowance and bills
+  beyond it. Whether a read answered from Cloudflare's cache counts as a storage read is
+  not stated by Cloudflare. How much the mirror keeps and writes in a month has not been
+  measured.
 - **Reprocessing 2017 to 2024** has no saved copy of The Blue Alliance's answers for those
   seasons, so each run reads them from The Blue Alliance again. How long each takes is
   not measured.
 - **Removing the fallback turns a slow page into a page with no data** wherever a file is
   missing. That is the intent: the guards are there so that it is met in a test and not by
   a visitor.
-- **Two things you must do once** before the build can ship: give the mirror's Cloudflare
-  access the right to manage hosted sites (it has storage and Workers today, not hosting),
-  and create a storage key for the rebuild to write with.
+- **The rebuild's key to Cloudflare's storage is wider than it should be.** The mirror's
+  Cloudflare access cannot create a key limited to one storage bucket, so the rebuild
+  writes with a storage key made from the mirror's existing Cloudflare access. It works
+  only for storage, not for the rest of Cloudflare, but it reaches every storage bucket in
+  the account, including PenguinSlicer's two. Replacing it with a key limited to the
+  mirror's bucket is one step for you in Cloudflare's dashboard, and the first thing to do
+  after this round ships. Hosting needed no new access.
 
 ## 17. Knowing when the data is wrong
 
@@ -2497,11 +2515,8 @@ How pages get their data (item 16):
 Only what bears on a decision; the rest is in the implementation overview.
 
 - What a weekend of five-minute refreshes costs to run (choice 5).
-- Whether a Cloudflare rule can hand the visitor's approximate place to the page without
-  a Worker (item 4, believed).
-- Whether Cloudflare serves hosted and stored files without a Worker run on this account,
-  and what its storage costs the mirror in a month (item 16, believed; tried first in the
-  build).
+- What Cloudflare's storage costs the mirror in a month, and whether a read answered from
+  its cache is billed (item 16).
 - How long FIRST's team and event search data stays in its present form; the location
   tables' script depends on it (items 4 and 7).
 - How the phone layouts feel on a real phone (choices 11 and 12).
