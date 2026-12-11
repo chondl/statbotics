@@ -102,7 +102,13 @@ def _years(base: str) -> List[int]:
 
 def _source(base: str, table: str, year: Optional[int] = None) -> str:
     if year is None:
-        return f"read_parquet('{base}/{PARQUET_PREFIX}/*/{table}.parquet')"
+        # union_by_name: seasons reprocessed after a model gains a column sit
+        # beside seasons written before it (community round 1 rollout); a
+        # cross-year read takes the union of columns, NULL where absent.
+        return (
+            f"read_parquet('{base}/{PARQUET_PREFIX}/*/{table}.parquet', "
+            "union_by_name=true)"
+        )
     return f"read_parquet('{base}/{PARQUET_PREFIX}/{year}/{table}.parquet')"
 
 
