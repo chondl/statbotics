@@ -19,6 +19,7 @@ from src.data.backend import get_team_years as get_team_years_db
 from src.data.backend import get_teams as get_teams_db
 from src.data.epa.main import post_process as post_process_epa
 from src.data.epa.main import process_year as process_year_epa
+from src.data.invariants import run_invariants
 from src.data.tba import load_teams as load_teams_tba
 from src.data.tba import process_year as process_year_tba
 from src.data.teams import derive_team_districts, prune_teams
@@ -40,6 +41,7 @@ from src.google.trailing_publish import (
 )
 from src.google.year_epoch import publish_past_year
 from src.google.year_path import year_from_path
+from src.site.home import publish_home_best_effort
 from src.tba import cache as tba_cache
 from src.tba.clean_data import clean_district
 
@@ -169,6 +171,9 @@ def process_year(
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
+        publish_home_best_effort(objs, teams)
+        timer.print(str(year_num) + " Write Home Files")
+
     # Current-year parquet is folded into the site manifest above; past years
     # publish parquet on their own manifest write. A past year's hist/ site
     # blobs are rendered from the same pipeline objects and published through
@@ -203,6 +208,10 @@ def process_year(
     # Re-pack + upload only dirty TBA cache archives now that the year's
     # outputs (snapshot / storage / parquet) are written. Never raises.
     tba_cache.persist()
+
+    # Health checks over the year's in-memory objects (item 17). Never
+    # raises; failures log HEALTH FAIL and show in /info INVARIANTS.
+    run_invariants(objs, year_num)
 
     return teams, objs
 
@@ -286,6 +295,9 @@ def publish_curr_year(objs: objs_type, teams: List[Team]) -> List[Team]:
 
     write_snapshot(constants.CURR_YEAR, objs, teams)
     timer.print(str(constants.CURR_YEAR) + " Write Snapshot")
+
+    publish_home_best_effort(objs, teams)
+    timer.print(str(constants.CURR_YEAR) + " Write Home Files")
 
     return teams
 

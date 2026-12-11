@@ -6,6 +6,19 @@ from src.google import site_store
 
 
 @pytest.fixture(autouse=True)
+def _no_real_gcs(monkeypatch):
+    """Tests reach nothing outside the container: a test that did not put a
+    fake bucket in place gets an error at once instead of a real Google
+    client (which probes the environment and the metadata server)."""
+    import src.google.storage as gcs_storage
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError("tests use tests/fake_gcs.py, never Google's storage")
+
+    monkeypatch.setattr(gcs_storage.storage, "Client", refuse)
+
+
+@pytest.fixture(autouse=True)
 def mirror(monkeypatch):
     """A fresh in-memory R2 mirror for every test; the R2 variables are
     cleared so no test can reach Cloudflare."""
