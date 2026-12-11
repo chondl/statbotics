@@ -144,6 +144,11 @@ def test_a_season_written_before_the_column_answers_no_rows(tmp_path, monkeypatc
     assert duck.get_matches(year=2025, district="socal") == []
     # The fixture rows say 2026; read the 2025 folder through the glob.
     assert len(duck.get_team_years(district="ca")) == 2
+    # The Noteworthy leaderboards join matches to events the same way.
+    noteworthy = duck.get_noteworthy_matches(2025, None, None, "norcal", None, None)
+    assert noteworthy and all(rows == [] for rows in noteworthy.values())
+    monkeypatch.setattr(duck, "CURR_YEAR", 2025)
+    assert duck.get_upcoming_matches(None, None, "socal", None, -1, 10, "time") == []
 
 
 @pytest.mark.parametrize(

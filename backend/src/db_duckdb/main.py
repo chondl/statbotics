@@ -121,6 +121,24 @@ def _teams_source(base: str) -> str:
     return f"read_parquet('{base}/{PARQUET_PREFIX}/{max(years)}/teams.parquet')"
 
 
+def _execute_read(cursor: Any, sql: str, params: List[Any]) -> bool:
+    """Run a filtered read; False when it must answer no rows: no Parquet
+    file matched, or district=norcal|socal on a season whose Parquet
+    predates the ca_half column (not yet reprocessed: no team or event is in
+    a half)."""
+    try:
+        cursor.execute(sql, params)
+    except duckdb.IOException as e:
+        if "No files found" in str(e):
+            return False
+        raise
+    except duckdb.BinderException as e:
+        if "ca_half" in str(e):
+            return False
+        raise
+    return True
+
+
 def _query(
     model_cls: Type[Model],
     orm_type: Type[ModelORM],
@@ -150,18 +168,8 @@ def _query(
         sql += f" OFFSET {int(offset)}"
 
     cursor = _connection().cursor()
-    try:
-        cursor.execute(sql, params)
-    except duckdb.IOException as e:
-        if "No files found" in str(e):
-            return []
-        raise
-    except duckdb.BinderException as e:
-        # district=norcal|socal on a season whose Parquet predates the
-        # ca_half column (not yet reprocessed): no team is in a half.
-        if "ca_half" in str(e):
-            return []
-        raise
+    if not _execute_read(cursor, sql, params):
+        return []
     names = [d[0] for d in cursor.description]
     return [
         from_row(model_cls, cols, dict(zip(names, row))) for row in cursor.fetchall()
@@ -522,7 +530,8 @@ def _joined_matches(
         f"WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {int(limit)}"
     )
     cursor = _connection().cursor()
-    cursor.execute(sql, params)
+    if not _execute_read(cursor, sql, params):
+        return []
     names = [d[0] for d in cursor.description]
     return [from_row(model, cols, dict(zip(names, row))) for row in cursor.fetchall()]
 
@@ -653,7 +662,8 @@ def get_upcoming_matches(
         f"WHERE {' AND '.join(where)}{order} LIMIT {int(limit)}"
     )
     cursor = _connection().cursor()
-    cursor.execute(sql, params)
+    if not _execute_read(cursor, sql, params):
+        return []
     names = [d[0] for d in cursor.description]
     return [
         (
