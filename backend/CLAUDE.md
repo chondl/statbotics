@@ -458,3 +458,22 @@ rule (the county line) and both championship rosters against it.
   `src/data/invariants.py`):
   `live_event_past_end_not_completed`, `played_team_without_record`,
   `playoff_team_without_alliance`, `epa_pre_elim_mismatch`.
+
+## Gotchas met while shipping community round 1 (Fri 2026-12-11)
+
+- **Agent containers set `NODE_ENV=development`.** A bare `next build` there fails every
+  page with "invariant expected app router to be mounted". `yarn export` sets production
+  itself; use it.
+- **A slow test run in an agent container is usually CPU throttling**, not the tests:
+  compare CPU time, and read `nr_throttled` in `/sys/fs/cgroup/cpu.stat`.
+- **`/info` does not answer while the server runs a rebuild** (one process). Anything that
+  reads it, such as `make reprocess-year`'s mirror check, can fail then: pass
+  `SERVICE_R2_MIRROR=r2`.
+- **After a deploy that changes the data model, the server rebuilds the trailing season in
+  full on its next tick** (the old snapshot is refused). Wait for it before starting
+  reprocess jobs.
+- **`make mirror-copy` copies superseded epochs too** (about 236,000 files on Fri 12-11).
+  After a reprocess of every season, only the objects the index names need copying.
+- **Never `pkill -f <pattern>` from a shell command that contains the pattern**: it kills
+  the shell running it.
+
