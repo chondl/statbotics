@@ -182,6 +182,30 @@ def mirror_mode() -> str:
     return "off" if PROD else "fake"
 
 
+class MirrorSettingsError(Exception):
+    """A job would run with the R2 mirror off while the service has it on."""
+
+
+# Set on a reprocess job by `make reprocess-year`: the service's mirror mode
+# as its /info R2_MIRROR reported it when the job was made.
+SERVICE_MODE_VAR = "SERVICE_R2_MIRROR"
+
+
+def require_service_mirror_mode() -> None:
+    """Fail before any work when the service has the R2 mirror on and this
+    process would run with it off: its writes would reach Google's storage
+    only, and the R2 index would later name objects R2 lacks. Names the
+    missing variables. No check when SERVICE_R2_MIRROR is unset (the service
+    itself, tests, local runs)."""
+    if os.getenv(SERVICE_MODE_VAR) != "r2" or mirror_mode() == "r2":
+        return
+    missing = ", ".join(v for v in R2_VARS if not os.getenv(v))
+    raise MirrorSettingsError(
+        f"the service has the R2 mirror on but this job lacks {missing}; "
+        "refusing to run with the mirror off"
+    )
+
+
 def _backend() -> Any:
     global _r2
     mode = mirror_mode()

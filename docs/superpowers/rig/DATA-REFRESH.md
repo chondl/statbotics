@@ -345,7 +345,7 @@ automatic:
 | `make reprocess-year YEAR=` | Cloud Run job | One past year via `reprocess_year()`: `process_year(partial=False)` + Parquet + `publish_past_year` (year epoch) + chained current-year re-render. For the trailing year while the trailing window is open it runs a full trailing cycle instead, chain inline. |
 | `make update-curr-year` | `/v3/site/update_curr_year?force=1` | Same cheap gated path as the five-minute tick (manual poke), probing even when idle. The JSON response carries `trailing`. |
 | `make schedule` | `deploy.sh scheduler` | Creates the scheduler jobs, or moves `statbotics-update` to its `*/5 * * * *` tick. |
-| `make mirror-env`, `make mirror-copy` | `deploy.sh backend-r2`; `backend/scripts/copy_gcs_to_r2.py` | One-time R2 setup: give the live backend the mirror's settings; copy what existed before (§8). |
+| `make mirror-copy`, then `make mirror-env` | `backend/scripts/copy_gcs_to_r2.py`; `deploy.sh backend-r2` | One-time R2 setup, in this order: copy what exists (proves the storage client against the real R2 while the service's mirror is off); only then give the live backend the mirror's settings (§8). |
 | curl (no make target) | `/v3/data/update_trailing_year?full=1` | One trailing cycle by hand (`full=0` resumes from the snapshot). Answers `{"status": "busy"}` without waiting when the pipeline lock is held, `skipped` when the window is closed. Normally the gate does this. |
 | curl (no make target) | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
 | `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` as the frontend does and compares with the API. Non-zero exit on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
@@ -420,8 +420,16 @@ written (`backend/src/google/site_store.py`):
 The mirror is on when the backend has `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`; `/info` `R2_MIRROR` says `r2`.
 Without them production runs with the mirror `off`, exactly as before.
-Objects written before the mirror was on are copied once with `make
-mirror-copy` (resumable, safe to rerun). Google's `manifest.json` keeps
+Turning it on: `make mirror-copy` first, while the service's mirror is still
+off. It copies what exists (resumable, safe to rerun) with the same library,
+key pair and put call as the service, so it proves the storage client
+against the real R2 without being able to fail a cycle. Only when it reports
+objects copied and `manifest.bin` written, `make mirror-env`; then
+`make mirror-copy` again after the last reprocess job. A reprocess job runs
+with the mirror as the service has it: `make reprocess-year` refuses, before
+pausing the schedulers, when the service has it on and the job would not,
+and the job checks again at start (`SERVICE_R2_MIRROR`), naming the missing
+variable. Google's `manifest.json` keeps
 schema 1 and its full `blobs` map, so the frontend deployed before the round
 works unchanged.
 

@@ -30,6 +30,7 @@ from src.data.wins import post_process as post_process_wins
 from src.data.wins import process_year as process_year_wins
 from src.data.wins import winrate
 from src.db.models import Team, TeamYear
+from src.google import site_store
 from src.google.parquet import build_parquet_uploads, write_parquet
 from src.google.snapshot import read_snapshot, write_snapshot
 from src.google.storage import publish_team_artifacts, render_site_blobs
@@ -491,6 +492,9 @@ def reprocess_year(year_num: int) -> None:
     A live trailing year is not a past year: it delegates to a full
     trailing cycle (update_trailing_year), which publishes through the
     manifest and chains the current-year re-render itself when needed."""
+    # A job started with the R2 mirror off while the service has it on would
+    # write Google's storage only; fail before any work (no-op in the service).
+    site_store.require_service_mirror_mode()
     if year_num != constants.CURR_YEAR and trailing.is_live_year(year_num):
         # Inline chain: a job driver's process exits when this returns, so
         # an HTTP self-call from a daemon thread would die with it.

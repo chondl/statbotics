@@ -43,8 +43,10 @@ Health: `curl https://api-statbotics.popcornpenguins.com/info`.
   `statbotics-web` was deleted 2026-08-29 with the domain migration); jobs
   `statbotics-seed` (db-less stand-up, created on demand by `deploy.sh seed`),
   transient `statbotics-reprocess-{year}` jobs from `make reprocess-year`.
-- Scheduler: `statbotics-update` (hourly), `statbotics-gc` (daily 04:30 UTC, v2/ GC).
-  How the hourly cron + read-triggered ping drive EPA recompute:
+- Scheduler: `statbotics-update` (every five minutes), `statbotics-gc` (daily 04:30 UTC,
+  v2/ GC), `statbotics-tba-sweep` (daily 05:30 UTC), `statbotics-refresh-teams`
+  (daily 06:30 UTC), `statbotics-update-icons` (daily 07:30 UTC, the live seasons'
+  icon files). How the tick + read-triggered ping drive EPA recompute:
   [DATA-REFRESH.md](DATA-REFRESH.md).
 
 ## Full-stack env vars (backend `statbotics-api`)

@@ -258,18 +258,42 @@ update-icons: ## Run the daily avatar fetch for the live seasons once, as a full
 JOB_NAME ?= statbotics-reprocess-$(YEAR)
 REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year($(YEAR)); print('REPROCESS_$(YEAR)_COMPLETE (parquet + site blobs + chained curr-year re-render)')
 
+# The job's R2 mirror matches the service's: on only when the service has it
+# on. The service's mode is its /info R2_MIRROR ("r2" or "off"); override with SERVICE_R2_MIRROR=r2|off when
+# /info cannot be read. job-mirror-check runs BEFORE pause-cron, so a refusal
+# leaves the schedulers running. The job gets SERVICE_R2_MIRROR too and
+# checks it again at start (site_store.require_service_mirror_mode), before
+# any work.
+SERVICE_R2_MIRROR_CMD = curl -s --max-time 15 "$(API_URL)/info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["R2_MIRROR"])' 2>/dev/null
+
+.PHONY: job-mirror-check
+job-mirror-check:
+	@service="$(SERVICE_R2_MIRROR)"; \
+	if [ -z "$$service" ]; then service="$$($(SERVICE_R2_MIRROR_CMD))" || true; fi; \
+	if [ -z "$$service" ]; then \
+	  echo "ERROR: could not read R2_MIRROR from $(API_URL)/info; state it with SERVICE_R2_MIRROR=r2 or SERVICE_R2_MIRROR=off" >&2; exit 1; \
+	fi; \
+	if [ "$$service" != "r2" ]; then echo "R2 mirror: OFF for the job, as on the service ($$service)"; exit 0; fi; \
+	if [ -z "$(R2_ACCOUNT_ID)" ]; then \
+	  echo "ERROR: the service has the R2 mirror on, but POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is unset in this shell, so the job would run with it off. Nothing was paused or started." >&2; exit 1; \
+	fi; \
+	for s in $(R2_KEY_ID_SECRET) $(R2_SECRET_SECRET); do \
+	  if ! $(GC) secrets describe $$s >/dev/null 2>&1; then \
+	    echo "ERROR: the service has the R2 mirror on, but the secret $$s cannot be read, so the job would run with it off. Nothing was paused or started." >&2; exit 1; \
+	  fi; \
+	done; \
+	echo "R2 mirror: ON for the job (bucket $(R2_BUCKET)), as on the service"
+
 .PHONY: reprocess-year
-reprocess-year: require-YEAR pause-cron ## Reprocess ONE historical year end-to-end, then chain a full current-year re-render. Usage: make reprocess-year YEAR=2025 [REFRESH_TBA=1 to bypass the TBA cache manifest]
+reprocess-year: require-YEAR job-mirror-check pause-cron ## Reprocess ONE historical year end-to-end, then chain a full current-year re-render. Usage: make reprocess-year YEAR=2025 [REFRESH_TBA=1 to bypass the TBA cache manifest]
 	@set -e; \
 	echo "Reprocessing $(YEAR) (process + parquet + site blobs) as a Cloud Run job..."; \
-	r2env=""; r2sec=""; \
-	if [ -n "$(R2_ACCOUNT_ID)" ] && $(GC) secrets describe $(R2_KEY_ID_SECRET) >/dev/null 2>&1 \
-	   && $(GC) secrets describe $(R2_SECRET_SECRET) >/dev/null 2>&1; then \
-	  r2env="|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)"; \
+	service="$(SERVICE_R2_MIRROR)"; \
+	if [ -z "$$service" ]; then service="$$($(SERVICE_R2_MIRROR_CMD))" || true; fi; \
+	r2env="|SERVICE_R2_MIRROR=$$service"; r2sec=""; \
+	if [ "$$service" = "r2" ]; then \
+	  r2env="$$r2env|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)"; \
 	  r2sec=",R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest"; \
-	  echo "R2 mirror: on (bucket $(R2_BUCKET))"; \
-	else \
-	  echo "R2 mirror: OFF (R2_ACCOUNT_ID unset or the R2 secrets missing)"; \
 	fi; \
 	$(GC) run jobs delete $(JOB_NAME) --region $(REGION) --quiet 2>/dev/null || true; \
 	$(GC) run jobs create $(JOB_NAME) \
@@ -294,9 +318,18 @@ schedule: ## Create the schedulers, or move statbotics-update to its five-minute
 
 # ------------------------------- R2 MIRROR ------------------------------------
 # One-time steps for the R2 mirror (backend/src/google/site_store.py). Order:
-# `./deploy.sh secrets` (needs TBA_AUTH_KEY, R2_ACCESS_KEY_ID,
-# R2_SECRET_ACCESS_KEY in the environment), then `make mirror-env`, then
-# `make mirror-copy`. /info R2_MIRROR reads "r2" once the service has them.
+# 1. `./deploy.sh secrets` (needs TBA_AUTH_KEY, R2_ACCESS_KEY_ID,
+#    R2_SECRET_ACCESS_KEY in the environment).
+# 2. `make mirror-copy`, while the service's mirror is still off. It uses the
+#    same library, key pair and put call as the service, so it proves the
+#    storage client against the real R2, and it cannot fail a cycle. Go on
+#    only when it reports objects copied and manifest.bin written.
+# 3. `make mirror-env`. /info R2_MIRROR then reads "r2"; confirm the next
+#    cycle logs `Write Storage`.
+# 4. `make mirror-copy` again after the last reprocess job, to copy anything
+#    written while the mirror was off.
+# Never mirror-env first: with the mirror on, a standing R2 write failure
+# fails every cycle and Google's index stops moving.
 # (Target names hold no digits: `make help` lists only [a-zA-Z_-] names.)
 .PHONY: mirror-env mirror-copy
 mirror-env: ## Config-only: give the live backend the R2 mirror's settings (no image change)

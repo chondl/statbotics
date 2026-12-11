@@ -40,6 +40,36 @@ def test_modes(monkeypatch):
     assert site_store.mirror_mode() == "r2"
 
 
+def test_a_job_refuses_to_run_with_the_mirror_off_while_the_service_has_it_on(monkeypatch):
+    monkeypatch.setattr(site_store, "PROD", True)
+    set_r2_env(monkeypatch)
+    monkeypatch.delenv("R2_ACCOUNT_ID")
+    monkeypatch.delenv("R2_SECRET_ACCESS_KEY")
+    site_store.require_service_mirror_mode()  # no service mode given: no check
+    monkeypatch.setenv("SERVICE_R2_MIRROR", "r2")
+    with pytest.raises(site_store.MirrorSettingsError) as e:
+        site_store.require_service_mirror_mode()
+    assert "R2_ACCOUNT_ID, R2_SECRET_ACCESS_KEY" in str(e.value)
+    set_r2_env(monkeypatch)
+    site_store.require_service_mirror_mode()
+    monkeypatch.setenv("SERVICE_R2_MIRROR", "off")
+    monkeypatch.delenv("R2_BUCKET")
+    site_store.require_service_mirror_mode()
+
+
+def test_the_reprocess_job_checks_the_mirror_before_any_work(monkeypatch):
+    import src.data.main as dm
+
+    ran = []
+    monkeypatch.setattr(dm, "process_year", lambda *a, **k: ran.append("process_year"))
+    monkeypatch.setattr(dm, "update_trailing_year", lambda *a, **k: ran.append("trailing"))
+    monkeypatch.setattr(site_store, "PROD", True)
+    monkeypatch.setenv("SERVICE_R2_MIRROR", "r2")
+    with pytest.raises(site_store.MirrorSettingsError, match="R2_ACCOUNT_ID"):
+        dm.reprocess_year(2020)
+    assert ran == []
+
+
 def test_off_mode_is_a_no_op(monkeypatch, mirror):
     monkeypatch.setattr(site_store, "PROD", True)
     site_store.mirror_put("v2/a.1", b"x", site_store.IMMUTABLE_CACHE)
