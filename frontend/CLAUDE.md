@@ -68,10 +68,19 @@ each filter combination is computed on request:
 - `getFilteredNoteworthyMatches`: the Noteworthy tab with a week, region or Comp Level chosen;
 - `getFilteredUpcomingMatches`: the Upcoming Matches tab with a filter chosen.
 
-Unfiltered, both read static files. `tests/guards.test.mjs` fails if a third export is
-added to that module, if `BACKEND_URL` is used outside it and the API pages
-(`pages/docs/api.tsx`, `pages/docs/rest.tsx`), or if `fetch(` appears outside `src/api/`,
-the TBA photo helper in `src/utils.tsx` and the simulation worker. `tests/fetchers.test.mjs`
+Unfiltered, both read static files, and the two refuse to ask the server when no filter
+is set (their paths come from `src/api/core/serverQuery.ts`, which gives none then).
+`tests/guards.test.mjs` is a fast check of the source text, one rule per name: a third
+export in that module fails it; so do `BACKEND_URL` outside it and the API pages,
+`PUBLIC_API_URL` or the API's host name outside `constants.tsx` and the API documentation
+pages, the mirror's domain outside `constants.tsx`, `BUCKET_URL` outside `constants.tsx`
+and `api/storage.tsx`, any `XMLHttpRequest`, `sendBeacon`, `EventSource`, `WebSocket`,
+`new Image(` or `.src =`, and the name `fetch` (called, aliased or quoted) outside a short
+list of files (`api/storage.tsx`, `api/core/reader.ts`, `api/home.ts`,
+`api/serverExceptions.ts`, the TBA photo helper in `src/utils.tsx`, the simulation worker).
+A new file under `src/api/` gets no exemption. What it cannot see: an address assembled
+at run time and handed to an allowed reader or a JSX `src`, a property name built from
+parts, requests inside a library. The check at the end of a ship sees those. `tests/fetchers.test.mjs`
 reads every file in the declared list `backend/tests/data/prepared_files.json` from a fake
 bucket that throws on any other origin; a page reading a new file adds it to that list.
 

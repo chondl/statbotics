@@ -1,18 +1,15 @@
 // The only two page reads that reach the server: filtered Noteworthy and filtered
 // Upcoming Matches. tests/guards.test.mjs holds this file to exactly two exports
 // and keeps BACKEND_URL out of every other data module. Everything else a page
-// shows is a prepared file read through storage.tsx.
+// shows is a prepared file read through storage.tsx. With no filter set, neither
+// asks the server: the unfiltered views read their prepared files.
 import { BACKEND_URL } from "../constants";
 import { NoteworthyData, UpcomingRow } from "../types/data";
 import { Fetched } from "./core/fetched";
+import { noteworthyPath, upcomingPath } from "./core/serverQuery";
 
-function filterQuery(f: { [key: string]: string | number | null | undefined }): string[] {
-  return Object.keys(f)
-    .filter((k) => f[k] !== null && f[k] !== undefined && f[k] !== "")
-    .map((k) => `${k}=${encodeURIComponent(String(f[k]))}`);
-}
-
-async function readServer<T>(suffix: string): Promise<Fetched<T>> {
+async function readServer<T>(suffix: string | null): Promise<Fetched<T>> {
+  if (suffix === null) return { status: "missing", path: "unfiltered: read the prepared file" };
   try {
     const res = await fetch(`${BACKEND_URL}${suffix}`);
     if (res.ok) return { status: "ok", data: (await res.json()) as T };
@@ -32,15 +29,7 @@ export async function getFilteredNoteworthyMatches(
     week: number | null;
   }
 ): Promise<Fetched<NoteworthyData>> {
-  const params = filterQuery({
-    country: f.country,
-    state: f.state,
-    district: f.district,
-    elim: f.elim,
-    week: f.week,
-  });
-  const suffix = `/noteworthy_matches/${year}${params.length ? `?${params.join("&")}` : ""}`;
-  return readServer<NoteworthyData>(suffix);
+  return readServer<NoteworthyData>(noteworthyPath(year, f));
 }
 
 export async function getFilteredUpcomingMatches(
@@ -53,15 +42,5 @@ export async function getFilteredUpcomingMatches(
   },
   sort: string
 ): Promise<Fetched<UpcomingRow[]>> {
-  const params = filterQuery({
-    minutes: f.minutes,
-    country: f.country,
-    state: f.state,
-    district: f.district,
-    elim: f.elim,
-  });
-  const suffix = `/upcoming_matches?limit=20&metric=${sort}${
-    params.length ? `&${params.join("&")}` : ""
-  }`;
-  return readServer<UpcomingRow[]>(suffix);
+  return readServer<UpcomingRow[]>(upcomingPath(f, sort));
 }
