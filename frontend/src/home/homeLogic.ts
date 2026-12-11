@@ -84,6 +84,10 @@ export function duration(seconds: number): string {
   const m = Math.max(0, Math.floor(seconds / 60));
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
+  if (h >= 24) {
+    const d = Math.floor(h / 24);
+    return d === 1 ? "1 day" : `${d} days`;
+  }
   return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
 }
 

@@ -260,6 +260,8 @@ test("preseason text helpers", () => {
   assert.equal(clock(1774114200, PT), "10:30 AM");
   assert.equal(duration(47 * 60), "47 min");
   assert.equal(duration(65 * 60), "1 h 5 min");
+  assert.equal(duration(26 * 3600), "1 day");
+  assert.equal(duration(80 * 3600), "3 days");
   assert.equal(ordinal(124), "124th");
   assert.equal(ordinal(1), "1st");
   assert.equal(ordinal(12), "12th");
