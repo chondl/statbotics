@@ -2,6 +2,17 @@ import pytest
 
 import src.tba.cache as tba_cache
 from src.data import trailing
+from src.google import site_store
+
+
+@pytest.fixture(autouse=True)
+def mirror(monkeypatch):
+    """A fresh in-memory R2 mirror for every test; the R2 variables are
+    cleared so no test can reach Cloudflare."""
+    for var in site_store.R2_VARS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(site_store, "PROD", False)
+    return site_store.reset_fake()
 
 
 @pytest.fixture(autouse=True)
