@@ -1,6 +1,6 @@
 """The location script (scripts/make_location_tables.py) over its recorded
 FIRST and TBA answers (src/data/locations/evidence/{year}/, fetched
-Thu 2026-12-11 07:50 UTC): halves and coordinates, checked against both 2026
+2026-12-11 07:50 UTC, Thu 12-10 23:50 PT): halves and coordinates, checked against both 2026
 California championship rosters; stable output; a loud failure, writing
 nothing, on a reshaped answer."""
 

@@ -1,5 +1,5 @@
 """Teams keep TBA's city and postal code (item 7). The record below is TBA's
-/team/frc254 answer of Thu 2026-12-11 (07:55 UTC), cut to the fields
+/team/frc254 answer of 2026-12-11 07:55 UTC (Thu 12-10 23:55 PT), cut to the fields
 read_tba.get_teams reads; /teams/{page} carries the same full records."""
 
 from src.data import tba as data_tba
