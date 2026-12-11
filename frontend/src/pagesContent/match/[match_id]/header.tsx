@@ -20,7 +20,7 @@ function qualNeighbors(match: APIMatch, qualMatches: number) {
 
 const Arrow = ({ target, label, dir }: { target: APIMatch | string | null; label: string; dir: "prev" | "next" }) => {
   const Icon = dir === "prev" ? BsArrowLeft : BsArrowRight;
-  const margin = dir === "prev" ? "mr-16" : "ml-16";
+  const margin = dir === "prev" ? "flex-none mr-4 md:mr-16" : "flex-none ml-4 md:ml-16";
   if (!target) return <Icon className={`text-3xl lg:text-4xl text-white ${margin}`} />;
   const key = typeof target === "string" ? target : target.key;
   const name = typeof target === "string" ? null : matchLabel(target);
