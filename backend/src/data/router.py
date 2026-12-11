@@ -8,6 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Response
 from fastapi.responses import JSONResponse
 
 from src.constants import BACKEND_URL, CURR_YEAR
+from src.data import avatars
 from src.data import main as data_main
 from src.data import trailing
 from src.data.pipeline_lock import PIPELINE_LOCK
@@ -87,6 +88,16 @@ async def refresh_teams_endpoint():
     if result.get("status") == "busy":
         return dict(BUSY_RESPONSE)
     return {"status": "success", **result}
+
+
+# Daily avatar fetch for the live seasons (items 5, 6): rewrites the icon
+# files holding a changed avatar. Conditional requests, plus a full fetch
+# once a week, decided by the job itself (full=true|false overrides). Takes
+# no pipeline lock: it touches nothing a cycle writes. Plain `def`: minutes
+# of serial TBA requests on the threadpool.
+@data_router.get("/update_icons")
+def update_icons_endpoint(full: Optional[bool] = None):
+    return {"status": "success", **avatars.update_live_icons(full=full)}
 
 
 @data_router.get("/gc_blobs")

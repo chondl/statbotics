@@ -12,6 +12,7 @@ import requests
 from src.constants import BACKEND_URL, CURR_YEAR, DISABLE_GCS
 from src.data import trailing
 from src.data.pipeline_lock import try_hold
+from src.data.avatars import write_past_icons
 from src.data.avg import process_year as process_year_avg
 from src.data.locations import apply_locations, latest_team_half
 from src.data.backend import get_team_event_teams as get_team_event_teams_db
@@ -485,8 +486,15 @@ def reprocess_year(year_num: int) -> None:
 
     timer = Timer()
     teams = load_teams_tba(cache=True)
-    process_year(year_num, False, False, True, teams, create_objs(year_num), None)
+    _, objs = process_year(
+        year_num, False, False, True, teams, create_objs(year_num), None
+    )
     timer.print(f"{year_num} Reprocess")
+
+    # A past season's icon files are written at its reprocess (items 5, 6).
+    if year_num != CURR_YEAR and not DISABLE_GCS:
+        write_past_icons(year_num, objs)
+        timer.print(f"{year_num} Icons")
 
     update_curr_year(partial=False, tba_partial=False)
     refresh_teams()
