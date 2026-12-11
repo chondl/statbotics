@@ -274,12 +274,13 @@ def build_listing(
     teams: List[Team],
     today: date,
     place: Optional[PlaceLookup] = None,
-    prev: PrevSeason = prev_season,
+    prev: Optional[PrevSeason] = None,
 ) -> Dict[str, Any]:
     """The listing file's content, without ``changed_at``."""
     year = objs[0].year
     events = [e for e in objs[2].values()]
     place = place or _places(year)
+    prev = prev or prev_season
     names = {t.team: t.name for t in teams}
     cands, next_keys = candidates(events, today)
     by_key = {e.key: e for e in events}
@@ -476,7 +477,7 @@ def publish_home(
     teams: List[Team],
     now: Optional[datetime] = None,
     place: Optional[PlaceLookup] = None,
-    prev: PrevSeason = prev_season,
+    prev: Optional[PrevSeason] = None,
 ) -> Dict[str, bool]:
     """Write the listing file when its content changed and the live file
     always. Returns which were written."""
