@@ -15,6 +15,7 @@ import {
 import { CURR_YEAR, RP_NAMES } from "../../../constants";
 import { EventData } from "../../../types/data";
 import { round, truncate } from "../../../utils";
+import { rankingScore } from "./rankingScore";
 
 export type TeamEventInsights = {
   num: number;
@@ -68,7 +69,12 @@ const PageEventInsightsTable = ({ eventId, data }: { eventId: string; data: Even
       rp_3_epa: round(teamEvent?.epa?.breakdown?.rp_3, 2) ?? "N/A",
       rank: teamEvent?.record?.qual?.rank ?? -1,
       rps: teamEvent?.record?.qual?.rps ?? 0,
-      rps_per_match: teamEvent?.record?.qual?.rps_per_match.toFixed(2),
+      // The official figure: a disqualified match counts as played (choice 4).
+      rps_per_match: rankingScore(
+        teamEvent?.team ?? -1,
+        teamEvent?.record?.qual,
+        data.matches ?? []
+      ).toFixed(2),
       record: `${teamEvent?.record?.qual.wins}-${teamEvent?.record?.qual?.losses}-${teamEvent?.record?.qual?.ties}`,
     }))
     .sort(sortFunc);
