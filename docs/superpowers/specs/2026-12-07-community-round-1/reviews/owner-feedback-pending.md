@@ -8,8 +8,8 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 
 ## Status
 
-- **Pending feedback: none.** Items 10, 16 and 17 are not yet reviewed; choices 9, 10 and
-  17 are open. The spec's
+- **Pending feedback: F-49 (items 16 and 17), given Thu 12-10 shortly before 22:46 PT, not
+  applied.** Item 10 is not yet reviewed; choices 9, 10 and 17 are open. The spec's
   [Where your review stands](../../2026-12-07-community-round-1-design.md#where-your-review-stands)
   lists them.
 - **Applied Thu 12-10 22:32 PT:** F-47 (choices 2, 4, 5, 7, 8).
@@ -81,6 +81,29 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   way" (number 8) now say that the five-minute refresh is this round's pace, that the
   rework is planned before the 2027 season and is outside this round, and that the home
   page needs no change when it arrives.
+
+## Pending feedback on items 16 and 17
+
+### F-49. Items 16 and 17 do not answer why slow pages can ship; the target is static data from Cloudflare for essentially every page
+
+- **Owner's words:** "I'm not really happy with the discussion around Item 16 and Item 17.
+  AHead of all the other issues with statbotics, the number one complaint has been that it
+  is slow. There are a lot of words in notes/silent-degradation.md, but nothing is
+  answering the underlying questions of why does our architecture and SDLC allow us to
+  ship code that results in pages being slow. Our target should be pages rendering from
+  data cached at cloudflare for essentially all web pages. How do we get closer to that?"
+- **Owner's words:** "There are two reasons: performance since serving static data from a
+  CDN is incredibly fast and cost since if the site gets usage we can't afford to be
+  running code on the server to handle HTTP requests"
+- **Owner's words:** "We need to have core tenet of how we work that achieves the goal of
+  consistent performance through static pages"
+- **Owner's words:** "If we establish that a page is design to load static data then a
+  fallback shouldn't even need to exist...."
+- **What would change (my reading):** items 16 and 17 are rewritten around one rule: a
+  page reads only static files that Cloudflare serves, and no page has a path to the
+  server. The rule is written into the repository's instructions as a core tenet and is
+  enforced by a test, so code that breaks it cannot merge. Not applied until the owner
+  says.
 
 ## Applied feedback on item 15 (the record)
 
