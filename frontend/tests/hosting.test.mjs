@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 import { SHELLS } from "../scripts/postexport.mjs";
+import { oneWordTarget } from "../src/pagesContent/shared/notFoundTarget.ts";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const require = createRequire(import.meta.url);
@@ -62,6 +63,22 @@ test("the export script builds in production mode and writes the shells", () => 
 
 test("hashed build files are cached for a year", () => {
   assert.match(read("public/_headers"), /^\/_next\/static\/\*\n\s+Cache-Control: public, max-age=31536000, immutable$/m);
+});
+
+test("the 404 page sends on only a one-word address shaped like a team, event or match", () => {
+  assert.equal(oneWordTarget(["254"]), "/team/254");
+  assert.equal(oneWordTarget(["2026cancmp"]), "/event/2026cancmp");
+  assert.equal(oneWordTarget(["2026CANCMP"]), "/event/2026cancmp");
+  assert.equal(oneWordTarget(["2026cancmp_qm1"]), "/match/2026cancmp_qm1");
+  assert.equal(oneWordTarget(["2026cancmp_sf4m1"]), "/match/2026cancmp_sf4m1");
+  // A mistyped address stays on "Page not found".
+  assert.equal(oneWordTarget(["foo"]), null);
+  assert.equal(oneWordTarget(["tems"]), null);
+  assert.equal(oneWordTarget(["123456"]), null);
+  assert.equal(oneWordTarget(["foo_bar"]), null);
+  assert.equal(oneWordTarget(["2026cancmp_x"]), null);
+  assert.equal(oneWordTarget(["nope", "deeper"]), null);
+  assert.equal(oneWordTarget([]), null);
 });
 
 test("the site is an assets-only Worker: no code, no routes", () => {

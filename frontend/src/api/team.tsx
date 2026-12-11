@@ -2,13 +2,17 @@ import { CURR_YEAR } from "../constants";
 import { APITeamEvent } from "../types/api";
 import { EventData, TeamData, TeamYearData } from "../types/data";
 import { Fetched } from "./core/fetched";
-import { hasTeamYear, paths, teamYearIsBuilt } from "./core/paths";
+import { hasTeamYear, isListedTeam, paths, teamYearIsBuilt, unlistedIsNotFound } from "./core/paths";
 import { getEvent } from "./event";
+import { readTeamsList } from "./header";
 import { readPrepared, ttlForYear } from "./storage";
 import { getYearTeamYears } from "./teams";
 
+// not_found when the file cannot be read and `teams/all` holds no such team.
 export async function getTeam(team: number): Promise<Fetched<TeamData>> {
-  return readPrepared<TeamData>(paths.team(team), 60);
+  const result = await readPrepared<TeamData>(paths.team(team), 60);
+  if (result.status !== "missing") return result;
+  return unlistedIsNotFound(result, await readTeamsList(), isListedTeam(team));
 }
 
 // The current season has no team/{team}/{year} file: the page is built from

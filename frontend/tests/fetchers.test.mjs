@@ -8,7 +8,14 @@ import { test } from "node:test";
 import { deflateSync, inflateSync } from "node:zlib";
 
 import { makeReader } from "../src/api/core/reader.ts";
-import { matchFromEvent, paths, hasTeamYear, teamYearIsBuilt } from "../src/api/core/paths.ts";
+import {
+  hasTeamYear,
+  isListedTeam,
+  matchFromEvent,
+  paths,
+  teamYearIsBuilt,
+  unlistedIsNotFound,
+} from "../src/api/core/paths.ts";
 import { resolvePath } from "../src/api/core/resolve.ts";
 import { TEAM_PART_STARTS, teamPartStart } from "../src/api/core/teamParts.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
@@ -311,6 +318,28 @@ test("a team season is not found when the team file has no entry for the year", 
   assert.equal(hasTeamYear(teamData, 2026), true);
   assert.equal(hasTeamYear(teamData, 2025), false);
   assert.equal(hasTeamYear({}, 2026), false);
+});
+
+test("an event or team the site's list does not hold is not found; a listed one whose file fails is missing", () => {
+  const missing = { status: "missing", path: "event/2027nope" };
+  const events = { status: "ok", data: [{ key: "2026casj", name: "Silicon Valley Regional" }] };
+  const teams = { status: "ok", data: [{ team: 254, name: "The Cheesy Poofs", active: true }] };
+  // Absent from events/all: the address names no event.
+  assert.deepEqual(unlistedIsNotFound(missing, events, (e) => e.key === "2027nope"), { status: "not_found" });
+  // Listed, but its file could not be read: the status line.
+  assert.deepEqual(unlistedIsNotFound(missing, events, (e) => e.key === "2026casj"), missing);
+  // The list itself could not be read: nothing can be told, so missing.
+  assert.deepEqual(
+    unlistedIsNotFound(missing, { status: "missing", path: "events/all" }, (e) => e.key === "2027nope"),
+    missing
+  );
+  // A team list holding numbers or strings.
+  assert.deepEqual(unlistedIsNotFound(missing, teams, isListedTeam(99999)), { status: "not_found" });
+  assert.deepEqual(unlistedIsNotFound(missing, teams, isListedTeam(254)), missing);
+  assert.equal(isListedTeam(254)({ team: "254" }), true);
+  // A file that was read is never changed.
+  const ok = { status: "ok", data: {} };
+  assert.equal(unlistedIsNotFound(ok, events, () => false), ok);
 });
 
 test("team part starts agree with the declared list", () => {

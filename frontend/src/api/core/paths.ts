@@ -59,6 +59,25 @@ export function matchFromEvent<M extends { key: string }, TM extends { match: st
   };
 }
 
+// An address for an event or a team that does not exist: its file cannot be read (the
+// index holds no entry for it), which alone looks like a file that should exist and failed.
+// The site's list of every event (`events/all`) or team (`teams/all`), which the header
+// already reads, tells them apart: read, and without the key, the result is not_found
+// ("Event not found"); otherwise it stays missing (the status line).
+export function unlistedIsNotFound<R extends { status: string }, E>(
+  result: R,
+  list: { status: "ok"; data: E[] } | { status: "missing" | "not_found" },
+  isIt: (entry: E) => boolean
+): R | { status: "not_found" } {
+  if (result.status !== "missing" || list.status !== "ok") return result;
+  return list.data.some(isIt) ? result : { status: "not_found" };
+}
+
+// The entry of `teams/all` for a team (its `team` is a number or a string).
+export function isListedTeam(team: number): (entry: { team: unknown }) => boolean {
+  return (entry) => String(entry?.team) === String(team);
+}
+
 // Whether team/{team}'s team_years has an entry for the year.
 export function hasTeamYear(teamData: { team_years?: { year: number }[] }, year: number): boolean {
   return (teamData.team_years ?? []).some((ty) => ty.year === year);
