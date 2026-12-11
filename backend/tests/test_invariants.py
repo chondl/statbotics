@@ -74,3 +74,21 @@ def test_other_units_invariants_are_found(other_units, capsys):
     site_store.last_index_entries = None
     out = invariants.run_invariants(OBJS, 2027)
     assert set(out) == {"live_event_past_end_not_completed", "listed_event_without_coordinates"}
+
+
+def test_the_real_modules_supply_every_contract_check():
+    """The registry finds the event-data and location modules' checks as
+    merged (contract 3.7), and they share this module's result type."""
+    from src.data import invariants_event, locations
+
+    names = [fn.__name__ for fn in invariants.all_invariants()]
+    assert names == [
+        "manifest_too_large",
+        "live_event_past_end_not_completed",
+        "played_team_without_record",
+        "playoff_team_without_alliance",
+        "epa_pre_elim_mismatch",
+        "location_invariants",
+    ]
+    assert invariants_event.InvariantResult is InvariantResult
+    assert locations.InvariantResult is InvariantResult

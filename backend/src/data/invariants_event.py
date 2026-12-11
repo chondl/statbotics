@@ -7,21 +7,12 @@ of each cycle and logs `HEALTH FAIL invariant {name} …` for a nonzero count.
 """
 
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Dict, List, NamedTuple, Optional, Set
+from typing import Dict, List, Optional, Set
 
 from src.data import trailing
+from src.data.invariants import Invariant, InvariantResult
 from src.data.utils import objs_type
 from src.types.enums import EventStatus, MatchStatus
-
-try:  # The shared type, once the publishing unit's module exists.
-    from src.data.invariants import InvariantResult  # type: ignore
-except ImportError:  # pragma: no cover - until src/data/invariants.py lands
-
-    class InvariantResult(NamedTuple):  # type: ignore[no-redef]
-        name: str
-        count: int
-        examples: List[str]
-
 
 MAX_EXAMPLES = 5
 
@@ -29,7 +20,7 @@ MAX_EXAMPLES = 5
 PAST_END_DAYS = 1
 
 
-Results = List["InvariantResult"]
+Results = List[InvariantResult]
 
 
 def _result(name: str, failing: List[str]) -> Results:
@@ -120,7 +111,9 @@ def epa_pre_elim_mismatch(objs: objs_type, year: int) -> Results:
     return _result("epa_pre_elim_mismatch", failing)
 
 
-EVENT_INVARIANTS: List[Callable[[objs_type, int], Results]] = [
+# Found by name by src/data/invariants.py, which runs each at the end of
+# every cycle.
+INVARIANTS: List[Invariant] = [
     live_event_past_end_not_completed,
     played_team_without_record,
     playoff_team_without_alliance,
@@ -129,5 +122,5 @@ EVENT_INVARIANTS: List[Callable[[objs_type, int], Results]] = [
 
 
 def event_invariants(objs: objs_type, year: int) -> Results:
-    """Every event-data health check, in one call (itself an Invariant)."""
-    return [result for check in EVENT_INVARIANTS for result in check(objs, year)]
+    """Every event-data health check, in one call."""
+    return [result for check in INVARIANTS for result in check(objs, year)]

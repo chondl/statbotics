@@ -2,8 +2,8 @@
 contract 3.7).
 
 Each invariant is a pure function over the cycle's in-memory objects and
-the season they belong to, returning one ``InvariantResult`` per check it
-makes (``count`` 0 when it holds). BE-1's event checks
+the season they belong to, returning ``InvariantResult``s (a check that
+holds gives ``count`` 0, or no result). BE-1's event checks
 (``src/data/invariants_event.py``) and BE-2's location checks
 (``src/data/locations.py`` ``location_invariants``) are found by name; this
 module owns ``manifest_too_large``, the registry, the ``HEALTH FAIL`` log
@@ -17,6 +17,7 @@ with at most five examples. An email alert on ``^HEALTH FAIL`` is owner
 choice 17 and not built.
 """
 
+import importlib
 import traceback
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
@@ -68,27 +69,15 @@ def manifest_too_large(objs: objs_type, year: int) -> List[InvariantResult]:
 
 
 def _external() -> List[Invariant]:
-    """Invariants other units supply, found by module and name."""
-    found: List[Invariant] = []
-    try:
-        from src.data import invariants_event  # type: ignore
-    except ImportError:
-        invariants_event = None
-    if invariants_event is not None:
-        listed = getattr(invariants_event, "INVARIANTS", None)
-        if listed:
-            found.extend(listed)
-        else:
-            fn = getattr(invariants_event, "event_invariants", None)
-            if fn is not None:
-                found.append(fn)
-    try:
-        from src.data.locations import location_invariants  # type: ignore
-    except ImportError:
-        pass
-    else:
-        found.append(location_invariants)
-    return found
+    """Invariants other units supply, found by module and name:
+    ``src.data.invariants_event.INVARIANTS`` (a list) and
+    ``src.data.locations.location_invariants``. Imported here, at call time,
+    because both modules import this one for ``InvariantResult``. Looked up
+    through ``importlib`` (``sys.modules``), not as attributes of the
+    ``src.data`` package."""
+    event_module = importlib.import_module("src.data.invariants_event")
+    location_module = importlib.import_module("src.data.locations")
+    return [*event_module.INVARIANTS, location_module.location_invariants]
 
 
 def all_invariants() -> List[Invariant]:
