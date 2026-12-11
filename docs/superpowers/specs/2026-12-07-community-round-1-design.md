@@ -74,7 +74,7 @@ Approving an item approves the fixes it describes. The operating cost of each it
 
 ## Where your review stands
 
-Updated Thu 12-10, about 23:55 PT. The full record of your feedback, in your words, is in
+Updated Thu 12-10 22:35 PT. The full record of your feedback, in your words, is in
 [the feedback record](2026-12-07-community-round-1/reviews/owner-feedback-pending.md).
 
 | # | Item | Status | Choices still open |

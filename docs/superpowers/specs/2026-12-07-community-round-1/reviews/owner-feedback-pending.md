@@ -12,12 +12,12 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   17 are open. The spec's
   [Where your review stands](../../2026-12-07-community-round-1-design.md#where-your-review-stands)
   lists them.
-- **Applied around midnight PT, Thu 12-10 to Fri 12-11:** F-47 (choices 2, 4, 5, 7, 8).
-- **Applied Thu 12-10, about 23:55 PT:** F-44 to F-46 (item 15 confirmed, ranks included).
+- **Applied Thu 12-10 22:32 PT:** F-47 (choices 2, 4, 5, 7, 8).
+- **Applied Thu 12-10 22:08 PT:** F-44 to F-46 (item 15 confirmed, ranks included).
   The finished-page pictures of the Playoff Matches tab again show the round headings with
   their notes, as approved in item 12. The spec's list of decisions is split into "Still
   to decide", "Decided" and the smaller points settled while applying.
-- **Applied Thu 12-10, about 23:15 PT:** F-36 to F-43. Item 9's quick links are icons with
+- **Applied Thu 12-10 22:02 PT:** F-36 to F-43. Item 9's quick links are icons with
   no words and the FIRST logo (mockups redrawn, 41 pictures retaken; the logo is the mark
   without the word FIRST, which would be about 5 pixels tall at this size). Items 11, 12
   and 13 are marked approved; choices 11, 12, 13 and 14 are decided as recommended. Item 14
@@ -25,21 +25,21 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   Left as they were: the Playoff Matches finished-page pictures still show the short round
   headings (item 12's own pictures show the approved ones); the pictures of the bubble
   chart with icons off still show colored dots but are no longer used by the spec.
-- **Applied Thu 12-10, about 22:00 PT:** F-32 to F-35 (item 7, the home page's event
+- **Applied Thu 12-10 21:46 PT:** F-32 to F-35 (item 7, the home page's event
   coordinates, item 8 approved), to the spec and the implementation overview. The weekly
   check is a scheduled GitHub workflow ("Yes, do GH workflow to keep this up to date").
   Found while applying: FIRST's event data covers the official regional and district
   events only (197 of the mirror's 340 events of 2026); offseason events are placed by
   TBA's city, and divisions take their championship's place.
-- **Applied Thu 12-10, about 21:15 PT:** F-28 to F-31 (items 5 and 6, team icons), to the
+- **Applied Thu 12-10 21:40 PT:** F-28 to F-31 (items 5 and 6, team icons), to the
   spec, the implementation overview and the icons notes' headings. F-31 is what was
   applied; F-29's and F-30's other options are the record of what was set aside. No
   mockup or picture changed: what a user sees is as approved.
-- **Applied Thu 12-10, about 20:20 PT:** F-13 to F-27 (item 4, the home page), to the spec,
+- **Applied Thu 12-10 20:24 PT:** F-13 to F-27 (item 4, the home page), to the spec,
   the implementation overview, the home note's heading, and a new working mockup with its
   pictures. Where a later entry replaces an earlier one (F-14 by F-25, parts of F-15, F-18
   and F-20 by F-21 and F-24, F-26 by F-27), the later one is what was applied.
-- **Applied Thu 12-10, about 17:25 PT:** F-1 to F-12 and C-1, to the spec, the help text,
+- **Applied Thu 12-10 17:24 PT:** F-1 to F-12 and C-1, to the spec, the help text,
   the builder's notes, the mockups and their pictures. GitHub issues were switched on for
   chondl/statbotics the same day.
 
@@ -65,7 +65,7 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
   modified; a box at its top, marked as the mirror's addition, describes the current
   update rule and how ranking points are predicted now. This goes further than the
   recommended option, which fixed two.
-- **Applied Thu 12-10 / Fri 12-11 around midnight PT** to the spec: the choices are marked
+- **Applied Thu 12-10 22:32 PT** to the spec: the choices are marked
   decided, moved to "Decided", and items 2 and 3 are updated.
 - **Follows from choice 4 (mine):** the help text loses the sentences that explained the
   four faults; the box's text is written in the build and comes to the owner for approval;
