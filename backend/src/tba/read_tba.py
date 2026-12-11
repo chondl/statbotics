@@ -49,6 +49,8 @@ def get_teams(cache: bool = True) -> List[TeamDict]:
                 "rookie_year": data_team["rookie_year"],
                 "country": data_team["country"],
                 "state": clean_state(data_team["state_prov"]),
+                "city": data_team.get("city"),
+                "postal_code": data_team.get("postal_code"),
             }
             out.append(new_data)
     return out

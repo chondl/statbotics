@@ -61,6 +61,8 @@ def load_teams(cache: bool = True) -> List[Team]:
             country=team["country"],
             state=team["state"],
             rookie_year=team["rookie_year"],
+            city=team.get("city"),
+            postal_code=team.get("postal_code"),
         )
         for team in teams
     ]

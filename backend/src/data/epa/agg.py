@@ -1,9 +1,9 @@
 import statistics
 from collections import defaultdict
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, Iterable, List, Set, Tuple
 
 from src.data.utils import objs_type
-from src.db.models import Match, TeamEvent
+from src.db.models import Match, TeamEvent, TeamYear
 from src.models.epa.unitless import epa_to_unitless_epa, get_epa_to_norm_epa_func
 from src.tba.clean_data import is_synthetic_team
 from src.types.enums import EventType
@@ -45,6 +45,27 @@ def compact_from_match(
         **pre,
         "post_epa": post.get("epa"),
     }
+
+
+def set_ca_half_ranks(team_years: Iterable[TeamYear]) -> None:
+    """Rank, percentile and count within the California half (NorCal /
+    SoCal), ordered by epa like the district rank. Team-years without a half,
+    and synthetic teams, get None."""
+    halves: Dict[str, List[TeamYear]] = defaultdict(list)
+    tys = list(team_years)
+    for ty in tys:
+        ty.ca_half_epa_rank = None
+        ty.ca_half_epa_percentile = None
+        ty.ca_half_team_count = None
+        if ty.ca_half is not None and not is_synthetic_team(ty.team):
+            halves[ty.ca_half].append(ty)
+    for members in halves.values():
+        ordered = sorted(members, reverse=True, key=lambda ty: ty.epa)
+        count = len(ordered)
+        for i, ty in enumerate(ordered):
+            ty.ca_half_epa_rank = i + 1
+            ty.ca_half_epa_percentile = r(1 - (i + 1) / count, 4)
+            ty.ca_half_team_count = count
 
 
 def process_year(objs: objs_type) -> objs_type:
@@ -149,6 +170,8 @@ def process_year(objs: objs_type) -> objs_type:
         ty.district_epa_percentile = r(1 - district_epa_rank / district_team_count, 4)
         ty.district_epa_rank = district_epa_rank
         ty.district_team_count = district_team_count
+
+    set_ca_half_ranks(objs[1].values())
 
     # YEAR
     def get_percentiles(arr: List[float]) -> Tuple[float, float, float, float]:
