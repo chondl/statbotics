@@ -4,8 +4,8 @@ rehearsed across the rollover at three dates (item 16 guards, item 17 C2).
 The pipeline runs against the fake bucket and the in-memory R2 mirror with
 TBA replaced by a fixture source per season; the season and the clock are
 test settings. At each date the test runs what production runs there (a
-current-year cycle, past-year publishes, a trailing cycle, window close),
-then resolves every path the declared list names for that date's seasons,
+current-year cycle, past-year reprocesses, a trailing cycle, window close,
+the daily icon job), then resolves every path the declared list names for that date's seasons,
 in both layouts:
 
 - Google's layout, which the frontend deployed before the round reads:
@@ -18,7 +18,9 @@ lower test can: that what the pipeline writes is exactly what the pages'
 list says they read, at each point of the season's turn.
 """
 
+import base64
 import gzip
+import io
 import json
 import zlib
 from copy import deepcopy
@@ -27,13 +29,14 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import pytest
+from PIL import Image
 
 import src.constants as constants
 import src.data.main as data_main
 import src.google.parquet as parquet
 import src.google.snapshot as snapshot
 import src.google.storage as storage
-from src.data import invariants, trailing
+from src.data import avatars, invariants, trailing
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
 from src.google import team_parts
 from src.google.publish import MANIFEST_OBJECT, Manifest
@@ -45,11 +48,6 @@ from tests.fake_gcs import FakeBucket
 DECLARED = json.loads(
     (Path(__file__).parent / "data" / "prepared_files.json").read_text()
 )
-
-# Written by BE-2's icon job (contract 2.3), not by this publishing path.
-# The orchestrator removes this once BE-2's icon files are merged and
-# produced on these publishes.
-PRODUCED_ELSEWHERE = {"icons/{year}/{start}"}
 
 TEAMS = [
     Team(team=254, name="The Cheesy Poofs", rookie_year=1999),
@@ -80,7 +78,7 @@ def season_source(y: int):
         f"{t.team}_{ev}": TeamEvent(
             team=t.team, year=y, event=ev, team_name=t.name, event_name=ev, time=0,
             type=events[ev].type, week=events[ev].week, status=EventStatus.COMPLETED,
-            first_event=True,
+            first_event=True, count=1,
         )
         for t in TEAMS
         for ev in events
@@ -97,6 +95,31 @@ def season_source(y: int):
         for ev in events
     }
     return (Year(year=y), team_years, events, team_events, matches, {})
+
+
+def _avatar_b64() -> str:
+    out = io.BytesIO()
+    Image.new("RGBA", (40, 40), "red").save(out, "PNG")
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+AVATAR = _avatar_b64()
+
+
+def fake_media(path: str, etag: Optional[str]):
+    """TBA's media answers: an avatar for every fixture team at each event."""
+    if not path.startswith("event/"):
+        return [], None
+    return [
+        {"type": "avatar", "team_keys": [f"frc{t.team}"], "details": {"base64Image": AVATAR}}
+        for t in TEAMS
+    ], "etag"
+
+
+def season_rows(year: int):
+    """What the icon job reads from a season's published Parquet."""
+    src = season_source(year)
+    return list(src[2]), {te.team for te in src[3].values()}, {ty.team for ty in src[1].values()}
 
 
 class NoTbaCache:
@@ -151,6 +174,8 @@ def rig(monkeypatch):
     monkeypatch.setattr(
         trailing, "trailing_window_open", lambda now=None: trailing._window_open_at(Clock.now)
     )
+    monkeypatch.setattr(avatars, "_default_fetch", fake_media)
+    monkeypatch.setattr(avatars, "_season_rows", season_rows)
     return bucket
 
 
@@ -163,10 +188,15 @@ def run_current_cycle() -> None:
     assert data_main.update_curr_year(partial=False, tba_partial=False) is None
 
 
-def run_past_publish(year: int) -> None:
-    data_main.process_year(
-        year, False, False, True, deepcopy(TEAMS), data_main.create_objs(year), None
-    )
+def run_past_reprocess(year: int) -> None:
+    """The sweep's and `make reprocess-year`'s driver: the year's hist
+    pages, its icon files, then the chained current-year re-render."""
+    data_main.reprocess_year(year)
+
+
+def run_icon_job() -> None:
+    """The daily `GET /v3/data/update_icons` for the live seasons."""
+    avatars.update_live_icons()
 
 
 # ------------------------------------------------------------- resolution
@@ -179,14 +209,17 @@ def instances(entry: Dict[str, Any], year: Optional[int]) -> List[str]:
             return [path.format(team=t.team) for t in TEAMS]
         return [path]
     events = season_source(year)[2]
+    starts = DECLARED["team_part_starts"] if "{start}" in path else [None]
     out = []
     for e in events if "{event}" in path else [None]:
         for t in TEAMS if "{team}" in path else [None]:
-            out.append(
-                path.replace("{year}", str(year))
-                .replace("{event}", e or "")
-                .replace("{team}", str(t.team) if t else "")
-            )
+            for s in starts:
+                out.append(
+                    path.replace("{year}", str(year))
+                    .replace("{event}", e or "")
+                    .replace("{team}", str(t.team) if t else "")
+                    .replace("{start}", "" if s is None else str(s))
+                )
     return out
 
 
@@ -233,8 +266,6 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
     curr = constants.CURR_YEAR
     missing = []
     for entry in DECLARED["files"]:
-        if entry["path"] in PRODUCED_ELSEWHERE:
-            continue
         for season_kind, kind in entry["resolve"].items():
             years = [None] if season_kind == "yearless" else seasons.get(season_kind, [])
             for year in years:
@@ -255,9 +286,10 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     # Date 1, in season: Sat 2026-03-21. 2025's trailing window closed on
     # Sun 2025-12-28, so 2024 and 2025 are past years.
     at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
-    run_past_publish(2024)
-    run_past_publish(2025)
+    run_past_reprocess(2024)
+    run_past_reprocess(2025)
     run_current_cycle()
+    run_icon_job()
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2024, 2025]}) == []
     assert invariants.last_results == {}
 
@@ -267,6 +299,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     run_current_cycle()
     assert data_main.update_trailing_year(full=True)["status"] == "success"
     run_current_cycle()  # the chained current-year re-render
+    run_icon_job()  # both live seasons: 2027 and the trailing 2026
     assert check_declared(
         bucket, mirror, {"current": [2027], "trailing": [2026], "past": [2024, 2025]}
     ) == []
@@ -289,8 +322,9 @@ def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):
     Noteworthy file was never written."""
     bucket = rig
     at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
-    run_past_publish(2025)
+    run_past_reprocess(2025)
     run_current_cycle()
+    run_icon_job()
     for name in [n for n in bucket.objects if n.endswith("noteworthy_matches/2025")]:
         del bucket.objects[name]
         del mirror.objects[name + ".bin"]
