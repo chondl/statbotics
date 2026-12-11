@@ -2,6 +2,7 @@ import Gaussian from "gaussian";
 
 import { APIMatch, APITeamMatch } from "../../../types/api";
 import { EventData } from "../../../types/data";
+import { startEPA } from "./simEpa";
 
 const ctx: Worker = self as unknown as Worker;
 
@@ -118,8 +119,7 @@ async function preSim(
 
   for (let i = 0; i < data.team_events.length; i++) {
     const teamEvent = data.team_events[i];
-    let currEPA = postEvent ? teamEvent.epa.breakdown.total_points : teamEvent.epa.stats.start;
-    if (!currEPA) currEPA = teamEvent.epa.breakdown.total_points || 0;
+    const currEPA = postEvent ? teamEvent.epa.breakdown.total_points || 0 : startEPA(teamEvent);
 
     let currRP1EPA = postEvent ? teamEvent.epa.breakdown.rp_1 : 0; // TODO: fix start rp epa
     if (!currRP1EPA) currRP1EPA = teamEvent.epa.breakdown.rp_1 || 0;
@@ -275,8 +275,7 @@ async function indexSim(
 
   for (let i = 0; i < data.team_events.length; i++) {
     const teamEvent = data.team_events[i];
-    let currEPA = postEvent ? teamEvent.epa.breakdown.total_points : teamEvent.epa.stats.start;
-    if (!currEPA) currEPA = teamEvent.epa.breakdown.total_points || 0;
+    const currEPA = postEvent ? teamEvent.epa.breakdown.total_points || 0 : startEPA(teamEvent);
 
     let currRP1EPA = postEvent ? teamEvent.epa.breakdown.rp_1 : 0; // TODO: fix start rp epa
     if (!currRP1EPA) currRP1EPA = teamEvent.epa.breakdown.rp_1 || 0;
@@ -529,8 +528,7 @@ async function _strengthOfSchedule(data: EventData, simCount: number, postEvent:
   let epaSd = 0;
   for (let j = 0; j < data.team_events.length; j++) {
     const teamEvent = data.team_events[j];
-    let currEPA = postEvent ? teamEvent.epa.breakdown.total_points : teamEvent.epa.stats.start;
-    if (!currEPA) currEPA = teamEvent.epa.breakdown.total_points || 0;
+    const currEPA = postEvent ? teamEvent.epa.breakdown.total_points || 0 : startEPA(teamEvent);
     teamEPAs[teamEvent.team] = currEPA;
     epaAvg += currEPA;
     epaSd += currEPA ** 2;

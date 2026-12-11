@@ -17,6 +17,7 @@ import {
 import { APITeamEvent } from "../../../types/api";
 import { EventData } from "../../../types/data";
 import { round } from "../../../utils";
+import { simulationEPAs } from "./simEpa";
 
 type SimResults = {
   index: number;
@@ -133,13 +134,19 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
     }
   }
 
+  // The EPA column: each team's EPA at the starting point, the one the run used.
+  const runEPAs = useMemo(
+    () => simulationEPAs(data.team_events, data.matches, data.team_matches, finalIndex),
+    [data, finalIndex]
+  );
+
   const simulationData = data.team_events
     .sort((a, b) => rankMean[a.team] - rankMean[b.team])
     .map((teamEvent: APITeamEvent, i) => ({
       rank: i + 1,
       num: teamEvent.team,
       team: teamEvent?.team_name,
-      epa: round(teamEvent?.epa?.breakdown?.total_points ?? 0, 1),
+      epa: round(runEPAs[teamEvent.team] ?? 0, 1),
       rankMean: rankMean[teamEvent.team] ? round(rankMean[teamEvent.team], 2) : "",
       rank5: rank5[teamEvent.team] ? round(rank5[teamEvent.team], 2) : "",
       rank50: rank50[teamEvent.team] ? round(rank50[teamEvent.team], 2) : "",
@@ -160,7 +167,7 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
       return {
         num: teamEvent.team,
         team: teamEvent?.team_name,
-        epa: round(teamEvent?.epa?.breakdown?.total_points ?? 0, 1),
+        epa: round(runEPAs[teamEvent.team] ?? 0, 1),
         rankMean: rankMean[teamEvent.team] ? round(rankMean[teamEvent.team], 2) : "",
         RPMean: RPMean[teamEvent.team] ? round(RPMean[teamEvent.team], 2) : "",
         ...probsObj,
@@ -246,7 +253,12 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
 
   return (
     <div className="w-full flex flex-col justify-center items-center">
-      <div className="w-full mb-4"><TitleLine title={<span className="text-2xl font-bold">Simulation</span>} panel="event.simulation" /></div>
+      <div className="w-full mb-4">
+        <TitleLine
+          title={<span className="text-2xl font-bold">Simulation</span>}
+          panel="event.simulation"
+        />
+      </div>
       <div className="w-full mb-4">
         Using EPA ratings and RP strengths from a snapshot in time, we can simulate the remainder of
         the event. The entire event is simulated 1000 times. Surrogates and DQed teams are correctly
