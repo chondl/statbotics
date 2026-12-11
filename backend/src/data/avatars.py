@@ -21,7 +21,8 @@ When it runs:
   open): the daily job `GET /v3/data/update_icons` (update_live_icons),
   conditional requests with the ETags of the last run, and once a week a full
   fetch with no ETag (TBA's ETags are not content fingerprints);
-- past seasons: at their reprocess (process_year's past-year branch).
+- past seasons: at their reprocess (src/data/main.py reprocess_year, after
+  process_year), from the reprocess's own objects.
 
 Fetching takes no pipeline lock; the icon files are written by nothing else.
 The ETags and the converted avatars of each answer are kept in GCS at
