@@ -184,8 +184,9 @@ def test_icon_files_split_by_team_number(mirror):
     assert part["year"] == 2026 and part["start"] == 4000
     assert part["teams"]["4414"]["white"] is True
     assert bucket.metadata["icons/2026/4000"]["cache_control"] == "public, max-age=86400"
-    assert {k for k, _, _ in mirror} == {f"icons/2026/{s}" for s in TEAM_PART_STARTS}
-    assert all(cc == "public, max-age=86400" for _, _, cc in mirror)
+    icon_puts = [(k, cc) for k, _, cc in mirror if k.startswith("icons/")]
+    assert {k for k, _ in icon_puts} == {f"icons/2026/{s}" for s in TEAM_PART_STARTS}
+    assert all(cc == "public, max-age=86400" for _, cc in icon_puts)
 
 
 def test_b_team_shows_its_team_icon_and_no_avatar_means_no_key(mirror):

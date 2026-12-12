@@ -486,14 +486,16 @@ def sync_live_copies_logged(manifest: Any, bucket: Any = None) -> None:
         print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
 
 
-def put_image(key: str, data: bytes) -> bool:
+def put_image(key: str, data: bytes, bucket: Any = None) -> bool:
     """Write an immutable WebP image to R2, then Google's storage, at ``key``
     (its name ends in ``.webp``; no ``.bin`` is added). False (nothing
     written) when Google's storage already holds an object at ``key``: the
-    name is the hash of the bytes, so it holds these bytes."""
-    from src.google import storage  # storage imports this module
+    name is the hash of the bytes, so it holds these bytes. ``bucket``:
+    Google's bucket (default: the pipeline's)."""
+    if bucket is None:
+        from src.google import storage  # storage imports this module
 
-    bucket = storage._bucket()
+        bucket = storage._bucket()
     if bucket.get_blob(key) is not None:
         return False
     _put(key, data, IMMUTABLE_CACHE, IMAGE_TYPE)
