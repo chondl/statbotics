@@ -27,9 +27,10 @@ from src.google.publish import (
     versioned_key,
 )
 from src.google import site_store
-from src.google.team_parts import build_r2_index
+from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
 from src.site.backend import get_noteworthy_matches, get_upcoming_matches
 from src.site.event import _read_all_events, _read_event, _read_events
+from src.site.freshness import season_windows
 from src.site.match import _read_noteworthy_matches, _read_upcoming_matches
 from src.site.noteworthy import render_noteworthy
 from src.site.team import _read_all_teams, _read_team, _read_team_year
@@ -205,8 +206,9 @@ def update_manifest(
         except PreconditionFailed:
             continue
         # The R2 index (manifest.bin and its team parts) follows the Google
-        # index it is built from, so it never names an object R2 lacks.
-        site_store.publish_index(manifest)
+        # index it is built from, so it never names an object R2 lacks; the
+        # live copies follow manifest.bin.
+        site_store.publish_index(manifest, bucket)
         return manifest
     manifest_conflicts += 1
     raise ManifestConflictError(
@@ -306,6 +308,49 @@ def _team_render_set(
     return render
 
 
+def season_lists(
+    year: int,
+    year_obj: Any,
+    team_years: List[Any],
+    events: List[Any],
+    team_events: List[Any],
+) -> Dict[str, Any]:
+    """The current season's team lists: ``team_years/{year}``, its top-100
+    file and the 11 season parts ``team_years/{year}.part={start}``, each
+    with the season windows as ``unsettled``.
+
+    A season part holds the season list's rows of the teams whose part
+    start (``team_part_start``, so a packed id sits with its team) is
+    ``start``, in the season list's order, each with ``event_keys``: the
+    team's events of the season, sorted. A current-season team page reads
+    its part, then the event files those keys name."""
+    windows = season_windows(events)
+    full = _read_team_years(year, year_obj, team_years)
+    top = _read_team_years(year, year_obj, sorted(team_years, key=lambda x: -x.epa)[:100])
+
+    keys_by_team: Dict[int, Set[str]] = defaultdict(set)
+    for te in team_events:
+        keys_by_team[te.team].add(te.event)
+    rows: Dict[int, List[Dict[str, Any]]] = {s: [] for s in TEAM_PART_STARTS}
+    for row in full["team_years"]:
+        rows[team_part_start(row["team"])].append(
+            {**row, "event_keys": sorted(keys_by_team.get(row["team"], ()))}
+        )
+
+    out: Dict[str, Any] = {
+        f"team_years/{year}": {**full, "unsettled": windows},
+        f"team_years/{year}.limit=100.metric=epa": {**top, "unsettled": windows},
+    }
+    for start in TEAM_PART_STARTS:
+        out[f"team_years/{year}.part={start}"] = {
+            "year": full["year"],
+            "start": start,
+            "team_years": rows[start],
+            "unsettled": windows,
+        }
+    return out
+
+
 def write_objs(
     objs: objs_type,
     orig_objs: Optional[objs_type] = None,
@@ -329,16 +374,12 @@ def write_objs(
         teams = _best_effort("teams", get_teams_db, [])
     add("teams/all", _read_all_teams(teams))
 
-    # team_years/{CURR_YEAR}
+    # team_years/{CURR_YEAR}, its top-100 file and its 11 season parts
     team_years = list(objs[1].values())
-    add(f"team_years/{year}", _read_team_years(year, year_obj, team_years))
-
-    # team_years/{CURR_YEAR}?limit=100&metric=epa
-    top_team_years = sorted(team_years, key=lambda x: -x.epa)[:100]
-    add(
-        f"team_years/{year}.limit=100.metric=epa",
-        _read_team_years(year, year_obj, top_team_years),
-    )
+    for path, data in season_lists(
+        year, year_obj, team_years, list(objs[2].values()), list(objs[3].values())
+    ).items():
+        add(path, data)
 
     # events/all
     all_events = _best_effort("events/all", get_events_db, None)
@@ -575,6 +616,18 @@ def gc_versioned_blobs(
     }
 
 
+def _top_100(season_list: Dict[str, Any]) -> Dict[str, Any]:
+    """A past or trailing season's top-100 file: the season list's 100 rows
+    of highest EPA, ties in the list's order (a stable sort)."""
+
+    def order(row: Dict[str, Any]) -> Tuple[bool, float]:
+        epa = row["epa"]["total_points"]
+        return (epa is None, -(epa or 0.0))
+
+    rows = sorted(season_list["team_years"], key=order)[:100]
+    return {"team_years": rows, "year": season_list["year"]}
+
+
 def render_site_blobs(
     year: int, objs: objs_type, teams: List[Team]
 ) -> Dict[str, bytes]:
@@ -586,6 +639,9 @@ def render_site_blobs(
     operator script rendered (DB retirement Phase 3):
 
         team_years/{year}    _read_team_years
+        team_years/{year}.limit=100.metric=epa  _top_100 (added for page
+                                               load; backfill_blobs never
+                                               rendered it)
         events/{year}        _read_events
         event/{key}          _read_event      (one per event)
         team/{num}/{year}    _read_team_year  (one per TeamYear with a
@@ -620,8 +676,10 @@ def render_site_blobs(
     for te in team_events:
         team_events_by_team[te.team].append(te)
 
+    season_list = _read_team_years(year, year_obj, team_years)
     payloads: List[Any] = [
-        (f"team_years/{year}", _read_team_years(year, year_obj, team_years)),
+        (f"team_years/{year}", season_list),
+        (f"team_years/{year}.limit=100.metric=epa", _top_100(season_list)),
         (f"events/{year}", _read_events(year_obj, events)),
         (f"noteworthy_matches/{year}", render_noteworthy(objs)),
     ]

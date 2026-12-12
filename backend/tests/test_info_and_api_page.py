@@ -16,6 +16,7 @@ def test_info_invariants_field(monkeypatch):
     assert info["INVARIANTS"] is None
     assert info["R2_MIRROR"] == "fake"
     assert info["HOME_FILES_ERROR"] is None
+    assert info["LIVE_COPIES_ERROR"] is None
 
     objs = (Year(year=2027), {}, {}, {}, {}, {})
     invariants.run_invariants(objs, 2027, [lambda o, y: [InvariantResult("x", 0, [])]])

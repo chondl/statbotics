@@ -282,12 +282,10 @@ def test_bootstrap_removes_unrendered_year_keys(pipe, bucket, trailing_open):
     data_main.update_trailing_year(full=True)
 
     m = stored(bucket)
-    # The top-100 file is current-year only (contract 3.2).
-    for gone in (
-        f"team_years/{Y}.limit=100.metric=epa",
-        f"event/{Y}gone",
-    ):
-        assert gone not in m.blobs
+    assert f"event/{Y}gone" not in m.blobs
+    # Every season has a top-100 file (page-load contract 3.1): the trailing
+    # publish renders its own, replacing the current-year one.
+    assert m.blobs[f"team_years/{Y}.limit=100.metric=epa"] != "v2/a.1"
     assert m.blobs[f"parquet/{Y}/old.parquet"] == "v2/d.1"
     assert m.blobs[f"event/{Y + 1}abc"] == "v2/e.1"
     assert m.blobs["teams/all"] == "v2/f.1"

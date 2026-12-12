@@ -13,11 +13,12 @@ from src.constants import BACKEND_URL
 from src.data import avatars
 from src.data import main as data_main
 from src.data import trailing
-from src.data.pipeline_lock import PIPELINE_LOCK
+from src.data.pipeline_lock import PIPELINE_LOCK, try_hold
 from src.data.main import refresh_teams, reset_all_years, update_curr_year
 from src.data.sweep import revalidate_tba
 from src.data.tba import check_year_partial as check_year_partial_tba
 from src.google.snapshot import read_snapshot
+from src.google import site_store
 from src.google import storage as gcs_storage
 from src.google.storage import GC_GRACE_HOURS, gc_versioned_blobs
 from src.site import home
@@ -287,6 +288,24 @@ def _stamp_home_checked() -> None:
         print(f"HOME: checked_at not stamped ({type(e).__name__}: {e})")
 
 
+def _sync_live_copies() -> None:
+    """Every gate tick brings the live copies in line with the index at this
+    moment, so an event gets its live copy when it enters its unsettled
+    window and loses it when it settles, with no publish. Skipped while a
+    pipeline holds the lock (its own index write syncs). Synchronous: the
+    held region never awaits. Never raises."""
+    with try_hold() as held:
+        if not held:
+            return
+        try:
+            manifest = gcs_storage.read_manifest()
+        except Exception as e:
+            print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
+            return
+        if manifest is not None:
+            site_store.sync_live_copies_logged(manifest)
+
+
 @site_router.get("/update_curr_year")
 async def update_curr_year_site_endpoint(
     background_tasks: BackgroundTasks, force: bool = False
@@ -301,6 +320,7 @@ async def update_curr_year_site_endpoint(
             "trailing": None,
             "chain": False,
         }
+    _sync_live_copies()
     # The five-minute tick between hourly probes while no event is within
     # its dates. force=1 (make update-curr-year) always probes.
     if not force and not _probe_due_now():

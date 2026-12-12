@@ -11,7 +11,10 @@ in both layouts:
 - Google's layout, which the frontend deployed before the round reads:
   ``manifest.json`` (full ``blobs``), ``v2/…``, ``hist/…``;
 - the R2 layout, which the static frontend reads: ``manifest.bin``, team
-  parts, every key plus ``.bin``.
+  parts, every key plus ``.bin``; for the resolve kinds ``live`` and
+  ``live_while_unsettled`` also the live copy at ``live/{path}.bin`` (always,
+  or exactly while the event is unsettled at the rehearsal's clock); and for
+  each sheet index, the icon sheet image it names, in both stores.
 
 This is the only test that runs the publishes end to end; it shows what no
 lower test can: that what the pipeline writes is exactly what the pages'
@@ -38,16 +41,20 @@ import src.google.snapshot as snapshot
 import src.google.storage as storage
 from src.data import avatars, invariants, trailing
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
-from src.google import team_parts
+from src.google import site_store, team_parts
 from src.google.publish import MANIFEST_OBJECT, Manifest
 from src.google.year_path import effective_hist_epoch, year_from_path
 from src.site import home
+from src.site.freshness import event_window
 from src.types.enums import CompLevel, EventStatus, EventType, MatchStatus, MatchWinner
 from tests.fake_gcs import FakeBucket
 
 DECLARED = json.loads(
     (Path(__file__).parent / "data" / "prepared_files.json").read_text()
 )
+# Resolve kinds with a live copy beside the versioned object (page-load
+# contract 3.5).
+LIVE_KINDS = ("live", "live_while_unsettled")
 
 TEAMS = [
     Team(team=254, name="The Cheesy Poofs", rookie_year=1999),
@@ -174,6 +181,7 @@ def rig(monkeypatch):
     monkeypatch.setattr(
         trailing, "trailing_window_open", lambda now=None: trailing._window_open_at(Clock.now)
     )
+    monkeypatch.setattr(site_store, "_now_ms", lambda: int(Clock.now.timestamp() * 1000))
     monkeypatch.setattr(avatars, "_default_fetch", fake_media)
     monkeypatch.setattr(avatars, "_season_rows", season_rows)
     return bucket
@@ -249,13 +257,46 @@ def r2_resolve(mirror: Any, index: Dict[str, Any], path: str, kind: str, curr: i
     key = team_parts.resolve_r2(path, index, read_part, curr)
     if key is None:
         return None
-    if kind == "manifest":
+    if kind == "manifest" or kind in LIVE_KINDS:
         assert path in index["blobs"], f"{path}: expected in manifest.bin blobs"
     if kind == "team_part":
         assert path not in index["blobs"], f"{path}: per-team entry left in manifest.bin"
     if kind == "hist":
         assert key.startswith("hist/"), f"{path}: past year must resolve under hist/"
     return key if key + ".bin" in mirror.objects else None
+
+
+def unsettled_now(path: str) -> bool:
+    """Whether the event of ``event/{key}`` is unsettled at the rehearsal's
+    clock (page-load contract 2.1)."""
+    key = path[len("event/") :]
+    event = season_source(int(key[:4]))[2][key]
+    window = event_window(event.start_date, event.end_date)
+    now_ms = int(Clock.now.timestamp() * 1000)
+    return window is not None and window[0] <= now_ms < window[1]
+
+
+def check_live_copy(mirror: Any, path: str, kind: str, key: Optional[str]) -> Optional[str]:
+    """Kind ``live``: a live copy at all times, byte-identical to the object
+    the R2 index resolves. Kind ``live_while_unsettled``: the same while the
+    event is unsettled, and no live copy otherwise."""
+    live = mirror.objects.get(f"live/{path}.bin")
+    if kind == "live" or unsettled_now(path):
+        if live is None or key is None or live != mirror.objects.get(key + ".bin"):
+            return "live copy missing or not the indexed version"
+    elif live is not None:
+        return "live copy of a settled event"
+    return None
+
+
+def check_sheet(bucket: FakeBucket, mirror: Any, path: str) -> Optional[str]:
+    """The image a sheet index names is in R2 and in Google."""
+    if path not in bucket.objects:
+        return None  # the index itself is reported missing by the resolve check
+    image = json.loads(zlib.decompress(bucket.objects[path]))["sheet"] + ".webp"
+    if image not in bucket.objects or image not in mirror.objects:
+        return f"sheet image {image} missing"
+    return None
 
 
 def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]]) -> List[str]:
@@ -266,14 +307,25 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
     curr = constants.CURR_YEAR
     missing = []
     for entry in DECLARED["files"]:
+        unknown = set(entry["pages"]) - set(DECLARED["page_kinds"])
+        assert not unknown, f"{entry['path']}: unknown page kinds {unknown}"
         for season_kind, kind in entry["resolve"].items():
             years = [None] if season_kind == "yearless" else seasons.get(season_kind, [])
             for year in years:
                 for path in instances(entry, year):
                     if gcs_resolve(bucket, manifest, path, kind) is None:
                         missing.append(f"google {season_kind} {path}")
-                    if r2_resolve(mirror, index, path, kind, curr) is None:
+                    key = r2_resolve(mirror, index, path, kind, curr)
+                    if key is None:
                         missing.append(f"r2 {season_kind} {path}")
+                    if kind in LIVE_KINDS:
+                        problem = check_live_copy(mirror, path, kind, key)
+                        if problem:
+                            missing.append(f"r2 {season_kind} {path}: {problem}")
+                    if entry["path"].startswith("icon_sheets/"):
+                        problem = check_sheet(bucket, mirror, path)
+                        if problem:
+                            missing.append(f"both {season_kind} {path}: {problem}")
     return missing
 
 
@@ -292,6 +344,10 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     run_icon_job()
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2024, 2025]}) == []
     assert invariants.last_results == {}
+    # The week 1 regional is being played: its live copy exists; the
+    # October offseason event has none.
+    assert "live/event/2026casj.bin" in mirror.objects
+    assert "live/event/2026cc.bin" not in mirror.objects
 
     # Date 2, after the October rollover with a trailing-year event running:
     # Sun 2026-11-01. 2027 is current; 2026 is the trailing year.
@@ -332,4 +388,22 @@ def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):
     assert missing == [
         "google past noteworthy_matches/2025",
         "r2 past noteworthy_matches/2025",
+    ]
+
+
+def test_a_missing_live_copy_or_sheet_image_is_caught(rig, mirror, monkeypatch):
+    bucket = rig
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    run_current_cycle()
+    run_icon_job()
+    del mirror.objects["live/event/2026casj.bin"]
+    del mirror.objects["live/team_years/2026.part=0.bin"]
+    sheet_index = json.loads(zlib.decompress(bucket.objects["icon_sheets/2026/0"]))
+    del bucket.objects[sheet_index["sheet"] + ".webp"]
+    missing = check_declared(bucket, mirror, {"current": [2026]})
+    assert missing == [
+        "both current icon_sheets/2026/0: sheet image "
+        f"{sheet_index['sheet']}.webp missing",
+        "r2 current team_years/2026.part=0: live copy missing or not the indexed version",
+        "r2 current event/2026casj: live copy missing or not the indexed version",
     ]

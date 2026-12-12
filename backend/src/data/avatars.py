@@ -217,8 +217,18 @@ def update_icons(
             if str(_base_team(t)) in source
         }
         written = icons.write_icon_files(year, entries, bucket)
-        print(f"ICONS {year} from={FIRST_AVATAR_YEAR} teams={len(entries)} written={len(written)}")
-        return {"year": year, "full": full, "written": written, "avatars": len(entries)}
+        sheets = icons.write_sheets(year, entries, bucket)
+        print(
+            f"ICONS {year} from={FIRST_AVATAR_YEAR} teams={len(entries)} "
+            f"written={len(written)} sheets={len(sheets)}"
+        )
+        return {
+            "year": year,
+            "full": full,
+            "written": written,
+            "sheets": sheets,
+            "avatars": len(entries),
+        }
 
     state = _read_json(bucket, _state_key(year)) or {"paths": {}}
     old_paths: Dict[str, Any] = state.get("paths", {})
@@ -259,15 +269,17 @@ def update_icons(
             entries[team] = entry
 
     written = icons.write_icon_files(year, entries, bucket)
+    sheets = icons.write_sheets(year, entries, bucket)
     _write_json(bucket, _state_key(year), {"paths": new_paths})
     print(
         f"ICONS {year} full={full} avatars={len(found)} teams={len(entries)} "
-        f"written={len(written)} failed={failed}"
+        f"written={len(written)} sheets={len(sheets)} failed={failed}"
     )
     return {
         "year": year,
         "full": full,
         "written": written,
+        "sheets": sheets,
         "avatars": len(found),
         "failed": failed,
     }
@@ -316,7 +328,11 @@ def update_live_icons(
         if run_full:
             last_full[str(year)] = now.isoformat()
             _write_json(bucket, LAST_FULL_KEY, last_full)
-    return {"years": results}
+    built = icons.sheets_for_seasons_without(bucket)
+    deleted = icons.gc_sheets(bucket, now)
+    if built or deleted:
+        print(f"ICON SHEETS built for {built}, deleted {len(deleted)} unnamed")
+    return {"years": results, "sheets_built": built, "sheets_deleted": len(deleted)}
 
 
 def write_past_icons(
