@@ -9,6 +9,7 @@
     "export": "NODE_ENV=production next build && node scripts/postexport.mjs",
     "start": "next start",
     "lint": "next lint",
+    "test:pages": "node tests/pages/run.mjs",
     "prettier": "prettier --write src"
   },
   "dependencies": {

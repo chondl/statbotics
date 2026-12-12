@@ -1,0 +1,112 @@
+// A fake of the data address: Cloudflare's edge in front of the R2 bucket, as a page sees
+// it. It serves the objects of one fixture state (makeFixtures.mjs) and logs every request
+// it receives.
+//
+// Each behaviour is marked by where our picture of it comes from:
+//   seen        read from the real data address (HEAD and GET, Fri 2026-12-11);
+//   documented  Cloudflare's or R2's documentation;
+//   believed    neither; the first suspect if the real address disagrees.
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+
+export const DATA_PORT = 6247;
+export const DATA_ORIGIN = `http://127.0.0.1:${DATA_PORT}`;
+
+// Cache-Control the browser receives, by kind of object.
+const CACHE = {
+  // seen: the zone's Browser Cache TTL rewrites a shorter max-age to 4 hours, on the
+  // index and the home files; believed for live copies, written max-age=60 like them.
+  index: "public, max-age=14400",
+  fixed: "public, max-age=14400",
+  live: "public, max-age=14400",
+  // seen: versioned and hist objects are immutable.
+  versioned: "public, max-age=31536000, immutable",
+  hist: "public, max-age=31536000, immutable",
+  // seen for icons/{year}/{start}; believed for sheet indexes, written the same.
+  icons: "public, max-age=86400",
+  sheetIndex: "public, max-age=86400",
+  // believed: served as written (interface 3.1).
+  sheet: "public, max-age=31536000, immutable",
+};
+
+const etagOf = (body) => `"${createHash("md5").update(body).digest("hex")}"`;
+
+export function startFakeData(states) {
+  let state = null;
+  const log = [];
+  let inFlight = 0;
+  let lastAt = 0;
+
+  const server = createServer((req, res) => {
+    inFlight += 1;
+    lastAt = Date.now();
+    res.on("close", () => {
+      inFlight -= 1;
+      lastAt = Date.now();
+    });
+    const path = decodeURIComponent(new URL(req.url, DATA_ORIGIN).pathname).replace(/^\//, "");
+    // seen: CORS for any origin, with the ETag exposed.
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Expose-Headers", "ETag");
+    if (req.method === "OPTIONS") {
+      // believed: a preflight is answered for GET and HEAD (pages send none).
+      res.setHeader("Access-Control-Allow-Methods", "GET, HEAD");
+      res.writeHead(204).end();
+      return;
+    }
+    const entry = {
+      path,
+      method: req.method,
+      status: 0,
+      conditional: !!req.headers["if-none-match"],
+    };
+    log.push(entry);
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      entry.status = 405;
+      res.writeHead(405).end();
+      return;
+    }
+    const obj = state?.objects.get(path);
+    if (!obj) {
+      // seen: a missing key answers 404 text/html, max-age=14400, no ETag.
+      entry.status = 404;
+      res.writeHead(404, { "Content-Type": "text/html", "Cache-Control": "max-age=14400" });
+      res.end(req.method === "HEAD" ? undefined : "<html><body>Not Found</body></html>");
+      return;
+    }
+    const etag = etagOf(obj.body);
+    const headers = {
+      "Content-Type": obj.kind === "sheet" ? "image/webp" : "application/octet-stream",
+      "Cache-Control": CACHE[obj.kind],
+      ETag: etag,
+    };
+    // seen (calibration of the R2 fake): a matching If-None-Match answers 304.
+    if (req.headers["if-none-match"] === etag) {
+      entry.status = 304;
+      res.writeHead(304, headers).end();
+      return;
+    }
+    entry.status = 200;
+    res.writeHead(200, { ...headers, "Content-Length": obj.body.length });
+    res.end(req.method === "HEAD" ? undefined : obj.body);
+  });
+
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(DATA_PORT, "127.0.0.1", () =>
+      resolve({
+        origin: DATA_ORIGIN,
+        log,
+        use(name) {
+          if (!states[name]) throw new Error(`no fixture state ${name}`);
+          state = states[name];
+        },
+        // Requests received since `mark` (an index into the log).
+        since: (mark) => log.slice(mark),
+        mark: () => log.length,
+        quiet: (ms) => inFlight === 0 && Date.now() - lastAt >= ms,
+        close: () => new Promise((r) => server.close(r)),
+      })
+    );
+  });
+}
