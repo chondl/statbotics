@@ -492,6 +492,12 @@ SITE_WORKER   ?= statbotics-site
 PROXY_WORKER  ?= statbotics-proxy
 WRANGLER      ?= npx --yes wrangler@4
 SITE_ROUTE    := python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/site_route.py
+# Carried build files (site_static.py): each ship archives its own `_next/static/`
+# files here and uploads earlier builds' files with its export, so HTML a browser
+# kept (up to 4 hours) and tabs left open still load their scripts. A shipped
+# build is carried until 7 days after the next shipped build. See DEPLOY.md §10.
+SITE_STATIC   := python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/site_static.py
+SITE_ARCHIVE  ?= gs://$(BUCKET_NAME)/site-builds
 
 .PHONY: export-site ship-site ship-check site-route site-route-show site-route-back
 export-site: check-deploy-src ## Build the static export of the site into frontend/out
@@ -499,16 +505,61 @@ export-site: check-deploy-src ## Build the static export of the site into fronte
 	  BUCKET_URL=https://$(DATA_DOMAIN) PROD=True \
 	  NODE_OPTIONS=--max_old_space_size=3072 yarn export
 
-ship-site: export-site ## Upload the static export to Cloudflare (Worker $(SITE_WORKER)); it keeps the preview address as its own
+# Order: stage (archive this build's files, add the retained builds' files to out/),
+# upload, then mark the build shipped only when the upload succeeded. Every step is
+# chained with || exit / && so that, under .ONESHELL, a failure stops the recipe.
+ship-site: export-site ## Upload the static export to Cloudflare (Worker $(SITE_WORKER)) with the carried build files; it keeps the preview address as its own
 	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN is not set"; exit 1; }
 	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }
+	$(SITE_STATIC) stage --archive $(SITE_ARCHIVE) $(DEPLOY_DIR)/frontend/out || exit 1
 	cd $(DEPLOY_DIR)/frontend && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
 	  CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
-	  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN)
+	  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) \
+	  && $(SITE_STATIC) shipped --archive $(SITE_ARCHIVE) $(DEPLOY_DIR)/frontend/out
 
-ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
+ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server, on HTML or build files kept the wrong time, or on a missing file of the previous shipped build. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
 	python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/ship_check.py --site https://$(SITE_DOMAIN) \
-	  --api-host $(API_DOMAIN) --workers
+	  --api-host $(API_DOMAIN) --archive $(SITE_ARCHIVE) --workers
+
+# Read-only GETs at the data address after the rebuild: the live copies, a settled
+# event's 404 at its live address, the top-100 file of every past and trailing
+# season, and each season's sheet indexes and sheets. One line per miss; exit 1 on any.
+.PHONY: check-prepared
+check-prepared: ## After a rebuild: check the live copies, top-100 files and icon sheets at the data address (read-only)
+	python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
+
+# ---------------------------------- TESTS ------------------------------------
+# Every suite of the checkout this Makefile is in, each printing its total time.
+# `make test` runs all four (the page suite builds a test export, so it is the
+# slowest) and fails if any failed. Set UV_CACHE_DIR in the environment for a
+# private uv cache.
+TEST_BACKEND  = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/ -q
+TEST_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/*.mjs && yarn -s tsc --noEmit && NEXT_TELEMETRY_DISABLED=1 yarn -s lint
+TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/deploy -p "test_*.py"
+TEST_PAGES    = cd $(MAIN_DIR)/frontend && yarn -s test:pages
+# $(call timed,name,command): run the command in a subshell, print its time, keep its status.
+timed = _s=$$(date +%s); ( $(2) ); _rc=$$?; echo "$(1): $$(( $$(date +%s) - _s )) s$$( [ $$_rc = 0 ] || echo ' (FAILED)' )"; [ $$_rc = 0 ]
+
+.PHONY: test test-backend test-frontend test-deploy test-pages
+test-backend: ## Backend suite (pytest)
+	@$(call timed,test-backend,$(TEST_BACKEND))
+
+test-frontend: ## Frontend unit suite, type check and lint
+	@$(call timed,test-frontend,$(TEST_FRONTEND))
+
+test-deploy: ## Deploy tooling suite (site_static, ship_check, check_prepared)
+	@$(call timed,test-deploy,$(TEST_DEPLOY))
+
+test-pages: ## Contained browser suite of the site's pages (builds a test export)
+	@$(call timed,test-pages,$(TEST_PAGES))
+
+test: ## All four suites; prints each one's time and the total
+	@t0=$$(date +%s); fail=0; \
+	$(call timed,test-backend,$(TEST_BACKEND)) || fail=1; \
+	$(call timed,test-frontend,$(TEST_FRONTEND)) || fail=1; \
+	$(call timed,test-deploy,$(TEST_DEPLOY)) || fail=1; \
+	$(call timed,test-pages,$(TEST_PAGES)) || fail=1; \
+	echo "test: $$(( $$(date +%s) - t0 )) s in all$$( [ $$fail = 0 ] || echo ', FAILED' )"; exit $$fail
 
 site-route-show: ## Show which Worker serves the site's address
 	$(SITE_ROUTE) show $(FRONTEND_DOMAIN)
