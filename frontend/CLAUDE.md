@@ -134,14 +134,17 @@ The order of one read:
      `icons/…`, `icon_sheets/…`), read with `cache: "no-cache"`; for a live copy any answer
      but 200 goes on through the index; a file at its own fixed address has no fallback (a
      read without `no-cache` would take the browser's own copy as current);
-   - **probe** (an event of a live year the page holds no copy of and does not know is
-     settled): the live copy and the index are requested together (`reader.readProbe`),
-     and the versioned file is requested as soon as the index is in hand, without
-     waiting for the live copy, unless it has already answered 200. A 200 wins (the
-     versioned body is left unread); anything else takes the versioned file. An event
-     is known settled, and read through the index with no probe, when data the page has
-     used says so: its season's windows (season part, top-100 file, season list, home's
-     files), none containing now, or its own dates in the season's event list;
+   - an event of a live year the page holds no copy of is read as if held when data the
+     page has used says what it is (`knownFresh` in `store.ts`): its own dates in the
+     season's event list, else its season's windows (season part, top-100 file, season
+     list, home's files). Settled: index only. Unsettled (or season windows containing
+     now): live copy only, so its file is never transferred twice; a 404 goes on
+     through the index a stage later;
+   - **probe** (an event of a live year the page holds nothing about): the live copy and
+     the index are requested together (`reader.readProbe`), and the versioned file is
+     requested as soon as the index is in hand, without waiting for the live copy,
+     unless it has already answered 200. A 200 wins (the versioned body is left
+     unread); anything else takes the versioned file;
    - **index**: the reader (`src/api/core/reader.ts`) resolves the logical path
      (`src/api/core/resolve.ts`): a past year under `hist/{epoch}/…` by the epoch rule; a
      live year through the index `manifest.bin` (`blobs`), and `team/…` through the team
@@ -173,7 +176,10 @@ The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 re-read together with it. A past or trailing season's team page reads one data file,
 `team/{n}/{year}`, which holds the team too; it reads `team/{n}` (which every team in
 `teams/all` has) only when that file cannot be read, to tell "no such season" (not found)
-from a file that should exist (the status line) (`readPastTeamYear`). Every season has a
+from a file that should exist (the status line) (`readPastTeamYear`), with `readNow`
+(the network only: a stored copy of any age must not answer a question about now). A
+`team/{n}` that cannot be read is the status line on every team page, never "Team not
+found". Every season has a
 top-100 file
 `team_years/{year}.limit=100.metric=epa`; `prefetchFile` loads a file's bytes into the
 browser's cache without parsing them. A prefetch of a season before the trailing one never

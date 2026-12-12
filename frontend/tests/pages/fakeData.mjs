@@ -133,14 +133,20 @@ export function startFakeData(states) {
         // rejects after `limitMs` (a failure bound: a passing test never waits it out).
         received(match, limitMs) {
           return new Promise((resolve, reject) => {
-            const w = { match, resolve };
-            waiters.push(w);
-            setTimeout(() => {
+            const timer = setTimeout(() => {
               if (waiters.includes(w)) {
                 waiters.splice(waiters.indexOf(w), 1);
                 reject(new Error(`no request matching ${match} within ${limitMs} ms`));
               }
             }, limitMs);
+            const w = {
+              match,
+              resolve: (entry) => {
+                clearTimeout(timer);
+                resolve(entry);
+              },
+            };
+            waiters.push(w);
           });
         },
         close: () => new Promise((r) => server.close(r)),

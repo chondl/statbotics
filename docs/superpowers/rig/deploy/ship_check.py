@@ -5,7 +5,8 @@ Opens one page of each kind, for the live seasons and three past ones, in a real
 browser (playwright-cli) and fails if
 
   * any request a page made went to the mirror's server (the API hostname), or
-  * a page shows the status line for missing data, or renders no data marker, or
+  * a page shows the status line for missing data, or renders no data marker (pages
+    include team 254 and one listed inactive team chosen from teams/all), or
   * a page's HTML is not sent `public, max-age=14400`, or a `/_next/static/` file not
     `public, max-age=31536000, immutable`, or
   * a file of the previous shipped build (from the archive of carried build files,
@@ -31,6 +32,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+import zlib
 
 import site_static
 
@@ -136,6 +138,73 @@ def hosting_problems(fetch, site, builds):
     return problems
 
 
+TEAM_PART_STARTS = [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000]
+INACTIVE_TRIES = 20
+
+
+def http_get_bytes(url):
+    """(status, body bytes) of one GET; status 0 when nothing answered."""
+    req = urllib.request.Request(url, headers={"User-Agent": "ship-check"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, b""
+    except (urllib.error.URLError, TimeoutError):
+        return 0, b""
+
+
+def inactive_team(get, data, curr):
+    """(team, None), a team teams/all lists as inactive, with no row in the season list of
+    the current or (while the index names one) trailing season, whose team/{n} names at
+    least one season, chosen from the live data; or (None, problem). Its page must draw
+    that season:
+    a page that shows the status line or "Team not found" for it means its team/{n} or the
+    page's handling of it is broken. A candidate with no team/{n} is itself a problem
+    (every listed team has one). Teams whose team/{n} holds no season are skipped: their
+    page says "Team not found" by design."""
+    def read(key):
+        status, body = get(f"{data}/{key}.bin")
+        return json.loads(zlib.decompress(body)) if status == 200 else None
+
+    index = read("manifest")
+    if index is None:
+        return None, "manifest.bin cannot be read"
+    teams_key = (index.get("blobs") or {}).get("teams/all")
+    listed = read(teams_key) if teams_key else None
+    if listed is None:
+        return None, "teams/all cannot be read"
+    live_rows = set()
+    for y in [curr, index.get("trailing_year")]:
+        key = (index.get("blobs") or {}).get(f"team_years/{y}") if y else None
+        season = read(key) if key else None
+        if key and season is None:
+            return None, f"team_years/{y} cannot be read"
+        live_rows |= {int(r["team"]) for r in (season or {}).get("team_years", [])}
+    inactive = sorted(int(t["team"]) for t in listed
+                      if t.get("active") is False and int(t["team"]) not in live_rows)
+    # From the middle of the list outwards: an ordinary inactive team, not the edge cases
+    # at either end (team 0, packed second-robot ids).
+    mid = len(inactive) // 2
+    order = sorted(inactive, key=lambda n: abs(inactive.index(n) - mid))[:INACTIVE_TRIES]
+    parts = {}
+    for n in order:
+        start = max(s for s in TEAM_PART_STARTS if s <= n % 65536)
+        if start not in parts:
+            key = (index.get("team_parts") or {}).get(str(start))
+            parts[start] = ((read(key) or {}).get("blobs") or {}) if key else {}
+        key = parts[start].get(f"team/{n}")
+        if not key:
+            # Every listed team has its team/{n}: one without is the defect itself.
+            return None, f"listed inactive team {n} has no team/{{n}} in its team part file"
+        team = read(key)
+        if team is None:
+            return None, f"team/{n} ({key}) cannot be read"
+        if team.get("team_years"):
+            return n, None
+    return None, f"none of {len(order)} inactive listed teams has a team/{{n}} with a season"
+
+
 EVENTS = {2026: ("2026cancmp", "2026cancmp_qm10"), 2025: ("2025casf", "2025casf_qm10"),
           2019: ("2019casj", "2019casj_qm10"), 2010: ("2010sdc", "2010sdc_qm10"), 2003: ("2003ca", "2003ca_qm10")}
 TEAM = 254
@@ -145,6 +214,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site", required=True)
     ap.add_argument("--api-host", required=True)
+    ap.add_argument("--data-url", default="https://data-statbotics.popcornpenguins.com")
     ap.add_argument("--curr", type=int, default=2027)
     ap.add_argument("--trailing", type=int, default=2026)
     ap.add_argument("--past", default="2025,2019,2010")
@@ -165,6 +235,12 @@ def main():
 
     plist = pages(a.curr, a.trailing, past)
     plist.append((f"team {TEAM}", f"/team/{TEAM}"))
+    gone, problem = inactive_team(http_get_bytes, a.data_url.rstrip("/"), a.curr)
+    if problem:
+        failures.append(f"inactive team: {problem}")
+        print(f"FAIL  inactive team  {problem}")
+    else:
+        plist.append((f"inactive team {gone}", f"/team/{gone}"))
     for y in [a.trailing] + past:
         if y in EVENTS:
             ev, match = EVENTS[y]

@@ -142,16 +142,19 @@ export function makeStore(deps: StoreDeps) {
     }
   }
 
-  // Whether the data the page holds says this event is settled at now: its own dates, or
-  // its season's windows, none of which contains now (every event of the season is then
-  // settled).
-  function knownSettled(path: string, now: number): boolean {
+  // What the data the page holds says of this event at now, as heldFresh would: true
+  // unsettled, false settled, null nothing. Its own dates decide when the page holds them;
+  // else its season's windows: none containing now means every event of the season is
+  // settled, one containing now is taken as this event being unsettled (read at its live
+  // copy only, so an unsettled event's file is transferred once; a settled one then costs
+  // a 404 and a stage).
+  function knownFresh(path: string, now: number): boolean | null {
     const m = /^event\/(\d{4})/.exec(path);
-    if (!m) return false;
+    if (!m) return null;
     const own = eventWins.get(path);
-    if (own) return !isFresh([own], now);
+    if (own) return isFresh([own], now);
     const season = seasonWins.get(Number(m[1]));
-    return season !== undefined && !isFresh(season, now);
+    return season === undefined ? null : isFresh(season, now);
   }
 
   const storeKey = (path: string) => `${STORE_VERSION}_${path}`;
@@ -206,15 +209,16 @@ export function makeStore(deps: StoreDeps) {
   // One network read of a file by its address, with the URL it was read from when that
   // was through the index. A fixed address whose live read fails ends there: reading it
   // again without "no-cache" would take the browser's own, possibly old, copy as current.
-  // An event the page holds no copy of but knows is settled is read like a held settled
-  // one: through the index, with no probe.
+  // An event the page holds no copy of is read as if held when the data the page holds
+  // says what it is: settled through the index, unsettled at its live copy (knownFresh).
+  // Only an event the page knows nothing of is probed.
   async function network<T>(
     path: string,
     heldFresh: boolean | null
   ): Promise<{ result: Fetched<T>; address: string | null }> {
     try {
       const now = deps.now();
-      const held = heldFresh ?? (knownSettled(path, now) ? false : null);
+      const held = heldFresh ?? knownFresh(path, now);
       const address = addressFor(path, deps.currYear, now, held);
       if (address === "index") return await deps.reader.readWithAddress<T>(path);
       // The live copy and the index's file together: a probe adds a request, not a stage.
@@ -332,7 +336,16 @@ export function makeStore(deps: StoreDeps) {
     writeHint(path, currentUntil(windows, done.fetchedAt, deps.now()));
   }
 
-  return { readFreshOrSettled, peekStored, prefetchFile, rehint };
+  // The file as the data address gives it now: no memo, no stored copy, and no stored copy
+  // served when the read fails. For a question about now that a copy of any age must not
+  // answer (whether a team has a season, when its team-year file cannot be read). Nothing
+  // is written: a record or hint kept under this read's terms could disagree with how the
+  // file's own pages judge it.
+  async function readNow<T>(path: string): Promise<Fetched<T>> {
+    return (await network<T>(path, null)).result;
+  }
+
+  return { readFreshOrSettled, peekStored, prefetchFile, rehint, readNow };
 }
 
 export type Store = ReturnType<typeof makeStore>;

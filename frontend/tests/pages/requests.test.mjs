@@ -50,16 +50,15 @@ function scenarios() {
     {
       id: "team-254",
       path: "/team/254",
-      // Both events are probed once the season part arrives, the index already in hand,
-      // so each probe's versioned request starts with it (D18: no added stage). 2027aaa's
-      // live copy answers 200 and wins; its versioned answer is left unread.
+      // The season part's windows contain the clock, so each event is taken as unsettled
+      // and read at its live copy only: 2027aaa's file is transferred once. 2027bbb (settled)
+      // answers 404 there and goes on through the index, a stage later.
       cold: [
         `live/${SEASON}.part=0`,
         "manifest",
         part(0),
         k("team/254"),
         "live/event/2027aaa",
-        k("event/2027aaa"),
         "live/event/2027bbb 404",
         k("event/2027bbb"),
       ],
@@ -327,6 +326,31 @@ test("a past-season team page of a team with no current-season record draws its 
       ["manifest", k(`team/${GONE_TEAM}/2024`)].sort(),
       "the page reads the index and its team-year file, nothing else"
     );
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a listed team whose team/{n} cannot be read shows the status line, not 'Team not found'", async () => {
+  // /team/{n} of a team with no current-season row reads team/{n} to find its last season.
+  // The fixture lists the team and holds no team/{n}: a missing file, so the status line.
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.setClock(T0);
+    await pg.page.goto(`${SITE_ORIGIN}/team/${GONE_TEAM}`, { waitUntil: "commit" });
+    const text = await pg.page
+      .waitForFunction(
+        () => {
+          const t = document.body.innerText;
+          return /Could not load|not found/i.test(t) ? t : null;
+        },
+        null,
+        { timeout: LIMIT_MS }
+      )
+      .then((h) => h.jsonValue());
+    assert.ok(text.includes("Could not load"), "the status line is not shown");
+    assert.ok(!/Team not found/.test(text), "a missing file was shown as 'Team not found'");
   } finally {
     await pg.close();
   }

@@ -47,21 +47,31 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         return;
       }
 
-      const result = await getTeamYear(team, year);
-      if (result.status === "missing") {
+      // A file that could not be read: the status line, read again after the interval
+      // (dropping the failure runs this effect again).
+      const fail = (result: Fetched<TeamYearData>) => {
         const failure = { result, at: Date.now() };
         setMissingByKey((prev) => withResult(prev, key, failure));
-        // Read again after the interval: drop the failure, which runs this effect again.
         window.setTimeout(
           () => setMissingByKey((prev) => (prev[key] === failure ? withoutKey(prev, key) : prev)),
           RETRY_FAILED_MS
         );
+      };
+
+      const result = await getTeamYear(team, year);
+      if (result.status === "missing") {
+        fail(result);
         return;
       }
 
       if (result.status === "not_found") {
-        // No data for this year (e.g. before rookie year); redirect to most recent valid year
+        // No data for this year (e.g. before rookie year); redirect to most recent valid year.
+        // team/{n} that cannot be read is a missing file, not an unknown team.
         const teamResult = await getTeam(team);
+        if (teamResult.status === "missing") {
+          fail(teamResult);
+          return;
+        }
         const years = teamResult.status === "ok" ? teamResult.data.team_years : [];
         const lastActiveYear = years.length ? Math.max(...years.map((ty) => ty.year)) : null;
         if (shownTeam.current === team && lastActiveYear && year !== lastActiveYear) {

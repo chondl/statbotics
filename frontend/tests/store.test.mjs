@@ -344,14 +344,19 @@ test("an event of a season whose windows the page holds settled is read through 
   }
 });
 
-test("open season windows say nothing of one event: it is probed", async () => {
+test("open season windows: the event is read at its live copy only, and a 404 goes on through the index", async () => {
+  // The season's windows contain now, so the event is taken as unsettled: its file is
+  // transferred once (the live copy), never also through the index beside it.
   const w = world();
-  w.live.set(PART0, part0(["2027bbb"])); // OPEN contains T0
+  w.live.set(PART0, part0(["2027aaa", "2027bbb"])); // OPEN contains T0
+  w.live.set(AAA, aaa(1));
   w.index.set(BBB, bbb(1));
   await w.store.readFreshOrSettled(PART0, own());
-  await w.store.readFreshOrSettled(BBB, eventFresh);
-  assert.deepEqual(w.calls, [`live ${PART0}`, `probe ${BBB}`]);
-  // Windows of another season say nothing of this one.
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  // A settled event of an open season: 404 at the live copy, then the index (a stage).
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  assert.deepEqual(w.calls, [`live ${PART0}`, `live ${AAA}`, `live ${BBB}`, `read ${BBB}`]);
+  // Windows of another season say nothing of this one: probed.
   const v = world();
   v.index.set("team_years/2026", { unsettled: SHUT });
   v.index.set(BBB, bbb(1));
@@ -360,7 +365,7 @@ test("open season windows say nothing of one event: it is probed", async () => {
   assert.deepEqual(v.calls, ["read team_years/2026", `probe ${BBB}`]);
 });
 
-test("an event the season's event list dates as settled is read through the index; one it dates unsettled is probed", async () => {
+test("an event the season's event list dates as settled is read through the index; one it dates unsettled at its live copy", async () => {
   const w = world();
   w.index.set("events/2027", { events: [aaa(1).event, bbb(1).event] });
   w.index.set(BBB, bbb(1));
@@ -368,7 +373,25 @@ test("an event the season's event list dates as settled is read through the inde
   await w.store.readFreshOrSettled("events/2027", seasonEventsFreshness);
   await w.store.readFreshOrSettled(BBB, eventFresh);
   await w.store.readFreshOrSettled(AAA, eventFresh);
-  assert.deepEqual(w.calls, ["read events/2027", `read ${BBB}`, `probe ${AAA}`]);
+  assert.deepEqual(w.calls, ["read events/2027", `read ${BBB}`, `live ${AAA}`]);
+  // An event's own dates outrank its season's windows.
+  const v = world();
+  v.live.set(PART0, part0(["2027bbb"])); // open season
+  v.index.set("events/2027", { events: [bbb(1).event] });
+  v.index.set(BBB, bbb(1));
+  await v.store.readFreshOrSettled(PART0, own());
+  await v.store.readFreshOrSettled("events/2027", seasonEventsFreshness);
+  await v.store.readFreshOrSettled(BBB, eventFresh);
+  assert.deepEqual(v.calls, [`live ${PART0}`, "read events/2027", `read ${BBB}`]);
+});
+
+test("readNow reads the network and never serves a stored copy", async () => {
+  // A stale stored team/{n} must not answer a question about now (past-season page).
+  const w = world({ idb: new Map([["v7_team/254", rec(teamFile(), T0 - 400 * H)]]) });
+  assert.deepEqual(await w.store.readNow("team/254"), { status: "missing", path: "team/254" });
+  w.index.set("team/254", teamFile(2));
+  assert.deepEqual(await w.store.readNow("team/254"), { status: "ok", data: teamFile(2) });
+  assert.deepEqual(w.calls, ["read team/254", "read team/254"]);
 });
 
 test("a hint without a stored copy reads the network", async () => {
@@ -530,8 +553,9 @@ test("team page: season part, then the event files; index and team file beside t
   await tick();
   // The event reads start when the part arrives, while the team file is still on its way.
   assert.deepEqual(w.calls.slice(0, 2), ["read team/254", `live ${PART0}`]);
-  assert.ok(w.calls.includes(`probe ${AAA}`), w.calls.join());
-  assert.ok(w.calls.includes(`probe ${BBB}`), w.calls.join());
+  // The part's windows are open: each event at its live copy only.
+  assert.ok(w.calls.includes(`live ${AAA}`), w.calls.join());
+  assert.ok(w.calls.includes(`live ${BBB}`), w.calls.join());
   releaseTeam();
   const r = await p;
   assert.equal(r.status, "ok");
@@ -564,7 +588,7 @@ test("team page: held event files are re-checked with the season part after the 
   const r = await p;
   assert.equal(r.status, "ok");
   // The event the new row adds is read once the row arrives.
-  assert.ok(w.calls.includes(`probe ${BBB}`));
+  assert.ok(w.calls.includes(`live ${BBB}`));
   assert.equal(r.data.team_year.epa, 2);
   assert.equal(r.data.team_events.length, 2);
 });

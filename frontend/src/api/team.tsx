@@ -11,7 +11,7 @@ import {
   teamFileFreshness,
 } from "./core/teamYear";
 import { readTeamsList } from "./header";
-import { peekStored, readFreshOrSettled, rehint } from "./storage";
+import { peekStored, readFreshOrSettled, readNow, rehint } from "./storage";
 
 // team/{n} by the freshness the page gives it; not_found when the file cannot be read
 // and `teams/all` holds no such team.
@@ -46,6 +46,12 @@ export async function getTeamYear(team: number, year: number): Promise<Fetched<T
   return readPastTeamYear(
     year,
     readFreshOrSettled<TeamYearData>(paths.teamYear(team, year), SETTLED),
-    () => getTeam(team, year)
+    // Whether the team has the season is a question about now: a stored team/{n} of any
+    // age must not answer it.
+    async () => {
+      const result = await readNow<TeamData>(paths.team(team));
+      if (result.status !== "missing") return result;
+      return unlistedIsNotFound(result, await readTeamsList(), isListedTeam(team));
+    }
   );
 }

@@ -519,7 +519,7 @@ ship-site: export-site ## Upload the static export to Cloudflare (Worker $(SITE_
 
 ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server, on HTML or build files kept the wrong time, or on a missing file of the previous shipped build. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
 	python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/ship_check.py --site https://$(SITE_DOMAIN) \
-	  --api-host $(API_DOMAIN) --archive $(SITE_ARCHIVE) --workers
+	  --api-host $(API_DOMAIN) --data-url https://$(DATA_DOMAIN) --archive $(SITE_ARCHIVE) --workers
 
 # Read-only GETs at the data address after the rebuild: the live copies, a settled
 # event's 404 at its live address, the top-100 file of every past and trailing

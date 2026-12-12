@@ -244,6 +244,7 @@ export type Reader = {
   resolve(path: string): Promise<string | null>;              // the URL the current index gives, or null
   readLive<T>(path: string): Promise<Fetched<T>>;             // GET ${bucket}/${liveKey(path)}.bin, cache "no-cache"
   readProbe<T>(path: string): Promise<{ result: Fetched<T>; address: string | null }>;
+                                                              // only for an event the page holds nothing about
                                                               // live copy and index together; the versioned
                                                               // read starts once the index is in hand unless
                                                               // the live copy has already answered 200; a 200
@@ -281,10 +282,13 @@ at `now`; null without one): `"fixed"` → `reader.readLive`; for a live copy, f
 to `reader.readWithAddress` on `missing`; for a file at its own fixed address (`home/…`,
 `icons/…`, `icon_sheets/…`) there is no fallback, since a read without `no-cache` would take
 the browser's own copy as current; `"probe"` → `reader.readProbe`; `"index"` →
-`reader.readWithAddress`. An event with no held copy is treated as held settled (index,
-no probe) when data the page has used says it is settled: its season's windows (from a
-season part, the top-100 file, the season list or home's files) none of which contains
-`now`, or its own dates in the season's event list. A background check that finds the
+`reader.readWithAddress`. An event with no held copy is treated as held when data the
+page has used says what it is, so an unsettled event's file is never transferred twice:
+its own dates in the season's event list decide; else its season's windows (from a season
+part, the top-100 file, the season list or home's files): none containing `now` → settled
+(index only), one containing `now` → unsettled (live copy only; a 404 there goes on
+through the index, a stage later, and the page still draws once). Only an event the page
+holds nothing about is probed. A background check that finds the
 address unchanged writes the hint. The current-season team page writes `team/{n}`'s hint
 again under the windows of the season part it read (`rehint`). A network answer is returned at once; the store write and the
 hint write are not awaited. A failed read serves a stored copy of any age, as today. The

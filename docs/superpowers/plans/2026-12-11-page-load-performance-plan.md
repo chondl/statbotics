@@ -101,7 +101,7 @@ owner's stated requirements, with the figures given.
 | D15 | Icon sheets pack only teams with an icon, 32 columns of 40 px cells, lossless WebP, at a content-hashed fixed address named by a fixed sheet index; the icon job deletes sheets no index names once they are 48 hours old. | Decode memory: about 1.7 MB per sheet against about 6.4 MB for a cell per team number; the sheet is cached for a year; a browser's day-old index still finds its sheet. |
 | D16 | The bubble charts crop sheet cells into blob addresses with `createImageBitmap`. | Their markers need one image per point; no icon is decompressed in script. |
 | D17 | A missing sheet index draws placeholder tiles; the daily icon job builds sheets for any season that has icon files and no sheets. | The designed empty state; self-healing, no fallback code. |
-| D18 | **Ruled.** An event of a live year whose settledness the page does not know from data it holds is probed: live copy and index requested together; a 200 draws, a 404 continues through the index already in flight. An event the page knows is settled is read through the index only. | Change 7 for unsettled events; settled events as the report keeps them. A probe adds a request, not a stage. The 404 is cached 3 minutes per edge location (interface 3.3), so a settled event costs at most one bucket read per 3 minutes per edge location. |
+| D18 | **Ruled.** An event of a live year whose settledness the page does not know from data it holds is probed: live copy and index requested together; a 200 draws, a 404 continues through the index already in flight. An event the page knows is settled is read through the index only. An event the page's data says is unsettled (its dates in the season's event list, or season windows containing now) is read at its live copy only, so its file is never transferred twice; a 404 there goes on through the index, a stage later (owner's bandwidth requirement, Fri 12-11). | Change 7 for unsettled events; settled events as the report keeps them. A probe adds a request, not a stage. The 404 is cached 3 minutes per edge location (interface 3.3), so a settled event costs at most one bucket read per 3 minutes per edge location. |
 | D19 | HTML lifetime set in `_headers` by `/*`, with `! Cache-Control` detaching it for `/_next/static/*`. | Least change; documented by Cloudflare, made seen by the ship check. |
 | D20 | Carried build files live in `gs://$(BUCKET_NAME)/site-builds/`; a shipped build is carried until 7 days after the next shipped build. A build is staged (its files archived) before the upload to Cloudflare and marked shipped after it. | The ship already has `gcloud`; script files are public anyway; covers the 4-hour HTML and long-open tabs; a staged build is carried as long as a shipped one, so a build that went live while its `shipped` step failed is still carried. |
 | D21 | Two ships: backend and hosting first (Ship 1), then the rebuild, then the frontend (Ship 2). | The new frontend never meets a missing new file. |
@@ -127,6 +127,9 @@ owner's stated requirements, with the figures given.
 - Left as is: Cloudflare applies the `_headers` lifetimes to 404 answers too (seen in
   production), so a missing address is kept by browsers 4 hours, and a missing file under
   `/_next/static/` a year; carried build files make the second rare.
+- Left as is: a team `teams/all` lists with no season at all (89 on Sat 12-12, most of
+  them 2027 rookies, a few with no rookie year such as team 0) has a `team/{n}` with no
+  seasons, and its page says "Team not found" although search lists it.
 
 ## Units
 
@@ -306,7 +309,7 @@ from its own cache never reach the fake and are not listed.
 | `teams` (default view, 2027) | `live/team_years/2027.limit=100.metric=epa` | none | the same |
 | `teams-filter` (`/teams?state=CA`) | `manifest`, `v2/team_years/2027.{h}` | none | `manifest` |
 | `teams-2024` | `manifest`, `hist/{e}/team_years/2024.limit=100.metric=epa` | none | none; after: `manifest` |
-| `team-254` | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `live/event/2027aaa`, `v2/event/2027aaa.{h}` (started with the probe, the index in hand; left unread when the live copy answers 200), `live/event/2027bbb` (404), `v2/event/2027bbb.{h}` | none | `live/team_years/2027.part=0`, `manifest`, `live/event/2027aaa` |
+| `team-254` | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `live/event/2027aaa`, `live/event/2027bbb` (404), `v2/event/2027bbb.{h}` (the season part's windows contain `t0`: each event at its live copy only, so 2027aaa's file is transferred once; 2027bbb's versioned file a stage after its 404) | none | `live/team_years/2027.part=0`, `manifest`, `live/event/2027aaa` |
 | `team-254-settled` (state at a clock where no 2027 event is unsettled) | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `v2/event/2027aaa.{h}`, `v2/event/2027bbb.{h}` (the season part's windows say both are settled: no probe) | none | none; after: `live/team_years/2027.part=0`, `manifest` |
 | `team-254-2024` | `manifest`, `hist/{e}/team/254/2024` (the team-year file holds the team; `team/254` is read only when it cannot be read) | none | none; after: `manifest` |
 | `event-2027aaa`, `match-2027aaa_qm1` | `live/event/2027aaa`, `manifest` | none | `live/event/2027aaa` |

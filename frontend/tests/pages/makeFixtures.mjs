@@ -223,9 +223,13 @@ function filesAt(v) {
   gone.team_year = { ...gone.team_year, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
   files[`team/${GONE_TEAM}/2024`] = gone;
 
-  files["teams/all"] = recorded("teams-all").map((t) =>
-    t.team === 254 ? { ...t, name: `${t.name} ${MARK[v]}` } : t
-  );
+  files["teams/all"] = [
+    ...recorded("teams-all").map((t) =>
+      t.team === 254 ? { ...t, name: `${t.name} ${MARK[v]}` } : t
+    ),
+    // Listed (it has a team page), inactive, and its team/{n} is not in the bucket.
+    { team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}`, active: false },
+  ];
   files["events/all"] = [
     ...Object.keys(EVENTS).map((key) => ({ key, name: events[key].event.name })),
     { key: "2024casj", name: files["event/2024casj"].event.name },
