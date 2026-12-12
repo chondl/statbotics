@@ -2,10 +2,17 @@
 
 import React from "react";
 
-import { ResponsiveLine } from "@nivo/line";
+import dynamic from "next/dynamic";
 
 import { round } from "../../utils";
 import { LineData } from "./shared";
+
+// The chart library loads when a line chart is first drawn, not with the page: the team
+// and Compare pages' code then holds no chart code, so another page's prefetch of their
+// code (next/link) fetches none either.
+const ResponsiveLine = dynamic(() => import("@nivo/line").then((m) => m.ResponsiveLine), {
+  ssr: false,
+});
 
 const LineChart = ({
   data,

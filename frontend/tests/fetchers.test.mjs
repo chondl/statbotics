@@ -298,6 +298,29 @@ test("prefetch fetches the resolved bytes and parses nothing", async () => {
   assert.deepEqual(w.foreign, []);
 });
 
+test("a past season's prefetch never asks for the index itself: it uses the browser's copy unless the reader holds a current one", async () => {
+  const w = fakeWorld();
+  await w.reader.prefetch("team_years/2019");
+  assert.deepEqual(
+    w.calls.map((c) => [c.key, c.init]),
+    [
+      ["manifest.bin", undefined],
+      ["hist/2/team_years/2019.bin", undefined],
+    ],
+    "the index through the browser's ordinary cache"
+  );
+  // A current index held by the reader is used as it is.
+  await w.reader.read("events/2027");
+  const before = w.calls.length;
+  await w.reader.prefetch("team_years/2019");
+  assert.deepEqual(w.calls.slice(before).map((c) => c.key), ["hist/2/team_years/2019.bin"]);
+  // The current and trailing seasons resolve with a current index, as every read does.
+  w.advance(61_000);
+  await w.reader.prefetch("team_years/2026");
+  const index = w.calls.filter((c) => c.key === "manifest.bin");
+  assert.deepEqual(index.at(-1).init, { cache: "no-cache" });
+});
+
 test("live years are the current year and the trailing year", async () => {
   const w = fakeWorld();
   assert.equal(await w.reader.isLiveYear(CURR), true);
