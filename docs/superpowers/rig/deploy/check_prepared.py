@@ -9,7 +9,9 @@ and checks
   * for one settled event of a live year, that its live address answers 404 twice, and
     prints the `cf-cache-status` of the second answer (how Cloudflare caches the 404);
   * the top-100 file of every past and trailing season;
-  * for every season with icon files, each sheet index and its sheet.
+  * for every season with icon files, each sheet index and its sheet;
+  * that every team `teams/all` lists has `team/{n}` in its team part file, and that a
+    sample of those files answers.
 
 Prints one line per miss and exits 1 on any. Usage:
 
@@ -31,6 +33,7 @@ FIRST_YEAR = 2002
 NO_SEASON = {2021}  # no season was played
 HOUR_MS = 3600 * 1000
 TOP100 = "team_years/{y}.limit=100.metric=epa"
+TEAM_SAMPLE = 20  # team/{n} files read, spread over the listed teams
 
 
 def event_window(start_date, end_date):
@@ -172,6 +175,33 @@ def check(get, data, curr, now_ms, first_year=FIRST_YEAR, say=print, workers=16)
         sheets.append((f"{data}/{index['sheet']}.webp", 200))
     want(sheets, method="HEAD")
     say(f"{len(with_icons)} team part(s) with icon files in {len({y for y, _ in with_icons})} season(s)")
+
+    # Every team teams/all lists has a team page, so its team/{n} in its team part file
+    # (inactive teams too); a sample of those files must answer.
+    u = url(blobs["teams/all"]) if blobs.get("teams/all") else None
+    status, _, body = get(u) if u else (0, {}, b"")
+    if status != 200:
+        miss(u or "teams/all", f"answers {status}" if u else "not in the index")
+        return misses
+    listed = sorted({int(t["team"]) for t in decode(body)})
+    part_keys = manifest.get("team_parts") or {}
+    part_blobs = {}
+    for s, (st, _, b) in zip(TEAM_PART_STARTS, want([(url(part_keys.get(str(s), "")), 200) for s in TEAM_PART_STARTS])):
+        part_blobs[s] = (decode(b).get("blobs") or {}) if st == 200 else {}
+    found, absent = {}, []
+    for n in listed:
+        start = max(s for s in TEAM_PART_STARTS if s <= n % 65536)
+        key = part_blobs[start].get(f"team/{n}")
+        if key:
+            found[n] = key
+        else:
+            absent.append(n)
+    if absent:
+        miss("team/{n}", f"{len(absent)} of {len(listed)} listed team(s) have none, e.g. "
+             + ", ".join(map(str, absent[:10])))
+    step = max(1, len(listed) // TEAM_SAMPLE)
+    want([(url(found[n]), 200) for n in listed[::step] if n in found])
+    say(f"{len(listed)} listed team(s), {len(found)} with team/{{n}}")
     return misses
 
 

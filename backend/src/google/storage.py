@@ -279,10 +279,19 @@ def _team_render_set(
     only change when the team's current-year TeamYear or its team row changed
     since cycle start, or when it was never published. Correctness rule: a
     blob must NEVER be stale — when a baseline is missing, render.
+
+    Every team in ``teams/all`` has a team page, so every listed team gets a
+    team/{num}, inactive teams included: a page reads only static files, and a
+    team with no record in the current season still has its years. A listed
+    team never published is rendered on any cycle; a full rebuild renders
+    every listed team (it follows a past season's reprocess, the one change
+    an inactive team's blob can see), and the digest skip uploads only the
+    blobs that changed.
     """
+    unpublished = {num for num in teams_by_num if f"team/{num}" not in prev_blobs}
     if orig_ty is None:
-        # Full rebuild: no baseline, render every current-year team.
-        return set(curr_ty)
+        # Full rebuild: no baseline, render every current-year and listed team.
+        return set(curr_ty) | set(teams_by_num)
 
     # Candidates span orig teams too: a team whose current-year TeamYear was
     # removed (e.g. TBA registration removal) must re-render to drop the year
@@ -293,9 +302,9 @@ def _team_render_set(
         # No team-row baseline (e.g. a partial cycle whose snapshot read
         # failed and fell back to DB team rows): cannot prove any team row
         # unchanged, so render every candidate.
-        return candidates
+        return candidates | unpublished
 
-    render: Set[int] = set()
+    render: Set[int] = set(unpublished)
     for num in candidates:
         if (
             f"team/{num}" not in prev_blobs  # never published

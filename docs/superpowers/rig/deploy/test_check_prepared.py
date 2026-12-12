@@ -25,9 +25,13 @@ def world(now_trailing_live=True):
         2026: [{"key": "2026ccc", "start_date": "2026-12-12", "end_date": "2026-12-12"}],
     }
     blobs = {"events/2027": "v2/events/2027.aa", "events/2026": "v2/events/2026.bb",
-             "team_years/2026.limit=100.metric=epa": "v2/team_years/2026.limit=100.metric=epa.cc"}
+             "team_years/2026.limit=100.metric=epa": "v2/team_years/2026.limit=100.metric=epa.cc",
+             "teams/all": "v2/teams/all.dd"}
+    # Listed teams, 6631 inactive: each has team/{n} in its team part file.
+    teams = [1, 254, 1001, 6631, 66140]
+    team_parts = {str(s): f"v2/manifest/teams/{s}.ee" for s in STARTS}
     manifest = {"schema": 2, "hist_epoch": 1, "hist_epochs": {"2024": 3}, "blobs": blobs,
-                "trailing_year": 2026 if now_trailing_live else None}
+                "trailing_year": 2026 if now_trailing_live else None, "team_parts": team_parts}
     if not now_trailing_live:
         manifest["hist_epochs"]["2026"] = 2
     w = {f"{DATA}/manifest.bin": (200, {}, z(manifest)),
@@ -43,6 +47,14 @@ def world(now_trailing_live=True):
          f"{DATA}/hist/2/team_years/2026.limit=100.metric=epa.bin": (200, {}, b"")}
     for s in STARTS:
         w[f"{DATA}/live/team_years/2027.part={s}.bin"] = (200, {}, b"")
+    w[f"{DATA}/v2/teams/all.dd.bin"] = (200, {}, z([{"team": t, "name": "x"} for t in teams]))
+    part_blobs = {s: {} for s in STARTS}
+    for t in teams:
+        start = max(s for s in STARTS if s <= t % 65536)
+        part_blobs[start][f"team/{t}"] = f"v2/team/{t}.ff"
+        w[f"{DATA}/v2/team/{t}.ff.bin"] = (200, {}, b"")
+    for s in STARTS:
+        w[f"{DATA}/v2/manifest/teams/{s}.ee.bin"] = (200, {}, z({"start": s, "blobs": part_blobs[s]}))
     # 2027 has icon files for two parts; 2025 for one; 2024 and 2026 none.
     for y, s in [(2027, 0), (2027, 1000), (2025, 0)]:
         sheet = f"icon_sheets/{y}/{s}.0123456789ab"
@@ -111,6 +123,22 @@ class CheckPrepared(unittest.TestCase):
         self.assertEqual(len(misses), 2)
         self.assertTrue(any("icon_sheets/2027/1000.bin" in m for m in misses))
         self.assertTrue(any("icon_sheets/2025/0.0123456789ab.webp" in m for m in misses))
+
+    def test_a_listed_team_without_its_team_file_is_a_miss(self):
+        w = world()
+        part = f"{DATA}/v2/manifest/teams/6000.ee.bin"
+        w[part] = (200, {}, z({"start": 6000, "blobs": {}}))
+        misses, _ = run(w)
+        self.assertEqual(len(misses), 1)
+        self.assertIn("1 of 5 listed team(s)", misses[0])
+        self.assertIn("6631", misses[0])
+
+    def test_a_sampled_team_file_that_does_not_answer_is_a_miss(self):
+        w = world()
+        del w[f"{DATA}/v2/team/254.ff.bin"]
+        misses, _ = run(w)
+        self.assertEqual(len(misses), 1)
+        self.assertIn("v2/team/254.ff.bin", misses[0])
 
     def test_after_the_trailing_close_the_trailing_season_is_past(self):
         self.assertEqual(cp.trailing_close_ms(2026), 1798444800000)
