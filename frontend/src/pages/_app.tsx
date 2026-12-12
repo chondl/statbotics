@@ -6,7 +6,6 @@ import type { AppProps } from "next/app";
 import Head from "next/head";
 import Image from "next/image";
 import Link from "next/link";
-import Script from "next/script";
 
 import Navbar from "../pagesContent/navbar";
 import "../styles/globals.css";
@@ -31,23 +30,6 @@ export default function RootLayout({ Component, pageProps }: AppProps) {
         {/* Favicon */}
         <link rel="icon" href="/favicon.ico" />
       </Head>
-      <Script
-        id="google"
-        async
-        src="https://www.googletagmanager.com/gtag/js?id=G-JD14NTTG5M"
-        strategy="afterInteractive"
-      />
-      <Script
-        id="gtag"
-        strategy="afterInteractive"
-        dangerouslySetInnerHTML={{
-          __html: `window.dataLayer = window.dataLayer || [];
-            function gtag(){dataLayer.push(arguments);}
-            gtag('js', new Date());
-            gtag('config', 'G-JD14NTTG5M', { page_path: window.location.pathname });
-          `,
-        }}
-      />
       <div className="min-h-screen flex flex-col bg-white text-gray-800">
         <Navbar />
         <Component {...pageProps} />

@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
-import { DATA_ORIGIN, OUT_DIR, SITE_ORIGIN, listed, suite } from "./suite.mjs";
+import { DATA_ORIGIN, OUT_DIR, SITE_ORIGIN, analyticsSeen, listed, suite } from "./suite.mjs";
 
 const S = await suite();
 const k = (path, state = "A") => S.fx.keyOf(state, path);
@@ -424,12 +424,11 @@ test("a semi-warm load within 4 hours sends no document request", async () => {
   }
 });
 
-// Requests a page makes to other addresses that are not reads of data: the analytics
-// script, the robot photos from The Blue Alliance (the photo helper in src/utils.tsx), a
-// match's video, and the match schedules the Simulation tab reads. None of them reaches
-// anything in the suite: no host name but 127.0.0.1 resolves in its browser.
+// Requests a page makes to other addresses that are not reads of data: the robot photos
+// from The Blue Alliance (the photo helper in src/utils.tsx), a match's video, and the
+// match schedules the Simulation tab reads. None of them reaches anything in the suite:
+// no host name but 127.0.0.1 resolves in its browser. The site has no analytics script.
 const NOT_DATA = [
-  /^https:\/\/www\.googletagmanager\.com\/gtag\/js\?/,
   /^https:\/\/www\.thebluealliance\.com\/api\/v3\/team\/frc\w+\/media\/\d{4}$/,
   /^https:\/\/www\.youtube\.com\/embed\//,
   /^https:\/\/raw\.githubusercontent\.com\/Team254\/cheesy-arena\/main\/schedules\//,
@@ -456,4 +455,10 @@ test("no request leaves the two fake addresses", async () => {
       await pg.close();
     }
   }
+});
+
+// Last in the run (requests.test.mjs is the last file): no page any test opened, in any
+// file, asked Google Analytics for anything.
+test("no page asks Google Analytics for anything", () => {
+  assert.deepEqual(analyticsSeen, [], "requests to Google Analytics");
 });

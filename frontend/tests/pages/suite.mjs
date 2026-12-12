@@ -21,6 +21,10 @@ const SETTLE_LIMIT_MS = 5000;
 // (their own tests are in firstLoad.test.mjs).
 export const isIconRequest = (path) => /^(icons|icon_sheets)\//.test(path);
 
+// Every request to Google Analytics from any page any test opens (the site has none).
+export const analyticsSeen = [];
+const ANALYTICS = /^https?:\/\/([a-z0-9-]+\.)*(googletagmanager|google-analytics)\.com\//;
+
 function checkExport() {
   const app = existsSync(`${OUT_DIR}/_next/static/chunks/pages`)
     ? readdirSync(`${OUT_DIR}/_next/static/chunks/pages`).find((f) => f.startsWith("_app-"))
@@ -71,6 +75,7 @@ async function openPage({ data, site, browser }) {
   const page = await context.newPage();
   page.on("request", (req) => {
     const url = req.url();
+    if (ANALYTICS.test(url)) analyticsSeen.push(url);
     if (url.startsWith(DATA_ORIGIN + "/")) pageRequests.push(url.slice(DATA_ORIGIN.length + 1));
     else if (
       !url.startsWith(SITE_ORIGIN + "/") &&
