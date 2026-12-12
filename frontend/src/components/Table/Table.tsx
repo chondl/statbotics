@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Select from "react-select";
 
 import {
@@ -28,6 +28,8 @@ const Table = ({
   sorting: outerSorting,
   setSorting: setOuterSorting,
   rowsPerPage = DEFAULT_ROWS_PER_PAGE,
+  morePages = false,
+  onPagePast,
 }: {
   data: any[];
   columns: ColumnDef<any, any>[];
@@ -41,8 +43,14 @@ const Table = ({
   setSorting?: OnChangeFn<SortingState>;
   // Rows shown at first; the Rows / Page menu still offers every size.
   rowsPerPage?: number;
+  // `data` is the first rows of a longer list: the last page's ">" asks for the rest
+  // (`onPagePast`) and the page after it is shown once the rows arrive.
+  morePages?: boolean;
+  onPagePast?: () => void;
 }) => {
   const [innerSorting, setInnerSorting] = useState<SortingState>([]);
+  // The page asked for past the rows held, until they arrive.
+  const pendingPage = useRef<number | null>(null);
   const sorting = outerSorting ?? innerSorting;
   const setSorting = setOuterSorting ?? setInnerSorting;
 
@@ -66,6 +74,27 @@ const Table = ({
   const pageIndex = table.getState().pagination.pageIndex;
   const pageSize = table.getState().pagination.pageSize;
   const numRows = data.length;
+  const canPagePast = morePages && !!onPagePast;
+  const canNext = table.getCanNextPage() || canPagePast;
+
+  const nextPage = () => {
+    if (table.getCanNextPage()) {
+      table.nextPage();
+    } else if (canPagePast) {
+      pendingPage.current = pageIndex + 1;
+      onPagePast?.();
+    }
+  };
+
+  // New rows reset the table to its first page (the table's own rule, run after the
+  // render); the page asked for is shown after that.
+  useEffect(() => {
+    const target = pendingPage.current;
+    if (target === null || table.getPageCount() <= target) return;
+    pendingPage.current = null;
+    const timer = window.setTimeout(() => table.setPageIndex(target), 0);
+    return () => window.clearTimeout(timer);
+  }, [data, table]);
 
   const pageOptions: any = [
     { value: 10, label: 10 },
@@ -167,7 +196,7 @@ const Table = ({
             <div>{`${pageIndex * pageSize + 1} - ${Math.min(
               (pageIndex + 1) * pageSize,
               numRows
-            )} of ${numRows}`}</div>
+            )} of ${numRows}${canPagePast ? "+" : ""}`}</div>
           </span>
           <div>
             <button
@@ -183,10 +212,10 @@ const Table = ({
             <button
               className={classnames(
                 "border rounded py-1 px-2",
-                !table.getCanNextPage() ? "opacity-50" : ""
+                !canNext ? "opacity-50" : ""
               )}
-              onClick={() => table.nextPage()}
-              disabled={!table.getCanNextPage()}
+              onClick={nextPage}
+              disabled={!canNext}
             >
               {">"}
             </button>
