@@ -136,6 +136,19 @@ export async function readImageBlob(url: string): Promise<Blob | null> {
   }
 }
 
+// Whether an image at the data address loads: its bytes are read into the browser's cache,
+// so a CSS background of the same address that follows uses them.
+export async function probeImage(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return false;
+    await res.arrayBuffer();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
 // The connection hint and head script that _document.tsx puts in the HTML's head.
 export function earlyHead(): { preconnect: string; script: string } {
   return {

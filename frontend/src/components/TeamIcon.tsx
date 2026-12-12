@@ -1,10 +1,9 @@
 "use client";
 
-import Image from "next/image";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { teamPartStart } from "../api/core/teamParts";
-import { iconImageUrls, loadSheetIndex, peekSheetIndex } from "../api/icons";
+import { iconImageUrls, loadSheetIndex, peekSheetIndex, sheetProbes } from "../api/icons";
 import { iconSheetUrl } from "../api/storage";
 import { readJson, writeJson } from "../utils/safeStorage";
 import {
@@ -146,18 +145,25 @@ export function useShowTeamIcons(): [boolean, (value: boolean) => void] {
 
 // The icon square: the team's cell of the season's sheet, drawn with CSS. Without a size
 // it is 16 pixels on a phone and 20 on a computer.
-// A sheet image that fails to load leaves the placeholder tile, whatever the icon's kind:
-// a hidden image of the same address (one request with the CSS background) reports the
-// failure, which CSS cannot.
+// Until its sheet image has loaded, and when it fails to load, the icon is the placeholder
+// tile, whatever its kind: one probe per sheet address (sheetProbes) tells every icon of
+// that sheet, which CSS cannot, and puts the image in the browser's cache for the CSS.
 export function TeamIcon({ team, year, size }: { team: number; year: number; size?: 16 | 20 | 40 }) {
   const cell = iconCell(useSheetIndex(team, year), team);
   const wide = useSyncExternalStore(subscribeWide, wideNow, wideOnServer);
   const px = size ?? (wide ? 20 : 16);
   const sheetUrl = cell ? iconSheetUrl(cell.sheet) : null;
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const failed = sheetUrl !== null && failedUrl === sheetUrl;
-  const drawn = cell && !failed ? cell : null;
-  const tile = iconTile(cell, failed);
+  const load = useSyncExternalStore(
+    sheetProbes.subscribe,
+    () => (sheetUrl ? sheetProbes.state(sheetUrl) : undefined),
+    () => undefined
+  );
+  useEffect(() => {
+    if (sheetUrl) sheetProbes.ensure(sheetUrl);
+  }, [sheetUrl, load]);
+  const loaded = load === "loaded";
+  const drawn = cell && loaded ? cell : null;
+  const tile = iconTile(cell, !loaded);
   const style: React.CSSProperties = {
     backgroundColor: tile ?? undefined,
     boxShadow: drawn && !drawn.white ? undefined : "inset 0 0 0 1px rgba(0,0,0,.08)",
@@ -176,19 +182,7 @@ export function TeamIcon({ team, year, size }: { team: number; year: number; siz
         (size ? "" : " w-4 h-4 md:w-5 md:h-5")
       }
       style={style}
-    >
-      {sheetUrl && !failed ? (
-        <Image
-          src={sheetUrl}
-          alt=""
-          width={1}
-          height={1}
-          loading="eager"
-          hidden
-          onError={() => setFailedUrl(sheetUrl)}
-        />
-      ) : null}
-    </span>
+    />
   );
 }
 

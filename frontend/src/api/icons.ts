@@ -1,8 +1,8 @@
-import { SheetIndex, makeCrop, makeIconImages } from "../components/teamIconLookup";
+import { SheetIndex, makeCrop, makeIconImages, makeSheetProbes } from "../components/teamIconLookup";
 import { RETRY_FAILED_MS, makePartCache } from "./core/failedReads";
 import { paths } from "./core/paths";
 import { teamPartStart } from "./core/teamParts";
-import { iconSheetUrl, readFixed, readImageBlob } from "./storage";
+import { iconSheetUrl, probeImage, readFixed, readImageBlob } from "./storage";
 
 // Sheet indexes kept in memory for the visit. The browser's own cache keeps them for a
 // day (Cache-Control max-age=86400) and the sheets for a year, so a new visit reads them
@@ -47,6 +47,13 @@ const images = makeIconImages<ImageBitmap>({
       createObjectURL: (blob) => URL.createObjectURL(blob),
     })(bitmap, r),
   release: (bitmap) => bitmap.close(),
+  now: () => Date.now(),
+  retryMs: RETRY_FAILED_MS,
+});
+
+// Each sheet image's load, probed once per address for every icon on the page.
+export const sheetProbes = makeSheetProbes({
+  probe: probeImage,
   now: () => Date.now(),
   retryMs: RETRY_FAILED_MS,
 });

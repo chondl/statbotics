@@ -73,11 +73,50 @@ export function cropRect(cell: IconCell): { sx: number; sy: number; sw: number; 
   return { sx: cell.col * cell.size, sy: cell.row * cell.size, sw: cell.size, sh: cell.size };
 }
 
-// The tile color behind an icon: the placeholder for none or for a sheet image that
-// failed to load, the dark tile for white icons, nothing otherwise.
-export function iconTile(cell: { white: boolean } | null, failed: boolean = false): string | null {
-  if (!cell || failed) return PLACEHOLDER_TILE;
+// The tile color behind an icon: the placeholder for none or while its sheet image is not
+// loaded (on its way, or failed), the dark tile for white icons, nothing otherwise.
+export function iconTile(cell: { white: boolean } | null, notLoaded: boolean = false): string | null {
+  if (!cell || notLoaded) return PLACEHOLDER_TILE;
   return cell.white ? DARK_TILE : null;
+}
+
+export type SheetLoad = "loading" | "loaded" | "failed";
+
+// Whether each sheet image has loaded, probed once per sheet address for every icon on the
+// page; icons subscribe to the result. A failure stands for retryMs, then the next icon
+// that asks probes again. The probe comes in as an argument.
+export function makeSheetProbes(deps: {
+  probe: (url: string) => Promise<boolean>;
+  now: () => number;
+  retryMs: number;
+}) {
+  const states = new Map<string, { state: SheetLoad; at: number }>();
+  const listeners = new Set<() => void>();
+  const tell = () => listeners.forEach((fn) => fn());
+
+  return {
+    state(url: string): SheetLoad | undefined {
+      return states.get(url)?.state;
+    },
+    ensure(url: string): void {
+      const s = states.get(url);
+      if (s && (s.state !== "failed" || deps.now() - s.at < deps.retryMs)) return;
+      states.set(url, { state: "loading", at: deps.now() });
+      deps
+        .probe(url)
+        .catch(() => false)
+        .then((ok) => {
+          states.set(url, { state: ok ? "loaded" : "failed", at: deps.now() });
+          tell();
+        });
+    },
+    subscribe(fn: () => void): () => void {
+      listeners.add(fn);
+      return () => {
+        listeners.delete(fn);
+      };
+    },
+  };
 }
 
 type Rect = { sx: number; sy: number; sw: number; sh: number };

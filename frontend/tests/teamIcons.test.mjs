@@ -9,6 +9,7 @@ import {
   cellStyle,
   iconCell,
   iconTile,
+  makeSheetProbes,
   showTeamIcons,
   teamOfOption,
 } from "../src/components/teamIconLookup.ts";
@@ -101,4 +102,56 @@ test("Show team icons: on unless the stored value is false", () => {
   assert.equal(showTeamIcons(undefined), true);
   assert.equal(showTeamIcons("false"), true);
   assert.equal(showTeamIcons(null), true);
+});
+
+function probeWorld(answers) {
+  const asked = [];
+  let clock = 1000;
+  const pending = [];
+  const probes = makeSheetProbes({
+    probe: (url) => {
+      asked.push(url);
+      return new Promise((r) => pending.push(() => r(answers(url))));
+    },
+    now: () => clock,
+    retryMs: 30_000,
+  });
+  const answerAll = async () => {
+    while (pending.length) pending.shift()();
+    await new Promise((r) => setImmediate(r));
+  };
+  return { probes, asked, answerAll, advance: (ms) => (clock += ms) };
+}
+
+test("one probe per sheet address, however many icons ask; icons hear the result", async () => {
+  const { probes, asked, answerAll } = probeWorld(() => true);
+  let heard = 0;
+  const off = probes.subscribe(() => (heard += 1));
+  assert.equal(probes.state(SHEET_URL), undefined);
+  for (let i = 0; i < 100; i++) probes.ensure(SHEET_URL);
+  assert.equal(probes.state(SHEET_URL), "loading");
+  assert.deepEqual(asked, [SHEET_URL]);
+  await answerAll();
+  assert.equal(probes.state(SHEET_URL), "loaded");
+  assert.ok(heard >= 1);
+  probes.ensure(SHEET_URL);
+  assert.deepEqual(asked, [SHEET_URL]);
+  off();
+});
+
+test("a sheet image that fails to load is failed for the retry interval, then probed again", async () => {
+  const { probes, asked, answerAll, advance } = probeWorld(() => false);
+  probes.ensure(SHEET_URL);
+  await answerAll();
+  assert.equal(probes.state(SHEET_URL), "failed");
+  probes.ensure(SHEET_URL);
+  assert.equal(asked.length, 1);
+  advance(30_000);
+  probes.ensure(SHEET_URL);
+  assert.equal(asked.length, 2);
+  // A probe that throws is a failure too.
+  const t = makeSheetProbes({ probe: () => Promise.reject(new Error("offline")), now: () => 0, retryMs: 1 });
+  t.ensure(SHEET_URL);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(t.state(SHEET_URL), "failed");
 });
