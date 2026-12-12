@@ -369,3 +369,65 @@ Every after-run drew in over 250 ms cold at +100 ms and under 250 ms on repeat.
 - **Teams with no season.** 89 listed teams have a record with no season (0, 2, 3, 12, 18,
   1074 and most teams numbered about 11,700 to 12,550, 2027 rookies); `/team/12` and
   `/team/18` say "Team not found", as before Ship 3.
+
+## 9. Intent reads: the three-arm measurement and the live checks
+
+For section 7 of [after-the-build.md](after-the-build.md#7-intent-reads-ship-4). Ship 4:
+`make ship` Sat 12-12 09:40:52 to 09:44:16 PT, build `KjNTR9B5bPxvcMOBeNNm3`; record in
+[ship4-record.md](../../plans/2026-12-11-page-load-performance/ship4-record.md).
+
+**How the runs were made.** [harness/after/intent.js](harness/after/intent.js), `node
+harness/after/intent.js run 12 ship4`, Sat 12-12 09:51:09 to 09:59:14 PT, one browser, one
+move at a time; one-minute load 0.30 before, 0.70 after, against a limit of 8 CPUs.
+Records: `harness/after/data/intent-ship4/` (not in git), 72 files; `node
+harness/after/intent.js summary ship4` prints the figures below. Per move:
+
+- a new browser context (empty cache and store), a cold load of the source page, content
+  drawn and 1.5 s more; then the real mouse, from a rest point off every link, scrolled the
+  link to the middle of the view, waited 400 ms, moved onto the link in one step, waited the
+  arm's rest, pressed and released. Content drawn is the harness's (`initscript.js`, the
+  team and event predicates of `scenarios.js`), timed from the click event.
+- A move to a team page starts on an event page and takes a team link of that season; a
+  move to an event page starts on the page of a team at another event and takes one of its
+  other events. Events are regional or district events of 2012 to 2019, a season per move
+  in turn; no address named in any earlier campaign's records or documents, the trace
+  (2023) or earlier in this run (`harness/after/data/intent-used.json`).
+- A source page with no unused link was replaced by the next (19 times). Event arm c, slot
+  9 found none in six tries and was made up after the run (09:59:40, `ONLY=event:c
+  START_RUN=9`, `/event/2012oh`).
+- Rest measured in the page (from the link's `pointerover` to the click): arm a 4 to 24
+  ms, b 158 to 179 ms, c 308 to 340 ms.
+
+**Results.** Every data response `MISS`, every one from San Jose (SJC); each destination's
+file requested once; every page drew, with no status line and no console error.
+
+| page kind, arm | median / max | data request start, ms from the click | data request, start to end, median (range) | drawn after the data, median |
+|---|---|---|---|---|
+| team, a | 278 / 597 | −5 to 13 | 219 (143–539) | 51 |
+| team, b | 153 / 480 | −86 to −69 | 191 (155–509) | 49 |
+| team, c | 64 / 101 | −252 to −220 | 177 (144–279) | 59 |
+| event, a | 274 / 782 | −3 to 4 | 200 (157–724) | 78 |
+| event, b | 201 / 591 | −86 to −69 | 221 (171–607) | 59 |
+| event, c | 70 / 326 | −251 to −221 | 217 (138–487) | 67 |
+
+Data arrived before the click in 0 moves of arms a and b, in 10 of 12 (team) and 8 of 12
+(event) of arm c. First byte of the data, median per cell, 176 to 218 ms after the request
+began: the miss is the read from the bucket, as in the trace (132 to 446 ms to first byte
+on its misses). Per-run lists are in the
+[record](../../plans/2026-12-11-page-load-performance/ship4-record.md#9-measurement-hover-before-the-click-on-first-visits).
+
+**The trace beside it.** A Chrome trace of real use, Sat 12-12 07:25 PT, 2023 pages: team pages
+median 261 ms, maximum 461 (9 moves); event pages 244 and 511 (3 moves); the data request
+79% of the delay. The harness's click-at-once arm, 278 / 597 and 274 / 782, is the same
+case at the same location.
+
+**Live checks** (Sat 12-12 09:45 to 09:47 PT, `playwright-cli`, desktop 1400 x 1000 and
+the phone emulation `--mobile`, 360 x 732 with touch): hover 200 ms then click requested
+`hist/5/team/1492/2011` at the hover and nothing at the click; a sweep across 10 links in
+661 ms, 6 wheel steps with the pointer at rest, and 4 real touch scrolls (touch events
+every 16 ms; `pointercancel` 26 to 44 ms after `pointerdown`, 271 to 308 px scrolled)
+requested nothing; a 2 px self-scroll 20 ms into a rest did not end the dwell; a link
+three wheel steps brought under the resting pointer was read once the pointer moved 2 px
+on it; a tap drew its team page. Chromium's synthetic scroll gesture
+(`Input.synthesizeScrollGesture`) did not scroll the page in the phone emulation and so
+counted as a held touch, which requests by design.
