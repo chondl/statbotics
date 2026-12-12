@@ -180,8 +180,8 @@ class R2Mirror:
             config=Config(
                 retries={"max_attempts": 5, "mode": "standard"},
                 max_pool_connections=32,
-                # The gate's live-copy sync runs on the event loop: a silent R2
-                # must fail it in seconds, not botocore's default minute per try.
+                # A silent R2 must fail a gate tick's live-copy sync in seconds,
+                # not botocore's default minute per try.
                 connect_timeout=5,
                 read_timeout=20,
             ),

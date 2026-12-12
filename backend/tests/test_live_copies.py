@@ -3,6 +3,7 @@ copies of the unsettled events of the live years, the current season's 11
 season parts and its top-100 file, kept by ``site_store.sync_live_copies``
 after each index write and at each gate call. The clock is a test setting."""
 
+import asyncio
 import json
 import zlib
 from datetime import datetime, timezone
@@ -378,6 +379,24 @@ def test_a_failed_record_read_at_the_gate_is_logged_and_reported_not_raised(
     assert gate.get("/v3/site/update_curr_year").json()["reason"] == "idle"
     assert "LIVE COPIES FAILED" in capsys.readouterr().out
     assert "R2 read timed out" in site_store.live_copies_error
+
+
+def test_the_gate_syncs_off_the_event_loop(rig, mirror, gate, monkeypatch):
+    # A slow R2 must hold a worker thread, never the loop that answers the API.
+    seen = []
+
+    def sync(read_manifest):
+        try:
+            asyncio.get_running_loop()
+            seen.append("event loop")
+        except RuntimeError:
+            seen.append("thread")
+        seen.append(PIPELINE_LOCK.locked())
+
+    monkeypatch.setattr(site_store, "sync_live_copies_at_gate", sync)
+    assert gate.get("/v3/site/update_curr_year").json()["reason"] == "idle"
+    assert seen == ["thread", True]
+    assert not PIPELINE_LOCK.locked()
 
 
 def test_the_r2_client_gives_up_on_a_silent_connection():

@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 from fastapi import APIRouter, BackgroundTasks, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 import src.constants as constants
@@ -294,7 +295,8 @@ def _sync_live_copies() -> None:
     window and loses it when it settles, with no publish. Skipped while a
     pipeline holds the lock (its own index write syncs). The copy record is
     read before the index (site_store.sync_live_copies_at_gate). Synchronous:
-    the held region never awaits. Never raises."""
+    the held region never awaits; the gate runs it in the threadpool, so a
+    slow R2 holds a worker thread, not the event loop. Never raises."""
     with try_hold() as held:
         if not held:
             return
@@ -315,7 +317,7 @@ async def update_curr_year_site_endpoint(
             "trailing": None,
             "chain": False,
         }
-    _sync_live_copies()
+    await run_in_threadpool(_sync_live_copies)
     # The five-minute tick between hourly probes while no event is within
     # its dates. force=1 (make update-curr-year) always probes.
     if not force and not _probe_due_now():

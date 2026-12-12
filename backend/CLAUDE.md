@@ -65,9 +65,10 @@ Never add a `/v3/site` route for a page to read.
   end of `publish_index` and at the start of every gate call
   (`_sync_live_copies` in `src/data/router.py`, under `try_hold`; it reads
   the copy record before the index, so a sync holding an index older than
-  the record loses the conditional write). The R2 client times out at 5 s
-  to connect and 20 s to read, since the gate's sync runs on the event
-  loop; a failure
+  the record loses the conditional write). The gate runs the sync in the
+  threadpool (`run_in_threadpool`), so a slow R2 never holds the event
+  loop, and the R2 client times out at 5 s to connect and 20 s to read; a
+  failure
   there is logged `LIVE COPIES FAILED` and shown in `/info`
   `LIVE_COPIES_ERROR`, never raised, and repeated by the next tick. The clock
   is `site_store._now_ms` (tests set it).
