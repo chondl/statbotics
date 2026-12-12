@@ -7,11 +7,47 @@
 //     came before or after content drawn (the redraw detector);
 //   - JSON.parse inputs of at least PARSE_MIN characters (the full season's text);
 //   - the first table's text at content drawn (tableAtDrawn);
-//   - Web Workers started.
+//   - Web Workers started;
+//   - early reads the page dropped without taking them (earlyDropped): the head script's
+//     table window.__statboticsEarly is wrapped so that a key deleted without first being
+//     read (the handover reads, then deletes; the drop only deletes) is recorded.
+// For an in-site move the test sets S.drawn to null and S.expect to the new address;
+// content drawn is then only taken at that address.
 (() => {
   if (window.top !== window) return;
   const PARSE_MIN = 20000;
-  const S = (window.__ps = { drawn: null, texts: [], parses: [], workers: [] });
+  const S = (window.__ps = {
+    drawn: null,
+    expect: null,
+    texts: [],
+    parses: [],
+    workers: [],
+    earlyDropped: [],
+  });
+
+  let early;
+  const taken = new Set();
+  Object.defineProperty(window, "__statboticsEarly", {
+    configurable: true,
+    get: () => early,
+    set(v) {
+      early =
+        v && typeof v === "object"
+          ? new Proxy(v, {
+              get(t, k, r) {
+                if (typeof k === "string") taken.add(k);
+                return Reflect.get(t, k, r);
+              },
+              deleteProperty(t, k) {
+                if (typeof k === "string" && k in t && !taken.has(k)) {
+                  S.earlyDropped.push(k.replace(/^https?:\/\/[^/]+\//, "").replace(/\.bin$/, ""));
+                }
+                return Reflect.deleteProperty(t, k);
+              },
+            })
+          : v;
+    },
+  });
 
   const main = () => document.querySelector("#__next .min-h-screen > :nth-child(2)");
   const text = () => (main() ? main().textContent || "" : "");
@@ -36,6 +72,7 @@
     const last = S.texts[S.texts.length - 1];
     if (!last || last.text !== t) S.texts.push({ text: t, afterDrawn: S.drawn !== null });
     if (S.drawn !== null) return;
+    if (S.expect && location.pathname !== S.expect) return;
     let ok = false;
     try {
       ok = drawn();

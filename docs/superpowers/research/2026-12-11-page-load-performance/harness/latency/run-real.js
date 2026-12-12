@@ -28,8 +28,10 @@ if (require.main !== module) return;
 
 const HERE = __dirname;
 const HARNESS = path.join(HERE, "..");
-const OUT = path.join(HERE, "data");
-const STATUS = path.join(HERE, "proxy-status.json");
+// PERF_LATENCY_DIR and PROXY_STATUS move the records and the status file (the
+// after-the-build runs: harness/after/latency/data).
+const OUT = process.env.PERF_LATENCY_DIR || path.join(HERE, "data");
+const STATUS = process.env.PROXY_STATUS || path.join(HERE, "proxy-status.json");
 const PORT = Number(process.env.DELAYPROXY_PORT || 18950);
 
 const [profile, ...rest] = process.argv.slice(2);
@@ -82,6 +84,7 @@ function start() {
   // 3. Records to harness/latency/data/.
   const DATA = path.join(HARNESS, "data") + path.sep;
   fs.mkdirSync(OUT, { recursive: true });
+  process.env.PERF_DATA_DIR = OUT;
   const write = fs.writeFileSync;
   fs.writeFileSync = (file, ...a) =>
     write(typeof file === "string" && file.startsWith(DATA) ? path.join(OUT, file.slice(DATA.length)) : file, ...a);

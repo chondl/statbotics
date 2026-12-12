@@ -9,7 +9,7 @@ import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { SETTLED, eventFreshness, ownWindows } from "./store.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { paths } from "./paths.ts";
+import { hasTeamYear, paths } from "./paths.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { teamPartStart } from "./teamParts.ts";
 
@@ -49,6 +49,8 @@ export async function readCurrentTeamYear(
     peek: Peek;
     // team/{n}, with the not_found rule of its fetcher.
     readTeam: (freshness: Freshness<TeamData>) => Promise<Fetched<TeamData>>;
+    // Writes a held file's hint again under the given freshness (store.rehint).
+    rehint?: (path: string, freshness: Freshness<TeamData>) => void;
   }
 ): Promise<Fetched<TeamYearData>> {
   const partPath = paths.seasonPart(year, teamPartStart(team));
@@ -80,7 +82,29 @@ export async function readCurrentTeamYear(
   }
   const teamResult = await teamP;
   if (teamResult.status !== "ok") return teamResult;
+  // team/{n} was read under the held part's windows (none on a first visit: fresh). The
+  // next load judges it by the part now in hand, so its hint follows that part; otherwise
+  // the head script would ask for the index whenever the two disagree.
+  deps.rehint?.(paths.team(team), teamFreshness(part.data));
   return { status: "ok", data: buildTeamYear(team, part.data, row, teamResult.data, events) };
+}
+
+// A past or trailing season's team page: its one data file is team/{n}/{year}, which holds
+// the team as well as its season, so team/{n} is not read for it. A team-year file exists
+// only for a season the team played, so when it cannot be read, team/{n} (which every
+// listed team has) tells the two cases apart: not_found when the team has no such season
+// or is no team, the status line when the file should exist. team/{n} failing too is the
+// status line, never a guess.
+export async function readPastTeamYear(
+  year: number,
+  teamYear: Promise<Fetched<TeamYearData>>,
+  readTeam: () => Promise<Fetched<TeamData>>
+): Promise<Fetched<TeamYearData>> {
+  const ty = await teamYear;
+  if (ty.status !== "missing") return ty;
+  const team = await readTeam();
+  if (team.status !== "ok") return team;
+  return hasTeamYear(team.data, year) ? ty : { status: "not_found" };
 }
 
 // The team's season page from its season part row, team file and event files.

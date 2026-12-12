@@ -30,7 +30,7 @@ from src.google import site_store
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
 from src.site.backend import get_noteworthy_matches, get_upcoming_matches
 from src.site.event import _read_all_events, _read_event, _read_events
-from src.site.freshness import season_windows
+from src.site.freshness import event_window, season_windows
 from src.site.match import _read_noteworthy_matches, _read_upcoming_matches
 from src.site.noteworthy import render_noteworthy
 from src.site.team import _read_all_teams, _read_team, _read_team_year
@@ -279,10 +279,19 @@ def _team_render_set(
     only change when the team's current-year TeamYear or its team row changed
     since cycle start, or when it was never published. Correctness rule: a
     blob must NEVER be stale — when a baseline is missing, render.
+
+    Every team in ``teams/all`` has a team page, so every listed team gets a
+    team/{num}, inactive teams included: a page reads only static files, and a
+    team with no record in the current season still has its years. A listed
+    team never published is rendered on any cycle; a full rebuild renders
+    every listed team (it follows a past season's reprocess, the one change
+    an inactive team's blob can see), and the digest skip uploads only the
+    blobs that changed.
     """
+    unpublished = {num for num in teams_by_num if f"team/{num}" not in prev_blobs}
     if orig_ty is None:
-        # Full rebuild: no baseline, render every current-year team.
-        return set(curr_ty)
+        # Full rebuild: no baseline, render every current-year and listed team.
+        return set(curr_ty) | set(teams_by_num)
 
     # Candidates span orig teams too: a team whose current-year TeamYear was
     # removed (e.g. TBA registration removal) must re-render to drop the year
@@ -293,9 +302,9 @@ def _team_render_set(
         # No team-row baseline (e.g. a partial cycle whose snapshot read
         # failed and fell back to DB team rows): cannot prove any team row
         # unchanged, so render every candidate.
-        return candidates
+        return candidates | unpublished
 
-    render: Set[int] = set()
+    render: Set[int] = set(unpublished)
     for num in candidates:
         if (
             f"team/{num}" not in prev_blobs  # never published
@@ -323,8 +332,13 @@ def season_lists(
     start (``team_part_start``, so a packed id sits with its team) is
     ``start``, in the season list's order, each with ``event_keys``: the
     team's events of the season, sorted. A current-season team page reads
-    its part, then the event files those keys name."""
+    its part, then the event files those keys name. ``event_windows`` maps
+    each event its rows name to that event's unsettled window (``event_window``;
+    an event without two valid dates is left out, as from ``unsettled``), so the
+    page reads an unsettled event at its live copy and a settled one through
+    the index, one request each, with no probe."""
     windows = season_windows(events)
+    window_of = {e.key: event_window(e.start_date, e.end_date) for e in events}
     full = _read_team_years(year, year_obj, team_years)
     top = _read_team_years(year, year_obj, sorted(team_years, key=lambda x: -x.epa)[:100])
 
@@ -342,11 +356,15 @@ def season_lists(
         f"team_years/{year}.limit=100.metric=epa": {**top, "unsettled": windows},
     }
     for start in TEAM_PART_STARTS:
+        keys = sorted({k for row in rows[start] for k in row["event_keys"]})
         out[f"team_years/{year}.part={start}"] = {
             "year": full["year"],
             "start": start,
             "team_years": rows[start],
             "unsettled": windows,
+            "event_windows": {
+                k: list(window_of[k]) for k in keys if window_of.get(k) is not None
+            },
         }
     return out
 

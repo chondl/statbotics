@@ -9,6 +9,7 @@ import orjson
 import src.google.storage as storage
 from src.db.models import Event, TeamEvent, TeamYear, Year
 from src.google.team_parts import TEAM_PART_STARTS
+from src.site.freshness import event_window
 from src.types.enums import EventStatus, EventType
 
 YEAR = 2027
@@ -63,6 +64,30 @@ def test_event_keys_sorted_from_the_seasons_team_events():
     # Otherwise the row is the season list's row.
     full = {r["team"]: r for r in lists()[f"team_years/{YEAR}"]["team_years"]}
     assert {k: v for k, v in rows[254].items() if k != "event_keys"} == full[254]
+
+
+def test_each_part_carries_the_window_of_every_event_its_rows_name():
+    # The current-season team page decides per event, with no extra request, whether to
+    # read its live copy (unsettled) or read it through the index (settled).
+    out = lists()
+    part0 = out[f"team_years/{YEAR}.part=0"]
+    assert part0["event_windows"] == {
+        "2027casj": [1804154400000, 1804680000000],
+        "2027cc": [1822298400000, 1822824000000],
+    }
+    assert out[f"team_years/{YEAR}.part=10000"]["event_windows"] == {
+        "2027aaa": list(event_window("2027-03-06", "2027-03-06"))
+    }
+    assert out[f"team_years/{YEAR}.part=6000"]["event_windows"] == {}
+    # The season list and top-100 file do not carry it.
+    assert "event_windows" not in out[f"team_years/{YEAR}"]
+
+
+def test_an_event_without_valid_dates_has_no_window_in_the_part():
+    year, team_years, events, team_events = objs()
+    events[0].start_date = None  # 2027casj
+    part0 = storage.season_lists(YEAR, year, team_years, events, team_events)[f"team_years/{YEAR}.part=0"]
+    assert list(part0["event_windows"]) == ["2027cc"]
 
 
 def test_a_team_with_no_season_entry_has_no_row():

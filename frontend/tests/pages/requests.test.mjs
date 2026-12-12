@@ -7,8 +7,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
-import { DATA_ORIGIN, OUT_DIR, SITE_ORIGIN, listed, suite } from "./suite.mjs";
+import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
+import { DATA_ORIGIN, OUT_DIR, SITE_ORIGIN, analyticsSeen, listed, suite } from "./suite.mjs";
 
 const S = await suite();
 const k = (path, state = "A") => S.fx.keyOf(state, path);
@@ -50,22 +50,46 @@ function scenarios() {
     {
       id: "team-254",
       path: "/team/254",
+      // The season part carries each of its events' windows: 2027aaa (unsettled) is read
+      // at its live copy only, 2027bbb (settled) through the index only. One request each,
+      // no probe, no 404, no added stage, although the season is open.
       cold: [
         `live/${SEASON}.part=0`,
         "manifest",
         part(0),
         k("team/254"),
         "live/event/2027aaa",
-        "live/event/2027bbb 404",
         k("event/2027bbb"),
       ],
       inside: [],
       warm: [`live/${SEASON}.part=0`, "manifest", "live/event/2027aaa"],
     },
     {
+      // The current season with no event unsettled at the clock: the season part's
+      // windows say every event is settled, so none is probed, and every copy is drawn
+      // at once on a later load, team/254 included (so the head script asks nothing).
+      id: "team-254-settled",
+      path: "/team/254",
+      state: "before",
+      clock: T_BEFORE,
+      cold: [
+        `live/${SEASON}.part=0`,
+        "manifest",
+        part(0, "before"),
+        k("team/254", "before"),
+        k("event/2027aaa", "before"),
+        k("event/2027bbb", "before"),
+      ],
+      inside: [],
+      warm: [],
+      warmAfter: [`live/${SEASON}.part=0`, "manifest"],
+    },
+    {
       id: "team-254-2024",
       path: "/team/254/2024",
-      ...settled(["manifest", part(0), k("team/254"), k("team/254/2024")]),
+      // The team-year file holds the team: team/254 is not read (only when the team-year
+      // file cannot be read, to tell "no such season" from a missing file).
+      ...settled(["manifest", k("team/254/2024")]),
     },
     {
       id: "event-2027aaa",
@@ -130,6 +154,10 @@ for (const sc of scenarios()) {
       );
       if (sc.warmAfter)
         assert.deepEqual(listed(cold.after, exclude), [], `${sc.id} cold: after content drawn`);
+      // Every request the head script sent is one the page takes: an early read dropped
+      // untaken is a request the page did not need (it also leaves the page's own request
+      // of the same file to be sent again).
+      assert.deepEqual(cold.dropped, [], `${sc.id} cold: early reads not taken`);
 
       const inside = await pg.load(sc.path, { clock: t + 30_000, how: "reload" });
       assert.deepEqual(
@@ -143,6 +171,7 @@ for (const sc of scenarios()) {
           [],
           `${sc.id} inside the minute: after content drawn`
         );
+      assert.deepEqual(inside.dropped, [], `${sc.id} inside the minute: early reads not taken`);
 
       const warm = await pg.load(sc.path, { clock: t + 61_000, how: "reload" });
       assert.deepEqual(
@@ -150,6 +179,7 @@ for (const sc of scenarios()) {
         [...sc.warm].sort(),
         `${sc.id} warm after the minute: before content drawn`
       );
+      assert.deepEqual(warm.dropped, [], `${sc.id} warm after the minute: early reads not taken`);
       if (sc.warmAfter) {
         assert.deepEqual(
           listed(warm.after, exclude),
@@ -199,6 +229,127 @@ test("a 404 kept from before an event started never hides current data", async (
     const live = await pg.load("/event/2027aaa", { clock: T0 + 61_000, how: "reload" });
     assert.deepEqual(listed(live.before), ["live/event/2027aaa"], "unsettled: the live copy");
     await shows("B");
+  } finally {
+    await pg.close();
+  }
+});
+
+// A probe adds a request, not a stage (D18): the versioned file's request starts while
+// the live copy's answer is still on its way. The fake holds that answer until it has
+// received the versioned request (a broken page never sends it, and the wait fails), so
+// the test reads the order in which requests start, not how long they took.
+const LIMIT_MS = 5000;
+const LIVE_BBB = "live/event/2027bbb.bin";
+
+async function versionedBeforeProbeAnswer(start) {
+  const release = S.data.hold(LIVE_BBB);
+  const versioned = S.data.received((p) => p === `${k("event/2027bbb")}.bin`, LIMIT_MS);
+  const loaded = start();
+  try {
+    await versioned;
+  } finally {
+    release();
+  }
+  const result = await loaded;
+  const live = S.data.log.findLast((e) => e.path === LIVE_BBB);
+  const ver = S.data.log.findLast((e) => e.path === `${k("event/2027bbb")}.bin`);
+  assert.ok(ver.seq < live.answeredSeq, "the versioned request started after the probe's answer");
+  return result;
+}
+
+test("a probe that gets 404 continues through the index with no added stage: cold", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    const cold = await versionedBeforeProbeAnswer(() =>
+      pg.load("/event/2027bbb", { clock: T0 })
+    );
+    assert.deepEqual(
+      listed(cold.before),
+      ["live/event/2027bbb 404", "manifest", k("event/2027bbb")].sort()
+    );
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a probe that gets 404 continues through the index with no added stage: in-site, index held", async () => {
+  // From a past-season team page, which holds the index and nothing that dates the event.
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/team/254/2024", { clock: T0 });
+    const move = await versionedBeforeProbeAnswer(() => pg.inSite("/event/2027bbb"));
+    assert.deepEqual(listed(move.before), ["live/event/2027bbb 404", k("event/2027bbb")].sort());
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a page holding the season's windows, all closed, probes no event", async () => {
+  // State "before" at T_BEFORE: no event of 2027 is unsettled.
+  S.data.use("before");
+  const pg = await S.open();
+  try {
+    // An event page first: it holds nothing that dates the event, so it probes it.
+    const event = await pg.load("/event/2027bbb", { clock: T_BEFORE });
+    assert.ok(listed(event.before).includes("live/event/2027bbb 404"));
+    // The team page reads its season part; the team's other event is read through the
+    // index beside team/254, with no probe.
+    const team = await pg.inSite("/team/254");
+    assert.deepEqual(
+      listed([...team.before, ...team.after]),
+      [`live/${SEASON}.part=0`, part(0, "before"), k("team/254", "before"), k("event/2027aaa", "before")].sort()
+    );
+    // Back to one of the team's events: the page holds it, nothing is asked.
+    const back = await pg.inSite("/event/2027aaa");
+    assert.deepEqual(listed([...back.before, ...back.after]), []);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a past-season team page of a team with no current-season record draws its season", async () => {
+  // The fixture holds the team's team-year file and no team/{n}: the page reads only its
+  // team-year file, so it draws whatever team/{n} holds. Only a real page shows that it
+  // draws, not its status line.
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    const cold = await pg.load(`/team/${GONE_TEAM}/2024`, { clock: T0 });
+    const texts = (await pg.probe()).texts.map((x) => x.text);
+    assert.ok(texts.at(-1).includes(`Gone Robotics ${MARK.A}`), "the team's season is not on screen");
+    assert.ok(!texts.some((x) => x.includes("Could not load")), "the status line was shown");
+    assert.deepEqual(
+      listed([...cold.before, ...cold.after]),
+      ["manifest", k(`team/${GONE_TEAM}/2024`)].sort(),
+      "the page reads the index and its team-year file, nothing else"
+    );
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a listed team whose team/{n} cannot be read shows the status line, not 'Team not found'", async () => {
+  // /team/{n} of a team with no current-season row reads team/{n} to find its last season.
+  // The fixture lists the team and holds no team/{n}: a missing file, so the status line.
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.setClock(T0);
+    await pg.page.goto(`${SITE_ORIGIN}/team/${GONE_TEAM}`, { waitUntil: "commit" });
+    const text = await pg.page
+      .waitForFunction(
+        () => {
+          const t = document.body.innerText;
+          return /Could not load|not found/i.test(t) ? t : null;
+        },
+        null,
+        { timeout: LIMIT_MS }
+      )
+      .then((h) => h.jsonValue());
+    assert.ok(text.includes("Could not load"), "the status line is not shown");
+    assert.ok(!/Team not found/.test(text), "a missing file was shown as 'Team not found'");
   } finally {
     await pg.close();
   }
@@ -285,12 +436,11 @@ test("a semi-warm load within 4 hours sends no document request", async () => {
   }
 });
 
-// Requests a page makes to other addresses that are not reads of data: the analytics
-// script, the robot photos from The Blue Alliance (the photo helper in src/utils.tsx), a
-// match's video, and the match schedules the Simulation tab reads. None of them reaches
-// anything in the suite: no host name but 127.0.0.1 resolves in its browser.
+// Requests a page makes to other addresses that are not reads of data: the robot photos
+// from The Blue Alliance (the photo helper in src/utils.tsx), a match's video, and the
+// match schedules the Simulation tab reads. None of them reaches anything in the suite:
+// no host name but 127.0.0.1 resolves in its browser. The site has no analytics script.
 const NOT_DATA = [
-  /^https:\/\/www\.googletagmanager\.com\/gtag\/js\?/,
   /^https:\/\/www\.thebluealliance\.com\/api\/v3\/team\/frc\w+\/media\/\d{4}$/,
   /^https:\/\/www\.youtube\.com\/embed\//,
   /^https:\/\/raw\.githubusercontent\.com\/Team254\/cheesy-arena\/main\/schedules\//,
@@ -317,4 +467,10 @@ test("no request leaves the two fake addresses", async () => {
       await pg.close();
     }
   }
+});
+
+// Last in the run (requests.test.mjs is the last file): no page any test opened, in any
+// file, asked Google Analytics for anything.
+test("no page asks Google Analytics for anything", () => {
+  assert.deepEqual(analyticsSeen, [], "requests to Google Analytics");
 });

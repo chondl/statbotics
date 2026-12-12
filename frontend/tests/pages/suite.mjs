@@ -21,6 +21,10 @@ const SETTLE_LIMIT_MS = 5000;
 // (their own tests are in firstLoad.test.mjs).
 export const isIconRequest = (path) => /^(icons|icon_sheets)\//.test(path);
 
+// Every request to Google Analytics from any page any test opens (the site has none).
+export const analyticsSeen = [];
+const ANALYTICS = /^https?:\/\/([a-z0-9-]+\.)*(googletagmanager|google-analytics)\.com\//;
+
 function checkExport() {
   const app = existsSync(`${OUT_DIR}/_next/static/chunks/pages`)
     ? readdirSync(`${OUT_DIR}/_next/static/chunks/pages`).find((f) => f.startsWith("_app-"))
@@ -71,6 +75,7 @@ async function openPage({ data, site, browser }) {
   const page = await context.newPage();
   page.on("request", (req) => {
     const url = req.url();
+    if (ANALYTICS.test(url)) analyticsSeen.push(url);
     if (url.startsWith(DATA_ORIGIN + "/")) pageRequests.push(url.slice(DATA_ORIGIN.length + 1));
     else if (
       !url.startsWith(SITE_ORIGIN + "/") &&
@@ -85,6 +90,25 @@ async function openPage({ data, site, browser }) {
   // quiet. `how`: "goto" (a navigation) or "reload".
   async function load(path, { clock, how = "goto", settle = true } = {}) {
     if (clock !== undefined) await setClock(clock);
+    return run(path, settle, async () => {
+      if (how === "reload") await page.reload({ waitUntil: "commit" });
+      else await page.goto(SITE_ORIGIN + path, { waitUntil: "commit" });
+    });
+  }
+
+  // A move inside the site, as a click on a link makes it: the page's router goes to the
+  // address with no document load, and content drawn is taken anew at that address.
+  async function inSite(path, { settle = true } = {}) {
+    return run(path, settle, () =>
+      page.evaluate((p) => {
+        window.__ps.drawn = null;
+        window.__ps.expect = p.split(/[?#]/)[0];
+        window.next.router.push(p);
+      }, path)
+    );
+  }
+
+  async function run(path, settle, go) {
     const dataMark = data.mark();
     const siteMark = site.mark();
     pageRequests = [];
@@ -99,11 +123,12 @@ async function openPage({ data, site, browser }) {
         resolve();
       };
     });
-    if (how === "reload") await page.reload({ waitUntil: "commit" });
-    else await page.goto(SITE_ORIGIN + path, { waitUntil: "commit" });
+    await go();
     await drawn;
     if (settle) await waitQuiet();
-    return readCase(dataMark, siteMark);
+    const out = readCase(dataMark, siteMark);
+    out.dropped = settle ? await page.evaluate(() => window.__ps.earlyDropped.splice(0)) : [];
+    return out;
   }
 
   let clockInstalled = false;
@@ -155,6 +180,7 @@ async function openPage({ data, site, browser }) {
     page,
     outside,
     load,
+    inSite,
     setClock,
     waitQuiet,
     probe,

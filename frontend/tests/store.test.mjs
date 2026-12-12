@@ -17,7 +17,7 @@ import {
 } from "../src/api/core/store.ts";
 import { takeEarly } from "../src/api/earlyReads.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
-import { readCurrentTeamYear, teamFileFreshness } from "../src/api/core/teamYear.ts";
+import { readCurrentTeamYear, readPastTeamYear, teamFileFreshness } from "../src/api/core/teamYear.ts";
 
 const CURR = 2027;
 const H = 3_600_000;
@@ -95,6 +95,14 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
     readLive: (p) => {
       calls.push(`live ${p}`);
       return answer(`live ${p}`, live, p);
+    },
+    // The real reader's probe asks the live copy and the index's file together
+    // (fetchers.test.mjs); here: the live copy's data when it has one, else the index's.
+    readProbe: async (p) => {
+      calls.push(`probe ${p}`);
+      const fromLive = await answer(`probe ${p}`, live, p);
+      if (fromLive.status === "ok") return { result: fromLive, address: null };
+      return { result: await answer(`probe ${p}`, index, p), address: addressOf(p) };
     },
     manifest: () => {
       calls.push("manifest");
@@ -212,11 +220,11 @@ test("a copy in memory read before its event settled is read again once it has",
   w.clock.t = Date.UTC(2027, 2, 7) + 84 * H + 1;
   w.index.set(AAA, aaa(2));
   assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(2) });
-  assert.deepEqual(w.calls, ["manifest", `live ${AAA}`, `read ${AAA}`]);
+  assert.deepEqual(w.calls, [`probe ${AAA}`, `read ${AAA}`]);
   // Now checked after it settled: the memo serves it with no request.
   w.clock.t += 24 * H;
   assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(2) });
-  assert.equal(w.calls.length, 3);
+  assert.equal(w.calls.length, 2);
 });
 
 test("the background check reads the file once and nothing else: no store read, no comparison", async () => {
@@ -240,6 +248,8 @@ test("the background check of a copy whose index address is unchanged reads and 
   assert.deepEqual(w.resolved, [BBB]);
   assert.deepEqual(w.calls, []);
   assert.deepEqual(w.sets, []);
+  // The hint is written: the copy is current, so the next load's head script asks nothing.
+  assert.equal(w.local.get(`${HINT}${BBB}`), String(Number.MAX_SAFE_INTEGER));
   // A new address (new data) is read and kept with its address.
   const v = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H, `${BBB}@${JSON.stringify(bbb(1))}`)]]) });
   v.index.set(BBB, bbb(2));
@@ -293,24 +303,112 @@ test("an event the page knows is settled is read through the index only", async 
   assert.deepEqual(w.calls, [`read ${BBB}`]);
 });
 
+// The order of the probe's own requests (live copy, index, versioned file with no added
+// stage) is the reader's: fetchers.test.mjs "a probe that gets 404 asks for the versioned
+// file as soon as the index is in hand, not after the 404".
 test("a probe that gets 404 continues through the index with no added stage", async () => {
   const w = world();
   w.index.set(BBB, bbb(1));
-  const release = w.hold(`live ${BBB}`);
-  const p = w.store.readFreshOrSettled(BBB, eventFresh);
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  assert.deepEqual(w.calls, [`probe ${BBB}`]);
   await tick();
-  // The live copy and the index were asked in the same tick, before the live copy answered.
-  assert.deepEqual(w.calls, ["manifest", `live ${BBB}`]);
-  release();
-  assert.deepEqual(await p, { status: "ok", data: bbb(1) });
-  assert.deepEqual(w.calls, ["manifest", `live ${BBB}`, `read ${BBB}`]);
+  // Kept with the address it was read from, so its background check needs only the index.
+  assert.deepEqual(w.idb.get(`v7_${BBB}`), rec(bbb(1), T0, w.addressOf(BBB)));
 });
 
 test("a probe that gets 200 draws the live copy", async () => {
   const w = world();
   w.live.set(AAA, aaa(1));
   assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
-  assert.deepEqual(w.calls, ["manifest", `live ${AAA}`]);
+  assert.deepEqual(w.calls, [`probe ${AAA}`]);
+});
+
+// Season windows that do not contain now: every event of that season is settled.
+const SHUT = [[T0 - 100 * H, T0 - 50 * H], [T0 + 50 * H, T0 + 100 * H]];
+
+test("an event of a season whose windows the page holds settled is read through the index, never probed", async () => {
+  const w = world();
+  w.live.set(PART0, { ...part0(["2027bbb"]), unsettled: SHUT });
+  w.index.set(BBB, bbb(1));
+  await w.store.readFreshOrSettled(PART0, own());
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  assert.deepEqual(w.calls, [`live ${PART0}`, `read ${BBB}`]);
+  // Home's files and the top-100 file carry the same windows.
+  for (const path of ["home/listing", "team_years/2027.limit=100.metric=epa"]) {
+    const v = world();
+    v.live.set(path, { unsettled: SHUT });
+    v.index.set(BBB, bbb(1));
+    await v.store.readFreshOrSettled(path, own());
+    await v.store.readFreshOrSettled(BBB, eventFresh);
+    assert.deepEqual(v.calls, [`live ${path}`, `read ${BBB}`], path);
+  }
+});
+
+test("open season windows: the event is read at its live copy only, and a 404 goes on through the index", async () => {
+  // The season's windows contain now, so the event is taken as unsettled: its file is
+  // transferred once (the live copy), never also through the index beside it.
+  const w = world();
+  w.live.set(PART0, part0(["2027aaa", "2027bbb"])); // OPEN contains T0
+  w.live.set(AAA, aaa(1));
+  w.index.set(BBB, bbb(1));
+  await w.store.readFreshOrSettled(PART0, own());
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  // A settled event of an open season: 404 at the live copy, then the index (a stage).
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  assert.deepEqual(w.calls, [`live ${PART0}`, `live ${AAA}`, `live ${BBB}`, `read ${BBB}`]);
+  // Windows of another season say nothing of this one: probed.
+  const v = world();
+  v.index.set("team_years/2026", { unsettled: SHUT });
+  v.index.set(BBB, bbb(1));
+  await v.store.readFreshOrSettled("team_years/2026", own());
+  await v.store.readFreshOrSettled(BBB, eventFresh);
+  assert.deepEqual(v.calls, ["read team_years/2026", `probe ${BBB}`]);
+});
+
+test("an event the season's event list dates as settled is read through the index; one it dates unsettled at its live copy", async () => {
+  const w = world();
+  w.index.set("events/2027", { events: [aaa(1).event, bbb(1).event] });
+  w.index.set(BBB, bbb(1));
+  w.live.set(AAA, aaa(1));
+  await w.store.readFreshOrSettled("events/2027", seasonEventsFreshness);
+  await w.store.readFreshOrSettled(BBB, eventFresh);
+  await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(w.calls, ["read events/2027", `read ${BBB}`, `live ${AAA}`]);
+  // An event's own dates outrank its season's windows.
+  const v = world();
+  v.live.set(PART0, part0(["2027bbb"])); // open season
+  v.index.set("events/2027", { events: [bbb(1).event] });
+  v.index.set(BBB, bbb(1));
+  await v.store.readFreshOrSettled(PART0, own());
+  await v.store.readFreshOrSettled("events/2027", seasonEventsFreshness);
+  await v.store.readFreshOrSettled(BBB, eventFresh);
+  assert.deepEqual(v.calls, [`live ${PART0}`, "read events/2027", `read ${BBB}`]);
+});
+
+test("a season part's event windows decide each event exactly: unsettled at its live copy, settled through the index", async () => {
+  // An open season (OPEN contains T0): the part's per-event windows outrank its season
+  // windows, so the settled event costs one request, no 404 and no stage.
+  const AAA_W = [Date.UTC(2027, 2, 5) - 14 * H, Date.UTC(2027, 2, 7) + 84 * H];
+  const BBB_W = [Date.UTC(2027, 1, 1) - 14 * H, Date.UTC(2027, 1, 3) + 84 * H];
+  const w = world();
+  w.live.set(PART0, { ...part0(["2027aaa", "2027bbb", "2027ccc"]), event_windows: { "2027aaa": AAA_W, "2027bbb": BBB_W } });
+  w.live.set(AAA, aaa(1));
+  w.index.set(BBB, bbb(1));
+  await w.store.readFreshOrSettled(PART0, own());
+  await w.store.readFreshOrSettled(AAA, eventFresh);
+  await w.store.readFreshOrSettled(BBB, eventFresh);
+  // An event the rows name with no window (no valid dates) is fresh by the rule.
+  await w.store.readFreshOrSettled("event/2027ccc", eventFresh);
+  assert.deepEqual(w.calls, [`live ${PART0}`, `live ${AAA}`, `read ${BBB}`, "live event/2027ccc", "read event/2027ccc"]);
+});
+
+test("readNow reads the network and never serves a stored copy", async () => {
+  // A stale stored team/{n} must not answer a question about now (past-season page).
+  const w = world({ idb: new Map([["v7_team/254", rec(teamFile(), T0 - 400 * H)]]) });
+  assert.deepEqual(await w.store.readNow("team/254"), { status: "missing", path: "team/254" });
+  w.index.set("team/254", teamFile(2));
+  assert.deepEqual(await w.store.readNow("team/254"), { status: "ok", data: teamFile(2) });
+  assert.deepEqual(w.calls, ["read team/254", "read team/254"]);
 });
 
 test("a hint without a stored copy reads the network", async () => {
@@ -318,7 +416,7 @@ test("a hint without a stored copy reads the network", async () => {
   const w = world({ local });
   w.live.set(AAA, aaa(1));
   assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
-  assert.ok(w.calls.includes(`live ${AAA}`));
+  assert.ok(w.calls.includes(`probe ${AAA}`));
 });
 
 test("no localStorage", async () => {
@@ -331,7 +429,7 @@ test("no localStorage", async () => {
   const t = world();
   t.live.set(AAA, aaa(1));
   const throwing = makeStore({
-    reader: { read: async (p) => ({ status: "missing", path: p }), readLive: async () => ({ status: "ok", data: aaa(1) }), manifest: async () => null, prefetch: async () => {} },
+    reader: { read: async (p) => ({ status: "missing", path: p }), readLive: async () => ({ status: "ok", data: aaa(1) }), readProbe: async () => ({ result: { status: "ok", data: aaa(1) }, address: null }), manifest: async () => null, prefetch: async () => {} },
     store: { get: async () => undefined, set: async () => {}, del: async () => {}, keys: async () => [] },
     hints: () => ({ setItem: () => { throw new Error("QuotaExceededError"); } }),
     now: () => T0,
@@ -420,7 +518,7 @@ test("two reads of one file make one request: at the same moment, and later whil
   assert.deepEqual(a, b);
   w.clock.t += 30_000;
   assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), a);
-  assert.equal(w.calls.filter((c) => c === `live ${AAA}`).length, 1);
+  assert.equal(w.calls.filter((c) => c === `probe ${AAA}`).length, 1);
 });
 
 test("a season's event list is fresh while one of its events is unsettled, settled otherwise", () => {
@@ -451,6 +549,7 @@ function teamDeps(store) {
     read: (p, f) => store.readFreshOrSettled(p, f),
     peek: (p) => store.peekStored(p),
     readTeam: (f) => store.readFreshOrSettled("team/254", f),
+    rehint: (p, f) => store.rehint(p, f),
   };
 }
 
@@ -471,6 +570,7 @@ test("team page: season part, then the event files; index and team file beside t
   await tick();
   // The event reads start when the part arrives, while the team file is still on its way.
   assert.deepEqual(w.calls.slice(0, 2), ["read team/254", `live ${PART0}`]);
+  // The part's windows are open: each event at its live copy only.
   assert.ok(w.calls.includes(`live ${AAA}`), w.calls.join());
   assert.ok(w.calls.includes(`live ${BBB}`), w.calls.join());
   releaseTeam();
@@ -508,6 +608,59 @@ test("team page: held event files are re-checked with the season part after the 
   assert.ok(w.calls.includes(`live ${BBB}`));
   assert.equal(r.data.team_year.epa, 2);
   assert.equal(r.data.team_events.length, 2);
+});
+
+test("team page: team/{n}'s hint follows the season part's windows, also when no part was held", async () => {
+  // A settled season: the next load draws team/{n} at once by the part's windows, so its
+  // hint must say current, or the head script asks for the index the page never uses.
+  const w = world();
+  w.live.set(PART0, { ...part0(["2027bbb"]), unsettled: SHUT });
+  w.index.set(BBB, bbb(1));
+  w.index.set("team/254", teamFile());
+  const r = await readCurrentTeamYear(254, CURR, teamDeps(w.store));
+  assert.equal(r.status, "ok");
+  await tick();
+  assert.equal(w.local.get(`${HINT}team/254`), String(T0 + 50 * H));
+  // An open season: a fresh team file, current for one minute.
+  const v = world();
+  v.live.set(PART0, part0([]));
+  v.index.set("team/254", teamFile());
+  await readCurrentTeamYear(254, CURR, teamDeps(v.store));
+  await tick();
+  assert.equal(v.local.get(`${HINT}team/254`), String(T0 + 60_000));
+});
+
+test("past-season team page: the team-year file alone; team/{n} only to explain its absence", async () => {
+  const ty = { team: { team: 6631 }, team_year: { team: 6631, year: 2024 } };
+  const ok = (data) => Promise.resolve({ status: "ok", data });
+  const missing = (path) => Promise.resolve({ status: "missing", path });
+  let teamReads = 0;
+  const readTeam = (result) => () => {
+    teamReads += 1;
+    return result;
+  };
+  // The team-year file holds the team: team/{n} is not read.
+  assert.deepEqual(await readPastTeamYear(2024, ok(ty), readTeam(ok({}))), { status: "ok", data: ty });
+  assert.equal(teamReads, 0);
+  // No team-year file: team/{n} tells "no such season" from a file that should exist.
+  const team = { team: { team: 254 }, team_years: [{ year: 2023 }] };
+  assert.deepEqual(await readPastTeamYear(2024, missing("team/254/2024"), readTeam(ok(team))), {
+    status: "not_found",
+  });
+  assert.deepEqual(await readPastTeamYear(2023, missing("team/254/2023"), readTeam(ok(team))), {
+    status: "missing",
+    path: "team/254/2023",
+  });
+  // team/{n} missing too: the status line, never a guess.
+  assert.deepEqual(
+    await readPastTeamYear(2024, missing("team/6631/2024"), readTeam(missing("team/6631"))),
+    { status: "missing", path: "team/6631" }
+  );
+  assert.deepEqual(
+    await readPastTeamYear(2024, missing("team/1/2024"), readTeam(Promise.resolve({ status: "not_found" }))),
+    { status: "not_found" }
+  );
+  assert.equal(teamReads, 4);
 });
 
 test("team/{n} is settled on a past-season team page", async () => {

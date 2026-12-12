@@ -105,6 +105,16 @@ export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Pr
   return handover.track(getStore().readFreshOrSettled<T>(path, freshness));
 }
 
+// The file as the data address gives it now: no memo, no stored copy, nothing written.
+export function readNow<T>(path: string): Promise<Fetched<T>> {
+  return getStore().readNow<T>(path);
+}
+
+// Writes the hint of a file the page holds in memory again under the given freshness.
+export function rehint<T>(path: string, freshness: Freshness<T>): void {
+  getStore().rehint<T>(path, freshness);
+}
+
 // The store's copy of a file, of any age, or null.
 export function peekStored<T>(path: string): Promise<{ data: T; fetchedAt: number } | null> {
   return getStore().peekStored<T>(path);

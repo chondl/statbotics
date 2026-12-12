@@ -120,7 +120,7 @@ whose layout the older builds read.
 |---|---|---|---|---|---|
 | `live/{path}.bin` for each path of the live set | fixed address, ETag validator, read with `cache: "no-cache"`; absent (404) when not in the live set | `public, max-age=60` | byte-identical to the version the index names | `site_store.sync_live_copies` (3.3); R2 only | event and match pages (unsettled events), current-season team page (season part, unsettled events), default Teams view (top-100), head script |
 | `live/_record.bin` (the copy record) | fixed, read by the backend only | `private, max-age=0` | `{"copies": {"event/2027casf": "v2/event/2027casf.3f9a0c1b2d4e", …}}` | `sync_live_copies` | `sync_live_copies` |
-| `team_years/{CURR}.part={start}`, 11 starts of `TEAM_PART_STARTS` | versioned in the index (`v2/…{hash}`), plus its live copy | versioned: immutable | `{"year": <year object>, "start": 4000, "team_years": [<row>…], "unsettled": [[from, until]…]}`; a row is today's `team_years` row plus `"event_keys": ["2027casf", …]` (sorted, the team's events of the season); rows in the season list's order; a team in the range with no season entry has no row | `storage.write_objs` | current-season team page |
+| `team_years/{CURR}.part={start}`, 11 starts of `TEAM_PART_STARTS` | versioned in the index (`v2/…{hash}`), plus its live copy | versioned: immutable | `{"year": <year object>, "start": 4000, "team_years": [<row>…], "unsettled": [[from, until]…], "event_windows": {"2027casf": [from, until], …}}`; a row is today's `team_years` row plus `"event_keys": ["2027casf", …]` (sorted, the team's events of the season); rows in the season list's order; a team in the range with no season entry has no row; `event_windows` maps every event the rows name to its window (2.1, `event_window`), leaving out an event without two valid dates (fresh by the rule); the page reads each such event by one request, an unsettled one at its live copy and a settled one through the index. A part without `event_windows` (written before it) is read by its season windows alone | `storage.write_objs` | current-season team page |
 | `team_years/{CURR}.limit=100.metric=epa` | as today, plus its live copy | as today | today's shape plus `"unsettled"` | `write_objs` | default Teams view, current season |
 | `team_years/{CURR}` | as today (versioned, through the index) | as today | today's shape plus `"unsettled"` | `write_objs` | Teams page (non-default view, and after an action needs it); Compare |
 | `team_years/{Y}.limit=100.metric=epa` for every past and trailing season | trailing: versioned in the index; past: `hist/{e}/…` | as today for each layout | today's top-100 shape, no `unsettled`: the season's rows that `_read_team_years` keeps, the 100 of highest `epa`, ties in input order | `storage.render_site_blobs` (so `publish_past_year` and the trailing publish) | default Teams view for that season |
@@ -243,6 +243,12 @@ export type Reader = {
                                                               // read, with the URL it read (null: none resolved)
   resolve(path: string): Promise<string | null>;              // the URL the current index gives, or null
   readLive<T>(path: string): Promise<Fetched<T>>;             // GET ${bucket}/${liveKey(path)}.bin, cache "no-cache"
+  readProbe<T>(path: string): Promise<{ result: Fetched<T>; address: string | null }>;
+                                                              // only for an event the page holds nothing about
+                                                              // live copy and index together; the versioned
+                                                              // read starts once the index is in hand unless
+                                                              // the live copy has already answered 200; a 200
+                                                              // wins and the versioned body is left unread
   readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>>;
   prefetch(path: string): Promise<void>;                      // resolve through the index and fetch the bytes
                                                               // into the browser's cache; no inflate, no parse
@@ -275,9 +281,17 @@ the store; then, when the copy is absent or past its current until, the network 
 at `now`; null without one): `"fixed"` → `reader.readLive`; for a live copy, falling back
 to `reader.readWithAddress` on `missing`; for a file at its own fixed address (`home/…`,
 `icons/…`, `icon_sheets/…`) there is no fallback, since a read without `no-cache` would take
-the browser's own copy as current; `"probe"` → `reader.readLive` and `reader.manifest()`
-started together, `reader.readWithAddress` on `missing`; `"index"` →
-`reader.readWithAddress`. A network answer is returned at once; the store write and the
+the browser's own copy as current; `"probe"` → `reader.readProbe`; `"index"` →
+`reader.readWithAddress`. An event with no held copy is treated as held when data the
+page has used says what it is, so an unsettled event's file is never transferred twice:
+its own window decides (from a season part's `event_windows`, or its dates in the season's
+event list); else its season's windows (from a season
+part, the top-100 file, the season list or home's files): none containing `now` → settled
+(index only), one containing `now` → unsettled (live copy only; a 404 there goes on
+through the index, a stage later, and the page still draws once). Only an event the page
+holds nothing about is probed. A background check that finds the
+address unchanged writes the hint. The current-season team page writes `team/{n}`'s hint
+again under the windows of the season part it read (`rehint`). A network answer is returned at once; the store write and the
 hint write are not awaited. A failed read serves a stored copy of any age, as today. The
 background check of a settled copy writes the store and the hint only, never the memo, and
 starts after the page's second idle moment (`requestIdleCallback`, else `setTimeout(0)`;

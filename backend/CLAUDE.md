@@ -72,10 +72,17 @@ Never add a `/v3/site` route for a page to read.
   there is logged `LIVE COPIES FAILED` and shown in `/info`
   `LIVE_COPIES_ERROR`, never raised, and repeated by the next tick. The clock
   is `site_store._now_ms` (tests set it).
+- **Every team in `teams/all` has its `team/{n}`**, inactive teams included
+  (`_team_render_set` in `src/google/storage.py`): any cycle renders a listed team
+  with no published `team/{n}`, and a full current-year cycle renders every listed
+  team (the digest skip uploads only changes). The rehearsal checks it against the
+  published `teams/all`, and `check_prepared.py` on the live data.
 - **Season windows**: the current season's `team_years/{CURR_YEAR}`, its
   top-100 file, its season parts and both home files carry `unsettled`
   (`season_windows`); the frontend checks the same rule against
-  `tests/data/freshness_vectors.json`.
+  `tests/data/freshness_vectors.json`. Each season part also carries
+  `event_windows`, the window (`event_window`) of every event its rows name, so the
+  current-season team page reads each event by one request with no probe.
 - Mode: `r2` with `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
   `R2_BUCKET`; `off` in production without them; `fake` (in memory,
   `site_store.FAKE`) in tests and local runs. Tests never reach Google or

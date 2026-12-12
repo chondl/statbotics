@@ -36,8 +36,14 @@ export function startFakeData(states) {
   const log = [];
   let inFlight = 0;
   let lastAt = 0;
+  // The order of events at the fake: each request gets `seq` when it is received and
+  // `answeredSeq` when its answer is sent, from one counter, so a test can tell which
+  // request started before which answer. Keys held by a test are answered when released.
+  let seq = 0;
+  const holds = new Map();
+  const waiters = [];
 
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     inFlight += 1;
     lastAt = Date.now();
     res.on("close", () => {
@@ -59,8 +65,16 @@ export function startFakeData(states) {
       method: req.method,
       status: 0,
       conditional: !!req.headers["if-none-match"],
+      seq: ++seq,
+      answeredSeq: 0,
     };
     log.push(entry);
+    res.on("finish", () => (entry.answeredSeq = ++seq));
+    for (const w of waiters.filter((w) => w.match(path))) {
+      waiters.splice(waiters.indexOf(w), 1);
+      w.resolve(entry);
+    }
+    if (holds.has(path)) await holds.get(path).promise;
     if (req.method !== "GET" && req.method !== "HEAD") {
       entry.status = 405;
       res.writeHead(405).end();
@@ -105,6 +119,36 @@ export function startFakeData(states) {
         since: (mark) => log.slice(mark),
         mark: () => log.length,
         quiet: (ms) => inFlight === 0 && Date.now() - lastAt >= ms,
+        // Holds the answers to an R2 key until the returned function is called.
+        hold(key) {
+          let release;
+          const promise = new Promise((r) => (release = r));
+          holds.set(key, { promise });
+          return () => {
+            holds.delete(key);
+            release();
+          };
+        },
+        // The log entry of the next request whose key matches, once it is received; it
+        // rejects after `limitMs` (a failure bound: a passing test never waits it out).
+        received(match, limitMs) {
+          return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+              if (waiters.includes(w)) {
+                waiters.splice(waiters.indexOf(w), 1);
+                reject(new Error(`no request matching ${match} within ${limitMs} ms`));
+              }
+            }, limitMs);
+            const w = {
+              match,
+              resolve: (entry) => {
+                clearTimeout(timer);
+                resolve(entry);
+              },
+            };
+            waiters.push(w);
+          });
+        },
         close: () => new Promise((r) => server.close(r)),
       })
     );
