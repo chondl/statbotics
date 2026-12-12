@@ -616,6 +616,18 @@ def gc_versioned_blobs(
     }
 
 
+def _top_100(season_list: Dict[str, Any]) -> Dict[str, Any]:
+    """A past or trailing season's top-100 file: the season list's 100 rows
+    of highest EPA, ties in the list's order (a stable sort)."""
+
+    def order(row: Dict[str, Any]) -> Tuple[bool, float]:
+        epa = row["epa"]["total_points"]
+        return (epa is None, -(epa or 0.0))
+
+    rows = sorted(season_list["team_years"], key=order)[:100]
+    return {"team_years": rows, "year": season_list["year"]}
+
+
 def render_site_blobs(
     year: int, objs: objs_type, teams: List[Team]
 ) -> Dict[str, bytes]:
@@ -627,6 +639,9 @@ def render_site_blobs(
     operator script rendered (DB retirement Phase 3):
 
         team_years/{year}    _read_team_years
+        team_years/{year}.limit=100.metric=epa  _top_100 (added for page
+                                               load; backfill_blobs never
+                                               rendered it)
         events/{year}        _read_events
         event/{key}          _read_event      (one per event)
         team/{num}/{year}    _read_team_year  (one per TeamYear with a
@@ -661,8 +676,10 @@ def render_site_blobs(
     for te in team_events:
         team_events_by_team[te.team].append(te)
 
+    season_list = _read_team_years(year, year_obj, team_years)
     payloads: List[Any] = [
-        (f"team_years/{year}", _read_team_years(year, year_obj, team_years)),
+        (f"team_years/{year}", season_list),
+        (f"team_years/{year}.limit=100.metric=epa", _top_100(season_list)),
         (f"events/{year}", _read_events(year_obj, events)),
         (f"noteworthy_matches/{year}", render_noteworthy(objs)),
     ]
