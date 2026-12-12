@@ -15,7 +15,7 @@ import {
 import { classnames } from "../../utils";
 import Table from "./Table";
 import { isRPColumn } from "./colorLevels";
-import { csvFor } from "./csv";
+import { csvFor, saveText } from "./csv";
 import { POSITION_TITLE, positionMap, positions, searchRows } from "./rankColumn";
 import { TableKey } from "./shared";
 
@@ -24,15 +24,14 @@ export type TableAction = "sort" | "search" | "page" | "csv";
 
 // Starts a download of `text` as the file `filename`.
 function saveCsv(text: string, filename: string) {
-  const blob = new Blob(["﻿", text], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  saveText(text, filename, {
+    makeBlob: (t) => new Blob(["﻿", t], { type: "text/csv;charset=utf-8" }),
+    makeUrl: (blob) => URL.createObjectURL(blob as Blob),
+    revokeUrl: (url) => URL.revokeObjectURL(url),
+    makeLink: () => document.createElement("a"),
+    attach: (a) => document.body.appendChild(a),
+    later: (fn, ms) => window.setTimeout(fn, ms),
+  });
 }
 
 // The # column: a display column reading each row's position from `posMap`.

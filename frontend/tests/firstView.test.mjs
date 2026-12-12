@@ -7,7 +7,7 @@ import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { csvFor } from "../src/components/Table/csv.ts";
+import { CSV_URL_KEPT_MS, csvFor, saveText } from "../src/components/Table/csv.ts";
 import { mountedTabs } from "../src/pagesContent/shared/tabsLogic.ts";
 import { isDefaultTeamsView, teamsSource } from "../src/pagesContent/teams/teamsSource.ts";
 
@@ -140,6 +140,27 @@ test("csvFor: a field missing from the first row still gets a column; no rows, n
 // --- The Teams page ---------------------------------------------------------------------
 
 const view = (query, hash = "") => ({ query, hash });
+
+test("the CSV's object address is revoked only after the download has started", () => {
+  const log = [];
+  const timers = [];
+  const a = { click: () => log.push("click"), remove: () => log.push("remove") };
+  saveText("x,y", "t.csv", {
+    makeUrl: (blob) => (log.push(`url ${blob.text}`), "blob:1"),
+    revokeUrl: (url) => log.push(`revoke ${url}`),
+    makeLink: () => a,
+    attach: () => log.push("attach"),
+    later: (fn, ms) => timers.push([fn, ms]),
+    makeBlob: (text) => ({ text }),
+  });
+  assert.equal(a.href, "blob:1");
+  assert.equal(a.download, "t.csv");
+  assert.deepEqual(log, ["url x,y", "attach", "click", "remove"]);
+  assert.equal(timers.length, 1);
+  assert.ok(timers[0][1] >= CSV_URL_KEPT_MS && CSV_URL_KEPT_MS >= 1000);
+  timers[0][0]();
+  assert.equal(log.at(-1), "revoke blob:1");
+});
 
 test("the default view draws the top 100 until an action needs the season", () => {
   assert.equal(teamsSource(view({}), null), "top");
