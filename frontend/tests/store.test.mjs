@@ -7,7 +7,14 @@ import { deflateSync, inflateSync } from "node:zlib";
 
 import { makeReader } from "../src/api/core/reader.ts";
 import { resolvePath } from "../src/api/core/resolve.ts";
-import { makeStore } from "../src/api/core/store.ts";
+import { isFresh } from "../src/api/core/freshness.ts";
+import {
+  LIVE_LIST,
+  makeStore,
+  noteworthyFreshness,
+  seasonEventsFreshness,
+  windowsOf,
+} from "../src/api/core/store.ts";
 import { takeEarly } from "../src/api/earlyReads.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
 import { readCurrentTeamYear, teamFileFreshness } from "../src/api/core/teamYear.ts";
@@ -303,6 +310,42 @@ test("a season-wide file is fresh inside its own windows", async () => {
   w.live.set(PART0, part0([], 2));
   assert.equal((await w.store.readFreshOrSettled(PART0, own())).data.n, 2);
   assert.deepEqual(w.calls, [`live ${PART0}`]);
+});
+
+test("two reads of one file make one request: at the same moment, and later while it is current", async () => {
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  const [a, b] = await Promise.all([
+    w.store.readFreshOrSettled(AAA, eventFresh),
+    w.store.readFreshOrSettled(AAA, eventFresh),
+  ]);
+  assert.deepEqual(a, b);
+  w.clock.t += 30_000;
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), a);
+  assert.equal(w.calls.filter((c) => c === `live ${AAA}`).length, 1);
+});
+
+test("a season's event list is fresh while one of its events is unsettled, settled otherwise", () => {
+  const list = (events) => ({ year: { year: 2027 }, events });
+  const during = list([aaa(1).event, bbb(1).event]);
+  const after = list([bbb(1).event]);
+  assert.equal(isFresh(windowsOf(seasonEventsFreshness, during), T0), true);
+  assert.equal(isFresh(windowsOf(seasonEventsFreshness, after), T0), false);
+  // An event without dates is left out, as in a file's `unsettled` field.
+  assert.equal(isFresh(windowsOf(seasonEventsFreshness, list([{ key: "x" }])), T0), false);
+  assert.equal(isFresh(windowsOf(seasonEventsFreshness, {}), T0), false);
+});
+
+test("Upcoming Matches and the current season's Noteworthy are fresh; other seasons' Noteworthy is settled", async () => {
+  assert.equal(isFresh(windowsOf(LIVE_LIST, []), T0), true);
+  assert.equal(isFresh(windowsOf(noteworthyFreshness(CURR, CURR), {}), T0), true);
+  assert.equal(isFresh(windowsOf(noteworthyFreshness(CURR - 1, CURR), {}), T0), false);
+  // A stored live list past its minute is not drawn: the page waits for the network.
+  const path = "upcoming_matches.limit=20.metric=predicted_time";
+  const w = world({ idb: new Map([[`v7_${path}`, rec([1], T0 - 61_000)]]) });
+  w.index.set(path, [2]);
+  assert.deepEqual(await w.store.readFreshOrSettled(path, LIVE_LIST), { status: "ok", data: [2] });
+  assert.deepEqual(w.calls, [`read ${path}`]);
 });
 
 function teamDeps(store) {

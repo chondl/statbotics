@@ -10,6 +10,7 @@ import {
   isFresh,
   isLiveYearAt,
   nextUnsettledFrom,
+  seasonWindows,
   trailingCloseMs,
 } from "../src/api/core/freshness.ts";
 
@@ -19,19 +20,8 @@ const vectors = JSON.parse(
 );
 
 // Season windows built the way a season-wide file's `unsettled` field is (contract 2.2).
-function mergeWindows(events) {
-  const ws = events
-    .map(([s, e]) => eventWindow(s, e))
-    .filter((w) => w !== null)
-    .sort((a, b) => a[0] - b[0]);
-  const out = [];
-  for (const w of ws) {
-    const last = out[out.length - 1];
-    if (last && w[0] <= last[1]) last[1] = Math.max(last[1], w[1]);
-    else out.push([w[0], w[1]]);
-  }
-  return out;
-}
+const mergeWindows = (events) =>
+  seasonWindows(events.map(([start_date, end_date]) => ({ start_date, end_date })));
 
 test("event windows match the shared vectors", () => {
   for (const v of vectors.event_windows) {

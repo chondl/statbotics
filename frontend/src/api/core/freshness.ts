@@ -41,6 +41,25 @@ export function eventWindow(
   return [start - BEFORE_MS, end + AFTER_END_DAY_MS];
 }
 
+// Season windows (contract 2.2): every event's window, sorted by start and merged when the
+// next one starts before the current one ends. An event without two valid dates is left
+// out, as the backend leaves it out of a file's `unsettled` field.
+export function seasonWindows(
+  events: { start_date?: string | null; end_date?: string | null }[]
+): UnsettledWindow[] {
+  const ws = events
+    .map((e) => eventWindow(e?.start_date, e?.end_date))
+    .filter((w): w is UnsettledWindow => w !== null)
+    .sort((a, b) => a[0] - b[0]);
+  const out: UnsettledWindow[] = [];
+  for (const w of ws) {
+    const last = out[out.length - 1];
+    if (last && w[0] <= last[1]) last[1] = Math.max(last[1], w[1]);
+    else out.push([w[0], w[1]]);
+  }
+  return out;
+}
+
 // Whether a copy with these windows is fresh at now; unknown windows (null) are fresh.
 export function isFresh(windows: UnsettledWindow[] | null, now: number): boolean {
   if (windows === null) return true;

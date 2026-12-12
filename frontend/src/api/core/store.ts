@@ -7,7 +7,7 @@ import type { Fetched } from "./fetched";
 import type { UnsettledWindow } from "./freshness";
 import type { Reader } from "./reader";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { FRESH_MS, currentUntil, eventWindow, isFresh } from "./freshness.ts";
+import { FRESH_MS, currentUntil, eventWindow, isFresh, seasonWindows } from "./freshness.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { addressFor } from "./paths.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -42,6 +42,25 @@ export const eventFreshness: Freshness<{ event: { start_date?: string; end_date?
     return w ? [w] : null;
   },
 };
+
+// A season's event list: the season windows of the events it holds (contract 2.2). It shows
+// live state (event status, current week) while one of its events is unsettled; a past
+// season's windows all lie behind now, so its list is settled.
+export const seasonEventsFreshness: Freshness<{
+  events?: { start_date?: string | null; end_date?: string | null }[];
+}> = {
+  kind: "own",
+  windows: (data) => seasonWindows(Array.isArray(data?.events) ? data.events : []),
+};
+
+// Live lists whose files hold no windows (Upcoming Matches, and Noteworthy of the current
+// season): fresh, since no file the page holds says when the season's events are settled.
+export const LIVE_LIST: { kind: "given"; windows: null } = { kind: "given", windows: null };
+
+// Noteworthy of a season: a live list for the current season, settled for every other.
+export function noteworthyFreshness(year: number, currYear: number): Freshness<unknown> {
+  return year === currYear ? LIVE_LIST : SETTLED;
+}
 
 // The record kept in the store at `v7_${path}`.
 export type StoreRecord<T> = { data: T; fetchedAt: number; checkedAt: number };

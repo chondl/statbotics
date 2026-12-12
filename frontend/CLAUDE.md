@@ -105,7 +105,10 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   missing or malformed date counts as fresh. The current season's top-100 file, season
   list, season parts and the two home files hold their windows in an `unsettled` field.
   `team/{n}` takes its season part's windows on the current-season team page and is
-  settled everywhere else; every other file is settled.
+  settled everywhere else. A season's event list `events/{year}` takes the merged windows
+  of the events it holds (`seasonWindows`). Upcoming Matches and the current season's
+  Noteworthy hold no windows and are always fresh. Every other file (`teams/all`,
+  `events/all`, everything of a past season) is settled.
 - A **fresh** copy (now inside a window) is used with no request for 60 s after it was read;
   after that the page waits for current data and draws once. A **settled** copy is drawn at
   once; after the page's next idle moment the file is checked in the background (at most
@@ -152,7 +155,9 @@ The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 `team/{n}` and the index read beside them; event files the held season part names are
 re-read together with it. Every season has a top-100 file
 `team_years/{year}.limit=100.metric=epa`; `prefetchFile` loads a file's bytes into the
-browser's cache without parsing them.
+browser's cache without parsing them. A prefetch of a season before the trailing one never
+asks for the index itself: unless the reader holds a current index, it resolves with the
+browser's own copy, so a reload inside the minute sends nothing.
 
 The reader keeps the index in memory for 60 seconds. All files are JSON compressed with
 zlib (pako-compatible), stored as `application/octet-stream` with no `Content-Encoding`;

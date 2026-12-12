@@ -92,7 +92,9 @@ none.
 | `team_years/{CURR}.limit=100.metric=epa`, `team_years/{CURR}`, `team_years/{CURR}.part={start}`, `home/listing`, `home/live` | the file's `unsettled` field |
 | `team/{n}` on the current-season team page | the season windows of that team's season part (stored or arriving); none known → fresh |
 | `team/{n}` on any other page (past or trailing season team page, Compare) | settled |
-| every other file | settled |
+| `events/{Y}` | the season windows (2.2) of the events it holds: fresh while one of them is unsettled (it shows their live state); a past season's windows all lie behind `now`, so its list is settled |
+| `upcoming_matches.*`, `noteworthy_matches/{CURR}` | none known (live lists; the files hold no windows): fresh |
+| every other file (`teams/all`, `events/all`, every file of a past season, …) | settled |
 
 ### 2.4 Shared vectors
 
