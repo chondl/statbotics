@@ -20,7 +20,29 @@ export const paths = {
   noteworthy: (year: number) => `noteworthy_matches/${year}`,
   team: (team: number) => `team/${team}`,
   teamYear: (team: number, year: number) => `team/${team}/${year}`,
+  // One of the current season's 11 season parts, by thousand team numbers.
+  seasonPart: (year: number, start: number) => `team_years/${year}.part=${start}`,
+  // The sheet index of one season's icon sheet for one team part.
+  iconSheetIndex: (year: number, start: number) => `icon_sheets/${year}/${start}`,
 };
+
+// Where a page reads a file from the network (contract 4.2): "fixed" at its live copy or
+// own address, "probe" the live copy and the index together, "index" through the index.
+export type Address = "fixed" | "index" | "probe";
+
+// heldFresh: true when the page holds a fresh copy, false a settled one, null none.
+export function addressFor(
+  path: string,
+  currYear: number,
+  now: number,
+  heldFresh: boolean | null
+): Address {
+  void path;
+  void currYear;
+  void now;
+  void heldFresh;
+  throw new Error("not built");
+}
 
 // The event a match key belongs to ("2026casj_qm3" -> "2026casj").
 export function eventKeyOfMatch(key: string): string {

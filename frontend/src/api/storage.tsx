@@ -4,6 +4,7 @@ import pako from "pako";
 import { BUCKET_URL, CURR_YEAR } from "../constants";
 import { log } from "../utils";
 import { Fetched } from "./core/fetched";
+import type { UnsettledWindow } from "./core/freshness";
 import { makeMemo } from "./core/memo";
 import { Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
@@ -99,4 +100,46 @@ async function readPreparedOnce<T>(path: string, ttlSeconds: number): Promise<Fe
 // asks the bucket whether its copy is current (`cache: "no-cache"`).
 export function readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>> {
   return getReader().readFixed<T>(path, opts);
+}
+
+// Where a file's unsettled windows come from (contract 2.3): the file holds them, or the
+// caller supplies them (null: fresh).
+export type Freshness<T> =
+  | { kind: "own"; windows: (data: T) => UnsettledWindow[] | null }
+  | { kind: "given"; windows: UnsettledWindow[] | null };
+
+// Reads a prepared file by the fresh-or-settled rule (contract 4.4).
+export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Promise<Fetched<T>> {
+  void path;
+  void freshness;
+  throw new Error("not built");
+}
+
+// The store's copy of a file, of any age, or null.
+export function peekStored<T>(path: string): Promise<{ data: T; fetchedAt: number } | null> {
+  void path;
+  throw new Error("not built");
+}
+
+// Loads a file's bytes into the browser's cache without inflating or parsing them.
+export function prefetchFile(path: string): Promise<void> {
+  void path;
+  throw new Error("not built");
+}
+
+// The address of an icon sheet image from its key in a sheet index.
+export function iconSheetUrl(sheetKey: string): string {
+  void sheetKey;
+  throw new Error("not built");
+}
+
+// An image at the data address as a Blob, or null when it cannot be read.
+export function readImageBlob(url: string): Promise<Blob | null> {
+  void url;
+  throw new Error("not built");
+}
+
+// The connection hint and head script that _document.tsx puts in the HTML's head.
+export function earlyHead(): { preconnect: string; script: string } {
+  throw new Error("not built");
 }

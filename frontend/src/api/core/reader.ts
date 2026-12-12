@@ -30,7 +30,13 @@ export type ReaderDeps = {
 
 export type Reader = {
   read<T>(path: string): Promise<Fetched<T>>;
+  // The file's live copy at its fixed address, asked with cache "no-cache"; missing on
+  // any answer but 200.
+  readLive<T>(path: string): Promise<Fetched<T>>;
   readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>>;
+  // Resolves the path through the index and loads its bytes into the browser's cache;
+  // nothing is inflated or parsed.
+  prefetch(path: string): Promise<void>;
   manifest(): Promise<ManifestJson | null>;
   isLiveYear(y: number): Promise<boolean>;
 };
@@ -108,6 +114,14 @@ export function makeReader(deps: ReaderDeps): Reader {
   return {
     read<T>(path: string) {
       return dedupe<T>(`read:${path}`, () => readOnce<T>(path));
+    },
+    readLive<T>(path: string): Promise<Fetched<T>> {
+      void path;
+      throw new Error("not built");
+    },
+    prefetch(path: string): Promise<void> {
+      void path;
+      throw new Error("not built");
     },
     readFixed<T>(path: string, opts?: { revalidate?: boolean }) {
       const revalidate = !!opts?.revalidate;

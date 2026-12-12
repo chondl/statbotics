@@ -38,6 +38,13 @@ export function isFixedPath(path: string): boolean {
   return FIXED_PREFIXES.some((p) => path.startsWith(p));
 }
 
+// The key of a file's live copy without ".bin": fixed paths are unchanged, every other
+// path is "live/" + path (contract 1, 4.2).
+export function liveKey(path: string): string {
+  void path;
+  throw new Error("not built");
+}
+
 export function keyUrl(bucketUrl: string, key: string): string {
   return `${bucketUrl}/${key}.bin`;
 }
