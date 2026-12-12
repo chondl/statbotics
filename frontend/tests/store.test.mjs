@@ -589,23 +589,37 @@ test("team page: team/{n}'s hint follows the season part's windows, also when no
   assert.equal(v.local.get(`${HINT}team/254`), String(T0 + 60_000));
 });
 
-test("past-season team page: the team-year file is drawn whether or not team/{n} can be read", async () => {
+test("past-season team page: the team-year file alone; team/{n} only to explain its absence", async () => {
   const ty = { team: { team: 6631 }, team_year: { team: 6631, year: 2024 } };
   const ok = (data) => Promise.resolve({ status: "ok", data });
   const missing = (path) => Promise.resolve({ status: "missing", path });
-  // A team with no current or trailing season record has no team/{n} file.
-  assert.deepEqual(await readPastTeamYear(2024, ok(ty), missing("team/6631")), { status: "ok", data: ty });
-  // No team-year file: team/{n} tells "no such season" from a failed read.
+  let teamReads = 0;
+  const readTeam = (result) => () => {
+    teamReads += 1;
+    return result;
+  };
+  // The team-year file holds the team: team/{n} is not read.
+  assert.deepEqual(await readPastTeamYear(2024, ok(ty), readTeam(ok({}))), { status: "ok", data: ty });
+  assert.equal(teamReads, 0);
+  // No team-year file: team/{n} tells "no such season" from a file that should exist.
   const team = { team: { team: 254 }, team_years: [{ year: 2023 }] };
-  assert.deepEqual(await readPastTeamYear(2024, missing("team/254/2024"), ok(team)), { status: "not_found" });
+  assert.deepEqual(await readPastTeamYear(2024, missing("team/254/2024"), readTeam(ok(team))), {
+    status: "not_found",
+  });
+  assert.deepEqual(await readPastTeamYear(2023, missing("team/254/2023"), readTeam(ok(team))), {
+    status: "missing",
+    path: "team/254/2023",
+  });
+  // team/{n} missing too: the status line, never a guess.
   assert.deepEqual(
-    await readPastTeamYear(2023, missing("team/254/2023"), ok(team)),
-    { status: "missing", path: "team/254/2023" }
+    await readPastTeamYear(2024, missing("team/6631/2024"), readTeam(missing("team/6631"))),
+    { status: "missing", path: "team/6631" }
   );
   assert.deepEqual(
-    await readPastTeamYear(2024, missing("team/1/2024"), Promise.resolve({ status: "not_found" })),
+    await readPastTeamYear(2024, missing("team/1/2024"), readTeam(Promise.resolve({ status: "not_found" }))),
     { status: "not_found" }
   );
+  assert.equal(teamReads, 4);
 });
 
 test("team/{n} is settled on a past-season team page", async () => {

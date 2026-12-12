@@ -89,11 +89,9 @@ function scenarios() {
     {
       id: "team-254-2024",
       path: "/team/254/2024",
+      // The team-year file holds the team: team/254 is not read (only when the team-year
+      // file cannot be read, to tell "no such season" from a missing file).
       ...settled(["manifest", k("team/254/2024")]),
-      // team/254 is read beside the team-year file, which the page draws as soon as it
-      // arrives (team/{n} decides only when it cannot be read): the team part file and
-      // team/254 come before or after content drawn, once each.
-      either: [part(0), k("team/254")],
     },
     {
       id: "event-2027aaa",
@@ -151,24 +149,13 @@ for (const sc of scenarios()) {
       // be fetched.
       const exclude = sc.id === "teams" || sc.id === "teams-2024" ? fullSeason : undefined;
       const cold = await pg.load(sc.path, { clock: t });
-      const either = sc.either ?? [];
       assert.deepEqual(
-        listed(cold.before).filter((p) => !either.includes(p)),
+        listed(cold.before),
         [...sc.cold].sort(),
         `${sc.id} cold: before content drawn`
       );
       if (sc.warmAfter)
-        assert.deepEqual(
-          listed(cold.after, exclude).filter((p) => !either.includes(p)),
-          [],
-          `${sc.id} cold: after content drawn`
-        );
-      if (either.length)
-        assert.deepEqual(
-          listed([...cold.before, ...cold.after]).filter((p) => either.includes(p)),
-          [...either].sort(),
-          `${sc.id} cold: read once, before or after content drawn`
-        );
+        assert.deepEqual(listed(cold.after, exclude), [], `${sc.id} cold: after content drawn`);
       // Every request the head script sent is one the page takes: an early read dropped
       // untaken is a request the page did not need (it also leaves the page's own request
       // of the same file to be sent again).
@@ -325,8 +312,9 @@ test("a page holding the season's windows, all closed, probes no event", async (
 });
 
 test("a past-season team page of a team with no current-season record draws its season", async () => {
-  // The team has a team-year file and no team/{n}: the pipeline writes team/{n} only for
-  // teams of a live season. Only a real page shows that it draws, not its status line.
+  // The fixture holds the team's team-year file and no team/{n}: the page reads only its
+  // team-year file, so it draws whatever team/{n} holds. Only a real page shows that it
+  // draws, not its status line.
   S.data.use("A");
   const pg = await S.open();
   try {
@@ -334,9 +322,10 @@ test("a past-season team page of a team with no current-season record draws its 
     const texts = (await pg.probe()).texts.map((x) => x.text);
     assert.ok(texts.at(-1).includes(`Gone Robotics ${MARK.A}`), "the team's season is not on screen");
     assert.ok(!texts.some((x) => x.includes("Could not load")), "the status line was shown");
-    assert.ok(
-      listed(cold.before).includes(k(`team/${GONE_TEAM}/2024`)),
-      "the team-year file was not read before content drawn"
+    assert.deepEqual(
+      listed([...cold.before, ...cold.after]),
+      ["manifest", k(`team/${GONE_TEAM}/2024`)].sort(),
+      "the page reads the index and its team-year file, nothing else"
     );
   } finally {
     await pg.close();

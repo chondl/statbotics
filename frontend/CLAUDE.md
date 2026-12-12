@@ -170,11 +170,11 @@ digits get no early read. The route table is written once, as compact ES5 text, 
 The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 `team_years/{year}.part={start}` and then the event files its row's `event_keys` names, with
 `team/{n}` and the index read beside them; event files the held season part names are
-re-read together with it. `team/{n}` exists only for teams with a current or trailing
-season record (on Sat 2026-12-12, 3,869 of the 8,527 teams in `teams/all` had none), so a
-past-season team page draws `team/{n}/{year}`, which holds the team, as soon as it arrives,
-and asks `team/{n}` only to tell "no such season" from a failed read
-(`readPastTeamYear`). Every season has a top-100 file
+re-read together with it. A past or trailing season's team page reads one data file,
+`team/{n}/{year}`, which holds the team too; it reads `team/{n}` (which every team in
+`teams/all` has) only when that file cannot be read, to tell "no such season" (not found)
+from a file that should exist (the status line) (`readPastTeamYear`). Every season has a
+top-100 file
 `team_years/{year}.limit=100.metric=epa`; `prefetchFile` loads a file's bytes into the
 browser's cache without parsing them. A prefetch of a season before the trailing one never
 asks for the index itself: unless the reader holds a current index, it resolves with the

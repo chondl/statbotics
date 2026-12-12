@@ -217,7 +217,7 @@ function filesAt(v) {
   teamYear.team_year.name = `${teamYear.team_year.name} ${MARK[v]}`;
   files["team/254/2024"] = teamYear;
   // A team with a 2024 season and no current or trailing one: its team-year file, and no
-  // team/{n} (the pipeline writes team/{n} only for teams of a live season).
+  // team/{n}, which its past-season page must not need.
   const gone = clone(teamYear);
   gone.team = { ...gone.team, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
   gone.team_year = { ...gone.team_year, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };

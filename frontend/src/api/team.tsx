@@ -33,7 +33,7 @@ export async function getTeam(team: number, year?: number): Promise<Fetched<Team
 
 // The current season has no team/{team}/{year} file: its page is built from the team's
 // season part and event files, with team/{n} read beside them. Other seasons read
-// team/{n} and team/{n}/{year} together and draw the team-year file (readPastTeamYear).
+// team/{n}/{year}, and team/{n} only when that file cannot be read (readPastTeamYear).
 export async function getTeamYear(team: number, year: number): Promise<Fetched<TeamYearData>> {
   if (teamYearIsBuilt(year, CURR_YEAR)) {
     return readCurrentTeamYear(team, year, {
@@ -46,6 +46,6 @@ export async function getTeamYear(team: number, year: number): Promise<Fetched<T
   return readPastTeamYear(
     year,
     readFreshOrSettled<TeamYearData>(paths.teamYear(team, year), SETTLED),
-    getTeam(team, year)
+    () => getTeam(team, year)
   );
 }

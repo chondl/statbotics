@@ -89,21 +89,22 @@ export async function readCurrentTeamYear(
   return { status: "ok", data: buildTeamYear(team, part.data, row, teamResult.data, events) };
 }
 
-// A past or trailing season's team page from team/{n}/{year}, read beside team/{n}. The
-// team-year file holds the team itself, so it is drawn as soon as it arrives: team/{n}
-// exists only for teams with a current or trailing season record, and a team inactive
-// since has none. Only when the team-year file cannot be read does team/{n} decide:
-// not_found when the team has no such season (or no such team), else missing.
+// A past or trailing season's team page: its one data file is team/{n}/{year}, which holds
+// the team as well as its season, so team/{n} is not read for it. A team-year file exists
+// only for a season the team played, so when it cannot be read, team/{n} (which every
+// listed team has) tells the two cases apart: not_found when the team has no such season
+// or is no team, the status line when the file should exist. team/{n} failing too is the
+// status line, never a guess.
 export async function readPastTeamYear(
   year: number,
   teamYear: Promise<Fetched<TeamYearData>>,
-  team: Promise<Fetched<TeamData>>
+  readTeam: () => Promise<Fetched<TeamData>>
 ): Promise<Fetched<TeamYearData>> {
   const ty = await teamYear;
-  if (ty.status === "ok") return ty;
-  const teamResult = await team;
-  if (teamResult.status !== "ok") return teamResult.status === "not_found" ? teamResult : ty;
-  return hasTeamYear(teamResult.data, year) ? ty : { status: "not_found" };
+  if (ty.status !== "missing") return ty;
+  const team = await readTeam();
+  if (team.status !== "ok") return team;
+  return hasTeamYear(team.data, year) ? ty : { status: "not_found" };
 }
 
 // The team's season page from its season part row, team file and event files.
