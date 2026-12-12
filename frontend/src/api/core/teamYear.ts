@@ -49,6 +49,8 @@ export async function readCurrentTeamYear(
     peek: Peek;
     // team/{n}, with the not_found rule of its fetcher.
     readTeam: (freshness: Freshness<TeamData>) => Promise<Fetched<TeamData>>;
+    // Writes a held file's hint again under the given freshness (store.rehint).
+    rehint?: (path: string, freshness: Freshness<TeamData>) => void;
   }
 ): Promise<Fetched<TeamYearData>> {
   const partPath = paths.seasonPart(year, teamPartStart(team));
@@ -80,6 +82,10 @@ export async function readCurrentTeamYear(
   }
   const teamResult = await teamP;
   if (teamResult.status !== "ok") return teamResult;
+  // team/{n} was read under the held part's windows (none on a first visit: fresh). The
+  // next load judges it by the part now in hand, so its hint follows that part; otherwise
+  // the head script would ask for the index whenever the two disagree.
+  deps.rehint?.(paths.team(team), teamFreshness(part.data));
   return { status: "ok", data: buildTeamYear(team, part.data, row, teamResult.data, events) };
 }
 

@@ -50,12 +50,16 @@ function scenarios() {
     {
       id: "team-254",
       path: "/team/254",
+      // Both events are probed once the season part arrives, the index already in hand,
+      // so each probe's versioned request starts with it (D18: no added stage). 2027aaa's
+      // live copy answers 200 and wins; its versioned answer is left unread.
       cold: [
         `live/${SEASON}.part=0`,
         "manifest",
         part(0),
         k("team/254"),
         "live/event/2027aaa",
+        k("event/2027aaa"),
         "live/event/2027bbb 404",
         k("event/2027bbb"),
       ],
@@ -63,9 +67,33 @@ function scenarios() {
       warm: [`live/${SEASON}.part=0`, "manifest", "live/event/2027aaa"],
     },
     {
+      // The current season with no event unsettled at the clock: the season part's
+      // windows say every event is settled, so none is probed, and every copy is drawn
+      // at once on a later load, team/254 included (so the head script asks nothing).
+      id: "team-254-settled",
+      path: "/team/254",
+      state: "before",
+      clock: T_BEFORE,
+      cold: [
+        `live/${SEASON}.part=0`,
+        "manifest",
+        part(0, "before"),
+        k("team/254", "before"),
+        k("event/2027aaa", "before"),
+        k("event/2027bbb", "before"),
+      ],
+      inside: [],
+      warm: [],
+      warmAfter: [`live/${SEASON}.part=0`, "manifest"],
+    },
+    {
       id: "team-254-2024",
       path: "/team/254/2024",
-      ...settled(["manifest", part(0), k("team/254"), k("team/254/2024")]),
+      ...settled(["manifest", k("team/254/2024")]),
+      // team/254 is read beside the team-year file, which the page draws as soon as it
+      // arrives (team/{n} decides only when it cannot be read): the team part file and
+      // team/254 come before or after content drawn, once each.
+      either: [part(0), k("team/254")],
     },
     {
       id: "event-2027aaa",
@@ -123,13 +151,28 @@ for (const sc of scenarios()) {
       // be fetched.
       const exclude = sc.id === "teams" || sc.id === "teams-2024" ? fullSeason : undefined;
       const cold = await pg.load(sc.path, { clock: t });
+      const either = sc.either ?? [];
       assert.deepEqual(
-        listed(cold.before),
+        listed(cold.before).filter((p) => !either.includes(p)),
         [...sc.cold].sort(),
         `${sc.id} cold: before content drawn`
       );
       if (sc.warmAfter)
-        assert.deepEqual(listed(cold.after, exclude), [], `${sc.id} cold: after content drawn`);
+        assert.deepEqual(
+          listed(cold.after, exclude).filter((p) => !either.includes(p)),
+          [],
+          `${sc.id} cold: after content drawn`
+        );
+      if (either.length)
+        assert.deepEqual(
+          listed([...cold.before, ...cold.after]).filter((p) => either.includes(p)),
+          [...either].sort(),
+          `${sc.id} cold: read once, before or after content drawn`
+        );
+      // Every request the head script sent is one the page takes: an early read dropped
+      // untaken is a request the page did not need (it also leaves the page's own request
+      // of the same file to be sent again).
+      assert.deepEqual(cold.dropped, [], `${sc.id} cold: early reads not taken`);
 
       const inside = await pg.load(sc.path, { clock: t + 30_000, how: "reload" });
       assert.deepEqual(
@@ -143,6 +186,7 @@ for (const sc of scenarios()) {
           [],
           `${sc.id} inside the minute: after content drawn`
         );
+      assert.deepEqual(inside.dropped, [], `${sc.id} inside the minute: early reads not taken`);
 
       const warm = await pg.load(sc.path, { clock: t + 61_000, how: "reload" });
       assert.deepEqual(
@@ -150,6 +194,7 @@ for (const sc of scenarios()) {
         [...sc.warm].sort(),
         `${sc.id} warm after the minute: before content drawn`
       );
+      assert.deepEqual(warm.dropped, [], `${sc.id} warm after the minute: early reads not taken`);
       if (sc.warmAfter) {
         assert.deepEqual(
           listed(warm.after, exclude),
@@ -199,6 +244,81 @@ test("a 404 kept from before an event started never hides current data", async (
     const live = await pg.load("/event/2027aaa", { clock: T0 + 61_000, how: "reload" });
     assert.deepEqual(listed(live.before), ["live/event/2027aaa"], "unsettled: the live copy");
     await shows("B");
+  } finally {
+    await pg.close();
+  }
+});
+
+// A probe adds a request, not a stage (D18): the versioned file's request starts while
+// the live copy's answer is still on its way. The fake holds that answer until it has
+// received the versioned request (a broken page never sends it, and the wait fails), so
+// the test reads the order in which requests start, not how long they took.
+const LIMIT_MS = 5000;
+const LIVE_BBB = "live/event/2027bbb.bin";
+
+async function versionedBeforeProbeAnswer(start) {
+  const release = S.data.hold(LIVE_BBB);
+  const versioned = S.data.received((p) => p === `${k("event/2027bbb")}.bin`, LIMIT_MS);
+  const loaded = start();
+  try {
+    await versioned;
+  } finally {
+    release();
+  }
+  const result = await loaded;
+  const live = S.data.log.findLast((e) => e.path === LIVE_BBB);
+  const ver = S.data.log.findLast((e) => e.path === `${k("event/2027bbb")}.bin`);
+  assert.ok(ver.seq < live.answeredSeq, "the versioned request started after the probe's answer");
+  return result;
+}
+
+test("a probe that gets 404 continues through the index with no added stage: cold", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    const cold = await versionedBeforeProbeAnswer(() =>
+      pg.load("/event/2027bbb", { clock: T0 })
+    );
+    assert.deepEqual(
+      listed(cold.before),
+      ["live/event/2027bbb 404", "manifest", k("event/2027bbb")].sort()
+    );
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a probe that gets 404 continues through the index with no added stage: in-site, index held", async () => {
+  // From a past-season team page, which holds the index and nothing that dates the event.
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/team/254/2024", { clock: T0 });
+    const move = await versionedBeforeProbeAnswer(() => pg.inSite("/event/2027bbb"));
+    assert.deepEqual(listed(move.before), ["live/event/2027bbb 404", k("event/2027bbb")].sort());
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a page holding the season's windows, all closed, probes no event", async () => {
+  // State "before" at T_BEFORE: no event of 2027 is unsettled.
+  S.data.use("before");
+  const pg = await S.open();
+  try {
+    // An event page first: it holds nothing that dates the event, so it probes it.
+    const event = await pg.load("/event/2027bbb", { clock: T_BEFORE });
+    assert.ok(listed(event.before).includes("live/event/2027bbb 404"));
+    // The team page reads its season part; the team's other event is read through the
+    // index beside team/254, with no probe.
+    const team = await pg.inSite("/team/254");
+    assert.deepEqual(
+      listed([...team.before, ...team.after]),
+      [`live/${SEASON}.part=0`, part(0, "before"), k("team/254", "before"), k("event/2027aaa", "before")].sort()
+    );
+    // Back to one of the team's events: the page holds it, nothing is asked.
+    const back = await pg.inSite("/event/2027aaa");
+    assert.deepEqual(listed([...back.before, ...back.after]), []);
   } finally {
     await pg.close();
   }

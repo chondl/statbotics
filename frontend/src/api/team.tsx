@@ -11,7 +11,7 @@ import {
   teamFileFreshness,
 } from "./core/teamYear";
 import { readTeamsList } from "./header";
-import { peekStored, readFreshOrSettled } from "./storage";
+import { peekStored, readFreshOrSettled, rehint } from "./storage";
 
 // team/{n} by the freshness the page gives it; not_found when the file cannot be read
 // and `teams/all` holds no such team.
@@ -40,6 +40,7 @@ export async function getTeamYear(team: number, year: number): Promise<Fetched<T
       read: readFreshOrSettled,
       peek: peekStored,
       readTeam: (freshness) => readTeam(team, freshness),
+      rehint,
     });
   }
   return readPastTeamYear(

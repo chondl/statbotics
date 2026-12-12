@@ -108,6 +108,9 @@ function fakeWorld() {
   const { objects, manifest } = buildBucket();
   const calls = [];
   const foreign = [];
+  // Keys whose answer waits until the test releases it, and keys whose body was read.
+  const gates = new Map();
+  const bodies = [];
   let clock = 1_000_000;
   const fetch = async (url, init) => {
     const u = new URL(url);
@@ -115,11 +118,28 @@ function fakeWorld() {
       foreign.push(url);
       throw new Error(`request outside the bucket: ${url}`);
     }
-    calls.push({ key: u.pathname.slice(1), init });
-    const body = objects.get(u.pathname.slice(1));
+    const key = u.pathname.slice(1);
+    calls.push({ key, init });
+    if (gates.has(key)) await gates.get(key);
+    const body = objects.get(key);
     if (!body) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
     const ab = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
-    return { ok: true, status: 200, arrayBuffer: async () => ab };
+    return {
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => {
+        bodies.push(key);
+        return ab;
+      },
+    };
+  };
+  const hold = (key) => {
+    let release;
+    gates.set(key, new Promise((r) => (release = r)));
+    return () => {
+      gates.delete(key);
+      release();
+    };
   };
   const inflated = [];
   const reader = makeReader({
@@ -142,6 +162,8 @@ function fakeWorld() {
     calls,
     foreign,
     inflated,
+    bodies,
+    hold,
     advance: (ms) => {
       clock += ms;
     },
@@ -250,6 +272,70 @@ test("readLive asks with cache no-cache at live/{path}.bin", async () => {
   assert.deepEqual(await w.reader.readLive("event/2027nope"), { status: "missing", path: "event/2027nope" });
   assert.equal(w.calls.length, 4);
   assert.deepEqual(w.foreign, []);
+});
+
+const tick = () => new Promise((r) => setImmediate(r));
+const EVENT = "event/2027casj";
+const LIVE_EVENT = "live/event/2027casj.bin";
+const VERSIONED_EVENT = "v2/event/2027casj.a1b2c3.bin";
+
+test("a probe that gets 404 asks for the versioned file as soon as the index is in hand, not after the 404", async () => {
+  const w = fakeWorld();
+  w.objects.delete(LIVE_EVENT); // a settled event: no live copy
+  await w.reader.manifest(); // the index is already held (an in-site move)
+  const release = w.hold(LIVE_EVENT);
+  const p = w.reader.readProbe(EVENT);
+  await tick();
+  // The versioned request has started while the live copy has not answered.
+  assert.deepEqual(
+    w.calls.map((c) => c.key),
+    ["manifest.bin", LIVE_EVENT, VERSIONED_EVENT]
+  );
+  release();
+  assert.deepEqual(await p, {
+    result: { status: "ok", data: { path: EVENT } },
+    address: `${BUCKET}/${VERSIONED_EVENT}`,
+  });
+  assert.deepEqual(w.calls.find((c) => c.key === LIVE_EVENT).init, { cache: "no-cache" });
+});
+
+test("a probe started before the index arrives asks for both together, and the versioned file once the index is in", async () => {
+  const w = fakeWorld();
+  w.objects.delete(LIVE_EVENT);
+  const releaseLive = w.hold(LIVE_EVENT);
+  const releaseIndex = w.hold("manifest.bin");
+  const p = w.reader.readProbe(EVENT);
+  await tick();
+  assert.deepEqual(w.calls.map((c) => c.key).sort(), [LIVE_EVENT, "manifest.bin"].sort());
+  releaseIndex();
+  await tick();
+  await tick();
+  assert.ok(w.calls.some((c) => c.key === VERSIONED_EVENT), "the versioned read did not start when the index arrived");
+  releaseLive();
+  assert.equal((await p).result.status, "ok");
+});
+
+test("a probe whose live copy answers 200 first draws it and asks nothing through the index", async () => {
+  const w = fakeWorld();
+  const releaseIndex = w.hold("manifest.bin");
+  const p = w.reader.readProbe(EVENT);
+  await tick();
+  releaseIndex();
+  assert.deepEqual(await p, { result: { status: "ok", data: { path: EVENT } }, address: null });
+  assert.ok(!w.calls.some((c) => c.key === VERSIONED_EVENT));
+});
+
+test("a probe whose live copy answers 200 after the versioned request started draws the live copy and never reads the versioned body", async () => {
+  const w = fakeWorld();
+  await w.reader.manifest();
+  const release = w.hold(LIVE_EVENT);
+  const p = w.reader.readProbe(EVENT);
+  await tick();
+  assert.ok(w.calls.some((c) => c.key === VERSIONED_EVENT));
+  release();
+  assert.deepEqual(await p, { result: { status: "ok", data: { path: EVENT } }, address: null });
+  await tick();
+  assert.ok(!w.bodies.includes(VERSIONED_EVENT), "the dropped versioned body was read");
 });
 
 test("liveKey leaves fixed paths at their own address", () => {

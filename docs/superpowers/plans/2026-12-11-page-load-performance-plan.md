@@ -293,8 +293,11 @@ Team 254 is entered in both 2027 events. The fake data address holds live copies
 order, the clock set by Playwright's `page.clock`: **cold** (new context, `t0`), **inside
 the minute** (reloaded at `t0 + 30 s`), **warm after the minute** (reloaded at
 `t0 + 61 s`). It asserts the exact list of requests the fake data address receives before
-content drawn, and for settled pages the background check after it (icon sheets, sheet
-indexes and the Teams page's full-season prefetch excluded). Requests the browser answers
+content drawn, for settled pages the background check after it (icon sheets, sheet
+indexes and the Teams page's full-season prefetch excluded), and in every case that no
+early read was dropped untaken. Separate tests hold a probe's 404 at the fake until the
+versioned request has arrived (cold and in-site), and check that a page holding closed
+season windows probes no event. Requests the browser answers
 from its own cache never reach the fake and are not listed.
 
 | scenario | cold, before content drawn | inside the minute | warm after the minute |
@@ -303,8 +306,9 @@ from its own cache never reach the fake and are not listed.
 | `teams` (default view, 2027) | `live/team_years/2027.limit=100.metric=epa` | none | the same |
 | `teams-filter` (`/teams?state=CA`) | `manifest`, `v2/team_years/2027.{h}` | none | `manifest` |
 | `teams-2024` | `manifest`, `hist/{e}/team_years/2024.limit=100.metric=epa` | none | none; after: `manifest` |
-| `team-254` | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `live/event/2027aaa`, `live/event/2027bbb` (404), `v2/event/2027bbb.{h}` | none | `live/team_years/2027.part=0`, `manifest`, `live/event/2027aaa` |
-| `team-254-2024` | `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `hist/{e}/team/254/2024` | none | none; after: `manifest` |
+| `team-254` | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `live/event/2027aaa`, `v2/event/2027aaa.{h}` (started with the probe, the index in hand; left unread when the live copy answers 200), `live/event/2027bbb` (404), `v2/event/2027bbb.{h}` | none | `live/team_years/2027.part=0`, `manifest`, `live/event/2027aaa` |
+| `team-254-settled` (state at a clock where no 2027 event is unsettled) | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `v2/event/2027aaa.{h}`, `v2/event/2027bbb.{h}` (the season part's windows say both are settled: no probe) | none | none; after: `live/team_years/2027.part=0`, `manifest` |
+| `team-254-2024` | `manifest`, `hist/{e}/team/254/2024`; `v2/manifest/teams/0.{h}`, `v2/team/254.{h}` before or after content drawn (the team-year file is drawn as soon as it arrives) | none | none; after: `manifest` |
 | `event-2027aaa`, `match-2027aaa_qm1` | `live/event/2027aaa`, `manifest` | none | `live/event/2027aaa` |
 | `event-2027bbb` | `live/event/2027bbb` (404), `manifest`, `v2/event/2027bbb.{h}` | none | none; after: `manifest` |
 | `event-2026ccc` (trailing, window open) | `live/event/2026ccc`, `manifest` | none | `live/event/2026ccc` |

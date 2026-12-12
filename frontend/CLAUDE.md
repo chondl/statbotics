@@ -116,8 +116,11 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   current data and draws once. After the page's second idle moment a settled copy drawn at
   once is checked in the background (at most once a minute per file), which writes the
   store and the hint and never redraws. A copy read through the index keeps the URL it was
-  read from (`address`); when the index still gives that URL, the check reads and writes
-  nothing.
+  read from (`address`); when the index still gives that URL, the check reads nothing and
+  writes only the hint. Keep each hint equal to what the next load will decide, or the
+  head script sends a request the page drops: the current-season team page rewrites
+  `team/{n}`'s hint under the season part it read (`rehint`), since on a first visit the
+  part arrives after `team/{n}` was judged.
 
 The order of one read:
 
@@ -131,8 +134,14 @@ The order of one read:
      `icons/…`, `icon_sheets/…`), read with `cache: "no-cache"`; for a live copy any answer
      but 200 goes on through the index; a file at its own fixed address has no fallback (a
      read without `no-cache` would take the browser's own copy as current);
-   - **probe** (an event of a live year the page holds no copy of): the live copy and the
-     index are requested together; a 404 goes on through the index already in flight;
+   - **probe** (an event of a live year the page holds no copy of and does not know is
+     settled): the live copy and the index are requested together (`reader.readProbe`),
+     and the versioned file is requested as soon as the index is in hand, without
+     waiting for the live copy, unless it has already answered 200. A 200 wins (the
+     versioned body is left unread); anything else takes the versioned file. An event
+     is known settled, and read through the index with no probe, when data the page has
+     used says so: its season's windows (season part, top-100 file, season list, home's
+     files), none containing now, or its own dates in the season's event list;
    - **index**: the reader (`src/api/core/reader.ts`) resolves the logical path
      (`src/api/core/resolve.ts`): a past year under `hist/{epoch}/…` by the epoch rule; a
      live year through the index `manifest.bin` (`blobs`), and `team/…` through the team
@@ -161,7 +170,11 @@ digits get no early read. The route table is written once, as compact ES5 text, 
 The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 `team_years/{year}.part={start}` and then the event files its row's `event_keys` names, with
 `team/{n}` and the index read beside them; event files the held season part names are
-re-read together with it. Every season has a top-100 file
+re-read together with it. `team/{n}` exists only for teams with a current or trailing
+season record (on Sat 2026-12-12, 3,869 of the 8,527 teams in `teams/all` had none), so a
+past-season team page draws `team/{n}/{year}`, which holds the team, as soon as it arrives,
+and asks `team/{n}` only to tell "no such season" from a failed read
+(`readPastTeamYear`). Every season has a top-100 file
 `team_years/{year}.limit=100.metric=epa`; `prefetchFile` loads a file's bytes into the
 browser's cache without parsing them. A prefetch of a season before the trailing one never
 asks for the index itself: unless the reader holds a current index, it resolves with the

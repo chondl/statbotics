@@ -243,6 +243,11 @@ export type Reader = {
                                                               // read, with the URL it read (null: none resolved)
   resolve(path: string): Promise<string | null>;              // the URL the current index gives, or null
   readLive<T>(path: string): Promise<Fetched<T>>;             // GET ${bucket}/${liveKey(path)}.bin, cache "no-cache"
+  readProbe<T>(path: string): Promise<{ result: Fetched<T>; address: string | null }>;
+                                                              // live copy and index together; the versioned
+                                                              // read starts once the index is in hand unless
+                                                              // the live copy has already answered 200; a 200
+                                                              // wins and the versioned body is left unread
   readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>>;
   prefetch(path: string): Promise<void>;                      // resolve through the index and fetch the bytes
                                                               // into the browser's cache; no inflate, no parse
@@ -275,9 +280,13 @@ the store; then, when the copy is absent or past its current until, the network 
 at `now`; null without one): `"fixed"` → `reader.readLive`; for a live copy, falling back
 to `reader.readWithAddress` on `missing`; for a file at its own fixed address (`home/…`,
 `icons/…`, `icon_sheets/…`) there is no fallback, since a read without `no-cache` would take
-the browser's own copy as current; `"probe"` → `reader.readLive` and `reader.manifest()`
-started together, `reader.readWithAddress` on `missing`; `"index"` →
-`reader.readWithAddress`. A network answer is returned at once; the store write and the
+the browser's own copy as current; `"probe"` → `reader.readProbe`; `"index"` →
+`reader.readWithAddress`. An event with no held copy is treated as held settled (index,
+no probe) when data the page has used says it is settled: its season's windows (from a
+season part, the top-100 file, the season list or home's files) none of which contains
+`now`, or its own dates in the season's event list. A background check that finds the
+address unchanged writes the hint. The current-season team page writes `team/{n}`'s hint
+again under the windows of the season part it read (`rehint`). A network answer is returned at once; the store write and the
 hint write are not awaited. A failed read serves a stored copy of any age, as today. The
 background check of a settled copy writes the store and the hint only, never the memo, and
 starts after the page's second idle moment (`requestIdleCallback`, else `setTimeout(0)`;
