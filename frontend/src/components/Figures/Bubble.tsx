@@ -28,9 +28,10 @@ import {
 
 if (typeof Highcharts === "object") {
   HC_more(Highcharts);
-  // Team icons are data URIs (contract 2.3); the tooltip draws them in an <img>.
-  if (!Highcharts.AST.allowedReferences.includes("data:image/")) {
-    Highcharts.AST.allowedReferences.push("data:image/");
+  // Team icons are cells cropped from the season's icon sheet into blob addresses made by
+  // this page (api/icons.ts, iconImageUrls); the tooltip draws them in an <img>.
+  if (!Highcharts.AST.allowedReferences.includes("blob:")) {
+    Highcharts.AST.allowedReferences.push("blob:");
   }
 }
 
@@ -248,7 +249,8 @@ const BubbleChart = ({
     labelInt: datum.x > xCutoff || datum.y > yCutoff || datum.z > zCutoff ? 1 : 0,
   }));
 
-  // Icons load for every team on the chart, after the chart is drawn.
+  // Sheet indexes load for every team on the chart, after the chart is drawn; images are
+  // cropped only for the teams drawn as icons.
   const teamsKey = points.map((p) => p.team).join(",");
   const teams = useMemo(() => (teamsKey ? teamsKey.split(",").map(Number) : []), [teamsKey]);
   const getIcon = useTeamIcons(teams, year, showIcons);
@@ -258,7 +260,7 @@ const BubbleChart = ({
   stateRef.current = { points, showIcons, limit, phone, constantZ, getIcon };
 
   // Recount the standouts over the teams in view (after a zoom, a reset or the icon
-  // files arriving) and redraw the team series in place, keeping the zoom.
+  // images arriving) and redraw the team series in place, keeping the zoom.
   const lastView = useRef("");
   const applyStandouts = useCallback((chart: Highcharts.Chart | undefined, onlyIfMoved = false) => {
     if (!chart || !chart.xAxis?.[0] || !chart.yAxis?.[0]) return;
@@ -439,11 +441,11 @@ const BubbleChart = ({
         enabled: false,
       },
     };
-    // Rebuilt when the teams, axes, size or setting change; icon files arriving and
+    // Rebuilt when the teams, axes, size or setting change; icon images arriving and
     // zooming redraw in place (applyStandouts) so the zoom is kept.
   }, [pointsKey, columns, width, phone, showIcons, showGrid, applyStandouts]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Icon files arrived (or the options were rebuilt): redraw the icons in place.
+  // Icon images arrived (or the options were rebuilt): redraw the icons in place.
   useEffect(() => {
     applyStandouts(chartRef.current?.chart);
   }, [getIcon, options, applyStandouts]);

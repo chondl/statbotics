@@ -14,6 +14,8 @@ import {
   selectStandouts,
   standoutLimit,
 } from "../src/components/Figures/bubbleIcons.ts";
+import { teamPartStart } from "../src/api/core/teamParts.ts";
+import { cropRect, iconCell, makeIconImages } from "../src/components/teamIconLookup.ts";
 
 // Every 2026 team as the mirror publishes it (tests/fixtures/make_fixtures.py).
 const fixture = JSON.parse(
@@ -138,4 +140,125 @@ test("an icon under the pointer grows around its point and keeps its own centeri
   assert.deepEqual(apply([320, 140]), [320, 140]);
   // An element with no transform of its own (the dark tile).
   assert.equal(hoverTransform("", 5, 6, 1.5), "translate(5,6) scale(1.5) translate(-5,-6)");
+});
+
+// Fixture sheets in the contract's format (interfaces 3.1): for each team part, the
+// standouts with an icon take slots in order, filling rows of `cols` cells left to right.
+// The fake sheet image is the grid of team numbers its cells show; the fake crop reads the
+// cell at (sx, sy), so a wrong rectangle shows up as a wrong team.
+const SIZE = 40;
+const COLS = 8; // fewer than the 32 the backend writes, so parts need several rows
+const standouts = selectStandouts(points, 150);
+const iconless = new Set(standouts.filter((_, i) => i % 7 === 3));
+function fixtureSheets() {
+  const indexes = new Map();
+  const grids = new Map();
+  for (const start of new Set(standouts.map(teamPartStart))) {
+    const members = standouts
+      .filter((t) => teamPartStart(t) === start && !iconless.has(t))
+      .sort((a, b) => a - b);
+    const sheet = `icon_sheets/2026/${start}.${String(start).padStart(12, "0")}`;
+    const teams = {};
+    members.forEach((t, slot) => (teams[String(t)] = [slot, t % 2]));
+    indexes.set(start, { year: 2026, start, size: SIZE, cols: COLS, sheet, teams });
+    const grid = [];
+    for (let i = 0; i < members.length; i += COLS) grid.push(members.slice(i, i + COLS));
+    grids.set(sheet, grid);
+  }
+  return { indexes, grids };
+}
+
+test("cropped cells per team", () => {
+  const { indexes, grids } = fixtureSheets();
+  for (const team of standouts) {
+    const index = indexes.get(teamPartStart(team));
+    const cell = iconCell(index, team);
+    if (iconless.has(team)) {
+      assert.equal(cell, null);
+      continue;
+    }
+    const r = cropRect(cell);
+    assert.equal(r.sw, SIZE);
+    assert.equal(r.sh, SIZE);
+    assert.equal(grids.get(index.sheet)[r.sy / SIZE][r.sx / SIZE], team);
+  }
+  assert.ok(grids.get(indexes.get(0).sheet).length >= 1);
+  // Some part needs a second row, so the row arithmetic is exercised.
+  assert.ok([...grids.values()].some((g) => g.length > 1));
+});
+
+function fakeImages({ failSheets = new Set(), indexes, grids }) {
+  const log = { indexReads: [], sheetReads: [], decodes: 0, crops: [] };
+  let clock = 1000;
+  const images = makeIconImages({
+    loadIndex: async (year, start) => {
+      log.indexReads.push(`${year}/${start}`);
+      return indexes.get(start) ?? null;
+    },
+    partStart: teamPartStart,
+    readSheet: async (sheet) => {
+      log.sheetReads.push(sheet);
+      return failSheets.has(sheet) ? null : { sheet };
+    },
+    decode: async (blob) => {
+      log.decodes += 1;
+      return grids.get(blob.sheet);
+    },
+    crop: async (grid, r) => {
+      const team = grid[r.sy / r.sh][r.sx / r.sw];
+      log.crops.push(team);
+      return `blob:${team}`;
+    },
+    now: () => clock,
+    retryMs: 30_000,
+  });
+  return { images, log, advance: (ms) => (clock += ms) };
+}
+
+test("each sheet is read and decoded once, each cell cropped once, for the visit", async () => {
+  const { indexes, grids } = fixtureSheets();
+  const { images, log } = fakeImages({ indexes, grids });
+  const urls = await images.urls(2026, standouts);
+  const withIcon = standouts.filter((t) => !iconless.has(t));
+  assert.equal(urls.size, withIcon.length);
+  for (const t of withIcon) assert.equal(urls.get(t), `blob:${t}`);
+  for (const t of iconless) assert.equal(urls.has(t), false);
+  assert.equal(log.sheetReads.length, grids.size);
+  assert.equal(log.decodes, grids.size);
+  assert.equal(log.crops.length, withIcon.length);
+
+  // Asking again (a zoom, a redraw) reads, decodes and crops nothing more.
+  const again = await images.urls(2026, standouts.slice(0, 10));
+  assert.equal(log.sheetReads.length, grids.size);
+  assert.equal(log.crops.length, withIcon.length);
+  assert.deepEqual(
+    [...again.keys()].sort(),
+    standouts.slice(0, 10).filter((t) => !iconless.has(t)).sort()
+  );
+});
+
+test("a sheet that cannot be read gives no icons, and is read again after the retry interval", async () => {
+  const { indexes, grids } = fixtureSheets();
+  const failing = indexes.get(teamPartStart(standouts[0])).sheet;
+  const { images, log, advance } = fakeImages({ failSheets: new Set([failing]), indexes, grids });
+  const first = await images.urls(2026, standouts);
+  const onFailing = standouts.filter(
+    (t) => !iconless.has(t) && indexes.get(teamPartStart(t)).sheet === failing
+  );
+  assert.ok(onFailing.length > 0);
+  for (const t of onFailing) assert.equal(first.has(t), false);
+  const readsOfFailing = () => log.sheetReads.filter((s) => s === failing).length;
+  assert.equal(readsOfFailing(), 1);
+  await images.urls(2026, onFailing);
+  assert.equal(readsOfFailing(), 1, "a failure stands for the retry interval");
+  advance(30_000);
+  await images.urls(2026, onFailing);
+  assert.equal(readsOfFailing(), 2);
+});
+
+test("a missing sheet index gives no icons and no sheet read", async () => {
+  const { images, log } = fakeImages({ indexes: new Map(), grids: new Map() });
+  const urls = await images.urls(2026, [254, 1678]);
+  assert.equal(urls.size, 0);
+  assert.deepEqual(log.sheetReads, []);
 });
