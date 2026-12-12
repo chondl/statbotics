@@ -111,20 +111,26 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   `events/all`, everything of a past season) is settled.
 - A **fresh** copy (now inside a window) is used with no request for 60 s after it was read;
   after that the page waits for current data and draws once. A **settled** copy is drawn at
-  once; after the page's next idle moment the file is checked in the background (at most
-  once a minute per file), which writes the store and the hint and never redraws.
+  once only if it was last checked at or after the end of its latest closed window (the
+  moment its data settled; `currentUntil` in `freshness.ts`); otherwise the page waits for
+  current data and draws once. After the page's second idle moment a settled copy drawn at
+  once is checked in the background (at most once a minute per file), which writes the
+  store and the hint and never redraws. A copy read through the index keeps the URL it was
+  read from (`address`); when the index still gives that URL, the check reads and writes
+  nothing.
 
 The order of one read:
 
 1. The in-memory memo, kept while the copy is current; reads of one file share one request.
-2. The store (IndexedDB, `idb-keyval`): one record `{ data, fetchedAt, checkedAt }` at
+2. The store (IndexedDB, `idb-keyval`): one record `{ data, fetchedAt, checkedAt, address }` at
    `v7_${path}`. The index is never awaited before the store. The first idle moment of a
    visit deletes every `v6_` entry once.
 3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):
    - **fixed**: the live copy `live/{path}.bin` (current season's top-100 file and season
      parts, a held fresh event of a live year) or the file's own address (`home/…`,
-     `icons/…`, `icon_sheets/…`), read with `cache: "no-cache"`; any answer but 200 goes on
-     through the index;
+     `icons/…`, `icon_sheets/…`), read with `cache: "no-cache"`; for a live copy any answer
+     but 200 goes on through the index; a file at its own fixed address has no fallback (a
+     read without `no-cache` would take the browser's own copy as current);
    - **probe** (an event of a live year the page holds no copy of): the live copy and the
      index are requested together; a 404 goes on through the index already in flight;
    - **index**: the reader (`src/api/core/reader.ts`) resolves the logical path
@@ -146,7 +152,9 @@ a head script (`earlyScript` in `src/api/earlyReads.ts`, at most 1,200 bytes) in
 page's HTML. From the address and the hints, the script requests the page's first data
 files while the page's scripts load (the table is in that module's comments) and keeps
 each promise in `window.__statboticsEarly`; the reader's request for the same URL with
-`cache: "no-cache"` takes it, once (`takeEarly`). Team addresses that are not plain
+`cache: "no-cache"` takes it, once (`takeEarly`). Only the page's first reads may take
+one: at the first idle moment with no page read in flight, every early read not taken is
+dropped (`makeEarlyHandover`). Team addresses that are not plain
 digits get no early read. The route table is written once, as compact ES5 text, and
 `earlyRequests` runs the same text in tests.
 
