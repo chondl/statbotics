@@ -135,9 +135,11 @@ The order of one read:
      but 200 goes on through the index; a file at its own fixed address has no fallback (a
      read without `no-cache` would take the browser's own copy as current);
    - an event of a live year the page holds no copy of is read as if held when data the
-     page has used says what it is (`knownFresh` in `store.ts`): its own dates in the
-     season's event list, else its season's windows (season part, top-100 file, season
-     list, home's files). Settled: index only. Unsettled (or season windows containing
+     page has used says what it is (`knownFresh` in `store.ts`): its own window (a
+     season part's `event_windows`, which name every event of the part's rows, or its
+     dates in the season's event list), else its season's windows (season part, top-100
+     file, season list, home's files). On the current-season team page every event is
+     thus read by one request, with no probe. Settled: index only. Unsettled (or season windows containing
      now): live copy only, so its file is never transferred twice; a 404 goes on
      through the index a stage later;
    - **probe** (an event of a live year the page holds nothing about): the live copy and

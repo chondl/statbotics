@@ -385,6 +385,23 @@ test("an event the season's event list dates as settled is read through the inde
   assert.deepEqual(v.calls, [`live ${PART0}`, "read events/2027", `read ${BBB}`]);
 });
 
+test("a season part's event windows decide each event exactly: unsettled at its live copy, settled through the index", async () => {
+  // An open season (OPEN contains T0): the part's per-event windows outrank its season
+  // windows, so the settled event costs one request, no 404 and no stage.
+  const AAA_W = [Date.UTC(2027, 2, 5) - 14 * H, Date.UTC(2027, 2, 7) + 84 * H];
+  const BBB_W = [Date.UTC(2027, 1, 1) - 14 * H, Date.UTC(2027, 1, 3) + 84 * H];
+  const w = world();
+  w.live.set(PART0, { ...part0(["2027aaa", "2027bbb", "2027ccc"]), event_windows: { "2027aaa": AAA_W, "2027bbb": BBB_W } });
+  w.live.set(AAA, aaa(1));
+  w.index.set(BBB, bbb(1));
+  await w.store.readFreshOrSettled(PART0, own());
+  await w.store.readFreshOrSettled(AAA, eventFresh);
+  await w.store.readFreshOrSettled(BBB, eventFresh);
+  // An event the rows name with no window (no valid dates) is fresh by the rule.
+  await w.store.readFreshOrSettled("event/2027ccc", eventFresh);
+  assert.deepEqual(w.calls, [`live ${PART0}`, `live ${AAA}`, `read ${BBB}`, "live event/2027ccc", "read event/2027ccc"]);
+});
+
 test("readNow reads the network and never serves a stored copy", async () => {
   // A stale stored team/{n} must not answer a question about now (past-season page).
   const w = world({ idb: new Map([["v7_team/254", rec(teamFile(), T0 - 400 * H)]]) });

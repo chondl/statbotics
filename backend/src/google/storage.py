@@ -30,7 +30,7 @@ from src.google import site_store
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
 from src.site.backend import get_noteworthy_matches, get_upcoming_matches
 from src.site.event import _read_all_events, _read_event, _read_events
-from src.site.freshness import season_windows
+from src.site.freshness import event_window, season_windows
 from src.site.match import _read_noteworthy_matches, _read_upcoming_matches
 from src.site.noteworthy import render_noteworthy
 from src.site.team import _read_all_teams, _read_team, _read_team_year
@@ -332,8 +332,13 @@ def season_lists(
     start (``team_part_start``, so a packed id sits with its team) is
     ``start``, in the season list's order, each with ``event_keys``: the
     team's events of the season, sorted. A current-season team page reads
-    its part, then the event files those keys name."""
+    its part, then the event files those keys name. ``event_windows`` maps
+    each event its rows name to that event's unsettled window (``event_window``;
+    an event without two valid dates is left out, as from ``unsettled``), so the
+    page reads an unsettled event at its live copy and a settled one through
+    the index, one request each, with no probe."""
     windows = season_windows(events)
+    window_of = {e.key: event_window(e.start_date, e.end_date) for e in events}
     full = _read_team_years(year, year_obj, team_years)
     top = _read_team_years(year, year_obj, sorted(team_years, key=lambda x: -x.epa)[:100])
 
@@ -351,11 +356,15 @@ def season_lists(
         f"team_years/{year}.limit=100.metric=epa": {**top, "unsettled": windows},
     }
     for start in TEAM_PART_STARTS:
+        keys = sorted({k for row in rows[start] for k in row["event_keys"]})
         out[f"team_years/{year}.part={start}"] = {
             "year": full["year"],
             "start": start,
             "team_years": rows[start],
             "unsettled": windows,
+            "event_windows": {
+                k: list(window_of[k]) for k in keys if window_of.get(k) is not None
+            },
         }
     return out
 

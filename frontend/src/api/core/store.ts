@@ -122,7 +122,8 @@ export function makeStore(deps: StoreDeps) {
   // (from its season parts, top-100 file, season list or home's files) and an event's own
   // window (from the season's event list). Learned from every copy the page uses.
   const seasonWins = new Map<number, UnsettledWindow[]>();
-  const eventWins = new Map<string, UnsettledWindow>();
+  // An event's own window; null: the event has no valid dates, so it is fresh (the rule).
+  const eventWins = new Map<string, UnsettledWindow | null>();
 
   function learn(path: string, data: unknown) {
     const season = /^team_years\/(\d{4})(\.|$)/.exec(path);
@@ -130,6 +131,7 @@ export function makeStore(deps: StoreDeps) {
     if (year !== null) {
       const windows = ownWindows(data);
       if (windows) seasonWins.set(year, windows);
+      learnPartEvents(data);
       return;
     }
     if (/^events\/\d{4}$/.test(path)) {
@@ -138,6 +140,28 @@ export function makeStore(deps: StoreDeps) {
       for (const e of events) {
         const w = e && typeof e.key === "string" ? eventWindow(e.start_date, e.end_date) : null;
         if (w) eventWins.set(`event/${e.key}`, w);
+      }
+    }
+  }
+
+  // A season part's `event_windows`: the window of every event its rows name (contract
+  // 3.1), computed by the backend's one rule. An event a row names that the map lacks has
+  // no valid dates, so it is fresh. A part written before the field existed teaches only
+  // its season windows.
+  function learnPartEvents(data: unknown) {
+    const part = data as {
+      event_windows?: unknown;
+      team_years?: { event_keys?: unknown }[];
+    } | null;
+    const map = part?.event_windows;
+    if (!map || typeof map !== "object" || Array.isArray(map)) return;
+    const windows = map as { [key: string]: unknown };
+    for (const row of Array.isArray(part?.team_years) ? part.team_years : []) {
+      for (const key of Array.isArray(row?.event_keys) ? row.event_keys : []) {
+        if (typeof key !== "string") continue;
+        const w = windows[key];
+        const ok = Array.isArray(w) && w.length === 2 && w.every((x) => typeof x === "number");
+        eventWins.set(`event/${key}`, ok ? (w as UnsettledWindow) : null);
       }
     }
   }
@@ -151,8 +175,10 @@ export function makeStore(deps: StoreDeps) {
   function knownFresh(path: string, now: number): boolean | null {
     const m = /^event\/(\d{4})/.exec(path);
     if (!m) return null;
-    const own = eventWins.get(path);
-    if (own) return isFresh([own], now);
+    if (eventWins.has(path)) {
+      const own = eventWins.get(path);
+      return own ? isFresh([own], now) : true;
+    }
     const season = seasonWins.get(Number(m[1]));
     return season === undefined ? null : isFresh(season, now);
   }

@@ -187,13 +187,19 @@ function filesAt(v) {
     unsettled: windows,
   };
   for (const start of TEAM_PART_STARTS) {
+    const rows = season.team_years
+      .filter((row) => teamPartStart(row.team) === start)
+      .map((row) => ({ ...row, event_keys: eventKeysOf(row.team) }));
+    // The window of every event the part's rows name (contract 3.1).
+    const keys = [...new Set(rows.flatMap((row) => row.event_keys))].sort();
     files[`team_years/${CURR}.part=${start}`] = {
       year: season.year,
       start,
-      team_years: season.team_years
-        .filter((row) => teamPartStart(row.team) === start)
-        .map((row) => ({ ...row, event_keys: eventKeysOf(row.team) })),
+      team_years: rows,
       unsettled: windows,
+      event_windows: Object.fromEntries(
+        keys.map((k) => [k, eventWindow(EVENTS[k].start, EVENTS[k].end)])
+      ),
     };
   }
   const teamToEvents = {};

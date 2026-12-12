@@ -50,16 +50,15 @@ function scenarios() {
     {
       id: "team-254",
       path: "/team/254",
-      // The season part's windows contain the clock, so each event is taken as unsettled
-      // and read at its live copy only: 2027aaa's file is transferred once. 2027bbb (settled)
-      // answers 404 there and goes on through the index, a stage later.
+      // The season part carries each of its events' windows: 2027aaa (unsettled) is read
+      // at its live copy only, 2027bbb (settled) through the index only. One request each,
+      // no probe, no 404, no added stage, although the season is open.
       cold: [
         `live/${SEASON}.part=0`,
         "manifest",
         part(0),
         k("team/254"),
         "live/event/2027aaa",
-        "live/event/2027bbb 404",
         k("event/2027bbb"),
       ],
       inside: [],
