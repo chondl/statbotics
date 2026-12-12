@@ -9,7 +9,7 @@ from src.google.year_path import year_from_path
 DECLARED = json.loads(
     (Path(__file__).parent / "data" / "prepared_files.json").read_text()
 )
-KINDS = {"fixed", "manifest", "team_part", "hist"}
+KINDS = {"fixed", "manifest", "team_part", "hist", "live", "live_while_unsettled"}
 
 
 def test_entries_are_well_formed():

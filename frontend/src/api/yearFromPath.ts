@@ -13,6 +13,8 @@ const YEAR_PATTERNS: RegExp[] = [
   /^team\/[^/]+\/(\d{4})$/,
   // icons/Y/{start}
   /^icons\/(\d{4})\//,
+  // icon_sheets/Y/{start}
+  /^icon_sheets\/(\d{4})\//,
 ];
 
 export function yearFromPath(path: string): number | null {

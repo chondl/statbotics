@@ -21,6 +21,8 @@ _YEAR_PATTERNS = [
     re.compile(r"^team/[^/]+/(\d{4})$"),
     # icons/Y/{start}: fixed icon files, one per season and team part.
     re.compile(r"^icons/(\d{4})/\d+$"),
+    # icon_sheets/Y/{start}: fixed sheet indexes, one per season and team part.
+    re.compile(r"^icon_sheets/(\d{4})/\d+$"),
 ]
 
 

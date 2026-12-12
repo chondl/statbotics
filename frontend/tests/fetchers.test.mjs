@@ -67,9 +67,10 @@ function buildBucket() {
     const body = zip({ path: c.path });
     if (c.how === "fixed") {
       objects.set(`${c.path}.bin`, body);
-    } else if (c.how === "manifest") {
+    } else if (c.how === "manifest" || c.how === "live" || c.how === "live_while_unsettled") {
       blobs[c.path] = `v2/${c.path}.a1b2c3`;
       objects.set(`${blobs[c.path]}.bin`, body);
+      if (c.how !== "manifest") objects.set(`live/${c.path}.bin`, body);
     } else if (c.how === "hist") {
       const epoch = Math.max(HIST_EPOCHS[c.year] ?? 0, HIST_EPOCH);
       objects.set(`hist/${epoch}/${c.path}.bin`, body);
