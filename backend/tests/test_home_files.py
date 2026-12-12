@@ -303,6 +303,19 @@ def test_stamp_checked_only_while_an_event_is_within_its_dates(bucket, mirror):
     assert home.stamp_checked(NOW + timedelta(days=30)) is False
 
 
+def test_both_home_files_carry_the_season_windows_the_probe_only_rewrite_keeps_them(bucket, mirror):
+    from src.site.freshness import season_windows
+
+    objs, teams = fixture()
+    windows = season_windows(list(objs[2].values()))
+    assert windows
+    home.publish_home(objs, teams, NOW, place, no_prev)
+    assert stored(bucket, "home/listing")["unsettled"] == windows
+    assert stored(bucket, "home/live")["unsettled"] == windows
+    assert home.stamp_checked(NOW + timedelta(minutes=5)) is True
+    assert stored(bucket, "home/live")["unsettled"] == windows
+
+
 def test_stamp_checked_without_files_writes_nothing(bucket):
     assert home.stamp_checked(NOW) is False
     assert bucket.objects == {}

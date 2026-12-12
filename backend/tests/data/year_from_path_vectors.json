@@ -18,5 +18,7 @@
   {"path": "home/listing", "year": null},
   {"path": "home/live", "year": null},
   {"path": "manifest/teams/1000", "year": null},
-  {"path": "manifest/teams/0", "year": null}
+  {"path": "manifest/teams/0", "year": null},
+  {"path": "icon_sheets/2027/4000", "year": 2027},
+  {"path": "team_years/2027.part=4000", "year": 2027}
 ]

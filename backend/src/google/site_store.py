@@ -35,21 +35,30 @@ cloudflare-calibration.md):
 - believed (Cloudflare's documentation, not seen here): a new key is
   readable right after its put; an overwrite replaces the object in one step;
   ``DeleteObjects`` accepts keys that do not exist; ``ListObjectsV2`` reports
-  ``LastModified`` as the time of the last put.
+  ``LastModified`` as the time of the last put; ``CopyObject`` with
+  ``MetadataDirective=REPLACE`` sets the given ``Cache-Control``; a
+  ``PutObject`` with ``If-Match`` (or ``If-None-Match: *``) is refused with
+  412 when the object's ETag differs (or the object exists), which the copy
+  record relies on.
 """
 
+import hashlib
 import os
 import threading
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+import src.constants as constants
 from src.constants import PROD
-from src.google.team_parts import build_r2_index, index_entry_count
+from src.google.team_parts import build_r2_index, index_entry_count, zjson
 
 R2_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
 SUFFIX = ".bin"
 INDEX_KEY = "manifest.bin"
 CONTENT_TYPE = "application/octet-stream"
+IMAGE_TYPE = "image/webp"
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 INDEX_CACHE = "public, max-age=60"
 DELETE_BATCH = 1000
@@ -61,6 +70,10 @@ last_index_entries: Optional[int] = None
 
 class MirrorWriteError(Exception):
     """A write to (or delete from) the R2 mirror failed."""
+
+
+class RecordConflict(Exception):
+    """A conditional put lost: the object changed since it was read."""
 
 
 def r2_key(key: str) -> str:
@@ -78,25 +91,65 @@ class FakeMirror:
         self.metadata: Dict[str, Dict[str, str]] = {}
         self.created: Dict[str, datetime] = {}
         self.puts: List[str] = []
+        self.copies: List[Tuple[str, str]] = []
+        self.gets: List[str] = []
         self.deletes: List[str] = []
         self.before_put: List[Any] = []
         self.written_parts: Set[str] = set()
         self._lock = threading.Lock()
 
-    def put(self, key: str, data: bytes, cache_control: str) -> None:
+    def put(
+        self,
+        key: str,
+        data: bytes,
+        cache_control: str,
+        content_type: str = CONTENT_TYPE,
+        if_match: Optional[str] = None,
+        if_none_match: bool = False,
+    ) -> None:
         for hook in list(self.before_put):
             hook(key)
         with self._lock:
+            if if_match is not None and self.etag(key) != if_match:
+                raise RecordConflict(f"{key}: ETag is not {if_match}")
+            if if_none_match and key in self.objects:
+                raise RecordConflict(f"{key}: already exists")
             self.objects[key] = bytes(data)
             self.metadata[key] = {
                 "cache_control": cache_control,
-                "content_type": CONTENT_TYPE,
+                "content_type": content_type,
             }
             self.created[key] = datetime.now(timezone.utc)
             self.puts.append(key)
 
+    def copy(self, src: str, dst: str, cache_control: str) -> None:
+        """A server-side copy with replaced metadata (S3 CopyObject,
+        MetadataDirective=REPLACE). ``before_put`` hooks see ``dst``."""
+        for hook in list(self.before_put):
+            hook(dst)
+        with self._lock:
+            if src not in self.objects:
+                raise KeyError(f"no such object: {src}")
+            self.objects[dst] = self.objects[src]
+            self.metadata[dst] = {"cache_control": cache_control, "content_type": CONTENT_TYPE}
+            self.created[dst] = datetime.now(timezone.utc)
+            self.puts.append(dst)
+            self.copies.append((src, dst))
+
     def get(self, key: str) -> Optional[bytes]:
+        self.gets.append(key)
         return self.objects.get(key)
+
+    def etag(self, key: str) -> Optional[str]:
+        data = self.objects.get(key)
+        return None if data is None else '"' + hashlib.md5(data).hexdigest() + '"'
+
+    def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
+        """The object and its ETag, or None when absent."""
+        self.gets.append(key)
+        with self._lock:
+            data = self.objects.get(key)
+            return None if data is None else (data, self.etag(key) or "")
 
     def delete(self, keys: List[str]) -> None:
         with self._lock:
@@ -127,15 +180,56 @@ class R2Mirror:
             config=Config(
                 retries={"max_attempts": 5, "mode": "standard"},
                 max_pool_connections=32,
+                # The gate's live-copy sync runs on the event loop: a silent R2
+                # must fail it in seconds, not botocore's default minute per try.
+                connect_timeout=5,
+                read_timeout=20,
             ),
         )
         self.written_parts: Set[str] = set()
 
-    def put(self, key: str, data: bytes, cache_control: str) -> None:
-        self.client.put_object(
+    def put(
+        self,
+        key: str,
+        data: bytes,
+        cache_control: str,
+        content_type: str = CONTENT_TYPE,
+        if_match: Optional[str] = None,
+        if_none_match: bool = False,
+    ) -> None:
+        extra: Dict[str, str] = {}
+        if if_match is not None:
+            extra["IfMatch"] = if_match
+        if if_none_match:
+            extra["IfNoneMatch"] = "*"
+        try:
+            self.client.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=data,
+                ContentType=content_type,
+                CacheControl=cache_control,
+                **extra,
+            )
+        except self.client.exceptions.ClientError as e:
+            status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if extra and status in (409, 412):
+                raise RecordConflict(f"{key}: {e}") from e
+            raise
+
+    def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
+        try:
+            answer = self.client.get_object(Bucket=self.bucket, Key=key)
+        except self.client.exceptions.NoSuchKey:
+            return None
+        return answer["Body"].read(), answer["ETag"]
+
+    def copy(self, src: str, dst: str, cache_control: str) -> None:
+        self.client.copy_object(
             Bucket=self.bucket,
-            Key=key,
-            Body=data,
+            Key=dst,
+            CopySource={"Bucket": self.bucket, "Key": src},
+            MetadataDirective="REPLACE",
             ContentType=CONTENT_TYPE,
             CacheControl=cache_control,
         )
@@ -173,9 +267,10 @@ _r2_lock = threading.Lock()
 
 def reset_fake() -> FakeMirror:
     """A fresh in-memory mirror (tests)."""
-    global FAKE, last_index_entries
+    global FAKE, last_index_entries, live_copies_error
     FAKE = FakeMirror()
     last_index_entries = None
+    live_copies_error = None
     return FAKE
 
 
@@ -222,12 +317,12 @@ def _backend() -> Any:
         return _r2
 
 
-def _put(key: str, data: bytes, cache_control: str) -> None:
+def _put(key: str, data: bytes, cache_control: str, content_type: str = CONTENT_TYPE) -> None:
     backend = _backend()
     if backend is None:
         return
     try:
-        backend.put(key, data, cache_control)
+        backend.put(key, data, cache_control, content_type)
     except MirrorWriteError:
         raise
     except Exception as e:
@@ -259,10 +354,11 @@ def mirror_get(key: str) -> Optional[bytes]:
     return None if backend is None else backend.get(r2_key(key))
 
 
-def publish_index(manifest: Any) -> None:
+def publish_index(manifest: Any, bucket: Any = None) -> None:
     """Write the R2 index for a ``manifest.json`` just committed: the team
     part files it names that this process has not written yet, then
-    ``manifest.bin`` last."""
+    ``manifest.bin``, then the live copies it changes. ``bucket`` is
+    Google's bucket the manifest was written to (default: the pipeline's)."""
     global last_index_entries
     last_index_entries = index_entry_count(manifest)
     backend = _backend()
@@ -275,6 +371,285 @@ def publish_index(manifest: Any) -> None:
         mirror_put(key, data, IMMUTABLE_CACHE)
         backend.written_parts.add(key)
     _put(INDEX_KEY, index, INDEX_CACHE)
+    sync_live_copies_logged(manifest, bucket=bucket)
+
+
+# ------------------------------------------------------------- live copies
+#
+# A live copy is a copy of a prepared file at the fixed address
+# ``live/{logical path}.bin``, so a page can read a file that may still
+# change with one conditional request instead of the index and then the
+# versioned object. The live set is exactly: every event of a live year while
+# it is unsettled (src/site/freshness.py), the current season's 11 season
+# parts and its top-100 file. Live copies and the copy record exist only in
+# R2. The copy record says which version each live copy holds, so a sync
+# copies only what changed, in this process or any earlier one.
+
+LIVE_PREFIX = "live/"
+LIVE_CACHE = "public, max-age=60"
+RECORD_KEY = "live/_record.bin"
+RECORD_CACHE = "private, max-age=0"
+COPY_WORKERS = 32
+RECORD_RETRIES = 5
+# A record entry for a live copy whose version is not known (another sync
+# wrote the record meanwhile): never equal to a versioned key.
+UNKNOWN_VERSION = "unknown"
+
+# The last failure of a sync (None after a sync that succeeded).
+live_copies_error: Optional[str] = None
+
+
+def live_key(path: str) -> str:
+    return LIVE_PREFIX + path + SUFFIX
+
+
+def _now_ms() -> int:
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
+
+
+def _season_live_paths(curr_year: int) -> List[str]:
+    from src.google.team_parts import TEAM_PART_STARTS
+
+    paths = [f"team_years/{curr_year}.limit=100.metric=epa"]
+    paths += [f"team_years/{curr_year}.part={start}" for start in TEAM_PART_STARTS]
+    return paths
+
+
+def desired_live_copies(
+    blobs: Dict[str, str],
+    events_by_year: Dict[int, List[Dict[str, Any]]],
+    curr_year: int,
+    now_ms: int,
+) -> Dict[str, str]:
+    """The live set at ``now_ms``: logical path -> the versioned key its live
+    copy must hold. ``events_by_year`` holds the live years' events only."""
+    from src.site.freshness import event_window
+
+    out: Dict[str, str] = {}
+    for path in _season_live_paths(curr_year):
+        if path in blobs:
+            out[path] = blobs[path]
+    for events in events_by_year.values():
+        for event in events:
+            path = f"event/{event.get('key')}"
+            window = event_window(event.get("start_date"), event.get("end_date"))
+            if window is None or path not in blobs:
+                continue
+            if window[0] <= now_ms < window[1]:
+                out[path] = blobs[path]
+    return out
+
+
+def _read_record(backend: Any) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
+    """(the record's copies, its ETag); (None, None) when absent."""
+    tagged = backend.get_tagged(RECORD_KEY)
+    if tagged is None:
+        return None, None
+    import orjson
+
+    raw, etag = tagged
+    return dict(orjson.loads(zlib.decompress(raw)).get("copies") or {}), etag
+
+
+def _write_record(
+    backend: Any, copies: Dict[str, str], etag: Optional[str], touched: List[str]
+) -> Optional[str]:
+    """Write the record only if it is still the one this sync read (a
+    conditional put on its ETag, or on its absence). Two processes sync at
+    once during a rebuild (a reprocess job and the service's gate); the
+    copies they make land in either order, so a record written blindly could
+    name a version the live copy no longer holds. When the put loses, this
+    sync re-reads the record and marks every path it copied or deleted
+    UNKNOWN_VERSION, which never equals a versioned key: the next sync by
+    either process copies that path again, or deletes it if it left the
+    live set. Returns an error message after RECORD_RETRIES lost puts."""
+    body = copies
+    for _ in range(1 + RECORD_RETRIES):
+        try:
+            backend.put(
+                RECORD_KEY,
+                zjson({"copies": dict(sorted(body.items()))}),
+                RECORD_CACHE,
+                CONTENT_TYPE,
+                if_match=etag,
+                if_none_match=etag is None,
+            )
+            return None
+        except RecordConflict:
+            current, etag = _read_record(backend)
+            body = dict(current or {})
+            body.update({p: UNKNOWN_VERSION for p in touched})
+        except Exception as e:
+            return f"copy record write: {type(e).__name__}: {e}"
+    return f"copy record: lost the conditional write {1 + RECORD_RETRIES} times"
+
+
+def _live_events(manifest: Any, now_ms: int, bucket: Any) -> Dict[int, List[Dict[str, Any]]]:
+    """The live years' event lists, from Google's ``events/{year}`` files
+    the manifest names. The trailing season counts while its window is open."""
+    import orjson
+
+    from src.data import trailing
+
+    curr = constants.CURR_YEAR
+    years = [curr]
+    now = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
+    if trailing.trailing_window_open(now):
+        years.append(curr - 1)
+    out: Dict[int, List[Dict[str, Any]]] = {}
+    for year in years:
+        key = manifest.blobs.get(f"events/{year}")
+        if key is None:
+            continue
+        if bucket is None:
+            from src.google import storage  # storage imports this module
+
+            bucket = storage._bucket()
+        body = orjson.loads(zlib.decompress(bucket.blob(key).download_as_bytes()))
+        out[year] = list(body.get("events") or [])
+    return out
+
+
+def sync_live_copies(
+    manifest: Any,
+    now_ms: Optional[int] = None,
+    bucket: Any = None,
+    record: Optional[Tuple[Optional[Dict[str, str]], Optional[str]]] = None,
+) -> Dict[str, int]:
+    """Bring the live copies in line with ``manifest`` at ``now_ms``: copy
+    each live-set file whose version differs from the copy record, delete the
+    live copies of files that left the live set, then write the record.
+    ``record`` is the copy record and its ETag when the caller read it before
+    the index (see sync_live_copies_at_gate); otherwise it is read here.
+
+    A failed copy or delete raises MirrorWriteError after the record is
+    written for everything that succeeded, so the failed path keeps its old
+    record entry and the next sync repeats it."""
+    global live_copies_error
+    backend = _backend()
+    if backend is None:
+        return {"copied": 0, "deleted": 0}
+    now_ms = _now_ms() if now_ms is None else now_ms
+    stored, etag = record if record is not None else _read_record(backend)
+    copies = dict(stored or {})
+    desired = desired_live_copies(
+        manifest.blobs, _live_events(manifest, now_ms, bucket), constants.CURR_YEAR, now_ms
+    )
+
+    to_copy = sorted(p for p, key in desired.items() if copies.get(p) != key)
+    to_delete = sorted(p for p in copies if p not in desired)
+    failures: List[str] = []
+
+    def copy_one(path: str) -> Optional[str]:
+        try:
+            backend.copy(r2_key(desired[path]), live_key(path), LIVE_CACHE)
+            return None
+        except Exception as e:
+            return f"{live_key(path)}: {type(e).__name__}: {e}"
+
+    copied = 0
+    if to_copy:
+        with ThreadPoolExecutor(max_workers=COPY_WORKERS) as executor:
+            for path, error in zip(to_copy, executor.map(copy_one, to_copy)):
+                if error is None:
+                    copies[path] = desired[path]
+                    copied += 1
+                else:
+                    failures.append(error)
+
+    deleted = 0
+    if to_delete:
+        try:
+            backend.delete([live_key(p) for p in to_delete])
+            for path in to_delete:
+                copies.pop(path)
+            deleted = len(to_delete)
+        except Exception as e:
+            failures.append(f"delete of {len(to_delete)} live copies: {type(e).__name__}: {e}")
+
+    if copies != (stored or {}):
+        touched = [p for p in to_copy if copies.get(p) == desired[p]] + [
+            p for p in to_delete if p not in copies
+        ]
+        failure = _write_record(backend, copies, etag, touched)
+        if failure:
+            failures.append(failure)
+    if failures:
+        live_copies_error = "; ".join(failures[:3])
+        raise MirrorWriteError(f"live copies failed: {live_copies_error}")
+    live_copies_error = None
+    return {"copied": copied, "deleted": deleted}
+
+
+def sync_live_copies_logged(manifest: Any, bucket: Any = None) -> None:
+    """sync_live_copies where its failure must not undo the caller's work
+    (after an index write, at a gate call): logged and kept in
+    ``live_copies_error``; the next sync repeats what failed."""
+    global live_copies_error
+    try:
+        result = sync_live_copies(manifest, bucket=bucket)
+        if result["copied"] or result["deleted"]:
+            print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
+    except Exception as e:
+        live_copies_error = f"{type(e).__name__}: {e}"
+        print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
+
+
+def sync_live_copies_at_gate(read_manifest: Callable[[], Any]) -> None:
+    """The gate call's sync: read the copy record first, then the index
+    (``read_manifest``), then sync. An index read after the record is at
+    least as new as every sync that record reflects; and if another process
+    syncs a newer index in between, it rewrites the record, so this sync's
+    conditional record write loses and marks what it touched unknown rather
+    than recording an older version. Never raises: failures are logged and
+    kept in ``live_copies_error``, as in sync_live_copies_logged."""
+    global live_copies_error
+    backend = _backend()
+    if backend is None:
+        return
+    try:
+        record = _read_record(backend)
+        manifest = read_manifest()
+        if manifest is None:
+            return
+        result = sync_live_copies(manifest, record=record)
+        if result["copied"] or result["deleted"]:
+            print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
+    except Exception as e:
+        live_copies_error = f"{type(e).__name__}: {e}"
+        print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
+
+
+def put_image(key: str, data: bytes, bucket: Any = None) -> bool:
+    """Write an immutable WebP image to R2, then Google's storage, at ``key``
+    (its name ends in ``.webp``; no ``.bin`` is added). False (nothing
+    written) when Google's storage already holds an object at ``key``: the
+    name is the hash of the bytes, so it holds these bytes. ``bucket``:
+    Google's bucket (default: the pipeline's)."""
+    if bucket is None:
+        from src.google import storage  # storage imports this module
+
+        bucket = storage._bucket()
+    if bucket.get_blob(key) is not None:
+        return False
+    _put(key, data, IMMUTABLE_CACHE, IMAGE_TYPE)
+    blob = bucket.blob(key)
+    blob.cache_control = IMMUTABLE_CACHE
+    blob.upload_from_string(data, IMAGE_TYPE)
+    return True
+
+
+def delete_images(keys: List[str]) -> None:
+    """Delete images (full keys, ``.webp`` included) from R2."""
+    backend = _backend()
+    if backend is None or not keys:
+        return
+    try:
+        backend.delete(list(keys))
+    except MirrorWriteError:
+        raise
+    except Exception as e:
+        raise MirrorWriteError(f"R2 delete failed: {type(e).__name__}: {e}") from e
 
 
 def gc_team_parts(referenced: Set[str], cutoff: datetime, dry_run: bool) -> Dict[str, int]:

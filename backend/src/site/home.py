@@ -13,6 +13,10 @@ Google's storage and R2 through ``site_store.put_fixed``:
   event is within its dates, so ``checked_at`` is the last successful check
   and ``changed_at`` the last change of its content.
 
+Both carry the current season's windows as ``unsettled``
+(``src/site/freshness.py``), so the page knows whether its stored copy may
+still change; the probe-only rewrite keeps the field as stored.
+
 The backend only picks candidates with a wide window; the browser decides
 which events are being played and listed (contract 5.3).
 """
@@ -29,6 +33,7 @@ from src.data.locations import event_place, load_locations
 from src.data.utils import objs_type
 from src.db.models import Event, Match, Team, TeamEvent
 from src.google import site_store
+from src.site.freshness import season_windows
 from src.types.enums import CompLevel, EventType, MatchStatus
 
 LISTING = "home/listing"
@@ -330,6 +335,7 @@ def build_listing(
         ],
         "strength": _strength(events, next_keys),
         "preseason": _preseason(year, events, list(objs[1].values()), names, today, prev),
+        "unsettled": season_windows(events),
     }
 
 
@@ -529,6 +535,7 @@ def publish_home(
         "changed_at": old_live.get("changed_at") if same and old_live else stamp,
         "checked_at": stamp,
         "events": events,
+        "unsettled": listing["unsettled"],
     }
     wrote_live = site_store.put_fixed(LIVE, zjson(live), HOME_CACHE)
     return {"listing": wrote_listing, "live": wrote_live}

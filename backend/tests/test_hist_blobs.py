@@ -181,6 +181,8 @@ def test_render_site_blobs_matches_backfill_blobs_rendering():
     # Noteworthy file, which backfill_blobs never rendered.
     assert f"noteworthy_matches/{YEAR}" in rendered
     rendered.pop(f"noteworthy_matches/{YEAR}")
+    # Added for page load (page-load contract 3.1): the season's top-100 file.
+    rendered.pop(f"team_years/{YEAR}.limit=100.metric=epa")
 
     prefix = historical_key(HIST_EPOCH, "")
     expected = {
@@ -203,12 +205,15 @@ def test_render_matches_previous_hist_bytes():
     Re-captured for community round 1, whose new event and match fields
     change every past-year page on purpose, and whose Noteworthy file is new
     for every past year: the past-season reprocess advances each year's
-    epoch once."""
+    epoch once. The top-100 file, new for every past year with the page-load
+    work, is checked in tests/test_top100_past.py; the other pages keep their
+    bytes."""
     objs, teams = make_objs()
     expected = json.loads(DIGESTS.read_text())
 
     rendered = storage.render_site_blobs(YEAR, objs, teams)
     rendered.pop(f"noteworthy_matches/{YEAR}")
+    rendered.pop(f"team_years/{YEAR}.limit=100.metric=epa")
 
     assert {p: hashlib.sha256(d).hexdigest() for p, d in rendered.items()} == expected
 

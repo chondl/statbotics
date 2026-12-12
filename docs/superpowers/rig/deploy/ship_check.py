@@ -6,13 +6,18 @@ browser (playwright-cli) and fails if
 
   * any request a page made went to the mirror's server (the API hostname), or
   * a page shows the status line for missing data, or renders no data marker, or
+  * a page's HTML is not sent `public, max-age=14400`, or a `/_next/static/` file not
+    `public, max-age=31536000, immutable`, or
+  * a file of the previous shipped build (from the archive of carried build files,
+    site_static.py) answers other than 200 (only when --archive is given), or
   * the Worker invocation count of the site or prepared-file Workers rose while the
     pages loaded (only when --workers is given; needs the Cloudflare token).
 
 It reports; it does not roll back. Usage:
 
   ship_check.py --site https://statbotics.popcornpenguins.com \
-      --api-host api-statbotics.popcornpenguins.com [--curr 2027 --trailing 2026] [--workers]
+      --api-host api-statbotics.popcornpenguins.com [--curr 2027 --trailing 2026] \
+      [--archive gs://BUCKET/site-builds] [--workers]
 
 Secrets: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN and POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID
 from the environment, only with --workers. Nothing is printed from them.
@@ -24,7 +29,10 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
+
+import site_static
 
 MISSING_TEXT = "Could not load this page's data"
 SESSION = "shipcheck"
@@ -74,6 +82,60 @@ def pages(curr, trailing, past):
     return out
 
 
+HTML_CACHE = "public, max-age=14400"
+STATIC_CACHE = "public, max-age=31536000, immutable"
+HTML_PAGES = ["/", "/teams", "/team/254"]
+STATIC_SRC = re.compile(r'["\'](/_next/static/[^"\'?#]+\.js)["\']')
+
+
+def http_get(url):
+    """(status, headers with lower-case names, body text) of one GET."""
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; ship-check)"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, {k.lower(): v for k, v in e.headers.items()}, ""
+
+
+def hosting_problems(fetch, site, builds):
+    """How the site's files are kept by browsers, and that carried build files are served.
+
+    Fails when a page's HTML is not sent exactly HTML_CACHE, when a `/_next/static/` file
+    is not sent exactly STATIC_CACHE, or when a file of the previous shipped build (one the
+    newest shipped build does not also have) answers other than 200. `builds` is the
+    archive's builds.json; with one shipped build there is no previous build to check.
+    """
+    problems = []
+    static = None
+    for path in HTML_PAGES:
+        status, headers, body = fetch(site + path)
+        cc = headers.get("cache-control")
+        if status != 200 or cc != HTML_CACHE:
+            problems.append(f"HTML {path}: status {status}, Cache-Control {cc!r} (want {HTML_CACHE!r})")
+        if static is None:
+            m = STATIC_SRC.search(body)
+            static = m.group(1) if m else None
+    if static is None:
+        problems.append("the pages name no /_next/static/ script file")
+    else:
+        status, headers, _ = fetch(site + static)
+        cc = headers.get("cache-control")
+        if status != 200 or cc != STATIC_CACHE:
+            problems.append(f"{static}: status {status}, Cache-Control {cc!r} (want {STATIC_CACHE!r})")
+
+    shipped = sorted((b for b in builds if b.get("shipped_at")), key=lambda b: b["shipped_at"])
+    if len(shipped) >= 2:
+        prev, latest = shipped[-2], shipped[-1]
+        only_prev = sorted(set(prev["files"]) - set(latest["files"]))
+        if only_prev:
+            path = f"/_next/static/{only_prev[0]}"
+            status, _, _ = fetch(site + path)
+            if status != 200:
+                problems.append(f"{path} of the previous shipped build {prev['build_id']} answers {status}")
+    return problems
+
+
 EVENTS = {2026: ("2026cancmp", "2026cancmp_qm10"), 2025: ("2025casf", "2025casf_qm10"),
           2019: ("2019casj", "2019casj_qm10"), 2010: ("2010sdc", "2010sdc_qm10"), 2003: ("2003ca", "2003ca_qm10")}
 TEAM = 254
@@ -89,8 +151,17 @@ def main():
     ap.add_argument("--workers", action="store_true")
     ap.add_argument("--worker-names", default="statbotics-proxy,statbotics-blob-proxy")
     ap.add_argument("--wait", type=float, default=6.0)
+    ap.add_argument("--archive", help="archive of carried build files, gs://BUCKET/site-builds")
     a = ap.parse_args()
     past = [int(y) for y in a.past.split(",") if y]
+
+    failures = []
+    builds = site_static.GcsArchive(a.archive).read_builds() if a.archive else []
+    if not a.archive:
+        print("note: no --archive, so no file of the previous shipped build is checked")
+    for p in hosting_problems(http_get, a.site, builds):
+        failures.append(p)
+        print(f"FAIL  hosting  {p}")
 
     plist = pages(a.curr, a.trailing, past)
     plist.append((f"team {TEAM}", f"/team/{TEAM}"))
@@ -100,7 +171,6 @@ def main():
             plist += [(f"event {ev}", f"/event/{ev}"), (f"match {match}", f"/match/{match}"),
                       (f"team {TEAM} in {y}", f"/team/{TEAM}/{y}")]
 
-    failures = []
     started = time.time()
     cli("open", a.site + "/docs/api")
     for name, path in plist:
@@ -141,7 +211,7 @@ def main():
         print("note: judge the Worker counts against the page loads above; a clean static site adds none")
 
     if failures:
-        print(f"\nSHIP CHECK FAILED: {len(failures)} page(s)")
+        print(f"\nSHIP CHECK FAILED: {len(failures)} problem(s)")
         for f in failures:
             print("  " + f)
         sys.exit(1)

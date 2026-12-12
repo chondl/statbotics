@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 import { SHELLS } from "../scripts/postexport.mjs";
+import { headersFor } from "./cloudflareHeaders.mjs";
 import { oneWordTarget } from "../src/pagesContent/shared/notFoundTarget.ts";
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
@@ -61,8 +62,15 @@ test("the export script builds in production mode and writes the shells", () => 
   assert.equal(pkg.scripts.export, "NODE_ENV=production next build && node scripts/postexport.mjs");
 });
 
-test("hashed build files are cached for a year", () => {
-  assert.match(read("public/_headers"), /^\/_next\/static\/\*\n\s+Cache-Control: public, max-age=31536000, immutable$/m);
+test("HTML is kept 4 hours and /_next/static/* a year", () => {
+  const text = read("public/_headers");
+  for (const page of ["/teams", "/team/254", "/"]) {
+    assert.equal(headersFor(text, page)["cache-control"], "public, max-age=14400", page);
+  }
+  assert.equal(
+    headersFor(text, "/_next/static/chunks/x.js")["cache-control"],
+    "public, max-age=31536000, immutable",
+  );
 });
 
 test("the 404 page sends on only a one-word address shaped like a team, event or match", () => {

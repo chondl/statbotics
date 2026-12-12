@@ -131,16 +131,14 @@ address. Running `make ship-check SITE_DOMAIN=preview-statbotics.popcornpenguins
 before `make site-route` belongs only to a cutover (§10), not to a routine ship.
 
 - [ ] **On the deploy branch.** Working from `cph-staging`, change merged in and pushed.
-- [ ] **Backend tests green.** `cd backend && poetry run python -m pytest tests/ -q`
-      (install `httpx==0.24.1` if TestClient errors — starlette 0.27 needs httpx <0.28).
-      Without poetry (agent container): `UV_CACHE_DIR=<scratch dir> uv run --no-project
-      --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1
-      python -m pytest tests/ -q` (~10 s; a fresh cache dir avoids a corrupt shared uv cache).
-- [ ] **Frontend unit tests green.** `cd frontend && node --test tests/*.mjs` (pass the
-      files: `node --test tests/` treats the folder as one failing test).
-- [ ] **Frontend type-checks.** `cd frontend && yarn tsc --noEmit` prints nothing
-      and exits 0.
-- [ ] **Frontend lint clean.** `cd frontend && yarn lint`.
+- [ ] **All suites green.** `make test` runs the four suites of this checkout and
+      prints each one's time and the total: `make test-backend` (pytest, through
+      `uv run` with Python 3.11 and `httpx==0.24.1`, since starlette 0.27 needs
+      httpx <0.28; set `UV_CACHE_DIR` to a fresh directory if the shared uv cache is
+      corrupt), `make test-frontend` (`node --test tests/*.mjs`, `yarn tsc --noEmit`,
+      `yarn lint`), `make test-deploy` (the tests of the tools in this folder) and
+      `make test-pages` (the contained browser suite: it builds a test export and
+      binds ports 6247 and 6248). It exits non-zero if any suite failed.
 - [ ] **Frontend exports.** `cd frontend && yarn export` ends with
       `postexport: 4 shells written under …/out/_shell` (a page that does not
       export fails here, before the ship).
@@ -154,12 +152,15 @@ before `make site-route` belongs only to a cutover (§10), not to a routine ship
       `statbotics-proxy`, the site's address is on the way back (§10) and the
       ship changed only the preview address.
 - [ ] **`make ship-check`** passes against the site's address: every page
-      loads its data, no page made a request to the mirror's server, and the
-      Worker counts it prints did not rise with the page loads (§10).
+      loads its data, no page made a request to the mirror's server, the HTML
+      and build files carry their lifetimes, a file of the previous shipped
+      build still answers, and the Worker counts it prints did not rise with
+      the page loads (§10).
 - [ ] **Code-live smoke.** Hit the new endpoint/behavior on the deployed service
       (`make verify-event EVENT=<key>`, or curl the new route) — confirm it
       *responds*, not just that the revision rolled.
-- [ ] **Data rebuilt if needed** (§3) and the affected data appears.
+- [ ] **Data rebuilt if needed** (§3) and the affected data appears. After a
+      rebuild, `make check-prepared` exits 0 (§3).
 - [ ] **Production verification.** Exercise the feature end-to-end against the
       mirror (API + a real browser load where relevant). Capture outputs. Check
       unrelated pages for regressions.
@@ -194,6 +195,25 @@ scheduled cycle from skipping as busy or doubling the work:
 ```
 make pause-cron && make reprocess-curr-year && make resume-cron
 ```
+
+**What a past season's rebuild writes.** `make reprocess-year YEAR=Y` for a past
+season writes, besides its pages under the new year epoch, the season's top-100
+file (`hist/{e}/team_years/Y.limit=100.metric=epa`, the first view of its Teams
+page) and the season's icon sheets and sheet indexes at their fixed addresses
+(`icon_sheets/Y/…`). `make update-icons` writes the live seasons' sheets.
+
+**During a rebuild the server cannot say its mirror mode.** `make reprocess-year`
+reads the service's R2 mirror mode from `/info`, which does not answer while the
+server rebuilds; state it on the command line instead:
+`make reprocess-year YEAR=Y SERVICE_R2_MIRROR=r2`.
+
+**After a rebuild, `make check-prepared`.** It makes read-only requests at the data
+address and exits 0 only when every file this build's pages read is there: the
+current season's 11 season parts' live copies and its top-100 live copy, the live
+copy of each unsettled event of a live year, a 404 at the live address of one
+settled event (it prints the `cf-cache-status` of a repeated 404), the top-100
+file of every past and trailing season, and each sheet index and sheet of every
+season with icon files. It prints one line per miss.
 
 Before a deploy that changes how the manifest is written, take
 `make manifest-backup` (copies `manifest.json` to
@@ -449,9 +469,44 @@ copies the four to bracket-free names under `/_shell/`, and
 `/event/:event_id` and the like to them with status 200 (a rewrite to a name
 with square brackets answers 307 at Cloudflare). `/apikey` answers 301 to
 `/docs/api`; an unknown address answers 404 with the site's 404 page.
-[`public/_headers`](../../../../frontend/public/_headers) marks
-`/_next/static/*` immutable for a year. How pages are written for the export:
+How pages are written for the export:
 [frontend/CLAUDE.md](../../../../frontend/CLAUDE.md), "Static export and hosting".
+
+**How long browsers keep the files.**
+[`public/_headers`](../../../../frontend/public/_headers) sends every page's HTML
+`Cache-Control: public, max-age=14400`: a browser keeps a page's HTML for 4 hours
+and runs that build's scripts, against the data of the moment, for that long.
+`/_next/static/*` (the build's script and style files, named by their content) is
+sent `public, max-age=31536000, immutable`; its rule's line `! Cache-Control`
+removes the 4-hour value set by `/*` so the two are not joined. Cloudflare
+documents that line for Workers static assets; `make ship-check` reads both
+values from the live site after each ship and fails if either is not exact.
+
+**Carried build files.** A build's HTML names its own script files, so HTML a
+browser kept, and a tab left open, need the files of the build that wrote them
+after the next ship. Each `make ship` therefore uploads earlier builds' files
+beside its own (`site_static.py`, run by `ship-site`):
+
+1. after the export, `site_static.py stage` lists the new build's own files
+   under `out/_next/static/` (into `out/.own-static.json`, which
+   `out/.assetsignore` keeps off the site), archives those the archive lacks in
+   `gs://statbotics-staging-site/site-builds/files/` (each under its path
+   percent-encoded, `[team]` as `%5Bteam%5D`, since `gcloud storage` reads square
+   brackets as wildcards; `builds.json` keeps the real paths), records the build in
+   `site-builds/builds.json` as staged, and copies into `out/` every retained
+   build's files that `out/` lacks; a build's own files are never overwritten;
+2. `wrangler deploy` uploads `out/`;
+3. only after a successful upload, `site_static.py shipped` marks the build
+   shipped and deletes from the archive the builds no longer retained and the
+   files no retained build lists.
+
+A shipped build is retained until 7 days after the next shipped build; the
+latest shipped build is always retained. A build staged but never marked shipped
+is retained until 7 days after the first build after it shipped: it may have
+gone live with only its `shipped` step failing. After a `shipped` failure,
+`make ship` again is safe. `make ship-check` requests one file of the previous
+shipped build that the new build does not also have, and fails unless it
+answers 200.
 
 **Addresses.**
 
@@ -494,7 +549,11 @@ repeat the cutover from step 2.
 kind, for the live seasons and three past ones, in a real browser
 (`playwright-cli`) and fails when a page made a request to the mirror's
 server, shows the status line "Could not load this page's data", or is nearly
-empty. It then prints the invocation counts of `statbotics-proxy` and
+empty. Before the browser it also fails when a page's HTML is not sent exactly
+`public, max-age=14400`, when a `/_next/static/` file is not sent exactly
+`public, max-age=31536000, immutable`, or when a file of the previous shipped
+build answers other than 200 (it reads `builds.json` from the archive, so it
+needs `gcloud` auth). It then prints the invocation counts of `statbotics-proxy` and
 `statbotics-blob-proxy` over the run; they include other visitors (API
 clients, old tabs), so judge them against the page loads: a clean static
 site adds none. It reports and does not roll back; on a failure decide
