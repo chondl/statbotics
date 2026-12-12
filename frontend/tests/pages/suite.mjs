@@ -108,6 +108,18 @@ async function openPage({ data, site, browser }) {
     );
   }
 
+  // A click on a link of the page (a locator), as the visitor makes it: the press, the
+  // release and the page's router move; content drawn is taken anew at the address.
+  async function click(link, path, { settle = true } = {}) {
+    return run(path, settle, async () => {
+      await page.evaluate((p) => {
+        window.__ps.drawn = null;
+        window.__ps.expect = p.split(/[?#]/)[0];
+      }, path);
+      await link.click();
+    });
+  }
+
   async function run(path, settle, go) {
     const dataMark = data.mark();
     const siteMark = site.mark();
@@ -181,6 +193,7 @@ async function openPage({ data, site, browser }) {
     outside,
     load,
     inSite,
+    click,
     setClock,
     waitQuiet,
     probe,

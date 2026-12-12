@@ -42,6 +42,7 @@ Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (c
   - `storage.tsx` — `readFreshOrSettled` (the one read function), `peekStored`, `prefetchFile`, `readFixed`, `iconSheetUrl`, `readImageBlob`, `earlyHead`; it wires the store, the hints and the reader.
   - `core/` — the import-free reader, path resolution and addresses, the fresh-or-settled rule (`freshness.ts`) and read function (`store.ts`), the current-season team page (`teamYear.ts`), `Fetched<T>`, team parts, fetcher paths.
   - `earlyReads.ts` — the head script's early reads (`src/pages/_document.tsx` puts it in every page's HTML).
+  - `intentReads.ts` — intent reads: the document's listeners for links the visitor is about to follow (see "Intent reads").
   - `teams.tsx`, `events.tsx`, `matches.tsx`, `team.tsx`, `event.tsx`, `match.tsx`, `header.tsx` — Entity-specific fetchers.
   - `serverExceptions.ts` — the only two reads that reach the server (see the tenet).
 
@@ -171,6 +172,23 @@ one: at the first idle moment with no page read in flight, every early read not 
 dropped (`makeEarlyHandover`). Team addresses that are not plain
 digits get no early read. The route table is written once, as compact ES5 text, and
 `earlyRequests` runs the same text in tests.
+
+**Intent reads.** When a visitor shows intent to follow an in-site link to a team, event
+or match page (the pointer resting on it for 80 ms, pointer or touch down, or keyboard
+focus; never a link merely in view), the destination page's first reads start
+(`src/api/core/intent.ts`, listeners in `src/api/intentReads.ts` installed by `_app.tsx`).
+What a page reads first for an address is one function per page kind in
+`src/api/core/pageReads.ts` (`destinationOf`, `readTeamPage`, `readEventFile`,
+`readPageFirst`): `getTeamYear` and `getEvent` call them and so do intent reads, so a
+change to a page's first reads goes there and nowhere else (`tests/intentReads.test.mjs`
+fails on a fetcher that decides its reads elsewhere). Intent reads go through
+`readFreshOrSettled` with the page's own freshness, so the page then opens on the memo
+entry; a failed one leaves no entry and the page reads as before. They leave out what a
+page does after a failed first read (`teams/all`, `events/all`, `readNow`). Bounds: one
+per destination per minute, two in flight, none under save-data or a 2g connection, none
+for the page shown. The current-season team page's event files come with them (the second
+stage, started when the season part arrives). Design:
+[intent reads](../docs/superpowers/specs/2026-12-12-intent-reads-design.md).
 
 The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 `team_years/{year}.part={start}` and then the event files its row's `event_keys` names, with
