@@ -127,7 +127,7 @@ def stage(archive, out_dir, now):
     if carry:
         archive.download(carry, static_dir(out_dir))
     say(f"site_static: build {build_id} staged, {len(own)} own files ({len(missing)} newly archived), "
-          f"{len(carry)} carried from {len(retained(builds, now)) - 1} earlier build(s)")
+        f"{len(carry)} carried from {len(retained(builds, now)) - 1} earlier build(s)")
 
 
 def shipped(archive, out_dir, now):
