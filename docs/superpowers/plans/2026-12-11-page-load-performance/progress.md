@@ -95,7 +95,7 @@ Playwright, no check-ins during implementation.
   32). Coordinator's sweep of the whole diff: no new production environment reads, no
   stale names in code, one machine-specific scratch path replaced in documents (this
   also touched the same path in older documents and two older evidence scripts).
-- Fri 12-11 19:44 PT: Ship 1 and the rebuild returned DONE ([ship1-record.md](ship1-record.md)):
+- Fri 12-11 19:53 PT: Ship 1 and the rebuild returned DONE ([ship1-record.md](ship1-record.md)):
   shipped Fri 12-11 17:03 to 17:06 PT; ship check and smoke pass; 26 rebuild jobs, 2 h
   28 min (17:12 to 19:40 PT), no retries; `check-prepared` 0 misses; old frontend's pages
   worked throughout. Seen on the account: a 404 from the bucket is kept about 180 s at
