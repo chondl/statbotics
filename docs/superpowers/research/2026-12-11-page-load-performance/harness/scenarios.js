@@ -34,6 +34,9 @@ const SCENARIOS = [
   { id: "team-6238", kind: "team", path: "/team/6238", pred: PRED.team, note: "the owner's team, default (2027)" },
   { id: "team-10500", kind: "team", path: "/team/10500", pred: PRED.team, note: "little history (first season 2026)" },
   { id: "team-254-2024", kind: "team", path: "/team/254/2024", pred: PRED.team, note: "past year, hist/ file" },
+  // Added for Ship 3: a past season of a team with no current-season record (its team/{n}
+  // was missing before Ship 3).
+  { id: "team-6631-2024", kind: "team", path: "/team/6631/2024", pred: PRED.team, note: "inactive team, past year, hist/ file" },
   { id: "event-2026casnf", kind: "event", path: "/event/2026casnf", pred: PRED.event, note: "finished 2026 district event, 38 teams" },
   { id: "event-2026new", kind: "event", path: "/event/2026new", pred: PRED.event, note: "2026 championship division (Newton)" },
   { id: "event-2024casj", kind: "event", path: "/event/2024casj", pred: PRED.event, note: "past year (2024), hist/ file" },
