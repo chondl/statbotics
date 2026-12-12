@@ -22,7 +22,7 @@ icon, placeholder, team colours, # column) keep their meaning here. Added here:
 
 All measurements were taken Mon 2026-12-07 between 23:40 and 23:59 Pacific and Tue
 2026-12-08 before 00:10 Pacific. Raw TBA responses are cached in the designer's scratch
-folder (`/tmp/claude-1000/s/692560288724/scratchpad/design/icons/tba/<year>/`), which is
+folder (`/tmp/s/692560288724/scratchpad/design/icons/tba/<year>/`), which is
 temporary.
 
 ## 1. What the code does today

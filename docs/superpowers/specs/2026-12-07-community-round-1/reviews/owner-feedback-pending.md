@@ -731,7 +731,7 @@ spec. Where an entry holds my reading of the feedback and not the owner's words,
 - **How measured (Thu 12-10):** both files were built from the mirror's real 2026 data as
   they would have stood on Sat 2026-03-21, the busiest day of the season: 38 events being
   played and 6 more starting within four days, 44 listed. The script is
-  `/tmp/claude-1000/s/692560288724/scratchpad/live_size.py` (to be moved into the spec's
+  `/tmp/s/692560288724/scratchpad/live_size.py` (to be moved into the spec's
   evidence folder when applying).
 - **Live file** (per event: stage, three recent matches with teams, win chance and scores,
   three upcoming with teams, win chance and time, top 10 with record and EPA; by team

@@ -4,7 +4,7 @@ Reviewer: adversarial, code-grounded. Checked Tue 2026-12-08 between 00:00 and 0
 against branch `spec/community-round-1` (`c314639`), the live API
 (`api-statbotics.popcornpenguins.com`), the live bucket
 (`blobs-statbotics.popcornpenguins.com`) and the live site. All requests were single,
-read-only GETs. Scratch files are in `/tmp/claude-1000/s/692560288724/scratchpad/`.
+read-only GETs. Scratch files are in `/tmp/s/692560288724/scratchpad/`.
 
 Documents reviewed: [the spec](../../2026-12-07-community-round-1-design.md),
 [the implementation overview](../implementation-overview.md) and the six implementer notes.

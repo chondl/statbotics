@@ -1,9 +1,12 @@
 // The reader of prepared files (contract 4.1). Every page read goes through it, and
 // it reaches only the bucket: there is no fallback to the server.
-// Import-free, erasable TypeScript: type-only imports are erased, and every
-// dependency comes in as an argument.
+// Erasable TypeScript: type-only imports are erased, the one value import is the
+// import-free resolve.ts by its .ts path, and every other dependency comes in as an
+// argument.
 import type { Fetched } from "./fetched";
 import type { ManifestJson, ResolveDeps, Resolved, TeamPart } from "./resolve";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { liveKey } from "./resolve.ts";
 
 export const INDEX_KEY = "manifest";
 export const INDEX_TTL_MS = 60 * 1000;
@@ -28,9 +31,21 @@ export type ReaderDeps = {
   ) => Resolved;
 };
 
+// A read through the index with the address it was read from (null when none resolved).
+export type AddressedRead<T> = { result: Fetched<T>; address: string | null };
+
 export type Reader = {
   read<T>(path: string): Promise<Fetched<T>>;
+  readWithAddress<T>(path: string): Promise<AddressedRead<T>>;
+  // The address the current index gives a logical path, or null.
+  resolve(path: string): Promise<string | null>;
+  // The file's live copy at its fixed address, asked with cache "no-cache"; missing on
+  // any answer but 200.
+  readLive<T>(path: string): Promise<Fetched<T>>;
   readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>>;
+  // Resolves the path through the index and loads its bytes into the browser's cache;
+  // nothing is inflated or parsed.
+  prefetch(path: string): Promise<void>;
   manifest(): Promise<ManifestJson | null>;
   isLiveYear(y: number): Promise<boolean>;
 };
@@ -44,7 +59,7 @@ export function makeReader(deps: ReaderDeps): Reader {
   let index: { promise: Promise<ManifestJson | null>; at: number } | null = null;
   // Team part files are immutable (versioned keys): kept by URL for the visit.
   const parts: { [url: string]: Promise<TeamPart | null> } = {};
-  const inFlight: { [key: string]: Promise<Fetched<unknown>> } = {};
+  const inFlight: { [key: string]: Promise<unknown> } = {};
 
   async function getJson<T>(url: string, revalidate: boolean): Promise<T | null> {
     try {
@@ -84,34 +99,88 @@ export function makeReader(deps: ReaderDeps): Reader {
     return parts[url];
   }
 
-  async function readOnce<T>(path: string): Promise<Fetched<T>> {
-    const m = await manifest();
+  // Whether the reader holds an index read less than INDEX_TTL_MS ago (or on its way).
+  function indexHeld(): boolean {
+    return index !== null && deps.now() - index.at <= INDEX_TTL_MS;
+  }
+
+  // The URL of a logical path through the index (and its team part), or null. `m` is the
+  // index to resolve with; by default the current one.
+  async function resolveUrl(
+    path: string,
+    m0?: Promise<ManifestJson | null>
+  ): Promise<string | null> {
+    const m = await (m0 ?? manifest());
     let r = deps.resolvePath(path, m, null, resolveDeps);
     if (r.kind === "need_part" && m) {
       const part = await teamPart(m, r.start);
       r = part ? deps.resolvePath(path, m, part, resolveDeps) : { kind: "missing" };
     }
-    if (r.kind !== "url") return { status: "missing", path };
-    const data = await getJson<T>(r.url, false);
-    return data === null ? { status: "missing", path } : { status: "ok", data };
+    return r.kind === "url" ? r.url : null;
   }
 
-  function dedupe<T>(key: string, run: () => Promise<Fetched<T>>): Promise<Fetched<T>> {
+  async function readOnce<T>(path: string): Promise<AddressedRead<T>> {
+    const url = await resolveUrl(path);
+    if (!url) return { result: { status: "missing", path }, address: null };
+    const data = await getJson<T>(url, false);
+    return {
+      result: data === null ? { status: "missing", path } : { status: "ok", data },
+      address: url,
+    };
+  }
+
+  function dedupe<R>(key: string, run: () => Promise<R>): Promise<R> {
     if (!inFlight[key]) {
       inFlight[key] = run().finally(() => {
         delete inFlight[key];
       });
     }
-    return inFlight[key] as Promise<Fetched<T>>;
+    return inFlight[key] as Promise<R>;
+  }
+
+  function readWithAddress<T>(path: string): Promise<AddressedRead<T>> {
+    return dedupe<AddressedRead<T>>(`read:${path}`, () => readOnce<T>(path));
   }
 
   return {
     read<T>(path: string) {
-      return dedupe<T>(`read:${path}`, () => readOnce<T>(path));
+      return readWithAddress<T>(path).then((r) => r.result);
+    },
+    readWithAddress,
+    resolve(path: string) {
+      return resolveUrl(path).catch(() => null);
+    },
+    readLive<T>(path: string) {
+      return dedupe<Fetched<T>>(`live:${path}`, async () => {
+        const data = await getJson<T>(`${deps.bucketUrl}/${liveKey(path)}.bin`, true);
+        return data === null ? { status: "missing", path } : { status: "ok", data };
+      });
+    },
+    async prefetch(path: string) {
+      // A season before the trailing one is past whatever the index says, and its files
+      // move only when the season is rebuilt. Unless the reader already holds a current
+      // index, its prefetch resolves with the browser's own copy of the index (no request
+      // when the browser holds one): a prefetch alone never asks the data address for the
+      // index. A stale copy costs at most a prefetch the later read does not use.
+      const y = deps.yearFromPath(path);
+      const past = y !== null && y < deps.currYear - 1;
+      const cached =
+        past && !indexHeld()
+          ? getJson<ManifestJson>(`${deps.bucketUrl}/${INDEX_KEY}.bin`, false)
+          : undefined;
+      const url = await resolveUrl(path, cached);
+      if (!url) return;
+      try {
+        // Reading the body puts the bytes in the browser's cache; they are not inflated.
+        const res = await deps.fetch(url);
+        if (res.ok) await res.arrayBuffer();
+      } catch (e) {
+        // A failed prefetch only means a later read asks again.
+      }
     },
     readFixed<T>(path: string, opts?: { revalidate?: boolean }) {
       const revalidate = !!opts?.revalidate;
-      return dedupe<T>(`fixed:${revalidate}:${path}`, async () => {
+      return dedupe<Fetched<T>>(`fixed:${revalidate}:${path}`, async () => {
         const data = await getJson<T>(`${deps.bucketUrl}/${path}.bin`, revalidate);
         return data === null ? { status: "missing", path } : { status: "ok", data };
       });

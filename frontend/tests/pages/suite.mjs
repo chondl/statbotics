@@ -1,0 +1,174 @@
+// What every test file of the page suite shares: the fixtures, the two fake addresses and
+// one Chromium, started once per run (the suite runs with --test-isolation=none, so every
+// file imports this one module instance), and the helpers that load a page and read what
+// happened.
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { after } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { launchBrowser } from "./browser.mjs";
+import { DATA_ORIGIN, startFakeData } from "./fakeData.mjs";
+import { SITE_ORIGIN, startFakeSite } from "./fakeSite.mjs";
+import { makeFixtures } from "./makeFixtures.mjs";
+
+export const OUT_DIR = fileURLToPath(new URL("../../out", import.meta.url));
+const PROBE = readFileSync(new URL("./pageProbe.js", import.meta.url), "utf8");
+const DRAWN_LIMIT_MS = 20000;
+const QUIET_MS = 300;
+const SETTLE_LIMIT_MS = 5000;
+
+// Objects the request lists leave out: icon sheets, sheet indexes and data-URI icon files
+// (their own tests are in firstLoad.test.mjs).
+export const isIconRequest = (path) => /^(icons|icon_sheets)\//.test(path);
+
+function checkExport() {
+  const app = existsSync(`${OUT_DIR}/_next/static/chunks/pages`)
+    ? readdirSync(`${OUT_DIR}/_next/static/chunks/pages`).find((f) => f.startsWith("_app-"))
+    : null;
+  const text = app ? readFileSync(`${OUT_DIR}/_next/static/chunks/pages/${app}`, "utf8") : "";
+  if (!text.includes(DATA_ORIGIN)) {
+    throw new Error(
+      `frontend/out is not an export built for the fake data address ${DATA_ORIGIN}; run yarn test:pages`
+    );
+  }
+}
+
+let shared = null;
+
+export function suite() {
+  if (!shared) shared = start();
+  return shared;
+}
+
+async function start() {
+  checkExport();
+  const fx = await makeFixtures();
+  const data = await startFakeData(fx.states);
+  const site = await startFakeSite(OUT_DIR);
+  const browser = await launchBrowser();
+  after(async () => {
+    await browser.close();
+    await data.close();
+    await site.close();
+  });
+  return { fx, data, site, browser, open: (opts) => openPage({ data, site, browser }, opts) };
+}
+
+// A new browser context (an empty store, an empty HTTP cache) with one page. Requests to any
+// address other than the two fakes cannot leave the container (no name resolves) and are
+// recorded in `outside`.
+async function openPage({ data, site, browser }) {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const outside = [];
+  let pageRequests = [];
+  let drawnAt = null;
+  let drawnWaiter = null;
+  await context.exposeBinding("__psDrawn", () => {
+    drawnAt = pageRequests.length;
+    if (drawnWaiter) drawnWaiter();
+  });
+  await context.addInitScript(PROBE);
+  const page = await context.newPage();
+  page.on("request", (req) => {
+    const url = req.url();
+    if (url.startsWith(DATA_ORIGIN + "/")) pageRequests.push(url.slice(DATA_ORIGIN.length + 1));
+    else if (
+      !url.startsWith(SITE_ORIGIN + "/") &&
+      !url.startsWith("data:") &&
+      !url.startsWith("blob:")
+    ) {
+      outside.push(url);
+    }
+  });
+
+  // Loads an address at a clock time and waits for content drawn and for the page to go
+  // quiet. `how`: "goto" (a navigation) or "reload".
+  async function load(path, { clock, how = "goto", settle = true } = {}) {
+    if (clock !== undefined) await setClock(clock);
+    const dataMark = data.mark();
+    const siteMark = site.mark();
+    pageRequests = [];
+    drawnAt = null;
+    const drawn = new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`content was not drawn on ${path} within ${DRAWN_LIMIT_MS} ms`)),
+        DRAWN_LIMIT_MS
+      );
+      drawnWaiter = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+    });
+    if (how === "reload") await page.reload({ waitUntil: "commit" });
+    else await page.goto(SITE_ORIGIN + path, { waitUntil: "commit" });
+    await drawn;
+    if (settle) await waitQuiet();
+    return readCase(dataMark, siteMark);
+  }
+
+  let clockInstalled = false;
+  async function setClock(ms) {
+    if (!clockInstalled) {
+      await context.clock.install({ time: ms });
+      clockInstalled = true;
+    } else {
+      await context.clock.setSystemTime(ms);
+    }
+  }
+
+  // Waits until the page has had an idle moment and the data address has had no request
+  // for QUIET_MS: the background checks of settled copies run then.
+  async function waitQuiet() {
+    const end = Date.now() + SETTLE_LIMIT_MS;
+    while (Date.now() < end) {
+      await page.evaluate(
+        () =>
+          new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(() => r()) : r()))
+      );
+      await new Promise((r) => setTimeout(r, QUIET_MS));
+      if (data.quiet(QUIET_MS)) return;
+    }
+  }
+
+  // What the fake data address received in this case, split at content drawn. A request
+  // the page sent before content drawn is matched to the fake's log by its path; requests
+  // the browser answered from its own cache never reach the fake and are not listed.
+  function readCase(dataMark, siteMark) {
+    const before = [];
+    const afterList = [];
+    const sentBefore = pageRequests.slice(0, drawnAt ?? pageRequests.length);
+    for (const e of data.since(dataMark)) {
+      const i = sentBefore.indexOf(e.path);
+      const item = { path: e.path.replace(/\.bin$/, ""), status: e.status };
+      if (i >= 0) {
+        sentBefore.splice(i, 1);
+        before.push(item);
+      } else afterList.push(item);
+    }
+    return { before, after: afterList, site: site.since(siteMark) };
+  }
+
+  const probe = () => page.evaluate(() => window.__ps);
+
+  return {
+    context,
+    page,
+    outside,
+    load,
+    setClock,
+    waitQuiet,
+    probe,
+    close: () => context.close(),
+  };
+}
+
+// A request list as the tests compare it: sorted (requests sent together arrive in any
+// order), each "path", or "path 404" for a request answered 404.
+export function listed(items, exclude = () => false) {
+  return items
+    .filter((i) => !isIconRequest(i.path) && !exclude(i.path))
+    .map((i) => (i.status === 404 ? `${i.path} 404` : i.path))
+    .sort();
+}
+
+export { DATA_ORIGIN, SITE_ORIGIN };

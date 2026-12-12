@@ -2,12 +2,17 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 
+import dynamic from "next/dynamic";
+
 import { getAllTeams } from "../../api/header";
 import { ShortTeam } from "../../types/data";
 import PageLayout from "../shared/layout";
+import TabLoading from "../shared/tabLoading";
 import TabsSection from "../shared/tabs";
-import MultiYear from "./multiYear";
 import SingleYear from "./singleYear";
+
+// The All Time tab's code loads when the tab is first opened.
+const MultiYear = dynamic(() => import("./multiYear"), { ssr: false, loading: TabLoading });
 
 const Tabs = () => {
   const [teams, setTeams] = useState<ShortTeam[]>([]);

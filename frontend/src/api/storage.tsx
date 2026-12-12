@@ -1,22 +1,47 @@
-import { get, set } from "idb-keyval";
+import { del, get, keys, set } from "idb-keyval";
 import pako from "pako";
 
 import { BUCKET_URL, CURR_YEAR } from "../constants";
 import { log } from "../utils";
 import { Fetched } from "./core/fetched";
-import { makeMemo } from "./core/memo";
 import { Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
+import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
+import { earlyScript, makeEarlyHandover } from "./earlyReads";
 import { yearFromPath } from "./yearFromPath";
 
-// Every page read is a read of a prepared file in the bucket. Nothing here reaches
-// the server: the two server calls that remain live in serverExceptions.ts.
+// Every page read is a read of a prepared file at the data address. Nothing here
+// reaches the server: the two server calls that remain live in serverExceptions.ts.
 
-export const version = "v6";
+export type { Freshness } from "./core/store";
+
+// Store keys are `v7_${path}`, one record `{ data, fetchedAt, checkedAt }` per file.
+export const version = STORE_VERSION;
 
 export function decompress(buffer: ArrayBuffer | Uint8Array) {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   return JSON.parse(pako.inflate(bytes, { to: "string" }));
+}
+
+function earlyReads(): { [url: string]: Promise<Response> } | undefined {
+  return typeof window === "undefined" ? undefined : (window as any).__statboticsEarly;
+}
+
+function afterIdle(fn: () => void) {
+  if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+    (window as any).requestIdleCallback(() => fn());
+  } else {
+    setTimeout(fn, 0);
+  }
+}
+
+// The page's first reads take the head script's requests; the rest are dropped after them.
+const handover = makeEarlyHandover<Response>(earlyReads, afterIdle);
+
+// The reader's requests: one the head script already sent is taken (once) instead of
+// sending it again.
+function send(url: string, init?: { cache?: "no-cache" }): Promise<Response> {
+  return handover.take(url, init) ?? fetch(url, init);
 }
 
 let reader: Reader | null = null;
@@ -24,7 +49,7 @@ let reader: Reader | null = null;
 function getReader(): Reader {
   if (!reader) {
     reader = makeReader({
-      fetch: (url, init) => fetch(url, init),
+      fetch: send,
       bucketUrl: BUCKET_URL,
       currYear: CURR_YEAR,
       inflate: (b) => pako.inflate(new Uint8Array(b), { to: "string" }),
@@ -36,67 +61,98 @@ function getReader(): Reader {
   return reader;
 }
 
-// A live year refreshes continuously: the current year, or the trailing year
-// while the backend's trailing window is open (manifest.trailing_year).
-export function isLiveYear(year: number): Promise<boolean> {
-  return getReader().isLiveYear(year);
-}
-
-// Seconds a copy is kept in IndexedDB: a minute for live years, an hour otherwise.
-export async function ttlForYear(year: number | null): Promise<number> {
-  if (year === null) return 60;
-  return (await isLiveYear(year)) ? 60 : 60 * 60;
-}
-
-async function cacheGet(key: string): Promise<{ data: any; expiry: number } | null> {
+function localStorageOrNull(): Storage | null {
   try {
-    const [expiry, data] = await Promise.all([get(`${key}_expiry`), get(key)]);
-    if (!expiry || data === undefined) return null;
-    return { data, expiry };
+    return typeof window === "undefined" ? null : window.localStorage;
   } catch (e) {
     return null;
   }
 }
 
-async function cachePut(key: string, data: any, ttlSeconds: number) {
-  try {
-    await set(`${key}_expiry`, Date.now() + 1000 * ttlSeconds);
-    await set(key, data);
-  } catch (e) {
-    log("Error setting", e);
+let store: Store | null = null;
+
+function getStore(): Store {
+  if (!store) {
+    store = makeStore({
+      reader: getReader(),
+      store: {
+        get: (k) => get(k),
+        set: (k, v) => set(k, v),
+        del: (k) => del(k),
+        keys: async () => (await keys()).map(String),
+      },
+      hints: localStorageOrNull,
+      now: () => Date.now(),
+      currYear: CURR_YEAR,
+      idle: afterIdle,
+      log,
+    });
   }
+  return store;
 }
 
-// Reads a prepared file by logical path, kept in IndexedDB for ttlSeconds. When the
-// bucket cannot be read, a stale copy is served if there is one.
-// Reads of one file on a page share one request (the match page reads its event file
-// for the match and again for the event's alliances and other matches).
-const memo = makeMemo(() => Date.now());
-
-export function readPrepared<T>(path: string, ttlSeconds: number): Promise<Fetched<T>> {
-  return memo.get(path, ttlSeconds, () => readPreparedOnce<T>(path, ttlSeconds));
+// A live year refreshes continuously: the current year, or the trailing year
+// while the backend's trailing window is open (manifest.trailing_year).
+export function isLiveYear(year: number): Promise<boolean> {
+  return handover.track(getReader().isLiveYear(year));
 }
 
-async function readPreparedOnce<T>(path: string, ttlSeconds: number): Promise<Fetched<T>> {
-  const key = `${version}_${path}`;
-  const cached = await cacheGet(key);
-  if (cached && Date.now() <= cached.expiry) {
-    return { status: "ok", data: cached.data as T };
-  }
-  const result = await getReader().read<T>(path);
-  if (result.status === "ok") {
-    await cachePut(key, result.data, ttlSeconds);
-    return result;
-  }
-  if (cached) {
-    log(`Served stale cache: ${path}`);
-    return { status: "ok", data: cached.data as T };
-  }
-  return result;
+// Reads a prepared file by the fresh-or-settled rule (contract 2.3, 4.4): the memo, then
+// the store, then the network. A fresh copy past its minute is not drawn; a settled copy
+// checked after its data settled is drawn at once and checked in the background. When the data address cannot be read,
+// a stored copy of any age is served.
+export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Promise<Fetched<T>> {
+  return handover.track(getStore().readFreshOrSettled<T>(path, freshness));
 }
 
-// Reads a file at a fixed address (home/…, icons/…). With revalidate, the browser
-// asks the bucket whether its copy is current (`cache: "no-cache"`).
+// The store's copy of a file, of any age, or null.
+export function peekStored<T>(path: string): Promise<{ data: T; fetchedAt: number } | null> {
+  return getStore().peekStored<T>(path);
+}
+
+// Loads a file's bytes into the browser's cache without inflating or parsing them.
+export function prefetchFile(path: string): Promise<void> {
+  return getStore().prefetchFile(path);
+}
+
+// Reads a file at a fixed address (home/…, icons/…, icon_sheets/…). With revalidate, the
+// browser asks the data address whether its copy is current (`cache: "no-cache"`).
 export function readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>> {
-  return getReader().readFixed<T>(path, opts);
+  return handover.track(getReader().readFixed<T>(path, opts));
+}
+
+// The address of an icon sheet image from its key in a sheet index.
+export function iconSheetUrl(sheetKey: string): string {
+  return `${BUCKET_URL}/${sheetKey}.webp`;
+}
+
+// An image at the data address as a Blob, or null when it cannot be read.
+export async function readImageBlob(url: string): Promise<Blob | null> {
+  try {
+    const res = await fetch(url);
+    return res.ok ? await res.blob() : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+// Whether an image at the data address loads: its bytes are read into the browser's cache,
+// so a CSS background of the same address that follows uses them.
+export async function probeImage(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return false;
+    await res.arrayBuffer();
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// The connection hint and head script that _document.tsx puts in the HTML's head.
+export function earlyHead(): { preconnect: string; script: string } {
+  return {
+    preconnect: BUCKET_URL,
+    script: earlyScript({ bucket: BUCKET_URL, currYear: CURR_YEAR }),
+  };
 }

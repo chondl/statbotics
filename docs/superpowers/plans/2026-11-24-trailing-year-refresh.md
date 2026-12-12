@@ -33,7 +33,7 @@ Next.js 13 frontend (TypeScript 4.9), `node --test` on Node 24.
 - Pipeline lock: `src.data.pipeline_lock.PIPELINE_LOCK` (`threading.Lock`). Trailing endpoints acquire non-blocking and return `{"status": "busy"}` if held; the current-year cycle, the sweep and `refresh_teams` acquire non-blocking and skip with a log line if held.
 - `tzdata` is added to `backend/requirements.txt`.
 - Exact completion log lines (stdout): `TRAILING {year} CYCLE COMPLETE full={0|1} secs={n}`, `TRAILING {year} CLOSE {outcome} secs={n}`, `YEAR EPOCH {year} {unchanged|gap_filled|advanced} epoch={e}`.
-- Tests: `PY=/tmp/claude-1000/-repos-popcornpenguins-statbotics/a31463e1-e814-4c6a-8829-d9fb2483bbd1/scratchpad/venv/bin/python`, run `$PY -m pytest tests -q` from `backend/` (baseline 199 passed). Frontend: `node --test frontend/tests/yearFromPath.test.mjs` and `yarn build` from `frontend/`.
+- Tests: `PY=/tmp/-repos-popcornpenguins-statbotics/a31463e1-e814-4c6a-8829-d9fb2483bbd1/scratchpad/venv/bin/python`, run `$PY -m pytest tests -q` from `backend/` (baseline 199 passed). Frontend: `node --test frontend/tests/yearFromPath.test.mjs` and `yarn build` from `frontend/`.
 - Terms exactly as spec §3. Also: **gate** = `GET /v3/site/update_curr_year`; **bootstrap** = the first full trailing cycle of a rollover.
 
 **Deviation from spec §7 step 1 (recorded; spec amended in Task 9):** the final

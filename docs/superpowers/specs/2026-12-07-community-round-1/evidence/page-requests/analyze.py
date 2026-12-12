@@ -1,7 +1,7 @@
 """Summarise the data requests each page made, and probe each distinct URL's cache headers."""
 import glob, json, os, re, subprocess, sys
 
-OUT = "/tmp/claude-1000/s/692560288724/scratchpad/perf/out"
+OUT = "/tmp/s/692560288724/scratchpad/perf/out"
 ORDER = [l.split()[0] for l in open(os.path.join(os.path.dirname(OUT), "capture.sh")) if re.match(r"^[a-z_0-9]+ /", l)]
 
 

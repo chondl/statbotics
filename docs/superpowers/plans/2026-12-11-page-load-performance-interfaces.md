@@ -77,13 +77,19 @@ none.
 ### 2.3 The fresh-or-settled rule
 
 - A copy is **fresh** at `now` when its windows contain `now`, **settled** otherwise.
+- **Settled at** of a copy at `now`: the largest `until_ms` of its windows that is `≤ now`
+  (the moment its data last settled), or none when no window has closed.
 - **Current until** of a copy written or checked at `fetched_at`:
-  fresh → `fetched_at + 60 000`; settled → next unsettled from, or
-  `Number.MAX_SAFE_INTEGER` when there is none.
-- A copy is used with no request while `now < current until`. A fresh copy past it is not
-  drawn: the page waits for current data and draws once. A settled copy is always drawn at
-  once; afterwards the page checks the file in the background (at most once per 60 s per
-  logical path), writes the store and the hint, and does not redraw.
+  fresh → `fetched_at + 60 000`; settled and `fetched_at <` settled at → `fetched_at`
+  (already past: the copy may hold data that changed before its event settled); settled
+  otherwise → next unsettled from, or `Number.MAX_SAFE_INTEGER` when there is none.
+- A copy is used with no request while `now < current until`. A copy past it is not drawn:
+  the page waits for current data and draws once. So a settled copy is drawn at once only
+  when it was last checked at or after the moment its data settled; afterwards the page
+  checks the file in the background (at most once per 60 s per logical path), writes the
+  store and the hint, and does not redraw. A file with no windows has no settled at: its
+  copy is always drawn at once. Each copy taken while its event was unsettled, or before
+  it began, costs one waiting load after the event settles; no page redraws.
 - Where a page's windows come from (no extra request):
 
 | file | windows |
@@ -92,7 +98,9 @@ none.
 | `team_years/{CURR}.limit=100.metric=epa`, `team_years/{CURR}`, `team_years/{CURR}.part={start}`, `home/listing`, `home/live` | the file's `unsettled` field |
 | `team/{n}` on the current-season team page | the season windows of that team's season part (stored or arriving); none known → fresh |
 | `team/{n}` on any other page (past or trailing season team page, Compare) | settled |
-| every other file | settled |
+| `events/{Y}` | the season windows (2.2) of the events it holds: fresh while one of them is unsettled (it shows their live state); a past season's windows all lie behind `now`, so its list is settled |
+| `upcoming_matches.*`, `noteworthy_matches/{CURR}` | none known (live lists; the files hold no windows): fresh |
+| every other file (`teams/all`, `events/all`, every file of a past season, …) | settled |
 
 ### 2.4 Shared vectors
 
@@ -231,6 +239,9 @@ export function addressFor(path: string, currYear: number, now: number, heldFres
 ```ts
 export type Reader = {
   read<T>(path: string): Promise<Fetched<T>>;                 // as today
+  readWithAddress<T>(path: string): Promise<{ result: Fetched<T>; address: string | null }>;
+                                                              // read, with the URL it read (null: none resolved)
+  resolve(path: string): Promise<string | null>;              // the URL the current index gives, or null
   readLive<T>(path: string): Promise<Fetched<T>>;             // GET ${bucket}/${liveKey(path)}.bin, cache "no-cache"
   readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>>;
   prefetch(path: string): Promise<void>;                      // resolve through the index and fetch the bytes
@@ -259,17 +270,27 @@ export function earlyHead(): { preconnect: string; script: string };   // for _d
 ```
 
 `readFreshOrSettled` order: the in-memory memo (kept while `now < current until`); then
-the store; then, when the copy is absent or a fresh copy is past its current until, the
-network by `addressFor(path, CURR_YEAR, now, heldFresh)`: `"fixed"` → `reader.readLive`,
-falling back to `reader.read` on `missing`; `"probe"` → `reader.readLive` and
-`reader.manifest()` started together, `reader.read` on `missing`; `"index"` →
-`reader.read`. A network answer is returned at once; the store write and the hint write are
-not awaited. A failed read serves a stored copy of any age, as today. The background check
-of a settled copy writes the store and the hint only, never the memo, and starts after the
-page's next idle moment (`requestIdleCallback`, else `setTimeout(0)`). At the first idle
-moment of a visit the build deletes every `v6_` store entry once.
+the store; then, when the copy is absent or past its current until, the network by
+`addressFor(path, CURR_YEAR, now, heldFresh)` (`heldFresh`: whether the held copy is fresh
+at `now`; null without one): `"fixed"` → `reader.readLive`; for a live copy, falling back
+to `reader.readWithAddress` on `missing`; for a file at its own fixed address (`home/…`,
+`icons/…`, `icon_sheets/…`) there is no fallback, since a read without `no-cache` would take
+the browser's own copy as current; `"probe"` → `reader.readLive` and `reader.manifest()`
+started together, `reader.readWithAddress` on `missing`; `"index"` →
+`reader.readWithAddress`. A network answer is returned at once; the store write and the
+hint write are not awaited. A failed read serves a stored copy of any age, as today. The
+background check of a settled copy writes the store and the hint only, never the memo, and
+starts after the page's second idle moment (`requestIdleCallback`, else `setTimeout(0)`;
+the first can come before the page has drawn). It uses the record the load read. When the
+record holds an `address` and the file is read through the index, it asks the index
+(`reader.resolve`); the same address names the same bytes, and nothing is read or
+written. Otherwise it reads the file once (one inflate and one parse) and writes the
+record; it compares nothing. At the first idle moment of a visit the build deletes every
+`v6_` store entry once.
 
-Store record at `v7_${path}`: `{ data, fetchedAt: number, checkedAt: number }`.
+Store record at `v7_${path}`: `{ data, fetchedAt: number, checkedAt: number, address?:
+string | null }`; `address` is the URL the data was read from through the index (a
+versioned or epoch key), null for a live copy or a fixed address.
 Hint: localStorage key `statbotics.current.v1:${path}`, value the current until in ms (a
 number), written with every store record and every background check.
 
@@ -307,7 +328,11 @@ A hint is **absent** (no entry), **expired** (in the past) or **current** (in th
 
 Handover: `storage.tsx` gives the reader a fetch that, for a request with
 `cache: "no-cache"` whose URL is in `window[EARLY_GLOBAL]`, takes that promise (deleting the
-entry) instead of sending a new request. Each early read is used at most once.
+entry) instead of sending a new request. Each early read is used at most once, and only by
+the page's first reads: `makeEarlyHandover` (in `earlyReads.ts`) counts the page's reads
+in flight (`readFreshOrSettled`, `readFixed`, `isLiveYear`), and at the first idle moment
+with none in flight it deletes every early read not taken. A later request of the same URL
+sends its own, so no request receives an answer from the HTML's load.
 
 `src/pages/_document.tsx` (new) puts in `<Head>`, before Next's scripts:
 `<link rel="preconnect" href={preconnect} crossOrigin="anonymous" />` and

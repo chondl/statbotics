@@ -75,9 +75,16 @@ export const readTBA = async (url: string) => {
   throw new Error("TBA Error: " + response.status);
 };
 
+// A robot photo's address, or null when the team has none or The Blue Alliance cannot be
+// read (offline, blocked, or an error answer): the page shows no photo, never an error.
 export const getMediaUrl = async (team: number, year: number) => {
-  const data = await readTBA(`/team/frc${formatTeamNumber(team)}/media/${year}`);
-  const image = data.filter((item: any) => item?.preferred)?.[0];
+  let data: any;
+  try {
+    data = await readTBA(`/team/frc${formatTeamNumber(team)}/media/${year}`);
+  } catch (e) {
+    return null;
+  }
+  const image = Array.isArray(data) ? data.filter((item: any) => item?.preferred)?.[0] : null;
   if (image?.type === "instagram-image") {
     // if (image?.view_url) {
     //   return `https://www.thebluealliance.com/${image?.direct_url}`;

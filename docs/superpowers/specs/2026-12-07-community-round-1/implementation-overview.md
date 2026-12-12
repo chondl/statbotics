@@ -636,7 +636,7 @@ stands in for it in tests, and which real responses keep that stand-in true. Tes
 nothing outside the container.
 
 The designers' and reviewers' raw responses are in scratch folders that will be cleared:
-`/tmp/claude-1000/s/692560288724/scratchpad/design/` (icons `tba/<year>/`, matches
+`/tmp/s/692560288724/scratchpad/design/` (icons `tba/<year>/`, matches
 `extract.py`), `…/scratchpad/review-outside/` (`tba/`, `tbaweb/`, `first/`, `frccolors/`)
 and `…/scratchpad/chk.py`. The responses listed under "Record" below must be captured into
 the repository as fixtures during the build, with their fetch date: TBA answers under

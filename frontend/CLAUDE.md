@@ -39,8 +39,9 @@ Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (c
   - `filter.tsx`, `filterBar.tsx`, `filterConstants.tsx`, `multiSelect.tsx` — Filter UI
 
 - **`src/api/`** — Data fetching (see "Data Flow"):
-  - `storage.tsx` — `readPrepared` (IndexedDB TTL cache over the reader), `readFixed`, `isLiveYear`.
-  - `core/` — the import-free reader, path resolution, `Fetched<T>`, team parts, fetcher paths.
+  - `storage.tsx` — `readFreshOrSettled` (the one read function), `peekStored`, `prefetchFile`, `readFixed`, `iconSheetUrl`, `readImageBlob`, `earlyHead`; it wires the store, the hints and the reader.
+  - `core/` — the import-free reader, path resolution and addresses, the fresh-or-settled rule (`freshness.ts`) and read function (`store.ts`), the current-season team page (`teamYear.ts`), `Fetched<T>`, team parts, fetcher paths.
+  - `earlyReads.ts` — the head script's early reads (`src/pages/_document.tsx` puts it in every page's HTML).
   - `teams.tsx`, `events.tsx`, `matches.tsx`, `team.tsx`, `event.tsx`, `match.tsx`, `header.tsx` — Entity-specific fetchers.
   - `serverExceptions.ts` — the only two reads that reach the server (see the tenet).
 
@@ -76,7 +77,7 @@ export in that module fails it; so do `BACKEND_URL` outside it and the API pages
 pages, the mirror's domain outside `constants.tsx`, `BUCKET_URL` outside `constants.tsx`
 and `api/storage.tsx`, any `XMLHttpRequest`, `sendBeacon`, `EventSource`, `WebSocket`,
 `new Image(` or `.src =`, and the name `fetch` (called, aliased or quoted) outside a short
-list of files (`api/storage.tsx`, `api/core/reader.ts`, `api/home.ts`,
+list of files (`api/storage.tsx`, `api/core/reader.ts`, `api/earlyReads.ts`, `api/home.ts`,
 `api/serverExceptions.ts`, the TBA photo helper in `src/utils.tsx`, the simulation worker).
 A new file under `src/api/` gets no exemption. What it cannot see: an address assembled
 at run time and handed to an allowed reader or a JSX `src`, a property name built from
@@ -95,18 +96,80 @@ too (`unlistedIsNotFound` in `src/api/core/paths.ts`): a mistyped address says "
 found", not the status line. A page keeps a failed read only for `RETRY_FAILED_MS`
 (`src/api/core/failedReads.ts`) or until the visitor chooses that season again.
 
-1. `readPrepared(path, ttl)` in `storage.tsx` checks IndexedDB for a fresh copy.
-2. The reader (`src/api/core/reader.ts`) resolves the logical path
-   (`src/api/core/resolve.ts`): fixed files (`home/…`, `icons/…`) at their own address;
-   a past year under `hist/{epoch}/…` by the epoch rule; a live year through the index
-   `manifest.bin` (`blobs`), and `team/…` through the team part file named in
-   `team_parts`. Every URL is `${BUCKET_URL}/${key}.bin`.
-3. When the bucket cannot be read, a stale IndexedDB copy is served if there is one;
-   otherwise the result is `missing`.
+Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` in
+`storage.tsx` (logic in `src/api/core/store.ts`), under **the fresh-or-settled rule**
+(`src/api/core/freshness.ts`):
 
-The index and `home/live` are fetched with `cache: "no-cache"`; the reader keeps the index
-in memory for 60 seconds. All files are JSON compressed with zlib (pako-compatible), stored
-as `application/octet-stream` with no `Content-Encoding`; the browser inflates them.
+- A file's **unsettled windows** say when its data can change. An event file's window is
+  its own dates, from 14 h before its start date to 84 h after its end date (UTC); a
+  missing or malformed date counts as fresh. The current season's top-100 file, season
+  list, season parts and the two home files hold their windows in an `unsettled` field.
+  `team/{n}` takes its season part's windows on the current-season team page and is
+  settled everywhere else. A season's event list `events/{year}` takes the merged windows
+  of the events it holds (`seasonWindows`). Upcoming Matches and the current season's
+  Noteworthy hold no windows and are always fresh. Every other file (`teams/all`,
+  `events/all`, everything of a past season) is settled.
+- A **fresh** copy (now inside a window) is used with no request for 60 s after it was read;
+  after that the page waits for current data and draws once. A **settled** copy is drawn at
+  once only if it was last checked at or after the end of its latest closed window (the
+  moment its data settled; `currentUntil` in `freshness.ts`); otherwise the page waits for
+  current data and draws once. After the page's second idle moment a settled copy drawn at
+  once is checked in the background (at most once a minute per file), which writes the
+  store and the hint and never redraws. A copy read through the index keeps the URL it was
+  read from (`address`); when the index still gives that URL, the check reads and writes
+  nothing.
+
+The order of one read:
+
+1. The in-memory memo, kept while the copy is current; reads of one file share one request.
+2. The store (IndexedDB, `idb-keyval`): one record `{ data, fetchedAt, checkedAt, address }` at
+   `v7_${path}`. The index is never awaited before the store. The first idle moment of a
+   visit deletes every `v6_` entry once.
+3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):
+   - **fixed**: the live copy `live/{path}.bin` (current season's top-100 file and season
+     parts, a held fresh event of a live year) or the file's own address (`home/…`,
+     `icons/…`, `icon_sheets/…`), read with `cache: "no-cache"`; for a live copy any answer
+     but 200 goes on through the index; a file at its own fixed address has no fallback (a
+     read without `no-cache` would take the browser's own copy as current);
+   - **probe** (an event of a live year the page holds no copy of): the live copy and the
+     index are requested together; a 404 goes on through the index already in flight;
+   - **index**: the reader (`src/api/core/reader.ts`) resolves the logical path
+     (`src/api/core/resolve.ts`): a past year under `hist/{epoch}/…` by the epoch rule; a
+     live year through the index `manifest.bin` (`blobs`), and `team/…` through the team
+     part file named in `team_parts`.
+
+   A network answer reaches the page at once; the store record and the hint are written
+   without being awaited. When the data address cannot be read, a stored copy of any age
+   is served; otherwise the result is `missing`.
+
+A **live year** is the current season, or the trailing season before Dec 28 00:00
+America/Los_Angeles (the backend's rule in `backend/src/data/trailing.py`). A **hint** is a
+localStorage entry `statbotics.current.v1:{path}` holding, in ms, until when the store's
+copy needs no request; the read function writes it and never trusts it alone.
+
+**Early reads.** `src/pages/_document.tsx` puts a connection hint to the data address and
+a head script (`earlyScript` in `src/api/earlyReads.ts`, at most 1,200 bytes) in every
+page's HTML. From the address and the hints, the script requests the page's first data
+files while the page's scripts load (the table is in that module's comments) and keeps
+each promise in `window.__statboticsEarly`; the reader's request for the same URL with
+`cache: "no-cache"` takes it, once (`takeEarly`). Only the page's first reads may take
+one: at the first idle moment with no page read in flight, every early read not taken is
+dropped (`makeEarlyHandover`). Team addresses that are not plain
+digits get no early read. The route table is written once, as compact ES5 text, and
+`earlyRequests` runs the same text in tests.
+
+The current-season team page (`src/api/core/teamYear.ts`) reads its season part
+`team_years/{year}.part={start}` and then the event files its row's `event_keys` names, with
+`team/{n}` and the index read beside them; event files the held season part names are
+re-read together with it. Every season has a top-100 file
+`team_years/{year}.limit=100.metric=epa`; `prefetchFile` loads a file's bytes into the
+browser's cache without parsing them. A prefetch of a season before the trailing one never
+asks for the index itself: unless the reader holds a current index, it resolves with the
+browser's own copy, so a reload inside the minute sends nothing.
+
+The reader keeps the index in memory for 60 seconds. All files are JSON compressed with
+zlib (pako-compatible), stored as `application/octet-stream` with no `Content-Encoding`;
+the browser inflates them.
 
 The modules under `src/api/core/`, `src/dates/` and `src/utils/safeStorage.ts` are
 import-free (type-only imports aside), erasable TypeScript so `node --test` loads them

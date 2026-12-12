@@ -1,0 +1,390 @@
+// Turns the recorded prepared files (fixtures/recorded, see fixtures/README.md) into the
+// fixture seasons of the page suite: the objects the fake data address serves, in five
+// states.
+//
+// Seasons: 2027 current, with event 2027aaa unsettled at the test clock T0 and 2027bbb
+// settled; 2026 trailing, with 2026ccc unsettled at T0 (T0 is before the trailing close
+// instant); 2024 past. Team 254 is entered in both 2027 events. All three events are the
+// recorded 2026casnv under new keys and dates.
+//
+// States:
+//   A       every file at version A;
+//   B       every file at version B (each differs from A in one marker value); the index
+//           names the new versions and 2024 moves to a new year epoch; A's versioned and
+//           hist objects stay served, as in the bucket;
+//   closed  version A seen after the trailing close instant: the index holds 2026 as a
+//           past season (hist/), and the live copies of events no longer unsettled at
+//           T_CLOSED are gone;
+//   before  version A seen at T_BEFORE, before 2027aaa and 2026ccc start: neither has a
+//           live copy;
+//   lagging version B with the live set of T_BEFORE: the index names B, but 2027aaa's
+//           live copy still answers 404 (a copy not made yet, or a 404 kept at the edge).
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { deflateSync, inflateSync } from "node:zlib";
+
+import { TEAM_PART_STARTS, teamPartStart } from "../../src/api/core/teamParts.ts";
+
+const require = createRequire(import.meta.url);
+
+export const CURR = 2027;
+export const TRAILING = 2026;
+export const PAST = 2024;
+export const HOUR = 3600 * 1000;
+export const DAY = 24 * HOUR;
+
+// The test clock. T0 is inside the windows of 2027aaa and 2026ccc and before the
+// trailing close instant (Dec 28 2026 08:00 UTC); T_CLOSED is after it.
+export const T0 = Date.UTC(2026, 11, 12, 20, 0);
+export const TRAILING_CLOSE = Date.UTC(TRAILING, 11, 28, 8, 0);
+export const T_CLOSED = Date.UTC(2026, 11, 28, 9, 0);
+// One hour before the windows of 2027aaa and 2026ccc open (Dec 10 10:00 UTC).
+export const T_BEFORE = Date.UTC(2026, 11, 10, 9, 0);
+
+// Marker values: each file's two versions differ in exactly these.
+export const MARK = { A: "Marker A", B: "Marker B" };
+export const ROOKIES = { A: 4271, B: 5813 };
+
+const EPOCH = { A: 3, B: 4 };
+const CLOSED_EPOCH_2026 = 3;
+const HIST_EPOCH = 2;
+
+const date = (ms) => new Date(ms).toISOString().slice(0, 10);
+const T0_DAY = Date.UTC(2026, 11, 12);
+
+// Event keys, the recorded event they are made from, and their dates.
+export const EVENTS = {
+  "2027aaa": { year: CURR, start: date(T0_DAY - DAY), end: date(T0_DAY + DAY) },
+  "2027bbb": { year: CURR, start: date(T0_DAY - 22 * DAY), end: date(T0_DAY - 20 * DAY) },
+  "2026ccc": { year: TRAILING, start: date(T0_DAY - DAY), end: date(T0_DAY + DAY) },
+};
+const SOURCE_EVENT = "2026casnv";
+
+// --- the shared rule (interface 2.1, 2.2), checked against the shared vectors below ---
+
+export function eventWindow(start, end) {
+  const re = /^(\d{4})-(\d{2})-(\d{2})$/;
+  const s = re.exec(start ?? "");
+  const e = re.exec(end ?? "");
+  if (!s || !e) return null;
+  const from = Date.UTC(+s[1], +s[2] - 1, +s[3]) - 14 * HOUR;
+  const until = Date.UTC(+e[1], +e[2] - 1, +e[3]) + (24 + 12 + 48) * HOUR;
+  return [from, until];
+}
+
+export function seasonWindows(pairs) {
+  const ws = pairs
+    .map(([s, e]) => eventWindow(s, e))
+    .filter(Boolean)
+    .sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const w of ws) {
+    const last = out[out.length - 1];
+    if (last && w[0] <= last[1]) last[1] = Math.max(last[1], w[1]);
+    else out.push([...w]);
+  }
+  return out;
+}
+
+export const unsettledAt = (key, now) => {
+  const w = eventWindow(EVENTS[key].start, EVENTS[key].end);
+  return w[0] <= now && now < w[1];
+};
+
+function checkVectors() {
+  const v = JSON.parse(
+    readFileSync(
+      new URL("../../../backend/tests/data/freshness_vectors.json", import.meta.url),
+      "utf8"
+    )
+  );
+  for (const c of v.event_windows) {
+    const w = eventWindow(c.start_date, c.end_date);
+    if (w[0] !== c.window[0] || w[1] !== c.window[1]) throw new Error("fixture event window rule");
+  }
+  for (const c of v.season_windows) {
+    if (JSON.stringify(seasonWindows(c.events)) !== JSON.stringify(c.windows)) {
+      throw new Error("fixture season window rule");
+    }
+  }
+  if (v.trailing_close.find((t) => t.year === TRAILING).close_ms !== TRAILING_CLOSE) {
+    throw new Error("fixture trailing close instant");
+  }
+}
+
+// --- reading the recordings ---
+
+const recorded = (name) =>
+  JSON.parse(
+    inflateSync(readFileSync(new URL(`./fixtures/recorded/${name}.bin`, import.meta.url)))
+  );
+const zip = (obj) => deflateSync(Buffer.from(JSON.stringify(obj)));
+const hash12 = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 12);
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+function makeEvent(key, v) {
+  const spec = EVENTS[key];
+  const text = JSON.stringify(recorded(`event-${SOURCE_EVENT}`)).replaceAll(SOURCE_EVENT, key);
+  const ev = JSON.parse(text);
+  ev.event.year = spec.year;
+  ev.event.start_date = spec.start;
+  ev.event.end_date = spec.end;
+  ev.event.time = Math.floor(Date.parse(`${spec.start}T00:00:00Z`) / 1000);
+  ev.event.name = `${ev.event.name} ${MARK[v]}`;
+  ev.year.year = spec.year;
+  for (const m of ev.matches) m.year = spec.year;
+  for (const te of ev.team_events) {
+    te.year = spec.year;
+    te.event_name = ev.event.name;
+  }
+  markTeamEvent(ev, v);
+  return ev;
+}
+
+// The event page shows the event's name cut short, so the marker also goes on a team's
+// name in its table: team 254, or the first team when 254 is not entered.
+function markTeamEvent(ev, v) {
+  const te = ev.team_events.find((t) => t.team === 254) ?? ev.team_events[0];
+  te.team_name = `${te.team_name} ${MARK[v]}`;
+}
+
+function markSeason(season, v) {
+  const s = clone(season);
+  for (const row of s.team_years) if (row.team === 254) row.name = `${row.name} ${MARK[v]}`;
+  return s;
+}
+
+const byEpa = (rows) => [...rows].sort((a, b) => b.epa.total_points - a.epa.total_points);
+
+// --- one version of every file, by logical path ---
+
+function filesAt(v) {
+  const files = {};
+  const events = {};
+  for (const key of Object.keys(EVENTS)) events[key] = makeEvent(key, v);
+  for (const [key, ev] of Object.entries(events)) files[`event/${key}`] = ev;
+  files[`event/2024casj`] = (() => {
+    const ev = recorded("event-2024casj");
+    ev.event.name = `${ev.event.name} ${MARK[v]}`;
+    markTeamEvent(ev, v);
+    return ev;
+  })();
+
+  const currEvents = Object.keys(EVENTS).filter((k) => EVENTS[k].year === CURR);
+  const windows = seasonWindows(currEvents.map((k) => [EVENTS[k].start, EVENTS[k].end]));
+  const eventKeysOf = (team) =>
+    currEvents.filter((k) => events[k].team_events.some((te) => te.team === team)).sort();
+
+  const season = markSeason(recorded("team-years-2027"), v);
+  for (const row of season.team_years) row.year = CURR;
+  files[`team_years/${CURR}`] = { ...season, unsettled: windows };
+  files[`team_years/${CURR}.limit=100.metric=epa`] = {
+    ...season,
+    team_years: byEpa(season.team_years).slice(0, 100),
+    unsettled: windows,
+  };
+  for (const start of TEAM_PART_STARTS) {
+    files[`team_years/${CURR}.part=${start}`] = {
+      year: season.year,
+      start,
+      team_years: season.team_years
+        .filter((row) => teamPartStart(row.team) === start)
+        .map((row) => ({ ...row, event_keys: eventKeysOf(row.team) })),
+      unsettled: windows,
+    };
+  }
+  const teamToEvents = {};
+  for (const row of season.team_years) {
+    const keys = eventKeysOf(row.team);
+    if (keys.length) teamToEvents[String(row.team)] = keys;
+  }
+  files["team_to_events"] = teamToEvents;
+
+  const past = markSeason(recorded("team-years-2024"), v);
+  files[`team_years/${PAST}`] = past;
+  files[`team_years/${PAST}.limit=100.metric=epa`] = {
+    ...past,
+    team_years: byEpa(past.team_years).slice(0, 100),
+  };
+
+  const team = recorded("team-254");
+  team.team.name = `${team.team.name} ${MARK[v]}`;
+  files["team/254"] = team;
+  const teamYear = recorded("team-254-2024");
+  teamYear.team_year.name = `${teamYear.team_year.name} ${MARK[v]}`;
+  files["team/254/2024"] = teamYear;
+
+  files["teams/all"] = recorded("teams-all").map((t) =>
+    t.team === 254 ? { ...t, name: `${t.name} ${MARK[v]}` } : t
+  );
+  files["events/all"] = [
+    ...Object.keys(EVENTS).map((key) => ({ key, name: events[key].event.name })),
+    { key: "2024casj", name: files["event/2024casj"].event.name },
+  ];
+
+  const listing = recorded("home-listing");
+  listing.preseason.counts.rookies = ROOKIES[v];
+  listing.unsettled = windows;
+  files["home/listing"] = listing;
+  const live = recorded("home-live");
+  live.checked_at = `2026-12-12T19:5${v === "A" ? 0 : 5}:00+00:00`;
+  live.unsettled = windows;
+  files["home/live"] = live;
+  return files;
+}
+
+// --- icons: the recorded data-URI file, and a 2-cell sheet made from its two icons ---
+
+async function iconObjects() {
+  const sharp = require("sharp");
+  const part = recorded(`icons-${CURR}-0`);
+  const teams = Object.keys(part.teams).sort((a, b) => a - b);
+  const size = 40;
+  const cols = 32;
+  const cells = await Promise.all(
+    teams.map((t, i) =>
+      sharp(Buffer.from(part.teams[t].icon.split(",")[1], "base64"))
+        .resize(size, size)
+        .png()
+        .toBuffer()
+        .then((input) => ({ input, left: (i % cols) * size, top: Math.floor(i / cols) * size }))
+    )
+  );
+  const sheet = await sharp({
+    create: {
+      width: cols * size,
+      height: size,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  })
+    .composite(cells)
+    .webp({ lossless: true })
+    .toBuffer();
+  const out = {};
+  for (const year of [PAST, TRAILING, CURR]) {
+    const sheetKey = `icon_sheets/${year}/0.${hash12(sheet)}`;
+    const index = { year, start: 0, size, cols, sheet: sheetKey, teams: {} };
+    teams.forEach((t, i) => (index.teams[t] = [i, part.teams[t].white ? 1 : 0]));
+    out[`icon_sheets/${year}/0.bin`] = { body: zip(index), kind: "sheetIndex" };
+    out[`${sheetKey}.webp`] = { body: sheet, kind: "sheet" };
+    out[`icons/${year}/0.bin`] = { body: zip({ ...part, year }), kind: "icons" };
+  }
+  return out;
+}
+
+// --- the objects of one state, by R2 key ---
+
+function versioned(objects, path, body) {
+  const key = `v2/${path}.${hash12(body)}`;
+  objects[`${key}.bin`] = { body, kind: "versioned" };
+  return key;
+}
+
+// `at`: the instant whose live set the state holds (T0 unless closed).
+function stateObjects(v, { closed = false, at = null } = {}) {
+  const files = filesAt(v);
+  const objects = {};
+  const blobs = {};
+  const histEpochs = { [String(PAST)]: EPOCH[v] };
+  if (closed) histEpochs[String(TRAILING)] = CLOSED_EPOCH_2026;
+  const now = at ?? (closed ? T_CLOSED : T0);
+
+  const partBlobs = {};
+  for (const [path, data] of Object.entries(files)) {
+    const body = zip(data);
+    if (path.startsWith("home/")) {
+      objects[`${path}.bin`] = { body, kind: "fixed" };
+      continue;
+    }
+    if (path.startsWith("team/") && !path.includes(`/${PAST}`)) {
+      partBlobs[path] = versioned(objects, path, body);
+      continue;
+    }
+    const m = /^(?:event\/|team_years\/|team\/\d+\/)(\d{4})/.exec(path);
+    const year = m ? Number(m[1]) : null;
+    const hist = year === PAST || (closed && year === TRAILING);
+    if (hist) {
+      objects[`hist/${histEpochs[String(year)]}/${path}.bin`] = { body, kind: "hist" };
+      continue;
+    }
+    blobs[path] = versioned(objects, path, body);
+    const live =
+      path === `team_years/${CURR}.limit=100.metric=epa` ||
+      path.startsWith(`team_years/${CURR}.part=`) ||
+      (path.startsWith("event/") && EVENTS[path.slice(6)] && unsettledAt(path.slice(6), now));
+    if (live) objects[`live/${path}.bin`] = { body, kind: "live" };
+  }
+
+  const teamParts = {};
+  for (const start of TEAM_PART_STARTS) {
+    const end = TEAM_PART_STARTS[TEAM_PART_STARTS.indexOf(start) + 1] ?? null;
+    const own = Object.fromEntries(
+      Object.entries(partBlobs).filter(([p]) => teamPartStart(Number(p.split("/")[1])) === start)
+    );
+    teamParts[String(start)] = versioned(
+      objects,
+      `manifest/teams/${start}`,
+      zip({ start, end, blobs: own })
+    );
+  }
+
+  const index = {
+    schema: 2,
+    cycle: closed ? "2026-12-28T08:55:00+00:00" : `2026-12-12T19:5${v === "A" ? 0 : 5}:00+00:00`,
+    hist_epoch: HIST_EPOCH,
+    hist_epochs: histEpochs,
+    trailing_year: closed ? null : TRAILING,
+    chain_pending: false,
+    blobs,
+    team_parts: teamParts,
+  };
+  objects["manifest.bin"] = { body: zip(index), kind: "index" };
+  return { objects, index };
+}
+
+// Builds every state. Returns { states: { A, B, closed } } where each state is
+// { objects: Map(R2 key -> { body, kind }), index }, and `keyOf(state, path)`, the R2 key
+// (without ".bin") a logical path resolves to in that state.
+export async function makeFixtures() {
+  checkVectors();
+  const icons = await iconObjects();
+  const a = stateObjects("A");
+  const b = stateObjects("B");
+  const closed = stateObjects("A", { closed: true });
+  const before = stateObjects("A", { at: T_BEFORE });
+  const lagging = stateObjects("B", { at: T_BEFORE });
+  const build = (own, older = {}) => ({
+    objects: new Map(Object.entries({ ...older, ...icons, ...own.objects })),
+    index: own.index,
+  });
+  // Older versioned and hist objects stay in the bucket; fixed, live and the index do not.
+  const kept = Object.fromEntries(
+    Object.entries(a.objects).filter(([, o]) => o.kind === "versioned" || o.kind === "hist")
+  );
+  const states = {
+    A: build(a),
+    B: build(b, kept),
+    closed: build(closed, kept),
+    before: build(before),
+    lagging: build(lagging, kept),
+  };
+
+  function keyOf(state, path) {
+    const s = states[state];
+    if (s.index.blobs[path]) return s.index.blobs[path];
+    for (const partKey of Object.values(s.index.team_parts)) {
+      const part = JSON.parse(inflateSync(s.objects.get(`${partKey}.bin`).body));
+      if (part.blobs[path]) return part.blobs[path];
+    }
+    const m = /(\d{4})/.exec(path);
+    const epoch = s.index.hist_epochs[m?.[1]] ?? HIST_EPOCH;
+    if (s.objects.has(`hist/${epoch}/${path}.bin`)) return `hist/${epoch}/${path}`;
+    throw new Error(`fixture has no ${path} in state ${state}`);
+  }
+  function partKeyOf(state, start) {
+    return states[state].index.team_parts[String(start)];
+  }
+  return { states, keyOf, partKeyOf };
+}

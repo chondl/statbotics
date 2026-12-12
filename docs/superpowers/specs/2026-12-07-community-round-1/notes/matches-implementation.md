@@ -220,7 +220,7 @@ observed one above. Result for 2026cancmp: Alliance 1 99.8%, Alliance 4 0.1%, th
 under 0.1%. It ignores that EPA moves during the playoffs and ignores overtime finals.
 
 The enumeration used for the mockups:
-`/tmp/claude-1000/s/692560288724/scratchpad/design/matches/extract.py` (scratch, temporary;
+`/tmp/s/692560288724/scratchpad/design/matches/extract.py` (scratch, temporary;
 the published numbers are in `mockups/matches/data.js`).
 
 ## Feature 3: EPA Change

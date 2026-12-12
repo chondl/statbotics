@@ -72,3 +72,33 @@ Playwright, no check-ins during implementation.
   behave as the fake models. Left for Ship 2: move the gate's sync off the event loop
   (a silent R2 can hold it about 100 s per tick). Ship 1 goes out: PR of `build/page-load`
   to `cph-staging`, then `make ship` and the data rebuild.
+- Fri 12-11 17:01 PT: PR 88 (Ship 1) merged into `cph-staging` (f719ccb); primary checkout pulled. Ship agent dispatched (Opus): checklist, `make ship`, ship check, the data rebuild, `check-prepared`; its record goes to [ship1-record.md](ship1-record.md). This ledger continues in the primary checkout and is committed with Ship 2.
+- Fri 12-11 17:03 PT: the join returned DONE on `build/page-load-2`: page suite 30 of 30,
+  frontend 271, every request-count row met. Its notes: Upcoming Matches and the current
+  season's Noteworthy are always fresh (their files hold no windows); `react-csv` stays
+  (removal needs an install step); every probed settled event logs a 404 in the console;
+  the line-chart library now loads when a line chart is drawn. `cph-staging` (Ship 1)
+  merged into the branch (bf17319). Review of the Ship 2 diff dispatched (Fable,
+  ship2-review.md in the branch's worktree).
+- Fri 12-11 17:15 PT: Ship 2 review returned: one must-fix and five that can follow; both
+  frontend suites pass. Ruling: a settled copy is drawn at once only if it was last
+  checked at or after its event settled; otherwise the page waits and draws once (a copy
+  stored mid-event must not be shown days later with no request). Fix agent dispatched
+  (Opus) for all six, the CSV address, and the gate's sync off the event loop.
+  Ship 2 waits for the rebuild and for `make check-prepared` to pass.
+- Fri 12-11 17:33 PT: Ship 2 fixes returned DONE (backend 596, frontend 281, deploy 34,
+  page suite 32 of 32). Known leftover: an event page reopened after its event settled
+  sends one unused request for the fixed-address copy from the head script. Resumed for
+  one change: detect a sheet's load failure once per sheet, not with a hidden image per
+  icon. Ship 1 and the rebuild still running.
+- Fri 12-11 17:35 PT: icon probe change returned (203630b; frontend 283, page suite 32 of
+  32). Coordinator's sweep of the whole diff: no new production environment reads, no
+  stale names in code, one machine-specific scratch path replaced in documents (this
+  also touched the same path in older documents and two older evidence scripts).
+- Fri 12-11 19:53 PT: Ship 1 and the rebuild returned DONE ([ship1-record.md](ship1-record.md)):
+  shipped Fri 12-11 17:03 to 17:06 PT; ship check and smoke pass; 26 rebuild jobs, 2 h
+  28 min (17:12 to 19:40 PT), no retries; `check-prepared` 0 misses; old frontend's pages
+  worked throughout. Seen on the account: a 404 from the bucket is kept about 180 s at
+  the edge; R2 answers 412 to the conditional write. One icon sheet is about 400 KB
+  (2024, team part 0): to tell the owner. Next: full gate on `build/page-load-2`, PR,
+  Ship 2.

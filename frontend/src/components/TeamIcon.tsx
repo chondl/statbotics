@@ -1,42 +1,57 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { teamPartStart } from "../api/core/teamParts";
-import { IconPart, loadIconPart, peekIconPart } from "../api/icons";
+import { iconImageUrls, loadSheetIndex, peekSheetIndex, sheetProbes } from "../api/icons";
+import { iconSheetUrl } from "../api/storage";
 import { readJson, writeJson } from "../utils/safeStorage";
 import {
   IconEntry,
   SHOW_TEAM_ICONS_KEY,
-  iconEntry,
+  SheetIndex,
+  cellStyle,
+  iconCell,
   iconTile,
   showTeamIcons,
 } from "./teamIconLookup";
 
-// One team's icon (contract 5.5). Loads the season's icon file after the component
-// is on screen; until then, and when the team has none, the placeholder.
-export function useTeamIcon(team: number, year: number): { icon: string | null; white: boolean } {
+// A season's sheet index for one team's part. Loads it after the component is on
+// screen; until then, and when it cannot be read, null or undefined (the placeholder).
+function useSheetIndex(team: number, year: number): SheetIndex | null | undefined {
   const start = teamPartStart(team);
-  const [part, setPart] = useState<IconPart | null | undefined>(() => peekIconPart(year, start));
+  const [index, setIndex] = useState<SheetIndex | null | undefined>(() => peekSheetIndex(year, start));
 
   useEffect(() => {
     let alive = true;
-    setPart(peekIconPart(year, start));
+    setIndex(peekSheetIndex(year, start));
     if (!team || !year) return;
-    loadIconPart(year, start).then((p) => {
-      if (alive) setPart(p);
+    loadSheetIndex(year, start).then((i) => {
+      if (alive) setIndex(i);
     });
     return () => {
       alive = false;
     };
   }, [team, year, start]);
 
-  const entry = iconEntry(part, team);
-  return { icon: entry?.icon ?? null, white: entry?.white ?? false };
+  return index;
 }
 
-// Icons for many teams at once (the bubble charts): loads every part they need and
-// gives a lookup that changes as parts arrive.
+// Whether the screen is at least Tailwind's `md` width, where an unsized icon is 20
+// pixels instead of 16. One media query shared by every icon on the page.
+const WIDE_QUERY = "(min-width: 768px)";
+function subscribeWide(onChange: () => void): () => void {
+  const mq = window.matchMedia(WIDE_QUERY);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+const wideNow = () => window.matchMedia(WIDE_QUERY).matches;
+const wideOnServer = () => false;
+
+// Icons for many teams at once (the bubble charts): one image address per team, cropped
+// from the sheets. Loads the sheet index of every part the teams need; a team's image is
+// made the first time the lookup asks for it, so only the teams drawn as icons are
+// cropped. The lookup changes as indexes and images arrive.
 export function useTeamIcons(
   teams: number[],
   year: number,
@@ -48,6 +63,13 @@ export function useTeamIcons(
   );
   const startsKey = starts.join(",");
   const [version, setVersion] = useState(0);
+  const urls = useRef({ year, byTeam: new Map<number, string>() });
+  const pending = useRef(new Set<number>());
+
+  if (urls.current.year !== year) {
+    urls.current = { year, byTeam: new Map() };
+    pending.current = new Set();
+  }
 
   useEffect(() => {
     if (!enabled || !year) return;
@@ -57,9 +79,9 @@ export function useTeamIcons(
       .filter((s) => s !== "")
       .forEach((s) => {
         const start = Number(s);
-        // Loaded already; a failed file is read again once its failure has expired.
-        if (peekIconPart(year, start)) return;
-        loadIconPart(year, start).then(() => {
+        // Loaded already; a failed index is read again once its failure has expired.
+        if (peekSheetIndex(year, start)) return;
+        loadSheetIndex(year, start).then(() => {
           if (alive) setVersion((v) => v + 1);
         });
       });
@@ -68,10 +90,35 @@ export function useTeamIcons(
     };
   }, [startsKey, year, enabled]);
 
+  // Asks for the images of the teams queued since the last flush. Runs after the caller
+  // has finished drawing, never during a render; a new version only when images arrived,
+  // so a sheet that cannot be read does not start a loop of redraws.
+  const flush = useCallback(() => {
+    const asked = Array.from(pending.current);
+    pending.current = new Set();
+    if (asked.length === 0) return;
+    const target = urls.current;
+    iconImageUrls(target.year, asked).then((got) => {
+      if (got.size === 0 || urls.current !== target) return;
+      got.forEach((url, team) => target.byTeam.set(team, url));
+      setVersion((v) => v + 1);
+    });
+  }, []);
+
+  // `version` changes the lookup's identity so the chart redraws when indexes or images
+  // arrive.
   return useCallback(
-    (team: number) => iconEntry(peekIconPart(year, teamPartStart(team)), team),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [year, version]
+    (team: number) => {
+      void version;
+      const cell = iconCell(peekSheetIndex(year, teamPartStart(team)), team);
+      if (!cell) return null;
+      const url = urls.current.byTeam.get(team);
+      if (url) return { icon: url, white: cell.white };
+      if (pending.current.size === 0) Promise.resolve().then(flush);
+      pending.current.add(team);
+      return null;
+    },
+    [year, version, flush]
   );
 }
 
@@ -96,14 +143,31 @@ export function useShowTeamIcons(): [boolean, (value: boolean) => void] {
   return [show, update];
 }
 
-// The icon square. Without a size it is 16 pixels on a phone and 20 on a computer.
+// The icon square: the team's cell of the season's sheet, drawn with CSS. Without a size
+// it is 16 pixels on a phone and 20 on a computer.
+// Until its sheet image has loaded, and when it fails to load, the icon is the placeholder
+// tile, whatever its kind: one probe per sheet address (sheetProbes) tells every icon of
+// that sheet, which CSS cannot, and puts the image in the browser's cache for the CSS.
 export function TeamIcon({ team, year, size }: { team: number; year: number; size?: 16 | 20 | 40 }) {
-  const { icon, white } = useTeamIcon(team, year);
-  const tile = iconTile(icon ? { icon, white } : null);
+  const cell = iconCell(useSheetIndex(team, year), team);
+  const wide = useSyncExternalStore(subscribeWide, wideNow, wideOnServer);
+  const px = size ?? (wide ? 20 : 16);
+  const sheetUrl = cell ? iconSheetUrl(cell.sheet) : null;
+  const load = useSyncExternalStore(
+    sheetProbes.subscribe,
+    () => (sheetUrl ? sheetProbes.state(sheetUrl) : undefined),
+    () => undefined
+  );
+  useEffect(() => {
+    if (sheetUrl) sheetProbes.ensure(sheetUrl);
+  }, [sheetUrl, load]);
+  const loaded = load === "loaded";
+  const drawn = cell && loaded ? cell : null;
+  const tile = iconTile(cell, !loaded);
   const style: React.CSSProperties = {
     backgroundColor: tile ?? undefined,
-    backgroundImage: icon ? `url("${icon}")` : undefined,
-    boxShadow: icon && !white ? undefined : "inset 0 0 0 1px rgba(0,0,0,.08)",
+    boxShadow: drawn && !drawn.white ? undefined : "inset 0 0 0 1px rgba(0,0,0,.08)",
+    ...(drawn && sheetUrl ? cellStyle(drawn, sheetUrl, px) : {}),
   };
   if (size) {
     style.width = size;
@@ -113,7 +177,7 @@ export function TeamIcon({ team, year, size }: { team: number; year: number; siz
     <span
       aria-hidden="true"
       className={
-        "inline-block flex-none bg-cover bg-center bg-no-repeat " +
+        "inline-block flex-none bg-no-repeat " +
         (size === 40 ? "rounded-md" : "rounded-sm") +
         (size ? "" : " w-4 h-4 md:w-5 md:h-5")
       }

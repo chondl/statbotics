@@ -6,7 +6,7 @@ when they fail. Spec under review:
 [implementation-overview.md](../implementation-overview.md) and the six implementer notes in
 [notes/](../notes/). Observations were made Tue 2026-12-08 between 00:25 and 00:50 PT.
 Raw responses and the scripts that fetched them are in the reviewer's scratch folder
-`/tmp/claude-1000/s/692560288724/scratchpad/review-outside/` (`bin/` scripts, `tba/`,
+`/tmp/s/692560288724/scratchpad/review-outside/` (`bin/` scripts, `tba/`,
 `tbaweb/`, `first/`, `frccolors/` responses). That folder is temporary. About 45 TBA API
 requests, 9 TBA web pages, 35 FIRST pages, 3 FRC Colors and GitHub requests and 17 YouTube
 oEmbed requests in all.
@@ -189,7 +189,7 @@ the same of their scripts.
 **Check.** Read `backend/tests/`. TBA is faked ad hoc per test (`monkeypatch` of
 `get_*_tba` functions, a fake `session` in `test_tba_fetch.py`). No recorded-response store
 exists (`backend/tests/data/` holds two vector files). Listed
-`/tmp/claude-1000/s/692560288724/scratchpad/design/` (132 MB, still present, will be
+`/tmp/s/692560288724/scratchpad/design/` (132 MB, still present, will be
 cleared).
 
 **Observed.** The overview's outside-systems section gives status and impact for each

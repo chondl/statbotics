@@ -12,6 +12,15 @@ export function tabIndex(tabs: { title: string; aliases?: string[] }[], hash: st
   return i >= 0 ? i : 0;
 }
 
+// Which tabs are mounted: the one shown and every one opened before. A tab is mounted
+// only once it is opened, so a hidden tab's code and work wait for the visitor; once
+// opened it stays mounted (hidden) so returning to it is instant and keeps its state.
+export function mountedTabs(count: number, current: number, opened: Set<number>): boolean[] {
+  const out: boolean[] = [];
+  for (let i = 0; i < count; i++) out.push(i === current || opened.has(i));
+  return out;
+}
+
 // Whether the tab row is drawn. A page that asks for it hides a row with a single tab,
 // which has nothing to switch to; while loading the row stays, since the tabs are not
 // known yet and most pages gain a second one.

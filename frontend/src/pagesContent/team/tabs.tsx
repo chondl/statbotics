@@ -2,11 +2,16 @@
 
 import React, { useMemo } from "react";
 
+import dynamic from "next/dynamic";
+
 import { APITeam } from "../../types/api";
 import { TeamYearData } from "../../types/data";
+import TabLoading from "../shared/tabLoading";
 import TabsSection from "../shared/tabs";
-import FigureSection from "./figures";
 import OverviewSection from "./overview";
+
+// The Figures tab's chart code loads when the tab is first opened.
+const FigureSection = dynamic(() => import("./figures"), { ssr: false, loading: TabLoading });
 
 const Tabs = ({
   teamNum,

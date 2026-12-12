@@ -14,6 +14,8 @@ import {
   selectStandouts,
   standoutLimit,
 } from "../src/components/Figures/bubbleIcons.ts";
+import { teamPartStart } from "../src/api/core/teamParts.ts";
+import { cropRect, iconCell, makeCrop, makeIconImages } from "../src/components/teamIconLookup.ts";
 
 // Every 2026 team as the mirror publishes it (tests/fixtures/make_fixtures.py).
 const fixture = JSON.parse(
@@ -138,4 +140,185 @@ test("an icon under the pointer grows around its point and keeps its own centeri
   assert.deepEqual(apply([320, 140]), [320, 140]);
   // An element with no transform of its own (the dark tile).
   assert.equal(hoverTransform("", 5, 6, 1.5), "translate(5,6) scale(1.5) translate(-5,-6)");
+});
+
+// Fixture sheets in the contract's format (interfaces 3.1): for each team part, the
+// standouts with an icon take slots in order, filling rows of `cols` cells left to right.
+// The fake sheet image is the grid of team numbers its cells show; the fake crop reads the
+// cell at (sx, sy), so a wrong rectangle shows up as a wrong team.
+const SIZE = 40;
+const COLS = 8; // fewer than the 32 the backend writes, so parts need several rows
+const standouts = selectStandouts(points, 150);
+const iconless = new Set(standouts.filter((_, i) => i % 7 === 3));
+function fixtureSheets() {
+  const indexes = new Map();
+  const grids = new Map();
+  for (const start of new Set(standouts.map(teamPartStart))) {
+    const members = standouts
+      .filter((t) => teamPartStart(t) === start && !iconless.has(t))
+      .sort((a, b) => a - b);
+    const sheet = `icon_sheets/2026/${start}.${String(start).padStart(12, "0")}`;
+    const teams = {};
+    members.forEach((t, slot) => (teams[String(t)] = [slot, t % 2]));
+    indexes.set(start, { year: 2026, start, size: SIZE, cols: COLS, sheet, teams });
+    const grid = [];
+    for (let i = 0; i < members.length; i += COLS) grid.push(members.slice(i, i + COLS));
+    grids.set(sheet, grid);
+  }
+  return { indexes, grids };
+}
+
+test("cropped cells per team", () => {
+  const { indexes, grids } = fixtureSheets();
+  for (const team of standouts) {
+    const index = indexes.get(teamPartStart(team));
+    const cell = iconCell(index, team);
+    if (iconless.has(team)) {
+      assert.equal(cell, null);
+      continue;
+    }
+    const r = cropRect(cell);
+    assert.equal(r.sw, SIZE);
+    assert.equal(r.sh, SIZE);
+    assert.equal(grids.get(index.sheet)[r.sy / SIZE][r.sx / SIZE], team);
+  }
+  assert.ok(grids.get(indexes.get(0).sheet).length >= 1);
+  // Some part needs a second row, so the row arithmetic is exercised.
+  assert.ok([...grids.values()].some((g) => g.length > 1));
+});
+
+function fakeImages({ failSheets = new Set(), indexes, grids }) {
+  const log = { indexReads: [], sheetReads: [], decodes: 0, crops: [], released: [] };
+  let clock = 1000;
+  const images = makeIconImages({
+    loadIndex: async (year, start) => {
+      log.indexReads.push(`${year}/${start}`);
+      return indexes.get(start) ?? null;
+    },
+    partStart: teamPartStart,
+    readSheet: async (sheet) => {
+      log.sheetReads.push(sheet);
+      return failSheets.has(sheet) ? null : { sheet };
+    },
+    decode: async (blob) => {
+      log.decodes += 1;
+      return grids.get(blob.sheet);
+    },
+    crop: async (grid, r) => {
+      const team = grid[r.sy / r.sh][r.sx / r.sw];
+      log.crops.push(team);
+      return `blob:${team}`;
+    },
+    release: (grid) => log.released.push(grid),
+    now: () => clock,
+    retryMs: 30_000,
+  });
+  return { images, log, advance: (ms) => (clock += ms) };
+}
+
+test("each sheet is read and decoded once, each cell cropped once, for the visit", async () => {
+  const { indexes, grids } = fixtureSheets();
+  const { images, log } = fakeImages({ indexes, grids });
+  const urls = await images.urls(2026, standouts);
+  const withIcon = standouts.filter((t) => !iconless.has(t));
+  assert.equal(urls.size, withIcon.length);
+  for (const t of withIcon) assert.equal(urls.get(t), `blob:${t}`);
+  for (const t of iconless) assert.equal(urls.has(t), false);
+  assert.equal(log.sheetReads.length, grids.size);
+  assert.equal(log.decodes, grids.size);
+  assert.equal(log.crops.length, withIcon.length);
+
+  // Asking again (a zoom, a redraw) reads, decodes and crops nothing more.
+  const again = await images.urls(2026, standouts.slice(0, 10));
+  assert.equal(log.sheetReads.length, grids.size);
+  assert.equal(log.crops.length, withIcon.length);
+  assert.deepEqual(
+    [...again.keys()].sort(),
+    standouts.slice(0, 10).filter((t) => !iconless.has(t)).sort()
+  );
+});
+
+test("a decoded sheet is released once no crop of it is pending, and decoded again for a later crop", async () => {
+  const { indexes, grids } = fixtureSheets();
+  const { images, log } = fakeImages({ indexes, grids });
+  const withIcon = standouts.filter((t) => !iconless.has(t));
+  const [first, ...rest] = withIcon;
+  await images.urls(2026, rest);
+  const usedSheets = new Set(rest.map((t) => indexes.get(teamPartStart(t)).sheet));
+  assert.equal(log.released.length, usedSheets.size);
+  assert.equal(new Set(log.released).size, usedSheets.size);
+  // A cell not cropped yet reads its sheet again (the browser's cache holds the image).
+  const reads = log.sheetReads.length;
+  const urls = await images.urls(2026, [first]);
+  assert.equal(urls.get(first), `blob:${first}`);
+  assert.equal(log.sheetReads.length, reads + 1);
+  assert.equal(log.released.length, usedSheets.size + 1);
+});
+
+test("a cell is cropped on a canvas when the browser has no OffscreenCanvas", async () => {
+  const drawn = [];
+  const ctx = { drawImage: (...args) => drawn.push(args) };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ctx,
+    toBlob: (cb, type) => cb({ type }),
+  };
+  const created = [];
+  const crop = makeCrop({
+    document: { createElement: (tag) => (created.push(tag), canvas) },
+    createObjectURL: (blob) => `blob:${blob.type}`,
+  });
+  const sheet = { sheet: 1 };
+  assert.equal(await crop(sheet, { sx: 40, sy: 80, sw: 40, sh: 40 }), "blob:image/png");
+  assert.deepEqual(created, ["canvas"]);
+  assert.equal(canvas.width, 40);
+  assert.equal(canvas.height, 40);
+  assert.deepEqual(drawn, [[sheet, 40, 80, 40, 40, 0, 0, 40, 40]]);
+  // With OffscreenCanvas, no element is made.
+  class Off {
+    constructor(w, h) {
+      this.size = [w, h];
+    }
+    getContext() {
+      return ctx;
+    }
+    async convertToBlob({ type }) {
+      return { type: `${type}:${this.size}` };
+    }
+  }
+  const off = makeCrop({ OffscreenCanvas: Off, document: null, createObjectURL: (b) => b.type });
+  assert.equal(await off(sheet, { sx: 0, sy: 0, sw: 40, sh: 40 }), "image/png:40,40");
+  // A canvas that gives no image is an error the caller turns into no icon.
+  const empty = makeCrop({
+    document: { createElement: () => ({ ...canvas, toBlob: (cb) => cb(null) }) },
+    createObjectURL: () => "never",
+  });
+  await assert.rejects(empty(sheet, { sx: 0, sy: 0, sw: 40, sh: 40 }));
+});
+
+test("a sheet that cannot be read gives no icons, and is read again after the retry interval", async () => {
+  const { indexes, grids } = fixtureSheets();
+  const failing = indexes.get(teamPartStart(standouts[0])).sheet;
+  const { images, log, advance } = fakeImages({ failSheets: new Set([failing]), indexes, grids });
+  const first = await images.urls(2026, standouts);
+  const onFailing = standouts.filter(
+    (t) => !iconless.has(t) && indexes.get(teamPartStart(t)).sheet === failing
+  );
+  assert.ok(onFailing.length > 0);
+  for (const t of onFailing) assert.equal(first.has(t), false);
+  const readsOfFailing = () => log.sheetReads.filter((s) => s === failing).length;
+  assert.equal(readsOfFailing(), 1);
+  await images.urls(2026, onFailing);
+  assert.equal(readsOfFailing(), 1, "a failure stands for the retry interval");
+  advance(30_000);
+  await images.urls(2026, onFailing);
+  assert.equal(readsOfFailing(), 2);
+});
+
+test("a missing sheet index gives no icons and no sheet read", async () => {
+  const { images, log } = fakeImages({ indexes: new Map(), grids: new Map() });
+  const urls = await images.urls(2026, [254, 1678]);
+  assert.equal(urls.size, 0);
+  assert.deepEqual(log.sheetReads, []);
 });
