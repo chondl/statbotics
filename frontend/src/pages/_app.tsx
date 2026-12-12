@@ -1,16 +1,20 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 
 import type { AppProps } from "next/app";
 import Head from "next/head";
 import Image from "next/image";
 import Link from "next/link";
 
+import { installIntentReads } from "../api/intentReads";
 import Navbar from "../pagesContent/navbar";
 import "../styles/globals.css";
 
 export default function RootLayout({ Component, pageProps }: AppProps) {
+  // Intent reads: a link the visitor is about to follow starts its page's first reads.
+  useEffect(() => installIntentReads(), []);
+
   return (
     <div>
       <Head>

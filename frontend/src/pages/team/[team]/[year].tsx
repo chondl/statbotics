@@ -4,6 +4,7 @@ import React, { useEffect } from "react";
 
 import { useRouter } from "next/router";
 
+import { teamPageYear } from "../../../api/core/pageReads";
 import { CURR_YEAR } from "../../../constants";
 import SiteLayout from "../../../layouts/siteLayout";
 import PageContent from "../../../pagesContent/team/main";
@@ -20,10 +21,7 @@ const InnerPage = () => {
 
   if (!router.isReady) return null;
 
-  const urlYear =
-    paramYear && !Array.isArray(paramYear) && paramYear !== "-1"
-      ? Math.min(Math.max(Number(paramYear), 2002), CURR_YEAR)
-      : CURR_YEAR;
+  const urlYear = teamPageYear(paramYear, CURR_YEAR);
 
   return <PageContent team={Number(team)} paramYear={urlYear} />;
 };

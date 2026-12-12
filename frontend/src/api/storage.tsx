@@ -4,6 +4,7 @@ import pako from "pako";
 import { BUCKET_URL, CURR_YEAR } from "../constants";
 import { log } from "../utils";
 import { Fetched } from "./core/fetched";
+import { Destination, readPageFirst } from "./core/pageReads";
 import { Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
@@ -103,6 +104,19 @@ export function isLiveYear(year: number): Promise<boolean> {
 // a stored copy of any age is served.
 export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Promise<Fetched<T>> {
   return handover.track(getStore().readFreshOrSettled<T>(path, freshness));
+}
+
+// An intent read (intentReads.ts): the destination page's first reads, through the same
+// read function, memo and store as the page's own. Not tracked by the early-read handover:
+// they are not the shown page's first reads.
+export function startIntentRead(destination: Destination): Promise<unknown> {
+  const s = getStore();
+  return readPageFirst(destination, {
+    currYear: CURR_YEAR,
+    read: s.readFreshOrSettled,
+    peek: s.peekStored,
+    rehint: s.rehint,
+  });
 }
 
 // The file as the data address gives it now: no memo, no stored copy, nothing written.
