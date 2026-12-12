@@ -234,6 +234,116 @@ def test_nothing_changed_three_reads_no_write(rig, mirror, trailing_open):
     assert (len(mirror.gets) - gets) + (len(rig.downloads) - downloads) == 3
 
 
+# Two processes sync at once during the rebuild: a reprocess job after its
+# index write and the service at its gate tick. Each sync below runs inside
+# the other at the worst moment, through the fake's before_put hook.
+
+
+def versions(rig, monkeypatch, trailing=False):
+    """Three published versions of event/2027aaa: v0 synced (record and
+    live copy hold it), then v1 and v2 published with no sync."""
+    publish(rig, season_files(with_trailing=trailing))
+    monkeypatch.setattr(site_store, "sync_live_copies_logged", lambda manifest, bucket=None: None)
+    m1 = publish(rig, {"event/2027aaa": {"v": 11}})
+    m2 = publish(rig, {"event/2027aaa": {"v": 12}})
+    return m1, m2
+
+
+def run_inside(mirror, key, other):
+    """Run ``other`` once, just before the next write to ``key``."""
+
+    def hook(k):
+        if k == key:
+            mirror.before_put.remove(hook)
+            other()
+
+    mirror.before_put.append(hook)
+
+
+def live_bytes(mirror, path):
+    return mirror.objects.get(site_store.live_key(path))
+
+
+def test_interleaved_syncs_never_record_a_stale_copy_and_the_next_sync_repairs_it(
+    rig, mirror, monkeypatch
+):
+    m1, m2 = versions(rig, monkeypatch)
+    path = "event/2027aaa"
+    # The job (older index) reads the record and is about to copy v1; the
+    # service (newer index) syncs completely first: copies v2, records v2.
+    # Then the job's copy of v1 lands over it.
+    run_inside(mirror, site_store.live_key(path), lambda: site_store.sync_live_copies(m2))
+    site_store.sync_live_copies(m1)
+    assert live_bytes(mirror, path) == mirror.objects[m1.blobs[path] + ".bin"]
+    # The live copy is stale against the newer index; the record must not
+    # claim it holds the newer version.
+    assert record(mirror)[path] != m2.blobs[path]
+    # A later sync by either process repairs it.
+    assert site_store.sync_live_copies(m2) == {"copied": 1, "deleted": 0}
+    assert live_bytes(mirror, path) == mirror.objects[m2.blobs[path] + ".bin"]
+    assert record(mirror)[path] == m2.blobs[path]
+    assert site_store.sync_live_copies(m2) == {"copied": 0, "deleted": 0}
+
+
+def test_a_newer_record_written_over_an_older_copy_is_not_trusted(rig, mirror, monkeypatch):
+    m1, m2 = versions(rig, monkeypatch)
+    path = "event/2027aaa"
+    # The service (newer index) has copied v2 and is about to write its
+    # record; the job (older index) syncs completely in between: its copy of
+    # v1 lands over v2 and it records v1. Then the service writes its record.
+    run_inside(mirror, site_store.RECORD_KEY, lambda: site_store.sync_live_copies(m1))
+    site_store.sync_live_copies(m2)
+    assert live_bytes(mirror, path) == mirror.objects[m1.blobs[path] + ".bin"]
+    assert record(mirror)[path] != m2.blobs[path]
+    assert site_store.sync_live_copies(m2) == {"copied": 1, "deleted": 0}
+    assert live_bytes(mirror, path) == mirror.objects[m2.blobs[path] + ".bin"]
+
+
+def test_the_older_sync_writing_its_record_last_does_not_win(rig, mirror, monkeypatch):
+    m1, m2 = versions(rig, monkeypatch)
+    path = "event/2027aaa"
+    # The job has copied v1 and is about to write its record; the service
+    # copies v2 and records it first. The job's record write must not put
+    # v1 over a record whose live copy now holds v2, nor leave v2 recorded
+    # if its own copy could have landed last.
+    run_inside(mirror, site_store.RECORD_KEY, lambda: site_store.sync_live_copies(m2))
+    site_store.sync_live_copies(m1)
+    site_store.sync_live_copies(m2)
+    assert live_bytes(mirror, path) == mirror.objects[m2.blobs[path] + ".bin"]
+    assert record(mirror)[path] == m2.blobs[path]
+
+
+def test_a_copy_made_while_another_sync_deletes_it_is_deleted_at_the_next_sync(
+    rig, mirror, monkeypatch
+):
+    m1, m2 = versions(rig, monkeypatch)
+    path = "event/2027aaa"
+    # The service, after the event settled, deletes its live copy; before its
+    # record write, a job whose clock still had the event unsettled copies
+    # it again and records it.
+    run_inside(
+        mirror,
+        site_store.RECORD_KEY,
+        lambda: site_store.sync_live_copies(m2, now_ms=IN_AAA),
+    )
+    site_store.sync_live_copies(m2, now_ms=AFTER_AAA)
+    assert site_store.sync_live_copies(m2, now_ms=AFTER_AAA)["deleted"] == 1
+    assert live_bytes(mirror, path) is None
+    assert path not in record(mirror)
+
+
+def test_two_first_syncs_with_no_record(rig, mirror, monkeypatch):
+    m1, m2 = versions(rig, monkeypatch)
+    del mirror.objects[site_store.RECORD_KEY]
+    path = "event/2027aaa"
+    run_inside(mirror, site_store.live_key(path), lambda: site_store.sync_live_copies(m2))
+    site_store.sync_live_copies(m1)
+    site_store.sync_live_copies(m2)
+    assert live_bytes(mirror, path) == mirror.objects[m2.blobs[path] + ".bin"]
+    for p, key in record(mirror).items():
+        assert live_bytes(mirror, p) == mirror.objects[key + ".bin"]
+
+
 def test_mirror_off_does_nothing(rig, mirror, monkeypatch):
     monkeypatch.setattr(site_store, "PROD", True)
     assert site_store.sync_live_copies(Manifest(blobs={TOP: "v2/x"})) == {"copied": 0, "deleted": 0}

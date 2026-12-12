@@ -432,7 +432,11 @@ hours before its start date until 84 hours after its end date, UTC midnights;
 settled events stay behind the index. The copy record `live/_record.bin`
 says which version each live copy holds; `site_store.sync_live_copies` copies
 only the files whose version differs (server-side copy), deletes the live
-copies of files that left the set, then writes the record. It runs after
+copies of files that left the set, then writes the record, conditionally on
+the record being the one it read: when a reprocess job and the service sync
+at once, the one that loses marks every path it touched as unknown, so the
+next sync copies or deletes it again and a stale copy is never recorded as
+current. It runs after
 every `manifest.bin` write and at the start of every gate tick (skipped while
 a pipeline holds the lock), so an event gets its live copy when it enters its
 window and loses it when it settles with no publish. With nothing to change a

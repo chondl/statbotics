@@ -57,7 +57,11 @@ Never add a `/v3/site` route for a page to read.
   (`team_years/{CURR_YEAR}.part={start}`, rows with `event_keys`) and its
   top-100 file. The copy record `live/_record.bin` holds the version of each
   copy; `sync_live_copies` copies only differences (S3 `CopyObject`),
-  deletes copies that left the set, then writes the record. It runs at the
+  deletes copies that left the set, then writes the record with a
+  conditional put on the ETag it read (a reprocess job and the service sync
+  at once during a rebuild); a sync that loses marks every path it touched
+  `unknown`, so the next sync by either process copies or deletes it again.
+  It runs at the
   end of `publish_index` and at the start of every gate call
   (`_sync_live_copies` in `src/data/router.py`, under `try_hold`); a failure
   there is logged `LIVE COPIES FAILED` and shown in `/info`

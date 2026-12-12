@@ -35,9 +35,14 @@ cloudflare-calibration.md):
 - believed (Cloudflare's documentation, not seen here): a new key is
   readable right after its put; an overwrite replaces the object in one step;
   ``DeleteObjects`` accepts keys that do not exist; ``ListObjectsV2`` reports
-  ``LastModified`` as the time of the last put.
+  ``LastModified`` as the time of the last put; ``CopyObject`` with
+  ``MetadataDirective=REPLACE`` sets the given ``Cache-Control``; a
+  ``PutObject`` with ``If-Match`` (or ``If-None-Match: *``) is refused with
+  412 when the object's ETag differs (or the object exists), which the copy
+  record relies on.
 """
 
+import hashlib
 import os
 import threading
 import zlib
@@ -67,6 +72,10 @@ class MirrorWriteError(Exception):
     """A write to (or delete from) the R2 mirror failed."""
 
 
+class RecordConflict(Exception):
+    """A conditional put lost: the object changed since it was read."""
+
+
 def r2_key(key: str) -> str:
     return key + SUFFIX
 
@@ -90,11 +99,21 @@ class FakeMirror:
         self._lock = threading.Lock()
 
     def put(
-        self, key: str, data: bytes, cache_control: str, content_type: str = CONTENT_TYPE
+        self,
+        key: str,
+        data: bytes,
+        cache_control: str,
+        content_type: str = CONTENT_TYPE,
+        if_match: Optional[str] = None,
+        if_none_match: bool = False,
     ) -> None:
         for hook in list(self.before_put):
             hook(key)
         with self._lock:
+            if if_match is not None and self.etag(key) != if_match:
+                raise RecordConflict(f"{key}: ETag is not {if_match}")
+            if if_none_match and key in self.objects:
+                raise RecordConflict(f"{key}: already exists")
             self.objects[key] = bytes(data)
             self.metadata[key] = {
                 "cache_control": cache_control,
@@ -120,6 +139,17 @@ class FakeMirror:
     def get(self, key: str) -> Optional[bytes]:
         self.gets.append(key)
         return self.objects.get(key)
+
+    def etag(self, key: str) -> Optional[str]:
+        data = self.objects.get(key)
+        return None if data is None else '"' + hashlib.md5(data).hexdigest() + '"'
+
+    def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
+        """The object and its ETag, or None when absent."""
+        self.gets.append(key)
+        with self._lock:
+            data = self.objects.get(key)
+            return None if data is None else (data, self.etag(key) or "")
 
     def delete(self, keys: List[str]) -> None:
         with self._lock:
@@ -155,15 +185,40 @@ class R2Mirror:
         self.written_parts: Set[str] = set()
 
     def put(
-        self, key: str, data: bytes, cache_control: str, content_type: str = CONTENT_TYPE
+        self,
+        key: str,
+        data: bytes,
+        cache_control: str,
+        content_type: str = CONTENT_TYPE,
+        if_match: Optional[str] = None,
+        if_none_match: bool = False,
     ) -> None:
-        self.client.put_object(
-            Bucket=self.bucket,
-            Key=key,
-            Body=data,
-            ContentType=content_type,
-            CacheControl=cache_control,
-        )
+        extra: Dict[str, str] = {}
+        if if_match is not None:
+            extra["IfMatch"] = if_match
+        if if_none_match:
+            extra["IfNoneMatch"] = "*"
+        try:
+            self.client.put_object(
+                Bucket=self.bucket,
+                Key=key,
+                Body=data,
+                ContentType=content_type,
+                CacheControl=cache_control,
+                **extra,
+            )
+        except self.client.exceptions.ClientError as e:
+            status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if extra and status in (409, 412):
+                raise RecordConflict(f"{key}: {e}") from e
+            raise
+
+    def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
+        try:
+            answer = self.client.get_object(Bucket=self.bucket, Key=key)
+        except self.client.exceptions.NoSuchKey:
+            return None
+        return answer["Body"].read(), answer["ETag"]
 
     def copy(self, src: str, dst: str, cache_control: str) -> None:
         self.client.copy_object(
@@ -331,6 +386,10 @@ LIVE_CACHE = "public, max-age=60"
 RECORD_KEY = "live/_record.bin"
 RECORD_CACHE = "private, max-age=0"
 COPY_WORKERS = 32
+RECORD_RETRIES = 5
+# A record entry for a live copy whose version is not known (another sync
+# wrote the record meanwhile): never equal to a versioned key.
+UNKNOWN_VERSION = "unknown"
 
 # The last failure of a sync (None after a sync that succeeded).
 live_copies_error: Optional[str] = None
@@ -377,13 +436,48 @@ def desired_live_copies(
     return out
 
 
-def _read_record(backend: Any) -> Optional[Dict[str, str]]:
-    raw = backend.get(RECORD_KEY)
-    if raw is None:
-        return None
+def _read_record(backend: Any) -> Tuple[Optional[Dict[str, str]], Optional[str]]:
+    """(the record's copies, its ETag); (None, None) when absent."""
+    tagged = backend.get_tagged(RECORD_KEY)
+    if tagged is None:
+        return None, None
     import orjson
 
-    return dict(orjson.loads(zlib.decompress(raw)).get("copies") or {})
+    raw, etag = tagged
+    return dict(orjson.loads(zlib.decompress(raw)).get("copies") or {}), etag
+
+
+def _write_record(
+    backend: Any, copies: Dict[str, str], etag: Optional[str], touched: List[str]
+) -> Optional[str]:
+    """Write the record only if it is still the one this sync read (a
+    conditional put on its ETag, or on its absence). Two processes sync at
+    once during a rebuild (a reprocess job and the service's gate); the
+    copies they make land in either order, so a record written blindly could
+    name a version the live copy no longer holds. When the put loses, this
+    sync re-reads the record and marks every path it copied or deleted
+    UNKNOWN_VERSION, which never equals a versioned key: the next sync by
+    either process copies that path again, or deletes it if it left the
+    live set. Returns an error message after RECORD_RETRIES lost puts."""
+    body = copies
+    for _ in range(1 + RECORD_RETRIES):
+        try:
+            backend.put(
+                RECORD_KEY,
+                zjson({"copies": dict(sorted(body.items()))}),
+                RECORD_CACHE,
+                CONTENT_TYPE,
+                if_match=etag,
+                if_none_match=etag is None,
+            )
+            return None
+        except RecordConflict:
+            current, etag = _read_record(backend)
+            body = dict(current or {})
+            body.update({p: UNKNOWN_VERSION for p in touched})
+        except Exception as e:
+            return f"copy record write: {type(e).__name__}: {e}"
+    return f"copy record: lost the conditional write {1 + RECORD_RETRIES} times"
 
 
 def _live_events(manifest: Any, now_ms: int, bucket: Any) -> Dict[int, List[Dict[str, Any]]]:
@@ -427,7 +521,7 @@ def sync_live_copies(
     if backend is None:
         return {"copied": 0, "deleted": 0}
     now_ms = _now_ms() if now_ms is None else now_ms
-    stored = _read_record(backend)
+    stored, etag = _read_record(backend)
     copies = dict(stored or {})
     desired = desired_live_copies(
         manifest.blobs, _live_events(manifest, now_ms, bucket), constants.CURR_YEAR, now_ms
@@ -465,7 +559,12 @@ def sync_live_copies(
             failures.append(f"delete of {len(to_delete)} live copies: {type(e).__name__}: {e}")
 
     if copies != (stored or {}):
-        _put(RECORD_KEY, zjson({"copies": dict(sorted(copies.items()))}), RECORD_CACHE)
+        touched = [p for p in to_copy if copies.get(p) == desired[p]] + [
+            p for p in to_delete if p not in copies
+        ]
+        failure = _write_record(backend, copies, etag, touched)
+        if failure:
+            failures.append(failure)
     if failures:
         live_copies_error = "; ".join(failures[:3])
         raise MirrorWriteError(f"live copies failed: {live_copies_error}")
