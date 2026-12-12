@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
 import HelpButton from "../../components/Help/HelpButton";
 import { HelpPanelKey } from "../../help/panels";
 import { classnames } from "../../utils";
-import { fadeEdges, scrollToShow, showTabRow, tabIndex, tabSlug } from "./tabsLogic";
+import { fadeEdges, mountedTabs, scrollToShow, showTabRow, tabIndex, tabSlug } from "./tabsLogic";
+
+// The address's hash is read before the first paint in the browser, so the tab it names
+// is the first one mounted; the static export's prerender has no window and no hash.
+const useBrowserLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 // `panel` is the tab's help panel when its help button belongs on the tab row: the button
 // sits at the row's right end and follows the selected tab.
@@ -23,24 +27,29 @@ export type TabItem = {
 // selected tab is scrolled into view when the page opens and when the hash changes.
 // With `hideLoneTab` a single tab gets no row; its help button then sits at the right of
 // the first line of its contents.
+// Only the shown tab and tabs opened before are mounted (`mountedTabs`); `onShow` hears
+// the title of each tab when its contents are shown.
 const TabsSection = ({
   tabs,
   loading,
   error,
   hideLoneTab = false,
+  onShow,
 }: {
   tabs: TabItem[];
   loading: boolean;
   error: boolean;
   hideLoneTab?: boolean | "always";
+  onShow?: (title: string) => void;
 }) => {
   const router = useRouter();
   const rowRef = useRef<HTMLDivElement>(null);
 
-  const [hash, setHash] = useState("");
+  // null until the address's hash has been read: no tab's contents mount before then.
+  const [hash, setHash] = useState<string | null>(null);
   const [fade, setFade] = useState({ left: false, right: false });
 
-  useEffect(() => {
+  useBrowserLayoutEffect(() => {
     const read = () => setHash(window.location.hash.slice(1));
     read();
     window.addEventListener("hashchange", read);
@@ -54,6 +63,38 @@ const TabsSection = ({
   };
 
   const currIndex = tabIndex(tabs, hash);
+
+  // Tabs opened so far, by index, for the tabs as they are now; a change in the tabs
+  // themselves (a season with other tabs) starts again from the shown one.
+  const titles = tabs.map((t) => t.title).join("\n");
+  const [opened, setOpened] = useState<{ titles: string; set: Set<number> }>({
+    titles,
+    set: new Set(),
+  });
+  const showing = hash !== null && !loading && !error;
+  const shownTitle = showing ? tabs[currIndex]?.title : undefined;
+
+  useEffect(() => {
+    if (!showing) return;
+    setOpened((prev) => {
+      if (prev.titles === titles && prev.set.has(currIndex)) return prev;
+      const set = prev.titles === titles ? new Set(prev.set) : new Set<number>();
+      set.add(currIndex);
+      return { titles, set };
+    });
+  }, [showing, titles, currIndex]);
+
+  const onShowRef = useRef(onShow);
+  onShowRef.current = onShow;
+  useEffect(() => {
+    if (shownTitle !== undefined) onShowRef.current?.(shownTitle);
+  }, [shownTitle]);
+
+  const mounted = mountedTabs(
+    tabs.length,
+    currIndex,
+    opened.titles === titles ? opened.set : new Set()
+  );
 
   const updateFade = useCallback(() => {
     const row = rowRef.current;
@@ -165,13 +206,15 @@ const TabsSection = ({
           <div className="w-full flex-grow flex flex-col items-center justify-center">
             <div className="text-gray-700 mt-4">Loading data, please wait...</div>
           </div>
-        ) : (
+        ) : hash === null ? null : (
           <>
-            {tabs.map((tab, index) => (
-              <div key={`tab-${tab.title}`} className={currIndex === index ? "w-full" : "hidden"}>
-                {tab.content}
-              </div>
-            ))}
+            {tabs.map((tab, index) =>
+              mounted[index] ? (
+                <div key={`tab-${tab.title}`} className={currIndex === index ? "w-full" : "hidden"}>
+                  {tab.content}
+                </div>
+              ) : null
+            )}
           </>
         )}
       </div>
