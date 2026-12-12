@@ -59,7 +59,10 @@ function values(recs, mode, fl, val) {
   return a;
 }
 
-const ldir = path.join(__dirname, "data");
+// PERF_LATENCY_DIR: the real-latency records; PERF_DIRECT_DIR: the direct records the
+// proxy control is checked against (defaults: the morning's folders).
+const ldir = process.env.PERF_LATENCY_DIR || path.join(__dirname, "data");
+const directDir = process.env.PERF_DIRECT_DIR || path.join(__dirname, "..", "data");
 const found = new Set(load(ldir, () => true).map((r) => r.profile));
 const profiles = process.argv.slice(2).length ? process.argv.slice(2) : [...found].sort();
 let allOk = true;
@@ -74,7 +77,7 @@ for (const p of profiles) {
     baseName = "proxy-0";
     shift = add;
   } else {
-    base = load(path.join(__dirname, "..", "data"), (s, m, pr) => pr === "direct" && scen.has(s) && modes.has(m));
+    base = load(directDir, (s, m, pr) => pr === "direct" && scen.has(s) && modes.has(m));
     baseName = "direct";
     shift = add;
   }

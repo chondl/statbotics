@@ -102,3 +102,64 @@ Playwright, no check-ins during implementation.
   the edge; R2 answers 412 to the conditional write. One icon sheet is about 400 KB
   (2024, team part 0): to tell the owner. Next: full gate on `build/page-load-2`, PR,
   Ship 2.
+- Fri 12-11 19:56 PT: full gate on `build/page-load-2`: backend 596, frontend, deploy, page suite all pass, 77 s in all. PR 89 (Ship 2) merged into `cph-staging` (70bca17); primary checkout pulled. Ship 2 agent dispatched (Opus): checklist, gate, `check-prepared`, `make ship`, ship check, and a real-browser pass over the live pages; record to ship2-record.md.
+- Fri 12-11 20:15 PT: Ship 2 returned DONE_WITH_CONCERNS ([ship2-record.md](ship2-record.md)):
+  shipped Fri 12-11 19:58 to 20:02 PT; ship check (with the previous-build check), smoke
+  and `check-prepared` pass; every page drew its content in a real browser with no
+  status line; icons pixel-identical to the old files for six teams; cold request counts
+  match the plan's table. Differences seen: `/team/254` reloaded after the minute asks
+  for the index twice; the Teams page's full-season prefetch asks for the index inside
+  the minute (after the page has drawn). No event is unsettled, so that path was not
+  seen live. Measurement of the shipped site dispatched (Opus): the research harness,
+  before against after, report to `research/…/after-the-build.md`.
+- Fri 12-11 20:44 PT: during the measurement the REST documentation page (a frame of the API server) drew nothing in 45 s on one run. Coordinator sampled the API: two requests of 12 to 13 s, then 50 of about 0.15 s. Looks like an instance starting; to confirm from the service logs after the measurement, and to compare start-up time with the revision before the build.
+- Fri 12-11 21:08 PT: API check returned ([api-startup-check.md](api-startup-check.md)): the two slow answers came from the daily blob clean-up (`/v3/data/gc_blobs`), which blocks the server event loop for about 11 minutes each night from 20:30 PT and is then killed. It predates the build (same on Wed 12-09 and Thu 12-10). Not fixed here: outside this build; to tell the owner with the smallest fix (make the handler a plain `def`).
+- Fri 12-11 22:04 PT: measurement returned (research folder, after-the-build.md): every
+  case the design expected under 250 ms is under it at the median except the past-season
+  match reload inside the minute (314 ms, analytics script on the main thread) and
+  team → event in-site (249 ms, the probe's 404 is waited for before the versioned file
+  is read, against ruling R2). Cold medians 346 to 447 ms (before 640 to 1,264);
+  semi-warm 123 to 145 ms; repeat 66 to 87 ms. All runs answered from San Jose.
+  Fix round dispatched (Opus) on `build/page-load-3`: the probe must add no stage, and
+  the team page's early index read must be used (no second index request).
+- Fri 12-11 22:15 PT: owner reported `/team/6631/2024` showing "Could not load this
+  page's data"; coordinator reproduced it (also `/team/6631/2025`; four other past-season
+  team pages load). Added to the fix round as its first item, with a count of affected
+  teams and a page-suite case.
+- Owner's decision: Google Analytics (`gtag/js`, in the code since upstream) is removed
+  from the mirror; Cloudflare Web Analytics stays. Added to the fix round; the page suite
+  must fail on any request to the Google Analytics addresses.
+- Fri 12-11 22:40 PT: owner reported a second failing page (`/team/8087/2024`) and
+  objected to the fix agent's page fallback (commit 70ae8f8). Coordinator read the live
+  data: `team/{n}` exists for 4,726 of 8,527 listed teams; the past-season files exist;
+  the count predates the build and the old code failed the same way. Fix agent
+  redirected: root cause in the pipeline, every listed team gets its record, a contained
+  test and a `check-prepared` line, the page fallback removed. Owner: no rush, one
+  batch.
+- Owner asked for an audit of fallbacks introduced since the mirror was created. Audit
+  agent dispatched (Opus, read-only): report to
+  `docs/superpowers/research/2026-12-11-fallback-audit/fallback-audit.md`.
+- Fri 12-11 22:45 PT: fix batch returned DONE on `build/page-load-3` (backend 599,
+  frontend 292, deploy 36, page suite 38 of 38, 86 s in all).
+  Cause of the failing team pages: `team/{n}` was rendered only for teams with a
+  current-season record (`_team_render_set`, since upstream); pages used to get the other
+  3,869 teams from the server, a fallback removed by PR 83 on Fri 12-11, so those pages
+  have failed since then, before this build. Fixed in the pipeline (cdef91a), guarded by
+  the rehearsal and `check-prepared`; the page fallback is replaced (b9e1287). After the
+  ship, `make reprocess-curr-year` writes the 3,869 records once.
+  Probe no longer delays the read through the index (adb9c5d); the team page's early
+  index read is used; Google Analytics removed (b9ff67d). Left: one unused early request
+  on an event page reopened after its event settled.
+  Review of the batch dispatched (Fable, ship3-review.md), first question: no fallback
+  in place of a cause.
+- Fri 12-11 22:47 PT: fallback audit returned (research/2026-12-11-fallback-audit/fallback-audit.md, not committed): 32 fallbacks mask a defect, 14 designed degradations, 15 change-over shims, across 442 commits since the fork. Opened for the owner. It has not had a document review yet.
+- Fri 12-11 22:52 PT: review of the fix batch returned (ship3-review.md on the branch):
+  all four changes fix a cause; two must-fix (the yearless team page shows "Team not
+  found" where the status line belongs when `team/{n}` is missing, which is why no guard
+  caught the missing records; nothing in `make ship` writes the 3,869 files, so
+  `reprocess-curr-year` and `check-prepared` are part of this ship) and four that can
+  follow. Ruling: an unsettled event's file is not transferred twice: known unsettled
+  reads the fixed-address copy only, known settled the index only, unknown both.
+  Fix agent resumed for items 1, 3, 4, 6; the ship check opens one listed inactive team.
+- Fri 12-11 23:00 PT: owner asked for the recommendation on fallbacks as a spec to review in the browser, then a workflow to implement after review. Spec writer dispatched (Opus) in `.worktrees/no-fallbacks` (branch `spec/no-fallbacks`): `docs/superpowers/specs/2026-12-11-no-fallbacks-design.md`, with choice sections for the way back and for how hard a publish failure fails. Adversarial review follows before the owner reads it. No plan and no code until the owner approves.
+- Fri 12-11 23:00 PT: review fixes returned (1e9b07b; backend 599, frontend 293, deploy 39, page suite 39 of 39). The ship check now opens one listed inactive team chosen at run time; run read-only against production it fails on a team with no record, as it should until the records are written. Ruling: the current-season team page must know each event state exactly from its first-stage data (the season part carries it), so a settled event in an open season costs no probe and no added stage; fix agent resumed for that.

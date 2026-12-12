@@ -1,3 +1,5 @@
+import json
+import zlib
 from copy import deepcopy
 
 import src.google.storage as storage
@@ -97,6 +99,30 @@ def test_no_team_baseline_renders_everything():
     assert got == {254, 1678}
 
 
+def test_full_rebuild_renders_every_listed_team():
+    # A team with no current-season record (inactive) still has a team page: its
+    # team/{n} is rendered with the rest (a digest skip uploads only changes).
+    curr_ty, _, teams_by_num, _, _ = baseline()
+    teams_by_num[6631] = team_row(6631)
+    assert _team_render_set(curr_ty, None, teams_by_num, None, {}) == {254, 1678, 6631}
+
+
+def test_listed_team_never_published_renders_on_a_quiet_cycle():
+    curr_ty, orig_ty, teams_by_num, orig_teams_by_num, prev_blobs = baseline()
+    teams_by_num[6631] = team_row(6631)
+    orig_teams_by_num[6631] = team_row(6631)
+    got = _team_render_set(curr_ty, orig_ty, teams_by_num, orig_teams_by_num, prev_blobs)
+    assert got == {6631}
+    # Once published it is not rendered again while nothing about it changes.
+    prev_blobs["team/6631"] = "v2/team/6631.abc"
+    got = _team_render_set(curr_ty, orig_ty, teams_by_num, orig_teams_by_num, prev_blobs)
+    assert got == set()
+    # Without a team-row baseline: every candidate and every unpublished team.
+    del prev_blobs["team/6631"]
+    got = _team_render_set(curr_ty, orig_ty, teams_by_num, None, prev_blobs)
+    assert got == {254, 1678, 6631}
+
+
 def test_nan_fields_compare_equal():
     curr_ty, orig_ty, teams_by_num, orig_teams_by_num, prev_blobs = baseline()
     curr_ty[254].norm_epa = float("nan")
@@ -175,7 +201,10 @@ def run_write_objs(monkeypatch, objs, orig_objs, teams, orig_teams, prev_manifes
     def fake_get_team_years_db():
         rec.hist_ty_calls += 1
         # One historical row plus the current-year rows (as the DB would hold).
-        return [TeamYear(team=254, year=YEAR - 1, epa=80.0)] + [
+        return [
+            TeamYear(team=254, year=YEAR - 1, epa=80.0),
+            TeamYear(team=6631, year=YEAR - 3, epa=20.0),
+        ] + [
             deepcopy(ty) for ty in objs[1].values()
         ]
 
@@ -220,6 +249,21 @@ def test_full_cycle_renders_all_team_blobs(monkeypatch):
     assert team_keys(rec.rendered) == {"team/254", "team/1678"}
     assert event_keys(rec.rendered) == {f"event/{YEAR}cc"}
     assert rec.hist_ty_calls == 1
+
+
+def test_full_cycle_renders_an_inactive_teams_blob_with_its_years(monkeypatch):
+    objs, teams = make_cycle()
+    teams.append(Team(team=6631, name="Rocket Robotics", active=False))
+    rec = run_write_objs(monkeypatch, objs, None, teams, None, None)
+    assert team_keys(rec.rendered) == {"team/254", "team/1678", "team/6631"}
+    blob = json.loads(zlib.decompress(rec.rendered["team/6631"]))
+    assert blob["team"]["team"] == 6631
+    assert [y["year"] for y in blob["team_years"]] == [YEAR - 3]
+    # The next quiet cycle writes nothing for it.
+    again = run_write_objs(
+        monkeypatch, objs, deepcopy(objs), teams, deepcopy(teams), rec.manifest
+    )
+    assert team_keys(again.rendered) == set()
 
 
 def test_quiet_partial_cycle_renders_zero_team_blobs(monkeypatch):

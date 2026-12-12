@@ -1,0 +1,1392 @@
+== 1. cells: content drawn ms, all runs; runs answered wholly from SJC or wholly from LAX (no network response counts as both)
+-- after
+blog | cold | direct                                     n 5 (drawn 5) med 256 range 220-296 | SJC-only 256 (n 5) | LAX-only - (n 0) | under 250: 2/5
+blog | repeat | direct                                   n 5 (drawn 5) med 32 range 32-40 | SJC-only 32 (n 5) | LAX-only - (n 0) | under 250: 5/5
+blog | repeat-expired | direct                           n 5 (drawn 5) med 28 range 28-32 | SJC-only 28 (n 5) | LAX-only - (n 0) | under 250: 5/5
+blog-epa | cold | direct                                 n 5 (drawn 5) med 276 range 216-504 | SJC-only 276 (n 5) | LAX-only - (n 0) | under 250: 1/5
+blog-epa | repeat | direct                               n 5 (drawn 5) med 124 range 112-136 | SJC-only 124 (n 5) | LAX-only - (n 0) | under 250: 5/5
+blog-epa | repeat-expired | direct                       n 5 (drawn 5) med 112 range 108-124 | SJC-only 112 (n 5) | LAX-only - (n 0) | under 250: 5/5
+compare | cold | direct                                  n 5 (drawn 5) med 538 range 445-609 | SJC-only 538 (n 5) | LAX-only - (n 0) | under 250: 0/5
+compare | repeat | direct                                n 5 (drawn 5) med 72 range 62-98 | SJC-only 72 (n 5) | LAX-only - (n 0) | under 250: 5/5
+compare | repeat-expired | direct                        n 5 (drawn 5) med 134 range 91-161 | SJC-only 134 (n 5) | LAX-only - (n 0) | under 250: 5/5
+docs-api | cold | direct                                 n 5 (drawn 5) med 212 range 180-260 | SJC-only 212 (n 5) | LAX-only - (n 0) | under 250: 4/5
+docs-api | repeat | direct                               n 5 (drawn 5) med 32 range 32-40 | SJC-only 32 (n 5) | LAX-only - (n 0) | under 250: 5/5
+docs-api | repeat-expired | direct                       n 5 (drawn 5) med 32 range 28-44 | SJC-only 32 (n 5) | LAX-only - (n 0) | under 250: 5/5
+docs-python | cold | direct                              n 5 (drawn 5) med 582 range 517-778 | SJC-only 582 (n 5) | LAX-only - (n 0) | under 250: 0/5
+docs-python | repeat | direct                            n 5 (drawn 5) med 124 range 121-156 | SJC-only 124 (n 5) | LAX-only - (n 0) | under 250: 5/5
+docs-python | repeat-expired | direct                    n 5 (drawn 5) med 128 range 111-156 | SJC-only 128 (n 5) | LAX-only - (n 0) | under 250: 5/5
+docs-rest | cold | direct                                n 5 (drawn 3) med 660 range 526-667 | SJC-only 660 (n 5) | LAX-only - (n 0) | under 250: 0/3
+docs-rest | repeat | direct                              n 5 (drawn 4) med 156 range 138-10424 | SJC-only 156 (n 5) | LAX-only - (n 1) | under 250: 3/4
+docs-rest | repeat-expired | direct                      n 5 (drawn 4) med 143 range 123-15910 | SJC-only 143 (n 5) | LAX-only - (n 1) | under 250: 3/4
+event-2024casj | cold | direct                           n 9 (drawn 9) med 415 range 346-496 | SJC-only 415 (n 9) | LAX-only - (n 0) | under 250: 0/9
+event-2024casj | reload-after | direct                   n 7 (drawn 7) med 251 range 227-4335 | SJC-only 251 (n 7) | LAX-only - (n 0) | under 250: 3/7
+event-2024casj | reload-after-edgewarm | direct          n 7 (drawn 7) med 247 range 216-407 | SJC-only 247 (n 7) | LAX-only - (n 0) | under 250: 5/7
+event-2024casj | reload-inside | direct                  n 7 (drawn 7) med 184 range 166-264 | SJC-only 184 (n 7) | LAX-only - (n 0) | under 250: 6/7
+event-2024casj | reload-inside-edgewarm | direct         n 7 (drawn 7) med 167 range 150-198 | SJC-only 167 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2024casj | repeat | direct                         n 9 (drawn 9) med 75 range 63-99 | SJC-only 75 (n 9) | LAX-only - (n 0) | under 250: 9/9
+event-2024casj | repeat-expired | direct                 n 9 (drawn 9) med 91 range 77-231 | SJC-only 91 (n 9) | LAX-only - (n 0) | under 250: 9/9
+event-2024casj | semi-warm | direct                      n 7 (drawn 7) med 140 range 116-179 | SJC-only 140 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2024casj | semi-warm-edgewarm | direct             n 7 (drawn 7) med 158 range 116-175 | SJC-only 158 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026casnf | cold | direct                          n 9 (drawn 9) med 391 range 359-485 | SJC-only 391 (n 9) | LAX-only - (n 0) | under 250: 0/9
+event-2026casnf | cold | direct-now                      n 7 (drawn 7) med 425 range 375-452 | SJC-only 425 (n 7) | LAX-only - (n 0) | under 250: 0/7
+event-2026casnf | cold | proxy-0                         n 7 (drawn 7) med 409 range 352-487 | SJC-only 409 (n 7) | LAX-only - (n 0) | under 250: 0/7
+event-2026casnf | cold | real-100                        n 7 (drawn 7) med 1011 range 938-1132 | SJC-only 1011 (n 7) | LAX-only - (n 0) | under 250: 0/7
+event-2026casnf | reload-after | direct                  n 7 (drawn 7) med 261 range 226-294 | SJC-only 261 (n 7) | LAX-only - (n 0) | under 250: 2/7
+event-2026casnf | reload-after-edgewarm | direct         n 7 (drawn 7) med 278 range 254-291 | SJC-only 278 (n 7) | LAX-only - (n 0) | under 250: 0/7
+event-2026casnf | reload-inside | direct                 n 7 (drawn 7) med 201 range 155-290 | SJC-only 201 (n 7) | LAX-only - (n 0) | under 250: 6/7
+event-2026casnf | reload-inside-edgewarm | direct        n 7 (drawn 7) med 196 range 181-240 | SJC-only 196 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026casnf | repeat | direct                        n 9 (drawn 9) med 79 range 73-86 | SJC-only 79 (n 9) | LAX-only - (n 0) | under 250: 9/9
+event-2026casnf | repeat | direct-now                    n 7 (drawn 7) med 80 range 73-114 | SJC-only 80 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026casnf | repeat | proxy-0                       n 7 (drawn 7) med 80 range 77-100 | SJC-only 80 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026casnf | repeat | real-100                      n 7 (drawn 7) med 76 range 67-80 | SJC-only 76 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026casnf | repeat-expired | direct                n 9 (drawn 9) med 82 range 72-104 | SJC-only 82 (n 9) | LAX-only - (n 0) | under 250: 9/9
+event-2026casnf | semi-warm | direct                     n 7 (drawn 7) med 130 range 113-179 | SJC-only 130 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026casnf | semi-warm-edgewarm | direct            n 7 (drawn 7) med 162 range 135-222 | SJC-only 162 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026casnf-simulation | cold | direct               n 5 (drawn 5) med 468 range 382-539 | SJC-only 468 (n 5) | LAX-only - (n 0) | under 250: 0/5
+event-2026casnf-simulation | repeat | direct             n 5 (drawn 5) med 103 range 81-107 | SJC-only 103 (n 5) | LAX-only - (n 0) | under 250: 5/5
+event-2026casnf-simulation | repeat-expired | direct     n 5 (drawn 5) med 101 range 78-131 | SJC-only 101 (n 5) | LAX-only - (n 0) | under 250: 5/5
+event-2026cc | cold | direct                             n 9 (drawn 9) med 423 range 370-529 | SJC-only 423 (n 9) | LAX-only - (n 0) | under 250: 0/9
+event-2026cc | reload-after | direct                     n 7 (drawn 7) med 311 range 229-408 | SJC-only 311 (n 7) | LAX-only - (n 0) | under 250: 3/7
+event-2026cc | reload-after-edgewarm | direct            n 7 (drawn 7) med 277 range 219-422 | SJC-only 277 (n 7) | LAX-only - (n 0) | under 250: 2/7
+event-2026cc | reload-inside | direct                    n 7 (drawn 7) med 185 range 166-249 | SJC-only 185 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026cc | reload-inside-edgewarm | direct           n 7 (drawn 7) med 201 range 168-289 | SJC-only 201 (n 7) | LAX-only - (n 0) | under 250: 6/7
+event-2026cc | repeat | direct                           n 9 (drawn 9) med 78 range 58-84 | SJC-only 78 (n 9) | LAX-only - (n 0) | under 250: 9/9
+event-2026cc | repeat-expired | direct                   n 9 (drawn 9) med 83 range 70-125 | SJC-only 83 (n 9) | LAX-only - (n 0) | under 250: 9/9
+event-2026cc | semi-warm | direct                        n 7 (drawn 7) med 135 range 125-177 | SJC-only 135 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026cc | semi-warm-edgewarm | direct               n 7 (drawn 7) med 140 range 125-174 | SJC-only 140 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026new | cold | direct                            n 9 (drawn 9) med 425 range 352-576 | SJC-only 425 (n 9) | LAX-only - (n 0) | under 250: 0/9
+event-2026new | reload-after | direct                    n 7 (drawn 7) med 262 range 240-396 | SJC-only 262 (n 7) | LAX-only - (n 0) | under 250: 3/7
+event-2026new | reload-after-edgewarm | direct           n 7 (drawn 7) med 255 range 231-329 | SJC-only 255 (n 7) | LAX-only - (n 0) | under 250: 3/7
+event-2026new | reload-inside | direct                   n 7 (drawn 7) med 206 range 168-258 | SJC-only 206 (n 7) | LAX-only - (n 0) | under 250: 6/7
+event-2026new | reload-inside-edgewarm | direct          n 7 (drawn 7) med 197 range 159-291 | SJC-only 197 (n 7) | LAX-only - (n 0) | under 250: 5/7
+event-2026new | repeat | direct                          n 9 (drawn 9) med 87 range 67-109 | SJC-only 87 (n 9) | LAX-only - (n 0) | under 250: 9/9
+event-2026new | repeat-expired | direct                  n 9 (drawn 9) med 84 range 74-122 | SJC-only 84 (n 9) | LAX-only - (n 0) | under 250: 9/9
+event-2026new | semi-warm | direct                       n 7 (drawn 7) med 135 range 119-202 | SJC-only 135 (n 7) | LAX-only - (n 0) | under 250: 7/7
+event-2026new | semi-warm-edgewarm | direct              n 7 (drawn 7) med 181 range 135-246 | SJC-only 181 (n 7) | LAX-only - (n 0) | under 250: 7/7
+events | cold | direct                                   n 5 (drawn 5) med 492 range 443-760 | SJC-only 492 (n 5) | LAX-only - (n 0) | under 250: 0/5
+events | repeat | direct                                 n 5 (drawn 5) med 65 range 60-76 | SJC-only 65 (n 5) | LAX-only - (n 0) | under 250: 5/5
+events | repeat-expired | direct                         n 5 (drawn 5) med 121 range 95-224 | SJC-only 121 (n 5) | LAX-only - (n 0) | under 250: 5/5
+home | cold | direct                                     n 9 (drawn 9) med 346 range 309-407 | SJC-only 346 (n 9) | LAX-only - (n 0) | under 250: 0/9
+home | cold | direct-now                                 n 7 (drawn 7) med 261 range 254-324 | SJC-only 261 (n 7) | LAX-only - (n 0) | under 250: 0/7
+home | cold | proxy-0                                    n 7 (drawn 7) med 299 range 286-443 | SJC-only 299 (n 7) | LAX-only - (n 0) | under 250: 0/7
+home | cold | real-100                                   n 7 (drawn 7) med 834 range 744-906 | SJC-only 834 (n 7) | LAX-only - (n 0) | under 250: 0/7
+home | reload-after | direct                             n 7 (drawn 7) med 209 range 185-236 | SJC-only 209 (n 7) | LAX-only - (n 0) | under 250: 7/7
+home | reload-after-edgewarm | direct                    n 7 (drawn 7) med 255 range 185-286 | SJC-only 255 (n 7) | LAX-only - (n 0) | under 250: 3/7
+home | reload-inside | direct                            n 7 (drawn 7) med 166 range 119-217 | SJC-only 166 (n 7) | LAX-only - (n 0) | under 250: 7/7
+home | reload-inside-edgewarm | direct                   n 7 (drawn 7) med 148 range 106-164 | SJC-only 148 (n 7) | LAX-only - (n 0) | under 250: 7/7
+home | repeat | direct                                   n 9 (drawn 9) med 66 range 58-107 | SJC-only 66 (n 9) | LAX-only - (n 0) | under 250: 9/9
+home | repeat | direct-now                               n 7 (drawn 7) med 64 range 45-77 | SJC-only 64 (n 7) | LAX-only - (n 0) | under 250: 7/7
+home | repeat | proxy-0                                  n 7 (drawn 7) med 54 range 44-66 | SJC-only 54 (n 7) | LAX-only - (n 0) | under 250: 7/7
+home | repeat | real-100                                 n 7 (drawn 7) med 57 range 49-78 | SJC-only 57 (n 7) | LAX-only - (n 0) | under 250: 7/7
+home | repeat-expired | direct                           n 9 (drawn 9) med 67 range 52-97 | SJC-only 67 (n 9) | LAX-only - (n 0) | under 250: 9/9
+home | semi-warm | direct                                n 7 (drawn 7) med 145 range 139-186 | SJC-only 145 (n 7) | LAX-only - (n 0) | under 250: 7/7
+home | semi-warm-edgewarm | direct                       n 7 (drawn 7) med 159 range 124-178 | SJC-only 159 (n 7) | LAX-only - (n 0) | under 250: 7/7
+insite-ev26-other-team | in-site | direct                n 7 (drawn 7) med 200 range 184-221 | SJC-only 200 (n 7) | LAX-only - (n 0) | under 250: 7/7
+insite-ev26-same-team | in-site | direct                 n 7 (drawn 7) med 70 range 66-101 | SJC-only 70 (n 7) | LAX-only 70 (n 7) | under 250: 7/7
+insite-ev26-same-team-back | in-site | direct            n 7 (drawn 7) med 45 range 25-49 | SJC-only 45 (n 7) | LAX-only 45 (n 7) | under 250: 7/7
+insite-ev26-team | in-site | direct                      n 7 (drawn 7) med 188 range 113-212 | SJC-only 188 (n 7) | LAX-only - (n 0) | under 250: 7/7
+insite-ev26-team-back | in-site | direct                 n 7 (drawn 7) med 58 range 36-61 | SJC-only 58 (n 7) | LAX-only 58 (n 7) | under 250: 7/7
+insite-ev27-other-team | in-site | direct                n 7 (drawn 7) med 78 range 60-87 | SJC-only 78 (n 7) | LAX-only - (n 0) | under 250: 7/7
+insite-ev27-same-team | in-site | direct                 n 7 (drawn 7) med 30 range 27-39 | SJC-only 30 (n 7) | LAX-only 30 (n 7) | under 250: 7/7
+insite-ev27-same-team-back | in-site | direct            n 7 (drawn 7) med 43 range 18-54 | SJC-only 43 (n 7) | LAX-only 43 (n 7) | under 250: 7/7
+insite-ev27-team | in-site | direct                      n 7 (drawn 7) med 295 range 198-333 | SJC-only 295 (n 7) | LAX-only - (n 0) | under 250: 2/7
+insite-ev27-team-back | in-site | direct                 n 7 (drawn 7) med 41 range 19-65 | SJC-only 41 (n 7) | LAX-only 41 (n 7) | under 250: 7/7
+insite-event-match | in-site | direct                    n 7 (drawn 7) med 62 range 46-90 | SJC-only 62 (n 7) | LAX-only 62 (n 7) | under 250: 7/7
+insite-home-teams | in-site | direct                     n 7 (drawn 7) med 182 range 170-226 | SJC-only 182 (n 7) | LAX-only - (n 0) | under 250: 7/7
+insite-match-event-back | in-site | direct               n 7 (drawn 7) med 72 range 52-79 | SJC-only 72 (n 7) | LAX-only 72 (n 7) | under 250: 7/7
+insite-team-event | in-site | direct                     n 7 (drawn 7) med 249 range 173-287 | SJC-only 249 (n 7) | LAX-only - (n 0) | under 250: 4/7
+insite-teams-team | in-site | direct                     n 7 (drawn 7) med 187 range 152-302 | SJC-only 187 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2024casj_qm1 | cold | direct                       n 9 (drawn 9) med 406 range 346-504 | SJC-only 406 (n 9) | LAX-only - (n 0) | under 250: 0/9
+match-2024casj_qm1 | reload-after | direct               n 7 (drawn 7) med 233 range 204-293 | SJC-only 233 (n 7) | LAX-only - (n 0) | under 250: 5/7
+match-2024casj_qm1 | reload-after-edgewarm | direct      n 7 (drawn 7) med 191 range 182-247 | SJC-only 191 (n 7) | LAX-only - (n 0) | under 250: 7/7
+match-2024casj_qm1 | reload-inside | direct              n 7 (drawn 7) med 314 range 149-742 | SJC-only 314 (n 7) | LAX-only - (n 0) | under 250: 3/7
+match-2024casj_qm1 | reload-inside-edgewarm | direct     n 7 (drawn 7) med 218 range 138-419 | SJC-only 218 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2024casj_qm1 | repeat | direct                     n 9 (drawn 9) med 69 range 62-100 | SJC-only 69 (n 9) | LAX-only - (n 0) | under 250: 9/9
+match-2024casj_qm1 | repeat-expired | direct             n 9 (drawn 9) med 89 range 82-103 | SJC-only 89 (n 9) | LAX-only - (n 0) | under 250: 9/9
+match-2024casj_qm1 | semi-warm | direct                  n 7 (drawn 7) med 140 range 91-591 | SJC-only 140 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2024casj_qm1 | semi-warm-edgewarm | direct         n 7 (drawn 7) med 135 range 126-165 | SJC-only 135 (n 7) | LAX-only - (n 0) | under 250: 7/7
+match-2026casnf_qm1 | cold | direct                      n 9 (drawn 9) med 437 range 340-503 | SJC-only 437 (n 9) | LAX-only - (n 0) | under 250: 0/9
+match-2026casnf_qm1 | cold | direct-now                  n 7 (drawn 7) med 407 range 344-515 | SJC-only 407 (n 7) | LAX-only - (n 0) | under 250: 0/7
+match-2026casnf_qm1 | cold | proxy-0                     n 7 (drawn 7) med 384 range 337-412 | SJC-only 384 (n 7) | LAX-only - (n 0) | under 250: 0/7
+match-2026casnf_qm1 | cold | real-100                    n 7 (drawn 7) med 1040 range 969-1203 | SJC-only 1040 (n 7) | LAX-only - (n 0) | under 250: 0/7
+match-2026casnf_qm1 | reload-after | direct              n 7 (drawn 7) med 204 range 164-282 | SJC-only 204 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2026casnf_qm1 | reload-after-edgewarm | direct     n 7 (drawn 7) med 219 range 193-286 | SJC-only 219 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2026casnf_qm1 | reload-inside | direct             n 7 (drawn 7) med 167 range 153-280 | SJC-only 167 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2026casnf_qm1 | reload-inside-edgewarm | direct    n 7 (drawn 7) med 164 range 130-339 | SJC-only 164 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2026casnf_qm1 | repeat | direct                    n 9 (drawn 9) med 69 range 53-76 | SJC-only 69 (n 9) | LAX-only - (n 0) | under 250: 9/9
+match-2026casnf_qm1 | repeat | direct-now                n 7 (drawn 7) med 76 range 64-130 | SJC-only 76 (n 7) | LAX-only - (n 0) | under 250: 7/7
+match-2026casnf_qm1 | repeat | proxy-0                   n 7 (drawn 7) med 67 range 65-70 | SJC-only 67 (n 7) | LAX-only - (n 0) | under 250: 7/7
+match-2026casnf_qm1 | repeat | real-100                  n 7 (drawn 7) med 68 range 58-83 | SJC-only 68 (n 7) | LAX-only - (n 0) | under 250: 7/7
+match-2026casnf_qm1 | repeat-expired | direct            n 9 (drawn 9) med 101 range 77-152 | SJC-only 101 (n 9) | LAX-only - (n 0) | under 250: 9/9
+match-2026casnf_qm1 | semi-warm | direct                 n 7 (drawn 7) med 131 range 116-765 | SJC-only 131 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2026casnf_qm1 | semi-warm-edgewarm | direct        n 7 (drawn 7) med 147 range 109-169 | SJC-only 147 (n 7) | LAX-only - (n 0) | under 250: 7/7
+match-2026casnf_sf1m1 | cold | direct                    n 9 (drawn 9) med 387 range 347-522 | SJC-only 387 (n 9) | LAX-only - (n 0) | under 250: 0/9
+match-2026casnf_sf1m1 | reload-after | direct            n 7 (drawn 7) med 231 range 210-260 | SJC-only 231 (n 7) | LAX-only - (n 0) | under 250: 4/7
+match-2026casnf_sf1m1 | reload-after-edgewarm | direct   n 7 (drawn 7) med 232 range 213-344 | SJC-only 232 (n 7) | LAX-only - (n 0) | under 250: 4/7
+match-2026casnf_sf1m1 | reload-inside | direct           n 7 (drawn 7) med 155 range 136-663 | SJC-only 155 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2026casnf_sf1m1 | reload-inside-edgewarm | direct  n 7 (drawn 7) med 149 range 146-175 | SJC-only 149 (n 7) | LAX-only - (n 0) | under 250: 7/7
+match-2026casnf_sf1m1 | repeat | direct                  n 9 (drawn 9) med 73 range 62-81 | SJC-only 73 (n 9) | LAX-only - (n 0) | under 250: 9/9
+match-2026casnf_sf1m1 | repeat-expired | direct          n 9 (drawn 9) med 88 range 74-120 | SJC-only 88 (n 9) | LAX-only - (n 0) | under 250: 9/9
+match-2026casnf_sf1m1 | semi-warm | direct               n 7 (drawn 7) med 125 range 104-989 | SJC-only 125 (n 7) | LAX-only - (n 0) | under 250: 6/7
+match-2026casnf_sf1m1 | semi-warm-edgewarm | direct      n 7 (drawn 7) med 131 range 125-176 | SJC-only 131 (n 7) | LAX-only - (n 0) | under 250: 7/7
+matches | cold | direct                                  n 5 (drawn 5) med 471 range 428-538 | SJC-only 471 (n 5) | LAX-only - (n 0) | under 250: 0/5
+matches | repeat | direct                                n 5 (drawn 5) med 56 range 47-64 | SJC-only 56 (n 5) | LAX-only - (n 0) | under 250: 5/5
+matches | repeat-expired | direct                        n 5 (drawn 5) med 101 range 83-110 | SJC-only 101 (n 5) | LAX-only - (n 0) | under 250: 5/5
+notfound-page | cold | direct                            n 5 (drawn 5) med 1740 range 1721-1854 | SJC-only 1740 (n 5) | LAX-only - (n 0) | under 250: 0/5
+notfound-page | repeat | direct                          n 5 (drawn 5) med 1536 range 1530-1550 | SJC-only 1536 (n 5) | LAX-only - (n 0) | under 250: 0/5
+notfound-page | repeat-expired | direct                  n 5 (drawn 5) med 1528 range 1525-1539 | SJC-only 1528 (n 5) | LAX-only - (n 0) | under 250: 0/5
+notfound-team | cold | direct                            n 5 (drawn 5) med 1780 range 1735-1843 | SJC-only 1780 (n 5) | LAX-only - (n 0) | under 250: 0/5
+notfound-team | repeat | direct                          n 5 (drawn 5) med 1549 range 1538-1566 | SJC-only 1549 (n 5) | LAX-only - (n 0) | under 250: 0/5
+notfound-team | repeat-expired | direct                  n 5 (drawn 5) med 1538 range 1531-1545 | SJC-only 1538 (n 5) | LAX-only - (n 0) | under 250: 0/5
+team-10500 | cold | direct                               n 9 (drawn 9) med 440 range 353-885 | SJC-only 440 (n 9) | LAX-only - (n 0) | under 250: 0/9
+team-10500 | reload-after | direct                       n 7 (drawn 7) med 225 range 165-298 | SJC-only 225 (n 7) | LAX-only - (n 0) | under 250: 5/7
+team-10500 | reload-after-edgewarm | direct              n 7 (drawn 7) med 218 range 177-264 | SJC-only 218 (n 7) | LAX-only - (n 0) | under 250: 6/7
+team-10500 | reload-inside | direct                      n 7 (drawn 7) med 148 range 113-196 | SJC-only 148 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-10500 | reload-inside-edgewarm | direct             n 7 (drawn 7) med 137 range 116-202 | SJC-only 137 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-10500 | repeat | direct                             n 9 (drawn 9) med 69 range 65-77 | SJC-only 69 (n 9) | LAX-only - (n 0) | under 250: 9/9
+team-10500 | repeat-expired | direct                     n 9 (drawn 9) med 103 range 90-138 | SJC-only 103 (n 9) | LAX-only - (n 0) | under 250: 9/9
+team-10500 | semi-warm | direct                          n 7 (drawn 7) med 106 range 95-131 | SJC-only 106 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-10500 | semi-warm-edgewarm | direct                 n 7 (drawn 7) med 135 range 112-153 | SJC-only 135 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254 | cold | direct                                 n 9 (drawn 9) med 436 range 399-551 | SJC-only 436 (n 9) | LAX-only - (n 0) | under 250: 0/9
+team-254 | cold | direct-now                             n 7 (drawn 7) med 412 range 373-507 | SJC-only 412 (n 7) | LAX-only - (n 0) | under 250: 0/7
+team-254 | cold | proxy-0                                n 7 (drawn 7) med 423 range 351-580 | SJC-only 423 (n 7) | LAX-only - (n 0) | under 250: 0/7
+team-254 | cold | real-100                               n 7 (drawn 7) med 1101 range 1064-1205 | SJC-only 1101 (n 7) | LAX-only - (n 0) | under 250: 0/7
+team-254 | reload-after | direct                         n 7 (drawn 7) med 248 range 179-267 | SJC-only 248 (n 7) | LAX-only - (n 0) | under 250: 5/7
+team-254 | reload-after-edgewarm | direct                n 7 (drawn 7) med 241 range 206-297 | SJC-only 241 (n 7) | LAX-only - (n 0) | under 250: 4/7
+team-254 | reload-inside | direct                        n 7 (drawn 7) med 158 range 124-209 | SJC-only 158 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254 | reload-inside-edgewarm | direct               n 7 (drawn 7) med 135 range 119-171 | SJC-only 135 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254 | repeat | direct                               n 9 (drawn 9) med 78 range 71-96 | SJC-only 78 (n 9) | LAX-only - (n 0) | under 250: 9/9
+team-254 | repeat | direct-now                           n 7 (drawn 7) med 78 range 62-88 | SJC-only 78 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254 | repeat | proxy-0                              n 7 (drawn 7) med 81 range 72-96 | SJC-only 81 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254 | repeat | real-100                             n 7 (drawn 7) med 71 range 65-73 | SJC-only 71 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254 | repeat-expired | direct                       n 9 (drawn 9) med 112 range 90-134 | SJC-only 112 (n 9) | LAX-only - (n 0) | under 250: 9/9
+team-254 | semi-warm | direct                            n 7 (drawn 7) med 123 range 110-149 | SJC-only 123 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254 | semi-warm-edgewarm | direct                   n 7 (drawn 7) med 149 range 130-179 | SJC-only 149 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254-2024 | cold | direct                            n 9 (drawn 9) med 447 range 370-1282 | SJC-only 447 (n 9) | LAX-only - (n 0) | under 250: 0/9
+team-254-2024 | reload-after | direct                    n 7 (drawn 7) med 296 range 228-379 | SJC-only 296 (n 7) | LAX-only - (n 0) | under 250: 1/7
+team-254-2024 | reload-after-edgewarm | direct           n 7 (drawn 7) med 314 range 278-328 | SJC-only 314 (n 7) | LAX-only - (n 0) | under 250: 0/7
+team-254-2024 | reload-inside | direct                   n 7 (drawn 7) med 197 range 182-243 | SJC-only 197 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254-2024 | reload-inside-edgewarm | direct          n 7 (drawn 7) med 204 range 182-220 | SJC-only 204 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254-2024 | repeat | direct                          n 9 (drawn 9) med 87 range 70-109 | SJC-only 87 (n 9) | LAX-only - (n 0) | under 250: 9/9
+team-254-2024 | repeat-expired | direct                  n 9 (drawn 9) med 82 range 79-158 | SJC-only 82 (n 9) | LAX-only - (n 0) | under 250: 9/9
+team-254-2024 | semi-warm | direct                       n 7 (drawn 7) med 136 range 116-173 | SJC-only 136 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-254-2024 | semi-warm-edgewarm | direct              n 7 (drawn 7) med 168 range 141-226 | SJC-only 168 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-6238 | cold | direct                                n 9 (drawn 9) med 475 range 405-1120 | SJC-only 475 (n 9) | LAX-only - (n 0) | under 250: 0/9
+team-6238 | reload-after | direct                        n 7 (drawn 7) med 216 range 184-259 | SJC-only 216 (n 7) | LAX-only - (n 0) | under 250: 6/7
+team-6238 | reload-after-edgewarm | direct               n 7 (drawn 7) med 230 range 200-246 | SJC-only 230 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-6238 | reload-inside | direct                       n 7 (drawn 7) med 150 range 141-172 | SJC-only 150 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-6238 | reload-inside-edgewarm | direct              n 7 (drawn 7) med 149 range 113-168 | SJC-only 149 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-6238 | repeat | direct                              n 9 (drawn 9) med 74 range 70-86 | SJC-only 74 (n 9) | LAX-only - (n 0) | under 250: 9/9
+team-6238 | repeat-expired | direct                      n 9 (drawn 9) med 105 range 90-124 | SJC-only 105 (n 9) | LAX-only - (n 0) | under 250: 9/9
+team-6238 | semi-warm | direct                           n 7 (drawn 7) med 111 range 100-134 | SJC-only 111 (n 7) | LAX-only - (n 0) | under 250: 7/7
+team-6238 | semi-warm-edgewarm | direct                  n 7 (drawn 7) med 140 range 115-171 | SJC-only 140 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2026 | cold | direct                               n 9 (drawn 9) med 385 range 289-484 | SJC-only 385 (n 9) | LAX-only - (n 0) | under 250: 0/9
+teams-2026 | reload-after | direct                       n 7 (drawn 7) med 231 range 199-273 | SJC-only 231 (n 7) | LAX-only - (n 0) | under 250: 5/7
+teams-2026 | reload-after-edgewarm | direct              n 7 (drawn 7) med 225 range 173-278 | SJC-only 225 (n 7) | LAX-only - (n 0) | under 250: 5/7
+teams-2026 | reload-inside | direct                      n 7 (drawn 7) med 178 range 137-282 | SJC-only 178 (n 7) | LAX-only - (n 0) | under 250: 6/7
+teams-2026 | reload-inside-edgewarm | direct             n 7 (drawn 7) med 159 range 141-207 | SJC-only 159 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2026 | repeat | direct                             n 9 (drawn 9) med 70 range 59-80 | SJC-only 70 (n 9) | LAX-only - (n 0) | under 250: 9/9
+teams-2026 | repeat-expired | direct                     n 9 (drawn 9) med 70 range 63-75 | SJC-only 70 (n 9) | LAX-only - (n 0) | under 250: 9/9
+teams-2026 | semi-warm | direct                          n 7 (drawn 7) med 130 range 105-152 | SJC-only 130 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2026 | semi-warm-edgewarm | direct                 n 7 (drawn 7) med 140 range 121-164 | SJC-only 140 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2027 | cold | direct                               n 9 (drawn 9) med 368 range 334-488 | SJC-only 368 (n 9) | LAX-only - (n 0) | under 250: 0/9
+teams-2027 | cold | direct-now                           n 7 (drawn 7) med 366 range 302-443 | SJC-only 366 (n 7) | LAX-only - (n 0) | under 250: 0/7
+teams-2027 | cold | proxy-0                              n 7 (drawn 7) med 358 range 281-375 | SJC-only 358 (n 7) | LAX-only - (n 0) | under 250: 0/7
+teams-2027 | cold | real-100                             n 7 (drawn 7) med 856 range 836-914 | SJC-only 856 (n 7) | LAX-only - (n 0) | under 250: 0/7
+teams-2027 | reload-after | direct                       n 7 (drawn 7) med 233 range 210-449 | SJC-only 233 (n 7) | LAX-only - (n 0) | under 250: 5/7
+teams-2027 | reload-after-edgewarm | direct              n 7 (drawn 7) med 261 range 179-329 | SJC-only 261 (n 7) | LAX-only - (n 0) | under 250: 2/7
+teams-2027 | reload-inside | direct                      n 7 (drawn 7) med 177 range 111-238 | SJC-only 177 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2027 | reload-inside-edgewarm | direct             n 7 (drawn 7) med 171 range 141-222 | SJC-only 171 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2027 | repeat | direct                             n 9 (drawn 9) med 71 range 64-96 | SJC-only 71 (n 9) | LAX-only - (n 0) | under 250: 9/9
+teams-2027 | repeat | direct-now                         n 7 (drawn 7) med 67 range 56-76 | SJC-only 67 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2027 | repeat | proxy-0                            n 7 (drawn 7) med 69 range 63-80 | SJC-only 69 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2027 | repeat | real-100                           n 7 (drawn 7) med 65 range 54-130 | SJC-only 65 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2027 | repeat-expired | direct                     n 9 (drawn 9) med 68 range 56-183 | SJC-only 68 (n 9) | LAX-only - (n 0) | under 250: 9/9
+teams-2027 | semi-warm | direct                          n 7 (drawn 7) med 128 range 103-156 | SJC-only 128 (n 7) | LAX-only - (n 0) | under 250: 7/7
+teams-2027 | semi-warm-edgewarm | direct                 n 7 (drawn 7) med 146 range 123-219 | SJC-only 146 (n 7) | LAX-only - (n 0) | under 250: 7/7
+-- before (morning records, same computation)
+blog | cold | direct                                     n 5 (drawn 5) med 388 range 368-480 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+blog | repeat | direct                                   n 5 (drawn 5) med 120 range 95-153 | SJC-only - (n 0) | LAX-only 124 (n 2) | under 250: 5/5
+blog | repeat-expired | direct                           n 5 (drawn 5) med 128 range 88-156 | SJC-only - (n 0) | LAX-only 156 (n 1) | under 250: 5/5
+blog-epa | cold | direct                                 n 5 (drawn 5) med 516 range 496-616 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+blog-epa | repeat | direct                               n 5 (drawn 5) med 229 range 152-257 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 4/5
+blog-epa | repeat-expired | direct                       n 5 (drawn 5) med 191 range 128-218 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 5/5
+compare | cold | direct                                  n 5 (drawn 5) med 1012 range 763-1053 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+compare | repeat | direct                                n 5 (drawn 5) med 164 range 143-194 | SJC-only - (n 0) | LAX-only 151 (n 2) | under 250: 5/5
+compare | repeat-expired | direct                        n 5 (drawn 5) med 261 range 236-306 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 2/5
+compare-254 | action | direct                            n 5 (drawn 5) med 484 range 477-938 | SJC-only - (n 0) | LAX-only 477 (n 3) | under 250: 0/5
+docs-api | cold | direct                                 n 5 (drawn 5) med 444 range 376-636 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+docs-api | repeat | direct                               n 5 (drawn 5) med 133 range 116-145 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 5/5
+docs-api | repeat-expired | direct                       n 5 (drawn 5) med 116 range 112-140 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 5/5
+docs-python | cold | direct                              n 5 (drawn 5) med 977 range 742-1177 | SJC-only - (n 0) | LAX-only 829 (n 1) | under 250: 0/5
+docs-python | repeat | direct                            n 5 (drawn 5) med 248 range 220-308 | SJC-only - (n 0) | LAX-only 227 (n 1) | under 250: 3/5
+docs-python | repeat-expired | direct                    n 5 (drawn 5) med 255 range 199-366 | SJC-only - (n 0) | LAX-only 230 (n 1) | under 250: 2/5
+docs-rest | cold | direct                                n 5 (drawn 5) med 1040 range 878-1101 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+docs-rest | repeat | direct                              n 5 (drawn 5) med 294 range 264-307 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+docs-rest | repeat-expired | direct                      n 5 (drawn 5) med 246 range 224-280 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 3/5
+event-2024casj | cold | direct                           n 9 (drawn 9) med 1079 range 843-2062 | SJC-only - (n 0) | LAX-only 1054 (n 7) | under 250: 0/9
+event-2024casj | repeat | direct                         n 9 (drawn 9) med 293 range 237-376 | SJC-only - (n 0) | LAX-only 286 (n 7) | under 250: 1/9
+event-2024casj | repeat-expired | direct                 n 9 (drawn 9) med 363 range 256-455 | SJC-only - (n 0) | LAX-only 341 (n 7) | under 250: 0/9
+event-2026casnf | cold | direct                          n 9 (drawn 9) med 955 range 872-1780 | SJC-only - (n 0) | LAX-only 904 (n 7) | under 250: 0/9
+event-2026casnf | cold | direct-now                      n 7 (drawn 7) med 1035 range 995-1355 | SJC-only - (n 0) | LAX-only 1035 (n 7) | under 250: 0/7
+event-2026casnf | cold | proxy-0                         n 7 (drawn 7) med 1250 range 1027-1621 | SJC-only - (n 0) | LAX-only 1250 (n 7) | under 250: 0/7
+event-2026casnf | cold | real-100                        n 7 (drawn 7) med 1710 range 1545-1872 | SJC-only - (n 0) | LAX-only 1710 (n 7) | under 250: 0/7
+event-2026casnf | repeat | direct                        n 9 (drawn 9) med 315 range 260-435 | SJC-only - (n 0) | LAX-only 313 (n 7) | under 250: 0/9
+event-2026casnf | repeat | direct-now                    n 7 (drawn 7) med 413 range 342-776 | SJC-only - (n 0) | LAX-only 413 (n 7) | under 250: 0/7
+event-2026casnf | repeat | proxy-0                       n 7 (drawn 7) med 417 range 347-639 | SJC-only - (n 0) | LAX-only 417 (n 7) | under 250: 0/7
+event-2026casnf | repeat | real-100                      n 7 (drawn 7) med 513 range 490-674 | SJC-only - (n 0) | LAX-only 513 (n 7) | under 250: 0/7
+event-2026casnf | repeat-expired | direct                n 9 (drawn 9) med 305 range 259-436 | SJC-only - (n 0) | LAX-only 294 (n 7) | under 250: 0/9
+event-2026casnf-simulation | cold | direct               n 5 (drawn 5) med 1218 range 1112-1314 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+event-2026casnf-simulation | repeat | direct             n 5 (drawn 5) med 369 range 320-390 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+event-2026casnf-simulation | repeat-expired | direct     n 5 (drawn 5) med 346 range 288-376 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+event-2026cc | cold | direct                             n 9 (drawn 9) med 1007 range 796-2017 | SJC-only - (n 0) | LAX-only 996 (n 7) | under 250: 0/9
+event-2026cc | repeat | direct                           n 9 (drawn 9) med 320 range 286-453 | SJC-only - (n 0) | LAX-only 294 (n 7) | under 250: 0/9
+event-2026cc | repeat-expired | direct                   n 9 (drawn 9) med 331 range 229-413 | SJC-only - (n 0) | LAX-only 306 (n 7) | under 250: 1/9
+event-2026new | cold | direct                            n 9 (drawn 9) med 1088 range 838-1688 | SJC-only - (n 0) | LAX-only 1014 (n 7) | under 250: 0/9
+event-2026new | repeat | direct                          n 9 (drawn 9) med 353 range 271-505 | SJC-only - (n 0) | LAX-only 345 (n 7) | under 250: 0/9
+event-2026new | repeat-expired | direct                  n 9 (drawn 9) med 351 range 287-635 | SJC-only - (n 0) | LAX-only 342 (n 7) | under 250: 0/9
+events | cold | direct                                   n 5 (drawn 5) med 1048 range 941-1239 | SJC-only - (n 0) | LAX-only 1047 (n 1) | under 250: 0/5
+events | repeat | direct                                 n 5 (drawn 5) med 212 range 191-225 | SJC-only - (n 0) | LAX-only 225 (n 1) | under 250: 5/5
+events | repeat-expired | direct                         n 5 (drawn 5) med 339 range 309-416 | SJC-only - (n 0) | LAX-only 357 (n 1) | under 250: 0/5
+home | cold | direct                                     n 9 (drawn 9) med 640 range 557-1520 | SJC-only - (n 0) | LAX-only 633 (n 8) | under 250: 0/9
+home | cold | direct-now                                 n 7 (drawn 7) med 751 range 583-971 | SJC-only - (n 0) | LAX-only 751 (n 7) | under 250: 0/7
+home | cold | proxy-0                                    n 7 (drawn 7) med 681 range 542-934 | SJC-only - (n 0) | LAX-only 681 (n 7) | under 250: 0/7
+home | cold | real-100                                   n 7 (drawn 7) med 1236 range 1155-1469 | SJC-only - (n 0) | LAX-only 1236 (n 7) | under 250: 0/7
+home | repeat | direct                                   n 9 (drawn 9) med 206 range 167-364 | SJC-only - (n 0) | LAX-only 205 (n 8) | under 250: 5/9
+home | repeat | direct-now                               n 7 (drawn 7) med 211 range 183-297 | SJC-only - (n 0) | LAX-only 211 (n 7) | under 250: 6/7
+home | repeat | proxy-0                                  n 7 (drawn 7) med 240 range 170-304 | SJC-only - (n 0) | LAX-only 240 (n 7) | under 250: 4/7
+home | repeat | real-100                                 n 7 (drawn 7) med 379 range 340-476 | SJC-only - (n 0) | LAX-only 379 (n 7) | under 250: 0/7
+home | repeat-expired | direct                           n 9 (drawn 9) med 202 range 149-364 | SJC-only - (n 0) | LAX-only 198 (n 8) | under 250: 8/9
+insite-event-match | in-site | direct                    n 7 (drawn 7) med 69 range 54-76 | SJC-only - (n 0) | LAX-only 73 (n 1) | under 250: 7/7
+insite-home-teams | in-site | direct                     n 7 (drawn 7) med 227 range 195-332 | SJC-only - (n 0) | LAX-only 332 (n 1) | under 250: 6/7
+insite-match-event-back | in-site | direct               n 7 (drawn 7) med 130 range 118-390 | SJC-only - (n 0) | LAX-only 125 (n 1) | under 250: 6/7
+insite-team-event | in-site | direct                     n 7 (drawn 7) med 330 range 280-412 | SJC-only - (n 0) | LAX-only 330 (n 1) | under 250: 0/7
+insite-teams-team | in-site | direct                     n 7 (drawn 7) med 411 range 325-597 | SJC-only - (n 0) | LAX-only 325 (n 1) | under 250: 0/7
+match-2024casj_qm1 | cold | direct                       n 9 (drawn 9) med 817 range 633-1982 | SJC-only - (n 0) | LAX-only 792 (n 7) | under 250: 0/9
+match-2024casj_qm1 | repeat | direct                     n 9 (drawn 9) med 192 range 158-369 | SJC-only - (n 0) | LAX-only 191 (n 7) | under 250: 5/9
+match-2024casj_qm1 | repeat-expired | direct             n 9 (drawn 9) med 230 range 210-401 | SJC-only - (n 0) | LAX-only 227 (n 7) | under 250: 7/9
+match-2026casnf_qm1 | cold | direct                      n 9 (drawn 9) med 769 range 652-1614 | SJC-only - (n 0) | LAX-only 746 (n 7) | under 250: 0/9
+match-2026casnf_qm1 | cold | direct-now                  n 7 (drawn 7) med 808 range 699-952 | SJC-only - (n 0) | LAX-only 808 (n 7) | under 250: 0/7
+match-2026casnf_qm1 | cold | proxy-0                     n 7 (drawn 7) med 876 range 815-1000 | SJC-only - (n 0) | LAX-only 876 (n 7) | under 250: 0/7
+match-2026casnf_qm1 | cold | real-100                    n 7 (drawn 7) med 1547 range 1346-1823 | SJC-only - (n 0) | LAX-only 1547 (n 7) | under 250: 0/7
+match-2026casnf_qm1 | repeat | direct                    n 9 (drawn 9) med 180 range 153-433 | SJC-only - (n 0) | LAX-only 180 (n 7) | under 250: 7/9
+match-2026casnf_qm1 | repeat | direct-now                n 7 (drawn 7) med 220 range 171-347 | SJC-only - (n 0) | LAX-only 220 (n 7) | under 250: 6/7
+match-2026casnf_qm1 | repeat | proxy-0                   n 7 (drawn 7) med 244 range 218-929 | SJC-only - (n 0) | LAX-only 244 (n 7) | under 250: 5/7
+match-2026casnf_qm1 | repeat | real-100                  n 7 (drawn 7) med 383 range 320-495 | SJC-only - (n 0) | LAX-only 383 (n 7) | under 250: 0/7
+match-2026casnf_qm1 | repeat-expired | direct            n 9 (drawn 9) med 220 range 145-345 | SJC-only - (n 0) | LAX-only 211 (n 7) | under 250: 6/9
+match-2026casnf_sf1m1 | cold | direct                    n 9 (drawn 9) med 834 range 694-1436 | SJC-only - (n 0) | LAX-only 797 (n 7) | under 250: 0/9
+match-2026casnf_sf1m1 | repeat | direct                  n 9 (drawn 9) med 207 range 161-280 | SJC-only - (n 0) | LAX-only 204 (n 7) | under 250: 6/9
+match-2026casnf_sf1m1 | repeat-expired | direct          n 9 (drawn 9) med 200 range 181-396 | SJC-only - (n 0) | LAX-only 193 (n 7) | under 250: 6/9
+matches | cold | direct                                  n 5 (drawn 5) med 978 range 953-1058 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+matches | repeat | direct                                n 5 (drawn 5) med 174 range 147-184 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 5/5
+matches | repeat-expired | direct                        n 5 (drawn 5) med 281 range 247-364 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 1/5
+notfound-page | cold | direct                            n 5 (drawn 5) med 2041 range 1858-2602 | SJC-only - (n 0) | LAX-only - (n 0) | under 250: 0/5
+notfound-page | repeat | direct                          n 5 (drawn 5) med 1637 range 1612-1640 | SJC-only - (n 0) | LAX-only 1626 (n 2) | under 250: 0/5
+notfound-page | repeat-expired | direct                  n 5 (drawn 5) med 1620 range 1598-1638 | SJC-only - (n 0) | LAX-only 1598 (n 1) | under 250: 0/5
+notfound-team | cold | direct                            n 5 (drawn 5) med 2115 range 1875-2255 | SJC-only - (n 0) | LAX-only 1875 (n 1) | under 250: 0/5
+notfound-team | repeat | direct                          n 5 (drawn 5) med 1638 range 1628-1673 | SJC-only - (n 0) | LAX-only 1628 (n 1) | under 250: 0/5
+notfound-team | repeat-expired | direct                  n 5 (drawn 5) med 1635 range 1631-1734 | SJC-only - (n 0) | LAX-only 1734 (n 1) | under 250: 0/5
+team-10500 | cold | direct                               n 9 (drawn 9) med 1163 range 977-2836 | SJC-only - (n 0) | LAX-only 1065 (n 7) | under 250: 0/9
+team-10500 | repeat | direct                             n 9 (drawn 9) med 158 range 127-320 | SJC-only - (n 0) | LAX-only 153 (n 7) | under 250: 7/9
+team-10500 | repeat-expired | direct                     n 9 (drawn 9) med 267 range 227-435 | SJC-only - (n 0) | LAX-only 265 (n 7) | under 250: 2/9
+team-254 | cold | direct                                 n 9 (drawn 9) med 1160 range 967-2182 | SJC-only - (n 0) | LAX-only 1128 (n 8) | under 250: 0/9
+team-254 | cold | direct-now                             n 7 (drawn 7) med 1084 range 988-1723 | SJC-only - (n 0) | LAX-only 1084 (n 7) | under 250: 0/7
+team-254 | cold | proxy-0                                n 7 (drawn 7) med 1409 range 1189-1447 | SJC-only - (n 0) | LAX-only 1409 (n 7) | under 250: 0/7
+team-254 | cold | real-100                               n 7 (drawn 7) med 2149 range 1815-2491 | SJC-only - (n 0) | LAX-only 2149 (n 7) | under 250: 0/7
+team-254 | repeat | direct                               n 9 (drawn 9) med 179 range 144-237 | SJC-only - (n 0) | LAX-only 177 (n 8) | under 250: 9/9
+team-254 | repeat | direct-now                           n 7 (drawn 7) med 196 range 173-308 | SJC-only - (n 0) | LAX-only 196 (n 7) | under 250: 6/7
+team-254 | repeat | proxy-0                              n 7 (drawn 7) med 218 range 179-297 | SJC-only - (n 0) | LAX-only 218 (n 7) | under 250: 5/7
+team-254 | repeat | real-100                             n 7 (drawn 7) med 297 range 244-437 | SJC-only - (n 0) | LAX-only 297 (n 7) | under 250: 2/7
+team-254 | repeat-expired | direct                       n 9 (drawn 9) med 271 range 217-521 | SJC-only - (n 0) | LAX-only 268 (n 8) | under 250: 3/9
+team-254-2024 | cold | direct                            n 9 (drawn 9) med 1046 range 751-1654 | SJC-only - (n 0) | LAX-only 948 (n 7) | under 250: 0/9
+team-254-2024 | repeat | direct                          n 9 (drawn 9) med 247 range 200-326 | SJC-only - (n 0) | LAX-only 209 (n 7) | under 250: 5/9
+team-254-2024 | repeat-expired | direct                  n 9 (drawn 9) med 242 range 201-448 | SJC-only - (n 0) | LAX-only 236 (n 7) | under 250: 6/9
+team-6238 | cold | direct                                n 9 (drawn 9) med 1185 range 989-2039 | SJC-only - (n 0) | LAX-only 1126 (n 8) | under 250: 0/9
+team-6238 | repeat | direct                              n 9 (drawn 9) med 178 range 139-314 | SJC-only - (n 0) | LAX-only 177 (n 8) | under 250: 8/9
+team-6238 | repeat-expired | direct                      n 9 (drawn 9) med 267 range 198-348 | SJC-only - (n 0) | LAX-only 264 (n 8) | under 250: 3/9
+teams-2026 | cold | direct                               n 9 (drawn 9) med 1264 range 1157-2024 | SJC-only - (n 0) | LAX-only 1263 (n 8) | under 250: 0/9
+teams-2026 | repeat | direct                             n 9 (drawn 9) med 535 range 514-685 | SJC-only - (n 0) | LAX-only 534 (n 8) | under 250: 0/9
+teams-2026 | repeat-expired | direct                     n 9 (drawn 9) med 550 range 477-757 | SJC-only - (n 0) | LAX-only 528 (n 8) | under 250: 0/9
+teams-2027 | cold | direct                               n 9 (drawn 9) med 840 range 729-1492 | SJC-only - (n 0) | LAX-only 823 (n 8) | under 250: 0/9
+teams-2027 | cold | direct-now                           n 7 (drawn 7) med 863 range 682-1041 | SJC-only - (n 0) | LAX-only 863 (n 7) | under 250: 0/7
+teams-2027 | cold | proxy-0                              n 7 (drawn 7) med 933 range 690-1022 | SJC-only - (n 0) | LAX-only 933 (n 7) | under 250: 0/7
+teams-2027 | cold | real-100                             n 7 (drawn 7) med 1530 range 1418-1688 | SJC-only - (n 0) | LAX-only 1530 (n 7) | under 250: 0/7
+teams-2027 | repeat | direct                             n 9 (drawn 9) med 200 range 178-432 | SJC-only - (n 0) | LAX-only 195 (n 8) | under 250: 5/9
+teams-2027 | repeat | direct-now                         n 7 (drawn 7) med 245 range 201-345 | SJC-only - (n 0) | LAX-only 245 (n 7) | under 250: 5/7
+teams-2027 | repeat | proxy-0                            n 7 (drawn 7) med 241 range 184-368 | SJC-only - (n 0) | LAX-only 241 (n 7) | under 250: 4/7
+teams-2027 | repeat | real-100                           n 7 (drawn 7) med 314 range 255-464 | SJC-only - (n 0) | LAX-only 314 (n 7) | under 250: 0/7
+teams-2027 | repeat-expired | direct                     n 9 (drawn 9) med 248 range 223-362 | SJC-only - (n 0) | LAX-only 248 (n 8) | under 250: 5/9
+
+== 2. edge locations: records by mode, network responses by location, time span (PT)
+after cold direct                        records 181: wholly SJC 181, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":7853}; Fri, 12/11, 20:24 to Fri, 12/11, 20:46
+after cold direct-now                    records 35: wholly SJC 35, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":1688}; Fri, 12/11, 21:45 to Fri, 12/11, 21:48
+after cold proxy-0                       records 35: wholly SJC 35, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":1687}; Fri, 12/11, 21:48 to Fri, 12/11, 21:51
+after cold real-100                      records 35: wholly SJC 35, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":1688}; Fri, 12/11, 21:51 to Fri, 12/11, 21:54
+after in-site direct                     records 105: wholly SJC 49, wholly LAX 0, other or mixed 0, no network 56; responses {"SJC":315}; Fri, 12/11, 20:46 to Fri, 12/11, 21:45
+after prime direct                       records 98: wholly SJC 98, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":4578}; Fri, 12/11, 21:01 to Fri, 12/11, 21:19
+after prime-edgewarm direct              records 98: wholly SJC 98, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":4578}; Fri, 12/11, 21:22 to Fri, 12/11, 21:41
+after reload-after direct                records 98: wholly SJC 98, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":357}; Fri, 12/11, 21:03 to Fri, 12/11, 21:22
+after reload-after-edgewarm direct       records 98: wholly SJC 98, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":356}; Fri, 12/11, 21:24 to Fri, 12/11, 21:44
+after reload-inside direct               records 98: wholly SJC 98, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":315}; Fri, 12/11, 21:02 to Fri, 12/11, 21:21
+after reload-inside-edgewarm direct      records 98: wholly SJC 98, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":315}; Fri, 12/11, 21:23 to Fri, 12/11, 21:43
+after repeat direct                      records 181: wholly SJC 180, wholly LAX 0, other or mixed 0, no network 1; responses {"SJC":213}; Fri, 12/11, 20:24 to Fri, 12/11, 20:46
+after repeat direct-now                  records 35: wholly SJC 35, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":49}; Fri, 12/11, 21:45 to Fri, 12/11, 21:48
+after repeat proxy-0                     records 35: wholly SJC 35, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":49}; Fri, 12/11, 21:48 to Fri, 12/11, 21:51
+after repeat real-100                    records 35: wholly SJC 35, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":49}; Fri, 12/11, 21:51 to Fri, 12/11, 21:54
+after repeat-expired direct              records 181: wholly SJC 180, wholly LAX 0, other or mixed 0, no network 1; responses {"SJC":485}; Fri, 12/11, 20:24 to Fri, 12/11, 20:46
+after semi-warm direct                   records 98: wholly SJC 98, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":259}; Fri, 12/11, 21:02 to Fri, 12/11, 21:20
+after semi-warm-edgewarm direct          records 98: wholly SJC 98, wholly LAX 0, other or mixed 0, no network 0; responses {"SJC":259}; Fri, 12/11, 21:23 to Fri, 12/11, 21:43
+before action direct                     records 5: wholly SJC 0, wholly LAX 3, other or mixed 2, no network 0; responses {"DFW":10,"LAX":15}; Fri, 12/11, 09:33 to Fri, 12/11, 09:33
+before cold direct                       records 181: wholly SJC 0, wholly LAX 106, other or mixed 75, no network 0; responses {"DFW":1816,"LAX":5870,"BOS":1030,"PDX":12}; Fri, 12/11, 08:19 to Fri, 12/11, 09:20
+before cold direct-now                   records 35: wholly SJC 0, wholly LAX 35, other or mixed 0, no network 0; responses {"LAX":1813}; Fri, 12/11, 10:12 to Fri, 12/11, 10:15
+before cold proxy-0                      records 35: wholly SJC 0, wholly LAX 35, other or mixed 0, no network 0; responses {"LAX":1813}; Fri, 12/11, 09:59 to Fri, 12/11, 10:02
+before cold real-100                     records 35: wholly SJC 0, wholly LAX 35, other or mixed 0, no network 0; responses {"LAX":1814}; Fri, 12/11, 10:08 to Fri, 12/11, 10:11
+before in-site direct                    records 35: wholly SJC 0, wholly LAX 5, other or mixed 30, no network 0; responses {"DFW":103,"LAX":65}; Fri, 12/11, 09:28 to Fri, 12/11, 09:30
+before repeat direct                     records 181: wholly SJC 0, wholly LAX 112, other or mixed 69, no network 0; responses {"DFW":269,"LAX":832,"BOS":157}; Fri, 12/11, 08:19 to Fri, 12/11, 09:20
+before repeat direct-now                 records 35: wholly SJC 0, wholly LAX 35, other or mixed 0, no network 0; responses {"LAX":265}; Fri, 12/11, 10:12 to Fri, 12/11, 10:15
+before repeat proxy-0                    records 35: wholly SJC 0, wholly LAX 35, other or mixed 0, no network 0; responses {"LAX":266}; Fri, 12/11, 09:59 to Fri, 12/11, 10:02
+before repeat real-100                   records 35: wholly SJC 0, wholly LAX 35, other or mixed 0, no network 0; responses {"LAX":266}; Fri, 12/11, 10:08 to Fri, 12/11, 10:11
+before repeat-expired direct             records 181: wholly SJC 0, wholly LAX 108, other or mixed 73, no network 0; responses {"DFW":303,"LAX":882,"BOS":161}; Fri, 12/11, 08:19 to Fri, 12/11, 09:20
+before trace-cold direct                 records 42: wholly SJC 0, wholly LAX 10, other or mixed 32, no network 0; responses {"BOS":133,"DFW":749,"LAX":1273}; Fri, 12/11, 09:34 to Fri, 12/11, 09:40
+before trace-repeat direct               records 42: wholly SJC 0, wholly LAX 18, other or mixed 24, no network 0; responses {"DFW":92,"LAX":179,"BOS":40}; Fri, 12/11, 09:34 to Fri, 12/11, 09:41
+
+== 3. data-address requests before content drawn (most common list, runs with it of all), then after it until the record ended
+blog | cold | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+blog | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+blog | repeat-expired | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+blog-epa | cold | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+blog-epa | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+blog-epa | repeat-expired | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+compare | cold | direct
+   before cd: [5/5] manifest, v2/teams/all.{h}
+   after cd : [5/5] v2/team_years/2027.{h}
+compare | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+compare | repeat-expired | direct
+   before cd: [3/5] manifest, v2/teams/all.{h} (disk)  ||  [2/5] manifest, v2/teams/all.{h} (disk), v2/team_years/2027.{h} (disk)
+   after cd : [3/5] v2/team_years/2027.{h} (disk)  ||  [2/5] none
+docs-api | cold | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+docs-api | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+docs-api | repeat-expired | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+docs-python | cold | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+docs-python | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+docs-python | repeat-expired | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+docs-rest | cold | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+docs-rest | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+docs-rest | repeat-expired | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+event-2024casj | cold | direct
+   before cd: [9/9] manifest, hist/{e}/event/2024casj
+   after cd : [9/9] none
+event-2024casj | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2024casj | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2024casj | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2024casj | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2024casj | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+event-2024casj | repeat-expired | direct
+   before cd: [9/9] manifest, hist/{e}/event/2024casj (disk)
+   after cd : [9/9] none
+event-2024casj | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2024casj | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026casnf | cold | direct
+   before cd: [9/9] live/event/2026casnf (404), manifest, v2/event/2026casnf.{h}
+   after cd : [9/9] none
+event-2026casnf | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026casnf | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026casnf | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026casnf | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026casnf | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+event-2026casnf | repeat-expired | direct
+   before cd: [9/9] live/event/2026casnf (404), manifest, v2/event/2026casnf.{h} (disk)
+   after cd : [9/9] none
+event-2026casnf | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026casnf | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026casnf-simulation | cold | direct
+   before cd: [5/5] live/event/2026casnf (404), manifest, v2/event/2026casnf.{h}
+   after cd : [5/5] none
+event-2026casnf-simulation | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+event-2026casnf-simulation | repeat-expired | direct
+   before cd: [5/5] live/event/2026casnf (404), manifest, v2/event/2026casnf.{h} (disk)
+   after cd : [5/5] none
+event-2026cc | cold | direct
+   before cd: [9/9] live/event/2026cc (404), manifest, v2/event/2026cc.{h}
+   after cd : [9/9] none
+event-2026cc | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026cc | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026cc | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026cc | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026cc | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+event-2026cc | repeat-expired | direct
+   before cd: [9/9] live/event/2026cc (404), manifest, v2/event/2026cc.{h} (disk)
+   after cd : [9/9] none
+event-2026cc | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026cc | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026new | cold | direct
+   before cd: [9/9] live/event/2026new (404), manifest, v2/event/2026new.{h}
+   after cd : [9/9] none
+event-2026new | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026new | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026new | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026new | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026new | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+event-2026new | repeat-expired | direct
+   before cd: [9/9] live/event/2026new (404), manifest, v2/event/2026new.{h} (disk)
+   after cd : [9/9] none
+event-2026new | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+event-2026new | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+events | cold | direct
+   before cd: [5/5] manifest, v2/events/2027.{h}
+   after cd : [5/5] none
+events | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+events | repeat-expired | direct
+   before cd: [5/5] manifest, v2/events/2027.{h} (disk)
+   after cd : [5/5] none
+home | cold | direct
+   before cd: [9/9] home/listing, home/live
+   after cd : [9/9] none
+home | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] home/listing, home/live
+home | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] home/listing, home/live
+home | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+home | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+home | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+home | repeat-expired | direct
+   before cd: [9/9] home/listing, home/live
+   after cd : [9/9] none
+home | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] home/listing, home/live
+home | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] home/listing, home/live
+insite-ev26-other-team | in-site | direct
+   before cd: [7/7] v2/manifest/teams/5000.{h}, v2/team/5940/2026.{h}, v2/team/5940.{h}
+   after cd : [7/7] none
+insite-ev26-same-team | in-site | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+insite-ev26-same-team-back | in-site | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+insite-ev26-team | in-site | direct
+   before cd: [7/7] v2/manifest/teams/1000.{h}, v2/team/1323/2026.{h}, v2/team/1323.{h}
+   after cd : [7/7] none
+insite-ev26-team-back | in-site | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+insite-ev27-other-team | in-site | direct
+   before cd: [7/7] v2/team/581.{h}
+   after cd : [7/7] none
+insite-ev27-same-team | in-site | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+insite-ev27-same-team-back | in-site | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+insite-ev27-team | in-site | direct
+   before cd: [7/7] v2/manifest/teams/0.{h}, live/team_years/2027.part=0, v2/team/254.{h}, live/event/2027caetb (404), v2/event/2027caetb.{h}
+   after cd : [7/7] none
+insite-ev27-team-back | in-site | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+insite-event-match | in-site | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+insite-home-teams | in-site | direct
+   before cd: [7/7] live/team_years/2027.limit=100.metric=epa
+   after cd : [7/7] manifest, v2/team_years/2027.{h}
+insite-match-event-back | in-site | direct
+   before cd: [7/7] none
+   after cd : [7/7] none
+insite-team-event | in-site | direct
+   before cd: [7/7] live/event/2026casnv (404), v2/event/2026casnv.{h}
+   after cd : [7/7] none
+insite-teams-team | in-site | direct
+   before cd: [5/7] v2/manifest/teams/0.{h}, live/team_years/2027.part=0, v2/team/254.{h}, live/event/2027caetb (404), live/event/2027casnf (404), v2/event/2027caetb.{h}, v2/event/2027casnf.{h}  ||  [2/7] v2/manifest/teams/0.{h}, live/team_years/2027.part=0, v2/team/254.{h}, live/event/2027caetb (404), live/event/2027casnf (404), v2/event/2027casnf.{h}, v2/event/2027caetb.{h}
+   after cd : [7/7] none
+match-2024casj_qm1 | cold | direct
+   before cd: [9/9] manifest, hist/{e}/event/2024casj
+   after cd : [9/9] none
+match-2024casj_qm1 | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2024casj_qm1 | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2024casj_qm1 | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2024casj_qm1 | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2024casj_qm1 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+match-2024casj_qm1 | repeat-expired | direct
+   before cd: [9/9] manifest, hist/{e}/event/2024casj (disk)
+   after cd : [9/9] none
+match-2024casj_qm1 | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2024casj_qm1 | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_qm1 | cold | direct
+   before cd: [9/9] live/event/2026casnf (404), manifest, v2/event/2026casnf.{h}
+   after cd : [9/9] none
+match-2026casnf_qm1 | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_qm1 | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_qm1 | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_qm1 | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_qm1 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+match-2026casnf_qm1 | repeat-expired | direct
+   before cd: [9/9] live/event/2026casnf (404), manifest, v2/event/2026casnf.{h} (disk)
+   after cd : [9/9] none
+match-2026casnf_qm1 | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_qm1 | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_sf1m1 | cold | direct
+   before cd: [9/9] live/event/2026casnf (404), manifest, v2/event/2026casnf.{h}
+   after cd : [9/9] none
+match-2026casnf_sf1m1 | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_sf1m1 | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_sf1m1 | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_sf1m1 | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_sf1m1 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+match-2026casnf_sf1m1 | repeat-expired | direct
+   before cd: [9/9] live/event/2026casnf (404), manifest, v2/event/2026casnf.{h} (disk)
+   after cd : [9/9] none
+match-2026casnf_sf1m1 | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+match-2026casnf_sf1m1 | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest
+matches | cold | direct
+   before cd: [5/5] manifest, v2/upcoming_matches.limit=20.metric=predicted_time.{h}
+   after cd : [5/5] none
+matches | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+matches | repeat-expired | direct
+   before cd: [5/5] manifest, v2/upcoming_matches.limit=20.metric=predicted_time.{h} (disk)
+   after cd : [5/5] none
+notfound-page | cold | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+notfound-page | repeat | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+notfound-page | repeat-expired | direct
+   before cd: [5/5] none
+   after cd : [5/5] none
+notfound-team | cold | direct
+   before cd: [5/5] live/team_years/2027.part=10000, manifest, v2/manifest/teams/10000.{h}, v2/teams/all.{h}
+   after cd : [5/5] none
+notfound-team | repeat | direct
+   before cd: [5/5] manifest, v2/manifest/teams/10000.{h} (disk)
+   after cd : [5/5] none
+notfound-team | repeat-expired | direct
+   before cd: [5/5] live/team_years/2027.part=10000, manifest, v2/manifest/teams/10000.{h} (disk), v2/teams/all.{h} (disk)
+   after cd : [5/5] none
+team-10500 | cold | direct
+   before cd: [4/9] live/team_years/2027.part=10000, manifest, v2/manifest/teams/10000.{h}, live/event/2027caetb (404), v2/team/10500.{h}, v2/event/2027caetb.{h}  ||  [4/9] live/team_years/2027.part=10000, manifest, v2/manifest/teams/10000.{h}, v2/team/10500.{h}, live/event/2027caetb (404), v2/event/2027caetb.{h}  ||  [1/9] live/team_years/2027.part=10000, manifest, v2/manifest/teams/10000.{h}, live/event/2027caetb (404), v2/event/2027caetb.{h}, v2/team/10500.{h}
+   after cd : [9/9] none
+team-10500 | reload-after | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=10000, v2/manifest/teams/10000.{h} (disk)
+team-10500 | reload-after-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=10000, v2/manifest/teams/10000.{h} (disk)
+team-10500 | reload-inside | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, v2/manifest/teams/10000.{h} (disk)
+team-10500 | reload-inside-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, v2/manifest/teams/10000.{h} (disk)
+team-10500 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+team-10500 | repeat-expired | direct
+   before cd: [4/9] live/team_years/2027.part=10000, manifest, v2/manifest/teams/10000.{h} (disk), v2/team/10500.{h} (disk), live/event/2027caetb (404), v2/event/2027caetb.{h} (disk)  ||  [3/9] live/team_years/2027.part=10000, manifest, v2/manifest/teams/10000.{h} (disk), live/event/2027caetb (404), v2/team/10500.{h} (disk), v2/event/2027caetb.{h} (disk)  ||  [2/9] live/team_years/2027.part=10000, manifest, live/event/2027caetb (404), v2/manifest/teams/10000.{h} (disk), v2/team/10500.{h} (disk), v2/event/2027caetb.{h} (disk)
+   after cd : [9/9] none
+team-10500 | semi-warm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=10000, v2/manifest/teams/10000.{h} (disk)
+team-10500 | semi-warm-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=10000, v2/manifest/teams/10000.{h} (disk)
+team-254 | cold | direct
+   before cd: [4/9] live/team_years/2027.part=0, manifest, v2/manifest/teams/0.{h}, v2/team/254.{h}, live/event/2027caetb (404), live/event/2027casnf (404), v2/event/2027casnf.{h}, v2/event/2027caetb.{h}  ||  [3/9] live/team_years/2027.part=0, manifest, v2/manifest/teams/0.{h}, live/event/2027caetb (404), live/event/2027casnf (404), v2/team/254.{h}, v2/event/2027caetb.{h}, v2/event/2027casnf.{h}  ||  [2/9] live/team_years/2027.part=0, manifest, v2/manifest/teams/0.{h}, live/event/2027caetb (404), live/event/2027casnf (404), v2/team/254.{h}, v2/event/2027casnf.{h}, v2/event/2027caetb.{h}
+   after cd : [9/9] none
+team-254 | reload-after | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=0, v2/manifest/teams/0.{h} (disk)
+team-254 | reload-after-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [6/7] manifest, live/team_years/2027.part=0, v2/manifest/teams/0.{h} (disk)  ||  [1/7] v2/manifest/teams/0.{h} (disk), live/team_years/2027.part=0
+team-254 | reload-inside | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, v2/manifest/teams/0.{h} (disk)
+team-254 | reload-inside-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, v2/manifest/teams/0.{h} (disk)
+team-254 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+team-254 | repeat-expired | direct
+   before cd: [2/9] live/team_years/2027.part=0, manifest, live/event/2027caetb (404), live/event/2027casnf (404), v2/manifest/teams/0.{h} (disk), v2/team/254.{h} (disk), v2/event/2027caetb.{h} (disk), v2/event/2027casnf.{h} (disk)  ||  [2/9] live/team_years/2027.part=0, manifest, v2/manifest/teams/0.{h} (disk), v2/team/254.{h} (disk), live/event/2027caetb (404), live/event/2027casnf (404), v2/event/2027casnf.{h} (disk), v2/event/2027caetb.{h} (disk)  ||  [1/9] live/team_years/2027.part=0, manifest, live/event/2027caetb (404), live/event/2027casnf (404), v2/manifest/teams/0.{h} (disk), v2/event/2027caetb.{h} (disk), v2/team/254.{h} (disk), v2/event/2027casnf.{h} (disk)  ||  [1/9] live/team_years/2027.part=0, manifest, v2/manifest/teams/0.{h} (disk), v2/team/254.{h} (disk), live/event/2027caetb (404), live/event/2027casnf (404), v2/event/2027caetb.{h} (disk), v2/event/2027casnf.{h} (disk)  ||  [1/9] live/team_years/2027.part=0, manifest, v2/manifest/teams/0.{h} (disk), live/event/2027caetb (404), live/event/2027casnf (404), v2/team/254.{h} (disk), v2/event/2027casnf.{h} (disk), v2/event/2027caetb.{h} (disk)  ||  [1/9] live/team_years/2027.part=0, manifest, v2/manifest/teams/0.{h} (disk), live/event/2027caetb (404), live/event/2027casnf (404), v2/team/254.{h} (disk), v2/event/2027caetb.{h} (disk), v2/event/2027casnf.{h} (disk)  ||  [1/9] live/team_years/2027.part=0, manifest, live/event/2027caetb (404), live/event/2027casnf (404), v2/manifest/teams/0.{h} (disk), v2/event/2027caetb.{h} (disk), v2/event/2027casnf.{h} (disk), v2/team/254.{h} (disk)
+   after cd : [9/9] none
+team-254 | semi-warm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=0, v2/manifest/teams/0.{h} (disk)
+team-254 | semi-warm-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=0, v2/manifest/teams/0.{h} (disk)
+team-254-2024 | cold | direct
+   before cd: [8/9] manifest, hist/{e}/team/254/2024, v2/manifest/teams/0.{h}, v2/team/254.{h}  ||  [1/9] manifest, v2/manifest/teams/0.{h}, hist/{e}/team/254/2024, v2/team/254.{h}
+   after cd : [9/9] none
+team-254-2024 | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/manifest/teams/0.{h} (disk)
+team-254-2024 | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/manifest/teams/0.{h} (disk)
+team-254-2024 | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/manifest/teams/0.{h} (disk)
+team-254-2024 | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/manifest/teams/0.{h} (disk)
+team-254-2024 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+team-254-2024 | repeat-expired | direct
+   before cd: [9/9] manifest, v2/manifest/teams/0.{h} (disk), hist/{e}/team/254/2024 (disk), v2/team/254.{h} (disk)
+   after cd : [9/9] none
+team-254-2024 | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/manifest/teams/0.{h} (disk)
+team-254-2024 | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/manifest/teams/0.{h} (disk)
+team-6238 | cold | direct
+   before cd: [4/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h}, v2/team/6238.{h}, live/event/2027capin (404), live/event/2027casac (404), v2/event/2027casac.{h}, v2/event/2027capin.{h}  ||  [2/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h}, v2/team/6238.{h}, live/event/2027capin (404), live/event/2027casac (404), v2/event/2027capin.{h}, v2/event/2027casac.{h}  ||  [1/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h}, live/event/2027capin (404), live/event/2027casac (404), v2/team/6238.{h}, v2/event/2027casac.{h}, v2/event/2027capin.{h}  ||  [1/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h}, live/event/2027capin (404), live/event/2027casac (404), v2/team/6238.{h}, v2/event/2027capin.{h}, v2/event/2027casac.{h}  ||  [1/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h}, live/event/2027capin (404), live/event/2027casac (404), v2/event/2027capin.{h}, v2/event/2027casac.{h}, v2/team/6238.{h}
+   after cd : [9/9] none
+team-6238 | reload-after | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=6000, v2/manifest/teams/6000.{h} (disk)
+team-6238 | reload-after-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=6000, v2/manifest/teams/6000.{h} (disk)
+team-6238 | reload-inside | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, v2/manifest/teams/6000.{h} (disk)
+team-6238 | reload-inside-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, v2/manifest/teams/6000.{h} (disk)
+team-6238 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] none
+team-6238 | repeat-expired | direct
+   before cd: [3/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h} (disk), v2/team/6238.{h} (disk), live/event/2027capin (404), live/event/2027casac (404), v2/event/2027capin.{h} (disk), v2/event/2027casac.{h} (disk)  ||  [3/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h} (disk), v2/team/6238.{h} (disk), live/event/2027capin (404), live/event/2027casac (404), v2/event/2027casac.{h} (disk), v2/event/2027capin.{h} (disk)  ||  [1/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h} (disk), live/event/2027capin (404), live/event/2027casac (404), v2/team/6238.{h} (disk), v2/event/2027capin.{h} (disk), v2/event/2027casac.{h} (disk)  ||  [1/9] live/team_years/2027.part=6000, manifest, live/event/2027capin (404), live/event/2027casac (404), v2/manifest/teams/6000.{h} (disk), v2/team/6238.{h} (disk), v2/event/2027capin.{h} (disk), v2/event/2027casac.{h} (disk)  ||  [1/9] live/team_years/2027.part=6000, manifest, v2/manifest/teams/6000.{h} (disk), live/event/2027capin (404), live/event/2027casac (404), v2/team/6238.{h} (disk), v2/event/2027casac.{h} (disk), v2/event/2027capin.{h} (disk)
+   after cd : [9/9] none
+team-6238 | semi-warm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=6000, v2/manifest/teams/6000.{h} (disk)
+team-6238 | semi-warm-edgewarm | direct
+   before cd: [7/7] manifest
+   after cd : [7/7] manifest, live/team_years/2027.part=6000, v2/manifest/teams/6000.{h} (disk)
+teams-2026 | cold | direct
+   before cd: [9/9] manifest, v2/team_years/2026.limit=100.metric=epa.{h}
+   after cd : [9/9] v2/team_years/2026.{h}
+teams-2026 | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/team_years/2026.{h} (disk)
+teams-2026 | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/team_years/2026.{h} (disk)
+teams-2026 | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/team_years/2026.{h} (disk)
+teams-2026 | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/team_years/2026.{h} (disk)
+teams-2026 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] manifest, v2/team_years/2026.{h} (disk)
+teams-2026 | repeat-expired | direct
+   before cd: [9/9] manifest, v2/team_years/2026.limit=100.metric=epa.{h} (disk)
+   after cd : [9/9] v2/team_years/2026.{h} (disk)
+teams-2026 | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/team_years/2026.{h} (disk)
+teams-2026 | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/team_years/2026.{h} (disk)
+teams-2027 | cold | direct
+   before cd: [9/9] live/team_years/2027.limit=100.metric=epa
+   after cd : [9/9] manifest, v2/team_years/2027.{h}
+teams-2027 | reload-after | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, live/team_years/2027.limit=100.metric=epa, v2/team_years/2027.{h} (disk)
+teams-2027 | reload-after-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, live/team_years/2027.limit=100.metric=epa, v2/team_years/2027.{h} (disk)
+teams-2027 | reload-inside | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/team_years/2027.{h} (disk)
+teams-2027 | reload-inside-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, v2/team_years/2027.{h} (disk)
+teams-2027 | repeat | direct
+   before cd: [9/9] none
+   after cd : [9/9] manifest, v2/team_years/2027.{h} (disk)
+teams-2027 | repeat-expired | direct
+   before cd: [9/9] live/team_years/2027.limit=100.metric=epa
+   after cd : [9/9] manifest, v2/team_years/2027.{h} (disk)
+teams-2027 | semi-warm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, live/team_years/2027.limit=100.metric=epa, v2/team_years/2027.{h} (disk)
+teams-2027 | semi-warm-edgewarm | direct
+   before cd: [7/7] none
+   after cd : [7/7] manifest, live/team_years/2027.limit=100.metric=epa, v2/team_years/2027.{h} (disk)
+
+== 4. phases, medians: ttfb | last site script end | first data start | last data end before cd | cd ; data waits (net) ; cf statuses of data requests before cd ; connections
+blog | cold | direct                                     138 | 228 | - | - | 256 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog | repeat | direct                                   1 | 4 | - | - | 32 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog | repeat-expired | direct                           1 | 5 | - | - | 28 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog-epa | cold | direct                                 143 | 248 | - | - | 276 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog-epa | repeat | direct                               1 | 5 | - | - | 124 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog-epa | repeat-expired | direct                       1 | 5 | - | - | 112 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+compare | cold | direct                                  151 | 398 | 313 | 508 | 538 ; wait med 39 (n 10) ; {"HIT":10} ; data conn new 5 reused 5
+compare | repeat | direct                                1 | 41 | - | - | 72 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+compare | repeat-expired | direct                        1 | 109 | 40 | 109 | 134 ; wait med 45 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+docs-api | cold | direct                                 113 | 196 | - | - | 212 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-api | repeat | direct                               1 | 4 | - | - | 32 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-api | repeat-expired | direct                       1 | 5 | - | - | 32 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-python | cold | direct                              127 | 417 | - | - | 582 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-python | repeat | direct                            1 | 89 | - | - | 124 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-python | repeat-expired | direct                    1 | 84 | - | - | 128 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-rest | cold | direct                                124 | 338 | - | - | 660 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-rest | repeat | direct                              1 | 65 | - | - | 156 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-rest | repeat-expired | direct                      1 | 54 | - | - | 143 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2024casj | cold | direct                           120 | 353 | 129 | 363 | 415 ; wait med 44 (n 18) ; {"HIT":18} ; data conn new 9 reused 9
+event-2024casj | reload-after | direct                   95 | 164 | - | - | 251 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2024casj | reload-after-edgewarm | direct          90 | 152 | - | - | 247 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2024casj | reload-inside | direct                  68 | 118 | - | - | 184 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2024casj | reload-inside-edgewarm | direct         66 | 97 | - | - | 167 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2024casj | repeat | direct                         1 | 5 | - | - | 75 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2024casj | repeat-expired | direct                 1 | 44 | 8 | 52 | 91 ; wait med 38 (n 9) ; {"HIT":8,"REVALIDATED":1} ; data conn new 0 reused 9
+event-2024casj | semi-warm | direct                      4 | 23 | - | - | 140 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2024casj | semi-warm-edgewarm | direct             8 | 39 | - | - | 158 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | cold | direct                          112 | 330 | 123 | 336 | 391 ; wait med 45 (n 27) ; {"EXPIRED":2,"HIT":25} ; data conn new 9 reused 18
+event-2026casnf | cold | direct-now                      128 | 338 | 136 | 371 | 425 ; wait med 40 (n 21) ; {"EXPIRED":1,"HIT":19,"REVALIDATED":1} ; data conn new 7 reused 14
+event-2026casnf | cold | proxy-0                         124 | 345 | 133 | 352 | 409 ; wait med 37 (n 21) ; {"HIT":20,"EXPIRED":1} ; data conn new 7 reused 14
+event-2026casnf | cold | real-100                        473 | 865 | 509 | 942 | 1011 ; wait med 108 (n 21) ; {"HIT":20,"EXPIRED":1} ; data conn new 7 reused 14
+event-2026casnf | reload-after | direct                  107 | 177 | - | - | 261 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | reload-after-edgewarm | direct         86 | 156 | - | - | 278 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | reload-inside | direct                 64 | 127 | - | - | 201 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | reload-inside-edgewarm | direct        73 | 117 | - | - | 196 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | repeat | direct                        1 | 5 | - | - | 79 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | repeat | direct-now                    1 | 5 | - | - | 80 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | repeat | proxy-0                       1 | 5 | - | - | 80 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | repeat | real-100                      1 | 5 | - | - | 76 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | repeat-expired | direct                1 | 39 | 8 | 47 | 82 ; wait med 30 (n 18) ; {"HIT":18} ; data conn new 0 reused 18
+event-2026casnf | semi-warm | direct                     5 | 25 | - | - | 130 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf | semi-warm-edgewarm | direct            10 | 37 | - | - | 162 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf-simulation | cold | direct               103 | 425 | 111 | 340 | 468 ; wait med 48 (n 15) ; {"HIT":13,"EXPIRED":2} ; data conn new 5 reused 10
+event-2026casnf-simulation | repeat | direct             1 | 65 | - | - | 103 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026casnf-simulation | repeat-expired | direct     1 | 76 | 8 | 56 | 101 ; wait med 41 (n 10) ; {"HIT":10} ; data conn new 0 reused 10
+event-2026cc | cold | direct                             123 | 373 | 132 | 355 | 423 ; wait med 42 (n 27) ; {"EXPIRED":3,"HIT":24} ; data conn new 9 reused 18
+event-2026cc | reload-after | direct                     104 | 177 | - | - | 311 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026cc | reload-after-edgewarm | direct            81 | 152 | - | - | 277 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026cc | reload-inside | direct                    68 | 133 | - | - | 185 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026cc | reload-inside-edgewarm | direct           67 | 118 | - | - | 201 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026cc | repeat | direct                           1 | 4 | - | - | 78 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026cc | repeat-expired | direct                   1 | 46 | 8 | 46 | 83 ; wait med 31 (n 18) ; {"HIT":18} ; data conn new 0 reused 18
+event-2026cc | semi-warm | direct                        7 | 33 | - | - | 135 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026cc | semi-warm-edgewarm | direct               13 | 32 | - | - | 140 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026new | cold | direct                            113 | 332 | 122 | 345 | 425 ; wait med 39 (n 27) ; {"EXPIRED":3,"HIT":24} ; data conn new 9 reused 18
+event-2026new | reload-after | direct                    95 | 151 | - | - | 262 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026new | reload-after-edgewarm | direct           77 | 151 | - | - | 255 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026new | reload-inside | direct                   67 | 139 | - | - | 206 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026new | reload-inside-edgewarm | direct          72 | 132 | - | - | 197 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026new | repeat | direct                          1 | 4 | - | - | 87 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026new | repeat-expired | direct                  1 | 41 | 8 | 44 | 84 ; wait med 28 (n 18) ; {"HIT":17,"REVALIDATED":1} ; data conn new 0 reused 18
+event-2026new | semi-warm | direct                       5 | 20 | - | - | 135 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+event-2026new | semi-warm-edgewarm | direct              9 | 38 | - | - | 181 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+events | cold | direct                                   104 | 360 | 253 | 421 | 492 ; wait med 41 (n 10) ; {"HIT":10} ; data conn new 5 reused 5
+events | repeat | direct                                 1 | 5 | - | - | 65 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+events | repeat-expired | direct                         1 | 44 | 38 | 96 | 121 ; wait med 54 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+home | cold | direct                                     116 | 316 | 125 | 296 | 346 ; wait med 104 (n 18) ; {"HIT":2,"REVALIDATED":16} ; data conn new 9 reused 9
+home | cold | direct-now                                 101 | 202 | 115 | 229 | 261 ; wait med 48 (n 14) ; {"REVALIDATED":4,"HIT":10} ; data conn new 7 reused 7
+home | cold | proxy-0                                    128 | 233 | 139 | 266 | 299 ; wait med 57 (n 14) ; {"HIT":12,"REVALIDATED":2} ; data conn new 7 reused 7
+home | cold | real-100                                   461 | 798 | 490 | 803 | 834 ; wait med 119 (n 14) ; {"HIT":10,"REVALIDATED":4} ; data conn new 7 reused 7
+home | reload-after | direct                             64 | 103 | - | - | 209 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | reload-after-edgewarm | direct                    72 | 137 | - | - | 255 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | reload-inside | direct                            54 | 88 | - | - | 166 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | reload-inside-edgewarm | direct                   62 | 83 | - | - | 148 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | repeat | direct                                   1 | 6 | - | - | 66 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | repeat | direct-now                               1 | 5 | - | - | 64 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | repeat | proxy-0                                  1 | 5 | - | - | 54 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | repeat | real-100                                 1 | 5 | - | - | 57 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | repeat-expired | direct                           1 | 5 | 9 | 37 | 67 ; wait med 27 (n 18) ; {"HIT":18} ; data conn new 0 reused 18
+home | semi-warm | direct                                10 | 41 | - | - | 145 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+home | semi-warm-edgewarm | direct                       12 | 38 | - | - | 159 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-ev26-other-team | in-site | direct                - | - | 18 | 105 | 200 ; wait med 36 (n 21) ; {"HIT":21} ; data conn new 0 reused 21
+insite-ev26-same-team | in-site | direct                 - | - | - | - | 70 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-ev26-same-team-back | in-site | direct            - | - | - | - | 45 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-ev26-team | in-site | direct                      - | - | 30 | 106 | 188 ; wait med 33 (n 21) ; {"HIT":21} ; data conn new 0 reused 21
+insite-ev26-team-back | in-site | direct                 - | - | - | - | 58 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-ev27-other-team | in-site | direct                - | - | 21 | 66 | 78 ; wait med 40 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+insite-ev27-same-team | in-site | direct                 - | - | - | - | 30 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-ev27-same-team-back | in-site | direct            - | - | - | - | 43 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-ev27-team | in-site | direct                      - | - | 32 | 266 | 295 ; wait med 36 (n 35) ; {"HIT":25,"REVALIDATED":7,"EXPIRED":3} ; data conn new 0 reused 35
+insite-ev27-team-back | in-site | direct                 - | - | - | - | 41 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-event-match | in-site | direct                    - | - | - | - | 62 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-home-teams | in-site | direct                     - | - | 37 | 148 | 182 ; wait med 112 (n 7) ; {"REVALIDATED":7} ; data conn new 0 reused 7
+insite-match-event-back | in-site | direct               - | - | - | - | 72 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-team-event | in-site | direct                     - | - | 42 | 190 | 249 ; wait med 42 (n 14) ; {"EXPIRED":4,"HIT":10} ; data conn new 0 reused 14
+insite-teams-team | in-site | direct                     - | - | 32 | 166 | 187 ; wait med 34 (n 49) ; {"HIT":46,"REVALIDATED":1,"EXPIRED":2} ; data conn new 0 reused 49
+match-2024casj_qm1 | cold | direct                       140 | 348 | 149 | 364 | 406 ; wait med 38 (n 18) ; {"HIT":17,"REVALIDATED":1} ; data conn new 9 reused 9
+match-2024casj_qm1 | reload-after | direct               82 | 128 | - | - | 233 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2024casj_qm1 | reload-after-edgewarm | direct      63 | 102 | - | - | 191 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2024casj_qm1 | reload-inside | direct              78 | 109 | - | - | 314 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2024casj_qm1 | reload-inside-edgewarm | direct     60 | 124 | - | - | 218 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2024casj_qm1 | repeat | direct                     1 | 5 | - | - | 69 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2024casj_qm1 | repeat-expired | direct             2 | 53 | 10 | 61 | 89 ; wait med 47 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+match-2024casj_qm1 | semi-warm | direct                  5 | 26 | - | - | 140 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2024casj_qm1 | semi-warm-edgewarm | direct         5 | 24 | - | - | 135 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | cold | direct                      120 | 360 | 130 | 390 | 437 ; wait med 41 (n 27) ; {"HIT":25,"EXPIRED":2} ; data conn new 9 reused 18
+match-2026casnf_qm1 | cold | direct-now                  139 | 377 | 148 | 368 | 407 ; wait med 38 (n 21) ; {"HIT":21} ; data conn new 7 reused 14
+match-2026casnf_qm1 | cold | proxy-0                     128 | 308 | 138 | 345 | 384 ; wait med 35 (n 21) ; {"HIT":21} ; data conn new 7 reused 14
+match-2026casnf_qm1 | cold | real-100                    484 | 964 | 511 | 991 | 1040 ; wait med 106 (n 21) ; {"HIT":21} ; data conn new 7 reused 14
+match-2026casnf_qm1 | reload-after | direct              65 | 100 | - | - | 204 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | reload-after-edgewarm | direct     88 | 124 | - | - | 219 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | reload-inside | direct             63 | 91 | - | - | 167 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | reload-inside-edgewarm | direct    74 | 108 | - | - | 164 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | repeat | direct                    1 | 6 | - | - | 69 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | repeat | direct-now                2 | 8 | - | - | 76 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | repeat | proxy-0                   1 | 6 | - | - | 67 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | repeat | real-100                  1 | 6 | - | - | 68 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | repeat-expired | direct            1 | 57 | 10 | 73 | 101 ; wait med 43 (n 18) ; {"HIT":16,"REVALIDATED":2} ; data conn new 0 reused 18
+match-2026casnf_qm1 | semi-warm | direct                 6 | 30 | - | - | 131 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_qm1 | semi-warm-edgewarm | direct        9 | 39 | - | - | 147 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_sf1m1 | cold | direct                    122 | 351 | 130 | 343 | 387 ; wait med 41 (n 27) ; {"HIT":27} ; data conn new 9 reused 18
+match-2026casnf_sf1m1 | reload-after | direct            80 | 141 | - | - | 231 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_sf1m1 | reload-after-edgewarm | direct   81 | 127 | - | - | 232 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_sf1m1 | reload-inside | direct           64 | 136 | - | - | 155 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_sf1m1 | reload-inside-edgewarm | direct  60 | 91 | - | - | 149 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_sf1m1 | repeat | direct                  1 | 6 | - | - | 73 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_sf1m1 | repeat-expired | direct          2 | 55 | 12 | 61 | 88 ; wait med 42 (n 18) ; {"HIT":18} ; data conn new 0 reused 18
+match-2026casnf_sf1m1 | semi-warm | direct               6 | 22 | - | - | 125 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+match-2026casnf_sf1m1 | semi-warm-edgewarm | direct      8 | 33 | - | - | 131 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+matches | cold | direct                                  125 | 383 | 279 | 438 | 471 ; wait med 44 (n 10) ; {"HIT":10} ; data conn new 5 reused 5
+matches | repeat | direct                                1 | 5 | - | - | 56 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+matches | repeat-expired | direct                        1 | 52 | 47 | 93 | 101 ; wait med 41 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+notfound-page | cold | direct                            127 | 340 | - | - | 1740 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+notfound-page | repeat | direct                          2 | 64 | - | - | 1536 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+notfound-page | repeat-expired | direct                  1 | 52 | - | - | 1528 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+notfound-team | cold | direct                            124 | 400 | 137 | 424 | 1780 ; wait med 86 (n 20) ; {"REVALIDATED":10,"HIT":10} ; data conn new 5 reused 15
+notfound-team | repeat | direct                          1 | 83 | 10 | 68 | 1549 ; wait med 39 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+notfound-team | repeat-expired | direct                  1 | 70 | 11 | 69 | 1538 ; wait med 35 (n 10) ; {"HIT":10} ; data conn new 0 reused 10
+team-10500 | cold | direct                               111 | 377 | 120 | 417 | 440 ; wait med 44 (n 54) ; {"REVALIDATED":9,"HIT":45} ; data conn new 9 reused 45
+team-10500 | reload-after | direct                       82 | 143 | 135 | 179 | 225 ; wait med 41 (n 7) ; {"HIT":6,"REVALIDATED":1} ; data conn new 0 reused 7
+team-10500 | reload-after-edgewarm | direct              77 | 140 | 138 | 180 | 218 ; wait med 31 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-10500 | reload-inside | direct                      62 | 105 | 93 | 120 | 148 ; wait med 37 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-10500 | reload-inside-edgewarm | direct             47 | 128 | 69 | 123 | 137 ; wait med 41 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-10500 | repeat | direct                             1 | 5 | - | - | 69 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-10500 | repeat-expired | direct                     1 | 63 | 10 | 92 | 103 ; wait med 32 (n 27) ; {"HIT":26,"REVALIDATED":1} ; data conn new 0 reused 27
+team-10500 | semi-warm | direct                          3 | 20 | 31 | 71 | 106 ; wait med 39 (n 7) ; {"HIT":6,"REVALIDATED":1} ; data conn new 0 reused 7
+team-10500 | semi-warm-edgewarm | direct                 6 | 39 | 37 | 92 | 135 ; wait med 48 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-254 | cold | direct                                 107 | 355 | 122 | 413 | 436 ; wait med 42 (n 72) ; {"HIT":58,"REVALIDATED":8,"EXPIRED":6} ; data conn new 9 reused 63
+team-254 | cold | direct-now                             122 | 371 | 132 | 396 | 412 ; wait med 40 (n 56) ; {"REVALIDATED":3,"HIT":51,"EXPIRED":2} ; data conn new 7 reused 49
+team-254 | cold | proxy-0                                126 | 400 | 137 | 407 | 423 ; wait med 39 (n 56) ; {"HIT":52,"EXPIRED":2,"REVALIDATED":2} ; data conn new 7 reused 49
+team-254 | cold | real-100                               473 | 864 | 497 | 1073 | 1101 ; wait med 107 (n 56) ; {"REVALIDATED":3,"HIT":51,"EXPIRED":2} ; data conn new 7 reused 49
+team-254 | reload-after | direct                         102 | 172 | 158 | 200 | 248 ; wait med 38 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-254 | reload-after-edgewarm | direct                74 | 196 | 140 | 196 | 241 ; wait med 34 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-254 | reload-inside | direct                        65 | 101 | 107 | 137 | 158 ; wait med 33 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-254 | reload-inside-edgewarm | direct               51 | 78 | 83 | 120 | 135 ; wait med 42 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-254 | repeat | direct                               1 | 6 | - | - | 78 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254 | repeat | direct-now                           1 | 6 | - | - | 78 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254 | repeat | proxy-0                              1 | 6 | - | - | 81 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254 | repeat | real-100                             1 | 6 | - | - | 71 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254 | repeat-expired | direct                       1 | 56 | 9 | 98 | 112 ; wait med 36 (n 36) ; {"HIT":35,"REVALIDATED":1} ; data conn new 0 reused 36
+team-254 | semi-warm | direct                            5 | 33 | 37 | 78 | 123 ; wait med 38 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-254 | semi-warm-edgewarm | direct                   10 | 40 | 56 | 96 | 149 ; wait med 32 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-254-2024 | cold | direct                            115 | 383 | 123 | 389 | 447 ; wait med 44 (n 36) ; {"HIT":36} ; data conn new 9 reused 27
+team-254-2024 | reload-after | direct                    105 | 174 | - | - | 296 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254-2024 | reload-after-edgewarm | direct           99 | 158 | - | - | 314 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254-2024 | reload-inside | direct                   58 | 113 | - | - | 197 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254-2024 | reload-inside-edgewarm | direct          62 | 112 | - | - | 204 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254-2024 | repeat | direct                          1 | 5 | - | - | 87 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254-2024 | repeat-expired | direct                  1 | 5 | 8 | 49 | 82 ; wait med 33 (n 9) ; {"HIT":8,"REVALIDATED":1} ; data conn new 0 reused 9
+team-254-2024 | semi-warm | direct                       5 | 23 | - | - | 136 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254-2024 | semi-warm-edgewarm | direct              9 | 32 | - | - | 168 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-6238 | cold | direct                                110 | 373 | 119 | 459 | 475 ; wait med 40 (n 72) ; {"REVALIDATED":10,"HIT":56,"EXPIRED":6} ; data conn new 9 reused 63
+team-6238 | reload-after | direct                        92 | 157 | 145 | 188 | 216 ; wait med 43 (n 7) ; {"HIT":6,"REVALIDATED":1} ; data conn new 0 reused 7
+team-6238 | reload-after-edgewarm | direct               70 | 127 | 135 | 176 | 230 ; wait med 39 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-6238 | reload-inside | direct                       63 | 92 | 96 | 126 | 150 ; wait med 27 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-6238 | reload-inside-edgewarm | direct              55 | 104 | 92 | 125 | 149 ; wait med 30 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-6238 | repeat | direct                              1 | 6 | - | - | 74 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-6238 | repeat-expired | direct                      1 | 61 | 10 | 99 | 105 ; wait med 30 (n 36) ; {"HIT":36} ; data conn new 0 reused 36
+team-6238 | semi-warm | direct                           5 | 24 | 32 | 74 | 111 ; wait med 37 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+team-6238 | semi-warm-edgewarm | direct                  7 | 28 | 42 | 83 | 140 ; wait med 36 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+teams-2026 | cold | direct                               120 | 338 | 133 | 355 | 385 ; wait med 39 (n 18) ; {"HIT":18} ; data conn new 9 reused 9
+teams-2026 | reload-after | direct                       96 | 149 | - | - | 231 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2026 | reload-after-edgewarm | direct              74 | 128 | - | - | 225 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2026 | reload-inside | direct                      70 | 111 | - | - | 178 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2026 | reload-inside-edgewarm | direct             53 | 100 | - | - | 159 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2026 | repeat | direct                             1 | 5 | - | - | 70 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2026 | repeat-expired | direct                     1 | 5 | 9 | 47 | 70 ; wait med 32 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+teams-2026 | semi-warm | direct                          2 | 20 | - | - | 130 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2026 | semi-warm-edgewarm | direct                 6 | 29 | - | - | 140 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | cold | direct                               123 | 307 | 136 | 329 | 368 ; wait med 110 (n 9) ; {"REVALIDATED":9} ; data conn new 9 reused 0
+teams-2027 | cold | direct-now                           130 | 289 | 143 | 276 | 366 ; wait med 44 (n 7) ; {"HIT":5,"REVALIDATED":2} ; data conn new 7 reused 0
+teams-2027 | cold | proxy-0                              125 | 261 | 134 | 246 | 358 ; wait med 42 (n 7) ; {"HIT":6,"REVALIDATED":1} ; data conn new 7 reused 0
+teams-2027 | cold | real-100                             471 | 813 | 499 | 825 | 856 ; wait med 134 (n 7) ; {"HIT":5,"REVALIDATED":2} ; data conn new 7 reused 0
+teams-2027 | reload-after | direct                       78 | 158 | - | - | 233 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | reload-after-edgewarm | direct              103 | 160 | - | - | 261 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | reload-inside | direct                      70 | 102 | - | - | 177 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | reload-inside-edgewarm | direct             63 | 95 | - | - | 171 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat | direct                             1 | 5 | - | - | 71 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat | direct-now                         1 | 5 | - | - | 67 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat | proxy-0                            1 | 5 | - | - | 69 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat | real-100                           1 | 5 | - | - | 65 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat-expired | direct                     1 | 5 | 8 | 45 | 68 ; wait med 35 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+teams-2027 | semi-warm | direct                          5 | 30 | - | - | 128 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | semi-warm-edgewarm | direct                 7 | 38 | - | - | 146 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+-- before
+blog | cold | direct                                     239 | 355 | - | - | 388 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog | repeat | direct                                   81 | 86 | - | - | 120 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog | repeat-expired | direct                           90 | 99 | - | - | 128 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog-epa | cold | direct                                 280 | 486 | - | - | 516 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog-epa | repeat | direct                               97 | 103 | - | - | 229 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+blog-epa | repeat-expired | direct                       94 | 101 | - | - | 191 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+compare | cold | direct                                  261 | 785 | 550 | 972 | 1012 ; wait med 92 (n 19) ; {"HIT":19} ; data conn new 5 reused 14
+compare | repeat | direct                                84 | 101 | - | - | 164 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+compare | repeat-expired | direct                        82 | 142 | 124 | 221 | 261 ; wait med 84 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+docs-api | cold | direct                                 255 | 414 | - | - | 444 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-api | repeat | direct                               84 | 91 | - | - | 133 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-api | repeat-expired | direct                       87 | 93 | - | - | 116 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-python | cold | direct                              184 | 692 | 538 | 855 | 977 ; wait med 93 (n 13) ; {"HIT":13} ; data conn new 5 reused 8
+docs-python | repeat | direct                            87 | 191 | - | - | 248 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-python | repeat-expired | direct                    78 | 177 | 139 | 236 | 255 ; wait med 83 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+docs-rest | cold | direct                                258 | 839 | 599 | 902 | 1040 ; wait med 99 (n 15) ; {"HIT":15} ; data conn new 5 reused 10
+docs-rest | repeat | direct                              82 | 162 | - | - | 294 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+docs-rest | repeat-expired | direct                      84 | 151 | 134 | 222 | 246 ; wait med 101 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+event-2024casj | cold | direct                           187 | 612 | 485 | 881 | 1079 ; wait med 107 (n 36) ; {"HIT":36} ; data conn new 9 reused 27
+event-2024casj | repeat | direct                         96 | 156 | 150 | 188 | 293 ; wait med 54 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+event-2024casj | repeat-expired | direct                 83 | 159 | 122 | 223 | 363 ; wait med 88 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+event-2026casnf | cold | direct                          185 | 597 | 423 | 818 | 955 ; wait med 97 (n 36) ; {"HIT":35,"REVALIDATED":1} ; data conn new 9 reused 27
+event-2026casnf | cold | direct-now                      173 | 610 | 480 | 777 | 1035 ; wait med 83 (n 28) ; {"HIT":27,"REVALIDATED":1} ; data conn new 7 reused 21
+event-2026casnf | cold | proxy-0                         211 | 627 | 542 | 991 | 1250 ; wait med 83 (n 28) ; {"HIT":27,"EXPIRED":1} ; data conn new 7 reused 21
+event-2026casnf | cold | real-100                        522 | 1103 | 862 | 1440 | 1710 ; wait med 141 (n 28) ; {"HIT":27,"REVALIDATED":1} ; data conn new 7 reused 21
+event-2026casnf | repeat | direct                        66 | 176 | 135 | 207 | 315 ; wait med 73 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+event-2026casnf | repeat | direct-now                    67 | 166 | 127 | 206 | 413 ; wait med 51 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+event-2026casnf | repeat | proxy-0                       74 | 191 | 150 | 211 | 417 ; wait med 62 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+event-2026casnf | repeat | real-100                      142 | 248 | 209 | 322 | 513 ; wait med 111 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+event-2026casnf | repeat-expired | direct                80 | 145 | 110 | 182 | 305 ; wait med 64 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+event-2026casnf-simulation | cold | direct               229 | 787 | 581 | 1071 | 1218 ; wait med 113 (n 20) ; {"HIT":20} ; data conn new 5 reused 15
+event-2026casnf-simulation | repeat | direct             85 | 184 | 147 | 224 | 369 ; wait med 76 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+event-2026casnf-simulation | repeat-expired | direct     84 | 152 | 122 | 195 | 346 ; wait med 70 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+event-2026cc | cold | direct                             205 | 649 | 501 | 834 | 1007 ; wait med 84 (n 36) ; {"HIT":34,"REVALIDATED":2} ; data conn new 9 reused 27
+event-2026cc | repeat | direct                           70 | 176 | 133 | 216 | 320 ; wait med 77 (n 9) ; {"HIT":8,"REVALIDATED":1} ; data conn new 0 reused 9
+event-2026cc | repeat-expired | direct                   70 | 169 | 119 | 193 | 331 ; wait med 63 (n 9) ; {"REVALIDATED":1,"HIT":8} ; data conn new 0 reused 9
+event-2026new | cold | direct                            163 | 588 | 405 | 856 | 1088 ; wait med 94 (n 36) ; {"HIT":36} ; data conn new 9 reused 27
+event-2026new | repeat | direct                          61 | 142 | 136 | 214 | 353 ; wait med 70 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+event-2026new | repeat-expired | direct                  58 | 140 | 116 | 184 | 351 ; wait med 66 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+events | cold | direct                                   281 | 761 | 546 | 1016 | 1048 ; wait med 102 (n 20) ; {"REVALIDATED":3,"HIT":17} ; data conn new 5 reused 15
+events | repeat | direct                                 85 | 90 | - | - | 212 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+events | repeat-expired | direct                         91 | 159 | 146 | 244 | 339 ; wait med 97 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+home | cold | direct                                     200 | 590 | 411 | 599 | 640 ; wait med 82 (n 45) ; {"HIT":37,"REVALIDATED":8} ; data conn new 9 reused 36
+home | cold | direct-now                                 203 | 671 | 426 | 677 | 751 ; wait med 69 (n 31) ; {"REVALIDATED":7,"HIT":24} ; data conn new 7 reused 24
+home | cold | proxy-0                                    218 | 617 | 399 | 630 | 681 ; wait med 86 (n 33) ; {"HIT":28,"REVALIDATED":5} ; data conn new 7 reused 26
+home | cold | real-100                                   493 | 1051 | 760 | 1204 | 1236 ; wait med 132 (n 35) ; {"HIT":31,"REVALIDATED":4} ; data conn new 7 reused 28
+home | repeat | direct                                   82 | 165 | 118 | 194 | 206 ; wait med 62 (n 18) ; {"HIT":18} ; data conn new 0 reused 18
+home | repeat | direct-now                               77 | 86 | 123 | 171 | 211 ; wait med 46 (n 14) ; {"HIT":14} ; data conn new 0 reused 14
+home | repeat | proxy-0                                  51 | 82 | 101 | 177 | 240 ; wait med 58 (n 14) ; {"HIT":14} ; data conn new 0 reused 14
+home | repeat | real-100                                 144 | 265 | 197 | 351 | 379 ; wait med 120 (n 14) ; {"HIT":14} ; data conn new 0 reused 14
+home | repeat-expired | direct                           79 | 145 | 104 | 189 | 202 ; wait med 54 (n 27) ; {"HIT":27} ; data conn new 0 reused 27
+insite-event-match | in-site | direct                    - | - | - | - | 69 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-home-teams | in-site | direct                     - | - | 42 | 121 | 227 ; wait med 76 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+insite-match-event-back | in-site | direct               - | - | - | - | 130 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+insite-team-event | in-site | direct                     - | - | 45 | 151 | 330 ; wait med 82 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+insite-teams-team | in-site | direct                     - | - | 37 | 382 | 411 ; wait med 71 (n 35) ; {"HIT":35} ; data conn new 0 reused 35
+match-2024casj_qm1 | cold | direct                       239 | 717 | 446 | 779 | 817 ; wait med 85 (n 36) ; {"HIT":35,"REVALIDATED":1} ; data conn new 9 reused 27
+match-2024casj_qm1 | repeat | direct                     79 | 160 | 111 | 167 | 192 ; wait med 63 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+match-2024casj_qm1 | repeat-expired | direct             78 | 155 | 108 | 179 | 230 ; wait med 59 (n 8) ; {"HIT":8} ; data conn new 0 reused 8
+match-2026casnf_qm1 | cold | direct                      199 | 618 | 384 | 735 | 769 ; wait med 83 (n 36) ; {"HIT":36} ; data conn new 9 reused 27
+match-2026casnf_qm1 | cold | direct-now                  181 | 629 | 387 | 746 | 808 ; wait med 76 (n 28) ; {"HIT":28} ; data conn new 7 reused 21
+match-2026casnf_qm1 | cold | proxy-0                     210 | 702 | 485 | 806 | 876 ; wait med 81 (n 28) ; {"HIT":28} ; data conn new 7 reused 21
+match-2026casnf_qm1 | cold | real-100                    524 | 1172 | 834 | 1501 | 1547 ; wait med 146 (n 28) ; {"HIT":27,"REVALIDATED":1} ; data conn new 7 reused 21
+match-2026casnf_qm1 | repeat | direct                    66 | 140 | 102 | 161 | 180 ; wait med 56 (n 8) ; {"HIT":8} ; data conn new 0 reused 8
+match-2026casnf_qm1 | repeat | direct-now                77 | 177 | 117 | 178 | 220 ; wait med 58 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+match-2026casnf_qm1 | repeat | proxy-0                   75 | 205 | 142 | 213 | 244 ; wait med 78 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+match-2026casnf_qm1 | repeat | real-100                  146 | 252 | 196 | 352 | 383 ; wait med 139 (n 7) ; {"HIT":7} ; data conn new 0 reused 7
+match-2026casnf_qm1 | repeat-expired | direct            71 | 125 | 99 | 181 | 220 ; wait med 78 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+match-2026casnf_sf1m1 | cold | direct                    206 | 696 | 472 | 761 | 834 ; wait med 88 (n 36) ; {"HIT":36} ; data conn new 9 reused 27
+match-2026casnf_sf1m1 | repeat | direct                  82 | 160 | 119 | 188 | 207 ; wait med 78 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+match-2026casnf_sf1m1 | repeat-expired | direct          71 | 137 | 103 | 159 | 200 ; wait med 65 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+matches | cold | direct                                  270 | 821 | 590 | 959 | 978 ; wait med 109 (n 25) ; {"HIT":25} ; data conn new 5 reused 20
+matches | repeat | direct                                84 | 91 | - | - | 174 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+matches | repeat-expired | direct                        89 | 158 | 152 | 259 | 281 ; wait med 90 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+notfound-page | cold | direct                            248 | 804 | 535 | 956 | 2041 ; wait med 84 (n 15) ; {"HIT":15} ; data conn new 5 reused 10
+notfound-page | repeat | direct                          82 | 182 | - | - | 1637 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+notfound-page | repeat-expired | direct                  82 | 144 | 134 | 224 | 1620 ; wait med 87 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+notfound-team | cold | direct                            298 | 839 | 613 | 1172 | 2115 ; wait med 123 (n 20) ; {"REVALIDATED":3,"HIT":17} ; data conn new 5 reused 15
+notfound-team | repeat | direct                          82 | 168 | 135 | 224 | 1638 ; wait med 87 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+notfound-team | repeat-expired | direct                  90 | 171 | 133 | 232 | 1635 ; wait med 89 (n 5) ; {"HIT":5} ; data conn new 0 reused 5
+team-10500 | cold | direct                               195 | 642 | 468 | 1146 | 1163 ; wait med 74 (n 72) ; {"HIT":71,"REVALIDATED":1} ; data conn new 9 reused 63
+team-10500 | repeat | direct                             66 | 72 | - | - | 158 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-10500 | repeat-expired | direct                     58 | 128 | 106 | 260 | 267 ; wait med 80 (n 9) ; {"HIT":7,"REVALIDATED":2} ; data conn new 0 reused 9
+team-254 | cold | direct                                 199 | 711 | 466 | 1137 | 1160 ; wait med 73 (n 81) ; {"HIT":81} ; data conn new 9 reused 72
+team-254 | cold | direct-now                             196 | 612 | 432 | 1066 | 1084 ; wait med 60 (n 63) ; {"HIT":63} ; data conn new 7 reused 56
+team-254 | cold | proxy-0                                231 | 769 | 609 | 1374 | 1409 ; wait med 78 (n 63) ; {"HIT":61,"MISS":2} ; data conn new 7 reused 56
+team-254 | cold | real-100                               536 | 1149 | 854 | 2128 | 2149 ; wait med 156 (n 63) ; {"REVALIDATED":1,"HIT":62} ; data conn new 7 reused 56
+team-254 | repeat | direct                               69 | 75 | - | - | 179 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254 | repeat | direct-now                           66 | 76 | - | - | 196 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254 | repeat | proxy-0                              78 | 85 | - | - | 218 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254 | repeat | real-100                             159 | 167 | - | - | 297 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-254 | repeat-expired | direct                       68 | 132 | 118 | 252 | 271 ; wait med 71 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+team-254-2024 | cold | direct                            205 | 681 | 481 | 998 | 1046 ; wait med 72 (n 54) ; {"HIT":53,"REVALIDATED":1} ; data conn new 9 reused 45
+team-254-2024 | repeat | direct                          79 | 183 | 138 | 181 | 247 ; wait med 50 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+team-254-2024 | repeat-expired | direct                  69 | 127 | 111 | 207 | 242 ; wait med 73 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+team-6238 | cold | direct                                204 | 577 | 436 | 1164 | 1185 ; wait med 77 (n 81) ; {"HIT":81} ; data conn new 9 reused 72
+team-6238 | repeat | direct                              62 | 67 | - | - | 178 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+team-6238 | repeat-expired | direct                      66 | 145 | 116 | 259 | 267 ; wait med 66 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+teams-2026 | cold | direct                               169 | 557 | 423 | 826 | 1264 ; wait med 83 (n 45) ; {"HIT":45} ; data conn new 9 reused 36
+teams-2026 | repeat | direct                             75 | 162 | 127 | 178 | 535 ; wait med 44 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+teams-2026 | repeat-expired | direct                     74 | 132 | 115 | 173 | 550 ; wait med 54 (n 9) ; {"HIT":9} ; data conn new 0 reused 9
+teams-2027 | cold | direct                               198 | 567 | 463 | 769 | 840 ; wait med 65 (n 42) ; {"HIT":40,"REVALIDATED":2} ; data conn new 9 reused 33
+teams-2027 | cold | direct-now                           172 | 553 | 426 | 749 | 863 ; wait med 74 (n 31) ; {"HIT":30,"REVALIDATED":1} ; data conn new 7 reused 24
+teams-2027 | cold | proxy-0                              238 | 621 | 516 | 820 | 933 ; wait med 85 (n 34) ; {"HIT":34} ; data conn new 7 reused 27
+teams-2027 | cold | real-100                             525 | 1027 | 872 | 1480 | 1530 ; wait med 140 (n 34) ; {"HIT":34} ; data conn new 7 reused 27
+teams-2027 | repeat | direct                             62 | 71 | - | - | 200 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat | direct-now                         77 | 84 | - | - | 245 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat | proxy-0                            80 | 88 | - | - | 241 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat | real-100                           145 | 156 | - | - | 314 ; wait med - (n 0) ; {} ; data conn new 0 reused 0
+teams-2027 | repeat-expired | direct                     73 | 138 | 128 | 249 | 248 ; wait med 66 (n 9) ; {"REVALIDATED":2,"HIT":7} ; data conn new 0 reused 9
+
+== 5. long animation frames before cd: median count and median summed duration per record
+blog | cold | direct                                     frames 1 summed 87 ms longest 87 ms
+blog | repeat | direct                                   frames 0 summed 0 ms longest 0 ms
+blog | repeat-expired | direct                           frames 0 summed 0 ms longest 0 ms
+blog-epa | cold | direct                                 frames 1 summed 96 ms longest 96 ms
+blog-epa | repeat | direct                               frames 1 summed 98 ms longest 98 ms
+blog-epa | repeat-expired | direct                       frames 1 summed 94 ms longest 94 ms
+compare | cold | direct                                  frames 1 summed 97 ms longest 97 ms
+compare | repeat | direct                                frames 0 summed 0 ms longest 0 ms
+compare | repeat-expired | direct                        frames 0 summed 0 ms longest 0 ms
+docs-api | cold | direct                                 frames 1 summed 81 ms longest 81 ms
+docs-api | repeat | direct                               frames 0 summed 0 ms longest 0 ms
+docs-api | repeat-expired | direct                       frames 0 summed 0 ms longest 0 ms
+docs-python | cold | direct                              frames 2 summed 149 ms longest 79 ms
+docs-python | repeat | direct                            frames 0 summed 0 ms longest 0 ms
+docs-python | repeat-expired | direct                    frames 0 summed 0 ms longest 0 ms
+docs-rest | cold | direct                                frames 1 summed 66 ms longest 66 ms
+docs-rest | repeat | direct                              frames 0 summed 0 ms longest 0 ms
+docs-rest | repeat-expired | direct                      frames 0 summed 0 ms longest 0 ms
+event-2024casj | cold | direct                           frames 1 summed 68 ms longest 56 ms
+event-2024casj | reload-after | direct                   frames 0 summed 0 ms longest 0 ms
+event-2024casj | reload-after-edgewarm | direct          frames 0 summed 0 ms longest 0 ms
+event-2024casj | reload-inside | direct                  frames 0 summed 0 ms longest 0 ms
+event-2024casj | reload-inside-edgewarm | direct         frames 0 summed 0 ms longest 0 ms
+event-2024casj | repeat | direct                         frames 0 summed 0 ms longest 0 ms
+event-2024casj | repeat-expired | direct                 frames 0 summed 0 ms longest 0 ms
+event-2024casj | semi-warm | direct                      frames 0 summed 0 ms longest 0 ms
+event-2024casj | semi-warm-edgewarm | direct             frames 0 summed 0 ms longest 0 ms
+event-2026casnf | cold | direct                          frames 1 summed 61 ms longest 53 ms
+event-2026casnf | reload-after | direct                  frames 0 summed 0 ms longest 0 ms
+event-2026casnf | reload-after-edgewarm | direct         frames 0 summed 0 ms longest 0 ms
+event-2026casnf | reload-inside | direct                 frames 0 summed 0 ms longest 0 ms
+event-2026casnf | reload-inside-edgewarm | direct        frames 0 summed 0 ms longest 0 ms
+event-2026casnf | repeat | direct                        frames 0 summed 0 ms longest 0 ms
+event-2026casnf | repeat-expired | direct                frames 0 summed 0 ms longest 0 ms
+event-2026casnf | semi-warm | direct                     frames 0 summed 0 ms longest 0 ms
+event-2026casnf | semi-warm-edgewarm | direct            frames 0 summed 0 ms longest 0 ms
+event-2026casnf-simulation | cold | direct               frames 1 summed 85 ms longest 85 ms
+event-2026casnf-simulation | repeat | direct             frames 0 summed 0 ms longest 0 ms
+event-2026casnf-simulation | repeat-expired | direct     frames 0 summed 0 ms longest 0 ms
+event-2026cc | cold | direct                             frames 1 summed 101 ms longest 85 ms
+event-2026cc | reload-after | direct                     frames 0 summed 0 ms longest 0 ms
+event-2026cc | reload-after-edgewarm | direct            frames 0 summed 0 ms longest 0 ms
+event-2026cc | reload-inside | direct                    frames 0 summed 0 ms longest 0 ms
+event-2026cc | reload-inside-edgewarm | direct           frames 0 summed 0 ms longest 0 ms
+event-2026cc | repeat | direct                           frames 0 summed 0 ms longest 0 ms
+event-2026cc | repeat-expired | direct                   frames 0 summed 0 ms longest 0 ms
+event-2026cc | semi-warm | direct                        frames 0 summed 0 ms longest 0 ms
+event-2026cc | semi-warm-edgewarm | direct               frames 0 summed 0 ms longest 0 ms
+event-2026new | cold | direct                            frames 1 summed 73 ms longest 70 ms
+event-2026new | reload-after | direct                    frames 0 summed 0 ms longest 0 ms
+event-2026new | reload-after-edgewarm | direct           frames 0 summed 0 ms longest 0 ms
+event-2026new | reload-inside | direct                   frames 0 summed 0 ms longest 0 ms
+event-2026new | reload-inside-edgewarm | direct          frames 0 summed 0 ms longest 0 ms
+event-2026new | repeat | direct                          frames 0 summed 0 ms longest 0 ms
+event-2026new | repeat-expired | direct                  frames 0 summed 0 ms longest 0 ms
+event-2026new | semi-warm | direct                       frames 0 summed 0 ms longest 0 ms
+event-2026new | semi-warm-edgewarm | direct              frames 0 summed 0 ms longest 0 ms
+events | cold | direct                                   frames 1 summed 56 ms longest 56 ms
+events | repeat | direct                                 frames 0 summed 0 ms longest 0 ms
+events | repeat-expired | direct                         frames 0 summed 0 ms longest 0 ms
+home | cold | direct                                     frames 1 summed 77 ms longest 77 ms
+home | reload-after | direct                             frames 0 summed 0 ms longest 0 ms
+home | reload-after-edgewarm | direct                    frames 0 summed 0 ms longest 0 ms
+home | reload-inside | direct                            frames 0 summed 0 ms longest 0 ms
+home | reload-inside-edgewarm | direct                   frames 0 summed 0 ms longest 0 ms
+home | repeat | direct                                   frames 0 summed 0 ms longest 0 ms
+home | repeat-expired | direct                           frames 0 summed 0 ms longest 0 ms
+home | semi-warm | direct                                frames 0 summed 0 ms longest 0 ms
+home | semi-warm-edgewarm | direct                       frames 0 summed 0 ms longest 0 ms
+insite-ev26-other-team | in-site | direct                frames 4 summed 299 ms longest 72 ms
+insite-ev26-same-team | in-site | direct                 frames 3 summed 222 ms longest 72 ms
+insite-ev26-same-team-back | in-site | direct            frames 3 summed 222 ms longest 72 ms
+insite-ev26-team | in-site | direct                      frames 2 summed 135 ms longest 71 ms
+insite-ev26-team-back | in-site | direct                 frames 3 summed 200 ms longest 72 ms
+insite-ev27-other-team | in-site | direct                frames 1 summed 77 ms longest 77 ms
+insite-ev27-same-team | in-site | direct                 frames 1 summed 77 ms longest 77 ms
+insite-ev27-same-team-back | in-site | direct            frames 1 summed 77 ms longest 77 ms
+insite-ev27-team | in-site | direct                      frames 1 summed 77 ms longest 77 ms
+insite-ev27-team-back | in-site | direct                 frames 1 summed 77 ms longest 77 ms
+insite-event-match | in-site | direct                    frames 1 summed 68 ms longest 68 ms
+insite-home-teams | in-site | direct                     frames 1 summed 69 ms longest 69 ms
+insite-match-event-back | in-site | direct               frames 1 summed 76 ms longest 68 ms
+insite-team-event | in-site | direct                     frames 3 summed 193 ms longest 78 ms
+insite-teams-team | in-site | direct                     frames 1 summed 76 ms longest 76 ms
+match-2024casj_qm1 | cold | direct                       frames 1 summed 57 ms longest 57 ms
+match-2024casj_qm1 | reload-after | direct               frames 0 summed 0 ms longest 0 ms
+match-2024casj_qm1 | reload-after-edgewarm | direct      frames 0 summed 0 ms longest 0 ms
+match-2024casj_qm1 | reload-inside | direct              frames 0 summed 0 ms longest 0 ms
+match-2024casj_qm1 | reload-inside-edgewarm | direct     frames 0 summed 0 ms longest 0 ms
+match-2024casj_qm1 | repeat | direct                     frames 0 summed 0 ms longest 0 ms
+match-2024casj_qm1 | repeat-expired | direct             frames 0 summed 0 ms longest 0 ms
+match-2024casj_qm1 | semi-warm | direct                  frames 0 summed 0 ms longest 0 ms
+match-2024casj_qm1 | semi-warm-edgewarm | direct         frames 0 summed 0 ms longest 0 ms
+match-2026casnf_qm1 | cold | direct                      frames 1 summed 50 ms longest 50 ms
+match-2026casnf_qm1 | reload-after | direct              frames 0 summed 0 ms longest 0 ms
+match-2026casnf_qm1 | reload-after-edgewarm | direct     frames 0 summed 0 ms longest 0 ms
+match-2026casnf_qm1 | reload-inside | direct             frames 0 summed 0 ms longest 0 ms
+match-2026casnf_qm1 | reload-inside-edgewarm | direct    frames 0 summed 0 ms longest 0 ms
+match-2026casnf_qm1 | repeat | direct                    frames 0 summed 0 ms longest 0 ms
+match-2026casnf_qm1 | repeat-expired | direct            frames 0 summed 0 ms longest 0 ms
+match-2026casnf_qm1 | semi-warm | direct                 frames 0 summed 0 ms longest 0 ms
+match-2026casnf_qm1 | semi-warm-edgewarm | direct        frames 0 summed 0 ms longest 0 ms
+match-2026casnf_sf1m1 | cold | direct                    frames 1 summed 82 ms longest 82 ms
+match-2026casnf_sf1m1 | reload-after | direct            frames 0 summed 0 ms longest 0 ms
+match-2026casnf_sf1m1 | reload-after-edgewarm | direct   frames 0 summed 0 ms longest 0 ms
+match-2026casnf_sf1m1 | reload-inside | direct           frames 0 summed 0 ms longest 0 ms
+match-2026casnf_sf1m1 | reload-inside-edgewarm | direct  frames 0 summed 0 ms longest 0 ms
+match-2026casnf_sf1m1 | repeat | direct                  frames 0 summed 0 ms longest 0 ms
+match-2026casnf_sf1m1 | repeat-expired | direct          frames 0 summed 0 ms longest 0 ms
+match-2026casnf_sf1m1 | semi-warm | direct               frames 0 summed 0 ms longest 0 ms
+match-2026casnf_sf1m1 | semi-warm-edgewarm | direct      frames 0 summed 0 ms longest 0 ms
+matches | cold | direct                                  frames 1 summed 79 ms longest 79 ms
+matches | repeat | direct                                frames 0 summed 0 ms longest 0 ms
+matches | repeat-expired | direct                        frames 0 summed 0 ms longest 0 ms
+notfound-page | cold | direct                            frames 1 summed 55 ms longest 55 ms
+notfound-page | repeat | direct                          frames 0 summed 0 ms longest 0 ms
+notfound-page | repeat-expired | direct                  frames 0 summed 0 ms longest 0 ms
+notfound-team | cold | direct                            frames 1 summed 80 ms longest 80 ms
+notfound-team | repeat | direct                          frames 0 summed 0 ms longest 0 ms
+notfound-team | repeat-expired | direct                  frames 0 summed 0 ms longest 0 ms
+team-10500 | cold | direct                               frames 1 summed 71 ms longest 71 ms
+team-10500 | reload-after | direct                       frames 0 summed 0 ms longest 0 ms
+team-10500 | reload-after-edgewarm | direct              frames 0 summed 0 ms longest 0 ms
+team-10500 | reload-inside | direct                      frames 0 summed 0 ms longest 0 ms
+team-10500 | reload-inside-edgewarm | direct             frames 0 summed 0 ms longest 0 ms
+team-10500 | repeat | direct                             frames 0 summed 0 ms longest 0 ms
+team-10500 | repeat-expired | direct                     frames 0 summed 0 ms longest 0 ms
+team-10500 | semi-warm | direct                          frames 0 summed 0 ms longest 0 ms
+team-10500 | semi-warm-edgewarm | direct                 frames 0 summed 0 ms longest 0 ms
+team-254 | cold | direct                                 frames 1 summed 56 ms longest 56 ms
+team-254 | reload-after | direct                         frames 0 summed 0 ms longest 0 ms
+team-254 | reload-after-edgewarm | direct                frames 0 summed 0 ms longest 0 ms
+team-254 | reload-inside | direct                        frames 0 summed 0 ms longest 0 ms
+team-254 | reload-inside-edgewarm | direct               frames 0 summed 0 ms longest 0 ms
+team-254 | repeat | direct                               frames 0 summed 0 ms longest 0 ms
+team-254 | repeat-expired | direct                       frames 0 summed 0 ms longest 0 ms
+team-254 | semi-warm | direct                            frames 0 summed 0 ms longest 0 ms
+team-254 | semi-warm-edgewarm | direct                   frames 0 summed 0 ms longest 0 ms
+team-254-2024 | cold | direct                            frames 1 summed 102 ms longest 75 ms
+team-254-2024 | reload-after | direct                    frames 0 summed 0 ms longest 0 ms
+team-254-2024 | reload-after-edgewarm | direct           frames 1 summed 54 ms longest 54 ms
+team-254-2024 | reload-inside | direct                   frames 0 summed 0 ms longest 0 ms
+team-254-2024 | reload-inside-edgewarm | direct          frames 0 summed 0 ms longest 0 ms
+team-254-2024 | repeat | direct                          frames 0 summed 0 ms longest 0 ms
+team-254-2024 | repeat-expired | direct                  frames 0 summed 0 ms longest 0 ms
+team-254-2024 | semi-warm | direct                       frames 0 summed 0 ms longest 0 ms
+team-254-2024 | semi-warm-edgewarm | direct              frames 1 summed 58 ms longest 58 ms
+team-6238 | cold | direct                                frames 1 summed 60 ms longest 60 ms
+team-6238 | reload-after | direct                        frames 0 summed 0 ms longest 0 ms
+team-6238 | reload-after-edgewarm | direct               frames 0 summed 0 ms longest 0 ms
+team-6238 | reload-inside | direct                       frames 0 summed 0 ms longest 0 ms
+team-6238 | reload-inside-edgewarm | direct              frames 0 summed 0 ms longest 0 ms
+team-6238 | repeat | direct                              frames 0 summed 0 ms longest 0 ms
+team-6238 | repeat-expired | direct                      frames 0 summed 0 ms longest 0 ms
+team-6238 | semi-warm | direct                           frames 0 summed 0 ms longest 0 ms
+team-6238 | semi-warm-edgewarm | direct                  frames 0 summed 0 ms longest 0 ms
+teams-2026 | cold | direct                               frames 1 summed 61 ms longest 61 ms
+teams-2026 | reload-after | direct                       frames 0 summed 0 ms longest 0 ms
+teams-2026 | reload-after-edgewarm | direct              frames 0 summed 0 ms longest 0 ms
+teams-2026 | reload-inside | direct                      frames 0 summed 0 ms longest 0 ms
+teams-2026 | reload-inside-edgewarm | direct             frames 0 summed 0 ms longest 0 ms
+teams-2026 | repeat | direct                             frames 0 summed 0 ms longest 0 ms
+teams-2026 | repeat-expired | direct                     frames 0 summed 0 ms longest 0 ms
+teams-2026 | semi-warm | direct                          frames 0 summed 0 ms longest 0 ms
+teams-2026 | semi-warm-edgewarm | direct                 frames 0 summed 0 ms longest 0 ms
+teams-2027 | cold | direct                               frames 1 summed 57 ms longest 57 ms
+teams-2027 | reload-after | direct                       frames 0 summed 0 ms longest 0 ms
+teams-2027 | reload-after-edgewarm | direct              frames 0 summed 0 ms longest 0 ms
+teams-2027 | reload-inside | direct                      frames 0 summed 0 ms longest 0 ms
+teams-2027 | reload-inside-edgewarm | direct             frames 0 summed 0 ms longest 0 ms
+teams-2027 | repeat | direct                             frames 0 summed 0 ms longest 0 ms
+teams-2027 | repeat-expired | direct                     frames 0 summed 0 ms longest 0 ms
+teams-2027 | semi-warm | direct                          frames 0 summed 0 ms longest 0 ms
+teams-2027 | semi-warm-edgewarm | direct                 frames 0 summed 0 ms longest 0 ms
+
+== 6. time spans
+after all: Fri, 12/11, 20:24 to Fri, 12/11, 21:54 PT, 1642 records
+  cold direct: Fri, 12/11, 20:24 to Fri, 12/11, 20:46 PT, 181 records
+  cold direct-now: Fri, 12/11, 21:45 to Fri, 12/11, 21:48 PT, 35 records
+  cold proxy-0: Fri, 12/11, 21:48 to Fri, 12/11, 21:51 PT, 35 records
+  cold real-100: Fri, 12/11, 21:51 to Fri, 12/11, 21:54 PT, 35 records
+  in-site direct: Fri, 12/11, 20:46 to Fri, 12/11, 21:45 PT, 105 records
+  prime direct: Fri, 12/11, 21:01 to Fri, 12/11, 21:19 PT, 98 records
+  prime-edgewarm direct: Fri, 12/11, 21:22 to Fri, 12/11, 21:41 PT, 98 records
+  reload-after direct: Fri, 12/11, 21:03 to Fri, 12/11, 21:22 PT, 98 records
+  reload-after-edgewarm direct: Fri, 12/11, 21:24 to Fri, 12/11, 21:44 PT, 98 records
+  reload-inside direct: Fri, 12/11, 21:02 to Fri, 12/11, 21:21 PT, 98 records
+  reload-inside-edgewarm direct: Fri, 12/11, 21:23 to Fri, 12/11, 21:43 PT, 98 records
+  repeat direct: Fri, 12/11, 20:24 to Fri, 12/11, 20:46 PT, 181 records
+  repeat direct-now: Fri, 12/11, 21:45 to Fri, 12/11, 21:48 PT, 35 records
+  repeat proxy-0: Fri, 12/11, 21:48 to Fri, 12/11, 21:51 PT, 35 records
+  repeat real-100: Fri, 12/11, 21:51 to Fri, 12/11, 21:54 PT, 35 records
+  repeat-expired direct: Fri, 12/11, 20:24 to Fri, 12/11, 20:46 PT, 181 records
+  semi-warm direct: Fri, 12/11, 21:02 to Fri, 12/11, 21:20 PT, 98 records
+  semi-warm-edgewarm direct: Fri, 12/11, 21:23 to Fri, 12/11, 21:43 PT, 98 records
+before all: Fri, 12/11, 08:19 to Fri, 12/11, 10:15 PT, 1908 records
+
+after records with content drawn not seen: docs-rest cold r1: content drawn not seen in 45000 ms; docs-rest cold r2: content drawn not seen in 45000 ms; docs-rest repeat-expired r1: content drawn not seen in 45000 ms; docs-rest repeat r1: content drawn not seen in 45000 ms

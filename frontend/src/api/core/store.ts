@@ -86,7 +86,10 @@ export type HintStorage = {
 };
 
 export type StoreDeps = {
-  reader: Pick<Reader, "readWithAddress" | "resolve" | "readLive" | "manifest" | "prefetch">;
+  reader: Pick<
+    Reader,
+    "readWithAddress" | "resolve" | "readLive" | "readProbe" | "manifest" | "prefetch"
+  >;
   store: KeyValueStore;
   // null when localStorage cannot be used; hints are then not written.
   hints: () => HintStorage | null;
@@ -114,6 +117,71 @@ export function makeStore(deps: StoreDeps) {
   const lastCheck = new Map<string, number>();
   let cleaned = false;
   const log = deps.log ?? (() => undefined);
+
+  // What the data the page holds says of events it holds no copy of: a season's windows
+  // (from its season parts, top-100 file, season list or home's files) and an event's own
+  // window (from the season's event list). Learned from every copy the page uses.
+  const seasonWins = new Map<number, UnsettledWindow[]>();
+  // An event's own window; null: the event has no valid dates, so it is fresh (the rule).
+  const eventWins = new Map<string, UnsettledWindow | null>();
+
+  function learn(path: string, data: unknown) {
+    const season = /^team_years\/(\d{4})(\.|$)/.exec(path);
+    const year = season ? Number(season[1]) : path.startsWith("home/") ? deps.currYear : null;
+    if (year !== null) {
+      const windows = ownWindows(data);
+      if (windows) seasonWins.set(year, windows);
+      learnPartEvents(data);
+      return;
+    }
+    if (/^events\/\d{4}$/.test(path)) {
+      const events = (data as { events?: unknown } | null)?.events;
+      if (!Array.isArray(events)) return;
+      for (const e of events) {
+        const w = e && typeof e.key === "string" ? eventWindow(e.start_date, e.end_date) : null;
+        if (w) eventWins.set(`event/${e.key}`, w);
+      }
+    }
+  }
+
+  // A season part's `event_windows`: the window of every event its rows name (contract
+  // 3.1), computed by the backend's one rule. An event a row names that the map lacks has
+  // no valid dates, so it is fresh. A part written before the field existed teaches only
+  // its season windows.
+  function learnPartEvents(data: unknown) {
+    const part = data as {
+      event_windows?: unknown;
+      team_years?: { event_keys?: unknown }[];
+    } | null;
+    const map = part?.event_windows;
+    if (!map || typeof map !== "object" || Array.isArray(map)) return;
+    const windows = map as { [key: string]: unknown };
+    for (const row of Array.isArray(part?.team_years) ? part.team_years : []) {
+      for (const key of Array.isArray(row?.event_keys) ? row.event_keys : []) {
+        if (typeof key !== "string") continue;
+        const w = windows[key];
+        const ok = Array.isArray(w) && w.length === 2 && w.every((x) => typeof x === "number");
+        eventWins.set(`event/${key}`, ok ? (w as UnsettledWindow) : null);
+      }
+    }
+  }
+
+  // What the data the page holds says of this event at now, as heldFresh would: true
+  // unsettled, false settled, null nothing. Its own dates decide when the page holds them;
+  // else its season's windows: none containing now means every event of the season is
+  // settled, one containing now is taken as this event being unsettled (read at its live
+  // copy only, so an unsettled event's file is transferred once; a settled one then costs
+  // a 404 and a stage).
+  function knownFresh(path: string, now: number): boolean | null {
+    const m = /^event\/(\d{4})/.exec(path);
+    if (!m) return null;
+    if (eventWins.has(path)) {
+      const own = eventWins.get(path);
+      return own ? isFresh([own], now) : true;
+    }
+    const season = seasonWins.get(Number(m[1]));
+    return season === undefined ? null : isFresh(season, now);
+  }
 
   const storeKey = (path: string) => `${STORE_VERSION}_${path}`;
 
@@ -167,18 +235,20 @@ export function makeStore(deps: StoreDeps) {
   // One network read of a file by its address, with the URL it was read from when that
   // was through the index. A fixed address whose live read fails ends there: reading it
   // again without "no-cache" would take the browser's own, possibly old, copy as current.
+  // An event the page holds no copy of is read as if held when the data the page holds
+  // says what it is: settled through the index, unsettled at its live copy (knownFresh).
+  // Only an event the page knows nothing of is probed.
   async function network<T>(
     path: string,
     heldFresh: boolean | null
   ): Promise<{ result: Fetched<T>; address: string | null }> {
     try {
-      const address = addressFor(path, deps.currYear, deps.now(), heldFresh);
+      const now = deps.now();
+      const held = heldFresh ?? knownFresh(path, now);
+      const address = addressFor(path, deps.currYear, now, held);
       if (address === "index") return await deps.reader.readWithAddress<T>(path);
-      if (address === "probe") {
-        // The live copy and the index together: a 404 continues through the index already
-        // on its way, so a probe adds a request, not a stage.
-        deps.reader.manifest().catch(() => null);
-      }
+      // The live copy and the index's file together: a probe adds a request, not a stage.
+      if (address === "probe") return await deps.reader.readProbe<T>(path);
       const live = await deps.reader.readLive<T>(path);
       if (live.status === "ok" || isFixedPath(path)) return { result: live, address: null };
       return await deps.reader.readWithAddress<T>(path);
@@ -191,8 +261,10 @@ export function makeStore(deps: StoreDeps) {
   // the store and the hint, never the memo. It waits for two idle moments: the first can
   // come between the answer and the page drawing it, and the check must not compete with
   // the draw. A copy read through the index whose address the index still gives holds the
-  // same bytes: nothing is read or written. Otherwise the file is read, inflated and
-  // parsed once and written as is.
+  // same bytes: nothing is read and the record is not written, but the hint is, so that
+  // a hint written under other windows (or before the copy settled) does not keep the head
+  // script asking for an index the page does not use. Otherwise the file is read,
+  // inflated and parsed once and written as is.
   function checkLater<T>(path: string, freshness: Freshness<T>, rec: StoreRecord<T>) {
     const t = deps.now();
     const last = lastCheck.get(path);
@@ -200,7 +272,11 @@ export function makeStore(deps: StoreDeps) {
     lastCheck.set(path, t);
     const check = async () => {
       if (rec.address && addressFor(path, deps.currYear, deps.now(), false) === "index") {
-        if ((await deps.reader.resolve(path)) === rec.address) return;
+        if ((await deps.reader.resolve(path)) === rec.address) {
+          const at = deps.now();
+          writeHint(path, currentUntil(windowsOf(freshness, rec.data), at, at));
+          return;
+        }
       }
       const { result, address } = await network<T>(path, false);
       if (result.status !== "ok") return;
@@ -222,11 +298,13 @@ export function makeStore(deps: StoreDeps) {
       // settled: drawn at once. A settled copy is then checked in the background.
       if (t < currentUntil(windows, rec.checkedAt, t)) {
         if (!heldFresh && t - rec.checkedAt >= FRESH_MS) checkLater(path, freshness, rec);
+        learn(path, rec.data);
         return { result: { status: "ok", data: rec.data }, fetchedAt: rec.checkedAt };
       }
     }
     const { result, address } = await network<T>(path, heldFresh);
     if (result.status === "ok") {
+      learn(path, result.data);
       keep(path, { data: result.data, fetchedAt: t, checkedAt: t, address }, freshness);
       lastCheck.set(path, t);
       return { result, fetchedAt: t };
@@ -274,7 +352,26 @@ export function makeStore(deps: StoreDeps) {
     return deps.reader.prefetch(path).catch(() => undefined);
   }
 
-  return { readFreshOrSettled, peekStored, prefetchFile };
+  // Writes the hint of a file the page already holds in memory again, judged by windows
+  // the page has learned since it read the file (team/{n} by its season part, which can
+  // arrive after it). The record is not touched.
+  function rehint<T>(path: string, freshness: Freshness<T>) {
+    const done = memo.get(path)?.done;
+    if (!done || done.result.status !== "ok") return;
+    const windows = windowsOf(freshness, done.result.data as T);
+    writeHint(path, currentUntil(windows, done.fetchedAt, deps.now()));
+  }
+
+  // The file as the data address gives it now: no memo, no stored copy, and no stored copy
+  // served when the read fails. For a question about now that a copy of any age must not
+  // answer (whether a team has a season, when its team-year file cannot be read). Nothing
+  // is written: a record or hint kept under this read's terms could disagree with how the
+  // file's own pages judge it.
+  async function readNow<T>(path: string): Promise<Fetched<T>> {
+    return (await network<T>(path, null)).result;
+  }
+
+  return { readFreshOrSettled, peekStored, prefetchFile, rehint, readNow };
 }
 
 export type Store = ReturnType<typeof makeStore>;

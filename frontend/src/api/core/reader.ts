@@ -42,6 +42,9 @@ export type Reader = {
   // The file's live copy at its fixed address, asked with cache "no-cache"; missing on
   // any answer but 200.
   readLive<T>(path: string): Promise<Fetched<T>>;
+  // An event the page does not know is settled: its live copy and its read through the
+  // index together (D18); the live copy's 200 wins, anything else takes the index's file.
+  readProbe<T>(path: string): Promise<AddressedRead<T>>;
   readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>>;
   // Resolves the path through the index and loads its bytes into the browser's cache;
   // nothing is inflated or parsed.
@@ -61,11 +64,19 @@ export function makeReader(deps: ReaderDeps): Reader {
   const parts: { [url: string]: Promise<TeamPart | null> } = {};
   const inFlight: { [key: string]: Promise<unknown> } = {};
 
+  // A response's body, inflated and parsed; null on any failure.
+  async function bodyJson<T>(res: { ok: boolean; arrayBuffer(): Promise<ArrayBuffer> } | null) {
+    if (!res || !res.ok) return null;
+    try {
+      return JSON.parse(deps.inflate(await res.arrayBuffer())) as T;
+    } catch (e) {
+      return null;
+    }
+  }
+
   async function getJson<T>(url: string, revalidate: boolean): Promise<T | null> {
     try {
-      const res = await deps.fetch(url, revalidate ? { cache: "no-cache" } : undefined);
-      if (!res.ok) return null;
-      return JSON.parse(deps.inflate(await res.arrayBuffer())) as T;
+      return await bodyJson<T>(await deps.fetch(url, revalidate ? { cache: "no-cache" } : undefined));
     } catch (e) {
       return null;
     }
@@ -142,11 +153,55 @@ export function makeReader(deps: ReaderDeps): Reader {
     return dedupe<AddressedRead<T>>(`read:${path}`, () => readOnce<T>(path));
   }
 
+  // A probe (plan D18): the live copy and the index are asked together, and the file's
+  // read through the index starts as soon as the index is in hand, without waiting for
+  // the live copy's answer, so a 404 adds a request but no stage. Only a live copy that
+  // has already answered 200 when the index arrives saves that request. A 200 wins: a
+  // versioned response already on its way is left unread (no inflate, no parse; its bytes
+  // are immutable, so at most they land in the browser's cache). Any other answer takes
+  // the read through the index.
+  async function probeOnce<T>(path: string): Promise<AddressedRead<T>> {
+    type Res = Awaited<ReturnType<FetchLike>>;
+    let liveOk: boolean | null = null;
+    const live = deps.fetch(`${deps.bucketUrl}/${liveKey(path)}.bin`, { cache: "no-cache" }).then(
+      (res) => {
+        liveOk = res.ok;
+        return res as Res | null;
+      },
+      () => {
+        liveOk = false;
+        return null;
+      }
+    );
+    const index = manifest();
+    const versioned = index
+      .then(async (): Promise<{ url: string | null; res: Res | null } | null> => {
+        if (liveOk === true) return null;
+        const url = await resolveUrl(path, index);
+        if (!url) return { url: null, res: null };
+        return { url, res: await deps.fetch(url).catch(() => null) };
+      })
+      .catch(() => ({ url: null, res: null }));
+    const liveData = await bodyJson<T>(await live);
+    if (liveData !== null) return { result: { status: "ok", data: liveData }, address: null };
+    const v = await versioned;
+    // The live copy answered 200 but its body could not be read: read through the index.
+    if (v === null) return readOnce<T>(path);
+    const data = await bodyJson<T>(v.res);
+    return {
+      result: data === null ? { status: "missing", path } : { status: "ok", data },
+      address: v.url,
+    };
+  }
+
   return {
     read<T>(path: string) {
       return readWithAddress<T>(path).then((r) => r.result);
     },
     readWithAddress,
+    readProbe<T>(path: string) {
+      return dedupe<AddressedRead<T>>(`probe:${path}`, () => probeOnce<T>(path));
+    },
     resolve(path: string) {
       return resolveUrl(path).catch(() => null);
     },

@@ -7,7 +7,10 @@ const PRED = {
   home: `__P('/') && __M().querySelector('section b') && __T(/rookie teams/)`,
   teams: `__P('/teams') && __M().querySelector('tbody tr a[href^="/team/"]')`,
   team: `__Pre('/team/') && __T(/Worldwide/)`,
-  event: `__Pre('/event/') && __M().querySelector('tbody tr') && __T(/Team Insights|Match Predictions/)`,
+  // After the performance build: tabs mount when opened, so an event page opened at its Qual
+  // Matches tab no longer holds the hidden Insights table (the match table is made of divs,
+  // not table rows). Its first view is drawn when the match rows with their links are.
+  event: `__Pre('/event/') && ((__M().querySelector('tbody tr') && __T(/Team Insights|Match Predictions/)) || (__T(/Match Predictions/) && __M().querySelector('a[href^="/match/"]')))`,
   match: `__Pre('/match/') && __M().querySelector('tbody tr') && __T(/Win Probability/)`,
   events: `__P('/events') && __M().querySelector('a[href^="/event/"]')`,
   matches: `__P('/matches') && (__M().querySelector('a[href^="/match/"]') || __T(/No upcoming matches|No noteworthy/))`,
@@ -88,6 +91,34 @@ const INSITE = [
     steps: [
       { name: "event-match", sel: 'a[href="/match/2026casnv_qm1"]', inMain: true, pred: PRED.match },
       { name: "match-event-back", back: true, pred: PRED.event },
+    ],
+  },
+  // Added after the performance build: the owner's common paths of the report's section
+  // 2.2, from a current-season event (team pages of the current season, fresh) and from a
+  // past event of the trailing season (team pages settled). "→ the same team → a different
+  // team" is taken from the event page each time, by going back to it in between.
+  {
+    id: "insite-ev27-path",
+    from: "/event/2027casnf",
+    fromPred: PRED.event,
+    steps: [
+      { name: "ev27-team", sel: 'a[href="/team/254/2027"]', inMain: true, pred: PRED.team },
+      { name: "ev27-team-back", back: true, pred: PRED.event },
+      { name: "ev27-same-team", sel: 'a[href="/team/254/2027"]', inMain: true, pred: PRED.team },
+      { name: "ev27-same-team-back", back: true, pred: PRED.event },
+      { name: "ev27-other-team", sel: 'a[href="/team/581/2027"]', inMain: true, pred: PRED.team },
+    ],
+  },
+  {
+    id: "insite-ev26-path",
+    from: "/event/2026casnf",
+    fromPred: PRED.event,
+    steps: [
+      { name: "ev26-team", sel: 'a[href="/team/1323/2026"]', inMain: true, pred: PRED.team },
+      { name: "ev26-team-back", back: true, pred: PRED.event },
+      { name: "ev26-same-team", sel: 'a[href="/team/1323/2026"]', inMain: true, pred: PRED.team },
+      { name: "ev26-same-team-back", back: true, pred: PRED.event },
+      { name: "ev26-other-team", sel: 'a[href="/team/5940/2026"]', inMain: true, pred: PRED.team },
     ],
   },
 ];

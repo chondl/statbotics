@@ -61,6 +61,9 @@ TEAMS = [
     Team(team=1678, name="Citrus Circuits", rookie_year=2004),
     Team(team=6238, name="Popcorn Penguins", rookie_year=2017),
 ]
+# A listed team with no season in the rehearsal (inactive since before it): it is in
+# teams/all and has a team page, so it must have its team/{n}.
+INACTIVE = Team(team=6631, name="Rocket Robotics", rookie_year=2017, active=False)
 
 
 def season_source(y: int):
@@ -165,8 +168,11 @@ def rig(monkeypatch):
     monkeypatch.setattr(data_main, "process_year_epa", lambda objs, aty: objs)
     monkeypatch.setattr(data_main, "post_process", lambda teams, aty: teams)
     monkeypatch.setattr(data_main, "get_team_years_db", lambda **kw: [])
-    monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [])
-    monkeypatch.setattr(data_main, "load_teams_tba", lambda cache=True: deepcopy(TEAMS))
+    # The inactive team played in a season before the rehearsal's.
+    monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [INACTIVE.team])
+    monkeypatch.setattr(
+        data_main, "load_teams_tba", lambda cache=True: deepcopy(TEAMS + [INACTIVE])
+    )
     monkeypatch.setattr(data_main, "_schedule_reset_curr_year", lambda: None)
     monkeypatch.setattr(storage, "get_team_years_db", lambda **kw: [])
     monkeypatch.setattr(
@@ -210,11 +216,13 @@ def run_icon_job() -> None:
 # ------------------------------------------------------------- resolution
 
 
-def instances(entry: Dict[str, Any], year: Optional[int]) -> List[str]:
+def instances(entry: Dict[str, Any], year: Optional[int], listed: List[int]) -> List[str]:
+    """``listed``: the teams the published teams/all lists; a yearless team file exists
+    for every one of them (each has a team page)."""
     path = entry["path"]
     if year is None:
         if "{team}" in path:
-            return [path.format(team=t.team) for t in TEAMS]
+            return [path.format(team=t) for t in listed]
         return [path]
     events = season_source(year)[2]
     starts = DECLARED["team_part_starts"] if "{start}" in path else [None]
@@ -305,6 +313,9 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
     manifest = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
     index = json.loads(zlib.decompress(mirror.objects["manifest.bin"]))
     curr = constants.CURR_YEAR
+    teams_all = json.loads(zlib.decompress(bucket.objects[manifest.blobs["teams/all"]]))
+    listed = sorted(int(t["team"]) for t in teams_all)
+    assert INACTIVE.team in listed, "the inactive team is not in teams/all"
     missing = []
     for entry in DECLARED["files"]:
         unknown = set(entry["pages"]) - set(DECLARED["page_kinds"])
@@ -312,7 +323,7 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
         for season_kind, kind in entry["resolve"].items():
             years = [None] if season_kind == "yearless" else seasons.get(season_kind, [])
             for year in years:
-                for path in instances(entry, year):
+                for path in instances(entry, year, listed):
                     if gcs_resolve(bucket, manifest, path, kind) is None:
                         missing.append(f"google {season_kind} {path}")
                     key = r2_resolve(mirror, index, path, kind, curr)
