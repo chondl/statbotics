@@ -47,6 +47,8 @@ export const MARK = { A: "Marker A", B: "Marker B" };
 export const ROOKIES = { A: 4271, B: 5813 };
 // A team with a past season and no team/{n} file.
 export const GONE_TEAM = 6631;
+// A team entered in the recorded 2024casj.
+export const CASJ_TEAM = 6918;
 
 const EPOCH = { A: 3, B: 4 };
 const CLOSED_EPOCH_2026 = 3;
@@ -228,6 +230,20 @@ function filesAt(v) {
   gone.team = { ...gone.team, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
   gone.team_year = { ...gone.team_year, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
   files[`team/${GONE_TEAM}/2024`] = gone;
+  // A team entered in 2024casj, whose 2024 page links to that event, as the event page
+  // links to it (the intent read tests move between the two).
+  const casj = files["event/2024casj"];
+  const entry = casj.team_events.find((te) => te.team === CASJ_TEAM);
+  if (!entry) throw new Error(`team ${CASJ_TEAM} is not entered in 2024casj`);
+  const inCasj = (m) =>
+    m.alliances.red.team_keys.includes(CASJ_TEAM) || m.alliances.blue.team_keys.includes(CASJ_TEAM);
+  const casjTeamYear = clone(teamYear);
+  casjTeamYear.team = { ...casjTeamYear.team, team: CASJ_TEAM, name: entry.team_name };
+  casjTeamYear.team_year = { ...casjTeamYear.team_year, team: CASJ_TEAM, name: entry.team_name };
+  casjTeamYear.team_events = [clone(entry)];
+  casjTeamYear.matches = clone(casj.matches.filter(inCasj));
+  casjTeamYear.team_matches = clone(casj.team_matches.filter((tm) => tm.team === CASJ_TEAM));
+  files[`team/${CASJ_TEAM}/2024`] = casjTeamYear;
 
   files["teams/all"] = [
     ...recorded("teams-all").map((t) =>

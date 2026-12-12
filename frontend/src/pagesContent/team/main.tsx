@@ -2,9 +2,10 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
-import { Fetched } from "../../api/core/fetched";
 import { Failure, RETRY_FAILED_MS, withoutKey } from "../../api/core/failedReads";
+import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
+import { lastSeasonOf, teamPageReadable } from "../../api/core/pageReads";
 import { getTeam, getTeamYear } from "../../api/team";
 import DataStatus from "../../components/DataStatus";
 import { FollowButton } from "../../components/FollowButton";
@@ -72,10 +73,10 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
           fail(teamResult);
           return;
         }
-        const years = teamResult.status === "ok" ? teamResult.data.team_years : [];
-        const lastActiveYear = years.length ? Math.max(...years.map((ty) => ty.year)) : null;
-        if (shownTeam.current === team && lastActiveYear && year !== lastActiveYear) {
-          setYear(lastActiveYear);
+        // The same step as an intent read's (core/pageReads.ts).
+        const nextYear = lastSeasonOf(teamResult, year);
+        if (shownTeam.current === team && nextYear) {
+          setYear(nextYear);
         }
         return;
       }
@@ -83,7 +84,7 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
       setDataByKey((prev) => withResult(prev, key, result.data));
     };
 
-    if (!isNaN(team) && year >= 2002 && year <= CURR_YEAR) {
+    if (teamPageReadable(team, year, CURR_YEAR)) {
       _getTeamYearDataForYear(team, year);
     }
   }, [team, year, dataByKey, missingByKey, setYear]);

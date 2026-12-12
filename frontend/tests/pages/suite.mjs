@@ -58,11 +58,17 @@ async function start() {
   return { fx, data, site, browser, open: (opts) => openPage({ data, site, browser }, opts) };
 }
 
+// A phone: a narrow touch screen.
+export const PHONE = { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true };
+
 // A new browser context (an empty store, an empty HTTP cache) with one page. Requests to any
 // address other than the two fakes cannot leave the container (no name resolves) and are
-// recorded in `outside`.
-async function openPage({ data, site, browser }) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+// recorded in `outside`. `context`: options of the browser context (PHONE).
+async function openPage({ data, site, browser }, { context: contextOptions } = {}) {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    ...contextOptions,
+  });
   const outside = [];
   let pageRequests = [];
   let drawnAt = null;
@@ -106,6 +112,18 @@ async function openPage({ data, site, browser }) {
         window.next.router.push(p);
       }, path)
     );
+  }
+
+  // A click on a link of the page (a locator), as the visitor makes it: the press, the
+  // release and the page's router move; content drawn is taken anew at the address.
+  async function click(link, path, { settle = true } = {}) {
+    return run(path, settle, async () => {
+      await page.evaluate((p) => {
+        window.__ps.drawn = null;
+        window.__ps.expect = p.split(/[?#]/)[0];
+      }, path);
+      await link.click();
+    });
   }
 
   async function run(path, settle, go) {
@@ -181,6 +199,7 @@ async function openPage({ data, site, browser }) {
     outside,
     load,
     inSite,
+    click,
     setClock,
     waitQuiet,
     probe,
