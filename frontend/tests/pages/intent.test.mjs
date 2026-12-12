@@ -66,15 +66,48 @@ async function whilePaused(pg, act, moveMs = 0) {
   return listed(stripped(S.data.since(mark)));
 }
 
+// Scrolls a link into view and resolves once the browser has sent that scroll's event, so
+// the event comes before anything the test does next, whatever the machine's load. (The
+// page's animation frames are the fake clock's, not the browser's: waiting on them does
+// not order anything against the browser's own events.)
+async function scrollIntoView(link) {
+  await link.evaluate(
+    (a) =>
+      new Promise((resolve) => {
+        const before = a.getBoundingClientRect().top;
+        a.scrollIntoView({ block: "nearest" });
+        if (a.getBoundingClientRect().top === before) resolve();
+        else document.addEventListener("scroll", () => resolve(), { once: true, capture: true });
+      })
+  );
+}
+
+// Scrolls the page by dy and resolves once the browser has sent the scroll's event.
+async function scrollBy(pg, dy) {
+  await pg.page.evaluate(
+    (d) =>
+      new Promise((resolve) => {
+        document.addEventListener("scroll", () => resolve(), { once: true, capture: true });
+        window.scrollBy(0, d);
+      }),
+    dy
+  );
+}
+
+// Waits until the browser shows the element as hovered: its update of what lies under a
+// pointer at rest has reached the page. Polled from here, not by the page's (fake) timers.
+async function untilHovered(el) {
+  const end = Date.now() + LIMIT_MS;
+  while (!(await el.evaluate((e) => e.matches(":hover")))) {
+    if (Date.now() > end) throw new Error("the element never came under the pointer");
+    await sleep(10);
+  }
+}
+
 // Moves the pointer onto a link in one step (no sweep over others on the way). The box is
 // taken before the clock pauses: actionability checks wait on animation frames.
 async function pointAt(pg, link) {
-  await link.scrollIntoViewIfNeeded();
-  // The scroll's own event arrives with a later frame; it would end the dwell that
-  // follows (a scroll is never intent).
-  await pg.page.evaluate(
-    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
-  );
+  await scrollIntoView(link);
   const b = await link.boundingBox();
   return () => pg.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
 }
@@ -156,7 +189,7 @@ test("a sweep across links starts no request", async () => {
   try {
     await pg.load("/event/2024casj", { clock: T0 });
     const links = pg.page.locator('tbody a[href^="/team/"]');
-    await links.first().scrollIntoViewIfNeeded();
+    await scrollIntoView(links.first());
     const boxes = [];
     for (let i = 0; i < 6; i++) boxes.push(await links.nth(i).boundingBox());
     assert.ok(boxes.every((b) => b && b.height > 0), "six visible team links");
@@ -216,6 +249,73 @@ test("a wheel scroll with the pointer at rest over links starts no request", asy
   }
 });
 
+// A scroll the visitor did not cause (the browser keeping content in place as the page
+// grows, a page that scrolls itself) can come just after the pointer comes to rest on a
+// link. It leaves the same link under the pointer, so the dwell goes on.
+test("a scroll that leaves the same link under a resting pointer does not end its dwell", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2024casj", { clock: T0 });
+    const link = linkTo(pg, CASJ_HREF);
+    const point = await pointAt(pg, link);
+    const requests = await whilePaused(
+      pg,
+      async () => {
+        await point();
+        // The pointer has arrived; then the page scrolls by 2 px under it.
+        await scrollBy(pg, 2);
+        assert.ok(await link.evaluate((a) => a.matches(":hover")), "the link is still under the pointer");
+      },
+      INTENT_DWELL_MS
+    );
+    assert.deepEqual(requests, [CASJ_KEY]);
+  } finally {
+    await pg.close();
+  }
+});
+
+// A link that a scroll brings under a pointer at rest is not intent; once the pointer moves
+// on it, it is, though the pointer never crosses the link's edge again.
+test("a link scrolled under a resting pointer starts its read once the pointer moves on it", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2024casj", { clock: T0 });
+    // A plain area that scrolls with the page, with an in-site link 400 px down in it.
+    const top = await pg.page.evaluate(() => window.scrollY + 100);
+    await pg.page.evaluate(
+      ({ y, href }) => {
+        const area = document.createElement("div");
+        area.style.cssText = `position:absolute;left:560px;top:${y}px;width:300px;height:800px;z-index:99999;background:#fff`;
+        const a = document.createElement("a");
+        a.id = "__intent_test";
+        a.setAttribute("href", href);
+        a.textContent = "link";
+        a.style.cssText = "position:absolute;left:40px;top:520px;width:200px;height:40px;display:block";
+        area.append(a);
+        document.body.append(area);
+      },
+      { y: top, href: CASJ_HREF }
+    );
+    const link = pg.page.locator("#__intent_test");
+    const arrived = await whilePaused(
+      pg,
+      async () => {
+        await pg.page.mouse.move(700, 240);
+        await scrollBy(pg, 400);
+        await untilHovered(link);
+      },
+      LONG
+    );
+    assert.deepEqual(arrived, [], "a link that arrived under the pointer by a scroll");
+    const nudged = await whilePaused(pg, () => pg.page.mouse.move(702, 242), INTENT_DWELL_MS);
+    assert.deepEqual(nudged, [CASJ_KEY], "the pointer moved on the link");
+  } finally {
+    await pg.close();
+  }
+});
+
 test("a touch scroll over a list of links starts no request", async () => {
   S.data.use("A");
   const pg = await S.open({ context: PHONE });
@@ -268,7 +368,7 @@ test("a tap on a link starts the intent read at its release", async () => {
     const link = pg.page.locator(`a[href^="/team/${CASJ_TEAM}"]`).filter({ visible: true }).first();
     const href = await link.getAttribute("href");
     assert.equal(href, CASJ_HREF);
-    await link.scrollIntoViewIfNeeded();
+    await scrollIntoView(link);
     const b = await link.boundingBox();
     const cdp = await pg.context.newCDPSession(pg.page);
     const requests = await whilePaused(pg, async () => {
@@ -291,7 +391,7 @@ test("a touch held on a link for the dwell starts the intent read", async () => 
   try {
     await pg.load("/event/2024casj", { clock: T0 });
     const link = linkTo(pg, CASJ_HREF);
-    await link.scrollIntoViewIfNeeded();
+    await scrollIntoView(link);
     const held = await whilePaused(
       pg,
       () => link.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true }),
@@ -309,7 +409,7 @@ test("keyboard focus resting on a link starts the intent read; tabbing quickly t
   try {
     await pg.load("/event/2024casj", { clock: T0 });
     const first = pg.page.locator('tbody a[href^="/team/"]').first();
-    await first.scrollIntoViewIfNeeded();
+    await scrollIntoView(first);
     await restAway(pg);
     const quick = await whilePaused(
       pg,
@@ -327,7 +427,7 @@ test("keyboard focus resting on a link starts the intent read; tabbing quickly t
     );
     assert.deepEqual(quick, [], "tabbing quickly");
     const link = linkTo(pg, CASJ_HREF);
-    await link.scrollIntoViewIfNeeded();
+    await scrollIntoView(link);
     const rested = await whilePaused(
       pg,
       async () => {

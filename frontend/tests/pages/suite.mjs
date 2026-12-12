@@ -203,7 +203,12 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
     setClock,
     waitQuiet,
     probe,
-    close: () => context.close(),
+    // Every test closes its page in a finally: whatever it held or set to fail at the fake
+    // data address is undone then, so a failing test leaves nothing for the next one.
+    close: async () => {
+      data.reset();
+      await context.close();
+    },
   };
 }
 
