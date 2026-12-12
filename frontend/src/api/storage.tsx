@@ -4,6 +4,7 @@ import pako from "pako";
 import { BUCKET_URL, CURR_YEAR } from "../constants";
 import { log } from "../utils";
 import { Fetched } from "./core/fetched";
+import type { Gate } from "./core/intent";
 import { Destination, readPageFirst } from "./core/pageReads";
 import { Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
@@ -107,13 +108,15 @@ export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Pr
 }
 
 // An intent read (intentReads.ts): the destination page's first reads, through the same
-// read function, memo and store as the page's own. Not tracked by the early-read handover:
-// they are not the shown page's first reads.
-export function startIntentRead(destination: Destination): Promise<unknown> {
+// read function, memo and store as the page's own, each file read through the gate that
+// bounds the requests in flight. Not tracked by the early-read handover: they are not the
+// shown page's first reads.
+export function startIntentRead(destination: Destination, gate: Gate): Promise<unknown> {
   const s = getStore();
   return readPageFirst(destination, {
     currYear: CURR_YEAR,
-    read: s.readFreshOrSettled,
+    read: <T,>(path: string, freshness: Freshness<T>) =>
+      gate(path, () => s.readFreshOrSettled<T>(path, freshness, { intent: true })),
     peek: s.peekStored,
     rehint: s.rehint,
   });

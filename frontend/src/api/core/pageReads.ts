@@ -110,8 +110,25 @@ export function readTeamPage(
   );
 }
 
+// The season a team page moves to when the team has no entry for the season asked
+// (pagesContent/team/main.tsx): the team's last season, when that is another one.
+export function lastSeasonOf(team: Fetched<TeamData>, year: number): number | null {
+  if (team.status !== "ok") return null;
+  const years = team.data.team_years ?? [];
+  const last = years.length ? Math.max(...years.map((ty) => ty.year)) : null;
+  return last && last !== year ? last : null;
+}
+
 // The reads a destination's page makes first, with nothing it does after a failed read.
-export function readPageFirst(d: Destination, deps: PageReadDeps): Promise<unknown> {
-  if (d.kind === "team") return readTeamPage(d.team, d.year, deps);
-  return readEventFile(d.kind === "match" ? d.event : d.key, deps.read);
+// A team page whose team has no entry for the season moves to its last season, by team/{n}
+// read settled (getTeam) and lastSeasonOf; the intent read follows it there.
+export async function readPageFirst(d: Destination, deps: PageReadDeps): Promise<unknown> {
+  if (d.kind !== "team") return readEventFile(d.kind === "match" ? d.event : d.key, deps.read);
+  const first = await readTeamPage(d.team, d.year, deps);
+  if (first.status !== "not_found") return first;
+  const team = await (
+    deps.readTeam ?? ((n: number, f: Freshness<TeamData>) => deps.read<TeamData>(paths.team(n), f))
+  )(d.team, SETTLED);
+  const next = lastSeasonOf(team, d.year);
+  return next ? readTeamPage(d.team, next, deps) : first;
 }

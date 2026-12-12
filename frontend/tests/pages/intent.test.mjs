@@ -1,23 +1,31 @@
 // Intent reads in the real export: a link the visitor is about to follow starts its page's
 // first reads. These show what the unit tests (tests/intentReads.test.mjs) cannot: that
 // the document's listeners see the real links Next renders, that the browser's pointer,
-// touch and click events reach them, and that the page then opened by the click finds its
-// data in the read function's memo and sends no request of its own.
+// touch, wheel, keyboard and click events reach them as the design says (scrolling and
+// quick tabbing start nothing), and that the page then opened by the click finds its data
+// in the read function's memo and sends no request of its own.
 //
-// Time: the page clock is paused while the pointer moves, so a dwell timer fires only when
-// the test moves the clock (runFor); no test waits out the dwell in real time.
+// Time: the page clock is paused while the pointer, touch or keyboard acts, so a dwell
+// timer fires only when the test moves the clock (runFor); no test waits out a dwell in
+// real time. Scrolling needs the browser to scroll and send its events, which takes a few
+// short real waits.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { INTENT_DWELL_MS } from "../../src/api/core/intent.ts";
+import { INTENT_DWELL_MS, INTENT_FOCUS_DWELL_MS } from "../../src/api/core/intent.ts";
 import { CASJ_TEAM, T0 } from "./makeFixtures.mjs";
-import { listed, suite } from "./suite.mjs";
+import { PHONE, listed, suite } from "./suite.mjs";
 
 const S = await suite();
 const k = (path, state = "A") => S.fx.keyOf(state, path);
 const LIMIT_MS = 5000;
+const LONG = 10 * INTENT_FOCUS_DWELL_MS;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CASJ_HREF = `/team/${CASJ_TEAM}/2024`;
+const CASJ_KEY = k(`team/${CASJ_TEAM}/2024`);
 
 const linkTo = (pg, href) => pg.page.locator(`a[href="${href}"]`).first();
+const stripped = (entries) => entries.map((e) => ({ ...e, path: e.path.replace(/\.bin$/, "") }));
 
 // Pauses the page clock (timers stop; events, requests and rendering go on).
 async function pause(pg) {
@@ -34,35 +42,64 @@ async function whilePaused(pg, act, moveMs = 0) {
   if (moveMs) await pg.context.clock.runFor(moveMs);
   await pg.context.clock.resume();
   await pg.waitQuiet();
-  return listed(S.data.since(mark).map((e) => ({ ...e, path: e.path.replace(/\.bin$/, "") })));
+  return listed(stripped(S.data.since(mark)));
 }
 
 // Moves the pointer onto a link in one step (no sweep over others on the way). The box is
 // taken before the clock pauses: actionability checks wait on animation frames.
-async function pointAt(pg, href) {
-  const link = linkTo(pg, href);
+async function pointAt(pg, link) {
   await link.scrollIntoViewIfNeeded();
+  // The scroll's own event arrives with a later frame; it would end the dwell that
+  // follows (a scroll is never intent).
+  await pg.page.evaluate(
+    () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())))
+  );
   const b = await link.boundingBox();
   return () => pg.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
 }
 
 async function hover(pg, href) {
-  return whilePaused(pg, await pointAt(pg, href), INTENT_DWELL_MS);
+  return whilePaused(pg, await pointAt(pg, linkTo(pg, href)), INTENT_DWELL_MS);
 }
+
+// A link added to the page at a fixed place, with the given attributes.
+async function inject(pg, attrs) {
+  await pg.page.evaluate((a) => {
+    document.getElementById("__intent_test")?.remove();
+    const el = document.createElement("a");
+    el.id = "__intent_test";
+    for (const [name, value] of Object.entries(a)) el.setAttribute(name, value);
+    el.textContent = "link";
+    el.style.cssText =
+      "position:fixed;left:600px;top:420px;width:200px;height:40px;z-index:99999;display:block;background:#fff";
+    document.body.append(el);
+  }, attrs);
+  return pg.page.locator("#__intent_test");
+}
+
+async function openQualMatches(pg) {
+  await pg.page.getByText("Qual Matches", { exact: true }).first().click();
+  await pg.page.waitForFunction(() => document.querySelectorAll('a[href^="/team/"]').length > 100);
+  await pg.waitQuiet();
+}
+
+// Moves the pointer away from every link, to a place no page puts one.
+const restAway = (pg) => pg.page.mouse.move(1278, 450);
 
 // The request-count table's intent cases: from a page, the pointer rests on a link for the
 // dwell, then clicks it. The destination's first reads go at the hover; the click sends
-// no data request before content drawn, and none after it.
+// no data request, before content drawn or after it (the new page drawn under the pointer
+// at rest starts none).
 const ROWS = [
   {
     id: "past-season team page",
     from: "/event/2024casj",
-    link: `/team/${CASJ_TEAM}/2024`,
-    intent: [k(`team/${CASJ_TEAM}/2024`)],
+    link: CASJ_HREF,
+    intent: [CASJ_KEY],
   },
   {
     id: "event page",
-    from: `/team/${CASJ_TEAM}/2024`,
+    from: CASJ_HREF,
     link: "/event/2024casj",
     intent: [k("event/2024casj")],
   },
@@ -85,11 +122,7 @@ for (const row of ROWS) {
       assert.deepEqual(await hover(pg, row.link), [...row.intent].sort(), `${row.id}: at the hover`);
       const moved = await pg.click(linkTo(pg, row.link), row.link);
       assert.deepEqual(listed(moved.before), [], `${row.id}: at the click, before content drawn`);
-      // After content drawn, the pointer still rests where it clicked, now perhaps on a
-      // link of the new page, whose own intent read may start: only the destination's
-      // files must not be asked again.
-      const again = listed(moved.after).filter((p) => row.intent.includes(p.replace(/ 404$/, "")));
-      assert.deepEqual(again, [], `${row.id}: at the click, after content drawn`);
+      assert.deepEqual(listed(moved.after), [], `${row.id}: at the click, after content drawn`);
     } finally {
       await pg.close();
     }
@@ -119,7 +152,7 @@ test("a sweep across links starts no request", async () => {
         for (const b of boxes) await pg.page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 3 });
         await pg.page.mouse.move(rest.x, rest.y, { steps: 3 });
       },
-      10 * INTENT_DWELL_MS
+      LONG
     );
     assert.deepEqual(requests, []);
   } finally {
@@ -127,23 +160,163 @@ test("a sweep across links starts no request", async () => {
   }
 });
 
-test("touch down starts the intent read", async () => {
+test("a wheel scroll with the pointer at rest over links starts no request", async () => {
   S.data.use("A");
   const pg = await S.open();
   try {
     await pg.load("/event/2024casj", { clock: T0 });
-    const key = `${k(`team/${CASJ_TEAM}/2024`)}.bin`;
+    await openQualMatches(pg);
+    const link = pg.page.locator('a[href^="/team/"]').filter({ visible: true }).nth(8);
+    await (await pointAt(pg, link))();
+    // The pointer rests on a link: that is intent, and its read may go.
+    await sleep(2 * INTENT_DWELL_MS);
+    await pg.waitQuiet();
+    const before = await link.evaluate((a) => a.getAttribute("href"));
+    const under = [];
+    // The clock runs here: the browser tells the page what came under the pointer only
+    // as its own time passes. Each step waits a few dwells, in which a dwell would fire.
+    const mark = S.data.mark();
+    for (let i = 0; i < 6; i++) {
+      await pg.page.mouse.wheel(0, 120);
+      await sleep(4 * INTENT_DWELL_MS);
+      under.push(
+        await pg.page.evaluate(() => document.querySelector("a:hover")?.getAttribute("href") ?? null)
+      );
+    }
+    await pg.waitQuiet();
+    const requests = listed(stripped(S.data.since(mark)));
+    assert.ok(
+      under.some((h) => h && h !== before),
+      `other links came under the pointer: ${under.join(" ")}`
+    );
+    assert.deepEqual(requests, []);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a touch scroll over a list of links starts no request", async () => {
+  S.data.use("A");
+  const pg = await S.open({ context: PHONE });
+  try {
+    await pg.load("/event/2024casj", { clock: T0 });
+    await openQualMatches(pg);
+    await pg.page.evaluate(() => window.scrollTo(0, 500));
+    const cdp = await pg.context.newCDPSession(pg.page);
+    const linkAt = (x, y) =>
+      pg.page.evaluate(({ x, y }) => !!document.elementFromPoint(x, y)?.closest('a[href^="/team/"]'), { x, y });
+    let onLink = 0;
+    const scrolledFrom = await pg.page.evaluate(() => window.scrollY);
+    const requests = await whilePaused(
+      pg,
+      async () => {
+        for (let g = 0; g < 6; g++) {
+          const x = 120 + (g % 3) * 60;
+          const y0 = 600;
+          if (await linkAt(x, y0)) onLink += 1;
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: y0 }] });
+          for (let i = 1; i <= 8; i++) {
+            await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y0 - i * 25 }] });
+            await sleep(16);
+          }
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await sleep(100);
+        }
+      },
+      LONG
+    );
+    assert.ok(onLink >= 3, `gestures that began on a link: ${onLink}`);
+    assert.ok((await pg.page.evaluate(() => window.scrollY)) > scrolledFrom, "the list scrolled");
+    assert.equal(new URL(pg.page.url()).pathname, "/event/2024casj");
+    assert.deepEqual(requests, []);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a tap on a link starts the intent read at its release", async () => {
+  S.data.use("A");
+  const pg = await S.open({ context: PHONE });
+  try {
+    await pg.load("/event/2024casj", { clock: T0 });
+    await openQualMatches(pg);
+    // The tap's click is stopped, so only the intent read can ask for the file.
+    await pg.page.evaluate(() =>
+      document.addEventListener("click", (e) => e.preventDefault(), { capture: true })
+    );
+    const link = pg.page.locator(`a[href^="/team/${CASJ_TEAM}"]`).filter({ visible: true }).first();
+    const href = await link.getAttribute("href");
+    assert.equal(href, CASJ_HREF);
+    await link.scrollIntoViewIfNeeded();
+    const b = await link.boundingBox();
+    const cdp = await pg.context.newCDPSession(pg.page);
     const requests = await whilePaused(pg, async () => {
-      // With the clock paused no dwell can fire: the press alone starts the read.
-      const arrived = S.data.received((p) => p === key, LIMIT_MS);
-      await linkTo(pg, `/team/${CASJ_TEAM}/2024`).dispatchEvent("pointerdown", {
-        pointerType: "touch",
-        isPrimary: true,
-        bubbles: true,
-      });
+      // With the clock paused no dwell can fire: the release alone starts the read.
+      const arrived = S.data.received((p) => p === `${CASJ_KEY}.bin`, LIMIT_MS);
+      const point = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       await arrived;
     });
-    assert.deepEqual(requests, [k(`team/${CASJ_TEAM}/2024`)]);
+    assert.deepEqual(requests, [CASJ_KEY]);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a touch held on a link for the dwell starts the intent read", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2024casj", { clock: T0 });
+    const link = linkTo(pg, CASJ_HREF);
+    await link.scrollIntoViewIfNeeded();
+    const held = await whilePaused(
+      pg,
+      () => link.dispatchEvent("pointerdown", { pointerType: "touch", isPrimary: true, bubbles: true }),
+      INTENT_DWELL_MS
+    );
+    assert.deepEqual(held, [CASJ_KEY]);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("keyboard focus resting on a link starts the intent read; tabbing quickly through links starts none", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2024casj", { clock: T0 });
+    const first = pg.page.locator('tbody a[href^="/team/"]').first();
+    await first.scrollIntoViewIfNeeded();
+    await restAway(pg);
+    const quick = await whilePaused(
+      pg,
+      async () => {
+        // Keyboard focus on the table's first team link, then Tab through the rest.
+        await pg.page.keyboard.press("Tab");
+        await first.evaluate((a) => a.focus());
+        for (let i = 0; i < 8; i++) {
+          await pg.context.clock.runFor(INTENT_FOCUS_DWELL_MS / 2);
+          await pg.page.keyboard.press("Tab");
+        }
+        await pg.page.evaluate(() => document.activeElement?.blur());
+      },
+      LONG
+    );
+    assert.deepEqual(quick, [], "tabbing quickly");
+    const link = linkTo(pg, CASJ_HREF);
+    await link.scrollIntoViewIfNeeded();
+    const rested = await whilePaused(
+      pg,
+      async () => {
+        await pg.page.keyboard.press("Tab");
+        await link.evaluate((a) => a.focus());
+        assert.ok(await link.evaluate((a) => a.matches(":focus-visible")), "focus shown");
+      },
+      INTENT_FOCUS_DWELL_MS
+    );
+    assert.deepEqual(rested, [CASJ_KEY], "focus resting on the link");
   } finally {
     await pg.close();
   }
@@ -160,22 +333,98 @@ test("save-data starts no request", async () => {
       })
     );
     await pg.load("/event/2024casj", { clock: T0 });
-    const href = `/team/${CASJ_TEAM}/2024`;
-    const link = linkTo(pg, href);
-    const point = await pointAt(pg, href);
+    const link = linkTo(pg, CASJ_HREF);
+    const point = await pointAt(pg, link);
     const requests = await whilePaused(
       pg,
       async () => {
         await point();
         await link.dispatchEvent("pointerdown", { pointerType: "touch", bubbles: true });
+        await pg.page.keyboard.press("Tab");
         await link.evaluate((a) => a.focus());
       },
-      10 * INTENT_DWELL_MS
+      LONG
     );
     assert.deepEqual(requests, [], "no intent read");
     // The page's own read is untouched.
-    const moved = await pg.click(link, href);
-    assert.deepEqual(listed(moved.before), [k(`team/${CASJ_TEAM}/2024`)]);
+    const moved = await pg.click(link, CASJ_HREF);
+    assert.deepEqual(listed(moved.before), [CASJ_KEY]);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("links to another origin, opening elsewhere or downloading start no request", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2024casj", { clock: T0 });
+    for (const attrs of [
+      { href: `http://127.0.0.2:6248${CASJ_HREF}` },
+      { href: CASJ_HREF, target: "_blank" },
+      { href: CASJ_HREF, download: "" },
+    ]) {
+      const link = await inject(pg, attrs);
+      await restAway(pg);
+      const requests = await whilePaused(pg, await pointAt(pg, link), LONG);
+      assert.deepEqual(requests, [], JSON.stringify(attrs));
+    }
+    // The same link, in the site and plain: its read goes.
+    const link = await inject(pg, { href: CASJ_HREF });
+    await restAway(pg);
+    assert.deepEqual(await whilePaused(pg, await pointAt(pg, link), LONG), [CASJ_KEY]);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a link to the page shown starts no request, also after its data's minute", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2027aaa", { clock: T0 });
+    // The fresh event file is past its minute: a read of it would ask the network.
+    await pg.setClock(T0 + 61_000);
+    for (const href of ["/match/2027aaa_qm1", "/event/2027aaa"]) {
+      const link = await inject(pg, { href });
+      await restAway(pg);
+      assert.deepEqual(await whilePaused(pg, await pointAt(pg, link), LONG), [], href);
+    }
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a click while its intent read is in flight does not inherit that read's failure", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2024casj", { clock: T0 });
+    const key = `${CASJ_KEY}.bin`;
+    // The intent read's request is answered 503, and only once the page has opened on it.
+    const mark = S.data.mark();
+    S.data.fail(key);
+    const release = S.data.hold(key);
+    const point = await pointAt(pg, linkTo(pg, CASJ_HREF));
+    const sent = S.data.received((p) => p === key, LIMIT_MS);
+    await pause(pg);
+    await point();
+    await pg.context.clock.runFor(INTENT_DWELL_MS);
+    await pg.context.clock.resume();
+    await sent;
+    const moving = pg.click(linkTo(pg, CASJ_HREF), CASJ_HREF);
+    await pg.page.waitForFunction((h) => location.pathname === h, CASJ_HREF, { timeout: LIMIT_MS });
+    // The page's own read starts on the destination page and shares the request in flight.
+    await sleep(300);
+    release();
+    const moved = await moving;
+    const answers = S.data
+      .since(mark)
+      .filter((e) => e.path === key).map((e) => e.status);
+    assert.deepEqual(answers, [503, 200], "the page read again after the shared read failed");
+    assert.deepEqual(listed(moved.before), [CASJ_KEY]);
+    const texts = (await pg.probe()).texts.map((x) => x.text);
+    assert.ok(!texts.some((x) => x.includes("Could not load")), "the status line was not shown");
   } finally {
     await pg.close();
   }
@@ -186,18 +435,18 @@ test("a failed intent read still leaves a working page", async () => {
   const pg = await S.open();
   try {
     await pg.load("/event/2024casj", { clock: T0 });
-    const href = `/team/${CASJ_TEAM}/2024`;
-    const key = k(`team/${CASJ_TEAM}/2024`);
-    S.data.fail(`${key}.bin`);
-    const intent = await hover(pg, href);
-    assert.deepEqual(intent, [key], "the intent read was made");
-    assert.equal(S.data.log.findLast((e) => e.path === `${key}.bin`).status, 503);
+    S.data.fail(`${CASJ_KEY}.bin`);
+    const intent = await hover(pg, CASJ_HREF);
+    assert.deepEqual(intent, [CASJ_KEY], "the intent read was made");
+    assert.equal(S.data.log.findLast((e) => e.path === `${CASJ_KEY}.bin`).status, 503);
     // The page's own read asks again, and the page draws its data.
-    const moved = await pg.click(linkTo(pg, href), href);
-    assert.deepEqual(listed(moved.before), [key]);
+    const moved = await pg.click(linkTo(pg, CASJ_HREF), CASJ_HREF);
+    assert.deepEqual(listed(moved.before), [CASJ_KEY]);
     const texts = (await pg.probe()).texts.map((x) => x.text);
-    assert.ok(!texts.some((x) => x.includes("Could not load")), "the status line was shown");
+    assert.ok(!texts.some((x) => x.includes("Could not load")), "the status line was not shown");
   } finally {
     await pg.close();
   }
 });
+
+

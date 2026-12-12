@@ -101,7 +101,8 @@ export type StoreDeps = {
 };
 
 type Answer = { result: Fetched<unknown>; fetchedAt: number };
-type MemoEntry = { promise: Promise<Answer>; done: Answer | null };
+// intent: started by an intent read.
+type MemoEntry = { promise: Promise<Answer>; done: Answer | null; intent: boolean };
 
 export function windowsOf<T>(freshness: Freshness<T>, data: T): UnsettledWindow[] | null {
   if (freshness.kind === "given") return freshness.windows;
@@ -324,12 +325,27 @@ export function makeStore(deps: StoreDeps) {
     return t < currentUntil(windowsOf(freshness, result.data as T), fetchedAt, t);
   }
 
-  function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Promise<Fetched<T>> {
+  // opts.intent: an intent read (core/intent.ts). A page read that shares an intent read
+  // still in flight does not inherit its failure: when it fails, the page reads again at
+  // once (the failed entry has left the memo by then), and only that read's failure is
+  // the page's.
+  function readFreshOrSettled<T>(
+    path: string,
+    freshness: Freshness<T>,
+    opts?: { intent?: boolean }
+  ): Promise<Fetched<T>> {
     const hit = memo.get(path);
     if (hit && memoValid(hit, freshness)) {
+      if (hit.intent && !hit.done && !opts?.intent) {
+        return hit.promise.then((a) =>
+          a.result.status === "ok"
+            ? (a.result as Fetched<T>)
+            : readFreshOrSettled<T>(path, freshness)
+        );
+      }
       return hit.promise.then((a) => a.result as Fetched<T>);
     }
-    const entry: MemoEntry = { promise: load(path, freshness), done: null };
+    const entry: MemoEntry = { promise: load(path, freshness), done: null, intent: !!opts?.intent };
     memo.set(path, entry);
     entry.promise.then(
       (a) => {

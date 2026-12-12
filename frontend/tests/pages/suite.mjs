@@ -58,11 +58,17 @@ async function start() {
   return { fx, data, site, browser, open: (opts) => openPage({ data, site, browser }, opts) };
 }
 
+// A phone: a narrow touch screen.
+export const PHONE = { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true };
+
 // A new browser context (an empty store, an empty HTTP cache) with one page. Requests to any
 // address other than the two fakes cannot leave the container (no name resolves) and are
-// recorded in `outside`.
-async function openPage({ data, site, browser }) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+// recorded in `outside`. `context`: options of the browser context (PHONE).
+async function openPage({ data, site, browser }, { context: contextOptions } = {}) {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    ...contextOptions,
+  });
   const outside = [];
   let pageRequests = [];
   let drawnAt = null;

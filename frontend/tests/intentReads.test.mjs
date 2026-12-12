@@ -1,6 +1,7 @@
 // Intent reads: the intent detection with a clock the test moves (no real waits), the
-// address-to-destination rule, and the one function per page kind that both a page and an
-// intent read use, run against the real read function with a fake reader.
+// bound on requests, the address-to-destination rule, and the one function per page kind
+// that both a page and an intent read use, run against the real read function with a fake
+// reader.
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -9,17 +10,21 @@ import { test } from "node:test";
 import { FRESH_MS } from "../src/api/core/freshness.ts";
 import {
   INTENT_DWELL_MS,
-  INTENT_MAX_IN_FLIGHT,
+  INTENT_FOCUS_DWELL_MS,
+  INTENT_MAX_REQUESTS,
+  inSiteLinkPath,
   makeIntentReads,
 } from "../src/api/core/intent.ts";
 import {
   destinationKey,
   destinationOf,
+  lastSeasonOf,
   readEventFile,
   readPageFirst,
   readTeamPage,
   teamPageYear,
 } from "../src/api/core/pageReads.ts";
+import { maxRequests } from "../src/api/core/paths.ts";
 import { makeStore } from "../src/api/core/store.ts";
 
 const CURR = 2027;
@@ -29,12 +34,24 @@ const tick = () => new Promise((r) => setImmediate(r));
 
 // --- intent detection ---------------------------------------------------------------
 
-// A clock and timers the test moves; reads that answer when the test says.
-function intents({ shown = "/event/2024casj", connection = null } = {}) {
+// A clock and timers the test moves. Each intent read asks its destination's files through
+// the gate, one at a time as given by `files`, and each file read answers when the test
+// says.
+const filesOf = (key) => {
+  const team = /^team\/(\d+)\/(\d{4})$/.exec(key);
+  if (team && Number(team[2]) === CURR) return [[`team_years/${CURR}.part=0`, `team/${team[1]}`], ["event/2027aaa", "event/2027bbb", "event/2027ccc"]];
+  return [[key]];
+};
+
+function intents({ shown = "/event/2024casj", connection = null, read } = {}) {
   const clock = { t: T0 };
   let timers = [];
   const reads = [];
-  const pending = [];
+  const files = []; // { path, resolve, reject }
+  const warnings = [];
+  const asked = [];
+  let inFlight = 0;
+  let most = 0;
   const intent = makeIntentReads({
     currYear: CURR,
     now: () => clock.t,
@@ -46,10 +63,28 @@ function intents({ shown = "/event/2024casj", connection = null } = {}) {
     clearTimer: (h) => (timers = timers.filter((x) => x !== h)),
     shownPath: () => shown,
     connection: () => connection,
-    read: (dest) => {
-      reads.push(destinationKey(dest));
-      return new Promise((resolve, reject) => pending.push({ resolve, reject }));
-    },
+    warn: (message, error) => warnings.push([message, error]),
+    read:
+      read ??
+      (async (dest, gate) => {
+        const key = destinationKey(dest);
+        reads.push(key);
+        for (const stage of filesOf(key)) {
+          await Promise.all(
+            stage.map((path) =>
+              gate(path, () => {
+                asked.push(path);
+                inFlight += maxRequests(path, CURR, clock.t);
+                most = Math.max(most, inFlight);
+                return new Promise((resolve, reject) => files.push({ path, resolve, reject })).finally(
+                  () => (inFlight -= maxRequests(path, CURR, clock.t))
+                );
+              })
+            )
+          );
+        }
+        return { status: "ok" };
+      }),
   });
   const advance = (ms) => {
     const until = clock.t + ms;
@@ -62,7 +97,27 @@ function intents({ shown = "/event/2024casj", connection = null } = {}) {
     }
     clock.t = until;
   };
-  return { intent, reads, pending, clock, advance, timers: () => timers };
+  // Answers every file read asked so far, and those they lead to, until none is left.
+  const answerAll = async () => {
+    for (let i = 0; i < 20; i++) {
+      await tick();
+      const open = files.splice(0);
+      if (!open.length) return;
+      open.forEach((f) => f.resolve({ status: "ok" }));
+    }
+  };
+  return {
+    intent,
+    reads,
+    files,
+    warnings,
+    clock,
+    advance,
+    answerAll,
+    asked: () => asked,
+    most: () => most,
+    timers: () => timers,
+  };
 }
 
 test("a pointer resting for the dwell starts the intent read", () => {
@@ -88,55 +143,106 @@ test("a sweep across links starts nothing", () => {
   w.advance(10 * INTENT_DWELL_MS);
   assert.deepEqual(w.reads, []);
   assert.deepEqual(w.timers(), []);
-  // A link merely in view is not intent: nothing but hover, press and focus starts a read.
-  assert.deepEqual(Object.keys(w.intent).sort(), ["focus", "hover", "press"]);
+  // A link merely in view is not intent: only hover, press and focus start a read.
+  assert.deepEqual(Object.keys(w.intent).sort(), ["fault", "focus", "hover", "press"]);
 });
 
-test("pointer down and keyboard focus start at once", async () => {
+test("a press starts at once; a press while the dwell runs starts the read once", async () => {
   const w = intents();
   w.intent.press("/event/2027aaa");
   assert.deepEqual(w.reads, ["event/2027aaa"]);
-  w.intent.focus("/team/254");
-  assert.deepEqual(w.reads, ["event/2027aaa", "team/254/2027"]);
-  // A press while the dwell runs starts the read once.
-  w.pending.forEach((p) => p.resolve());
-  await tick();
   w.intent.hover("/team/604/2024");
   w.intent.press("/team/604/2024");
   w.advance(INTENT_DWELL_MS);
-  assert.deepEqual(w.reads.slice(2), ["team/604/2024"]);
+  assert.deepEqual(w.reads, ["event/2027aaa", "team/604/2024"]);
+});
+
+test("keyboard focus starts the read after the focus dwell; leaving earlier starts nothing", () => {
+  assert.ok(INTENT_FOCUS_DWELL_MS > INTENT_DWELL_MS);
+  const w = intents();
+  w.intent.focus("/team/254/2024");
+  w.advance(INTENT_FOCUS_DWELL_MS - 1);
+  assert.deepEqual(w.reads, []);
+  w.advance(1);
+  assert.deepEqual(w.reads, ["team/254/2024"]);
+});
+
+test("tabbing quickly through links starts nothing", () => {
+  const w = intents();
+  for (const team of [254, 604, 1678, 971, 6238, 118]) {
+    w.intent.focus(`/team/${team}/2024`);
+    w.advance(200);
+  }
+  w.intent.focus(null);
+  w.advance(10 * INTENT_FOCUS_DWELL_MS);
+  assert.deepEqual(w.reads, []);
+  // The pointer and the focus keep their own dwell: one does not cancel the other.
+  w.intent.focus("/team/1/2024");
+  w.intent.hover("/team/2/2024");
+  w.intent.hover(null);
+  w.advance(INTENT_FOCUS_DWELL_MS);
+  assert.deepEqual(w.reads, ["team/1/2024"]);
 });
 
 test("one intent read per destination per store lifetime", async () => {
   const w = intents();
   w.intent.press("/team/254/2024");
-  w.pending[0].resolve();
-  await tick();
+  await w.answerAll();
   w.intent.press("/team/254/2024");
   w.intent.focus("/team/254/2024");
+  w.advance(INTENT_FOCUS_DWELL_MS);
   assert.deepEqual(w.reads, ["team/254/2024"]);
   // A match page reads its event's file: the same destination as the event page.
   w.intent.press("/event/2024cada");
   w.intent.press("/match/2024cada_qm4");
   assert.deepEqual(w.reads, ["team/254/2024", "event/2024cada"]);
+  await w.answerAll();
   w.advance(FRESH_MS);
   w.intent.press("/team/254/2024");
   assert.deepEqual(w.reads.at(-1), "team/254/2024");
   assert.equal(w.reads.length, 3);
 });
 
-test("at most two in flight", async () => {
-  assert.equal(INTENT_MAX_IN_FLIGHT, 2);
+test("maxRequests: the most requests a read's address can send", () => {
+  // A live copy: one. A probed event of a live year: the live copy, the index, the file.
+  assert.equal(maxRequests(`team_years/${CURR}.part=0`, CURR, T0), 1);
+  assert.equal(maxRequests("event/2027aaa", CURR, T0), 3);
+  // Through the index: the index and the file; team files also their team part file.
+  assert.equal(maxRequests("event/2024casj", CURR, T0), 2);
+  assert.equal(maxRequests("team/254/2024", CURR, T0), 3);
+  assert.equal(maxRequests("team/254", CURR, T0), 3);
+});
+
+test("the bound counts requests: two past-season team links fill it, a third starts nothing", async () => {
+  assert.equal(INTENT_MAX_REQUESTS, 6);
   const w = intents();
   w.intent.press("/team/1/2024");
   w.intent.press("/team/2/2024");
   w.intent.press("/team/3/2024");
   assert.deepEqual(w.reads, ["team/1/2024", "team/2/2024"]);
-  w.pending[0].resolve();
-  await tick();
+  assert.equal(w.most(), 6);
+  await w.answerAll();
   // The dropped intent was not recorded: a new intent for it starts now.
   w.intent.press("/team/3/2024");
   assert.deepEqual(w.reads, ["team/1/2024", "team/2/2024", "team/3/2024"]);
+});
+
+test("a current-season team page's event files wait for room; never more than the bound in flight", async () => {
+  const w = intents({ shown: "/" });
+  w.intent.press("/team/254");
+  w.intent.press("/event/2024casj");
+  await w.answerAll();
+  // Every file read of both intent reads ran, and the requests in flight never passed 6.
+  assert.deepEqual(w.reads, ["team/254/2027", "event/2024casj"]);
+  assert.deepEqual(w.asked().sort(), [
+    "event/2024casj",
+    "event/2027aaa",
+    "event/2027bbb",
+    "event/2027ccc",
+    "team/254",
+    `team_years/${CURR}.part=0`,
+  ]);
+  assert.ok(w.most() <= INTENT_MAX_REQUESTS, `most in flight ${w.most()}`);
 });
 
 test("save-data and slow connections start none", () => {
@@ -144,7 +250,8 @@ test("save-data and slow connections start none", () => {
     const w = intents({ connection });
     w.intent.press("/team/254/2024");
     w.intent.hover("/event/2024casj");
-    w.advance(INTENT_DWELL_MS);
+    w.intent.focus("/event/2024cada");
+    w.advance(INTENT_FOCUS_DWELL_MS);
     assert.deepEqual(w.reads, [], JSON.stringify(connection));
   }
   const w = intents({ connection: { saveData: false, effectiveType: "3g" } });
@@ -165,16 +272,36 @@ test("the page already shown starts none", () => {
   assert.deepEqual(m.reads, []);
 });
 
-test("a failed intent read is dropped silently and frees its place", async () => {
+test("a failed network read is silent and frees its place", async () => {
   const w = intents();
   w.intent.press("/team/1/2024");
   w.intent.press("/team/2/2024");
-  w.pending[0].reject(new Error("offline"));
-  w.pending[1].resolve({ status: "missing", path: "team/2/2024" });
-  await tick();
+  w.files.forEach((f) => f.resolve({ status: "missing", path: f.path }));
+  await w.answerAll();
   w.intent.press("/team/3/2024");
   w.intent.press("/team/4/2024");
   assert.deepEqual(w.reads.slice(2), ["team/3/2024", "team/4/2024"]);
+  assert.deepEqual(w.warnings, []);
+});
+
+test("an unexpected error in the intent path is reported once per visit", async () => {
+  let n = 0;
+  const w = intents({
+    read: (dest) => {
+      n += 1;
+      if (n === 1) throw new Error("thrown");
+      return Promise.reject(new Error(`rejected ${destinationKey(dest)}`));
+    },
+  });
+  w.intent.press("/team/1/2024");
+  w.intent.press("/team/2/2024");
+  w.intent.press("/team/3/2024");
+  await tick();
+  w.intent.fault(new Error("from a listener"));
+  assert.equal(n, 3);
+  assert.equal(w.warnings.length, 1);
+  assert.match(w.warnings[0][0], /Intent reads/);
+  assert.equal(w.warnings[0][1].message, "thrown");
 });
 
 test("addresses that show no data page start nothing", () => {
@@ -183,6 +310,16 @@ test("addresses that show no data page start nothing", () => {
     w.intent.press(path);
   }
   assert.deepEqual(w.reads, []);
+});
+
+test("inSiteLinkPath: another origin, a link that opens elsewhere or a download is no in-site link", () => {
+  const site = "https://site.example";
+  const link = (o) => ({ origin: site, target: "", download: false, pathname: "/team/254/2024", ...o });
+  assert.equal(inSiteLinkPath(link({}), site), "/team/254/2024");
+  assert.equal(inSiteLinkPath(link({ target: "_self" }), site), "/team/254/2024");
+  assert.equal(inSiteLinkPath(link({ origin: "https://other.example" }), site), null);
+  assert.equal(inSiteLinkPath(link({ target: "_blank" }), site), null);
+  assert.equal(inSiteLinkPath(link({ download: true }), site), null);
 });
 
 // --- destinations -------------------------------------------------------------------
@@ -209,6 +346,14 @@ test("destinationOf: the page each address shows", () => {
   assert.equal(teamPageYear("2024", CURR), 2024);
 });
 
+test("lastSeasonOf: the season a team page moves to when the team has no entry for the one asked", () => {
+  const team = (years) => ({ status: "ok", data: { team: { team: 1 }, team_years: years.map((year) => ({ year })) } });
+  assert.equal(lastSeasonOf(team([2019, 2024, 2022]), CURR), 2024);
+  assert.equal(lastSeasonOf(team([2024]), 2024), null);
+  assert.equal(lastSeasonOf(team([]), CURR), null);
+  assert.equal(lastSeasonOf({ status: "missing", path: "team/1" }, CURR), null);
+});
+
 // --- one source of truth, through the real read function -----------------------------
 
 const OPEN = [[T0 - 2 * H, T0 + 100 * H]];
@@ -221,12 +366,15 @@ const eventFile = (key, start, end) => ({
 });
 
 // The real store over a fake reader that records each network read and answers from maps.
+// A held key answers when released; a failing key answers missing once.
 function world() {
   const calls = [];
   const index = new Map();
   const live = new Map();
   const failOnce = new Set();
-  const answer = (key, map, path) => {
+  const holds = new Map();
+  const answer = async (key, map, path) => {
+    if (holds.has(key)) await holds.get(key);
     if (failOnce.delete(key)) return { status: "missing", path };
     const v = map.get(path);
     return v === undefined ? { status: "missing", path } : { status: "ok", data: structuredClone(v) };
@@ -234,7 +382,7 @@ function world() {
   const reader = {
     readWithAddress: async (p) => {
       calls.push(`read ${p}`);
-      return { result: answer(`read ${p}`, index, p), address: `${p}@1` };
+      return { result: await answer(`read ${p}`, index, p), address: `${p}@1` };
     },
     resolve: async (p) => `${p}@1`,
     readLive: async (p) => {
@@ -243,8 +391,8 @@ function world() {
     },
     readProbe: async (p) => {
       calls.push(`probe ${p}`);
-      const l = answer(`probe ${p}`, live, p);
-      return l.status === "ok" ? { result: l, address: null } : { result: answer(`probe ${p}`, index, p), address: `${p}@1` };
+      const l = await answer(`probe ${p}`, live, p);
+      return l.status === "ok" ? { result: l, address: null } : { result: await answer(`probe ${p}`, index, p), address: `${p}@1` };
     },
     manifest: async () => ({}),
     prefetch: async () => undefined,
@@ -263,13 +411,23 @@ function world() {
     currYear: CURR,
     idle: () => undefined,
   });
+  // The page's deps, and an intent read's: the same functions, its reads marked intent.
   const deps = {
     currYear: CURR,
     read: (p, f) => store.readFreshOrSettled(p, f),
     peek: (p) => store.peekStored(p),
     rehint: (p, f) => store.rehint(p, f),
   };
-  return { calls, index, live, failOnce, deps };
+  const intentDeps = { ...deps, read: (p, f) => store.readFreshOrSettled(p, f, { intent: true }) };
+  const hold = (key) => {
+    let release;
+    holds.set(key, new Promise((r) => (release = r)));
+    return () => {
+      holds.delete(key);
+      release();
+    };
+  };
+  return { calls, index, live, failOnce, deps, intentDeps, hold };
 }
 
 function fill(w) {
@@ -285,6 +443,18 @@ function fill(w) {
   w.index.set("team/254", { team: { team: 254, name: "Cheesy Poofs" }, team_years: [{ year: CURR }] });
   w.live.set("event/2027aaa", eventFile("2027aaa", "2027-03-05", "2027-03-07"));
   w.index.set("event/2027bbb", eventFile("2027bbb", "2027-02-01", "2027-02-03"));
+  // Team 604 has no row in the current season part: its page moves to its last season.
+  w.index.set("team/604", { team: { team: 604 }, team_years: [{ year: 2019 }, { year: 2024 }] });
+  w.index.set("team/604/2024", { team: { team: 604 }, team_year: { team: 604, year: 2024 } });
+}
+
+// The page's own steps for a team page, as pagesContent/team/main.tsx takes them: its
+// season, and on not_found team/{n} (settled) and the season lastSeasonOf names.
+async function teamPageSteps(w, team, year) {
+  const first = await readTeamPage(team, year, w.deps);
+  if (first.status !== "not_found") return first;
+  const next = lastSeasonOf(await w.deps.read(`team/${team}`, { kind: "given", windows: [] }), year);
+  return next ? readTeamPage(team, next, w.deps) : first;
 }
 
 test("an intent read and then the page's own read make each request once", async () => {
@@ -295,17 +465,20 @@ test("an intent read and then the page's own read make each request once", async
     // The current season: the season part and team/{n} together, then the row's event
     // files (the second stage), each at the address its window gives.
     ["/team/254", ["live team_years/2027.part=0", "read team/254", "live event/2027aaa", "read event/2027bbb"]],
+    // No row this season: the page moves to the team's last season, and so does the
+    // intent read.
+    ["/team/604", ["live team_years/2027.part=0", "read team/604", "read team/604/2024"]],
   ]) {
     const w = world();
     fill(w);
     const dest = destinationOf(address, CURR);
-    await readPageFirst(dest, w.deps);
+    await readPageFirst(dest, w.intentDeps);
     await tick();
     assert.deepEqual([...w.calls].sort(), [...expected].sort(), `${address}: intent read`);
-    // The page opens: its own reads, by the same function, ask the network for nothing.
+    // The page opens: its own reads, by the same functions, ask the network for nothing.
     const page =
       dest.kind === "team"
-        ? await readTeamPage(dest.team, dest.year, w.deps)
+        ? await teamPageSteps(w, dest.team, dest.year)
         : await readEventFile(dest.kind === "match" ? dest.event : dest.key, w.deps.read);
     assert.equal(page.status, "ok", address);
     assert.deepEqual([...w.calls].sort(), [...expected].sort(), `${address}: page read`);
@@ -316,17 +489,40 @@ test("an intent read still in flight is shared by the page's own read", async ()
   const w = world();
   fill(w);
   const dest = destinationOf("/team/254/2024", CURR);
-  const intent = readPageFirst(dest, w.deps);
+  const intent = readPageFirst(dest, w.intentDeps);
   const page = readTeamPage(254, 2024, w.deps);
   await Promise.all([intent, page]);
   assert.deepEqual(w.calls, ["read team/254/2024"]);
+});
+
+test("a page read sharing an intent read that fails makes its own request at once", async () => {
+  const w = world();
+  fill(w);
+  w.failOnce.add("read team/254/2024");
+  const release = w.hold("read team/254/2024");
+  const intent = readPageFirst(destinationOf("/team/254/2024", CURR), w.intentDeps);
+  await tick();
+  const page = readTeamPage(254, 2024, w.deps);
+  await tick();
+  assert.deepEqual(w.calls, ["read team/254/2024"], "the page shares the request in flight");
+  release();
+  assert.equal((await intent).status, "missing");
+  assert.equal((await page).status, "ok");
+  assert.deepEqual(w.calls, ["read team/254/2024", "read team/254/2024"]);
+  // A page read that shares a failing page read gets its failure, as before.
+  const v = world();
+  fill(v);
+  v.failOnce.add("read event/2024casj");
+  const [a, b] = await Promise.all([readEventFile("2024casj", v.deps.read), readEventFile("2024casj", v.deps.read)]);
+  assert.deepEqual([a.status, b.status], ["missing", "missing"]);
+  assert.deepEqual(v.calls, ["read event/2024casj"]);
 });
 
 test("a failed intent read leaves the page's own read to read again", async () => {
   const w = world();
   fill(w);
   w.failOnce.add("read team/254/2024");
-  const intent = await readPageFirst(destinationOf("/team/254/2024", CURR), w.deps);
+  const intent = await readPageFirst(destinationOf("/team/254/2024", CURR), w.intentDeps);
   assert.equal(intent.status, "missing");
   // The intent read asks nothing more to explain the failure (no team/{n}, no lists).
   assert.deepEqual(w.calls, ["read team/254/2024"]);
@@ -359,6 +555,7 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   assert.match(text("pages/team/[team]/[year].tsx"), /teamPageYear\(/);
   assert.match(text("pages/team/[team]/index.tsx"), /teamPageYear\(/);
   assert.match(text("pagesContent/team/main.tsx"), /teamPageReadable\(/);
-  assert.match(text("api/intentReads.ts"), /destinationOf|makeIntentReads/);
-  assert.match(text("api/storage.tsx"), /readPageFirst\(/);
+  assert.match(text("pagesContent/team/main.tsx"), /lastSeasonOf\(/);
+  assert.match(text("api/intentReads.ts"), /makeIntentReads\(\{[\s\S]*read: startIntentRead/);
+  assert.match(text("api/storage.tsx"), /export function startIntentRead[\s\S]*?readPageFirst\(/);
 });

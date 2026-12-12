@@ -174,20 +174,24 @@ digits get no early read. The route table is written once, as compact ES5 text, 
 `earlyRequests` runs the same text in tests.
 
 **Intent reads.** When a visitor shows intent to follow an in-site link to a team, event
-or match page (the pointer resting on it for 80 ms, pointer or touch down, or keyboard
-focus; never a link merely in view), the destination page's first reads start
+or match page (a mouse or pen resting on it for 80 ms or pressing it, a touch held 80 ms or
+a tap's release, keyboard focus shown as focused resting 300 ms; never scrolling, a quick
+Tab or a link merely in view), the destination page's first reads start
 (`src/api/core/intent.ts`, listeners in `src/api/intentReads.ts` installed by `_app.tsx`).
 What a page reads first for an address is one function per page kind in
 `src/api/core/pageReads.ts` (`destinationOf`, `readTeamPage`, `readEventFile`,
 `readPageFirst`): `getTeamYear` and `getEvent` call them and so do intent reads, so a
 change to a page's first reads goes there and nowhere else (`tests/intentReads.test.mjs`
 fails on a fetcher that decides its reads elsewhere). Intent reads go through
-`readFreshOrSettled` with the page's own freshness, so the page then opens on the memo
-entry; a failed one leaves no entry and the page reads as before. They leave out what a
-page does after a failed first read (`teams/all`, `events/all`, `readNow`). Bounds: one
-per destination per minute, two in flight, none under save-data or a 2g connection, none
-for the page shown. The current-season team page's event files come with them (the second
-stage, started when the season part arrives). Design:
+`readFreshOrSettled` with the page's own freshness and `{ intent: true }`, so the page then
+opens on the memo entry; a page read sharing a failing intent read reads again at once. A
+team with no current-season row is followed to its last season (`lastSeasonOf`, shared
+with the team page). They leave out what a page does after a failed first read
+(`teams/all`, `events/all`, `readNow`). Bounds: one per destination per minute, at most 6
+requests in flight by `maxRequests` (`core/paths.ts`), none under save-data or a 2g
+connection (only where `navigator.connection` exists), none for the page shown. The
+current-season team page's event files come with them (the second stage). A fault other
+than a failed network read is reported once with `console.warn`. Design:
 [intent reads](../docs/superpowers/specs/2026-12-12-intent-reads-design.md).
 
 The current-season team page (`src/api/core/teamYear.ts`) reads its season part

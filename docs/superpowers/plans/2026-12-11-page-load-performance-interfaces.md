@@ -273,7 +273,7 @@ export function readFixed<T>(path: string, opts?: { revalidate?: boolean }): Pro
 export function iconSheetUrl(sheetKey: string): string;        // `${BUCKET_URL}/${sheetKey}.webp`
 export function readImageBlob(url: string): Promise<Blob | null>;
 export function earlyHead(): { preconnect: string; script: string };   // for _document.tsx
-export function startIntentRead(destination: Destination): Promise<unknown>; // intent reads
+export function startIntentRead(destination: Destination, gate: Gate): Promise<unknown>; // intent reads
 ```
 
 **Intent reads** (design: [intent reads](../specs/2026-12-12-intent-reads-design.md)).
@@ -284,10 +284,16 @@ match page), `readTeamPage(team, year, deps)`, `readEventFile(key, read)` and
 `startIntentRead`, which reads through `readFreshOrSettled` with the page's own freshness
 and is not tracked by the early-read handover. An intent read leaves out only what a page
 does after a failed first read (`teams/all`, `events/all`, `readNow` of `team/{n}`).
-`src/api/core/intent.ts` starts one when the pointer rests on an in-site link for
-`INTENT_DWELL_MS` (80), on pointer or touch down, or on keyboard focus; at most one per
-destination per `FRESH_MS`, at most `INTENT_MAX_IN_FLIGHT` (2) at once, none under
-`saveData` or an `effectiveType` of `2g` or `slow-2g`, none for the page shown.
+`src/api/core/intent.ts` starts one when a mouse or pen rests on an in-site link for
+`INTENT_DWELL_MS` (80) or presses it, a touch is held there as long or released (a tap),
+or keyboard focus shown as focused rests there for `INTENT_FOCUS_DWELL_MS` (300); never on
+scrolling. At most one per destination per `FRESH_MS`; at most `INTENT_MAX_REQUESTS` (6)
+requests in flight, each file read counted by `maxRequests(path, currYear, now)`
+(`core/paths.ts`); none under `saveData` or an `effectiveType` of `2g` or `slow-2g`; none
+for the page shown. `readFreshOrSettled(path, freshness, { intent: true })` marks the memo
+entry, and a page read sharing it reads again at once if it fails. A team page's move to
+the team's last season is `lastSeasonOf`, followed by intent reads too. A fault other than
+a failed network read is reported once per visit with `console.warn`.
 `src/api/intentReads.ts` listens on the document, installed by `_app.tsx`.
 
 `readFreshOrSettled` order: the in-memory memo (kept while `now < current until`); then
