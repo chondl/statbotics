@@ -1,9 +1,12 @@
 // The reader of prepared files (contract 4.1). Every page read goes through it, and
 // it reaches only the bucket: there is no fallback to the server.
-// Import-free, erasable TypeScript: type-only imports are erased, and every
-// dependency comes in as an argument.
+// Erasable TypeScript: type-only imports are erased, the one value import is the
+// import-free resolve.ts by its .ts path, and every other dependency comes in as an
+// argument.
 import type { Fetched } from "./fetched";
 import type { ManifestJson, ResolveDeps, Resolved, TeamPart } from "./resolve";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { liveKey } from "./resolve.ts";
 
 export const INDEX_KEY = "manifest";
 export const INDEX_TTL_MS = 60 * 1000;
@@ -30,7 +33,13 @@ export type ReaderDeps = {
 
 export type Reader = {
   read<T>(path: string): Promise<Fetched<T>>;
+  // The file's live copy at its fixed address, asked with cache "no-cache"; missing on
+  // any answer but 200.
+  readLive<T>(path: string): Promise<Fetched<T>>;
   readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>>;
+  // Resolves the path through the index and loads its bytes into the browser's cache;
+  // nothing is inflated or parsed.
+  prefetch(path: string): Promise<void>;
   manifest(): Promise<ManifestJson | null>;
   isLiveYear(y: number): Promise<boolean>;
 };
@@ -84,15 +93,21 @@ export function makeReader(deps: ReaderDeps): Reader {
     return parts[url];
   }
 
-  async function readOnce<T>(path: string): Promise<Fetched<T>> {
+  // The URL of a logical path through the index (and its team part), or null.
+  async function resolveUrl(path: string): Promise<string | null> {
     const m = await manifest();
     let r = deps.resolvePath(path, m, null, resolveDeps);
     if (r.kind === "need_part" && m) {
       const part = await teamPart(m, r.start);
       r = part ? deps.resolvePath(path, m, part, resolveDeps) : { kind: "missing" };
     }
-    if (r.kind !== "url") return { status: "missing", path };
-    const data = await getJson<T>(r.url, false);
+    return r.kind === "url" ? r.url : null;
+  }
+
+  async function readOnce<T>(path: string): Promise<Fetched<T>> {
+    const url = await resolveUrl(path);
+    if (!url) return { status: "missing", path };
+    const data = await getJson<T>(url, false);
     return data === null ? { status: "missing", path } : { status: "ok", data };
   }
 
@@ -108,6 +123,23 @@ export function makeReader(deps: ReaderDeps): Reader {
   return {
     read<T>(path: string) {
       return dedupe<T>(`read:${path}`, () => readOnce<T>(path));
+    },
+    readLive<T>(path: string) {
+      return dedupe<T>(`live:${path}`, async () => {
+        const data = await getJson<T>(`${deps.bucketUrl}/${liveKey(path)}.bin`, true);
+        return data === null ? { status: "missing", path } : { status: "ok", data };
+      });
+    },
+    async prefetch(path: string) {
+      const url = await resolveUrl(path);
+      if (!url) return;
+      try {
+        // Reading the body puts the bytes in the browser's cache; they are not inflated.
+        const res = await deps.fetch(url);
+        if (res.ok) await res.arrayBuffer();
+      } catch (e) {
+        // A failed prefetch only means a later read asks again.
+      }
     },
     readFixed<T>(path: string, opts?: { revalidate?: boolean }) {
       const revalidate = !!opts?.revalidate;

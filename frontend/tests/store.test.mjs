@@ -1,0 +1,499 @@
+// The fresh-or-settled read function (contract 4.4) against fakes: an in-memory store,
+// a fake localStorage, a fake reader that records its calls in order, and a clock.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { deflateSync, inflateSync } from "node:zlib";
+
+import { makeReader } from "../src/api/core/reader.ts";
+import { resolvePath } from "../src/api/core/resolve.ts";
+import { makeStore } from "../src/api/core/store.ts";
+import { takeEarly } from "../src/api/earlyReads.ts";
+import { yearFromPath } from "../src/api/yearFromPath.ts";
+import { readCurrentTeamYear, teamFileFreshness } from "../src/api/core/teamYear.ts";
+
+const CURR = 2027;
+const H = 3_600_000;
+// 2027aaa runs 03-05 to 03-07 (unsettled at T0); 2027bbb ran 02-01 to 02-03 (settled).
+const T0 = Date.UTC(2027, 2, 6, 12);
+const AAA = "event/2027aaa";
+const BBB = "event/2027bbb";
+const PART0 = "team_years/2027.part=0";
+const HINT = "statbotics.current.v1:";
+
+const eventFile = (key, start, end, n = 1) => ({
+  event: { key, start_date: start, end_date: end },
+  matches: [],
+  team_events: [{ team: 254, event: key, week: n, time: n }],
+  team_matches: [],
+  year: { year: 2027 },
+  n,
+});
+const aaa = (n) => eventFile("2027aaa", "2027-03-05", "2027-03-07", n);
+const bbb = (n) => eventFile("2027bbb", "2027-02-01", "2027-02-03", n);
+const OPEN = [[T0 - 2 * H, T0 + 100 * H]];
+const part0 = (keys, n = 1) => ({
+  year: { year: 2027 },
+  start: 0,
+  team_years: [{ team: 254, epa: n, event_keys: keys }, { team: 604, epa: 1, event_keys: [] }],
+  unsettled: OPEN,
+  n,
+});
+const teamFile = (n = 1) => ({ team: { team: 254, name: "Cheesy Poofs" }, team_years: [{ year: 2027 }], n });
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+const own = (key = "unsettled") => ({ kind: "own", windows: (d) => d?.[key] ?? null });
+const eventFresh = {
+  kind: "own",
+  windows: (d) => {
+    const s = d.event.start_date;
+    if (s === "2027-03-05") return [[Date.UTC(2027, 2, 5) - 14 * H, Date.UTC(2027, 2, 7) + 84 * H]];
+    return [[Date.UTC(2027, 1, 1) - 14 * H, Date.UTC(2027, 1, 3) + 84 * H]];
+  },
+};
+const SETTLED = { kind: "given", windows: [] };
+
+function world({ idb = new Map(), local = new Map(), noLocal = false, setNever = false } = {}) {
+  const clock = { t: T0 };
+  const calls = [];
+  const index = new Map(); // logical path -> data, read through the index
+  const live = new Map(); // logical path -> data, at its live copy
+  const gates = new Map(); // call key -> promise the answer waits for
+  const idleQueue = [];
+  const answer = async (key, map, path) => {
+    if (gates.has(key)) await gates.get(key);
+    const v = map.get(path);
+    if (v instanceof Error) throw v;
+    return v === undefined ? { status: "missing", path } : { status: "ok", data: structuredClone(v) };
+  };
+  const reader = {
+    read: (p) => {
+      calls.push(`read ${p}`);
+      return answer(`read ${p}`, index, p);
+    },
+    readLive: (p) => {
+      calls.push(`live ${p}`);
+      return answer(`live ${p}`, live, p);
+    },
+    manifest: () => {
+      calls.push("manifest");
+      return gates.get("manifest") ?? Promise.resolve({ schema: 2 });
+    },
+    prefetch: async (p) => {
+      calls.push(`prefetch ${p}`);
+    },
+  };
+  const sets = [];
+  const dels = [];
+  const store = {
+    get: async (k) => structuredClone(idb.get(k)),
+    set: (k, v) => {
+      sets.push(k);
+      if (setNever) return new Promise(() => {});
+      idb.set(k, structuredClone(v));
+      return Promise.resolve();
+    },
+    del: async (k) => {
+      dels.push(k);
+      idb.delete(k);
+    },
+    keys: async () => [...idb.keys()],
+  };
+  const make = () =>
+    makeStore({
+      reader,
+      store,
+      hints: () => (noLocal ? null : { setItem: (k, v) => local.set(k, v) }),
+      now: () => clock.t,
+      currYear: CURR,
+      idle: (fn) => idleQueue.push(fn),
+    });
+  const flushIdle = async () => {
+    while (idleQueue.length) await idleQueue.shift()();
+    await tick();
+  };
+  const hold = (key) => {
+    let release;
+    gates.set(key, new Promise((r) => (release = r)));
+    return () => {
+      gates.delete(key);
+      release();
+    };
+  };
+  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates };
+}
+
+const rec = (data, at) => ({ data, fetchedAt: at, checkedAt: at });
+
+test("a fresh copy inside its minute is returned with no reader call", async () => {
+  const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 30_000)]]) });
+  const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(r, { status: "ok", data: aaa(1) });
+  assert.deepEqual(w.calls, []);
+});
+
+test("an expired fresh copy is not returned: the result is the network answer", async () => {
+  const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 61_000)]]) });
+  w.live.set(AAA, aaa(2));
+  const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(r, { status: "ok", data: aaa(2) });
+  // A held fresh event is read at its live copy alone.
+  assert.deepEqual(w.calls, [`live ${AAA}`]);
+  await tick();
+  assert.deepEqual(w.idb.get(`v7_${AAA}`), rec(aaa(2), T0));
+  assert.equal(w.local.get(`${HINT}${AAA}`), String(T0 + 60_000));
+});
+
+test("a settled copy is returned with no reader call, then one background check writes the store and hint, not the memo", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)]]) });
+  w.index.set(BBB, bbb(2));
+  const r = await w.store.readFreshOrSettled(BBB, eventFresh);
+  assert.deepEqual(r, { status: "ok", data: bbb(1) });
+  assert.deepEqual(w.calls, []);
+  await w.flushIdle();
+  assert.deepEqual(w.calls, [`read ${BBB}`]);
+  assert.deepEqual(w.idb.get(`v7_${BBB}`), rec(bbb(2), T0));
+  assert.equal(w.local.get(`${HINT}${BBB}`), String(Number.MAX_SAFE_INTEGER));
+  // The page keeps what it drew.
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  await w.flushIdle();
+  assert.deepEqual(w.calls, [`read ${BBB}`]);
+});
+
+test("a second load inside 60 s makes no background check", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)]]) });
+  w.index.set(BBB, bbb(1));
+  await w.store.readFreshOrSettled(BBB, eventFresh);
+  await w.flushIdle();
+  assert.equal(w.calls.length, 1);
+  w.clock.t += 30_000;
+  const second = w.make();
+  assert.deepEqual(await second.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  await w.flushIdle();
+  assert.equal(w.calls.length, 1);
+  // After the minute, the next load checks again.
+  w.clock.t += 31_000;
+  await w.make().readFreshOrSettled(BBB, eventFresh);
+  await w.flushIdle();
+  assert.equal(w.calls.length, 2);
+});
+
+test("the index is never awaited before the store", async () => {
+  const w = world({
+    idb: new Map([
+      [`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)],
+      [`v7_${AAA}`, rec(aaa(1), T0 - 10_000)],
+      ["v7_teams/all", rec([{ team: 254 }], T0 - 48 * H)],
+    ]),
+  });
+  w.hold("manifest"); // an index that never answers
+  assert.equal((await w.store.readFreshOrSettled(BBB, eventFresh)).status, "ok");
+  assert.equal((await w.store.readFreshOrSettled(AAA, eventFresh)).status, "ok");
+  assert.equal((await w.store.readFreshOrSettled("teams/all", SETTLED)).status, "ok");
+  assert.deepEqual(w.calls, []);
+});
+
+test("an event the page knows is settled is read through the index only", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)]]) });
+  w.index.set(BBB, bbb(2));
+  w.live.set(BBB, bbb(3));
+  await w.store.readFreshOrSettled(BBB, eventFresh);
+  await w.flushIdle();
+  assert.deepEqual(w.calls, [`read ${BBB}`]);
+});
+
+test("a probe that gets 404 continues through the index with no added stage", async () => {
+  const w = world();
+  w.index.set(BBB, bbb(1));
+  const release = w.hold(`live ${BBB}`);
+  const p = w.store.readFreshOrSettled(BBB, eventFresh);
+  await tick();
+  // The live copy and the index were asked in the same tick, before the live copy answered.
+  assert.deepEqual(w.calls, ["manifest", `live ${BBB}`]);
+  release();
+  assert.deepEqual(await p, { status: "ok", data: bbb(1) });
+  assert.deepEqual(w.calls, ["manifest", `live ${BBB}`, `read ${BBB}`]);
+});
+
+test("a probe that gets 200 draws the live copy", async () => {
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  assert.deepEqual(w.calls, ["manifest", `live ${AAA}`]);
+});
+
+test("a hint without a stored copy reads the network", async () => {
+  const local = new Map([[`${HINT}${AAA}`, String(T0 + 50_000)]]);
+  const w = world({ local });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  assert.ok(w.calls.includes(`live ${AAA}`));
+});
+
+test("no localStorage", async () => {
+  const w = world({ noLocal: true });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await tick();
+  assert.deepEqual(w.idb.get(`v7_${AAA}`), rec(aaa(1), T0));
+  // A localStorage that throws on every write is the same.
+  const t = world();
+  t.live.set(AAA, aaa(1));
+  const throwing = makeStore({
+    reader: { read: async (p) => ({ status: "missing", path: p }), readLive: async () => ({ status: "ok", data: aaa(1) }), manifest: async () => null, prefetch: async () => {} },
+    store: { get: async () => undefined, set: async () => {}, del: async () => {}, keys: async () => [] },
+    hints: () => ({ setItem: () => { throw new Error("QuotaExceededError"); } }),
+    now: () => T0,
+    currYear: CURR,
+    idle: () => {},
+  });
+  assert.deepEqual(await throwing.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+});
+
+test("a rejected early read serves the stored copy", async () => {
+  const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 10 * 60_000)]]) });
+  w.live.set(AAA, new Error("offline"));
+  w.index.set(AAA, new Error("offline"));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+});
+
+test("a failed read with no copy is missing", async () => {
+  const w = world();
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "missing", path: AAA });
+  assert.deepEqual(await w.store.readFreshOrSettled("teams/all", SETTLED), { status: "missing", path: "teams/all" });
+  // A failure is not kept: the next read asks again.
+  w.index.set("teams/all", [1]);
+  assert.deepEqual(await w.store.readFreshOrSettled("teams/all", SETTLED), { status: "ok", data: [1] });
+});
+
+test("the store write is not awaited", async () => {
+  const w = world({ setNever: true });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  assert.deepEqual(w.sets, [`v7_${AAA}`]);
+});
+
+test("v6 entries are deleted once, at the first idle moment", async () => {
+  const idb = new Map([
+    ["v6_event/2026casj", 1],
+    ["v6_event/2026casj_expiry", 2],
+    [`v7_${BBB}`, rec(bbb(1), T0 - 30_000)],
+  ]);
+  const w = world({ idb });
+  await w.store.readFreshOrSettled(BBB, eventFresh);
+  assert.ok(idb.has("v6_event/2026casj"), "nothing is deleted before the idle moment");
+  await w.flushIdle();
+  assert.deepEqual([...idb.keys()], [`v7_${BBB}`]);
+  await w.store.readFreshOrSettled("teams/all", SETTLED);
+  await w.flushIdle();
+  assert.deepEqual(w.dels, ["v6_event/2026casj", "v6_event/2026casj_expiry"]);
+});
+
+test("peekStored gives the stored copy of any age; prefetchFile is the reader's prefetch", async () => {
+  const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), 5)]]) });
+  assert.deepEqual(await w.store.peekStored(AAA), { data: aaa(1), fetchedAt: 5 });
+  assert.equal(await w.store.peekStored(BBB), null);
+  await w.store.prefetchFile("team_years/2027");
+  assert.deepEqual(w.calls, ["prefetch team_years/2027"]);
+});
+
+test("a season-wide file is fresh inside its own windows", async () => {
+  const w = world({ idb: new Map([[`v7_${PART0}`, rec(part0([]), T0 - 61_000)]]) });
+  w.live.set(PART0, part0([], 2));
+  assert.equal((await w.store.readFreshOrSettled(PART0, own())).data.n, 2);
+  assert.deepEqual(w.calls, [`live ${PART0}`]);
+});
+
+function teamDeps(store) {
+  return {
+    read: (p, f) => store.readFreshOrSettled(p, f),
+    peek: (p) => store.peekStored(p),
+    readTeam: (f) => store.readFreshOrSettled("team/254", f),
+  };
+}
+
+test("team page: season part, then the event files; index and team file beside them, never in front", async () => {
+  const w = world();
+  w.live.set(PART0, part0(["2027aaa", "2027bbb"]));
+  w.live.set(AAA, aaa(1));
+  w.index.set(BBB, bbb(1));
+  w.index.set("team/254", teamFile());
+  const releaseTeam = w.hold("read team/254");
+  const releasePart = w.hold(`live ${PART0}`);
+  const p = readCurrentTeamYear(254, CURR, teamDeps(w.store));
+  await tick();
+  // The season part and the team file start together; no event before the part.
+  assert.deepEqual(w.calls, ["read team/254", `live ${PART0}`]);
+  releasePart();
+  await tick();
+  await tick();
+  // The event reads start when the part arrives, while the team file is still on its way.
+  assert.deepEqual(w.calls.slice(0, 2), ["read team/254", `live ${PART0}`]);
+  assert.ok(w.calls.includes(`live ${AAA}`), w.calls.join());
+  assert.ok(w.calls.includes(`live ${BBB}`), w.calls.join());
+  releaseTeam();
+  const r = await p;
+  assert.equal(r.status, "ok");
+  assert.equal(r.data.team.name, "Cheesy Poofs");
+  assert.deepEqual(r.data.team_events.map((e) => e.event), ["2027aaa", "2027bbb"]);
+  assert.equal(r.data.team_year.team, 254);
+});
+
+test("team page: held event files are re-checked with the season part after the minute", async () => {
+  const at = T0 - 61_000;
+  const w = world({
+    idb: new Map([
+      [`v7_${PART0}`, rec(part0(["2027aaa"]), at)],
+      [`v7_${AAA}`, rec(aaa(1), at)],
+      ["v7_team/254", rec(teamFile(), at)],
+    ]),
+  });
+  w.live.set(PART0, part0(["2027aaa", "2027bbb"], 2));
+  w.live.set(AAA, aaa(2));
+  w.index.set(BBB, bbb(1));
+  w.index.set("team/254", teamFile(2));
+  const releasePart = w.hold(`live ${PART0}`);
+  const p = readCurrentTeamYear(254, CURR, teamDeps(w.store));
+  await tick();
+  await tick();
+  // The held event is asked beside the season part, not after it.
+  assert.ok(w.calls.includes(`live ${AAA}`), w.calls.join());
+  assert.ok(!w.calls.some((c) => c.includes("2027bbb")));
+  releasePart();
+  const r = await p;
+  assert.equal(r.status, "ok");
+  // The event the new row adds is read once the row arrives.
+  assert.ok(w.calls.includes(`live ${BBB}`));
+  assert.equal(r.data.team_year.epa, 2);
+  assert.equal(r.data.team_events.length, 2);
+});
+
+test("team/{n} is settled on a past-season team page", async () => {
+  const w = world({ idb: new Map([["v7_team/254", rec(teamFile(), T0 - 72 * H)]]) });
+  const r = await w.store.readFreshOrSettled("team/254", teamFileFreshness(2024, CURR, null));
+  assert.deepEqual(r, { status: "ok", data: teamFile() });
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(teamFileFreshness(undefined, CURR, null), SETTLED);
+  // On the current-season team page with no season part held, it is fresh.
+  assert.deepEqual(teamFileFreshness(CURR, CURR, null), { kind: "given", windows: null });
+  assert.deepEqual(teamFileFreshness(CURR, CURR, part0([])), { kind: "given", windows: OPEN });
+});
+
+test("team page: an absent row is not_found", async () => {
+  const w = world();
+  w.live.set("team_years/2027.part=4000", { year: { year: 2027 }, start: 4000, team_years: [], unsettled: OPEN });
+  w.index.set("team/4414", teamFile());
+  const r = await readCurrentTeamYear(4414, CURR, {
+    ...teamDeps(w.store),
+    readTeam: (f) => w.store.readFreshOrSettled("team/4414", f),
+  });
+  assert.deepEqual(r, { status: "not_found" });
+});
+
+test("team 10500 reads season part 10000", async () => {
+  const w = world();
+  const path = "team_years/2027.part=10000";
+  w.live.set(path, {
+    year: { year: 2027 },
+    start: 10000,
+    team_years: [{ team: 10500, epa: 1, event_keys: [] }],
+    unsettled: OPEN,
+  });
+  w.index.set("team/10500", { team: { team: 10500 }, team_years: [] });
+  const r = await readCurrentTeamYear(10500, CURR, {
+    ...teamDeps(w.store),
+    readTeam: (f) => w.store.readFreshOrSettled("team/10500", f),
+  });
+  assert.equal(r.status, "ok");
+  assert.ok(w.calls.includes(`live ${path}`));
+});
+
+// The real reader over a fake data address, with the handover storage.tsx gives it.
+function realReaderWorld(early, idb = new Map(), offline = false) {
+  const B = "https://data.test";
+  const zip = (o) => {
+    const b = deflateSync(Buffer.from(JSON.stringify(o)));
+    return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  };
+  const objects = new Map([
+    ["manifest.bin", zip({ schema: 2, blobs: { [AAA]: "v2/event/2027aaa.ab" } })],
+    ["live/event/2027aaa.bin", zip(aaa(1))],
+    ["v2/event/2027aaa.ab.bin", zip(aaa(1))],
+  ]);
+  const sent = [];
+  const send = async (url) => {
+    sent.push(url);
+    if (offline) throw new TypeError("Failed to fetch");
+    const body = objects.get(url.slice(B.length + 1));
+    return body
+      ? { ok: true, status: 200, arrayBuffer: async () => body }
+      : { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+  };
+  const reader = makeReader({
+    fetch: (url, init) => takeEarly(url, init, early) ?? send(url, init),
+    bucketUrl: B,
+    currYear: CURR,
+    inflate: (b) => inflateSync(Buffer.from(b)).toString("utf8"),
+    yearFromPath,
+    now: () => T0,
+    resolvePath,
+  });
+  const store = makeStore({
+    reader,
+    store: {
+      get: async (k) => idb.get(k),
+      set: async (k, v) => void idb.set(k, v),
+      del: async (k) => void idb.delete(k),
+      keys: async () => [...idb.keys()],
+    },
+    hints: () => null,
+    now: () => T0,
+    currYear: CURR,
+    idle: () => {},
+  });
+  return { B, store, sent, early, send };
+}
+
+test("each early read is taken once by the reader's fetch", async () => {
+  const early = {};
+  const w = realReaderWorld(early);
+  // What the head script sent for /event/2027aaa with no hint.
+  early[`${w.B}/live/event/2027aaa.bin`] = w.send(`${w.B}/live/event/2027aaa.bin`);
+  early[`${w.B}/manifest.bin`] = w.send(`${w.B}/manifest.bin`);
+  assert.equal(w.sent.length, 2);
+  const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(r, { status: "ok", data: aaa(1) });
+  // Both early reads were taken; the reader sent nothing of its own.
+  assert.deepEqual(Object.keys(early), []);
+  assert.equal(w.sent.length, 2);
+  // A later read of the same URL sends its own request.
+  const again = await makeReader({
+    fetch: (url, init) => takeEarly(url, init, early) ?? w.send(url, init),
+    bucketUrl: w.B,
+    currYear: CURR,
+    inflate: (b) => inflateSync(Buffer.from(b)).toString("utf8"),
+    yearFromPath,
+    now: () => T0,
+    resolvePath,
+  }).readLive(AAA);
+  assert.equal(again.status, "ok");
+  assert.equal(w.sent.length, 3);
+  // A request without cache no-cache never takes an early read.
+  const e2 = { "https://data.test/x.bin": Promise.resolve(1) };
+  assert.equal(takeEarly("https://data.test/x.bin", undefined, e2), undefined);
+  assert.equal(Object.keys(e2).length, 1);
+});
+
+test("a rejected early read through the real reader serves the stored copy", async () => {
+  const early = {};
+  const idb = new Map([[`v7_${AAA}`, rec(aaa(0), T0 - 10 * 60_000)]]);
+  const w = realReaderWorld(early, idb, true);
+  const rejected = Promise.reject(new TypeError("Failed to fetch"));
+  rejected.catch(() => {});
+  early[`${w.B}/live/event/2027aaa.bin`] = rejected;
+  // Offline: the early read rejects, and so does every request the reader sends after it.
+  const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(r, { status: "ok", data: aaa(0) });
+  assert.deepEqual(Object.keys(early), []);
+});

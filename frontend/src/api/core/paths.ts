@@ -1,26 +1,55 @@
 // The logical path of every prepared file a fetcher reads, and the pure choices
 // the fetchers make over what they read. tests/fetchers.test.mjs checks every path
 // here against backend/tests/data/prepared_files.json.
-// Import-free, erasable TypeScript.
+// Erasable TypeScript; it imports only other import-free modules, by their .ts path.
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { isLiveYearAt } from "./freshness.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { isFixedPath } from "./resolve.ts";
 
 export const UPCOMING_SORTS = ["predicted_time", "max_epa", "sum_epa", "diff_epa"] as const;
 
 export const paths = {
   teamsAll: () => "teams/all",
   eventsAll: () => "events/all",
-  teamToEvents: () => "team_to_events",
   upcoming: (sort: string) => `upcoming_matches.limit=20.metric=${sort}`,
   yearEvents: (year: number) => `events/${year}`,
-  // The top-100 file exists for the current season only.
-  yearTeamYears: (year: number, limit: number | undefined, currYear: number) =>
-    limit === 100 && year === currYear
-      ? `team_years/${year}.limit=100.metric=epa`
-      : `team_years/${year}`,
+  // Every season has a top-100 file; currYear is kept for the callers' shape.
+  yearTeamYears: (year: number, limit: number | undefined, currYear: number) => {
+    void currYear;
+    return limit === 100 ? `team_years/${year}.limit=100.metric=epa` : `team_years/${year}`;
+  },
   event: (key: string) => `event/${key}`,
   noteworthy: (year: number) => `noteworthy_matches/${year}`,
   team: (team: number) => `team/${team}`,
   teamYear: (team: number, year: number) => `team/${team}/${year}`,
+  // One of the current season's 11 season parts, by thousand team numbers.
+  seasonPart: (year: number, start: number) => `team_years/${year}.part=${start}`,
+  // The sheet index of one season's icon sheet for one team part.
+  iconSheetIndex: (year: number, start: number) => `icon_sheets/${year}/${start}`,
 };
+
+// Where a page reads a file from the network (contract 4.2): "fixed" at its live copy or
+// own address, "probe" the live copy and the index together, "index" through the index.
+export type Address = "fixed" | "index" | "probe";
+
+// heldFresh: true when the page holds a fresh copy, false a settled one, null none.
+export function addressFor(
+  path: string,
+  currYear: number,
+  now: number,
+  heldFresh: boolean | null
+): Address {
+  if (isFixedPath(path)) return "fixed";
+  if (path === `team_years/${currYear}.limit=100.metric=epa`) return "fixed";
+  if (path.startsWith(`team_years/${currYear}.part=`)) return "fixed";
+  const event = /^event\/(\d{4})/.exec(path);
+  if (event && isLiveYearAt(Number(event[1]), currYear, now)) {
+    if (heldFresh === true) return "fixed";
+    if (heldFresh === null) return "probe";
+  }
+  return "index";
+}
 
 // The event a match key belongs to ("2026casj_qm3" -> "2026casj").
 export function eventKeyOfMatch(key: string): string {
@@ -83,8 +112,8 @@ export function hasTeamYear(teamData: { team_years?: { year: number }[] }, year:
   return (teamData.team_years ?? []).some((ty) => ty.year === year);
 }
 
-// The current season has no team/{team}/{year} file: its page is built from
-// team/{team}, team_years/{year}, team_to_events and the team's event files.
+// The current season has no team/{team}/{year} file: its page is built from the team's
+// season part, its event files and team/{team} (core/teamYear.ts).
 export function teamYearIsBuilt(year: number, currYear: number): boolean {
   return year === currYear;
 }

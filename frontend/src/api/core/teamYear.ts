@@ -1,0 +1,129 @@
+// The current season's team page (contract 2.3; plan D6, D11): its season part, then the
+// team's event files; the index and team/{n} are read beside them, never in front.
+// Erasable TypeScript; it imports only other import-free modules, by their .ts path.
+import type { APITeamEvent, APITeamYear } from "../../types/api";
+import type { EventData, TeamData, TeamYearData } from "../../types/data";
+import type { Fetched } from "./fetched";
+import type { UnsettledWindow } from "./freshness";
+import type { Freshness } from "./store";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { SETTLED, eventFreshness, ownWindows } from "./store.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { paths } from "./paths.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { teamPartStart } from "./teamParts.ts";
+
+// A season part, `team_years/{year}.part={start}`.
+export type SeasonPart = {
+  year: TeamYearData["year"];
+  start: number;
+  team_years: (APITeamYear & { event_keys?: string[] })[];
+  unsettled?: UnsettledWindow[];
+};
+
+type Read = <T>(path: string, freshness: Freshness<T>) => Promise<Fetched<T>>;
+type Peek = <T>(path: string) => Promise<{ data: T; fetchedAt: number } | null>;
+
+export const seasonPartFreshness: Freshness<SeasonPart> = { kind: "own", windows: ownWindows };
+
+// team/{n} on the current-season team page: the windows of the team's season part.
+export function teamFreshness(part: SeasonPart | null | undefined): Freshness<TeamData> {
+  return { kind: "given", windows: ownWindows(part) };
+}
+
+// team/{n}'s freshness by the page reading it: the current-season team page uses its
+// season part's windows; every other page (past or trailing season, Compare) settled.
+export function teamFileFreshness(
+  year: number | undefined,
+  currYear: number,
+  part: SeasonPart | null | undefined
+): Freshness<TeamData> {
+  return year === currYear ? teamFreshness(part) : SETTLED;
+}
+
+export async function readCurrentTeamYear(
+  team: number,
+  year: number,
+  deps: {
+    read: Read;
+    peek: Peek;
+    // team/{n}, with the not_found rule of its fetcher.
+    readTeam: (freshness: Freshness<TeamData>) => Promise<Fetched<TeamData>>;
+  }
+): Promise<Fetched<TeamYearData>> {
+  const partPath = paths.seasonPart(year, teamPartStart(team));
+  const held = await deps.peek<SeasonPart>(partPath);
+  const teamP = deps.readTeam(teamFreshness(held?.data));
+  const partP = deps.read<SeasonPart>(partPath, seasonPartFreshness);
+
+  // The event files the held season part names are read beside it (D11); any event the
+  // arriving row adds is read when it arrives.
+  const eventReads = new Map<string, Promise<Fetched<EventData>>>();
+  const readEvent = (key: string) => {
+    if (!eventReads.has(key)) eventReads.set(key, deps.read<EventData>(paths.event(key), eventFreshness));
+    return eventReads.get(key);
+  };
+  const heldRow = held?.data?.team_years?.find((ty) => ty.team === team);
+  for (const key of heldRow?.event_keys ?? []) readEvent(key);
+
+  const part = await partP;
+  if (part.status !== "ok") return part;
+  const row = part.data.team_years.find((ty) => ty.team === team);
+  if (!row) return { status: "not_found" };
+
+  const eventResults = await Promise.all((row.event_keys ?? []).map(readEvent));
+  const events: EventData[] = [];
+  for (const r of eventResults) {
+    if (r.status === "missing") return r;
+    if (r.status !== "ok") return { status: "missing", path: "event" };
+    events.push(r.data);
+  }
+  const teamResult = await teamP;
+  if (teamResult.status !== "ok") return teamResult;
+  return { status: "ok", data: buildTeamYear(team, part.data, row, teamResult.data, events) };
+}
+
+// The team's season page from its season part row, team file and event files.
+export function buildTeamYear(
+  team: number,
+  part: SeasonPart,
+  row: APITeamYear,
+  teamData: TeamData,
+  events: EventData[]
+): TeamYearData {
+  const matches = events.flatMap((event) =>
+    event.matches
+      .filter(
+        (match) =>
+          match.alliances.red.team_keys.includes(team) ||
+          match.alliances.blue.team_keys.includes(team)
+      )
+      .sort((a, b) => a.time - b.time)
+  );
+  const teamMatches = events
+    .flatMap((event) => event.team_matches.filter((match) => match.team === team))
+    .sort((a, b) => a.time - b.time);
+  const getEarliestMatch = (teamEvent: APITeamEvent) =>
+    matches
+      .filter((match) => match.event === teamEvent.event)
+      .map((match) => match.time)
+      .sort((a, b) => a - b)[0];
+  const teamEvents = events
+    .map((event) => event.team_events.find((e) => e.team === team))
+    .filter((te): te is APITeamEvent => !!te)
+    .sort((a, b) => {
+      const aTime = getEarliestMatch(a);
+      const bTime = getEarliestMatch(b);
+      if (a.week !== b.week) return a.week - b.week;
+      if (aTime !== bTime) return aTime - bTime;
+      return a.time - b.time;
+    });
+  return {
+    year: part.year,
+    team: teamData.team,
+    team_year: row,
+    team_events: teamEvents,
+    matches,
+    team_matches: teamMatches,
+  };
+}

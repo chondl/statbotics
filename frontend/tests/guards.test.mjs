@@ -92,6 +92,7 @@ const RULES = [
     allowed: [
       "api/storage.tsx", // the prepared files
       "api/core/reader.ts", // the reader, handed fetch by storage.tsx
+      "api/earlyReads.ts", // the head script's early reads: only the data address, from storage.tsx's BUCKET_URL
       "api/home.ts", // the site's own /cdn-cgi/trace and /data/colos.json
       "api/serverExceptions.ts", // the two exceptions
       "utils.tsx", // The Blue Alliance's team photos

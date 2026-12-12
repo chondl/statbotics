@@ -32,10 +32,16 @@ export type Resolved =
   | { kind: "missing" };
 
 // Paths whose URL is the path itself ("fixed" in the declared list).
-const FIXED_PREFIXES = ["home/", "icons/"];
+const FIXED_PREFIXES = ["home/", "icons/", "icon_sheets/"];
 
 export function isFixedPath(path: string): boolean {
   return FIXED_PREFIXES.some((p) => path.startsWith(p));
+}
+
+// The key of a file's live copy without ".bin": fixed paths are unchanged, every other
+// path is "live/" + path (contract 1, 4.2).
+export function liveKey(path: string): string {
+  return isFixedPath(path) ? path : `live/${path}`;
 }
 
 export function keyUrl(bucketUrl: string, key: string): string {
