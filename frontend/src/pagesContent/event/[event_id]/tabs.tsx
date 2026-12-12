@@ -4,9 +4,9 @@ import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import React, { useMemo } from "react";
 import Select from "react-select";
 
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 
-import BubbleChart from "../../../components/Figures/Bubble";
 import HelpButton from "../../../components/Help/HelpButton";
 import BreakdownTable from "../../../components/Table/BreakdownTable";
 import {
@@ -18,14 +18,28 @@ import {
 } from "../../../constants";
 import { localDate } from "../../../dates/beingPlayed";
 import { EventData } from "../../../types/data";
+import TabLoading from "../../shared/tabLoading";
 import TabsSection from "../../shared/tabs";
-import AlliancesSection from "./alliances";
-import FiguresSection from "./figures";
 import InsightsTable from "./insightsTable";
-import MatchSection from "./matches";
 import { legacyAlliances, playoffTabs } from "./playoffState";
-import SimulationSection from "./simulation";
-import SosSection from "./sos";
+
+// The later tabs' code loads when the tab is first opened; the Simulation and SOS tabs
+// start their workers then.
+const BubbleChart = dynamic(() => import("../../../components/Figures/Bubble"), {
+  ssr: false,
+  loading: TabLoading,
+});
+const MatchSection = dynamic(() => import("./matches"), { ssr: false, loading: TabLoading });
+const AlliancesSection = dynamic(() => import("./alliances"), {
+  ssr: false,
+  loading: TabLoading,
+});
+const FiguresSection = dynamic(() => import("./figures"), { ssr: false, loading: TabLoading });
+const SimulationSection = dynamic(() => import("./simulation"), {
+  ssr: false,
+  loading: TabLoading,
+});
+const SosSection = dynamic(() => import("./sos"), { ssr: false, loading: TabLoading });
 
 // Today's date at the event; UTC when the file has no time zone.
 function eventToday(timezone: string | null | undefined, now: Date): string {

@@ -1,7 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { CSVLink } from "react-csv";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { DebounceInput } from "react-debounce-input";
 import { MdAdd, MdClose, MdCloudDownload, MdColorLens, MdRemove, MdSearch } from "react-icons/md";
 
@@ -16,8 +15,25 @@ import {
 import { classnames } from "../../utils";
 import Table from "./Table";
 import { isRPColumn } from "./colorLevels";
-import { POSITION_TITLE, csvRows, positionMap, positions, searchRows } from "./rankColumn";
+import { csvFor } from "./csv";
+import { POSITION_TITLE, positionMap, positions, searchRows } from "./rankColumn";
 import { TableKey } from "./shared";
+
+// An action in the table that needs every row, while the table holds only the first ones.
+export type TableAction = "sort" | "search" | "page" | "csv";
+
+// Starts a download of `text` as the file `filename`.
+function saveCsv(text: string, filename: string) {
+  const blob = new Blob(["﻿", text], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
 
 // The # column: a display column reading each row's position from `posMap`.
 const positionColumn = (posMap: Map<any, number>): ColumnDef<any, any> => ({
@@ -58,6 +74,8 @@ const InsightsTable = ({
   rankColumn = false,
   rowsPerPage,
   help,
+  morePages = false,
+  onAction,
 }: {
   title: string;
   data: any[];
@@ -73,10 +91,26 @@ const InsightsTable = ({
   rowsPerPage?: number;
   // The help button, drawn at the right end of the title bar (contract 5.2).
   help?: React.ReactNode;
+  // `data` is the first rows of a longer list: paging offers a page past them.
+  morePages?: boolean;
+  // Given while `data` is only the first rows: hears each action that needs every row.
+  // The table acts on the rows it has; a CSV asked for waits until `onAction` is no
+  // longer given (every row has arrived).
+  onAction?: (action: TableAction) => void;
 }) => {
   const [showSearch, setShowSearch] = useState(false);
-  const [search, setSearch] = useState("");
-  const [sorting, setSorting] = useState<SortingState>([]);
+  const [search, setSearchState] = useState("");
+  const [sorting, setSortingState] = useState<SortingState>([]);
+  const [csvWanted, setCsvWanted] = useState(false);
+
+  const setSearch = (text: string) => {
+    if (text) onAction?.("search");
+    setSearchState(text);
+  };
+  const setSorting: typeof setSortingState = (next) => {
+    onAction?.("sort");
+    setSortingState(next);
+  };
 
   const [expanded, setExpanded] = useState(false);
 
@@ -85,7 +119,7 @@ const InsightsTable = ({
   const currColumns = expanded ? detailedColumns : columns;
 
   const toggleExpanded = () => {
-    setSorting([]);
+    setSortingState([]);
     setExpanded(!expanded);
   };
 
@@ -109,11 +143,35 @@ const InsightsTable = ({
 
   const filteredData = searchRows(currData, searchCols, search);
 
-  const csvData = useMemo(() => {
+  // The CSV is built only here, when the visitor asks for it: the rows shown, in the
+  // order shown.
+  const downloadCsv = () => {
     const shown = new Set(filteredData);
     const ordered = sortedData.filter((row) => shown.has(row));
-    return rankColumn ? csvRows(ordered, (row) => posMap.get(row)) : ordered;
-  }, [filteredData, sortedData, posMap, rankColumn]);
+    saveCsv(
+      csvFor(ordered, undefined, rankColumn ? (row) => posMap.get(row) : undefined),
+      csvFilename
+    );
+  };
+
+  const onDownload = () => {
+    if (onAction) {
+      onAction("csv");
+      setCsvWanted(true);
+    } else {
+      downloadCsv();
+    }
+  };
+
+  // A CSV asked for while only the first rows were here is made once every row is.
+  const downloadRef = useRef(downloadCsv);
+  downloadRef.current = downloadCsv;
+  useEffect(() => {
+    if (csvWanted && !onAction) {
+      setCsvWanted(false);
+      downloadRef.current();
+    }
+  }, [csvWanted, onAction]);
 
   const tableColumns = useMemo(
     () => (rankColumn ? withPositionColumn(currColumns, posMap) : currColumns),
@@ -167,9 +225,7 @@ const InsightsTable = ({
           </div>
         )}
         <div className="tooltip" data-tip="Download CSV">
-          <CSVLink data={csvData} filename={csvFilename}>
-            <MdCloudDownload className="hover_icon ml-2" />
-          </CSVLink>
+          <MdCloudDownload className="hover_icon ml-2" onClick={onDownload} />
         </div>
         {expandable && (
           <div className="tooltip" data-tip={expanded ? "Shrink" : "Expand"}>
@@ -200,6 +256,8 @@ const InsightsTable = ({
           cellClassName={cellClassName}
           sorting={sorting}
           setSorting={setSorting}
+          morePages={morePages}
+          onPagePast={onAction ? () => onAction("page") : undefined}
         />
       </div>
       {includeKey && (

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { BsThreeDots } from "react-icons/bs";
 import { GiHamburgerMenu as HamburgerIcon } from "react-icons/gi";
 import WindowedSelect, { createFilter } from "react-windowed-select";
@@ -24,13 +24,15 @@ type SearchSelectProps = {
   options: SearchOption[];
   loading: boolean;
   onSelect: (value: string) => void;
+  // The box was focused or typed in: the lists it searches are needed.
+  onUse: () => void;
 };
 
 // Defined at module level, not inside Navbar: a component declared inside
 // another is a new type on every render, so React would remount the select
 // (dropping typed text and focus) whenever Navbar re-renders, e.g. when the
 // team and event lists finish loading.
-const SearchSelect = ({ options, loading, onSelect }: SearchSelectProps) => {
+const SearchSelect = ({ options, loading, onSelect, onUse }: SearchSelectProps) => {
   return (
     <WindowedSelect
       instanceId={"team-select"}
@@ -44,6 +46,10 @@ const SearchSelect = ({ options, loading, onSelect }: SearchSelectProps) => {
       value={null}
       isLoading={loading}
       loadingMessage={() => "Loading teams and events…"}
+      onFocus={onUse}
+      onInputChange={(text: string) => {
+        if (text) onUse();
+      }}
       onChange={(e: any) => {
         if (e) {
           onSelect(e.value);
@@ -67,26 +73,35 @@ const Navbar = () => {
   const [teams, setTeams] = useState<ShortTeam[] | null>(null);
   const [events, setEvents] = useState<ShortEvent[] | null>(null);
 
-  useEffect(() => {
-    getAllTeams().then((data) => setTeams(data ?? []));
-  }, []);
+  // The lists of every team and event are read only once search is used: no page's first
+  // view needs them.
+  const [searchUsed, setSearchUsed] = useState(false);
+  const onUse = useCallback(() => setSearchUsed(true), []);
 
   useEffect(() => {
+    if (!searchUsed) return;
+    getAllTeams().then((data) => setTeams(data ?? []));
+  }, [searchUsed]);
+
+  useEffect(() => {
+    if (!searchUsed) return;
     getAllEvents().then((data) => setEvents(data ?? []));
-  }, []);
+  }, [searchUsed]);
 
   const allOptions = useMemo(
     () => buildSearchOptions(teams, events, formatTeamNumber),
     [teams, events]
   );
-  const loading = teams === null || events === null;
+  const loading = searchUsed && (teams === null || events === null);
 
   const onSelect = (value: string) => {
     router.push(value);
     setToggle(false);
   };
 
-  const searchSelect = <SearchSelect options={allOptions} loading={loading} onSelect={onSelect} />;
+  const searchSelect = (
+    <SearchSelect options={allOptions} loading={loading} onSelect={onSelect} onUse={onUse} />
+  );
 
   return (
     <div className="w-full flex flex-col shadow-md text-gray-100" style={{ background: "#343A40" }}>
