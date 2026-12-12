@@ -3,7 +3,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { deflateSync, inflateSync } from "node:zlib";
+
+import { makeReader } from "../src/api/core/reader.ts";
+import { resolvePath } from "../src/api/core/resolve.ts";
 import { makeStore } from "../src/api/core/store.ts";
+import { takeEarly } from "../src/api/earlyReads.ts";
+import { yearFromPath } from "../src/api/yearFromPath.ts";
 import { readCurrentTeamYear, teamFileFreshness } from "../src/api/core/teamYear.ts";
 
 const CURR = 2027;
@@ -401,4 +407,93 @@ test("team 10500 reads season part 10000", async () => {
   });
   assert.equal(r.status, "ok");
   assert.ok(w.calls.includes(`live ${path}`));
+});
+
+// The real reader over a fake data address, with the handover storage.tsx gives it.
+function realReaderWorld(early, idb = new Map(), offline = false) {
+  const B = "https://data.test";
+  const zip = (o) => {
+    const b = deflateSync(Buffer.from(JSON.stringify(o)));
+    return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+  };
+  const objects = new Map([
+    ["manifest.bin", zip({ schema: 2, blobs: { [AAA]: "v2/event/2027aaa.ab" } })],
+    ["live/event/2027aaa.bin", zip(aaa(1))],
+    ["v2/event/2027aaa.ab.bin", zip(aaa(1))],
+  ]);
+  const sent = [];
+  const send = async (url) => {
+    sent.push(url);
+    if (offline) throw new TypeError("Failed to fetch");
+    const body = objects.get(url.slice(B.length + 1));
+    return body
+      ? { ok: true, status: 200, arrayBuffer: async () => body }
+      : { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
+  };
+  const reader = makeReader({
+    fetch: (url, init) => takeEarly(url, init, early) ?? send(url, init),
+    bucketUrl: B,
+    currYear: CURR,
+    inflate: (b) => inflateSync(Buffer.from(b)).toString("utf8"),
+    yearFromPath,
+    now: () => T0,
+    resolvePath,
+  });
+  const store = makeStore({
+    reader,
+    store: {
+      get: async (k) => idb.get(k),
+      set: async (k, v) => void idb.set(k, v),
+      del: async (k) => void idb.delete(k),
+      keys: async () => [...idb.keys()],
+    },
+    hints: () => null,
+    now: () => T0,
+    currYear: CURR,
+    idle: () => {},
+  });
+  return { B, store, sent, early, send };
+}
+
+test("each early read is taken once by the reader's fetch", async () => {
+  const early = {};
+  const w = realReaderWorld(early);
+  // What the head script sent for /event/2027aaa with no hint.
+  early[`${w.B}/live/event/2027aaa.bin`] = w.send(`${w.B}/live/event/2027aaa.bin`);
+  early[`${w.B}/manifest.bin`] = w.send(`${w.B}/manifest.bin`);
+  assert.equal(w.sent.length, 2);
+  const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(r, { status: "ok", data: aaa(1) });
+  // Both early reads were taken; the reader sent nothing of its own.
+  assert.deepEqual(Object.keys(early), []);
+  assert.equal(w.sent.length, 2);
+  // A later read of the same URL sends its own request.
+  const again = await makeReader({
+    fetch: (url, init) => takeEarly(url, init, early) ?? w.send(url, init),
+    bucketUrl: w.B,
+    currYear: CURR,
+    inflate: (b) => inflateSync(Buffer.from(b)).toString("utf8"),
+    yearFromPath,
+    now: () => T0,
+    resolvePath,
+  }).readLive(AAA);
+  assert.equal(again.status, "ok");
+  assert.equal(w.sent.length, 3);
+  // A request without cache no-cache never takes an early read.
+  const e2 = { "https://data.test/x.bin": Promise.resolve(1) };
+  assert.equal(takeEarly("https://data.test/x.bin", undefined, e2), undefined);
+  assert.equal(Object.keys(e2).length, 1);
+});
+
+test("a rejected early read through the real reader serves the stored copy", async () => {
+  const early = {};
+  const idb = new Map([[`v7_${AAA}`, rec(aaa(0), T0 - 10 * 60_000)]]);
+  const w = realReaderWorld(early, idb, true);
+  const rejected = Promise.reject(new TypeError("Failed to fetch"));
+  rejected.catch(() => {});
+  early[`${w.B}/live/event/2027aaa.bin`] = rejected;
+  // Offline: the early read rejects, and so does every request the reader sends after it.
+  const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(r, { status: "ok", data: aaa(0) });
+  assert.deepEqual(Object.keys(early), []);
 });
