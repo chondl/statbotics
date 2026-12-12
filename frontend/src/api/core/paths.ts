@@ -51,6 +51,16 @@ export function addressFor(
   return "index";
 }
 
+// The most requests one read of path can send, by its address when the page holds nothing:
+// a live copy or fixed address 1; a probe 3 (the live copy, the index, the file); through
+// the index 2 (the index and the file), and 3 for team files (also their team part file).
+export function maxRequests(path: string, currYear: number, now: number): number {
+  const address = addressFor(path, currYear, now, null);
+  if (address === "fixed") return 1;
+  if (address === "probe") return 3;
+  return path.startsWith("team/") ? 3 : 2;
+}
+
 // The event a match key belongs to ("2026casj_qm3" -> "2026casj").
 export function eventKeyOfMatch(key: string): string {
   return key.split("_")[0];

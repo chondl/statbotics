@@ -41,6 +41,7 @@ export function startFakeData(states) {
   // request started before which answer. Keys held by a test are answered when released.
   let seq = 0;
   const holds = new Map();
+  const failing = new Set();
   const waiters = [];
 
   const server = createServer(async (req, res) => {
@@ -75,6 +76,13 @@ export function startFakeData(states) {
       w.resolve(entry);
     }
     if (holds.has(path)) await holds.get(path).promise;
+    if (failing.delete(path)) {
+      // believed: an edge or bucket error, answered once and not kept by the browser.
+      entry.status = 503;
+      res.writeHead(503, { "Content-Type": "text/plain", "Cache-Control": "no-store" });
+      res.end("Service Unavailable");
+      return;
+    }
     if (req.method !== "GET" && req.method !== "HEAD") {
       entry.status = 405;
       res.writeHead(405).end();
@@ -123,11 +131,22 @@ export function startFakeData(states) {
         hold(key) {
           let release;
           const promise = new Promise((r) => (release = r));
-          holds.set(key, { promise });
+          holds.set(key, { promise, release });
           return () => {
             holds.delete(key);
             release();
           };
+        },
+        // Answers the next request for an R2 key with 503.
+        fail(key) {
+          failing.add(key);
+        },
+        // Releases every held key and drops every failure not yet used: what one test set
+        // up never reaches the next (the suite calls it when a test's page closes).
+        reset() {
+          failing.clear();
+          for (const { release } of holds.values()) release();
+          holds.clear();
         },
         // The log entry of the next request whose key matches, once it is received; it
         // rejects after `limitMs` (a failure bound: a passing test never waits it out).
