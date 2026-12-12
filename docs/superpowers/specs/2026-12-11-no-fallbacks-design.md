@@ -8,7 +8,7 @@ frontend service in Google Cloud, records the git commit of every release so tha
 is an ordinary revert and ship, makes failures visible where nobody sees them today (including
 work that never ran), and adds guards so that coding agents, who make almost every change
 here, stop adding new fallbacks. Nothing here is built. The work starts from `cph-staging` at
-`84a6a06`.
+`97927ba`.
 
 This document holds what is needed to decide and approve. [The details file](2026-12-11-no-fallbacks-design-details.md)
 holds the rest: the requirements this page cites by range, the tables of sources, kinds,
@@ -31,19 +31,16 @@ the code as built, and how the reviews were answered.
    Recommended: yes, when the tree equals the previous release's.
 5. [Choice E: readers of plain file names](#choice-e-readers-of-plain-file-names). Recommended:
    stop writing them, with a notice on the API page one ship before.
-6. [The decommissioning](#decommissioning-the-way-back) of the old frontend service: six
-   ordered steps in Cloudflare and Google Cloud, the last two irreversible.
-7. [The start-up calibration](#the-start-up-calibration): a few minutes' change to production
-   configuration, undone at once.
-8. The exact wording of [the firm rule, the review lens and the brief line](#part-2-stopping-new-ones)
+6. [The decommissioning](#decommissioning-the-way-back) of the old frontend service and of the
+   icon files in Google's storage: seven ordered steps, the irreversible ones last.
+7. The exact wording of [the firm rule, the review lens and the brief line](#part-2-stopping-new-ones)
    (G4, G5).
-9. The other operator steps, each in its requirement: before the seeing ship, `make schedule`
-   once and `make resume-cron` (F4.10), the weekly location workflow's three settings
-   (F11.1), and confirming the server's key for The Blue Alliance is not the one in the source
-   (F5.5); after it, choice B's command if one is chosen; after the failing ship, deleting the
-   icon files from Google's storage (F3.6).
-10. [Teams that cannot be placed in a California half](#f11-what-fails-today-is-fixed-before-the-seeing-ship),
-    asked only if the remade location tables still leave one unplaced.
+8. The other operator steps, each in its requirement: before the seeing ship, `make schedule`
+   once and `make resume-cron` (F4.10), the weekly location workflow's settings (F11.1), and
+   confirming the server's key for The Blue Alliance is not the one in the source (F5.5); after
+   it, choice B's command if one is chosen; after the failing ship, `make cleanup-policy` (F3.1).
+9. [Teams that cannot be placed in a California half](#f11-what-fails-today-is-fixed-before-the-seeing-ship),
+   asked only if the remade location tables still leave one unplaced.
 
 ## What this work fixes, and what it does not
 
@@ -64,10 +61,10 @@ gains a visible sign (F10.1) and one a test (F10.2).
 
 The weekly location workflow (`.github/workflows/location-tables.yml`) makes its first
 scheduled run on Mon 12-14 06:17 PT. On Sat 12-12 the repository had no Actions secrets, so it
-will call The Blue Alliance without its key (`TBA_AUTH_KEY`), and Actions may not create the
-pull request it opens. GitHub mails a failed scheduled run to whoever last changed its schedule
-line, and stops a public repository's scheduled workflows after 60 days without activity. The
-fix is three settings (F11.1).
+will stop at its first step ("TBA_AUTH_KEY is not set in the environment"), and Actions may not
+create the pull request it opens. GitHub mails a failed scheduled run to whoever last changed
+its schedule line, and stops a public repository's scheduled workflows after 60 days without
+activity. The fix is two settings, with the workflow already active (F11.1).
 
 ## Terms
 
@@ -103,15 +100,16 @@ From the audit, used with its meanings:
 
 Releases:
 
-- A **ship** is one run of `make ship`, the only way to deploy: it builds the server's image,
-  rolls the server (the Cloud Run service `statbotics-api`), builds the site's static export
-  and uploads it to Cloudflare. A **release** is what one ship put in production, named by the
-  git commit it was built from. It is **live** when the new server and site answer, and
-  **checked** when the three checks after the upload have passed. The **release list** is the
-  durable list of releases (F12.2). The **test gate** is `make test`, the contained suite, run
-  before a pull request is merged.
-- The **archive** is `gs://statbotics-staging-site/site-builds/` in Google's storage, where
-  each ship keeps its site build's script files; its `builds.json` lists the retained builds.
+- A **ship** is one run of `make ship`, the only way to deploy. It first builds both halves
+  (the server's image in Cloud Build, the site's static export, the upload tool fetched), and
+  only then rolls the server (the Cloud Run service `statbotics-api`) and uploads the site to
+  Cloudflare; a release is **live** when that upload ends. The **checks** (the ship check,
+  check-prepared and the failure check) then run as the same command's second part. A
+  **release** is what one ship put in production, named by the git commit it was built from.
+  The **test gate** is `make test`, the contained suite, run before a pull request is merged.
+- The **build archive** is `gs://statbotics-staging-site/site-builds/` in Google's storage,
+  where each ship keeps its site build's script files; its `builds.json` lists the retained
+  builds.
   A **retained build** is an earlier site build whose script files are still uploaded with
   each ship, until 7 days after the next shipped build, so pages a browser loaded from it keep
   working. The **rig** is the deploy tooling in `docs/superpowers/rig/`.
@@ -170,37 +168,36 @@ The pipeline and its runs:
 A rollback is shipping again with different code: going back to the release before the one
 just shipped. Anything more involved is fixed and shipped as a new release.
 
-- **F12.1** A release records its commit in two places. The ship stamps it into what it builds,
-  so every page shows it in its footer and the server reports it in `/info` (one line of the
-  ship check compares the two with the commit shipped); and it appends one
-  entry (commit, time, how long the ship took) to the release list in Google's storage, whose
-  newest entry is what is in production. A page whose footer names an older commit than that
-  entry after a reload is a stale page.
-- **F12.2** **Going back one release.** Revert the merges since the previous release
-  (`git revert -m 1` of each, newest first) on a branch; check that its tree equals the previous
-  release's commit (`git diff <commit>` prints nothing); open the pull request, merge it, pull,
-  and `make ship`.
+- **F12.1** A release records its commit. `make ship` reads it once and stamps it into what it
+  builds: every page's footer shows it, and the server reports it in `/info` (one line of the
+  ship check compares both with the commit shipped). The `builds.json` entry of the build
+  gains the commit and the time it went live, written when the upload ends.
+- **F12.2** **Going back one release.** The previous release's commit is the one before the
+  newest in `builds.json` (for the first release after this work, the commit in production
+  before it, from the git history). Revert, on a branch, the merges since then that changed
+  `backend/`, `frontend/` or `docs/superpowers/rig/` (`git revert -m 1`, newest first);
+  documents-only merges stay. Check that `git diff <commit> -- backend frontend
+  docs/superpowers/rig` prints nothing; open the pull request, merge it, pull, `make ship`. The
+  later fix starts by reverting the revert.
 - **F12.3** **The rule that keeps it safe.** The previous release can always live with what the
   new release has written; a change it could not live with ships in two releases (the writer of
   the new shape first, its reader in the next), as the page-load work did. The
-  [state table](2026-12-11-no-fallbacks-design-details.md#what-the-previous-release-meets) says,
-  for each kind of state, what the previous release does with the newer one. A contained test
-  compares the declared list with the one at the commit the branch started from and fails when
-  a file a page of that commit reads is no longer written; fields and stores outside the
-  declared list are left to the table and to the review lens (G5). A release that changes the
-  site's packages or the server's base image says so in its pull request, because going back
-  from it means reinstalling or rebuilding with the earlier ones.
-- **F12.4** The ship prints how long it took; over 5 minutes is printed as a finding, never a
-  failure.
+  [state table](2026-12-11-no-fallbacks-design-details.md#what-the-previous-release-meets) says
+  what the previous release does with each kind of newer state. A release that changes the
+  site's packages or the server's base image says so in its pull request.
+- **F12.4** The ship prints the time from its start to live; over 5 minutes is printed as a
+  finding, never a failure. The checks report on their own, after.
 
-**Measured time.** `make ship` took 3 min 21 s, 3 min 24 s and 3 min 34 s on Fri 12-11 (the
-page-load work's ship records); the image build was 1 min 37 s to 1 min 51 s of that, and every
-build already starts from scratch (no layer cache is configured). The test gate took 93 s and
-103 s. Going back one release is live in about 4 min 30 s without the gate (choice D) and about
-6 min 15 s with it; the ship alone meets the 5-minute target. A visitor who loaded the bad
-release keeps its page for up to 4 hours, as browsers keep the HTML. Cloud Run's traffic shift
-and Cloudflare's version rollback are not used: production would differ from the branch head
-and the two halves would move apart.
+**Measured time.** `make ship` took 3 min 21 s, 3 min 24 s and 3 min 34 s to live on Fri 12-11
+(the page-load work's ship records); the image build was 1 min 37 s to 1 min 51 s of that, from
+scratch each time. Building both halves before the roll moves no time, only order. The checks
+took about 4 minutes after (the ship check's 6 minutes less its 90 s wait). The test gate took
+93 s and 103 s. Going back is live in about 4 min 30 s without the gate (choice D) and about 6
+min 15 s with it. A visitor who loaded the bad release keeps its page for up to 4 hours. An
+outage of Docker Hub or PyPI fails the image build, and of the package registry the upload
+tool's fetch, both before anything in production changes; an outage of GitHub stops the pull
+request, not the ship. Cloud Run's traffic shift and Cloudflare's version rollback are not used:
+production would differ from the branch head and the two halves would move apart.
 
 ## Choice D: may going back skip the test gate
 
@@ -230,17 +227,19 @@ reader, is in the [details file](2026-12-11-no-fallbacks-design-details.md#the-w
 - **F3.1** In the failing ship, unit U8 removes: the ping route [C9]; ten server page routes
   and the site router's root [C10]; the promise that Google's layout stays readable by the old
   frontend [C8]; the old frontend's `Dockerfile`, `start` script, make targets and
-  `deploy.sh` steps, and the site's address from `deploy.sh`'s proxy map, records and routes
-  [C11]; the way back in every document; and, under choice E's recommendation, the unversioned
-  copies [C6]. `make smoke` and `make verify-trailing` read through the index and the public
-  API instead of plain names and page routes, and the two comparison scripts of
-  `rig/verify/` that read page routes are deleted.
+  `deploy.sh` steps, and the site's address from `deploy.sh`'s proxy map, records and routes,
+  with `deploy.sh proxy` added for the one checked upload of decommissioning step 2 [C11]; the
+  way back in every document, the root `CLAUDE.md` included; the cleanup policy's rule for the
+  old images (live after `make cleanup-policy`); and, under choice E's recommendation, the
+  unversioned copies [C6]. `make smoke` and `make verify-trailing` read through the index and
+  the public API, and `verify/trailing.py`'s own fallback to the site API goes (a miss fails);
+  the two comparison scripts of `rig/verify/` that read page routes are deleted.
 - **F3.2** Stay: the two filtered tabs' server routes (the tenet's two exceptions); the
   renderers in `backend/src/site/`; the full `manifest.json`; `make site-route-show`; the
   proxy Worker `statbotics-proxy` for the API; the blob addresses and legacy aliases [C12].
 - **F3.3** `team_to_events` [C15], read only by site builds older than build
   `DEIkw-IAEQy8sVABxMlKz`, goes at the first ship at which `builds.json` retains no older build;
-  `site_static.py stage` refuses the removal before that.
+  the coordinator reads `builds.json` before that removal merges.
 - **F3.5** The icon files leave Google's storage. These are the data-URI icon files
   `icons/{year}/{start}` [C7]: 275 files, 37.8 MB, 11 per season for 2002 to 2027 except 2021
   (listed Sat 12-12). The daily icon job rewrites a live season's file when an avatar changes,
@@ -251,37 +250,47 @@ reader, is in the [details file](2026-12-11-no-fallbacks-design-details.md#the-w
   (`icons/{year}/{start}.bin`, the same bytes, already written first at every write): the
   pipeline reads and writes them there only, with the R2 key it already holds. Nothing deletes
   them: the blob collection touches only `v2/` and team parts, no epoch reaches `icons/`, and the
-  move confirms the bucket has no lifecycle rule. check-prepared fails unless every season has
-  its 11 files. GitHub was the other place allowed; it is not used, because the server holds no
-  credential to write to GitHub, every daily rewrite would grow the history, and the files would
-  then sit for good in the public history.
-- **F3.6** The move, in order, each step checked before the next: (1) every file in Google's
-  storage has an R2 copy with the same MD5 (275 of 275); (2) the ship that switches the readers
-  and writers to R2, after which check-prepared passes and the next icon job finishes; (3) the
-  operator deletes `gs://statbotics-staging-site/icons/` (recoverable for 7 days by the bucket's
-  soft delete). Retained site builds keep reading the R2 copies, which stay. Readers of `icons/`
-  through the blob addresses lose them; choice E's notice names them.
+  bucket has no lifecycle rule with a delete action (its one rule, Cloudflare's default, aborts
+  unfinished multipart uploads). R2 keeps one copy with no versioning; what makes that enough
+  is that the files can be rebuilt: `make update-icons` for the live seasons and
+  `make reprocess-year` for a past one, from the converted avatars in `state/avatars/` (2018 on)
+  and TBA, and seasons before 2018 are copies of 2018's. check-prepared fails unless every
+  season up to the newest with any icon file has its 11. GitHub was the other place allowed; it
+  is not used, because the server holds no credential to write to GitHub, every daily rewrite
+  would grow the history, and the files would then sit for good in the public history.
+- **F3.6** The move: (1) every file in Google's storage has an R2 copy with the same MD5 (275 of
+  275 on Sat 12-12, by HEAD); (2) the failing ship switches the readers and writers to R2, and
+  check-prepared passes and the next icon job finishes; (3) the copies in Google's storage go
+  with the decommissioning, one release later, so going back from the switch finds them.
+  Retained site builds keep reading the R2 copies. Readers of `icons/` through the blob
+  addresses lose them; choice E's notice names them.
 - **F3.4** The decommissioning runs only after the release that follows the failing ship, so
   going back one release never restores code or documents that point at a deleted service.
 
 ### Decommissioning the way back
 
-After the one-address ship is live and checked (F3.4), in this order; each step's expected answer is
-seen before the next.
+After the one-address ship is live and checked (F3.4), in this order; each step's expected
+answer is seen before the next. Every `gcloud` command takes `--project statbotics-staging`.
+Only steps 5 to 7 depend on order: the site's route already points at `statbotics-site`, so the
+proxy's entry for the site is unreachable either way.
 
 1. `make site-route-show` prints `statbotics.popcornpenguins.com/* -> statbotics-site`.
-2. `deploy.sh dns-pp`, as F3.1 leaves it (the API's records and route, the proxy without the
-   site's address, every answer checked), uploads the proxy. A read of the script shows no
-   `statbotics.popcornpenguins.com` key. Reversible: Cloudflare keeps the earlier version.
-3. The service's request log over 7 days (`gcloud logging read` for service
-   `statbotics-web-pp`) shows no request but crawlers'. On Sat 12-12 the last were Googlebot
-   and bingbot on Fri 12-11.
-4. `gcloud beta run domain-mappings list --region us-central1` lists none; no Cloud Scheduler
-   job's address names the service; `gcloud run services describe statbotics-web-pp` shows no
-   secret or setting reference.
+2. `deploy.sh proxy` (F3.1: one checked upload of the `statbotics-proxy` script, nothing else).
+   Reading the script back shows a map with only `api-statbotics.popcornpenguins.com`; on Sat
+   12-12 it also named the old service's `run.app` host. Reversible: Cloudflare keeps the
+   earlier version.
+3. `gcloud logging read 'resource.type="cloud_run_revision" AND
+   resource.labels.service_name="statbotics-web-pp" AND httpRequest.requestUrl:*' --freshness 7d
+   --limit 50` shows nothing, or only crawlers. On Sat 12-12 the last request was a crawler's on
+   Fri 12-11 05:29 PT.
+4. `gcloud beta run domain-mappings list --region us-central1` lists 0 items; no Cloud Scheduler
+   job's address names the service (all five name `statbotics-api`); `gcloud run services
+   describe statbotics-web-pp --region us-central1` shows no setting or secret.
 5. `gcloud run services delete statbotics-web-pp --region us-central1`. Irreversible.
 6. `gcloud artifacts packages delete statbotics-web-pp --repository statbotics --location
    us-central1` (five images). Irreversible.
+7. `gcloud storage rm --recursive gs://statbotics-staging-site/icons/` (F3.6). Recoverable for 7
+   days by the bucket's soft delete.
 
 ### Choice E: readers of plain file names
 
@@ -291,8 +300,8 @@ through `blobs-statbotics.popcornpenguins.com` and the legacy blob alias, which 
 clients; they are the only addresses an outside program can use without reading the index.
 
 **What is known.** The blob Worker was invoked 27 times in 8 minutes during one ship on Fri
-12-11 and 0 in 8 minutes during two others; those calls did not come from the site. Which paths
-they asked for is not known: the mirror's Cloudflare token cannot read zone analytics.
+12-11 and 0 in 8 minutes during two others; which of those came from browsers holding the
+site's older HTML is not known, nor which paths they asked for.
 `DEPLOY.md` §7 asks that legacy clients be warned before anything they use is retired.
 
 **Option 1: keep the unversioned copies.** Every current-season publish keeps writing each
@@ -308,15 +317,16 @@ errors.
 seen are few, and the notice gives readers a date. Under either option the notice also says
 that `icons/` leaves the blob addresses (F3.6); the same files stay at the data address.
 
-**What is not known.** Who the outside readers are. A 7-day read of Google's storage access logs
-would say; it needs data-access logging switched on, an operator step.
+**Before deciding.** `wrangler tail statbotics-blob-proxy` streams each request's address, with
+no setting changed and the token already held; a few sessions, during a ship and during an
+event, show which paths outside readers ask for.
 
 ## Choice A: how hard a publish failure fails
 
 **What it is.** What happens to the rest of a cycle when a read it needs fails. Where a file can
 be built from the cycle's own objects, the read is removed (F1.8: Noteworthy and Upcoming), and
-an event file's failure is confined to that event (F1.9), so one bad event never freezes a
-weekend. The choice covers the reads that need other seasons' data: the all-seasons read for
+an event file's failure is confined to that event and retried at every cycle until it succeeds
+(F1.9), so one bad event never freezes a weekend. The choice covers the reads that need other seasons' data: the all-seasons read for
 team pages and the read for pruning `teams/all` (season data), and the read for `events/all`.
 Follow-on files have no choice: a failure is recorded and the next tick renders them again.
 The read for the EPA seed fails the cycle in every case (F1.7).
@@ -371,7 +381,7 @@ server. About 26,000 calls a month, within the free million; alerting on uptime 
 charged, including after Sep 1 2027 (pricing page, believed). F4.11: `make failure-alert
 ADDRESS=…`, run once by the owner; the address is never committed. A ship's roll does not mail:
 the new revision answers within a minute, and two failures five minutes apart are needed. A
-rebuild's pause does not mail until its pause note runs out. Cannot see a page broken while its
+rebuild's pause does not mail until its pause window ends. Cannot see a page broken while its
 data are fine (the ship check's job).
 
 **Option 3: add a log-based alert** on the failure check's 503 answers (F4.12,
@@ -407,25 +417,6 @@ ship. The workflow would run the test gate, so a rollback takes the longer path.
 **Recommendation: option 1.** It adds no credential with that reach. Option 2 can follow the
 narrowing of those rights.
 
-## The start-up calibration
-
-F5.2 rests on a belief: Cloud Run never makes ready a revision whose container exits before it
-listens. F5.3 already stops `make ship` from rolling a service that lacks a setting, so nothing
-depends on the belief for safety. It is checked once, after the seeing ship.
-
-1. `gcloud run services update statbotics-api --region us-central1 --no-traffic --tag
-   refusal-check --remove-env-vars GCS_BUCKET` creates a revision without one setting and with
-   no traffic. `--no-traffic` pins the service's traffic to the current revision.
-2. **Pass:** `gcloud run revisions describe` shows the new revision's `Ready` condition never
-   true, with the failed start as its reason. **The belief is wrong** if it becomes ready; the
-   start command is then changed to fail Cloud Run's start-up probe instead.
-3. Undo, both commands at once: `gcloud run services update statbotics-api --region
-   us-central1 --no-traffic --update-env-vars GCS_BUCKET=statbotics-staging-site --remove-tags
-   refusal-check`, then `gcloud run services update-traffic statbotics-api --region
-   us-central1 --to-latest`, which unpins traffic. Then `/info` shows the current commit. If
-   the second command were missed, later ships would make revisions with no traffic; the ship
-   check's line comparing `/info`'s commit with the one just shipped would show it.
-
 ## How failures are seen
 
 The thresholds, kinds, snapshot states and write rules are in the details file.
@@ -440,31 +431,33 @@ all show as late, though no code caught anything.
 
 **Something outside the server watches the clock.** The failure check is the route
 `GET /v3/data/failures`. It answers 200, or 503 with each failing source and its reason: `late`,
-`failed`, `not-finished`, `record-unreadable` or `paused-too-long`. A down or stalled server
+`failed`, `not-finished` or `record-unreadable`. A down or stalled server
 cannot answer, so `make ship` and `make failure-check` count no answer as failing after three
 tries of up to 30 s each, which outlast the slowest start-up seen (51 s). The server answers
 while any pipeline runs (F4.9).
 
 **The ship judges the release, not the day.** The ship asks the failure check with its own start
 time; a failure first recorded before that, or a source already late before it, is printed as
-standing and does not fail the ship. So a failure that predates the ship, or the state a revert
-rolls back from, never turns the ship red.
+standing and does not fail the ship. The ship check and check-prepared judge what is there now,
+so after going back they can report files the bad release wrote until a cycle rewrites them;
+the release is live by then, and they report it.
 
 **Writing and reading the record.** Each source has its own object in Google's storage, written
 once at a run's end and, for long runs, once at its start, conditional on the object's
-generation. A run whose record write fails fails, and its source turns late. A record the
-failure check cannot read, including an absent `failures/_started.json` (written once, by the
-seeing ship), is `record-unreadable`; nothing reads as healthy by being absent.
+generation. A run whose record write fails fails, and its source turns late. A source with no
+object yet is late by its own rule, counted from the time in `failures/_started.json`, which
+the seeing ship's `make ship` writes once if absent and nothing else creates. A record the
+failure check cannot read, `_started.json` included, is `record-unreadable`.
 
 **What clears a failure.** A failure stays visible for its source's window after it last
 occurred, even if a later run succeeds. A season whose sweep failed stays failing until that
 season next reprocesses successfully.
 
 **Pausing for a rebuild.** `make pause-cron` pauses the five Cloud Scheduler jobs and writes a
-pause note ending after six hours (`HOURS=n` to change it); `make resume-cron` resumes them and
-deletes it. `make reprocess-year` writes a one-hour note and resumes the jobs and deletes the
-note on every exit, failure included. While a note holds, scheduled sources are not late; after
-its end the failure check fails `paused-too-long`.
+pause window ending after six hours (`HOURS=n` to change it); `make resume-cron` resumes them and
+deletes it. `make reprocess-year` writes a one-hour window and resumes the jobs and deletes it on
+every exit, failure included. While a window holds, scheduled sources are not late; an expired
+window is ignored, and the tick's own lateness shows jobs still paused.
 
 **Nothing secret or raw leaves the server.** The bucket is publicly readable, and the failure
 check's answer and `/info` are public. A failure or note carries only source, kind, subject and
@@ -494,9 +487,10 @@ Covers M1 to M4, M9, M18 to M23 and M29.
 - **F1.3** A team page that should change and was not published is published by a later cycle.
 - **F1.4** The snapshot is a cycle's last write; a cycle that fails writes none, so the next
   tick sees the same change again and no refresh is lost.
-- **F1.5** A follow-on file whose write failed is written again at the next tick: a live copy
-  that differs from the index is repaired, and is a failure after 15 minutes; home files are
-  rendered from the last snapshot.
+- **F1.5** A follow-on file whose write failed is written again at the next tick, which learns
+  of it from the failure record (the cycle's `write-failed` failure naming a home file), not from
+  memory: a live copy that differs from the index is repaired, and is a failure 15 minutes after
+  its failure was first recorded; home files are rendered from the last snapshot.
 - **F1.6** The rehearsal injects a failure at every publish step F1.1 covers.
 - **F1.7** Inputs to computed numbers never degrade: a failed or partial read for the EPA seed
   fails the cycle; a failed read of the API's table index fails the read; a season the index
@@ -504,15 +498,17 @@ Covers M1 to M4, M9, M18 to M23 and M29.
 - **F1.8** The current season's Noteworthy and four Upcoming files are rendered from the cycle's
   own objects, as past seasons' Noteworthy already is.
 - **F1.9** An event file that cannot be rendered keeps its last copy and is a failure naming the
-  event; every other event publishes.
+  event; every other event publishes; every later cycle renders that event again, changed or
+  not, and its failure stays until it renders.
 
 ### F2. TBA's answers are read for what they say (P7)
 
 Covers M14 to M17, from the code and the answers recorded in `backend/tests/data/tba/`.
 
 - **F2.1** An outage (5xx, a timeout, no answer) or a 429 is a note, and the decision it would
-  have informed stays as it was: an offseason event keeps its inclusion, the viability probe
-  has no result, an event keeps its stored rankings.
+  have informed stays as it was: an offseason event keeps its inclusion (one met for the first
+  time stays out until TBA answers), the viability probe has no result, an event keeps its
+  stored rankings.
 - **F2.2** A 404 or an empty list is read as "no such thing".
 - **F2.3** A 401 or 403 is a failure (`tba-rejected`). Any other answer the code cannot read is a
   failure naming the event: an unparseable match is not counted, an unreadable viability answer
@@ -534,11 +530,13 @@ In [Retiring the way back](#retiring-the-way-back).
 - **F4.2** Health check results are kept per season.
 - **F4.3** The failure check's answer holds only what "Nothing secret or raw leaves the server"
   allows, shown by a test whose failing fake's error holds a Cloudflare R2 host and the TBA key.
-- **F4.4** `make ship` runs the ship check, check-prepared and the failure check after the
-  upload, and exits non-zero when one fails for this release, printing the failing lines.
+- **F4.4** `make ship`'s second part runs the ship check, check-prepared and the failure check
+  straight after live, and exits non-zero when one fails for this release, printing the failing
+  lines. The old `/info` flags leave with the record that replaces them, in the seeing ship.
 - **F4.5** A scheduled call that did not do its work answers an error [M11, M12].
 
-F4.6 to F4.12 (details file): the snapshot's three states [M24]; checks that fail on what they
+F4.6 to F4.12 (details file): the snapshot's three states, a refused or absent snapshot
+starting a full cycle by itself, in the seeing ship [M24]; checks that fail on what they
 cannot judge [M25, M30, M31]; check-prepared's wider coverage; every pipeline route off the
 server's event loop [M13]; `make schedule` managing all five jobs; choice B's commands.
 
@@ -548,7 +546,10 @@ Covers M5 to M8 (F5.1 to F5.6 in the details file): `PROD` must be exactly `True
 production every required setting is read through one helper that raises naming it; the start
 command checks them before the server starts (F5.2); `make ship` refuses to roll a service that
 lacks one (F5.3); the export refuses to build without its settings; production has no mode with
-the mirror off. **F5.5** The TBA key in the backend's source leaves it and is treated as public:
+the mirror off, nor its change-over tools. That a revision whose container exits before it
+listens never serves is Cloud Run's documented behaviour, believed; F5.2's contained test shows
+the exit, and if the belief were wrong F5.3 still stops the roll. **F5.5** The TBA key in the
+backend's source leaves it and is treated as public:
 the operator confirms that the server's secret (`tba-auth-key`) holds a different key, and only
 if not, issues a new one.
 
@@ -589,11 +590,12 @@ fallback the code lacks.
   fails in production for teams 12476 and 7335 in 2027; neither is in the 2026 or 2027 location
   table. The builder places a team from FIRST's address or, failing that, from TBA's postal code;
   a team neither places fails the builder, naming it. The coordinator remakes both tables. The
-  operator gives the weekly location workflow its three settings: the Actions secret
-  `TBA_AUTH_KEY` (the server's key), permission for Actions to create pull requests, and the
-  workflow switched on.
+  operator gives the weekly location workflow two settings, the Actions secret `TBA_AUTH_KEY`
+  (the server's key, which then has two homes) and permission for Actions to create pull
+  requests, and confirms `gh api repos/chondl/statbotics/actions/workflows/location-tables.yml
+  --jq .state` prints `active` (it did on Sat 12-12).
 
-**Decision 10, asked only if a team is still unplaced** after the remake. While one exists, the
+**Decision 9, asked only if a team is still unplaced** after the remake. While one exists, the
 builder and the health check fail, and the seeing ship cannot pass its checks. Per team:
 
 - **Place it by hand** (recommended): the team and its half go on a checked-in list of hand
@@ -603,8 +605,8 @@ builder and the health check fail, and the seeing ship cannot pass its checks. P
   list is a designed degradation, and the team joins "Not fixed by this work".
 
 F11.2 to F11.4 (details file): the blob collection's fix and the corrected scheduled jobs are in
-place before the seeing ship, and the coordinator runs the three checks read-only first, fixing
-what they report.
+place before the seeing ship, and the coordinator runs the ship check and check-prepared
+read-only first, fixing what they report.
 
 ## Part 2: stopping new ones
 
@@ -655,38 +657,35 @@ Amended in the same change, in the files that state them: the tenet's paragraph 
 checks run inside `make ship`, F4.4); the way back (retired, F3); plan D22, narrowed to events
 (F7.1); the working style (G4, and choice C's rule).
 
-**Order of work, by risk**, riskiest first (the change-over fixes the sequence): seeing work
-that never ran (everything depends on it); publish steps that swallow their failure (failing
-hard can freeze an event weekend); TBA's answers (an outage read as "not viable" drops a live
-event); the retirement (final); settings (the start-up probe passes before the app loads); the
-seeing ship going red (two conditions fail today); pages that default and the second address;
-classifying the flagged sites; shims.
+**Order of work, by risk** (the change-over fixes the sequence): seeing work that never ran;
+publish steps that swallow their failure; TBA's answers; the retirement (final); settings; the
+seeing ship going red; pages that default and the second address; the flagged sites; shims.
 
 **Change-over.** Each ship is a plain `make ship` with the checklist of `DEPLOY.md` §2.
 1. Before the seeing ship: the coordinator fixes the interfaces in code; U7 (the guards) lands
    first; the location tables are remade (F11.1); `make schedule`, then `make resume-cron`;
-   the three checks run read-only and what they report is fixed (F11.4).
-2. The seeing ship: F2, F3's smoke and verify changes, F4 except F4.6, F5, F6.3's writers, F9,
-   F11, F12, round 1 of the guards, G2 to G5. Then the start-up calibration, and choice B's
-   command. Under choice E option 2, this ship also carries the API page's notice.
+   the ship check and check-prepared run read-only and what they report is fixed (F11.4); the
+   icon move's first check (F3.6).
+2. The seeing ship: F2, F4 (F4.6 included), F5, F6.3's writers, F9, F11, F12, round 1 of the
+   guards, G2 to G5. Then choice B's command. Under choice E option 2, this ship also carries
+   the API page's notice.
 3. The failing ship, once the record has seen one run of each scheduled source and choice A is
-   made: F1, F3.1, F4.6, F6, F8.1, F8.3, F10, round 2.
+   made: F1, F3.1 (smoke and verify included), F3.6's switch, F6, F8.1, F8.3, F10, round 2.
 4. The one-address ship, once check-prepared has passed inside both ships before it: F7.1,
-   F8.2, round 3. Then the decommissioning (F3.4).
-5. C15 at the first ship F3.3 lets through. The icon move (F3.6): its first check before the
-   failing ship, which carries the switch; the deletion from Google's storage after it.
+   F8.2, round 3. Then the decommissioning (F3.4), the icon deletion with it.
+5. C15 at the first ship F3.3 allows.
 
-A failed deploy: a failed image build changes nothing; a missing setting stops the ship before
-the roll (F5.3); a failed upload leaves the old site with the new server; a failed check after
-the upload leaves the release live and the ship failing, and the operator fixes forward or
-reverts.
+A failed deploy: a failed build, of either half, changes nothing; a missing setting stops the
+ship before the roll (F5.3); a failed upload leaves the new server with the old site until a ship
+succeeds; a failed check leaves the release live and the ship failing, and the operator fixes
+forward or goes back.
 
 ## What this rests on, security, and scope
 
-- **Beliefs:** Cloud Run never makes ready a revision that exits before listening (the
-  start-up calibration checks it); uptime alerting stays uncharged after Sep 1 2027; reads fail
-  only briefly (the record will measure it); a pull request merges in about a minute; GitHub,
-  Docker Hub, PyPI and npm answer when a ship needs them. The rest are in the details file.
+- **Beliefs:** Cloud Run never serves a revision that exits before listening (its
+  documentation); uptime alerting stays uncharged after Sep 1 2027; reads fail only briefly
+  (the record will measure it). Seen: a merge takes seconds, as `cph-staging` has no required
+  checks. The rest are in the details file.
 - **Security:** no page gains a request and no Worker is added; the TBA key leaves the source
   (F5.5); a page's commit is public, as the repository is; choice C states what option 2 would
   put at GitHub. The `/v3/data` routes are public today, and the failure check joins them.

@@ -3,7 +3,7 @@
 Companion to [the no-fallbacks design](2026-12-11-no-fallbacks-design.md), which defines every
 term used here. This file holds requirements as well as tables: the requirements the main
 document cites by range are stated here in full, with the same numbers. Code facts are those
-of `cph-staging` at `84a6a06`.
+of `cph-staging` at `97927ba`.
 
 ## How failures are seen
 
@@ -13,16 +13,19 @@ This table is the content of `backend/src/failures/sources.json`, and the only p
 and thresholds are defined. `make schedule` creates or updates every scheduled job from it,
 and the failure check reads it. Times are UTC, as Cloud Scheduler reads them.
 
-| Source | The work | Scheduled | Late when | A failure stays visible for |
-|---|---|---|---|---|
-| `tick` | the gate tick; it also records "change seen" per season, repairs live copies that differ from the index, and renders the home files again from the last snapshot when the last cycle's home write failed | `*/5 * * * *`, route `/v3/site/update_curr_year`, deadline 1800 s | no tick finished for 15 min (three ticks) | 15 min |
-| `cycle-current` | a current-season cycle, partial or full, with its health check results | when the tick records a change seen, or `chain_pending` is set | a change seen 20 min ago with no cycle finished since (two ticks, the longest full cycle of 6 min, and margin); or a run started 20 min ago and not finished | 1 h |
-| `cycle-trailing` | a trailing-season cycle while the window is open, with its health check results | when the tick's hourly trailing gate probe sees a change | as `cycle-current` | 1 h |
-| `job-blob-collection` | the nightly blob collection | `30 4 * * *`, route `/v3/data/gc_blobs`, deadline 1800 s | no run finished for 26 h | 26 h |
-| `job-tba-sweep` | the daily sweep | `30 5 * * *`, route `/v3/data/revalidate_tba`, deadline 1800 s | no run finished for 26 h | a failed season stays failing until that season next reprocesses successfully |
-| `job-team-refresh` | the daily team refresh | `30 6 * * *`, route `/v3/data/refresh_teams`, deadline 1800 s | no run finished for 26 h | 26 h |
-| `job-icon-update` | the daily icon update | `30 7 * * *`, route `/v3/data/update_icons`, deadline 1800 s | no run finished for 26 h | 26 h |
-| `job-reprocess` | `make reprocess-year`, run by the operator; subject the season | not scheduled | never late | not counted: the operator's terminal shows the job's result; kept for `/info` |
+| Source | Cloud Scheduler job | The work | Scheduled | Late when | A failure stays visible for |
+|---|---|---|---|---|---|
+| `tick` | `statbotics-update` | the gate tick; it also records "change seen" per season, repairs live copies that differ from the index, and renders the home files again from the last snapshot while the record holds a cycle's `write-failed` failure naming a home file | `*/5 * * * *`, route `/v3/site/update_curr_year`, deadline 1800 s | no tick finished for 15 min (three ticks) | 15 min |
+| `cycle-current` | — | a current-season cycle, partial or full, with its health check results | when the tick records a change seen, or `chain_pending` is set | a change seen 20 min ago with no cycle finished since (two ticks, the longest full cycle of 6 min, and margin); or a run started 20 min ago and not finished | 1 h; an `event-failed` failure until that event renders |
+| `cycle-trailing` | — | a trailing-season cycle while the window is open, with its health check results | when the tick's hourly trailing gate probe sees a change | as `cycle-current` | 1 h |
+| `job-blob-collection` | `statbotics-gc` | the nightly blob collection | `30 4 * * *`, route `/v3/data/gc_blobs`, deadline 1800 s | no run finished for 26 h | 26 h |
+| `job-tba-sweep` | `statbotics-tba-sweep` | the daily sweep | `30 5 * * *`, route `/v3/data/revalidate_tba`, deadline 1800 s | no run finished for 26 h | a failed season stays failing until that season next reprocesses successfully |
+| `job-team-refresh` | `statbotics-refresh-teams` | the daily team refresh | `30 6 * * *`, route `/v3/data/refresh_teams`, deadline 1800 s | no run finished for 26 h | 26 h |
+| `job-icon-update` | `statbotics-update-icons` | the daily icon update | `30 7 * * *`, route `/v3/data/update_icons`, deadline 1800 s | no run finished for 26 h | 26 h |
+| `job-reprocess` | — | `make reprocess-year`, run by the operator; subject the season | not scheduled | never late | not counted: the operator's terminal shows the job's result; kept for `/info` |
+
+`make schedule`, `make pause-cron` and `make resume-cron` take the job names from this table.
+A source with no object yet is late by its rule counted from `failures/_started.json`'s time.
 
 Every route a scheduled job calls is on the server's `run.app` address, not a Cloudflare
 address, so a long run is not cut off at the edge.
@@ -30,7 +33,7 @@ address, so a long run is not cut off at the edge.
 ### Kinds
 
 A failure or note carries one kind from this list. The failure check's reasons (`late`,
-`failed`, `not-finished`, `record-unreadable`, `paused-too-long`) are a separate list,
+`failed`, `not-finished`, `record-unreadable`) are a separate list,
 computed by the check.
 
 | Kind | Meaning | A failure or a note |
@@ -52,9 +55,10 @@ computed by the check.
 ### Writing the record
 
 - Each source has its own object, `failures/{source}.json`, in Google's storage bucket
-  `statbotics-staging-site`. `failures/pause.json` is the pause note. `failures/_started.json`
-  says when the record began; the seeing ship writes it once, and an absent or unreadable one
-  is `record-unreadable`.
+  `statbotics-staging-site`. `failures/pause.json` is the pause window. `failures/_started.json`
+  says when the record began; `failure_check.py --init`, run by the seeing ship's `make ship`,
+  writes it if absent and nothing else creates it; an absent or unreadable one is
+  `record-unreadable`.
 - A run gathers its failures and notes in memory and writes its source's object once at its
   end, and once at its start if its runs are long (cycles and jobs). No object is written more
   than once a second, Google's documented limit for one object.
@@ -74,10 +78,12 @@ computed by the check.
   already late before it, is reported as standing and does not make the answer 503. `make ship`
   passes its own start time; the scheduled watcher passes none.
 
-### The snapshot's three states (F4.6)
+### The snapshot's three states (F4.6, in the seeing ship)
 
 "Full cycle" means the gate starts a full cycle of that season, as `make reprocess-curr-year`
-does.
+does; today a refused current-season snapshot makes every tick skip until an operator runs it.
+During the full cycle (4 to 6 minutes, with the trailing season's after it while its window is
+open, both holding the pipeline lock) pages show the last published data.
 
 | State | The gate, current season | A partial current-season cycle | The gate, trailing season | The team refresh |
 |---|---|---|---|---|
@@ -94,17 +100,18 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 | State | What the previous release does with the newer state |
 |---|---|
 | Prepared files in Cloudflare R2 and Google's storage | Reads them; JSON readers ignore keys they do not know. A removed or renamed key, or a changed meaning, it cannot read |
-| `manifest.json` (the pipeline's index) | Reads it, ignoring keys it does not know (`Manifest.from_json` takes known keys only); its next write drops those keys. A new key that must survive ships after the code that carries it forward |
-| The index in Cloudflare R2 (`manifest.bin`) | Rebuilt from `manifest.json` at its next write |
-| The snapshot | Refuses one of another schema or model fingerprint, notes it, and runs a full current-season cycle (4 to 6 min) and a full trailing cycle (464 s on Fri 12-11) while the trailing window is open; both hold the pipeline lock, so pages show the last published data for about 12 to 14 minutes |
+| `manifest.json` (the pipeline's index) | Reads it and carries keys it does not know through its writes untouched (`Manifest.extra`) |
+| The index in Cloudflare R2 (`manifest.bin`) | Rebuilt from `manifest.json` at its next write, with the fixed set of keys the previous release knows; a new key there ships after its reader |
+| The snapshot | From the seeing ship on, refuses one of another schema or model fingerprint and runs a full current-season cycle (4 to 6 min) and a full trailing cycle (464 s on Fri 12-11) while the trailing window is open; pages show the last published data for about 12 to 14 minutes. Going back to code before the seeing ship over such a change stalls the current season until `make reprocess-curr-year`; that is why F4.6 ships first |
 | Parquet tables | Reads them by column name with `union_by_name`, so added columns are harmless; a removed column it cannot read |
-| The failure record | Reads sources and kinds it knows; a source or kind it does not know is ignored. A changed object shape it cannot read (`record-unreadable`) |
+| The failure record | Reads sources and kinds it knows and ignores others; a changed object shape it cannot read (`record-unreadable`). Going back over the seeing ship removes the failure check's route, so choice B's uptime check fails and mails until the seeing ship is shipped again; shipping forward after a longer stay back, daily sources read as late until their next run |
+| The icon files | The release before the failing ship reads Google's copies, which stay until the release after it (F3.6) |
 | The live-copy record (`live/_record.bin`) | Reads its `copies`; a changed shape it cannot read |
-| The TBA cache archives | Reads them; an archive it cannot read it ignores and runs cold, about 2 minutes of fetching (D6) |
-| `builds.json` and the archive | Its `site_static.py` reads the same fields |
+| The TBA cache archives | Reads them; one it cannot read it ignores and runs cold, about 2 minutes of fetching (D6) |
+| `builds.json` and the build archive | Its `site_static.py` reads the same fields and keeps the new `commit` and `live_at` it does not know |
 | The browser store | Earlier builds read only their own `v7_` entries; a new key prefix leaves old entries alone |
 | Edge and browser caches | Browsers keep the new release's HTML up to 4 hours and run its scripts, which stay served as a retained build; those scripts read data the previous release writes, so the rule applies to them too |
-| Cloud Scheduler jobs, service settings, secrets, Cloudflare routes and Workers other than the site | Untouched by a ship. A job or setting the previous release cannot use is changed only one release after the code that stops needing it |
+| Cloud Scheduler jobs, service settings, secrets, Cloudflare routes and Workers other than the site, the uptime check | Untouched by a ship. A job or setting the previous release cannot use is changed only one release after the code that stops needing it |
 | Deleted infrastructure | Cannot be brought back; the decommissioning waits a release (F3.4) |
 
 ## The way back: what goes and what stays
@@ -116,14 +123,15 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 | Makefile `site-route-back`, `site-route`, `build-web`, `deploy-web`, `WEB_SERVICE`, `IMAGE_WEB`, and its comments about a frontend image | go (U8) | only the way back uses them |
 | `site_route.py point` | goes (U8) | only `site-route` and `site-route-back` call it; `show` stays |
 | `deploy.sh`: `step_frontend`, `build_web_image` and its call in `step_images`, `step_frontend` in `all`, `WEB_SERVICE`, `IMAGE_WEB`, `WEB_MEMORY`, `WEB_CPU`, the web service lookup, and the site's address in `deploy_cf_target`'s records, routes and proxy map | go (U8) | they build, deploy, look up or route to the old service; `deploy_cf_target` also posts the site's route to the proxy, which would break the site once the map lacks it. Every remaining Cloudflare call checks its answer |
-| The proxy Worker's live map entry for the site's address | goes (operator, `deploy.sh dns-pp` after U8's change) | `dns-pp` then posts only the API's records and route, uploads the proxy without the site's address and the blob Worker as committed, and checks every answer |
-| `artifact-cleanup-policy.json`'s rule for `statbotics-web` | goes (U8) | no such image remains |
-| The way back in `DEPLOY.md` (opening, §1, §2, §7, §9, §10), `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, and the root, backend (line 9, "Router Structure") and frontend `CLAUDE.md` | goes (U8) | they describe a service that no longer exists |
+| The proxy Worker's live map entry for the site's address | goes (operator, `deploy.sh proxy`, added by U8) | one checked upload of the proxy script, nothing else; `dns-pp` stays a setup step, since it creates records and routes that already exist |
+| `artifact-cleanup-policy.json`'s rule for `statbotics-web` | goes (U8; live after the operator's `make cleanup-policy`) | no such image remains |
+| The way back in `DEPLOY.md` (opening, §1, §2, §7, §9, §10), `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, and the root (the way back and the ping, lines 25-26 and 38), backend (line 9, "Router Structure", the icon descriptions) and frontend `CLAUDE.md`, and `icons.py`'s docstring | goes (U8) | they describe a service that no longer exists, or Google's copies of the icon files |
+| `make mirror-env`, `make mirror-copy`, `deploy.sh backend-r2`, `backend/scripts/copy_gcs_to_r2.py` and its test | go (U6, under F5.6) | tools for turning the R2 mirror on, which F5.6 ends; `mirror-copy` would also copy Google's stale icon files over newer R2 ones |
 | Unversioned copies of current-season files in Google's storage [C6] | goes under choice E option 2 (U8); stays under option 1 | read by the old frontend, by `make smoke` and `verify/trailing.py` (both moved to the index), and possibly by outside readers through the blob addresses |
 | The rule that Google's layout stays readable by the old frontend [C8] | goes (U8, in `backend/CLAUDE.md`) | the layout stays as the pipeline's store, with no promise to the old frontend |
 | The ping route [C9] | goes (U8) | only the old frontend calls it; `test_ping.py` keeps its tests of the gate and loses those of the route |
-| Ten page routes and the site router's root [C10] | go (U8) | read by the old frontend and by `make smoke`, `verify/trailing.py`, `verify/capture_baseline.py` and `verify/compare_verification.py`; the first two move to the index and the public API, the last two are deleted |
-| Icon files `icons/{year}/{start}` in Google's storage [C7] | go (operator, after the switch, F3.6) | their one home becomes the R2 copies |
+| Ten page routes and the site router's root [C10] | go (U8) | read by the old frontend and by `make smoke`, `verify/trailing.py`, `verify/capture_baseline.py` and `verify/compare_verification.py`; the first two move to the index and the public API (and `trailing.py`'s fallback to the site API goes: a miss fails), the last two are deleted |
+| Icon files `icons/{year}/{start}` in Google's storage [C7] | go (operator, decommissioning step 7, one release after the switch) | their one home becomes the R2 copies; the release before the switch reads these |
 | Their copies in Cloudflare R2, `icons/{year}/{start}.bin` | stay, kept for good, written and read only there | the pipeline reads them for a team's earlier icon (`avatars.py`), for seasons before 2018, and to build icon sheets (`icons.py`); check-prepared checks every season's 11; earlier site builds read them |
 | `team_to_events` [C15] | goes (U8) at the first ship at which `builds.json` retains no build older than `DEIkw-IAEQy8sVABxMlKz` | read only by site builds before it |
 | The two filtered server routes | stay | the tenet's two exceptions |
@@ -163,11 +171,11 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
   any pipeline runs, and the nightly blob collection finishes [M13].
 - **F4.10** `make schedule` creates or updates all five scheduled jobs from the sources table,
   each on the server's `run.app` address with a deadline of 1800 s.
-- **F4.1's rig part**: `make failure-check` calls the failure check with three tries and prints
-  its answer, counts included. `make pause-cron` pauses the five jobs and writes the pause note
-  (six hours, or `HOURS=n`); `make resume-cron` resumes them and deletes it. `make
-  reprocess-year` writes a one-hour note and, on every exit including failure, resumes the jobs
-  and deletes the note.
+- **F4.1's rig part**: `make failure-check` runs `failure_check.py` (standard library), which
+  calls the failure check with three tries and prints its answer, counts included. `make
+  pause-cron` pauses the five jobs and writes the pause window (six hours, or `HOURS=n`); `make
+  resume-cron` resumes them and deletes it. `make reprocess-year` writes a one-hour window and,
+  on every exit including failure, resumes the jobs and deletes it.
 - **F4.11** (choice B option 2) `make failure-alert ADDRESS=…` creates a Cloud Monitoring uptime
   check on `GET /v3/data/failures` at the server's `run.app` address, every five minutes from the
   USA region (three checkers), timeout 60 s, an email channel to the address given on the
@@ -181,8 +189,9 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 - **F5.1** `PROD` must be exactly `True` or `False`; unset or anything else refuses. When it is
   `True`, every setting the service must hold is read through `backend/src/settings.py`, which
   raises naming it: `GCS_BUCKET`, `TBA_AUTH_KEY`, the four `R2_*` settings, and `BACKEND_URL` on
-  the server. `RELEASE_COMMIT` is set by the roll itself, so it is required at start but not
-  checked on the live service before the roll. Tunables (`DUCKDB_SYNC_TTL`, `TBA_CACHE_DIR`,
+  the server. `RELEASE_COMMIT` is set on the server by the roll itself, so the server requires
+  it at start but the live service is not checked for it before the roll; the reprocess job
+  does not need it. Tunables (`DUCKDB_SYNC_TTL`, `TBA_CACHE_DIR`,
   `REFRESH_TBA`, and under choice A option 2 `PUBLISH_READ_RETRY_S`) are read through the same
   file, with their defaults listed there.
 - **F5.2** The start command checks the settings with the standard library before gunicorn
@@ -196,8 +205,13 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 - **F5.6** Production has no mode with the R2 mirror off, and the parts built for it go:
   `mirror_mode()`'s `"off"` and the `if backend is None` returns in `site_store.py`,
   `require_service_mirror_mode` and `SERVICE_R2_MIRROR`, the Makefile's `job-mirror-check` and
-  its branch in `reprocess-year`, `r2_ready` in `deploy.sh`, `/info` `R2_MIRROR`. The service's
-  `SERVICE_R2_MIRROR` setting, if any, is removed only one release later (the state table).
+  its branch in `reprocess-year`, `r2_ready` and `backend-r2` in `deploy.sh`, `make mirror-env`,
+  `make mirror-copy`, `backend/scripts/copy_gcs_to_r2.py` and its test, `/info` `R2_MIRROR`.
+  The service's `SERVICE_R2_MIRROR` setting, if any, is removed only one release later.
+- **F5.7** The old `/info` flags (`SEED_INCOMPLETE`, `PUBLISH_SKIPPED`, `PARTIAL_SKIPPED`,
+  `HOME_FILES_ERROR`, `LIVE_COPIES_ERROR`, `INVARIANTS`) and the module globals behind them go in
+  the seeing ship, with the record that replaces them; `backend/CLAUDE.md` and
+  `DATA-REFRESH.md` point to the failure check instead.
 
 ### F8. Shims
 
@@ -208,31 +222,34 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 - **F8.3** A read confirms the live seasons' snapshots are in the current format, and every
   season's tables carry `ca_half` (any that do not are reprocessed); then the JSON snapshot
   reader [C5] and the no-rows answer for old tables [C14] go.
-- **F8.4** `site_static.py stage` refuses a build that stops writing `team_to_events` while
-  `builds.json` retains a build staged before `DEIkw-IAEQy8sVABxMlKz`.
 
 ### F9. Documents
 
 - **F9.1** No document or comment promises a fallback the code lacks: the comment above
-  `HIST_EPOCH` in `backend/src/constants.py`, and `backend/CLAUDE.md` on a global epoch bump and
-  under "GCS / Deployment".
+  `HIST_EPOCH` in `backend/src/constants.py`, and `backend/CLAUDE.md` on a global epoch bump,
+  under "GCS / Deployment", and under "TBA API" (it names `TBA_KEY`; the code reads
+  `TBA_AUTH_KEY`).
 
 ### F11. Before the seeing ship
 
 - **F11.2** The nightly blob collection's fix (F4.9) is in the seeing ship.
 - **F11.3** The scheduled jobs are corrected (F4.10) and running before it.
-- **F11.4** The coordinator runs the three checks read-only against production as the ship
-  will. Every condition they report is fixed by this work before the ship; only one whose fix
+- **F11.4** The coordinator runs the ship check and check-prepared read-only against production
+  as the ship will (the failure check's route does not exist yet). Every condition they report is fixed by this work before the ship; only one whose fix
   needs the owner is added to the main document's "Not fixed by this work and why".
 
 ### F12. Releases, the rig's part
 
-- The ship's steps after the upload (the three checks, then the release entry) live in
-  `docs/superpowers/rig/deploy/release.py` (standard library and the `gcloud storage` command),
-  which the `ship` recipe calls in one line; its tests run it with fake commands on the path.
-  The ship check gains one line: `/info` and a page name the commit just shipped.
-- The roll is `gcloud run services update … --image … --update-env-vars RELEASE_COMMIT=<commit>`,
-  which keeps every other setting; the image build is unchanged.
+- `make ship` reads the commit once (`git rev-parse HEAD`) and runs, in order: the image build,
+  the export (with the commit), `$(WRANGLER) --version` (which fetches the upload tool), then the
+  roll (`gcloud run services update … --image … --update-env-vars RELEASE_COMMIT=<commit>`, which
+  keeps every other setting) and the upload; it prints the time from its start to the upload's
+  end. Its second part runs the ship check, check-prepared and `failure_check.py --since <start>`.
+- `site_static.py shipped`, which already runs when the upload ends, writes `commit` and
+  `live_at` into the build's `builds.json` entry.
+- The ship check gains one line: `/info` and a page name the commit just shipped. Every rig
+  script that reads the data address sends its own user agent: the address refuses Python's
+  default one (seen Sat 12-12).
 
 ## Every audit item and what happens to it
 
@@ -312,7 +329,7 @@ rows that depend on that choice.
 | C12 legacy domains and aliases | **Not fixed**: permanent, for API clients | F3.2 |
 | C13 `/apikey` redirect | **Not fixed**: permanent, an old link | — |
 | C14 Parquet before `ca_half` answers no rows | Removed after confirmation | F8.3 |
-| C15 `team_to_events` for older builds | Removed when no retained build reads it | F3.3, F8.4 |
+| C15 `team_to_events` for older builds | Removed when no retained build reads it | F3.3 |
 
 Tally: fixed or removed, 30 masking items and 13 shims, 43 in all (42 under choice E option 1);
 fixed before this work, M32; kept, the 14 designed degradations; not fixed, M27, C12 and C13
@@ -322,7 +339,7 @@ fixed before this work, M32; kept, the 14 designed degradations; not fixed, M27,
 
 | Entity | Where | Grammar | Owner |
 |---|---|---|---|
-| Release entry | `gs://statbotics-staging-site/site-builds/releases/{UTC time}-{short commit}.json`, written once per ship | time `YYYYMMDDTHHMMSSZ`, short commit 12 hex characters; JSON: `commit`, `time`, `ship_seconds` | U6 (`release.py`) |
+| A release's commit in `builds.json` | the build's existing entry gains `commit` (40 hex characters) and `live_at` (UTC time), written when the upload ends | | U6 (`site_static.py`) |
 | Release commit on a page and the server | `meta name="statbotics-release"`, the footer, `/info` `RELEASE_COMMIT` | full commit; the footer shows 12 characters | U5, U1 |
 | Failure record | `failures/{source}.json`, `failures/pause.json`, `failures/_started.json` in the same bucket | `source` from `sources.json`; kinds from the kinds table; subjects match a prepared file's path, an event key (`\d{4}[a-z0-9]+`) or a season year | U1 |
 | Sources table | `backend/src/failures/sources.json` | as the sources table | U1 |
@@ -334,15 +351,18 @@ fixed before this work, M32; kept, the 14 designed degradations; not fixed, M27,
 
 ## The fallback guards: counts, shapes and rounds
 
-Counts at `8f67bc0`, an ancestor of `84a6a06`, not re-taken:
+Python counts at `8f67bc0` by syntax tree (the backend and the rig are unchanged by `97927ba`);
+frontend counts at `97927ba` by text, which adds 1,734 lines under `frontend/` (the new read
+paths in `frontend/src/api/core/intent.ts` and `pageReads.ts`, whose one handler,
+`.catch(fault)`, is counted):
 
 | What a fallback guard flags | Count | In scope |
 |---|---|---|
 | Python handlers with no `raise`: `backend/src` 58, `backend/main.py` 2, `rig/deploy/*.py` 10 | 70 | yes |
 | The same in `rig/smoke/` and `rig/verify/` | not counted | yes |
 | The same in `backend/scripts` | 2 | `make_location_tables.py` yes (run weekly); the rest no, one-off operator scripts |
-| `catch` blocks (44) and `.catch(` handlers (11) in `frontend/src` | 55 | yes |
-| `?? []`, `\|\| []`, `?? {}`, `\|\| {}` and ternaries to an empty value in `frontend/src/api/**` | 5 | yes |
+| `catch` blocks (37 by text; 44 by syntax tree at `8f67bc0`) and `.catch(` handlers (12) in `frontend/src` | about 50 to 56 | yes |
+| `?? []`, `\|\| []`, `?? {}`, `\|\| {}` and ternaries to an empty value in `frontend/src/api/**` | 6 | yes |
 | The same in the rest of `frontend/src` | 46 | no: components get data only through `frontend/src/api/**`, which ends in data or `missing`, so a default there is display |
 | Environment reads with a default, outside `backend/src/settings.py` and `frontend/next.config.js` | about 10 | yes |
 
@@ -396,23 +416,23 @@ def tunable(name: str) -> str                  # its default is listed in this f
 # python3 -m src.settings --list service|job   prints the names the service or job must hold
 ```
 
-`GET /v3/data/failures?since=<ISO time>` answers as `verdict`. `release.py` is called as
-`release.py finish --commit C --started T` and exits non-zero when a check fails for this
-release.
+`GET /v3/data/failures?since=<ISO time>` answers as `verdict`. `failure_check.py --since T`
+exits non-zero when the answer fails for this release; `failure_check.py --init` writes
+`_started.json` if absent.
 
 ## Outside systems: what was seen and the fakes
 
 | System | Fake in the tests | Seen | Believed | Recorded in real use |
 |---|---|---|---|---|
-| Cloudflare R2 | `FakeMirror` in `site_store.py`, with `before_put` hooks | `If-Match` and `If-None-Match` answer 412 and write nothing; a 404 is cached 3 minutes per edge location and sent to browsers `max-age=14400` (both Fri 12-11, [the page-load ship record](../plans/2026-12-11-page-load-performance/ship1-record.md)) | the shape of a timeout or 5xx error; deletes take effect at once | write and live-copy failures, by kind |
+| Cloudflare R2 | `FakeMirror` in `site_store.py`, with `before_put` hooks | `If-Match` and `If-None-Match` answer 412 and write nothing; a 404 is cached 3 minutes per edge location and sent to browsers `max-age=14400` (both Fri 12-11, [the page-load ship record](../plans/2026-12-11-page-load-performance/ship1-record.md)); one lifecycle rule, Cloudflare's default multipart abort, no bucket lock, no versioning; the data address refuses Python's default user agent with 403 (Sat 12-12) | the shape of a timeout or 5xx error; deletes take effect at once | write and live-copy failures, by kind |
 | Google's storage | `backend/tests/fake_gcs.py`: generations, `if_generation_match`, `NotFound`, hooks; gains a throttling fault | objects publicly readable, uniform access, 7-day soft delete (Fri 12-11) | generation preconditions as documented; one write per second per object, as documented | read and write failures; release entries |
 | TBA | `backend/tests/fake_tba.py`, with its own seen-or-believed table | `null` alliances, partial lists, all at once (2026isios, Tue 12-08) | other odd shapes; 401, 403 and 429 as TBA documents them | the TBA cache archives (every answer); evidence objects for unreadable answers |
-| Cloud Run | none; tests call routes through FastAPI's test client, run the settings step with the standard library, and replace the gate's call with a stand-in that can fail or hang | the start-up probe passes about 1 s after start, before the app is imported (13 to 51 s); a synchronous route holds the instance until gunicorn kills the worker after about 700 s ([API start-up check](../plans/2026-12-11-page-load-performance/api-startup-check.md)); `--no-traffic` pins traffic (documented) | a revision that exits before listening is never ready, until the start-up calibration | revision logs |
+| Cloud Run | none; tests call routes through FastAPI's test client, run the settings step with the standard library, and replace the gate's call with a stand-in that can fail or hang | the start-up probe passes about 1 s after start, before the app is imported (13 to 51 s); a synchronous route holds the instance until gunicorn kills the worker after about 700 s ([API start-up check](../plans/2026-12-11-page-load-performance/api-startup-check.md)); TCP start-up probe, at most 2 instances (Sat 12-12) | a revision whose container exits before listening never serves (Cloud Run's documentation); if wrong, F5.3 still stops the roll | revision logs |
 | Cloud Build, Docker Hub, PyPI, npm | none | every build pulls the base image and installs every package (ship 3's build log) | a rebuild of an earlier commit gives the same server and site while its base image and packages are unchanged (F12.3's pull-request note covers the rest) | each release's ship time |
 | Cloud Scheduler | none; tests assert each route's status code | five jobs, no retries; the blob collection's deadline 180 s; two jobs aimed at the legacy Cloudflare alias; one at an older address; all five paused at one moment on Fri 12-11 | — | not watched; the record's run times stand in |
 | Cloud Monitoring | none | — | an uptime check from the USA region uses three checkers; uptime alerting stays uncharged after Sep 1 2027 | the uptime check's history |
 | Cloudflare hosting | the page suite's local servers; `test_ship_check.py`, `test_site_static.py` with fake commands | carried build files answer after the next ship; browsers told `max-age=14400`; the proxy Worker's live map still names the old service (Sat 12-12) | 20,000 files per version on the free plan; the export has 168 | the ship check's output |
-| GitHub | none | no Actions secrets; Actions may not create pull requests; `cph-staging` unprotected (Sat 12-12) | a pull request merges in about a minute; a failed scheduled run mails whoever last changed its schedule; scheduled workflows stop after 60 days without activity | — |
+| GitHub | none | no Actions secrets; Actions may not create pull requests; `cph-staging` unprotected, with no required checks or rulesets, so a merge takes seconds; the location workflow `active` (Sat 12-12) | a failed scheduled run mails whoever last changed its schedule; scheduled workflows stop after 60 days without activity | — |
 
 ## Verification
 
@@ -434,16 +454,17 @@ tests.
 | F2.3 | `test_tba_fetch.py` "a 401 or 403 is `tba-rejected`"; "an unidentifiable ranking row is a failure"; `test_offseason_ingest.py` "an unparseable match is not counted and is a failure"; "the failure clears with a readable answer or 48 hours after the event" | backend |
 | F2.4, F6.3, F6.4 | `test_invariants.py` "an unknown district, an event without valid dates and an invalid time zone each fail" | backend |
 | F2.5 | `test_tba_evidence.py` "one object per distinct body per path per day, with four headers, never the request's"; "a body not JSON or over 1 MB is refused with a note"; "the blob collection deletes evidence of a closed season" | backend |
-| F3.1 | `test_info_and_api_page.py` "the site router serves only the two filtered routes"; `test_ping.py` "the ping route answers 404; the gate's tests still pass"; `test_rollover_rehearsal.py` "no unversioned copy is written" (choice E option 2); `test_documents.py` "no document describes the way back or keeps Google's layout for it"; `test_ship_target.py` "no target or `deploy.sh` step names the old service, and every Cloudflare call checks its answer"; `test_smoke.py` "smoke reads through the index and the public API" | backend, rig |
+| F3.1 | `test_info_and_api_page.py` "the site router serves only the two filtered routes"; `test_ping.py` "the ping route answers 404; the gate's tests still pass"; `test_rollover_rehearsal.py` "no unversioned copy is written" (choice E option 2); `test_documents.py` "no document describes the way back or keeps Google's layout for it"; `test_ship_target.py` "no target or `deploy.sh` step names the old service, and every Cloudflare call checks its answer"; `rig/smoke/test_smoke.py` "smoke reads through the index and the public API"; `rig/verify/test_trailing.py` "a miss at the data address fails, with no second address" (`make test-deploy` discovers the whole of `docs/superpowers/rig/`) | backend, rig |
 | F3.2 | `test_info_and_api_page.py` "the two filtered routes answer" | backend |
-| F3.3 | `test_site_static.py` "stage refuses removing `team_to_events` while an older build is retained" (F8.4) | rig |
+| F3.3 | the coordinator's read of `builds.json` before the removal merges, recorded in the build record | — |
+| F5.6, F5.7 | `test_ship_target.py` "no mirror target or step remains"; `test_info_and_api_page.py` "`/info` has none of the old flags" | rig, backend |
 | F3.5 | `test_team_icons.py` "icon files are read and written in R2 only; an earlier season's are read for a team without an avatar"; `test_icon_sheets.py` "sheets are built from the R2 icon files"; `test_gc.py` "the blob collection deletes nothing under `icons/`"; `test_check_prepared.py` "a season without its 11 icon files is a miss" | backend, rig |
 | F3.6 | the move's three checks, run by the coordinator and the operator, recorded in the build record | — |
 | F3.4 | operator steps, each checked by its expected answer; recorded in the build record | — |
-| F4.1 | `test_failures.py` "a killed run reads as not finished"; "a change seen with no finished cycle is late"; "an unreadable record, or an absent `_started.json`, is failing"; "a record write that fails fails the run"; "a lost race re-applies the run's own change, then fails"; "two instances writing one source keep both changes"; "a failure stays visible for its window after a success"; "a failure or lateness before `since` is standing"; "a pause note holds lateness until its end, then fails"; "counts survive the end of a failure's window"; `test_ship_target.py` "`pause-cron` and `resume-cron` pause and resume the jobs and write and delete the note; `reprocess-year` resumes them on failure" | backend, rig |
+| F4.1 | `test_failures.py` "a killed run reads as not finished"; "a change seen with no finished cycle is late"; "an unreadable record, or an absent `_started.json`, is failing"; "a record write that fails fails the run"; "a lost race re-applies the run's own change, then fails"; "two instances writing one source keep both changes"; "a failure stays visible for its window after a success"; "a failure or lateness before `since` is standing"; "a pause window holds lateness until its end; an expired one is ignored"; "counts survive the end of a failure's window"; `test_ship_target.py` "`pause-cron` and `resume-cron` pause and resume the jobs and write and delete the window; `reprocess-year` resumes them on failure" | backend, rig |
 | F4.2 | `test_failures.py` "a trailing cycle's health check results leave the current season's in place" | backend |
 | F4.3 | `test_failures.py` "a failing fake whose error holds a Cloudflare R2 host and the TBA key writes neither to the record or the answer" | backend |
-| F4.4 | `test_release.py` "the three checks run after the upload; one failing for this release fails the ship; a standing failure is printed and does not" (fake commands) | rig |
+| F4.4 | `test_failure_check.py` "a failure for this release exits non-zero; a standing one is printed and does not"; "`--init` writes `_started.json` only if absent"; "it sends its own user agent" | rig |
 | F4.5 | `test_refresh_cadence.py` "a tick whose gate probe or sync failed answers 5xx"; `test_tba_sweep.py` "a failed reprocess answers 5xx and keeps the season failing"; `test_gc.py` "a failed blob collection answers 5xx"; `test_team_lifecycle.py` "a failed team refresh answers 5xx"; `test_team_icons.py` "a failed icon update answers 5xx" | backend |
 | F4.6 | `test_snapshot_format.py` "each of the three states gives its outcome at each caller" | backend |
 | F4.7, F4.8 | `test_check_prepared.py` "unreadable dates are a miss"; "no default epoch"; "each file the declared list names for the pages is checked"; "presence comes from the index"; `test_ship_check.py` "the Worker rule reads the configuration, with no wait" | rig |
@@ -467,10 +488,10 @@ tests.
 | F10.2 | `test_team_icons.py` "a refused avatar keeps the latest earlier icon and is logged" | backend |
 | F11.1 | `test_locations.py` "a team FIRST cannot place is placed by TBA's postal code"; "a team neither places fails the builder, naming it"; the existing "tables equal their remake from evidence"; under decision 10, "a hand placement places its team" or "a listed team with no half is skipped" | backend |
 | F11.2, F11.4 | F4.9's tests; the read-only run of the checks is the coordinator's, recorded in the build record | backend |
-| F12.1 | `test_release.py` "one entry with commit, time and ship time, written once"; `test_ship_check.py` "a server or page naming another commit fails the check"; `guards.test.mjs` "every page's footer carries the commit"; `test_info_and_api_page.py` "`/info` shows `RELEASE_COMMIT`" | rig, frontend, backend |
-| F12.2 | the operator's steps; the tree check is `git diff <commit>` printing nothing | — |
-| F12.3 | `test_declared_list.py` "a file a page of the starting commit reads is still declared and written" | backend |
-| F12.4 | `test_release.py` "a ship over 5 minutes prints a finding and succeeds" | rig |
+| F12.1 | `test_site_static.py` "`shipped` writes the commit and the live time into the build's entry"; `test_ship_check.py` "a server or page naming another commit fails the check"; `guards.test.mjs` "every page's footer carries the commit"; `test_info_and_api_page.py` "`/info` shows `RELEASE_COMMIT`" | rig, frontend, backend |
+| F12.2 | the operator's steps; the check is `git diff <commit> -- backend frontend docs/superpowers/rig` printing nothing | — |
+| F12.3 | the state table and the review lens; no test | — |
+| F12.4 | `test_ship_target.py` "`ship` builds the image and the export and fetches the upload tool before the roll" (fake commands); the printed time and finding are read from a run | rig |
 | G1, G3 | `test_allowed_fallbacks.py`, `fallbacks.test.mjs` "no unlisted fallback"; "no stale entry"; "each kept entry's test and deciding section exist"; "counts equal their pins" | backend, frontend |
 | G2 | `test_declared_list.py` "every `for_each` file exists for every listed entity of the rehearsal" | backend |
 
@@ -485,14 +506,14 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
 
 | Unit | Scope | Owns | Waits on |
 |---|---|---|---|
-| U7 Guards and rules | G1 to G5 round 1 (but G5's line in `DEPLOY.md`); `for_each`; F12.3's test; F9.1 in `backend/CLAUDE.md`; choice C's rule | `backend/tests/data/allowed_fallbacks.json`, `backend/tests/test_allowed_fallbacks.py`, `frontend/tests/fallbacks.test.mjs`, `backend/tests/test_documents.py`, `backend/tests/data/prepared_files.json`, `backend/tests/test_declared_list.py`, the root `CLAUDE.md` | the first step; choice C |
-| U1 Failure record | F4.1 to F4.3, F2.4, the health checks of F6.3 and F6.4, the throttling fault, `RELEASE_COMMIT` and the removal of `R2_MIRROR` in `/info` | `backend/src/failures/**`, `backend/main.py`, `backend/src/data/invariants.py`, `backend/tests/fake_gcs.py` | U7 |
+| U7 Guards and rules | G1 to G5 round 1 (but G5's line in `DEPLOY.md`); `for_each`; F9.1 in `backend/CLAUDE.md`; choice C's rule (U8 later takes the root `CLAUDE.md`'s lines on the way back) | `backend/tests/data/allowed_fallbacks.json`, `backend/tests/test_allowed_fallbacks.py`, `frontend/tests/fallbacks.test.mjs`, `backend/tests/test_documents.py`, `backend/tests/data/prepared_files.json`, `backend/tests/test_declared_list.py`, the root `CLAUDE.md` | the first step; choice C |
+| U1 Failure record | F4.1 to F4.3, F2.4, the health checks of F6.3 and F6.4, the throttling fault, `RELEASE_COMMIT`, and the removal of `R2_MIRROR` and the old flags (F5.7) from `/info` | `backend/src/failures/**`, `backend/main.py`, `backend/src/data/invariants.py`, `backend/tests/fake_gcs.py` | U7 |
 | U4 Settings | F5.1, F5.2, F9.1's comment | `backend/src/settings.py`, `backend/src/constants.py`, `backend/Dockerfile` | U7 |
 | U3 TBA and location data | F2.1 to F2.3, F2.5, F5.5's code, F6.4's correction table, F11.1's builder and decision 10's list | `backend/src/tba/**`, `backend/src/data/tba.py`, `backend/tests/fake_tba.py`, `backend/scripts/make_location_tables.py`, `backend/src/data/locations/**` | U7 |
-| U6 Rig and ship | F4.1's rig part, F4.4, F4.7, F4.8, F4.10, F5.3, F5.6's rig parts, F8.4, F11.3, F12.1's rig part, F12.4, G5's line in `DEPLOY.md` §2; choice B: F4.11 or F4.12; choice C option 2's workflow | `docs/superpowers/rig/deploy/{Makefile,deploy.sh,ship_check.py,check_prepared.py,site_static.py,release.py}` and their tests, `DEPLOY.md` except the way back's parts until U8 | U7; choices B and C |
-| U2 Publish path, in two merges | first merge (seeing ship): F4.5, F4.9, every run wrapped in `failures.run`, the tick's repair of home files, F6.3's writers; second merge (failing ship): F1 under choice A, F4.6, F5.6's backend parts, F6.2's writer, F8.1 and F8.3's deletions, F10.2, G2's rehearsal cases, F3.5's switch of the icon files to R2 | `backend/src/google/{storage,publish,snapshot,site_store,trailing_publish,year_epoch,icons}.py`, `backend/src/site/{home,noteworthy,match}.py`, `backend/src/data/{main,router,sweep,avatars}.py`, `backend/src/db_duckdb/main.py`, `backend/src/utils/**`, `backend/tests/test_rollover_rehearsal.py` | U7; choice A for the second merge |
+| U6 Rig and ship | F4.1's rig part, F4.4, F4.7, F4.8, F4.10, F5.3, F5.6's rig parts (the mirror tools included), F11.3, F12.1's rig part, F12.4, G5's line in `DEPLOY.md` §2, `TEST_DEPLOY` over the whole rig; choice B: F4.11 or F4.12; choice C option 2's workflow | `docs/superpowers/rig/deploy/{Makefile,deploy.sh,ship_check.py,check_prepared.py,site_static.py,failure_check.py}` and their tests, `backend/scripts/copy_gcs_to_r2.py` and its test (deleted), `DEPLOY.md` except the way back's parts until U8 | U7; choices B and C |
+| U2 Publish path, in two merges | first merge (seeing ship): F4.5, F4.6, F4.9, every run wrapped in `failures.run`, the tick's repair of home files, F5.7's module globals, F6.3's writers; second merge (failing ship): F1 under choice A (F1.9's retry included), F5.6's backend parts, F6.2's writer, F8.1 and F8.3's deletions, F10.2, G2's rehearsal cases, F3.5's switch of the icon files to R2 | `backend/src/google/{storage,publish,snapshot,site_store,trailing_publish,year_epoch,icons}.py`, `backend/src/site/{home,noteworthy,match}.py`, `backend/src/data/{main,router,sweep,avatars}.py`, `backend/src/db_duckdb/main.py`, `backend/src/utils/**`, `backend/tests/test_rollover_rehearsal.py` | U7; choice A for the second merge |
 | U5 Pages | F5.4, F6.1, F6.2's and F6.3's page parts, F7.1, F8.1's reader removal, F8.2, F10.1, F12.1's footer | `frontend/**` except `frontend/CLAUDE.md`, `frontend/tests/fallbacks.test.mjs`, `frontend/Dockerfile` and the `start` script | U7 |
-| U8 Retirement | F3.1 and F3's smoke and verify changes in the failing ship; later, F3.3 | then: the unversioned copies and `team_to_events` in `backend/src/google/publish.py` and `storage.py`, the ping route in `backend/src/data/router.py`, the page routes of `backend/src/site/{event,match,team,team_year}.py` and the root in `backend/src/site/router.py`, `frontend/Dockerfile` and `start`, the old frontend's parts of the Makefile, `deploy.sh`, `site_route.py` and `artifact-cleanup-policy.json`, `docs/superpowers/rig/smoke/smoke.py`, `docs/superpowers/rig/verify/**`, `backend/tests/test_ping.py` and the `legacy_uploads` assertions in three test files, the way back in `DEPLOY.md`, `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, `backend/CLAUDE.md` and `frontend/CLAUDE.md` | U2 and U6 |
+| U8 Retirement | F3.1 in the failing ship, smoke and verify included, with `deploy.sh proxy`; the root `CLAUDE.md`'s lines on the way back; later, F3.3 | then: the unversioned copies and `team_to_events` in `backend/src/google/publish.py` and `storage.py`, the ping route in `backend/src/data/router.py`, the page routes of `backend/src/site/{event,match,team,team_year}.py` and the root in `backend/src/site/router.py`, `frontend/Dockerfile` and `start`, the old frontend's parts of the Makefile, `deploy.sh`, `site_route.py` and `artifact-cleanup-policy.json`, `docs/superpowers/rig/smoke/smoke.py`, `docs/superpowers/rig/verify/**`, `backend/tests/test_ping.py` and the `legacy_uploads` assertions in three test files, the way back in `DEPLOY.md`, `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, `backend/CLAUDE.md` and `frontend/CLAUDE.md` | U2 and U6 |
 
 ## Differences from the code as built
 
@@ -516,13 +537,14 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
 - Pages: `store.ts` stops reading season parts and the top-100 file through the index; four data
   functions return `missing`, not `[]`; the epoch default leaves the frontend and
   `check_prepared.py`; the footer shows the release's commit.
-- Releases: nothing records which commit is in production today. `make ship` gains the commit
-  stamp, the release entry and its printed time.
+- Releases: nothing records which commit is in production today. `make ship` builds both halves
+  before it rolls, stamps the commit, writes it into `builds.json` and prints its time to live.
 - The retirement: the pieces of "The way back: what goes and what stays". The icon files are
   read from and written to Google's storage and mirrored to R2 today; after the move, R2 only.
-- Rig: `make ship` runs three checks and judges them by its start time; the Worker counts and
-  their 90 s wait become a configuration rule; `make pause-cron` and `make resume-cron` also
-  write and delete the pause note; the location table builder gains a second source.
+- Rig: `make ship`'s second part runs three checks and judges the failure check by its start
+  time; the Worker counts and their 90 s wait become a configuration rule; `make pause-cron` and
+  `make resume-cron` read the job names from the sources table and also write and delete the
+  pause window; the mirror tools go; the location table builder gains a second source.
 - Documents: those of F9.1, the way back's, and the root `CLAUDE.md` sentence
   "`make ship-check` runs after it".
 
@@ -532,52 +554,41 @@ Reviews of drafts are kept beside this file:
 [code-grounded](2026-12-11-no-fallbacks-review-code.md),
 [outside systems](2026-12-11-no-fallbacks-review-systems.md),
 [a fresh reader's](2026-12-11-no-fallbacks-design-review.md),
-[a second reader's](2026-12-11-no-fallbacks-design-review-2.md), and the two of this revision,
-[code-grounded](2026-12-11-no-fallbacks-review-3-code.md) and
-[outside systems](2026-12-11-no-fallbacks-review-3-systems.md). The last two, finding by finding:
+[a second reader's](2026-12-11-no-fallbacks-design-review-2.md),
+[review 3, code](2026-12-11-no-fallbacks-review-3-code.md),
+[review 3, outside systems](2026-12-11-no-fallbacks-review-3-systems.md),
+[review 4, code](2026-12-11-no-fallbacks-review-4-code.md) and
+[review 4, outside systems](2026-12-11-no-fallbacks-review-4-systems.md). The answers to the
+earlier ones are in the design as it stands; the last two, finding by finding:
 
 | Finding | Where the design answers it |
 |---|---|
-| Code 1: the icon files are read by the pipeline | F3.5, F3.6: they move to R2 for good, where the pipeline reads and writes them; check-prepared checks every season's 11 |
-| Code 2: `make smoke` and the verify scripts read what goes | F3.1; the table; U8 |
-| Code 3, systems 4: `dns-pp` routes the site to the proxy; decommissioning order and commands | `deploy.sh` loses the site's address and checks every answer; main, "Decommissioning the way back" |
-| Code 4: documents, tests and the cleanup policy left out; `CLAUDE.md` edited a ship early | The table; U8 owns them, in the failing ship |
-| Code 5, systems 2: a field-level check cannot be built; other stores | The check covers declared files only (F12.3), said plainly; the state table covers the rest |
-| Code 6: the global epoch is not one-way | No one-way list; the main document corrects the claim by scope (only one release back) |
-| Code 7, systems 7, 14 (tree check): `make rollback` gaps; several releases back | No rollback command; going back is one release, by revert and ship (F12.2), with the tree checked by `git diff` |
-| Code 8: nothing to roll back to before the seeing ship | Going back one release needs no release entry: the revert names the merges |
-| Code 9: `/release.json` is kept 4 hours | No such file; the footer is part of the page, compared with the newest entry of the release list |
-| Code 10: one record written twice | One entry, written once at the end (F12.1) |
-| Code 11: `RELEASE_COMMIT` and the build argument | Set by the roll's `--update-env-vars`; not checked before the roll (F5.1) |
-| Code 12: F1.9 decides what choice A asks | Event files are their own file group, confined by F1.9 |
-| Code 13: tests of Makefile text | The ship's sequence lives in `release.py`, tested with fake commands |
-| Code 14: units, paths, owners | "Units of work", with full paths and the six environment reads |
-| Code 15: smaller statements | `builds.json` lists retained builds; `check-deploy-src` described exactly; "cannot be rebuilt from today's branch"; counts dated; choice C's costs; F6.3 split across two ships and limited to the live seasons |
-| Systems 1: depends on the server answering | The release list is read from Google's storage; the only `/info` read is after the upload |
-| Systems 3: the ship's checks red for standing failures | The failure check's `since`; refused and absent snapshots are notes |
-| Systems 5: plain-name readers on the blob addresses | Choice E |
-| Systems 6: the rebuild is not the release; no layer cache | F12.3's pull-request note for a changed base image or packages; the corrected timing |
-| Systems 8: outside configuration and the retirement | The state table; the decommissioning waits a release (F3.4) |
-| Systems 9: the weekly location workflow | Main, "Known to fail soon"; F11.1's three settings |
-| Systems 10: TBA's 401, 403 and 429 | F2.1, F2.3; the kinds table |
-| Systems 11: what GitHub would hold | Choice C option 2 |
-| Systems 12: the uptime check's reason and figures | Choice B option 2; F4.11 |
-| Systems 13: the reprocess pause | F4.1's rig part |
-| Systems 14: `_started.json`, two writers, full cycles after going back, 4-hour HTML, GitHub as a dependency, calibration undo, slow ships' audience, evidence objects, sweep files, instant rollbacks | "Writing the record"; the state table; main timing and beliefs; the start-up calibration; F12.4 (printed by the ship, its time in the entry); F2.5; the way back table; main, "Measured time" |
+| Code 1, systems 2: going back from the icon switch after deletion damages the R2 copies; `make mirror-copy` overwrites them | F3.6: the deletion waits a release and sits with the decommissioning; the mirror tools go (F5.6); the state table's icon row |
+| Code 2, systems 1: the `manifest.json` and snapshot rows are wrong; going back over a snapshot change stalls the season | The two rows corrected; F4.6 (a refused or absent snapshot starts a full cycle) ships in the seeing ship |
+| Code 3: where the previous commit is read; documents-only merges; the fix after a revert | F12.2 |
+| Code 4, systems 3: the measured time is not of a ship that runs the checks; the entry written after the checks | F12.4 times start to live; the checks are the command's second part; the commit goes into `builds.json` when the upload ends |
+| Code 5: F1.9 carries on and the event stays stale | F1.9 renders the event at every later cycle until it succeeds, its failure open until then |
+| Code 6: F8.4 cannot be built and is more than needed | Deleted; F3.3 is a read of `builds.json` by the coordinator |
+| Code 7: the contained declared-list test does not check the rule | Deleted; the rule stands with its table |
+| Code 8: pieces without an owner | The way back table; F5.6, F5.7; U6, U8; `make test-deploy` over the whole rig |
+| Code 9, systems 9: a source with no record; the home-file repair state | "Sources and lateness"; F1.5 reads the record |
+| Code 10: the starting commit | `97927ba`; the counts re-taken for the frontend |
+| Code 11, systems 6: job names; `RELEASE_COMMIT` on the job; one commit read; the rollover and icons; checks after going back; first-met event in an outage; `TBA_KEY` | The sources table's job column; F5.1; F12.1; F3.5; main "How failures are seen"; F2.1; F9.1 |
+| Code, "what the rollback holds that the aim does not need" | The release list, `ship_seconds`, the stale-page definition, F12.3's test and F8.4 are gone |
+| Systems 4: the site built after the roll; outages | The ship builds both halves first; main "Measured time" says what each outage does |
+| Systems 5: decommissioning step 2 and the commands | `deploy.sh proxy`, one checked upload; `--project` on every command; expected answers as read |
+| Systems 7: `paused-too-long` and the start-up calibration | Both deleted; the Cloud Run belief stated with what follows if wrong |
+| Systems 8: the uptime check and the failure record in the state table | Their row |
+| Systems 10: the location workflow's first failure | Main, "Known to fail soon"; F11.1 |
+| Systems 11: learning the plain-name readers | Choice E, "Before deciding"; the unsupported claim removed |
+| Systems 12: "archive" and "note" each named two things | "Build archive"; "pause window" |
+| Systems 13: the data address refuses Python's default user agent | F12's rig part; the outside-systems table |
 
 Proposals not taken:
 
-- Code 5's two field lists per file, and systems 2's internal entries in the declared list: they
-  would build a field-level checker; the check stays at declared files and the state table says
-  what else the previous release meets.
-- Code 7's and systems 7's checks inside a rollback command, and systems 8's one-way marks: the
-  owner's direction is to go back one release by an ordinary revert and ship, so the command and
-  the marks are gone.
-- Code 8's seeded release entry before the seeing ship: no step now reads release entries to go
-  back.
-- Systems 1's pre-build read of the newest release entry: the pre-build comparison is gone.
-- Systems 14's showing slow ships in `make failure-check`: the ship prints the finding, and each
-  entry keeps the ship's time.
-- Systems 6's pinned base image, pinned upload tool and lockfile install at every ship: not needed
-  to go back one release in the ordinary case, and the install adds time to every ship; a
-  release that changes them says so in its pull request (F12.3).
+- Systems 1's operator step after going back (`make reprocess-curr-year`): F4.6 moved to the
+  seeing ship instead, so every later release recovers by itself.
+- Systems 2's bucket lock on `icons/`: it would block the daily icon job's rewrites; the files
+  can be rebuilt instead.
+- Systems 4's going back on a local branch while GitHub is down: the branch moves only through
+  pull requests; an outage of GitHub delays going back.
