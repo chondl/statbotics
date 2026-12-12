@@ -27,20 +27,41 @@ const CASJ_KEY = k(`team/${CASJ_TEAM}/2024`);
 const linkTo = (pg, href) => pg.page.locator(`a[href="${href}"]`).first();
 const stripped = (entries) => entries.map((e) => ({ ...e, path: e.path.replace(/\.bin$/, "") }));
 
-// Pauses the page clock (timers stop; events, requests and rendering go on).
-async function pause(pg) {
-  const now = await pg.page.evaluate(() => Date.now());
-  await pg.context.clock.pauseAt(now + 1);
+// The page clock, paused and moved by the test (timers stop; events, requests and
+// rendering go on). The page's time runs until the pause takes hold, so a time read before
+// pausing may already lie in the past by then (pauseAt refuses it). The time is frozen
+// first at the reading, so the pause consumes nothing; each move is counted, and the
+// resume restarts time from the reading plus the moves.
+function pageClock(pg) {
+  let at = 0;
+  let moved = 0;
+  return {
+    async pause() {
+      at = await pg.page.evaluate(() => Date.now());
+      moved = 0;
+      await pg.context.clock.setFixedTime(at);
+      await pg.context.clock.pauseAt(at);
+    },
+    async runFor(ms) {
+      moved += ms;
+      await pg.context.clock.runFor(ms);
+    },
+    async resume() {
+      await pg.context.clock.setSystemTime(at + moved);
+      await pg.context.clock.resume();
+    },
+  };
 }
 
-// The data requests made while `act` runs with the page clock paused, then moved by
+// The data requests made while `act(clock)` runs with the page clock paused, then moved by
 // `moveMs`, then running again until the data address is quiet.
 async function whilePaused(pg, act, moveMs = 0) {
   const mark = S.data.mark();
-  await pause(pg);
-  await act();
-  if (moveMs) await pg.context.clock.runFor(moveMs);
-  await pg.context.clock.resume();
+  const clock = pageClock(pg);
+  await clock.pause();
+  await act(clock);
+  if (moveMs) await clock.runFor(moveMs);
+  await clock.resume();
   await pg.waitQuiet();
   return listed(stripped(S.data.since(mark)));
 }
@@ -292,12 +313,12 @@ test("keyboard focus resting on a link starts the intent read; tabbing quickly t
     await restAway(pg);
     const quick = await whilePaused(
       pg,
-      async () => {
+      async (clock) => {
         // Keyboard focus on the table's first team link, then Tab through the rest.
         await pg.page.keyboard.press("Tab");
         await first.evaluate((a) => a.focus());
         for (let i = 0; i < 8; i++) {
-          await pg.context.clock.runFor(INTENT_FOCUS_DWELL_MS / 2);
+          await clock.runFor(INTENT_FOCUS_DWELL_MS / 2);
           await pg.page.keyboard.press("Tab");
         }
         await pg.page.evaluate(() => document.activeElement?.blur());
@@ -407,10 +428,11 @@ test("a click while its intent read is in flight does not inherit that read's fa
     const release = S.data.hold(key);
     const point = await pointAt(pg, linkTo(pg, CASJ_HREF));
     const sent = S.data.received((p) => p === key, LIMIT_MS);
-    await pause(pg);
+    const clock = pageClock(pg);
+    await clock.pause();
     await point();
-    await pg.context.clock.runFor(INTENT_DWELL_MS);
-    await pg.context.clock.resume();
+    await clock.runFor(INTENT_DWELL_MS);
+    await clock.resume();
     await sent;
     const moving = pg.click(linkTo(pg, CASJ_HREF), CASJ_HREF);
     await pg.page.waitForFunction((h) => location.pathname === h, CASJ_HREF, { timeout: LIMIT_MS });
