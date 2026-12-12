@@ -22,6 +22,22 @@ export function earlyRequests(
   throw new Error("not built");
 }
 
+// The handover: a reader's request with cache "no-cache" whose URL the head script
+// already requested takes that request's promise, once (the entry is deleted).
+// Undefined: no early read for it, so the caller sends its own request.
+export function takeEarly<R>(
+  url: string,
+  init: { cache?: "no-cache" } | undefined,
+  early: { [url: string]: Promise<R> } | undefined | null
+): Promise<R> | undefined {
+  if (!early || init?.cache !== "no-cache" || !Object.prototype.hasOwnProperty.call(early, url)) {
+    return undefined;
+  }
+  const p = early[url];
+  delete early[url];
+  return p;
+}
+
 // The head script's text: an IIFE of at most EARLY_SCRIPT_MAX_BYTES that starts each
 // early read and keeps its promise in window[EARLY_GLOBAL].
 export function earlyScript(cfg: { bucket: string; currYear: number }): string {

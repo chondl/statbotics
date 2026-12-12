@@ -339,7 +339,7 @@ function declaredFor(path) {
 }
 
 test("every path a fetcher builds is a declared file that exists for its season kind", () => {
-  const built = [paths.teamsAll(), paths.eventsAll(), paths.teamToEvents()];
+  const built = [paths.teamsAll(), paths.eventsAll(), paths.seasonPart(CURR, START)];
   for (const sort of ["predicted_time", "max_epa", "sum_epa", "diff_epa"]) built.push(paths.upcoming(sort));
   for (const year of [CURR, TRAILING, ...PAST]) {
     built.push(paths.yearEvents(year), paths.noteworthy(year), paths.event(`${year}casj`));

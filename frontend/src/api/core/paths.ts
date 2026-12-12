@@ -12,7 +12,6 @@ export const UPCOMING_SORTS = ["predicted_time", "max_epa", "sum_epa", "diff_epa
 export const paths = {
   teamsAll: () => "teams/all",
   eventsAll: () => "events/all",
-  teamToEvents: () => "team_to_events",
   upcoming: (sort: string) => `upcoming_matches.limit=20.metric=${sort}`,
   yearEvents: (year: number) => `events/${year}`,
   // Every season has a top-100 file; currYear is kept for the callers' shape.
@@ -113,8 +112,8 @@ export function hasTeamYear(teamData: { team_years?: { year: number }[] }, year:
   return (teamData.team_years ?? []).some((ty) => ty.year === year);
 }
 
-// The current season has no team/{team}/{year} file: its page is built from
-// team/{team}, team_years/{year}, team_to_events and the team's event files.
+// The current season has no team/{team}/{year} file: its page is built from the team's
+// season part, its event files and team/{team} (core/teamYear.ts).
 export function teamYearIsBuilt(year: number, currYear: number): boolean {
   return year === currYear;
 }

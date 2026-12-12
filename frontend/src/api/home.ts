@@ -4,18 +4,30 @@
 import { ColoTable, parseTraceColo, placeOfColo } from "../home/trace";
 import { HomeListing, HomeLive } from "../types/home";
 import { Fetched } from "./core/fetched";
-import { readFixed } from "./storage";
+import { OWN_WINDOWS } from "./core/store";
+import { readFixed, readFreshOrSettled } from "./storage";
 
 export { parseTraceColo };
 
+// The page's first read of each file goes through the fresh-or-settled rule (the files
+// hold their windows in `unsettled`); the page's 60-second re-reads of live matches ask
+// the data address each time, as a conditional request.
+const firstReadDone = new Set<string>();
+
+function readHomeFile<T>(path: string): Promise<Fetched<T>> {
+  if (firstReadDone.has(path)) return readFixed<T>(path, { revalidate: true });
+  firstReadDone.add(path);
+  return readFreshOrSettled<T>(path, OWN_WINDOWS);
+}
+
 export function getHomeListing(): Promise<Fetched<HomeListing>> {
-  return readFixed<HomeListing>("home/listing", { revalidate: true });
+  return readHomeFile<HomeListing>("home/listing");
 }
 
 export function getHomeLive(): Promise<
   Fetched<HomeLive> & { visitor?: { lat: number; lng: number } | null }
 > {
-  return readFixed<HomeLive>("home/live", { revalidate: true });
+  return readHomeFile<HomeLive>("home/live");
 }
 
 async function readText(url: string): Promise<string | null> {
