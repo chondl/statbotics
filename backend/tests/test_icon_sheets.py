@@ -145,6 +145,19 @@ def test_the_icon_job_builds_sheets_for_a_season_with_icon_files_and_no_sheets(
     assert [n for n in bucket.uploads[uploads:] if n.startswith("icon_sheets/")] == []
 
 
+def test_a_season_holding_only_some_of_its_sheet_indexes_is_repaired(bucket, mirror):
+    # A reprocess whose write_sheets failed part way (write_past_icons only logs).
+    icons.write_icon_files(2019, {4414: RED, 254: BLUE}, bucket)
+    icons.write_sheets(2019, {4414: RED, 254: BLUE}, bucket)
+    lost = [icons.sheet_index_key(2019, s) for s in TEAM_PART_STARTS[5:]]
+    for key in lost:
+        del bucket.objects[key]
+    assert icons.sheets_for_seasons_without(bucket) == [2019]
+    assert all(key in bucket.objects for key in lost)
+    assert index_of(bucket, 2019, 4000)["teams"] == {"4414": [0, 0]}
+    assert icons.sheets_for_seasons_without(bucket) == []
+
+
 def test_a_sheet_no_index_names_is_deleted_once_48_hours_old_not_before(bucket, mirror):
     icons.write_sheets(2027, {4414: RED}, bucket)
     old_sheet = index_of(bucket, 2027, 4000)["sheet"] + ".webp"

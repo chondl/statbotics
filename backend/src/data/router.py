@@ -292,18 +292,13 @@ def _sync_live_copies() -> None:
     """Every gate tick brings the live copies in line with the index at this
     moment, so an event gets its live copy when it enters its unsettled
     window and loses it when it settles, with no publish. Skipped while a
-    pipeline holds the lock (its own index write syncs). Synchronous: the
-    held region never awaits. Never raises."""
+    pipeline holds the lock (its own index write syncs). The copy record is
+    read before the index (site_store.sync_live_copies_at_gate). Synchronous:
+    the held region never awaits. Never raises."""
     with try_hold() as held:
         if not held:
             return
-        try:
-            manifest = gcs_storage.read_manifest()
-        except Exception as e:
-            print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
-            return
-        if manifest is not None:
-            site_store.sync_live_copies_logged(manifest)
+        site_store.sync_live_copies_at_gate(gcs_storage.read_manifest)
 
 
 @site_router.get("/update_curr_year")

@@ -48,7 +48,7 @@ import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
 from src.constants import PROD
@@ -180,6 +180,10 @@ class R2Mirror:
             config=Config(
                 retries={"max_attempts": 5, "mode": "standard"},
                 max_pool_connections=32,
+                # The gate's live-copy sync runs on the event loop: a silent R2
+                # must fail it in seconds, not botocore's default minute per try.
+                connect_timeout=5,
+                read_timeout=20,
             ),
         )
         self.written_parts: Set[str] = set()
@@ -507,11 +511,16 @@ def _live_events(manifest: Any, now_ms: int, bucket: Any) -> Dict[int, List[Dict
 
 
 def sync_live_copies(
-    manifest: Any, now_ms: Optional[int] = None, bucket: Any = None
+    manifest: Any,
+    now_ms: Optional[int] = None,
+    bucket: Any = None,
+    record: Optional[Tuple[Optional[Dict[str, str]], Optional[str]]] = None,
 ) -> Dict[str, int]:
     """Bring the live copies in line with ``manifest`` at ``now_ms``: copy
     each live-set file whose version differs from the copy record, delete the
     live copies of files that left the live set, then write the record.
+    ``record`` is the copy record and its ETag when the caller read it before
+    the index (see sync_live_copies_at_gate); otherwise it is read here.
 
     A failed copy or delete raises MirrorWriteError after the record is
     written for everything that succeeded, so the failed path keeps its old
@@ -521,7 +530,7 @@ def sync_live_copies(
     if backend is None:
         return {"copied": 0, "deleted": 0}
     now_ms = _now_ms() if now_ms is None else now_ms
-    stored, etag = _read_record(backend)
+    stored, etag = record if record is not None else _read_record(backend)
     copies = dict(stored or {})
     desired = desired_live_copies(
         manifest.blobs, _live_events(manifest, now_ms, bucket), constants.CURR_YEAR, now_ms
@@ -579,6 +588,31 @@ def sync_live_copies_logged(manifest: Any, bucket: Any = None) -> None:
     global live_copies_error
     try:
         result = sync_live_copies(manifest, bucket=bucket)
+        if result["copied"] or result["deleted"]:
+            print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
+    except Exception as e:
+        live_copies_error = f"{type(e).__name__}: {e}"
+        print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
+
+
+def sync_live_copies_at_gate(read_manifest: Callable[[], Any]) -> None:
+    """The gate call's sync: read the copy record first, then the index
+    (``read_manifest``), then sync. An index read after the record is at
+    least as new as every sync that record reflects; and if another process
+    syncs a newer index in between, it rewrites the record, so this sync's
+    conditional record write loses and marks what it touched unknown rather
+    than recording an older version. Never raises: failures are logged and
+    kept in ``live_copies_error``, as in sync_live_copies_logged."""
+    global live_copies_error
+    backend = _backend()
+    if backend is None:
+        return
+    try:
+        record = _read_record(backend)
+        manifest = read_manifest()
+        if manifest is None:
+            return
+        result = sync_live_copies(manifest, record=record)
         if result["copied"] or result["deleted"]:
             print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
     except Exception as e:

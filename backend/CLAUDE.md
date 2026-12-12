@@ -63,7 +63,11 @@ Never add a `/v3/site` route for a page to read.
   `unknown`, so the next sync by either process copies or deletes it again.
   It runs at the
   end of `publish_index` and at the start of every gate call
-  (`_sync_live_copies` in `src/data/router.py`, under `try_hold`); a failure
+  (`_sync_live_copies` in `src/data/router.py`, under `try_hold`; it reads
+  the copy record before the index, so a sync holding an index older than
+  the record loses the conditional write). The R2 client times out at 5 s
+  to connect and 20 s to read, since the gate's sync runs on the event
+  loop; a failure
   there is logged `LIVE COPIES FAILED` and shown in `/info`
   `LIVE_COPIES_ERROR`, never raised, and repeated by the next tick. The clock
   is `site_store._now_ms` (tests set it).
@@ -446,7 +450,8 @@ index `icon_sheets/{year}/{start}` (`max-age=86400`):
 `{"year", "start", "size", "cols", "sheet", "teams": {team: [slot, white]}}`.
 An empty part still gets a one-row transparent sheet, so every index names
 an image. The daily job also builds sheets for any season with icon files
-and no sheets (`sheets_for_seasons_without`, no TBA) and deletes images no
+that lacks any part's sheet index (`sheets_for_seasons_without`, no TBA) and
+deletes images no
 index names once 48 hours old (`gc_sheets`). The data-URI icon files stay
 written for pages of earlier builds.
 
