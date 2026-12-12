@@ -9,54 +9,73 @@ export const FRESH_MS = 60_000;
 // The current until of a settled copy when no unsettled window lies ahead.
 export const SETTLED_UNTIL = Number.MAX_SAFE_INTEGER;
 
+const HOUR_MS = 3_600_000;
+// The gate widens an event's dates by 14 h before and 12 h after for every time zone;
+// an event settles 48 h after that.
+const BEFORE_MS = 14 * HOUR_MS;
+const AFTER_END_DAY_MS = (24 + 12 + 48) * HOUR_MS;
+
+// 00:00 UTC of a "YYYY-MM-DD" date, or null when it is not one.
+function dayMs(date: string | null | undefined): number | null {
+  if (typeof date !== "string") return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const ms = Date.UTC(y, mo - 1, d);
+  const back = new Date(ms);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) {
+    return null;
+  }
+  return ms;
+}
+
 // An event's unsettled window from its "YYYY-MM-DD" dates; null when a date is missing
-// or malformed.
+// or malformed (the caller then treats the event as fresh: a request is the safe error).
 export function eventWindow(
   startDate: string | null | undefined,
   endDate: string | null | undefined
 ): UnsettledWindow | null {
-  void startDate;
-  void endDate;
-  throw new Error("not built");
+  const start = dayMs(startDate);
+  const end = dayMs(endDate);
+  if (start === null || end === null) return null;
+  return [start - BEFORE_MS, end + AFTER_END_DAY_MS];
 }
 
 // Whether a copy with these windows is fresh at now; unknown windows (null) are fresh.
 export function isFresh(windows: UnsettledWindow[] | null, now: number): boolean {
-  void windows;
-  void now;
-  throw new Error("not built");
+  if (windows === null) return true;
+  return windows.some(([from, until]) => from <= now && now < until);
 }
 
 // The smallest window start after now, or null.
 export function nextUnsettledFrom(windows: UnsettledWindow[], now: number): number | null {
-  void windows;
-  void now;
-  throw new Error("not built");
+  let next: number | null = null;
+  for (const [from] of windows) {
+    if (from > now && (next === null || from < next)) next = from;
+  }
+  return next;
 }
 
-// Until when a copy read or checked at fetchedAt needs no request.
+// Until when a copy read or checked at fetchedAt needs no request, judged at now: a
+// fresh copy for one minute, a settled one until the next window opens.
 export function currentUntil(
   windows: UnsettledWindow[] | null,
   fetchedAt: number,
   now: number
 ): number {
-  void windows;
-  void fetchedAt;
-  void now;
-  throw new Error("not built");
+  if (windows === null || isFresh(windows, now)) return fetchedAt + FRESH_MS;
+  return nextUnsettledFrom(windows, now) ?? SETTLED_UNTIL;
 }
 
-// Dec 28 00:00 America/Los_Angeles of the trailing season, in ms.
+// Dec 28 00:00 America/Los_Angeles of the trailing season, in ms (Pacific standard
+// time, UTC−8, holds in late December).
 export function trailingCloseMs(trailingYear: number): number {
-  void trailingYear;
-  throw new Error("not built");
+  return Date.UTC(trailingYear, 11, 28, 8, 0);
 }
 
 // Whether a season is a live year at now: the current season, or the trailing season
 // before its trailing close instant.
 export function isLiveYearAt(year: number, currYear: number, now: number): boolean {
-  void year;
-  void currYear;
-  void now;
-  throw new Error("not built");
+  if (year === currYear) return true;
+  return year === currYear - 1 && now < trailingCloseMs(year);
 }
