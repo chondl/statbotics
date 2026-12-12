@@ -9,6 +9,7 @@ import { deflateSync, inflateSync } from "node:zlib";
 
 import { makeReader } from "../src/api/core/reader.ts";
 import {
+  addressFor,
   hasTeamYear,
   isListedTeam,
   matchFromEvent,
@@ -16,7 +17,7 @@ import {
   teamYearIsBuilt,
   unlistedIsNotFound,
 } from "../src/api/core/paths.ts";
-import { resolvePath } from "../src/api/core/resolve.ts";
+import { liveKey, resolvePath } from "../src/api/core/resolve.ts";
 import { TEAM_PART_STARTS, teamPartStart } from "../src/api/core/teamParts.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
 
@@ -120,11 +121,16 @@ function fakeWorld() {
     const ab = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
     return { ok: true, status: 200, arrayBuffer: async () => ab };
   };
+  const inflated = [];
   const reader = makeReader({
     fetch,
     bucketUrl: BUCKET,
     currYear: CURR,
-    inflate: (b) => inflateSync(Buffer.from(b)).toString("utf8"),
+    inflate: (b) => {
+      const text = inflateSync(Buffer.from(b)).toString("utf8");
+      inflated.push(text);
+      return text;
+    },
     yearFromPath,
     now: () => clock,
     resolvePath,
@@ -135,6 +141,7 @@ function fakeWorld() {
     manifest,
     calls,
     foreign,
+    inflated,
     advance: (ms) => {
       clock += ms;
     },
@@ -226,6 +233,71 @@ test("readFixed with revalidate asks with cache no-cache", async () => {
   ]);
 });
 
+test("readLive asks with cache no-cache at live/{path}.bin", async () => {
+  const w = fakeWorld();
+  const event = await w.reader.readLive("event/2027casj");
+  const part = await w.reader.readLive(`team_years/2027.part=${START}`);
+  const home = await w.reader.readLive("home/live");
+  assert.deepEqual(event, { status: "ok", data: { path: "event/2027casj" } });
+  assert.deepEqual(part, { status: "ok", data: { path: `team_years/2027.part=${START}` } });
+  assert.deepEqual(home, { status: "ok", data: { path: "home/live" } });
+  assert.deepEqual(w.calls.map((c) => [c.key, c.init]), [
+    ["live/event/2027casj.bin", { cache: "no-cache" }],
+    [`live/team_years/2027.part=${START}.bin`, { cache: "no-cache" }],
+    ["home/live.bin", { cache: "no-cache" }],
+  ]);
+  // Any answer but 200 is missing; nothing else is asked.
+  assert.deepEqual(await w.reader.readLive("event/2027nope"), { status: "missing", path: "event/2027nope" });
+  assert.equal(w.calls.length, 4);
+  assert.deepEqual(w.foreign, []);
+});
+
+test("liveKey leaves fixed paths at their own address", () => {
+  assert.equal(liveKey("event/2027casj"), "live/event/2027casj");
+  assert.equal(liveKey("team_years/2027.limit=100.metric=epa"), "live/team_years/2027.limit=100.metric=epa");
+  assert.equal(liveKey("home/listing"), "home/listing");
+  assert.equal(liveKey("icons/2027/0"), "icons/2027/0");
+  assert.equal(liveKey("icon_sheets/2027/0"), "icon_sheets/2027/0");
+});
+
+test("addressFor: fixed for the current season's first-view files and held fresh events; probe for live-year events not held; index for team files, held settled events and past seasons", () => {
+  const now = Date.UTC(2026, 11, 1); // before the 2026 trailing close instant
+  const after = Date.UTC(2026, 11, 28, 8, 0); // the trailing close instant
+  assert.equal(addressFor("home/live", CURR, now, null), "fixed");
+  assert.equal(addressFor("home/listing", CURR, now, true), "fixed");
+  assert.equal(addressFor("team_years/2027.limit=100.metric=epa", CURR, now, null), "fixed");
+  assert.equal(addressFor("team_years/2027.part=4000", CURR, now, false), "fixed");
+  assert.equal(addressFor("event/2027casj", CURR, now, true), "fixed");
+  assert.equal(addressFor("event/2027casj", CURR, now, null), "probe");
+  assert.equal(addressFor("event/2027casj", CURR, now, false), "index");
+  assert.equal(addressFor("event/2026casj", CURR, now, null), "probe");
+  assert.equal(addressFor("event/2026casj", CURR, now, true), "fixed");
+  assert.equal(addressFor("event/2026casj", CURR, after, null), "index");
+  assert.equal(addressFor("event/2026casj", CURR, after, true), "index");
+  assert.equal(addressFor("event/2025casj", CURR, now, null), "index");
+  assert.equal(addressFor("team/254", CURR, now, null), "index");
+  assert.equal(addressFor("team/254", CURR, now, true), "index");
+  assert.equal(addressFor("team_years/2027", CURR, now, null), "index");
+  assert.equal(addressFor("team_years/2026.limit=100.metric=epa", CURR, now, null), "index");
+  assert.equal(addressFor("team_years/2026.part=0", CURR, now, null), "index");
+  assert.equal(addressFor("events/2027", CURR, now, null), "index");
+});
+
+test("prefetch fetches the resolved bytes and parses nothing", async () => {
+  const w = fakeWorld();
+  await w.reader.prefetch("team_years/2027");
+  await w.reader.prefetch("team_years/2019");
+  const keys = w.calls.map((c) => c.key);
+  assert.deepEqual(keys, ["manifest.bin", "v2/team_years/2027.a1b2c3.bin", "hist/2/team_years/2019.bin"]);
+  assert.equal(w.calls[1].init, undefined, "versioned files use the ordinary cache");
+  assert.equal(w.inflated.length, 1, "only the index is inflated");
+  assert.equal(JSON.parse(w.inflated[0]).schema, 2);
+  // A file the index does not name fetches nothing and does not throw.
+  await w.reader.prefetch("team_years/2027.nope");
+  assert.equal(w.calls.length, 3);
+  assert.deepEqual(w.foreign, []);
+});
+
 test("live years are the current year and the trailing year", async () => {
   const w = fakeWorld();
   assert.equal(await w.reader.isLiveYear(CURR), true);
@@ -282,11 +354,25 @@ test("every path a fetcher builds is a declared file that exists for its season 
   }
 });
 
-test("the top-100 file is read for the current season only", () => {
+test("the top-100 file is read for every season", () => {
   assert.equal(paths.yearTeamYears(CURR, 100, CURR), "team_years/2027.limit=100.metric=epa");
-  assert.equal(paths.yearTeamYears(TRAILING, 100, CURR), "team_years/2026");
-  assert.equal(paths.yearTeamYears(2019, 100, CURR), "team_years/2019");
+  assert.equal(paths.yearTeamYears(TRAILING, 100, CURR), "team_years/2026.limit=100.metric=epa");
+  assert.equal(paths.yearTeamYears(2019, 100, CURR), "team_years/2019.limit=100.metric=epa");
   assert.equal(paths.yearTeamYears(CURR, undefined, CURR), "team_years/2027");
+  assert.equal(paths.yearTeamYears(2019, undefined, CURR), "team_years/2019");
+});
+
+test("season part and sheet index paths are declared", () => {
+  for (const start of declared.team_part_starts) {
+    const part = paths.seasonPart(CURR, start);
+    assert.equal(part, `team_years/2027.part=${start}`);
+    assert.ok(declaredFor(part)?.exists, part);
+  }
+  for (const year of [CURR, TRAILING, ...PAST]) {
+    const sheet = paths.iconSheetIndex(year, START);
+    assert.equal(sheet, `icon_sheets/${year}/${START}`);
+    assert.ok(declaredFor(sheet)?.exists, sheet);
+  }
 });
 
 test("the current season's team page is built, not read: no such file is declared", () => {

@@ -1,7 +1,11 @@
 // The logical path of every prepared file a fetcher reads, and the pure choices
 // the fetchers make over what they read. tests/fetchers.test.mjs checks every path
 // here against backend/tests/data/prepared_files.json.
-// Import-free, erasable TypeScript.
+// Erasable TypeScript; it imports only other import-free modules, by their .ts path.
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { isLiveYearAt } from "./freshness.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { isFixedPath } from "./resolve.ts";
 
 export const UPCOMING_SORTS = ["predicted_time", "max_epa", "sum_epa", "diff_epa"] as const;
 
@@ -11,11 +15,11 @@ export const paths = {
   teamToEvents: () => "team_to_events",
   upcoming: (sort: string) => `upcoming_matches.limit=20.metric=${sort}`,
   yearEvents: (year: number) => `events/${year}`,
-  // The top-100 file exists for the current season only.
-  yearTeamYears: (year: number, limit: number | undefined, currYear: number) =>
-    limit === 100 && year === currYear
-      ? `team_years/${year}.limit=100.metric=epa`
-      : `team_years/${year}`,
+  // Every season has a top-100 file; currYear is kept for the callers' shape.
+  yearTeamYears: (year: number, limit: number | undefined, currYear: number) => {
+    void currYear;
+    return limit === 100 ? `team_years/${year}.limit=100.metric=epa` : `team_years/${year}`;
+  },
   event: (key: string) => `event/${key}`,
   noteworthy: (year: number) => `noteworthy_matches/${year}`,
   team: (team: number) => `team/${team}`,
@@ -37,11 +41,15 @@ export function addressFor(
   now: number,
   heldFresh: boolean | null
 ): Address {
-  void path;
-  void currYear;
-  void now;
-  void heldFresh;
-  throw new Error("not built");
+  if (isFixedPath(path)) return "fixed";
+  if (path === `team_years/${currYear}.limit=100.metric=epa`) return "fixed";
+  if (path.startsWith(`team_years/${currYear}.part=`)) return "fixed";
+  const event = /^event\/(\d{4})/.exec(path);
+  if (event && isLiveYearAt(Number(event[1]), currYear, now)) {
+    if (heldFresh === true) return "fixed";
+    if (heldFresh === null) return "probe";
+  }
+  return "index";
 }
 
 // The event a match key belongs to ("2026casj_qm3" -> "2026casj").
