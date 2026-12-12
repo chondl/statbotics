@@ -15,7 +15,14 @@ const shown = {
   home: (v) => ROOKIES[v].toLocaleString("en-US"),
   other: (v) => MARK[v],
 };
-const markerOf = (path) => (path === "/" ? shown.home : shown.other);
+// The current-season team page also lists 2027bbb, a settled event: its stored copy is
+// drawn by design (the fresh-or-settled rule), so only the team's own name, from its
+// fresh files (season part and team/{n}), shows the version there.
+const markerOf = (path) => {
+  if (path === "/") return shown.home;
+  if (path === "/team/254") return (v) => `Cheesy Poofs ${MARK[v]}`;
+  return shown.other;
+};
 
 async function texts(pg) {
   return (await pg.probe()).texts.map((t) => t.text);

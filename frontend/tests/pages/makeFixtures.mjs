@@ -1,5 +1,5 @@
 // Turns the recorded prepared files (fixtures/recorded, see fixtures/README.md) into the
-// fixture seasons of the page suite: the objects the fake data address serves, in three
+// fixture seasons of the page suite: the objects the fake data address serves, in five
 // states.
 //
 // Seasons: 2027 current, with event 2027aaa unsettled at the test clock T0 and 2027bbb
@@ -14,7 +14,11 @@
 //           hist objects stay served, as in the bucket;
 //   closed  version A seen after the trailing close instant: the index holds 2026 as a
 //           past season (hist/), and the live copies of events no longer unsettled at
-//           T_CLOSED are gone.
+//           T_CLOSED are gone;
+//   before  version A seen at T_BEFORE, before 2027aaa and 2026ccc start: neither has a
+//           live copy;
+//   lagging version B with the live set of T_BEFORE: the index names B, but 2027aaa's
+//           live copy still answers 404 (a copy not made yet, or a 404 kept at the edge).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -35,6 +39,8 @@ export const DAY = 24 * HOUR;
 export const T0 = Date.UTC(2026, 11, 12, 20, 0);
 export const TRAILING_CLOSE = Date.UTC(TRAILING, 11, 28, 8, 0);
 export const T_CLOSED = Date.UTC(2026, 11, 28, 9, 0);
+// One hour before the windows of 2027aaa and 2026ccc open (Dec 10 10:00 UTC).
+export const T_BEFORE = Date.UTC(2026, 11, 10, 9, 0);
 
 // Marker values: each file's two versions differ in exactly these.
 export const MARK = { A: "Marker A", B: "Marker B" };
@@ -276,13 +282,14 @@ function versioned(objects, path, body) {
   return key;
 }
 
-function stateObjects(v, { closed = false } = {}) {
+// `at`: the instant whose live set the state holds (T0 unless closed).
+function stateObjects(v, { closed = false, at = null } = {}) {
   const files = filesAt(v);
   const objects = {};
   const blobs = {};
   const histEpochs = { [String(PAST)]: EPOCH[v] };
   if (closed) histEpochs[String(TRAILING)] = CLOSED_EPOCH_2026;
-  const now = closed ? T_CLOSED : T0;
+  const now = at ?? (closed ? T_CLOSED : T0);
 
   const partBlobs = {};
   for (const [path, data] of Object.entries(files)) {
@@ -346,6 +353,8 @@ export async function makeFixtures() {
   const a = stateObjects("A");
   const b = stateObjects("B");
   const closed = stateObjects("A", { closed: true });
+  const before = stateObjects("A", { at: T_BEFORE });
+  const lagging = stateObjects("B", { at: T_BEFORE });
   const build = (own, older = {}) => ({
     objects: new Map(Object.entries({ ...older, ...icons, ...own.objects })),
     index: own.index,
@@ -354,7 +363,13 @@ export async function makeFixtures() {
   const kept = Object.fromEntries(
     Object.entries(a.objects).filter(([, o]) => o.kind === "versioned" || o.kind === "hist")
   );
-  const states = { A: build(a), B: build(b, kept), closed: build(closed, kept) };
+  const states = {
+    A: build(a),
+    B: build(b, kept),
+    closed: build(closed, kept),
+    before: build(before),
+    lagging: build(lagging, kept),
+  };
 
   function keyOf(state, path) {
     const s = states[state];

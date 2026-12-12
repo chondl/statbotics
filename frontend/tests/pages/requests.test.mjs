@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { T0, T_CLOSED } from "./makeFixtures.mjs";
+import { MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
 import { DATA_ORIGIN, OUT_DIR, SITE_ORIGIN, listed, suite } from "./suite.mjs";
 
 const S = await suite();
@@ -162,6 +162,47 @@ for (const sc of scenarios()) {
     }
   });
 }
+
+// A visitor who opened an event before it started was answered 404 at its live address,
+// and the data address tells browsers to keep that 404 for 4 hours. Once the event is
+// unsettled the page must still draw current data, first while the live copy still
+// answers 404 (not made yet, or a 404 kept at the edge: through the index) and then from
+// the live copy. Only a real browser shows what its own cache does with the kept 404.
+test("a 404 kept from before an event started never hides current data", async () => {
+  const pg = await S.open();
+  const shows = async (v) => {
+    const all = (await pg.probe()).texts.map((x) => x.text);
+    const other = v === "A" ? "B" : "A";
+    assert.ok(all.at(-1).includes(MARK[v]), `version ${v} is not on screen`);
+    assert.ok(!all.some((x) => x.includes(MARK[other])), `version ${other} was drawn`);
+  };
+  try {
+    S.data.use("before");
+    const first = await pg.load("/event/2027aaa", { clock: T_BEFORE });
+    assert.deepEqual(
+      listed(first.before),
+      ["live/event/2027aaa 404", "manifest", k("event/2027aaa", "before")].sort(),
+      "before the event: a probe"
+    );
+    await shows("A");
+
+    S.data.use("lagging");
+    const lagging = await pg.load("/event/2027aaa", { clock: T0, how: "reload" });
+    assert.deepEqual(
+      listed(lagging.before),
+      ["live/event/2027aaa 404", "manifest", k("event/2027aaa", "lagging")].sort(),
+      "unsettled, live copy still 404: asked again, then through the index"
+    );
+    await shows("B");
+
+    S.data.use("B");
+    const live = await pg.load("/event/2027aaa", { clock: T0 + 61_000, how: "reload" });
+    assert.deepEqual(listed(live.before), ["live/event/2027aaa"], "unsettled: the live copy");
+    await shows("B");
+  } finally {
+    await pg.close();
+  }
+});
 
 // The export's HTML pages: every page kind the early reads cover.
 const HTML_FILES = [
