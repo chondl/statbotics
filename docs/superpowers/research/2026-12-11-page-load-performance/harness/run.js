@@ -6,6 +6,8 @@
 //        (repeat), then clears the site's IndexedDB and navigates again (repeat-expired).
 //   node run.js actions <actionId|all> <profile> <runs>
 //   node run.js insite  <insiteId|all> <profile> <runs>
+//   node run.js later   <scenarioId|all|focus|rest> <profile> <runs> [asfound|edgewarm]
+//        semi-warm, reload inside and after the minute, with real 61 s waits (runLater)
 //   node run.js trace   <scenarioId|focus> <profile> <runs>   (cold and repeat, with a
 //        Chromium trace; writes the main-thread breakdown, not the raw trace)
 //
@@ -19,7 +21,8 @@ const { summarizeTrace } = require("./trace.js");
 
 const SITE = "https://statbotics.popcornpenguins.com";
 const EXE = process.env.HOME + "/.cache/ms-playwright/chromium-1255/chrome-linux-arm64/chrome";
-const DATA = path.join(__dirname, "data");
+// PERF_DATA_DIR sends the records elsewhere (the after-the-build campaign: after/data).
+const DATA = process.env.PERF_DATA_DIR || path.join(__dirname, "data");
 const INIT = fs.readFileSync(path.join(__dirname, "initscript.js"), "utf8");
 const CD_TIMEOUT_MS = 45000;
 
@@ -137,6 +140,11 @@ function netRecorder(cdp) {
 
 async function setup(profileName, spec) {
   const browser = await chromium.launch({ executablePath: EXE, headless: true });
+  return setupIn(browser, profileName, spec);
+}
+
+// A new browser context (its own cache, store and connections) in a running browser.
+async function setupIn(browser, profileName, spec) {
   const context = await browser.newContext({ viewport: { width: 1366, height: 900 } });
   await context.addInitScript({ content: INIT.split("__PERF_SPEC__").join(JSON.stringify(spec)) });
   const page = await context.newPage();
@@ -317,12 +325,123 @@ function save(rec) {
 
 const stamp = () => new Date().toISOString();
 
+// Removes the head script's hints; called while the page is still on the site (the
+// origin's localStorage is reachable only from one of its documents). Returns how many.
+async function clearHints(page) {
+  return page.evaluate(() => {
+    const ks = [];
+    for (let i = 0; i < localStorage.length; i++) if (localStorage.key(i).startsWith("statbotics.current.v1:")) ks.push(localStorage.key(i));
+    ks.forEach((k) => localStorage.removeItem(k));
+    return ks.length;
+  });
+}
+
+// One timed navigation (goto or reload) in an existing page, saved as one record.
+async function timedLoad(env, sc, profile, run, mode, how, extra) {
+  const { page, net, consoleErrors } = env;
+  net.reset();
+  consoleErrors.length = 0;
+  const at = stamp();
+  let err = null;
+  try {
+    if (how === "reload") await page.reload({ waitUntil: "commit", timeout: 60000 });
+    else await page.goto(SITE + sc.path, { waitUntil: "commit", timeout: 60000 });
+  } catch (e) {
+    err = e.message.slice(0, 200);
+  }
+  const cd = await waitFor(page, "window.__perf && window.__perf.cd", CD_TIMEOUT_MS);
+  const cdWall = Date.now();
+  await sleep(env.settle + (sc.settleExtra || 0));
+  const state = await pageState(page);
+  const rec = buildRecord(
+    { scenario: sc.id, kind: sc.kind, focus: sc.focus, mode, profile, run, at, url: SITE + sc.path, error: err || (cd ? null : "content drawn not seen in " + CD_TIMEOUT_MS + " ms") },
+    state,
+    net.all(),
+    0,
+    Object.assign({ consoleErrors: consoleErrors.slice(0, 20) }, extra || {})
+  );
+  save(rec);
+  return cdWall;
+}
+
+// GET, from outside the browser, of the data-address files a page read at its earlier
+// load (icon sheets aside), so that the edge location holds a current copy: stands for
+// another reader at the same location in the last minute. Returns each file's
+// cf-cache-status and location.
+async function warmEdge(urls) {
+  const out = [];
+  for (const u of urls) {
+    try {
+      const r = await fetch(u, { headers: { Origin: SITE } });
+      await r.arrayBuffer();
+      out.push({ url: u.replace("https://data-statbotics.popcornpenguins.com", ""), status: r.status, cf: r.headers.get("cf-cache-status"), loc: (r.headers.get("cf-ray") || "").split("-").pop() });
+    } catch (e) {
+      out.push({ url: u, error: String(e.message).slice(0, 100) });
+    }
+  }
+  return out;
+}
+
+// The semi-warm and reload cases, all scenarios of one run in one browser, each in its
+// own context (own cache, store and connections), with real waits:
+//   prime         a first visit (not reported as cold: the browser is not new);
+//   semi-warm     at least 61 s after the prime: about:blank, then the address again
+//                 (the HTML is in the browser's cache, the data copies past their minute);
+//   reload-inside page.reload() as soon as the semi-warm load has settled (seconds later);
+//   reload-after  page.reload() at least 61 s after reload-inside, the page left on screen.
+// With warm = true each semi-warm and reload-after load is preceded by warmEdge() over the
+// data-address files of the prime, 1 s before, and the modes are suffixed "-edgewarm".
+async function runLater(scs, profile, run, warm) {
+  const WAIT = 61000;
+  const sfx = warm ? "-edgewarm" : "";
+  const browser = await chromium.launch({ executablePath: EXE, headless: true });
+  try {
+    const envs = [];
+    for (const sc of scs) {
+      const env = await setupIn(browser, profile, sc.pred);
+      const primeAt = await timedLoad(env, sc, profile, run, "prime" + sfx, "goto");
+      const rec = JSON.parse(fs.readFileSync(path.join(DATA, [sc.id, "prime" + sfx, profile, "r" + String(run).padStart(2, "0")].join("__") + ".json"), "utf8"));
+      const warmUrls = rec.requests
+        .filter((q) => q.host === "data-statbotics.popcornpenguins.com" && q.method === "GET" && !/icon_sheets\//.test(q.url))
+        .map((q) => q.url);
+      await env.page.goto("about:blank");
+      envs.push({ sc, env, primeAt, warmUrls: [...new Set(warmUrls)] });
+    }
+    for (const e of envs) {
+      const due = e.primeAt + WAIT - Date.now();
+      if (due > 0) await sleep(due);
+      let extra = { sincePrimeMs: Date.now() - e.primeAt };
+      if (warm) {
+        extra.edgeWarm = await warmEdge(e.warmUrls);
+        await sleep(1000);
+      }
+      await timedLoad(e.env, e.sc, profile, run, "semi-warm" + sfx, "goto", extra);
+      e.insideAt = await timedLoad(e.env, e.sc, profile, run, "reload-inside" + sfx, "reload");
+    }
+    for (const e of envs) {
+      const due = e.insideAt + WAIT - Date.now();
+      if (due > 0) await sleep(due);
+      let extra = { sinceReloadInsideMs: Date.now() - e.insideAt };
+      if (warm) {
+        extra.edgeWarm = await warmEdge(e.warmUrls);
+        await sleep(1000);
+      }
+      await timedLoad(e.env, e.sc, profile, run, "reload-after" + sfx, "reload", extra);
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
 async function runLoads(sc, profile, run, modes) {
   const env = await setup(profile, sc.pred);
   const { browser, page, cdp, net, consoleErrors } = env;
   try {
     for (const mode of modes) {
       if (mode !== "cold") {
+        // Since the performance build the store's hints for the head script live in
+        // localStorage (statbotics.current.v1:*); they are part of the store.
+        if (mode === "repeat-expired") await clearHints(page);
         await page.goto("about:blank");
         if (mode === "repeat-expired") {
           await cdp.send("Storage.clearDataForOrigin", { origin: SITE, storageTypes: "indexeddb" });
@@ -552,6 +671,10 @@ function pick(list, which) {
       for (const a of pick(ACTIONS, which)) await runAction(a, profile, run);
     } else if (cmd === "insite") {
       for (const c of pick(INSITE, which)) await runInsite(c, profile, run);
+    } else if (cmd === "later") {
+      // modesArg: "asfound" (default) or "edgewarm".
+      const kind = modesArg || "asfound";
+      await runLater(pick(SCENARIOS, which), profile, run, kind === "edgewarm");
     } else if (cmd === "trace") {
       for (const sc of pick(SCENARIOS, which)) await runTrace(sc, profile, run);
     } else {
