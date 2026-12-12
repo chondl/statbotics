@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { teamPartStart } from "../api/core/teamParts";
@@ -145,15 +146,22 @@ export function useShowTeamIcons(): [boolean, (value: boolean) => void] {
 
 // The icon square: the team's cell of the season's sheet, drawn with CSS. Without a size
 // it is 16 pixels on a phone and 20 on a computer.
+// A sheet image that fails to load leaves the placeholder tile, whatever the icon's kind:
+// a hidden image of the same address (one request with the CSS background) reports the
+// failure, which CSS cannot.
 export function TeamIcon({ team, year, size }: { team: number; year: number; size?: 16 | 20 | 40 }) {
   const cell = iconCell(useSheetIndex(team, year), team);
   const wide = useSyncExternalStore(subscribeWide, wideNow, wideOnServer);
   const px = size ?? (wide ? 20 : 16);
-  const tile = iconTile(cell);
+  const sheetUrl = cell ? iconSheetUrl(cell.sheet) : null;
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const failed = sheetUrl !== null && failedUrl === sheetUrl;
+  const drawn = cell && !failed ? cell : null;
+  const tile = iconTile(cell, failed);
   const style: React.CSSProperties = {
     backgroundColor: tile ?? undefined,
-    boxShadow: cell && !cell.white ? undefined : "inset 0 0 0 1px rgba(0,0,0,.08)",
-    ...(cell ? cellStyle(cell, iconSheetUrl(cell.sheet), px) : {}),
+    boxShadow: drawn && !drawn.white ? undefined : "inset 0 0 0 1px rgba(0,0,0,.08)",
+    ...(drawn && sheetUrl ? cellStyle(drawn, sheetUrl, px) : {}),
   };
   if (size) {
     style.width = size;
@@ -168,7 +176,19 @@ export function TeamIcon({ team, year, size }: { team: number; year: number; siz
         (size ? "" : " w-4 h-4 md:w-5 md:h-5")
       }
       style={style}
-    />
+    >
+      {sheetUrl && !failed ? (
+        <Image
+          src={sheetUrl}
+          alt=""
+          width={1}
+          height={1}
+          loading="eager"
+          hidden
+          onError={() => setFailedUrl(sheetUrl)}
+        />
+      ) : null}
+    </span>
   );
 }
 

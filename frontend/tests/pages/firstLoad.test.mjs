@@ -132,6 +132,35 @@ test("no data-URI icon file is read; sheets are", async () => {
   }
 });
 
+// Only a real browser loads the sheet image behind the CSS and reports its failure.
+test("an icon whose sheet image fails to load shows the placeholder tile", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    let sheetAsked = false;
+    await pg.page.route(/\/icon_sheets\/.*\.webp$/, (route) => {
+      sheetAsked = true;
+      return route.abort();
+    });
+    await pg.load("/teams", { clock: T0 });
+    await until(async () => sheetAsked, "the sheet image requested");
+    const icons = () =>
+      pg.page.$$eval("span[aria-hidden='true'].bg-no-repeat", (spans) =>
+        spans.map((s) => [getComputedStyle(s).backgroundColor, getComputedStyle(s).backgroundImage])
+      );
+    // The fixture sheet holds a white icon and one that is not.
+    await until(async () => {
+      const all = await icons();
+      return (
+        all.length > 0 &&
+        all.every(([color, image]) => color === "rgb(243, 244, 246)" && image === "none")
+      );
+    }, "every icon drawn as the placeholder tile");
+  } finally {
+    await pg.close();
+  }
+});
+
 test("the full season is not parsed on the default view until an action", async () => {
   S.data.use("A");
   const topKey = `${S.fx.keyOf("A", "team_years/2027.limit=100.metric=epa")}.bin`;

@@ -73,29 +73,90 @@ export function cropRect(cell: IconCell): { sx: number; sy: number; sw: number; 
   return { sx: cell.col * cell.size, sy: cell.row * cell.size, sw: cell.size, sh: cell.size };
 }
 
-// The tile color behind an icon: the dark tile for white icons, the placeholder for
-// none, nothing otherwise.
-export function iconTile(cell: { white: boolean } | null): string | null {
-  if (!cell) return PLACEHOLDER_TILE;
+// The tile color behind an icon: the placeholder for none or for a sheet image that
+// failed to load, the dark tile for white icons, nothing otherwise.
+export function iconTile(cell: { white: boolean } | null, failed: boolean = false): string | null {
+  if (!cell || failed) return PLACEHOLDER_TILE;
   return cell.white ? DARK_TILE : null;
 }
 
+type Rect = { sx: number; sy: number; sw: number; sh: number };
+type Ctx2d = { drawImage(image: unknown, ...coords: number[]): void };
+type BlobCanvas = { getContext(kind: "2d"): Ctx2d | null };
+
+// Crops one cell of a decoded sheet into a PNG and gives its object address. It draws on
+// an OffscreenCanvas where the browser has one, and on an ordinary canvas element
+// otherwise. The browser's globals come in as arguments.
+export function makeCrop(env: {
+  OffscreenCanvas?: new (w: number, h: number) => BlobCanvas & {
+    convertToBlob(options: { type: string }): Promise<Blob>;
+  };
+  document: { createElement(tag: "canvas"): unknown } | null;
+  createObjectURL: (blob: Blob) => string;
+}): (sheet: unknown, r: Rect) => Promise<string> {
+  return async (sheet, r) => {
+    const draw = (canvas: BlobCanvas) => {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("no 2d canvas");
+      ctx.drawImage(sheet, r.sx, r.sy, r.sw, r.sh, 0, 0, r.sw, r.sh);
+    };
+    if (env.OffscreenCanvas) {
+      const canvas = new env.OffscreenCanvas(r.sw, r.sh);
+      draw(canvas);
+      return env.createObjectURL(await canvas.convertToBlob({ type: "image/png" }));
+    }
+    if (!env.document) throw new Error("no canvas");
+    const canvas = env.document.createElement("canvas") as BlobCanvas & {
+      width: number;
+      height: number;
+      toBlob(cb: (blob: Blob | null) => void, type: string): void;
+    };
+    canvas.width = r.sw;
+    canvas.height = r.sh;
+    draw(canvas);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("the canvas gave no image");
+    return env.createObjectURL(blob);
+  };
+}
+
 // One image address per team for the bubble charts, whose markers need an image each.
-// Each sheet is read and decoded once and each cell cropped once for the visit; a sheet
-// that cannot be read gives no icons for its teams and is read again by a call after
-// retryMs. The reads, the decoding and the cropping come in as arguments.
+// Each cell is cropped once for the visit. A sheet is read and decoded when a cell of it
+// is needed and released once no crop of it is pending (the browser's cache keeps the
+// image for a later crop); a sheet that cannot be read gives no icons for its teams and is
+// read again by a call after retryMs. The reads, the decoding, the cropping and the
+// release come in as arguments.
 export function makeIconImages<B>(deps: {
   loadIndex: (year: number, start: number) => Promise<SheetIndex | null>;
   partStart: (team: number) => number;
   readSheet: (sheet: string) => Promise<Blob | null>;
   decode: (blob: Blob) => Promise<B>;
-  crop: (bitmap: B, rect: { sx: number; sy: number; sw: number; sh: number }) => Promise<string>;
+  crop: (bitmap: B, rect: Rect) => Promise<string>;
+  release: (bitmap: B) => void;
   now: () => number;
   retryMs: number;
 }) {
   const sheets = new Map<string, Promise<B | null>>();
+  // Crops waiting on or using each sheet's decoded image.
+  const pending = new Map<string, number>();
   const failedAt = new Map<string, number>();
   const cells = new Map<string, Promise<string | null>>();
+
+  function doneWith(sheet: string, bitmap: B | null) {
+    const left = (pending.get(sheet) ?? 1) - 1;
+    if (left > 0) {
+      pending.set(sheet, left);
+      return;
+    }
+    pending.delete(sheet);
+    if (bitmap === null) return;
+    sheets.delete(sheet);
+    try {
+      deps.release(bitmap);
+    } catch (e) {
+      // A bitmap that cannot be closed is left to the garbage collector.
+    }
+  }
 
   function bitmapOf(sheet: string): Promise<B | null> {
     const failed = failedAt.get(sheet);
@@ -124,13 +185,18 @@ export function makeIconImages<B>(deps: {
     const key = `${cell.sheet}#${cell.col},${cell.row}`;
     let p = cells.get(key);
     if (!p) {
-      p = bitmapOf(cell.sheet)
-        .then((bitmap) => (bitmap === null ? null : deps.crop(bitmap, cropRect(cell))))
-        .catch(() => null)
-        .then((url) => {
-          if (url === null) cells.delete(key);
-          return url;
-        });
+      pending.set(cell.sheet, (pending.get(cell.sheet) ?? 0) + 1);
+      p = bitmapOf(cell.sheet).then(async (bitmap) => {
+        let url: string | null = null;
+        try {
+          url = bitmap === null ? null : await deps.crop(bitmap, cropRect(cell));
+        } catch (e) {
+          url = null;
+        }
+        doneWith(cell.sheet, bitmap);
+        if (url === null) cells.delete(key);
+        return url;
+      });
       cells.set(key, p);
     }
     return p;

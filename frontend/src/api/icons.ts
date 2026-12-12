@@ -1,4 +1,4 @@
-import { SheetIndex, makeIconImages } from "../components/teamIconLookup";
+import { SheetIndex, makeCrop, makeIconImages } from "../components/teamIconLookup";
 import { RETRY_FAILED_MS, makePartCache } from "./core/failedReads";
 import { paths } from "./core/paths";
 import { teamPartStart } from "./core/teamParts";
@@ -32,25 +32,21 @@ export function loadSheetIndex(year: number, start: number): Promise<SheetIndex 
   return indexes.load(keyOf(year, start));
 }
 
-// The bubble charts' markers: the browser decodes each sheet once and each needed cell is
-// cropped into its own small image, kept for the visit. No icon is decompressed in script.
+// The bubble charts' markers: the browser decodes a sheet when cells of it are needed,
+// each needed cell is cropped into its own small image kept for the visit, and the decoded
+// sheet is closed once its crops are done. No icon is decompressed in script.
 const images = makeIconImages<ImageBitmap>({
   loadIndex: loadSheetIndex,
   partStart: teamPartStart,
   readSheet: (sheet) => readImageBlob(iconSheetUrl(sheet)),
   decode: (blob) => createImageBitmap(blob),
-  crop: async (bitmap, r) => {
-    const cell = await createImageBitmap(bitmap, r.sx, r.sy, r.sw, r.sh);
-    // TypeScript 4.9's DOM types lack convertToBlob and type the 2d context loosely.
-    const canvas = new OffscreenCanvas(r.sw, r.sh) as OffscreenCanvas & {
-      convertToBlob(options: { type: string }): Promise<Blob>;
-    };
-    const ctx = canvas.getContext("2d") as OffscreenCanvasRenderingContext2D | null;
-    if (!ctx) throw new Error("no 2d canvas");
-    ctx.drawImage(cell, 0, 0);
-    cell.close();
-    return URL.createObjectURL(await canvas.convertToBlob({ type: "image/png" }));
-  },
+  crop: (bitmap, r) =>
+    makeCrop({
+      OffscreenCanvas: typeof OffscreenCanvas === "undefined" ? undefined : (OffscreenCanvas as any),
+      document: typeof document === "undefined" ? null : document,
+      createObjectURL: (blob) => URL.createObjectURL(blob),
+    })(bitmap, r),
+  release: (bitmap) => bitmap.close(),
   now: () => Date.now(),
   retryMs: RETRY_FAILED_MS,
 });

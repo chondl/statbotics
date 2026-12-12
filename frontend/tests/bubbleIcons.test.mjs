@@ -15,7 +15,7 @@ import {
   standoutLimit,
 } from "../src/components/Figures/bubbleIcons.ts";
 import { teamPartStart } from "../src/api/core/teamParts.ts";
-import { cropRect, iconCell, makeIconImages } from "../src/components/teamIconLookup.ts";
+import { cropRect, iconCell, makeCrop, makeIconImages } from "../src/components/teamIconLookup.ts";
 
 // Every 2026 team as the mirror publishes it (tests/fixtures/make_fixtures.py).
 const fixture = JSON.parse(
@@ -188,7 +188,7 @@ test("cropped cells per team", () => {
 });
 
 function fakeImages({ failSheets = new Set(), indexes, grids }) {
-  const log = { indexReads: [], sheetReads: [], decodes: 0, crops: [] };
+  const log = { indexReads: [], sheetReads: [], decodes: 0, crops: [], released: [] };
   let clock = 1000;
   const images = makeIconImages({
     loadIndex: async (year, start) => {
@@ -209,6 +209,7 @@ function fakeImages({ failSheets = new Set(), indexes, grids }) {
       log.crops.push(team);
       return `blob:${team}`;
     },
+    release: (grid) => log.released.push(grid),
     now: () => clock,
     retryMs: 30_000,
   });
@@ -235,6 +236,65 @@ test("each sheet is read and decoded once, each cell cropped once, for the visit
     [...again.keys()].sort(),
     standouts.slice(0, 10).filter((t) => !iconless.has(t)).sort()
   );
+});
+
+test("a decoded sheet is released once no crop of it is pending, and decoded again for a later crop", async () => {
+  const { indexes, grids } = fixtureSheets();
+  const { images, log } = fakeImages({ indexes, grids });
+  const withIcon = standouts.filter((t) => !iconless.has(t));
+  const [first, ...rest] = withIcon;
+  await images.urls(2026, rest);
+  const usedSheets = new Set(rest.map((t) => indexes.get(teamPartStart(t)).sheet));
+  assert.equal(log.released.length, usedSheets.size);
+  assert.equal(new Set(log.released).size, usedSheets.size);
+  // A cell not cropped yet reads its sheet again (the browser's cache holds the image).
+  const reads = log.sheetReads.length;
+  const urls = await images.urls(2026, [first]);
+  assert.equal(urls.get(first), `blob:${first}`);
+  assert.equal(log.sheetReads.length, reads + 1);
+  assert.equal(log.released.length, usedSheets.size + 1);
+});
+
+test("a cell is cropped on a canvas when the browser has no OffscreenCanvas", async () => {
+  const drawn = [];
+  const ctx = { drawImage: (...args) => drawn.push(args) };
+  const canvas = {
+    width: 0,
+    height: 0,
+    getContext: () => ctx,
+    toBlob: (cb, type) => cb({ type }),
+  };
+  const created = [];
+  const crop = makeCrop({
+    document: { createElement: (tag) => (created.push(tag), canvas) },
+    createObjectURL: (blob) => `blob:${blob.type}`,
+  });
+  const sheet = { sheet: 1 };
+  assert.equal(await crop(sheet, { sx: 40, sy: 80, sw: 40, sh: 40 }), "blob:image/png");
+  assert.deepEqual(created, ["canvas"]);
+  assert.equal(canvas.width, 40);
+  assert.equal(canvas.height, 40);
+  assert.deepEqual(drawn, [[sheet, 40, 80, 40, 40, 0, 0, 40, 40]]);
+  // With OffscreenCanvas, no element is made.
+  class Off {
+    constructor(w, h) {
+      this.size = [w, h];
+    }
+    getContext() {
+      return ctx;
+    }
+    async convertToBlob({ type }) {
+      return { type: `${type}:${this.size}` };
+    }
+  }
+  const off = makeCrop({ OffscreenCanvas: Off, document: null, createObjectURL: (b) => b.type });
+  assert.equal(await off(sheet, { sx: 0, sy: 0, sw: 40, sh: 40 }), "image/png:40,40");
+  // A canvas that gives no image is an error the caller turns into no icon.
+  const empty = makeCrop({
+    document: { createElement: () => ({ ...canvas, toBlob: (cb) => cb(null) }) },
+    createObjectURL: () => "never",
+  });
+  await assert.rejects(empty(sheet, { sx: 0, sy: 0, sw: 40, sh: 40 }));
 });
 
 test("a sheet that cannot be read gives no icons, and is read again after the retry interval", async () => {

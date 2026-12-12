@@ -79,6 +79,10 @@ test("tiles: dark behind white icons, light gray placeholder", () => {
   assert.equal(iconTile(iconCell(index, 1678)), DARK_TILE);
   assert.equal(iconTile(iconCell(index, 254)), null);
   assert.equal(iconTile(null), PLACEHOLDER_TILE);
+  // A sheet image that failed to load shows the placeholder, whatever the icon's kind.
+  assert.equal(iconTile(iconCell(index, 1678), true), PLACEHOLDER_TILE);
+  assert.equal(iconTile(iconCell(index, 254), true), PLACEHOLDER_TILE);
+  assert.equal(iconTile(iconCell(index, 254), false), null);
 });
 
 test("search options name their team; events have none", () => {
