@@ -1,13 +1,15 @@
 # After the build: details
 
-Supporting figures for [after-the-build.md](after-the-build.md), sectioned like it. Terms
-are those of the [report](page-load-performance.md#terms) and of
-[after-the-build.md](after-the-build.md#terms-added-here). Every figure comes from
-[harness/after/analysis.txt](harness/after/analysis.txt), written by
-[harness/after/analyze.js](harness/after/analyze.js) from the records in `harness/after/data`
-and `harness/after/latency/data` (not in git) and the morning's records in `harness/data`
-and `harness/latency/data`. The same script recomputes the morning's medians, and they
-equal section 4 of the report to the millisecond.
+Supporting figures for [after-the-build.md](after-the-build.md). Terms are those of the
+[report](page-load-performance.md#terms) and of
+[after-the-build.md](after-the-build.md#terms-added-here). Every figure of the first
+evening campaign comes from [harness/after/analysis.txt](harness/after/analysis.txt),
+written by [harness/after/analyze.js](harness/after/analyze.js) from the records in
+`harness/after/data` and `harness/after/latency/data` (not in git) and the morning's
+records in `harness/data` and `harness/latency/data`. The same script recomputes the
+morning's medians, and they equal section 4 of the report to the millisecond. The Ship 3
+campaign's records are in `harness/after/data/ship3` (not in git); its figures come from
+the same script run with `AFTER_DIR` set to that folder.
 
 ## 1. How the runs were made
 
@@ -20,12 +22,19 @@ equal section 4 of the report to the millisecond.
 | the same, edge-warm | `run.js later focus direct 7 edgewarm` | 7 | 21:22 to 21:44 | 0.25 |
 | event → match → back, again after the predicate fix | `run.js insite insite-event-match-back direct 7` | 7 | 21:45 | 0.29 |
 | real latency: `direct-now`, proxy control, +100 ms | [harness/after/latency.sh](harness/after/latency.sh) | 7 (+3 smoke) | 21:45 to 21:54 | 0.18 |
+| Ship 3 campaign: team 254 (2026) → event 2026casnv | `run.js insite insite-team-event direct 7` | 7 | 23:33 | 0.47 |
+| Ship 3 campaign: cold loads of nine scenarios | `run.js loads <nine> direct 7 cold` | 7 | 23:33 to 23:36 | (same campaign) |
+| Ship 3 campaign: semi-warm load, reload inside and after the minute, edge as found | `run.js later <nine> direct 7 asfound` | 7 | 23:36 to 23:54 | 1.38 (the cold loads just ended) |
 
-Campaign script: [harness/after/campaign.sh](harness/after/campaign.sh); its log and the
-latency log stayed in the session's scratch folder. One browser at a time throughout. The
-container also held an idle headless browser of another session and an idle development
-server; neither was doing work (one-minute load 0.13 to 0.29 before each campaign, against
-a limit of 8 CPUs).
+The nine scenarios of the Ship 3 campaign: `team-254`, `team-6631-2024` (added to
+`scenarios.js` for it), `home`, `teams-2027`, `teams-2026`, `event-2026casnf`,
+`event-2024casj`, `match-2026casnf_qm1`, `match-2024casj_qm1`. Campaign scripts:
+[harness/after/campaign.sh](harness/after/campaign.sh) and
+[harness/after/campaign-ship3.sh](harness/after/campaign-ship3.sh); their logs and the
+latency log were not kept. One browser at a time throughout. The container also held
+another idle headless browser and an idle development server; neither was doing work.
+One-minute load before each campaign 0.13 to 0.47, against a limit of 8 CPUs; 1.38 when
+the Ship 3 campaign's semi-warm and reload runs began, straight after its cold loads.
 
 **The semi-warm and reload cases** (`run.js later`, function `runLater`): per run, one
 browser, one browser context per scenario (its own cache, store and connections). A first
@@ -76,7 +85,7 @@ tab. Since change 1 the Insights tab is not mounted there, and the match table i
 its back step drew nothing in 7 of 7 runs. The predicate gained a second branch, "Match
 Predictions" and at least one link to a match (the links exist only once the event file
 has been read); the first branch is unchanged, so no page that held it before holds
-earlier now. The chain was run again (7 runs).
+earlier since the change. The chain was run again (7 runs).
 
 ## 3. Edge locations
 
@@ -84,7 +93,9 @@ Every response over the network in every after-the-build record came from San Jo
 the nearest location: 1,642 records, about 25,000 responses, none from elsewhere. Records with
 no network response (in-site moves that needed no data) count as answered from the nearest
 location. So the median over all runs and over runs answered wholly from the nearest
-location are the same in every cell, and the tables give one figure.
+location are the same in every cell, and the tables give one figure. The same holds for the
+Ship 3 campaign: 322 records (prime visits included), about 6,500 responses, every one from
+San Jose.
 
 In the morning no `direct` run was answered from San Jose: 106 of 181 cold records wholly
 from Los Angeles (LAX), the rest partly from Dallas, Boston or Portland. The report's
@@ -94,8 +105,9 @@ the all-run medians by 0 to 98 ms.
 
 New connections (TCP connect, median, from validate.js): 26 ms in the evening against
 40 ms to the site address and 43 ms to the data address in the morning at Los Angeles.
-Data requests on cold loads waited a median 38 to 48 ms (sent to first byte, edge hits;
-home's revalidated requests 104 ms) against 75 to 84 ms at Los Angeles in the morning (on
+Data requests on cold loads waited a median 38 to 48 ms (sent to first byte, all requests
+of a scenario but home's; 39 to 48 ms counting cache hits only; home's revalidated
+requests 104 ms) against 75 to 84 ms at Los Angeles in the morning (on
 an open connection).
 
 ## 4. Requests to the data address
@@ -111,11 +123,18 @@ same list unless noted.
 | `home` | `home/listing`, `home/live` | none | none / the two | none / none | none / the two |
 | `teams-2027` | `live/team_years/2027.limit=100.metric=epa`; after: `manifest`, `v2/team_years/2027.{h}` (prefetch) | none; after: `manifest`, season (disk) | none / `manifest`, top-100, season (disk) | none / `manifest`, season (disk) | none / `manifest`, top-100, season (disk) |
 | `teams-2026` | `manifest`, `v2/team_years/2026.limit=100.metric=epa.{h}`; after: the season (prefetch) | none; after: `manifest`, season (disk) | none / `manifest`, season (disk) | the same | the same |
-| `team-254` | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `live/event/2027caetb` (404), `live/event/2027casnf` (404), the two `v2/event/…{h}` (order varies) | none | `manifest` / `manifest`, `part=0`, team part file (disk) | `manifest` / `manifest`, team part file (disk) | `manifest` / `manifest`, `part=0`, team part file (disk) |
-| `team-6238`, `team-10500` | as `team-254`, their own season part, team part file and events | none | as `team-254` | as `team-254` | as `team-254` |
+| `team-254`, first evening campaign | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}`, `live/event/2027caetb` (404), `live/event/2027casnf` (404), the two `v2/event/…{h}` (order varies) | none | `manifest` / `manifest`, `part=0`, team part file (disk) | `manifest` / `manifest`, team part file (disk) | `manifest` / `manifest`, `part=0`, team part file (disk) |
+| `team-254`, Ship 3 campaign | `live/team_years/2027.part=0`, `manifest`, `v2/manifest/teams/0.{h}`, the two `v2/event/…{h}`, `v2/team/254.{h}` (6 of 7 runs; `team/254` before the events in one): no probe | not run | none / `manifest`, `part=0`, team part file (disk) | none / `manifest`, team part file (disk) | none / `manifest`, `part=0`, team part file (disk) |
+| `team-6238`, `team-10500` | as `team-254` of the first evening campaign, their own season part, team part file and events | none | as `team-254`, first evening | the same | the same |
 | `team-254-2024` | `manifest`, `hist/{e}/team/254/2024`, `v2/manifest/teams/0.{h}`, `v2/team/254.{h}` | none | none / `manifest`, team part file (disk) | the same | the same |
+| `team-6631-2024` (Ship 3 campaign) | `manifest`, `hist/{e}/team/6631/2024` | not run | none / `manifest` | the same | the same |
 | `event-2026casnf`, `-new`, `-cc`; `match-2026casnf_*` | `live/event/2026…` (404), `manifest`, `v2/event/2026….{h}` | none | none / `manifest` | none / `manifest` | none / `manifest` |
 | `event-2024casj`, `match-2024casj_qm1` | `manifest`, `hist/{e}/event/2024casj` | none | none / `manifest` | none / `manifest` | none / `manifest` |
+
+The Ship 3 campaign's other cells (home, Teams, events and matches) had the same lists as the
+first evening campaign's. Since Ship 3 a past-season team page reads its team-year file
+only: `/team/254/2024` cold asked for `manifest` and `hist/3/team/254/2024` in a browser
+after the ship (not re-timed).
 
 `repeat-expired` (store and hints emptied) repeats the cold list, every versioned and
 `hist/` file answered from the browser's cache; only the index, the fixed-address files
@@ -123,7 +142,8 @@ and the probes reach Cloudflare.
 
 In-site moves, requests before content drawn: home → teams the top-100 file; teams → team
 the team part file and season part, then `team/254` and both probes, then both event files;
-team → event `live/event/2026casnv` (404), then `v2/event/2026casnv.{h}`; event → match and
+team → event `live/event/2026casnv` (404), then `v2/event/2026casnv.{h}` (Ship 3 campaign:
+the two together, section 5); event → match and
 match → event none; event 2027casnf → team 254 the team part file and season part, then
 `team/254` and `live/event/2027caetb` (404) in turn, then `v2/event/2027caetb.{h}`; → team
 581 `v2/team/581.{h}` only; event 2026casnf → team 1323 (and → team 5940) the team part
@@ -142,6 +162,12 @@ stages). On `home` 16 of 18 data requests were revalidated at the edge (median w
 against 39 to 48 ms for hits): each run came more than a minute after the last, so each
 was the first reader after the 60-second copy expired.
 
+Ship 3 campaign, the same medians: home 99 | 205 | 107 | 230 | 269 (12 of 14 data requests
+cache hits, 2 revalidated: its runs came about 20 s apart, inside the copies' minute);
+team-254 121 | 345 | 130 | 353 | 381 (data waits median 34 ms, 39 of 42 hits). One long
+animation frame before content drawn in the median cold run of each, 51 and 76 ms; no
+Google Analytics script ran.
+
 **Reloads.** Medians over 7 runs (document first byte | DOMContentLoaded | content drawn):
 
 | scenario | inside the minute | after the minute | document on a new connection, after |
@@ -153,29 +179,71 @@ was the first reader after the 60-second copy expired.
 | `team-254-2024` | 58 \| 124 \| 197 | 105 \| 200 \| 296 | 7 of 7 |
 | `teams-2026` | 70 \| 129 \| 178 | 96 \| 169 \| 231 | 7 of 7 |
 | `home` | 54 \| 100 \| 166 | 64 \| 135 \| 209 | 7 of 7 |
+| `teams-2027` | 70 \| 113 \| 177 | 78 \| 179 \| 233 | 7 of 7 |
+| `team-254` | 65 \| 115 \| 158 | 102 \| 187 \| 248 | 7 of 7 |
+| `team-6238` | 63 \| 105 \| 150 | 92 \| 159 \| 216 | 7 of 7 |
+| `team-10500` | 62 \| 100 \| 148 | 82 \| 154 \| 225 | 7 of 7 |
+| `match-2026casnf_qm1` | 63 \| 117 \| 167 | 65 \| 125 \| 204 | 7 of 7 |
+| `match-2026casnf_sf1m1` | 64 \| 107 \| 155 | 80 \| 151 \| 231 | 7 of 7 |
+| `match-2024casj_qm1` | 78 \| 170 \| 314 | 82 \| 153 \| 233 | 7 of 7 |
+
+First evening campaign: 97 of 98 reloads after the minute fetched the document on a new
+connection. Ship 3 campaign, the same medians:
+
+| scenario | inside the minute | after the minute | new connection, after |
+|---|---|---|---|
+| `home` | 55 \| 102 \| 149 | 72 \| 128 \| 162 | 7 of 7 |
+| `teams-2027` | 56 \| 91 \| 122 | 64 \| 145 \| 188 | 7 of 7 |
+| `teams-2026` | 63 \| 99 \| 132 | 92 \| 155 \| 199 | 7 of 7 |
+| `team-254` | 54 \| 100 \| 127 | 69 \| 134 \| 182 | 7 of 7 |
+| `team-6631-2024` | 49 \| 102 \| 149 | 85 \| 152 \| 203 | 7 of 7 |
+| `event-2026casnf` | 66 \| 121 \| 167 | 80 \| 151 \| 204 | 7 of 7 |
+| `event-2024casj` | 61 \| 117 \| 158 | 96 \| 176 \| 238 | 7 of 7 |
+| `match-2026casnf_qm1` | 59 \| 87 \| 118 | 63 \| 129 \| 170 | 7 of 7 |
+| `match-2024casj_qm1` | 60 \| 100 \| 152 | 88 \| 145 \| 193 | 7 of 7 |
+
+None inside the minute used a new connection, in either campaign. The new connection's
+cost in document first byte (after the minute against inside it, medians) is 4 to 36 ms
+in the Ship 3 campaign and 2 to 47 ms in the first evening campaign, against the 128 ms
+section 2.2 of the report assumed.
 
 No reload made a data request it waited for, inside or after the minute; no long
 animation frame fell before content drawn in the median runs. Every reload fetched the
-document over the network (200, the whole HTML, about 5 KB compressed, an edge hit); after
+document over the network (200, the whole HTML, about 5 KB compressed, a cache hit); after
 a minute idle the browser opened a new connection for it, inside the minute it reused one.
-Of the 43 to 126 ms between the two medians, the document's first byte accounts for 10 to
+For the first seven rows of the first evening table, of the 43 to 126 ms between the two
+medians, the document's first byte accounts for 10 to
 47 ms, the stretch from first byte to DOMContentLoaded (parsing, the head script, the
 scripts from the browser's memory cache) for 10 to 40 ms, and the stretch from
 DOMContentLoaded to content drawn for -15 to +37 ms; the last two have no request and no
 long frame in them and were not traced further.
 
-**`match-2024casj_qm1`, reload inside the minute** (median 314 ms, runs 149 to 742): no data
-request before content drawn in any run; in the slow runs Google Analytics' `gtag/js` ran
-122 ms on the main thread before the match rendered (run 1: long frames of 80, 58, 128 and
-56 ms, the 128 ms one `gtag/js`), and the page's YouTube frame and The Blue Alliance's media
-request start just before content drawn. The fast runs (149 to 181 ms) had no long frame.
+**`match-2024casj_qm1`, reload inside the minute.** First evening campaign (median 314 ms,
+runs 149 to 742): no data request before content drawn in any run; in the slow runs Google
+Analytics' `gtag/js` ran 122 ms on the main thread before the match rendered (run 1: long
+frames of 80, 58, 128 and 56 ms, the 128 ms one `gtag/js`). Ship 3 campaign (median 152 ms,
+runs 122 to 664): no data request before content drawn, no analytics script; five runs
+under 181 ms with no long frame; run 2 (270 ms) had no long frame, its scripts read from
+the disk cache until 243 ms; run 6 (664 ms) had a 247 ms frame in the store's read
+(`IDBRequest.onsuccess`) and a 51 ms one before it.
 
-**In-site, team 254 (2026) → event 2026casnv** (median 249 ms): the page probes the event's
-live copy, `live/event/2026casnv` answers 404 (the edge's copy of the 404 had expired: 118 ms
-in run 3), and only then is `v2/event/2026casnv.{h}` requested, though the index was already
-in memory; then about 80 ms of rendering (three long frames, 193 ms summed, median).
+**In-site, team 254 (2026) → event 2026casnv.** First evening campaign (median 249 ms): the
+page probed the event's live copy, `live/event/2026casnv` answered 404 (118 ms in run 3, the
+edge's copy of the 404 expired), and only then was `v2/event/2026casnv.{h}` requested,
+though the index was already in memory; then about 60 ms (50 to 78) from the last data
+request to content drawn. Ship 3 campaign (median 155 ms, runs 131 to 286): the probe and
+the versioned file start together, 42 to 55 ms after the click, on the open connection
+(all 14 cache hits). The versioned file
+answered at 76 to 111 ms and the 404 at 74 to 110 ms, except in run 6, where the 404 took
+until 206 ms and content drawn came at 286 ms: the page waits for the probe's answer before
+drawing, so a late 404 still delays it. From the last answer to content drawn took a
+median 49 ms (48 to 80), with no long animation frame starting after the click (the two
+long frames, 151 ms summed, that `analyze.js` counts for this cell fall before the click,
+on the team page).
 
-**In-site, event 2027casnf → team 254 (2027)** (median 295 ms): stage one, the team part
+**In-site, event 2027casnf → team 254 (2027)** (median 295 ms, first evening campaign; not
+re-measured after Ship 3, whose season parts let the team page read the event without a
+probe): stage one, the team part
 file (33 ms) and the season part (`part=0`, revalidated at the edge, 126 ms in run 3);
 stage two, `team/254` and the probe of 254's other event (404); stage three, that event's
 versioned file, requested only after the 404. Team 581 next: one request, 78 ms.
@@ -183,7 +251,46 @@ versioned file, requested only after the 404. Team 581 next: one request, 78 ms.
 **In-site, home → teams**: the top-100 file, revalidated at the edge in 7 of 7 runs (median
 wait 112 ms).
 
-## 6. Other page kinds and the edge-warm runs
+**In-site, event 2026casnf → team 1323 and → team 5940** (first evening campaign, medians
+188 and 200 ms): from the end of the last data request to content drawn, a median 82 ms
+(48 to 94) and 96 ms (92 to 112), with one long animation frame (66 and 68 ms summed,
+medians) after the click.
+
+**Runs over twice their cell's median** (page loads and in-site moves on `direct`, content
+drawn over 300 ms; `docs-rest`, whose frame belongs to the mirror's server, aside). What
+each record shows before content drawn:
+
+| run | content drawn (median) | what the record shows |
+|---|---|---|
+| `team-6238` cold, run 9 | 1,120 (475) | a site script file (`9152-…`) took 850 ms, a cache hit; not known why |
+| `team-10500` cold, run 3 | 885 (440) | the same script file took 564 ms; not known why |
+| `team-254-2024` cold, run 9 | 1,282 (447) | the team part file took 828 ms, a cache hit; not known why |
+| `match-2026casnf_qm1` semi-warm, run 1 | 765 (131) | a 127 ms frame running Google Analytics' `gtag/js` |
+| `match-2026casnf_sf1m1` semi-warm, run 1 | 989 (125) | a 289 ms frame running `gtag/js` |
+| `match-2024casj_qm1` semi-warm, run 1 | 591 (140) | a 101 ms frame running the site's scripts; the rest not traced |
+| `match-2026casnf_sf1m1` reload inside, run 1 | 663 (155) | a 119 ms frame in the store's read (`IDBRequest.onsuccess`) |
+| `match-2024casj_qm1` reload inside, runs 1 and 3 | 742, 692 (314) | a 128 ms frame running `gtag/js`; a 146 ms frame in the store's read |
+| `event-2024casj` reload after, run 5 | 4,335 (251) | the document's first byte at 4,118 ms (a cache hit at the edge); not known why |
+| `match-2026casnf_qm1` reload inside, edge-warm, run 3 | 339 (164) | the document's first byte at 263 ms |
+| Ship 3: `teams-2027` reload inside, run 4 | 2,495 (122) | the document's first byte at 2,402 ms (a cache hit at the edge); not known why |
+| Ship 3: `team-254` semi-warm, run 6 | 409 (95) | an 84 ms frame running the site's scripts and DOMContentLoaded at 366 ms; the rest not traced |
+| Ship 3: `match-2024casj_qm1` reload inside, run 6 | 664 (152) | a 247 ms frame in the store's read |
+
+## 6. Repeat loads, other page kinds and the edge-warm runs
+
+Repeat loads of the focus scenarios (the same tab, seconds later; first evening campaign,
+9 runs), median content drawn (range), ms, against the morning's median; every run under
+250 ms. Derived is the nearest case of section 2.2, the semi-warm load within 4 hours.
+
+| scenario | before | after (range) | derived |
+|---|---|---|---|
+| `home` | 206 | 66 (58–107) | 120–145 |
+| `teams-2027` | 200 | 71 (64–96) | 160–190 |
+| `teams-2026` | 535 | 70 (59–80) | 90–135 |
+| `team-254`, `-6238`, `-10500` | 179, 178, 158 | 78, 74, 69 (65–96) | 90–130 |
+| `team-254-2024` | 247 | 87 (70–109) | — |
+| `event-2026casnf`, `-new`, `-2024casj`, `-cc` | 315, 353, 293, 320 | 79, 87, 75, 78 (58–109) | 95–150 |
+| `match-2026casnf_qm1`, `_sf1m1`, `match-2024casj_qm1` | 180, 207, 192 | 69, 73, 69 (53–100) | 95–150 |
 
 Other page kinds, median content drawn, ms, 5 runs, morning (mostly Dallas) / evening (San
 Jose):
@@ -204,7 +311,7 @@ Jose):
 
 `docs-rest` frames the mirror's server's API reference (`api-statbotics…/docs`); in 4 of 15
 loads that document never answered within 45 s (and took 10.4 and 15.9 s in two more), so
-content drawn was not seen. The frame is the mirror's server's, outside the site build.
+content drawn was not seen. The frame is the mirror's server's, outside the performance build.
 
 Edge-warm against edge as found, median content drawn, ms: semi-warm loads 131 to 181
 against 106 to 145; reloads after the minute 191 to 314 against 204 to 311. With every page
@@ -216,9 +323,9 @@ cause is not known (the runner's own GETs ended 1 s before each load).
 
 Through [delayproxy.py](harness/latency/delayproxy.py), as in the morning (QUIC off, 7 runs,
 cold and repeat). Validation (validate.js): the proxy control added -1 to +1 ms to TCP
-connect and TLS against this evening's `direct`; the +100 ms profile added +66 / +67 ms
+connect and TLS against the first evening campaign's `direct`; the +100 ms profile added +66 / +67 ms
 against the control (asked +68). The morning's third gated row, the `repeat` document's
-wait, has no samples now: the repeat load takes the document from the browser's cache. The
+wait, has no samples since the build: the repeat load takes the document from the browser's cache. The
 proxy printed asyncio warnings (`Task was destroyed but it is pending`, `cannot reuse
 already awaited coroutine`) on some connection closes; every record drew its content.
 
@@ -234,3 +341,31 @@ Median content drawn, ms; before is the morning's run of the same cells (Fri 12-
 | `match-2026casnf_qm1` | 808 / 876 / 1,547 | 407 / 384 / 1,040 | 220 / 244 / 383 | 76 / 67 / 68 |
 
 Every after-run drew in over 250 ms cold at +100 ms and under 250 ms on repeat.
+
+## 8. The team pages that could not load: records and checks
+
+- **What was missing.** A team's own record, `team/{n}` (its name and every season it
+  played), was written by the pipeline (the step of the mirror's server that writes the
+  prepared files) only for teams with a current-season record: 4,658 of the 8,527 teams in
+  `teams/all`. `make check-prepared` before Ship 3 (Fri 12-11 23:09 PT):
+  `MISS team/{n}: 3869 of 8527 listed team(s) have none`.
+- **When.** Pages read the missing records from the mirror's server until PR 83 removed
+  that path (merged Fri 12-11 05:19 PT; when it reached the live site is not in the git
+  log). From then until the records were written, past-season team pages of those teams
+  showed the status line. Found Fri 12-11 about 22:15 PT.
+- **The fix, Ship 3** (shipped Fri 12-11 23:14 PT). The pipeline writes `team/{n}` for
+  every listed team; the full current-season rebuild (`make reprocess-curr-year`,
+  Fri 12-11 23:14:46 to 23:19:05 PT) wrote the 3,869. A past-season team page reads only
+  its team-year file (`team/{n}/{year}`, that team's figures for that season). A listed
+  team whose `team/{n}` cannot be read shows the status line instead of "Team not found".
+- **The guards.** `make check-prepared` reads every listed team's entry and fails on a
+  missing one (after the rebuild, Fri 12-11 23:18 PT: `8527 listed team(s), 8527 with
+  team/{n}`, 0 misses). The ship check (`make ship-check`, which opens one page of each
+  kind in a real browser after each ship) opens one listed inactive team chosen at run
+  time; it passed on team 4282 (Fri 12-11 23:25 PT).
+- **Seen in a browser afterwards** (Fri 12-11 23:25 to 23:33 PT, empty browser context per
+  page): `/team/6631/2024`, `/team/6631/2025`, `/team/8087/2024`, `/team/6631`,
+  `/team/8087`, `/team/3319` and `/team/5448` draw their seasons with no status line.
+- **Teams with no season.** 89 listed teams have a record with no season (0, 2, 3, 12, 18,
+  1074 and most teams numbered about 11,700 to 12,550, 2027 rookies); `/team/12` and
+  `/team/18` say "Team not found", as before Ship 3.
