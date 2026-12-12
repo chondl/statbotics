@@ -49,6 +49,24 @@ Never add a `/v3/site` route for a page to read.
   (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
   then `manifest.bin` (schema 2) last.
 - A failed mirror write raises `MirrorWriteError` before either index.
+- **Live copies** (R2 only): `live/{logical path}.bin`, `public, max-age=60`,
+  byte-identical to the version the index names, for exactly the live set:
+  every event of a live year while it is unsettled
+  (`src/site/freshness.py`: start date 00:00 UTC − 14 h to end date
+  00:00 UTC + 84 h), the current season's 11 season parts
+  (`team_years/{CURR_YEAR}.part={start}`, rows with `event_keys`) and its
+  top-100 file. The copy record `live/_record.bin` holds the version of each
+  copy; `sync_live_copies` copies only differences (S3 `CopyObject`),
+  deletes copies that left the set, then writes the record. It runs at the
+  end of `publish_index` and at the start of every gate call
+  (`_sync_live_copies` in `src/data/router.py`, under `try_hold`); a failure
+  there is logged `LIVE COPIES FAILED` and shown in `/info`
+  `LIVE_COPIES_ERROR`, never raised, and repeated by the next tick. The clock
+  is `site_store._now_ms` (tests set it).
+- **Season windows**: the current season's `team_years/{CURR_YEAR}`, its
+  top-100 file, its season parts and both home files carry `unsettled`
+  (`season_windows`); the frontend checks the same rule against
+  `tests/data/freshness_vectors.json`.
 - Mode: `r2` with `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
   `R2_BUCKET`; `off` in production without them; `fake` (in memory,
   `site_store.FAKE`) in tests and local runs. Tests never reach Google or
@@ -413,6 +431,20 @@ when their bytes change. A team without an avatar takes its latest earlier
 season's icon; seasons before 2018 take 2018's; packed B-team ids take their
 team's. ETags and converted avatars per answer: `state/avatars/{year}`; last
 full fetch per season: `state/avatars/last_full`.
+
+The pages draw icons from **icon sheets** (`icons.build_sheet`,
+`write_sheets`), written with the icon files by the same calls: per season
+and team part one lossless WebP of the distinct icons of the teams that have
+one (32 columns of 40 px cells, a second robot shares its team's cell), named
+`icon_sheets/{year}/{start}.{first 12 hex of SHA-256}.webp`, immutable, in R2
+and Google (`site_store.put_image`, skipped when Google has it), then the sheet
+index `icon_sheets/{year}/{start}` (`max-age=86400`):
+`{"year", "start", "size", "cols", "sheet", "teams": {team: [slot, white]}}`.
+An empty part still gets a one-row transparent sheet, so every index names
+an image. The daily job also builds sheets for any season with icon files
+and no sheets (`sheets_for_seasons_without`, no TBA) and deletes images no
+index names once 48 hours old (`gc_sheets`). The data-URI icon files stay
+written for pages of earlier builds.
 
 **Season prep:** make the new season's location table
 (`python backend/scripts/make_location_tables.py YEAR`, `TBA_AUTH_KEY` set)

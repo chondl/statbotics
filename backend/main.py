@@ -127,6 +127,9 @@ def get_info():
         "R2_MIRROR": site_store.mirror_mode(),
         # The last home-file publish's error, null when it succeeded.
         "HOME_FILES_ERROR": home.last_error,
+        # The last live-copy sync's error, null when it succeeded; the next
+        # index write or gate tick repeats what failed.
+        "LIVE_COPIES_ERROR": site_store.live_copies_error,
     }
 
 

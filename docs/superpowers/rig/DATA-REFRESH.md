@@ -410,14 +410,59 @@ pipeline's store stays Google's storage; what pages read is mirrored to R2 at
 the point it is written (`backend/src/google/site_store.py`):
 
 - every `v2/…` site blob (not Parquet), every `hist/…` blob, and the fixed
-  `home/…` and `icons/…` files, under the same key plus `.bin`;
+  `home/…`, `icons/…` and `icon_sheets/…` files, under the same key plus
+  `.bin` (icon sheet images keep their `.webp` name);
 - after each `manifest.json` write, the R2 index: the team part files
   `v2/manifest/teams/{start}.{hash}.bin` (per-team entries, split by team
-  number; R2 only), then `manifest.bin` (schema 2, `max-age=60`) last;
+  number; R2 only), then `manifest.bin` (schema 2, `max-age=60`), then the
+  live copies it changes (below);
 - a failed mirror write raises before either index is written, so the cycle
   fails rather than publish an index naming an object R2 lacks;
 - garbage collection deletes the R2 copies of what it deletes in Google's
   storage, and R2 team parts no longer named and older than 48 hours.
+
+**Live copies** (R2 only). A file that may still change is also copied to a
+fixed address, `live/{logical path}.bin` (`public, max-age=60`,
+byte-identical to the version the index names), so a page reads it with one
+conditional request instead of the index and then the versioned object. The
+live set is exactly: every event of a live year while it is unsettled (from 14
+hours before its start date until 84 hours after its end date, UTC midnights;
+`backend/src/site/freshness.py`), the current season's 11 season parts
+`team_years/{CURR_YEAR}.part={start}` and its top-100 file. `team/{n}` and
+settled events stay behind the index. The copy record `live/_record.bin`
+says which version each live copy holds; `site_store.sync_live_copies` copies
+only the files whose version differs (server-side copy), deletes the live
+copies of files that left the set, then writes the record. It runs after
+every `manifest.bin` write and at the start of every gate tick (skipped while
+a pipeline holds the lock), so an event gets its live copy when it enters its
+window and loses it when it settles with no publish. With nothing to change a
+sync reads the record and the live years' event lists and writes nothing. A
+failed copy is logged `LIVE COPIES FAILED`, shown in `/info`
+`LIVE_COPIES_ERROR`, keeps its old record entry and is repeated by the next
+tick; it does not fail the cycle. An event outside the live set answers 404 at
+its live address; the page then reads it through the index.
+
+**Season windows.** The current season's `team_years/{CURR_YEAR}`, its
+top-100 file, its season parts and both home files carry `unsettled`: the
+merged unsettled windows of every event of the season, `[[from_ms,
+until_ms], …]`. A page tells from them, with no extra request, whether its
+stored copy may still change. An event without valid dates is left out and
+logged `WARNING: event without dates {key}`.
+
+**Top-100 file for every season.** Past and trailing seasons render
+`team_years/{year}.limit=100.metric=epa` too (`render_site_blobs`), with no
+`unsettled`.
+
+**Icon sheets.** The daily icon job and a past season's reprocess write, for
+each season and team part, an icon sheet: a lossless WebP of the icons of the
+teams that have one, 32 columns of 40 px cells, at the content-hashed
+address `icon_sheets/{year}/{start}.{hash}.webp` (immutable, both stores),
+then its sheet index at the fixed `icon_sheets/{year}/{start}`
+(`max-age=86400`) mapping each team to `[slot, white]`. The icon job also
+builds the sheets of any season that has icon files and no sheets, and
+deletes sheet images no index names once they are 48 hours old. The
+data-URI icon files `icons/{year}/{start}` keep being written for pages of
+earlier builds.
 
 The mirror is on when the backend has `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`; `/info` `R2_MIRROR` says `r2`.

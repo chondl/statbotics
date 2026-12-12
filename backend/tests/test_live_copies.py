@@ -217,8 +217,10 @@ def test_a_failed_copy_raises_keeps_the_record_entry_and_the_next_run_repeats_it
     with pytest.raises(site_store.MirrorWriteError, match="live/event/2027aaa.bin"):
         site_store.sync_live_copies(m2)
     assert record(mirror)["event/2027aaa"] == m1.blobs["event/2027aaa"]
+    assert "live/event/2027aaa.bin" in site_store.live_copies_error  # /info LIVE_COPIES_ERROR
     mirror.before_put.remove(fail)
     assert site_store.sync_live_copies(m2) == {"copied": 1, "deleted": 0}
+    assert site_store.live_copies_error is None
     assert record(mirror)["event/2027aaa"] == m2.blobs["event/2027aaa"]
 
 

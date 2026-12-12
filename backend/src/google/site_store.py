@@ -208,9 +208,10 @@ _r2_lock = threading.Lock()
 
 def reset_fake() -> FakeMirror:
     """A fresh in-memory mirror (tests)."""
-    global FAKE, last_index_entries
+    global FAKE, last_index_entries, live_copies_error
     FAKE = FakeMirror()
     last_index_entries = None
+    live_copies_error = None
     return FAKE
 
 
