@@ -11,6 +11,7 @@ import {
   HINT_PREFIX,
   earlyRequests,
   earlyScript,
+  makeEarlyHandover,
 } from "../src/api/earlyReads.ts";
 
 const B = "https://data.test";
@@ -204,4 +205,52 @@ test("the script is at most 1,200 bytes", () => {
   const bytes = Buffer.byteLength(earlyScript({ bucket: PROD, currYear: CURR }), "utf8");
   assert.ok(bytes <= EARLY_SCRIPT_MAX_BYTES, `${bytes} bytes`);
   assert.equal(EARLY_SCRIPT_MAX_BYTES, 1200);
+});
+
+function handoverWorld() {
+  const early = { [`${B}/a.bin`]: Promise.resolve("a"), [`${B}/b.bin`]: Promise.resolve("b") };
+  const idleQueue = [];
+  const h = makeEarlyHandover(() => early, (fn) => idleQueue.push(fn));
+  const flushIdle = () => {
+    while (idleQueue.length) idleQueue.shift()();
+  };
+  const NC = { cache: "no-cache" };
+  return { early, h, flushIdle, NC };
+}
+
+const settle = () => new Promise((r) => setImmediate(r));
+
+test("early reads the page has not taken are dropped after its first reads", async () => {
+  const { early, h, flushIdle, NC } = handoverWorld();
+  let done;
+  h.track(new Promise((r) => (done = r)));
+  assert.ok(h.take(`${B}/a.bin`, NC));
+  flushIdle(); // an idle moment while a read is on its way drops nothing
+  done();
+  await settle();
+  flushIdle();
+  // The read of b later in the visit sends its own request.
+  assert.equal(h.take(`${B}/b.bin`, NC), undefined);
+  assert.deepEqual(Object.keys(early), []);
+});
+
+test("a read the page starts before the idle moment still takes its early read", async () => {
+  const { h, flushIdle, NC } = handoverWorld();
+  let release;
+  // The first read's answer starts a second read (the team page's event files).
+  h.track(Promise.resolve()).then(() => h.track(new Promise((r) => (release = r))));
+  await settle();
+  flushIdle();
+  assert.equal(await h.take(`${B}/b.bin`, NC), "b");
+  release();
+  await settle();
+  flushIdle();
+  assert.equal(h.take(`${B}/a.bin`, NC), undefined);
+  // A failed read counts as finished too.
+  const w = handoverWorld();
+  const failed = Promise.reject(new Error("offline"));
+  w.h.track(failed).catch(() => {});
+  await settle();
+  w.flushIdle();
+  assert.equal(w.h.take(`${B}/a.bin`, w.NC), undefined);
 });

@@ -7,7 +7,7 @@ import { Fetched } from "./core/fetched";
 import { Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
-import { earlyScript, takeEarly } from "./earlyReads";
+import { earlyScript, makeEarlyHandover } from "./earlyReads";
 import { yearFromPath } from "./yearFromPath";
 
 // Every page read is a read of a prepared file at the data address. Nothing here
@@ -27,10 +27,21 @@ function earlyReads(): { [url: string]: Promise<Response> } | undefined {
   return typeof window === "undefined" ? undefined : (window as any).__statboticsEarly;
 }
 
+function afterIdle(fn: () => void) {
+  if (typeof window !== "undefined" && "requestIdleCallback" in window) {
+    (window as any).requestIdleCallback(() => fn());
+  } else {
+    setTimeout(fn, 0);
+  }
+}
+
+// The page's first reads take the head script's requests; the rest are dropped after them.
+const handover = makeEarlyHandover<Response>(earlyReads, afterIdle);
+
 // The reader's requests: one the head script already sent is taken (once) instead of
 // sending it again.
 function send(url: string, init?: { cache?: "no-cache" }): Promise<Response> {
-  return takeEarly(url, init, earlyReads()) ?? fetch(url, init);
+  return handover.take(url, init) ?? fetch(url, init);
 }
 
 let reader: Reader | null = null;
@@ -55,14 +66,6 @@ function localStorageOrNull(): Storage | null {
     return typeof window === "undefined" ? null : window.localStorage;
   } catch (e) {
     return null;
-  }
-}
-
-function afterIdle(fn: () => void) {
-  if (typeof window !== "undefined" && "requestIdleCallback" in window) {
-    (window as any).requestIdleCallback(() => fn());
-  } else {
-    setTimeout(fn, 0);
   }
 }
 
@@ -91,15 +94,15 @@ function getStore(): Store {
 // A live year refreshes continuously: the current year, or the trailing year
 // while the backend's trailing window is open (manifest.trailing_year).
 export function isLiveYear(year: number): Promise<boolean> {
-  return getReader().isLiveYear(year);
+  return handover.track(getReader().isLiveYear(year));
 }
 
 // Reads a prepared file by the fresh-or-settled rule (contract 2.3, 4.4): the memo, then
 // the store, then the network. A fresh copy past its minute is not drawn; a settled copy
-// is drawn at once and checked in the background. When the data address cannot be read,
+// checked after its data settled is drawn at once and checked in the background. When the data address cannot be read,
 // a stored copy of any age is served.
 export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Promise<Fetched<T>> {
-  return getStore().readFreshOrSettled<T>(path, freshness);
+  return handover.track(getStore().readFreshOrSettled<T>(path, freshness));
 }
 
 // The store's copy of a file, of any age, or null.
@@ -115,7 +118,7 @@ export function prefetchFile(path: string): Promise<void> {
 // Reads a file at a fixed address (home/…, icons/…, icon_sheets/…). With revalidate, the
 // browser asks the data address whether its copy is current (`cache: "no-cache"`).
 export function readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>> {
-  return getReader().readFixed<T>(path, opts);
+  return handover.track(getReader().readFixed<T>(path, opts));
 }
 
 // The address of an icon sheet image from its key in a sheet index.

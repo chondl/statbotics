@@ -67,6 +67,41 @@ export function takeEarly<R>(
   return p;
 }
 
+// The handover for one visit. An early read answers what the data address held when the
+// HTML loaded, so only the page's first reads may take it: `track` counts the page's
+// reads in flight, and at the first idle moment with none in flight every early read not
+// taken is dropped. A later request of the same URL then sends its own.
+export function makeEarlyHandover<R>(
+  early: () => { [url: string]: Promise<R> } | undefined | null,
+  idle: (fn: () => void) => void
+) {
+  let inFlight = 0;
+  let dropped = false;
+
+  function dropWhenQuiet() {
+    idle(() => {
+      if (inFlight > 0 || dropped) return;
+      dropped = true;
+      const table = early();
+      if (table) for (const url of Object.keys(table)) delete table[url];
+    });
+  }
+
+  return {
+    take(url: string, init: { cache?: "no-cache" } | undefined): Promise<R> | undefined {
+      return dropped ? undefined : takeEarly(url, init, early());
+    },
+    track<P>(read: Promise<P>): Promise<P> {
+      if (dropped) return read;
+      inFlight += 1;
+      return read.finally(() => {
+        inFlight -= 1;
+        if (inFlight === 0) dropWhenQuiet();
+      });
+    },
+  };
+}
+
 // The head script's text: an IIFE of at most EARLY_SCRIPT_MAX_BYTES that starts each
 // early read and keeps its promise in window[EARLY_GLOBAL].
 export function earlyScript(cfg: { bucket: string; currYear: number }): string {
