@@ -40,16 +40,20 @@ cloudflare-calibration.md):
 
 import os
 import threading
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+import src.constants as constants
 from src.constants import PROD
-from src.google.team_parts import build_r2_index, index_entry_count
+from src.google.team_parts import build_r2_index, index_entry_count, zjson
 
 R2_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")
 SUFFIX = ".bin"
 INDEX_KEY = "manifest.bin"
 CONTENT_TYPE = "application/octet-stream"
+IMAGE_TYPE = "image/webp"
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 INDEX_CACHE = "public, max-age=60"
 DELETE_BATCH = 1000
@@ -78,24 +82,43 @@ class FakeMirror:
         self.metadata: Dict[str, Dict[str, str]] = {}
         self.created: Dict[str, datetime] = {}
         self.puts: List[str] = []
+        self.copies: List[Tuple[str, str]] = []
+        self.gets: List[str] = []
         self.deletes: List[str] = []
         self.before_put: List[Any] = []
         self.written_parts: Set[str] = set()
         self._lock = threading.Lock()
 
-    def put(self, key: str, data: bytes, cache_control: str) -> None:
+    def put(
+        self, key: str, data: bytes, cache_control: str, content_type: str = CONTENT_TYPE
+    ) -> None:
         for hook in list(self.before_put):
             hook(key)
         with self._lock:
             self.objects[key] = bytes(data)
             self.metadata[key] = {
                 "cache_control": cache_control,
-                "content_type": CONTENT_TYPE,
+                "content_type": content_type,
             }
             self.created[key] = datetime.now(timezone.utc)
             self.puts.append(key)
 
+    def copy(self, src: str, dst: str, cache_control: str) -> None:
+        """A server-side copy with replaced metadata (S3 CopyObject,
+        MetadataDirective=REPLACE). ``before_put`` hooks see ``dst``."""
+        for hook in list(self.before_put):
+            hook(dst)
+        with self._lock:
+            if src not in self.objects:
+                raise KeyError(f"no such object: {src}")
+            self.objects[dst] = self.objects[src]
+            self.metadata[dst] = {"cache_control": cache_control, "content_type": CONTENT_TYPE}
+            self.created[dst] = datetime.now(timezone.utc)
+            self.puts.append(dst)
+            self.copies.append((src, dst))
+
     def get(self, key: str) -> Optional[bytes]:
+        self.gets.append(key)
         return self.objects.get(key)
 
     def delete(self, keys: List[str]) -> None:
@@ -131,11 +154,23 @@ class R2Mirror:
         )
         self.written_parts: Set[str] = set()
 
-    def put(self, key: str, data: bytes, cache_control: str) -> None:
+    def put(
+        self, key: str, data: bytes, cache_control: str, content_type: str = CONTENT_TYPE
+    ) -> None:
         self.client.put_object(
             Bucket=self.bucket,
             Key=key,
             Body=data,
+            ContentType=content_type,
+            CacheControl=cache_control,
+        )
+
+    def copy(self, src: str, dst: str, cache_control: str) -> None:
+        self.client.copy_object(
+            Bucket=self.bucket,
+            Key=dst,
+            CopySource={"Bucket": self.bucket, "Key": src},
+            MetadataDirective="REPLACE",
             ContentType=CONTENT_TYPE,
             CacheControl=cache_control,
         )
@@ -222,12 +257,12 @@ def _backend() -> Any:
         return _r2
 
 
-def _put(key: str, data: bytes, cache_control: str) -> None:
+def _put(key: str, data: bytes, cache_control: str, content_type: str = CONTENT_TYPE) -> None:
     backend = _backend()
     if backend is None:
         return
     try:
-        backend.put(key, data, cache_control)
+        backend.put(key, data, cache_control, content_type)
     except MirrorWriteError:
         raise
     except Exception as e:
@@ -259,10 +294,11 @@ def mirror_get(key: str) -> Optional[bytes]:
     return None if backend is None else backend.get(r2_key(key))
 
 
-def publish_index(manifest: Any) -> None:
+def publish_index(manifest: Any, bucket: Any = None) -> None:
     """Write the R2 index for a ``manifest.json`` just committed: the team
     part files it names that this process has not written yet, then
-    ``manifest.bin`` last."""
+    ``manifest.bin``, then the live copies it changes. ``bucket`` is
+    Google's bucket the manifest was written to (default: the pipeline's)."""
     global last_index_entries
     last_index_entries = index_entry_count(manifest)
     backend = _backend()
@@ -275,6 +311,209 @@ def publish_index(manifest: Any) -> None:
         mirror_put(key, data, IMMUTABLE_CACHE)
         backend.written_parts.add(key)
     _put(INDEX_KEY, index, INDEX_CACHE)
+    sync_live_copies_logged(manifest, bucket=bucket)
+
+
+# ------------------------------------------------------------- live copies
+#
+# A live copy is a copy of a prepared file at the fixed address
+# ``live/{logical path}.bin``, so a page can read a file that may still
+# change with one conditional request instead of the index and then the
+# versioned object. The live set is exactly: every event of a live year while
+# it is unsettled (src/site/freshness.py), the current season's 11 season
+# parts and its top-100 file. Live copies and the copy record exist only in
+# R2. The copy record says which version each live copy holds, so a sync
+# copies only what changed, in this process or any earlier one.
+
+LIVE_PREFIX = "live/"
+LIVE_CACHE = "public, max-age=60"
+RECORD_KEY = "live/_record.bin"
+RECORD_CACHE = "private, max-age=0"
+COPY_WORKERS = 32
+
+# The last failure of a sync (None after a sync that succeeded).
+live_copies_error: Optional[str] = None
+
+
+def live_key(path: str) -> str:
+    return LIVE_PREFIX + path + SUFFIX
+
+
+def _now_ms() -> int:
+    return int(datetime.now(timezone.utc).timestamp() * 1000)
+
+
+def _season_live_paths(curr_year: int) -> List[str]:
+    from src.google.team_parts import TEAM_PART_STARTS
+
+    paths = [f"team_years/{curr_year}.limit=100.metric=epa"]
+    paths += [f"team_years/{curr_year}.part={start}" for start in TEAM_PART_STARTS]
+    return paths
+
+
+def desired_live_copies(
+    blobs: Dict[str, str],
+    events_by_year: Dict[int, List[Dict[str, Any]]],
+    curr_year: int,
+    now_ms: int,
+) -> Dict[str, str]:
+    """The live set at ``now_ms``: logical path -> the versioned key its live
+    copy must hold. ``events_by_year`` holds the live years' events only."""
+    from src.site.freshness import event_window
+
+    out: Dict[str, str] = {}
+    for path in _season_live_paths(curr_year):
+        if path in blobs:
+            out[path] = blobs[path]
+    for events in events_by_year.values():
+        for event in events:
+            path = f"event/{event.get('key')}"
+            window = event_window(event.get("start_date"), event.get("end_date"))
+            if window is None or path not in blobs:
+                continue
+            if window[0] <= now_ms < window[1]:
+                out[path] = blobs[path]
+    return out
+
+
+def _read_record(backend: Any) -> Optional[Dict[str, str]]:
+    raw = backend.get(RECORD_KEY)
+    if raw is None:
+        return None
+    import orjson
+
+    return dict(orjson.loads(zlib.decompress(raw)).get("copies") or {})
+
+
+def _live_events(manifest: Any, now_ms: int, bucket: Any) -> Dict[int, List[Dict[str, Any]]]:
+    """The live years' event lists, from Google's ``events/{year}`` files
+    the manifest names. The trailing season counts while its window is open."""
+    import orjson
+
+    from src.data import trailing
+
+    curr = constants.CURR_YEAR
+    years = [curr]
+    now = datetime.fromtimestamp(now_ms / 1000, tz=timezone.utc)
+    if trailing.trailing_window_open(now):
+        years.append(curr - 1)
+    out: Dict[int, List[Dict[str, Any]]] = {}
+    for year in years:
+        key = manifest.blobs.get(f"events/{year}")
+        if key is None:
+            continue
+        if bucket is None:
+            from src.google import storage  # storage imports this module
+
+            bucket = storage._bucket()
+        body = orjson.loads(zlib.decompress(bucket.blob(key).download_as_bytes()))
+        out[year] = list(body.get("events") or [])
+    return out
+
+
+def sync_live_copies(
+    manifest: Any, now_ms: Optional[int] = None, bucket: Any = None
+) -> Dict[str, int]:
+    """Bring the live copies in line with ``manifest`` at ``now_ms``: copy
+    each live-set file whose version differs from the copy record, delete the
+    live copies of files that left the live set, then write the record.
+
+    A failed copy or delete raises MirrorWriteError after the record is
+    written for everything that succeeded, so the failed path keeps its old
+    record entry and the next sync repeats it."""
+    global live_copies_error
+    backend = _backend()
+    if backend is None:
+        return {"copied": 0, "deleted": 0}
+    now_ms = _now_ms() if now_ms is None else now_ms
+    stored = _read_record(backend)
+    copies = dict(stored or {})
+    desired = desired_live_copies(
+        manifest.blobs, _live_events(manifest, now_ms, bucket), constants.CURR_YEAR, now_ms
+    )
+
+    to_copy = sorted(p for p, key in desired.items() if copies.get(p) != key)
+    to_delete = sorted(p for p in copies if p not in desired)
+    failures: List[str] = []
+
+    def copy_one(path: str) -> Optional[str]:
+        try:
+            backend.copy(r2_key(desired[path]), live_key(path), LIVE_CACHE)
+            return None
+        except Exception as e:
+            return f"{live_key(path)}: {type(e).__name__}: {e}"
+
+    copied = 0
+    if to_copy:
+        with ThreadPoolExecutor(max_workers=COPY_WORKERS) as executor:
+            for path, error in zip(to_copy, executor.map(copy_one, to_copy)):
+                if error is None:
+                    copies[path] = desired[path]
+                    copied += 1
+                else:
+                    failures.append(error)
+
+    deleted = 0
+    if to_delete:
+        try:
+            backend.delete([live_key(p) for p in to_delete])
+            for path in to_delete:
+                copies.pop(path)
+            deleted = len(to_delete)
+        except Exception as e:
+            failures.append(f"delete of {len(to_delete)} live copies: {type(e).__name__}: {e}")
+
+    if copies != (stored or {}):
+        _put(RECORD_KEY, zjson({"copies": dict(sorted(copies.items()))}), RECORD_CACHE)
+    if failures:
+        live_copies_error = "; ".join(failures[:3])
+        raise MirrorWriteError(f"live copies failed: {live_copies_error}")
+    live_copies_error = None
+    return {"copied": copied, "deleted": deleted}
+
+
+def sync_live_copies_logged(manifest: Any, bucket: Any = None) -> None:
+    """sync_live_copies where its failure must not undo the caller's work
+    (after an index write, at a gate call): logged and kept in
+    ``live_copies_error``; the next sync repeats what failed."""
+    global live_copies_error
+    try:
+        result = sync_live_copies(manifest, bucket=bucket)
+        if result["copied"] or result["deleted"]:
+            print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
+    except Exception as e:
+        live_copies_error = f"{type(e).__name__}: {e}"
+        print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
+
+
+def put_image(key: str, data: bytes) -> bool:
+    """Write an immutable WebP image to R2, then Google's storage, at ``key``
+    (its name ends in ``.webp``; no ``.bin`` is added). False (nothing
+    written) when Google's storage already holds an object at ``key``: the
+    name is the hash of the bytes, so it holds these bytes."""
+    from src.google import storage  # storage imports this module
+
+    bucket = storage._bucket()
+    if bucket.get_blob(key) is not None:
+        return False
+    _put(key, data, IMMUTABLE_CACHE, IMAGE_TYPE)
+    blob = bucket.blob(key)
+    blob.cache_control = IMMUTABLE_CACHE
+    blob.upload_from_string(data, IMAGE_TYPE)
+    return True
+
+
+def delete_images(keys: List[str]) -> None:
+    """Delete images (full keys, ``.webp`` included) from R2."""
+    backend = _backend()
+    if backend is None or not keys:
+        return
+    try:
+        backend.delete(list(keys))
+    except MirrorWriteError:
+        raise
+    except Exception as e:
+        raise MirrorWriteError(f"R2 delete failed: {type(e).__name__}: {e}") from e
 
 
 def gc_team_parts(referenced: Set[str], cutoff: datetime, dry_run: bool) -> Dict[str, int]:

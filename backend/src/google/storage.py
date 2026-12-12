@@ -205,8 +205,9 @@ def update_manifest(
         except PreconditionFailed:
             continue
         # The R2 index (manifest.bin and its team parts) follows the Google
-        # index it is built from, so it never names an object R2 lacks.
-        site_store.publish_index(manifest)
+        # index it is built from, so it never names an object R2 lacks; the
+        # live copies follow manifest.bin.
+        site_store.publish_index(manifest, bucket)
         return manifest
     manifest_conflicts += 1
     raise ManifestConflictError(
