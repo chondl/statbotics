@@ -45,6 +45,8 @@ export const T_BEFORE = Date.UTC(2026, 11, 10, 9, 0);
 // Marker values: each file's two versions differ in exactly these.
 export const MARK = { A: "Marker A", B: "Marker B" };
 export const ROOKIES = { A: 4271, B: 5813 };
+// A team with a past season and no team/{n} file.
+export const GONE_TEAM = 6631;
 
 const EPOCH = { A: 3, B: 4 };
 const CLOSED_EPOCH_2026 = 3;
@@ -214,6 +216,12 @@ function filesAt(v) {
   const teamYear = recorded("team-254-2024");
   teamYear.team_year.name = `${teamYear.team_year.name} ${MARK[v]}`;
   files["team/254/2024"] = teamYear;
+  // A team with a 2024 season and no current or trailing one: its team-year file, and no
+  // team/{n} (the pipeline writes team/{n} only for teams of a live season).
+  const gone = clone(teamYear);
+  gone.team = { ...gone.team, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
+  gone.team_year = { ...gone.team_year, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
+  files[`team/${GONE_TEAM}/2024`] = gone;
 
   files["teams/all"] = recorded("teams-all").map((t) =>
     t.team === 254 ? { ...t, name: `${t.name} ${MARK[v]}` } : t
@@ -378,7 +386,9 @@ export async function makeFixtures() {
       const part = JSON.parse(inflateSync(s.objects.get(`${partKey}.bin`).body));
       if (part.blobs[path]) return part.blobs[path];
     }
-    const m = /(\d{4})/.exec(path);
+    // The season: a trailing "/YYYY" (team/{n}/{year}, where n can have four digits), else
+    // the first four digits (event/{year}{code}).
+    const m = /\/(\d{4})$/.exec(path) ?? /(\d{4})/.exec(path);
     const epoch = s.index.hist_epochs[m?.[1]] ?? HIST_EPOCH;
     if (s.objects.has(`hist/${epoch}/${path}.bin`)) return `hist/${epoch}/${path}`;
     throw new Error(`fixture has no ${path} in state ${state}`);

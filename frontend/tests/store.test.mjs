@@ -17,7 +17,7 @@ import {
 } from "../src/api/core/store.ts";
 import { takeEarly } from "../src/api/earlyReads.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
-import { readCurrentTeamYear, teamFileFreshness } from "../src/api/core/teamYear.ts";
+import { readCurrentTeamYear, readPastTeamYear, teamFileFreshness } from "../src/api/core/teamYear.ts";
 
 const CURR = 2027;
 const H = 3_600_000;
@@ -508,6 +508,25 @@ test("team page: held event files are re-checked with the season part after the 
   assert.ok(w.calls.includes(`live ${BBB}`));
   assert.equal(r.data.team_year.epa, 2);
   assert.equal(r.data.team_events.length, 2);
+});
+
+test("past-season team page: the team-year file is drawn whether or not team/{n} can be read", async () => {
+  const ty = { team: { team: 6631 }, team_year: { team: 6631, year: 2024 } };
+  const ok = (data) => Promise.resolve({ status: "ok", data });
+  const missing = (path) => Promise.resolve({ status: "missing", path });
+  // A team with no current or trailing season record has no team/{n} file.
+  assert.deepEqual(await readPastTeamYear(2024, ok(ty), missing("team/6631")), { status: "ok", data: ty });
+  // No team-year file: team/{n} tells "no such season" from a failed read.
+  const team = { team: { team: 254 }, team_years: [{ year: 2023 }] };
+  assert.deepEqual(await readPastTeamYear(2024, missing("team/254/2024"), ok(team)), { status: "not_found" });
+  assert.deepEqual(
+    await readPastTeamYear(2023, missing("team/254/2023"), ok(team)),
+    { status: "missing", path: "team/254/2023" }
+  );
+  assert.deepEqual(
+    await readPastTeamYear(2024, missing("team/1/2024"), Promise.resolve({ status: "not_found" })),
+    { status: "not_found" }
+  );
 });
 
 test("team/{n} is settled on a past-season team page", async () => {

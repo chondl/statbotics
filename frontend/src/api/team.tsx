@@ -1,10 +1,15 @@
 import { CURR_YEAR } from "../constants";
 import { TeamData, TeamYearData } from "../types/data";
 import { Fetched } from "./core/fetched";
-import { hasTeamYear, isListedTeam, paths, teamYearIsBuilt, unlistedIsNotFound } from "./core/paths";
+import { isListedTeam, paths, teamYearIsBuilt, unlistedIsNotFound } from "./core/paths";
 import { Freshness, SETTLED } from "./core/store";
 import { teamPartStart } from "./core/teamParts";
-import { SeasonPart, readCurrentTeamYear, teamFileFreshness } from "./core/teamYear";
+import {
+  SeasonPart,
+  readCurrentTeamYear,
+  readPastTeamYear,
+  teamFileFreshness,
+} from "./core/teamYear";
 import { readTeamsList } from "./header";
 import { peekStored, readFreshOrSettled } from "./storage";
 
@@ -28,7 +33,7 @@ export async function getTeam(team: number, year?: number): Promise<Fetched<Team
 
 // The current season has no team/{team}/{year} file: its page is built from the team's
 // season part and event files, with team/{n} read beside them. Other seasons read
-// team/{n} and team/{n}/{year} together; not_found when team/{n} has no entry for the year.
+// team/{n} and team/{n}/{year} together and draw the team-year file (readPastTeamYear).
 export async function getTeamYear(team: number, year: number): Promise<Fetched<TeamYearData>> {
   if (teamYearIsBuilt(year, CURR_YEAR)) {
     return readCurrentTeamYear(team, year, {
@@ -37,9 +42,9 @@ export async function getTeamYear(team: number, year: number): Promise<Fetched<T
       readTeam: (freshness) => readTeam(team, freshness),
     });
   }
-  const teamYearP = readFreshOrSettled<TeamYearData>(paths.teamYear(team, year), SETTLED);
-  const teamResult = await getTeam(team, year);
-  if (teamResult.status !== "ok") return teamResult;
-  if (!hasTeamYear(teamResult.data, year)) return { status: "not_found" };
-  return teamYearP;
+  return readPastTeamYear(
+    year,
+    readFreshOrSettled<TeamYearData>(paths.teamYear(team, year), SETTLED),
+    getTeam(team, year)
+  );
 }

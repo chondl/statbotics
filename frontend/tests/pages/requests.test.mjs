@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
+import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
 import { DATA_ORIGIN, OUT_DIR, SITE_ORIGIN, listed, suite } from "./suite.mjs";
 
 const S = await suite();
@@ -199,6 +199,25 @@ test("a 404 kept from before an event started never hides current data", async (
     const live = await pg.load("/event/2027aaa", { clock: T0 + 61_000, how: "reload" });
     assert.deepEqual(listed(live.before), ["live/event/2027aaa"], "unsettled: the live copy");
     await shows("B");
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a past-season team page of a team with no current-season record draws its season", async () => {
+  // The team has a team-year file and no team/{n}: the pipeline writes team/{n} only for
+  // teams of a live season. Only a real page shows that it draws, not its status line.
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    const cold = await pg.load(`/team/${GONE_TEAM}/2024`, { clock: T0 });
+    const texts = (await pg.probe()).texts.map((x) => x.text);
+    assert.ok(texts.at(-1).includes(`Gone Robotics ${MARK.A}`), "the team's season is not on screen");
+    assert.ok(!texts.some((x) => x.includes("Could not load")), "the status line was shown");
+    assert.ok(
+      listed(cold.before).includes(k(`team/${GONE_TEAM}/2024`)),
+      "the team-year file was not read before content drawn"
+    );
   } finally {
     await pg.close();
   }

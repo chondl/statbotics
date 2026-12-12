@@ -9,7 +9,7 @@ import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { SETTLED, eventFreshness, ownWindows } from "./store.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { paths } from "./paths.ts";
+import { hasTeamYear, paths } from "./paths.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { teamPartStart } from "./teamParts.ts";
 
@@ -81,6 +81,23 @@ export async function readCurrentTeamYear(
   const teamResult = await teamP;
   if (teamResult.status !== "ok") return teamResult;
   return { status: "ok", data: buildTeamYear(team, part.data, row, teamResult.data, events) };
+}
+
+// A past or trailing season's team page from team/{n}/{year}, read beside team/{n}. The
+// team-year file holds the team itself, so it is drawn as soon as it arrives: team/{n}
+// exists only for teams with a current or trailing season record, and a team inactive
+// since has none. Only when the team-year file cannot be read does team/{n} decide:
+// not_found when the team has no such season (or no such team), else missing.
+export async function readPastTeamYear(
+  year: number,
+  teamYear: Promise<Fetched<TeamYearData>>,
+  team: Promise<Fetched<TeamData>>
+): Promise<Fetched<TeamYearData>> {
+  const ty = await teamYear;
+  if (ty.status === "ok") return ty;
+  const teamResult = await team;
+  if (teamResult.status !== "ok") return teamResult.status === "not_found" ? teamResult : ty;
+  return hasTeamYear(teamResult.data, year) ? ty : { status: "not_found" };
 }
 
 // The team's season page from its season part row, team file and event files.
