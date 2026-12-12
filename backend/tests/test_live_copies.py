@@ -344,6 +344,48 @@ def test_two_first_syncs_with_no_record(rig, mirror, monkeypatch):
         assert live_bytes(mirror, p) == mirror.objects[key + ".bin"]
 
 
+def test_the_gate_reads_the_record_before_the_index(rig, mirror, gate, monkeypatch):
+    publish(rig, season_files(with_trailing=False))
+    with monkeypatch.context() as m:
+        m.setattr(site_store, "sync_live_copies_logged", lambda manifest, bucket=None: None)
+        m1 = publish(rig, {"event/2027aaa": {"v": 11}})
+        m2 = publish(rig, {"event/2027aaa": {"v": 12}})
+    path = "event/2027aaa"
+
+    # The gate reads the older index m1; the job then syncs m2 completely.
+    def read_old_index():
+        site_store.sync_live_copies(m2)
+        return m1
+
+    monkeypatch.setattr(storage, "read_manifest", read_old_index)
+    gate.get("/v3/site/update_curr_year")
+    # The gate's record was read before the job's write, so its record write
+    # loses and the path it copied is marked unknown, never recorded as v1.
+    assert record(mirror)[path] == site_store.UNKNOWN_VERSION
+    assert site_store.sync_live_copies(m2) == {"copied": 1, "deleted": 0}
+    assert live_bytes(mirror, path) == mirror.objects[m2.blobs[path] + ".bin"]
+
+
+def test_a_failed_record_read_at_the_gate_is_logged_and_reported_not_raised(
+    rig, mirror, gate, capsys
+):
+    publish(rig, season_files(with_trailing=False))
+
+    def fail(key):
+        raise TimeoutError("R2 read timed out")
+
+    mirror.get_tagged = fail
+    assert gate.get("/v3/site/update_curr_year").json()["reason"] == "idle"
+    assert "LIVE COPIES FAILED" in capsys.readouterr().out
+    assert "R2 read timed out" in site_store.live_copies_error
+
+
+def test_the_r2_client_gives_up_on_a_silent_connection():
+    client = site_store.R2Mirror("account", "key", "secret", "bucket").client
+    assert client.meta.config.connect_timeout == 5
+    assert client.meta.config.read_timeout == 20
+
+
 def test_mirror_off_does_nothing(rig, mirror, monkeypatch):
     monkeypatch.setattr(site_store, "PROD", True)
     assert site_store.sync_live_copies(Manifest(blobs={TOP: "v2/x"})) == {"copied": 0, "deleted": 0}

@@ -490,7 +490,9 @@ beside its own (`site_static.py`, run by `ship-site`):
 1. after the export, `site_static.py stage` lists the new build's own files
    under `out/_next/static/` (into `out/.own-static.json`, which
    `out/.assetsignore` keeps off the site), archives those the archive lacks in
-   `gs://statbotics-staging-site/site-builds/files/`, records the build in
+   `gs://statbotics-staging-site/site-builds/files/` (each under its path
+   percent-encoded, `[team]` as `%5Bteam%5D`, since `gcloud storage` reads square
+   brackets as wildcards; `builds.json` keeps the real paths), records the build in
    `site-builds/builds.json` as staged, and copies into `out/` every retained
    build's files that `out/` lacks; a build's own files are never overwritten;
 2. `wrangler deploy` uploads `out/`;
@@ -500,8 +502,9 @@ beside its own (`site_static.py`, run by `ship-site`):
 
 A shipped build is retained until 7 days after the next shipped build; the
 latest shipped build is always retained. A build staged but never marked shipped
-(the upload failed) is carried only while it is the newest entry and is dropped
-at the next `shipped`. `make ship-check` requests one file of the previous
+is retained until 7 days after the first build after it shipped: it may have
+gone live with only its `shipped` step failing. After a `shipped` failure,
+`make ship` again is safe. `make ship-check` requests one file of the previous
 shipped build that the new build does not also have, and fails unless it
 answers 200.
 

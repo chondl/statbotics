@@ -5,13 +5,18 @@ A browser may keep a build's HTML for 4 hours, and a tab may stay open for days;
 load that build's script files by name. Each ship therefore archives its own files in
 Google's storage and uploads every retained build's files with the new export.
 
-The archive (`--archive gs://BUCKET/site-builds`) holds `files/{path under _next/static}`
-and `builds.json`, a list of
+The archive (`--archive gs://BUCKET/site-builds`) holds `files/{encoded path}` and
+`builds.json`, a list of
 `{"build_id", "staged_at", "shipped_at" (null until confirmed live), "files": [path, ...]}`.
+`builds.json` keeps the real paths under `_next/static`; each object's name is its path
+percent-encoded (`[team]` becomes `%5Bteam%5D`), because `gcloud storage` reads `[`, `]`,
+`*` and `?` in any path, local or `gs://`, as wildcards, and the export's page chunks are
+named `[team]`, `[event_id]` and so on. No gcloud command line ever holds a real path.
 
 Retained builds: the latest shipped build, every shipped build whose next shipped build
-shipped less than 7 days ago, and a staged build (shipped_at null) only while it is the
-newest entry.
+shipped less than 7 days ago, and a staged build (shipped_at null) until 7 days after
+the first build after it shipped. A staged build may have gone live although `shipped`
+then failed, so it is carried as long as a shipped build would be.
 
     site_static.py stage   --archive A <out_dir>   # before the upload to Cloudflare
     site_static.py shipped --archive A <out_dir>   # after a successful upload
@@ -21,9 +26,11 @@ Stdlib only, plus the `gcloud storage` command.
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from datetime import datetime, timezone
 
 KEEP_S = 7 * 86400
@@ -55,8 +62,12 @@ def retained(builds, now, keep_s=KEEP_S):
             keep.add(id(b))
         elif (now - parse_time(shipped[i + 1]["shipped_at"])).total_seconds() < keep_s:
             keep.add(id(b))
-    if builds and not builds[-1].get("shipped_at"):
-        keep.add(id(builds[-1]))
+    for i, b in enumerate(builds):
+        if b.get("shipped_at"):
+            continue
+        later = [parse_time(x["shipped_at"]) for x in builds[i + 1:] if x.get("shipped_at")]
+        if not later or (now - min(later)).total_seconds() < keep_s:
+            keep.add(id(b))
     return [b for b in builds if id(b) in keep]
 
 
@@ -161,6 +172,18 @@ def _absent(stderr):
     return "matched no objects" in stderr or "No URLs matched" in stderr or "NotFound" in stderr
 
 
+WILDCARDS = set("[]*?")
+
+
+def encode(path):
+    """The archive object name of a path under _next/static: free of gcloud's wildcards."""
+    return urllib.parse.quote(path, safe="/")
+
+
+def decode(name):
+    return urllib.parse.unquote(name)
+
+
 def _by_folder(paths):
     groups = {}
     for p in sorted(paths):
@@ -173,14 +196,24 @@ class GcsArchive:
         self.url = url.rstrip("/")
         self.run = run
 
+    def _run(self, args):
+        """Run a gcloud command; refuse one whose arguments hold a wildcard character,
+        other than the `**` that lists the archive, since gcloud would match it as a
+        pattern rather than read it as a name."""
+        for a in args[3:]:
+            body = a[:-2] if args[2] == "ls" and a.endswith("**") else a
+            if WILDCARDS & set(body):
+                sys.exit(f"site_static: refusing a gcloud argument with a wildcard character: {a}")
+        return self.run(args)
+
     def _ok(self, args):
-        code, out, err = self.run(args)
+        code, out, err = self._run(args)
         if code != 0:
             sys.exit(f"site_static: {' '.join(args[:3])} failed: {err.strip()}")
         return out
 
     def read_builds(self):
-        code, out, err = self.run(["gcloud", "storage", "cat", f"{self.url}/builds.json"])
+        code, out, err = self._run(["gcloud", "storage", "cat", f"{self.url}/builds.json"])
         if code != 0:
             if _absent(err):
                 return []
@@ -198,32 +231,43 @@ class GcsArchive:
 
     def list_files(self):
         prefix = f"{self.url}/files/"
-        code, out, err = self.run(["gcloud", "storage", "ls", f"{prefix}**"])
+        code, out, err = self._run(["gcloud", "storage", "ls", f"{prefix}**"])
         if code != 0:
             if _absent(err):
                 return set()
             sys.exit(f"site_static: listing the archive failed: {err.strip()}")
-        return {line[len(prefix):] for line in out.splitlines() if line.startswith(prefix)}
+        return {decode(line[len(prefix):]) for line in out.splitlines() if line.startswith(prefix)}
 
     def upload(self, local_static, paths):
-        for folder, group in _by_folder(paths).items():
-            dst = f"{self.url}/files/{folder}/" if folder else f"{self.url}/files/"
-            for i in range(0, len(group), CHUNK):
-                srcs = [os.path.join(local_static, p) for p in group[i:i + CHUNK]]
-                self._ok(["gcloud", "storage", "cp", *srcs, dst])
+        """Copy the files into a temporary tree under their encoded names, then send the
+        tree to `files/` with one `rsync -r` (adds and replaces, never deletes)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = os.path.join(tmp, "files")
+            for p in paths:
+                dst = os.path.join(tree, encode(p))
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copyfile(os.path.join(local_static, p), dst)
+            self._ok(["gcloud", "storage", "rsync", "-r", tree, f"{self.url}/files"])
 
     def download(self, paths, local_static):
-        for folder, group in _by_folder(paths).items():
-            dst_dir = os.path.join(local_static, folder)
-            os.makedirs(dst_dir, exist_ok=True)
-            for i in range(0, len(group), CHUNK):
-                srcs = [f"{self.url}/files/{p}" for p in group[i:i + CHUNK]]
-                self._ok(["gcloud", "storage", "cp", *srcs, dst_dir.rstrip("/") + "/"])
+        """Copy the objects into a temporary tree of encoded folder names, then move each
+        file to its real path under local_static."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder, group in _by_folder(paths).items():
+                stage_dir = os.path.join(tmp, encode(folder)) if folder else tmp
+                os.makedirs(stage_dir, exist_ok=True)
+                for i in range(0, len(group), CHUNK):
+                    srcs = [f"{self.url}/files/{encode(p)}" for p in group[i:i + CHUNK]]
+                    self._ok(["gcloud", "storage", "cp", *srcs, stage_dir.rstrip("/") + "/"])
+                for p in group:
+                    dst = os.path.join(local_static, p)
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.move(os.path.join(stage_dir, os.path.basename(encode(p))), dst)
 
     def remove(self, paths):
-        paths = sorted(paths)
-        for i in range(0, len(paths), CHUNK):
-            self._ok(["gcloud", "storage", "rm", *[f"{self.url}/files/{p}" for p in paths[i:i + CHUNK]]])
+        names = [f"{self.url}/files/{encode(p)}" for p in sorted(paths)]
+        for i in range(0, len(names), CHUNK):
+            self._ok(["gcloud", "storage", "rm", *names[i:i + CHUNK]])
 
 
 def main(argv=None):

@@ -193,15 +193,20 @@ def _years_under(names: List[str], prefix: str) -> Set[int]:
 
 
 def sheets_for_seasons_without(bucket: Any = None) -> List[int]:
-    """Build the sheets of every season that has icon files and no sheet
-    index (from its icon files; no TBA request). Returns those seasons."""
+    """Build the sheets of every season that has icon files and lacks the
+    sheet index of any team part (from its icon files; no TBA request), so a
+    season whose sheet writing stopped part way is completed. Returns those
+    seasons."""
     bucket = bucket if bucket is not None else _bucket()
     with_icons = _years_under([b.name for b in bucket.list_blobs(prefix="icons/")], "icons/")
-    with_sheets = _years_under(
-        [b.name for b in bucket.list_blobs(prefix=SHEET_PREFIX)], SHEET_PREFIX
-    )
+    indexes = {b.name for b in bucket.list_blobs(prefix=SHEET_PREFIX)}
+    incomplete = {
+        year
+        for year in with_icons
+        if any(sheet_index_key(year, start) not in indexes for start in TEAM_PART_STARTS)
+    }
     built: List[int] = []
-    for year in sorted(with_icons - with_sheets):
+    for year in sorted(incomplete):
         stored = read_icon_files(year, bucket) or {}
         write_sheets(year, {int(team): entry for team, entry in stored.items()}, bucket)
         built.append(year)

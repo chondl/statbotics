@@ -362,13 +362,19 @@ tests is `frontend/tests/cloudflareHeaders.mjs` (section 8.4).
 
 Carried build files (`docs/superpowers/rig/deploy/site_static.py`, stdlib plus the
 `gcloud storage` command). The archive is `--archive gs://$(BUCKET_NAME)/site-builds`,
-passed by the Makefile from its `BUCKET_NAME` variable: `files/{path under _next/static}`
-and `builds.json`, a list of
+passed by the Makefile from its `BUCKET_NAME` variable: `files/{encoded path}` and
+`builds.json`, a list of
 `{"build_id": str, "staged_at": ISO-8601 UTC, "shipped_at": ISO-8601 UTC | null, "files": [path, …]}`.
+`builds.json` holds the real paths under `_next/static`; an object's name is its path
+percent-encoded with `/` kept (`urllib.parse.quote(path, safe="/")`), because
+`gcloud storage` reads `[`, `]`, `*` and `?` in any path as wildcards and the export names
+page chunks `[team]` and the like. No gcloud argument holds a wildcard character other
+than the `**` that lists the archive.
 An absent `builds.json` is an empty list. **Retained builds:** the latest build with a
 `shipped_at`, and every shipped build whose next shipped build shipped less than 7 days
-ago. An entry with `shipped_at: null` (staged, never confirmed live) is carried only while
-it is the newest entry and is dropped at the next `shipped`.
+ago. An entry with `shipped_at: null` (staged, not confirmed live: it may have gone live
+with its `shipped` step failing) is carried until 7 days after the first build after it
+shipped.
 
 ```
 site_static.py stage   --archive A <out_dir>   # before the upload to Cloudflare: list the new build's own
