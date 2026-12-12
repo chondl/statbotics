@@ -58,9 +58,14 @@ const InnerPage = () => {
     setFilters(getFilters());
   }, [queryYear, year, setYear, getFilters]);
 
+  // The season the address names, once known: no read starts for the default season
+  // while the query may still name another.
+  const queryYearNum = queryYear ? parseInt(queryYear as string) : NaN;
+  const yearKnown =
+    router.isReady && (!Number.isFinite(queryYearNum) || queryYearNum === year);
   useEffect(() => {
     const getDataForYear = async (year: number) => {
-      if (eventDataDict[year] || missingByYear[year]) {
+      if (!yearKnown || eventDataDict[year] || missingByYear[year]) {
         return;
       }
 
@@ -74,7 +79,7 @@ const InnerPage = () => {
     };
 
     getDataForYear(year);
-  }, [eventDataDict, setEventDataDict, year, missingByYear]);
+  }, [yearKnown, eventDataDict, setEventDataDict, year, missingByYear]);
 
   return (
     <PageLayout title="Events" year={year} setYear={setYear}>

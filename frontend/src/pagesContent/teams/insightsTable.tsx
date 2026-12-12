@@ -20,6 +20,7 @@ import { CURR_YEAR, RP_NAMES } from "../../constants";
 import { APITeamYear } from "../../types/api";
 import { TeamYearsData } from "../../types/data";
 import { round, truncate } from "../../utils";
+import { TeamsAction } from "./teamsSource";
 
 export type TeamYearInsights = {
   num: number;
@@ -47,14 +48,24 @@ const PageTeamInsightsTable = ({
   data,
   filters,
   setFilters,
+  morePages = false,
+  onAction,
 }: {
   year: number;
   data: TeamYearsData;
   filters: { [key: string]: any };
   setFilters: (filters: { [key: string]: any }) => void;
+  // `data` is the top 100 of a longer season (see InsightsTable).
+  morePages?: boolean;
+  // Hears each action that needs the full season while `data` is the top 100.
+  onAction?: (action: TeamsAction) => void;
 }) => {
   const [disableHighlight, setDisableHighlight] = useState(false);
-  const [showProjections, setShowProjections] = useState(true);
+  const [showProjections, setShowProjectionsState] = useState(true);
+  const setShowProjections = (show: boolean) => {
+    onAction?.("filter");
+    setShowProjectionsState(show);
+  };
 
   let defaultFilters = {
     country: "",
@@ -205,6 +216,8 @@ const PageTeamInsightsTable = ({
         toggleDisableHighlight={() => setDisableHighlight(!disableHighlight)}
         rankColumn
         help={<HelpButton panel="teams.insights" />}
+        morePages={morePages}
+        onAction={onAction}
       />
       <CaHalfNote district={actualFilters["district"]} year={year} />
     </div>
