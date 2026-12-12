@@ -103,7 +103,7 @@ owner's stated requirements, with the figures given.
 | D17 | A missing sheet index draws placeholder tiles; the daily icon job builds sheets for any season that has icon files and no sheets. | The designed empty state; self-healing, no fallback code. |
 | D18 | **Ruled.** An event of a live year whose settledness the page does not know from data it holds is probed: live copy and index requested together; a 200 draws, a 404 continues through the index already in flight. An event the page knows is settled is read through the index only. | Change 7 for unsettled events; settled events as the report keeps them. A probe adds a request, not a stage. The 404 is cached 3 minutes per edge location (interface 3.3), so a settled event costs at most one bucket read per 3 minutes per edge location. |
 | D19 | HTML lifetime set in `_headers` by `/*`, with `! Cache-Control` detaching it for `/_next/static/*`. | Least change; documented by Cloudflare, made seen by the ship check. |
-| D20 | Carried build files live in `gs://$(BUCKET_NAME)/site-builds/`; a shipped build is carried until 7 days after the next shipped build. A build is staged (its files archived) before the upload to Cloudflare and marked shipped after it. | The ship already has `gcloud`; script files are public anyway; covers the 4-hour HTML and long-open tabs; a failure between the two steps leaves at most a staged build that never went live. |
+| D20 | Carried build files live in `gs://$(BUCKET_NAME)/site-builds/`; a shipped build is carried until 7 days after the next shipped build. A build is staged (its files archived) before the upload to Cloudflare and marked shipped after it. | The ship already has `gcloud`; script files are public anyway; covers the 4-hour HTML and long-open tabs; a staged build is carried as long as a shipped one, so a build that went live while its `shipped` step failed is still carried. |
 | D21 | Two ships: backend and hosting first (Ship 1), then the rebuild, then the frontend (Ship 2). | The new frontend never meets a missing new file. |
 | D22 | A live copy that answers anything but 200 is read through the index (the one fallback). | Covers the gap between an event becoming unsettled and its copy, and a cached 404. |
 | D23 | The page suite uses fixed ports 6247 (data address) and 6248 (site address), and Playwright from `frontend/node_modules` if present, else from the `playwright-cli` install. | `BUCKET_URL` is inlined at build time; nothing to install. |
@@ -122,6 +122,9 @@ owner's stated requirements, with the figures given.
 - The rulings D1, D6, D13 and D18 and their figures.
 - Costs taken on: the build archive in Google's storage, the `check-prepared` step, 25 or
   26 reprocess jobs in the rebuild, two ships.
+- Left as is: Cloudflare applies the `_headers` lifetimes to 404 answers too (seen in
+  production), so a missing address is kept by browsers 4 hours, and a missing file under
+  `/_next/static/` a year; carried build files make the second rare.
 
 ## Units
 
