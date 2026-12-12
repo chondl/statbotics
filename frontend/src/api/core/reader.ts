@@ -31,8 +31,14 @@ export type ReaderDeps = {
   ) => Resolved;
 };
 
+// A read through the index with the address it was read from (null when none resolved).
+export type AddressedRead<T> = { result: Fetched<T>; address: string | null };
+
 export type Reader = {
   read<T>(path: string): Promise<Fetched<T>>;
+  readWithAddress<T>(path: string): Promise<AddressedRead<T>>;
+  // The address the current index gives a logical path, or null.
+  resolve(path: string): Promise<string | null>;
   // The file's live copy at its fixed address, asked with cache "no-cache"; missing on
   // any answer but 200.
   readLive<T>(path: string): Promise<Fetched<T>>;
@@ -53,7 +59,7 @@ export function makeReader(deps: ReaderDeps): Reader {
   let index: { promise: Promise<ManifestJson | null>; at: number } | null = null;
   // Team part files are immutable (versioned keys): kept by URL for the visit.
   const parts: { [url: string]: Promise<TeamPart | null> } = {};
-  const inFlight: { [key: string]: Promise<Fetched<unknown>> } = {};
+  const inFlight: { [key: string]: Promise<unknown> } = {};
 
   async function getJson<T>(url: string, revalidate: boolean): Promise<T | null> {
     try {
@@ -113,28 +119,39 @@ export function makeReader(deps: ReaderDeps): Reader {
     return r.kind === "url" ? r.url : null;
   }
 
-  async function readOnce<T>(path: string): Promise<Fetched<T>> {
+  async function readOnce<T>(path: string): Promise<AddressedRead<T>> {
     const url = await resolveUrl(path);
-    if (!url) return { status: "missing", path };
+    if (!url) return { result: { status: "missing", path }, address: null };
     const data = await getJson<T>(url, false);
-    return data === null ? { status: "missing", path } : { status: "ok", data };
+    return {
+      result: data === null ? { status: "missing", path } : { status: "ok", data },
+      address: url,
+    };
   }
 
-  function dedupe<T>(key: string, run: () => Promise<Fetched<T>>): Promise<Fetched<T>> {
+  function dedupe<R>(key: string, run: () => Promise<R>): Promise<R> {
     if (!inFlight[key]) {
       inFlight[key] = run().finally(() => {
         delete inFlight[key];
       });
     }
-    return inFlight[key] as Promise<Fetched<T>>;
+    return inFlight[key] as Promise<R>;
+  }
+
+  function readWithAddress<T>(path: string): Promise<AddressedRead<T>> {
+    return dedupe<AddressedRead<T>>(`read:${path}`, () => readOnce<T>(path));
   }
 
   return {
     read<T>(path: string) {
-      return dedupe<T>(`read:${path}`, () => readOnce<T>(path));
+      return readWithAddress<T>(path).then((r) => r.result);
+    },
+    readWithAddress,
+    resolve(path: string) {
+      return resolveUrl(path).catch(() => null);
     },
     readLive<T>(path: string) {
-      return dedupe<T>(`live:${path}`, async () => {
+      return dedupe<Fetched<T>>(`live:${path}`, async () => {
         const data = await getJson<T>(`${deps.bucketUrl}/${liveKey(path)}.bin`, true);
         return data === null ? { status: "missing", path } : { status: "ok", data };
       });
@@ -163,7 +180,7 @@ export function makeReader(deps: ReaderDeps): Reader {
     },
     readFixed<T>(path: string, opts?: { revalidate?: boolean }) {
       const revalidate = !!opts?.revalidate;
-      return dedupe<T>(`fixed:${revalidate}:${path}`, async () => {
+      return dedupe<Fetched<T>>(`fixed:${revalidate}:${path}`, async () => {
         const data = await getJson<T>(`${deps.bucketUrl}/${path}.bin`, revalidate);
         return data === null ? { status: "missing", path } : { status: "ok", data };
       });

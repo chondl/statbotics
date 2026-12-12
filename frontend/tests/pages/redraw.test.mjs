@@ -101,6 +101,38 @@ test("a settled page whose file changed keeps the stored version on screen and s
   }
 });
 
+// A copy stored while its event was unsettled may hold numbers that changed before the
+// event settled: once settled, the page waits for current data and draws once, rather than
+// drawing the stored copy as final. Only a real browser over the real export shows the
+// head script, the store and the drawing agree on that.
+test("a copy stored while its event was unsettled, opened after it settled: one wait, one draw, current data", async () => {
+  // 2027aaa settles at Dec 16 12:00 UTC; this is after that and before the trailing close.
+  const SETTLED_AT = Date.UTC(2026, 11, 20, 12, 0);
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/event/2027aaa", { clock: T0 });
+    S.data.use("B");
+    const later = await pg.load("/event/2027aaa", { clock: SETTLED_AT, how: "reload" });
+    const all = await texts(pg);
+    assert.ok(!all.some((t) => t.includes(MARK.A)), "the stored version A was drawn");
+    assert.ok(all.at(-1).includes(MARK.B), "version B is not on screen");
+    const flips = all.filter((t, i) => i > 0 && t.includes(MARK.B) !== all[i - 1].includes(MARK.B));
+    assert.equal(flips.length, 1, "version B appeared and went away again");
+    // The page waited for the index and the current file; nothing is checked afterwards.
+    const read = later.before.map((i) => i.path);
+    assert.ok(read.includes("manifest"), `no index read before content drawn: ${read}`);
+    assert.ok(read.includes(S.fx.keyOf("B", "event/2027aaa")), `no current file read: ${read}`);
+    assert.deepEqual(
+      later.after.filter((i) => !/^(icons|icon_sheets)\//.test(i.path)),
+      [],
+      "a background check followed the wait"
+    );
+  } finally {
+    await pg.close();
+  }
+});
+
 test("the Teams table does not change after content drawn", async () => {
   S.data.use("A");
   const pg = await S.open();

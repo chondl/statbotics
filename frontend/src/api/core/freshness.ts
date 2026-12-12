@@ -75,14 +75,28 @@ export function nextUnsettledFrom(windows: UnsettledWindow[], now: number): numb
   return next;
 }
 
+// The end of the latest window that closed at or before now (the moment the copy's data
+// last settled), or null when none has.
+export function lastSettledAt(windows: UnsettledWindow[], now: number): number | null {
+  let last: number | null = null;
+  for (const [, until] of windows) {
+    if (until <= now && (last === null || until > last)) last = until;
+  }
+  return last;
+}
+
 // Until when a copy read or checked at fetchedAt needs no request, judged at now: a
-// fresh copy for one minute, a settled one until the next window opens.
+// fresh copy for one minute; a settled one until the next window opens, but only when it
+// was checked at or after the moment its data last settled. A settled copy checked
+// before that moment may hold data that changed afterwards: it is already expired.
 export function currentUntil(
   windows: UnsettledWindow[] | null,
   fetchedAt: number,
   now: number
 ): number {
   if (windows === null || isFresh(windows, now)) return fetchedAt + FRESH_MS;
+  const settledAt = lastSettledAt(windows, now);
+  if (settledAt !== null && fetchedAt < settledAt) return fetchedAt;
   return nextUnsettledFrom(windows, now) ?? SETTLED_UNTIL;
 }
 

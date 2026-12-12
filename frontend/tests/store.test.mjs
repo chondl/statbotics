@@ -74,10 +74,23 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
     if (v instanceof Error) throw v;
     return v === undefined ? { status: "missing", path } : { status: "ok", data: structuredClone(v) };
   };
+  // A file's address through the index names its content, as a versioned key does.
+  const addressOf = (p) => (index.get(p) === undefined ? null : `${p}@${JSON.stringify(index.get(p))}`);
+  const resolved = [];
+  const gets = [];
   const reader = {
     read: (p) => {
       calls.push(`read ${p}`);
       return answer(`read ${p}`, index, p);
+    },
+    readWithAddress: async (p) => {
+      calls.push(`read ${p}`);
+      const address = addressOf(p);
+      return { result: await answer(`read ${p}`, index, p), address };
+    },
+    resolve: async (p) => {
+      resolved.push(p);
+      return addressOf(p);
     },
     readLive: (p) => {
       calls.push(`live ${p}`);
@@ -94,7 +107,10 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
   const sets = [];
   const dels = [];
   const store = {
-    get: async (k) => structuredClone(idb.get(k)),
+    get: async (k) => {
+      gets.push(k);
+      return structuredClone(idb.get(k));
+    },
     set: (k, v) => {
       sets.push(k);
       if (setNever) return new Promise(() => {});
@@ -128,10 +144,11 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
       release();
     };
   };
-  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates };
+  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf };
 }
 
-const rec = (data, at) => ({ data, fetchedAt: at, checkedAt: at });
+const rec = (data, at, address) =>
+  address === undefined ? { data, fetchedAt: at, checkedAt: at } : { data, fetchedAt: at, checkedAt: at, address };
 
 test("a fresh copy inside its minute is returned with no reader call", async () => {
   const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 30_000)]]) });
@@ -148,7 +165,7 @@ test("an expired fresh copy is not returned: the result is the network answer", 
   // A held fresh event is read at its live copy alone.
   assert.deepEqual(w.calls, [`live ${AAA}`]);
   await tick();
-  assert.deepEqual(w.idb.get(`v7_${AAA}`), rec(aaa(2), T0));
+  assert.deepEqual(w.idb.get(`v7_${AAA}`), rec(aaa(2), T0, null));
   assert.equal(w.local.get(`${HINT}${AAA}`), String(T0 + 60_000));
 });
 
@@ -160,12 +177,76 @@ test("a settled copy is returned with no reader call, then one background check 
   assert.deepEqual(w.calls, []);
   await w.flushIdle();
   assert.deepEqual(w.calls, [`read ${BBB}`]);
-  assert.deepEqual(w.idb.get(`v7_${BBB}`), rec(bbb(2), T0));
+  assert.deepEqual(w.idb.get(`v7_${BBB}`), rec(bbb(2), T0, w.addressOf(BBB)));
   assert.equal(w.local.get(`${HINT}${BBB}`), String(Number.MAX_SAFE_INTEGER));
   // The page keeps what it drew.
   assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
   await w.flushIdle();
   assert.deepEqual(w.calls, [`read ${BBB}`]);
+});
+
+test("a settled copy last checked before its event settled is not drawn: one wait, current data", async () => {
+  // 2027bbb settled at 02-03 + 84 h. One copy was checked inside its window, one before it.
+  const settledAt = Date.UTC(2027, 1, 3) + 84 * H;
+  for (const checkedAt of [settledAt - 1, Date.UTC(2027, 0, 20)]) {
+    const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), checkedAt)]]) });
+    w.index.set(BBB, bbb(2));
+    assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(2) });
+    // A settled event is read through the index, and no background check follows.
+    assert.deepEqual(w.calls, [`read ${BBB}`]);
+    await w.flushIdle();
+    assert.deepEqual(w.calls, [`read ${BBB}`]);
+    assert.deepEqual(w.idb.get(`v7_${BBB}`), rec(bbb(2), T0, w.addressOf(BBB)));
+  }
+  // Checked at the moment it settled: drawn at once.
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), settledAt)]]) });
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  assert.deepEqual(w.calls, []);
+});
+
+test("a copy in memory read before its event settled is read again once it has", async () => {
+  const w = world();
+  w.live.set(AAA, aaa(1));
+  await w.store.readFreshOrSettled(AAA, eventFresh);
+  // 2027aaa settles at 03-07 + 84 h.
+  w.clock.t = Date.UTC(2027, 2, 7) + 84 * H + 1;
+  w.index.set(AAA, aaa(2));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(2) });
+  assert.deepEqual(w.calls, ["manifest", `live ${AAA}`, `read ${AAA}`]);
+  // Now checked after it settled: the memo serves it with no request.
+  w.clock.t += 24 * H;
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(2) });
+  assert.equal(w.calls.length, 3);
+});
+
+test("the background check reads the file once and nothing else: no store read, no comparison", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H)]]) });
+  w.index.set(BBB, bbb(1));
+  await w.store.readFreshOrSettled(BBB, eventFresh);
+  assert.equal(w.gets.filter((k) => k === `v7_${BBB}`).length, 1);
+  await w.flushIdle();
+  assert.deepEqual(w.calls, [`read ${BBB}`]);
+  // The load's own record is used: the check reads nothing more from the store.
+  assert.equal(w.gets.filter((k) => k === `v7_${BBB}`).length, 1);
+  // Unchanged data is written as read now; no copy is compared with another.
+  assert.deepEqual(w.idb.get(`v7_${BBB}`), rec(bbb(1), T0, w.addressOf(BBB)));
+});
+
+test("the background check of a copy whose index address is unchanged reads and writes nothing", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H, `${BBB}@${JSON.stringify(bbb(1))}`)]]) });
+  w.index.set(BBB, bbb(1));
+  await w.store.readFreshOrSettled(BBB, eventFresh);
+  await w.flushIdle();
+  assert.deepEqual(w.resolved, [BBB]);
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.sets, []);
+  // A new address (new data) is read and kept with its address.
+  const v = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - 5 * H, `${BBB}@${JSON.stringify(bbb(1))}`)]]) });
+  v.index.set(BBB, bbb(2));
+  await v.store.readFreshOrSettled(BBB, eventFresh);
+  await v.flushIdle();
+  assert.deepEqual(v.calls, [`read ${BBB}`]);
+  assert.deepEqual(v.idb.get(`v7_${BBB}`), rec(bbb(2), T0, v.addressOf(BBB)));
 });
 
 test("a second load inside 60 s makes no background check", async () => {
@@ -179,11 +260,13 @@ test("a second load inside 60 s makes no background check", async () => {
   assert.deepEqual(await second.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
   await w.flushIdle();
   assert.equal(w.calls.length, 1);
-  // After the minute, the next load checks again.
+  assert.deepEqual(w.resolved, []);
+  // After the minute, the next load checks again (its address is unchanged: no read).
   w.clock.t += 31_000;
   await w.make().readFreshOrSettled(BBB, eventFresh);
   await w.flushIdle();
-  assert.equal(w.calls.length, 2);
+  assert.deepEqual(w.resolved, [BBB]);
+  assert.equal(w.calls.length, 1);
 });
 
 test("the index is never awaited before the store", async () => {
@@ -243,7 +326,7 @@ test("no localStorage", async () => {
   w.live.set(AAA, aaa(1));
   assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
   await tick();
-  assert.deepEqual(w.idb.get(`v7_${AAA}`), rec(aaa(1), T0));
+  assert.deepEqual(w.idb.get(`v7_${AAA}`), rec(aaa(1), T0, null));
   // A localStorage that throws on every write is the same.
   const t = world();
   t.live.set(AAA, aaa(1));
@@ -263,6 +346,21 @@ test("a rejected early read serves the stored copy", async () => {
   w.live.set(AAA, new Error("offline"));
   w.index.set(AAA, new Error("offline"));
   assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+});
+
+test("a fixed-address file whose no-cache read fails is not read again from the browser's cache", async () => {
+  const OWN = { kind: "own", windows: (d) => d.unsettled ?? null };
+  const home = { unsettled: OPEN, n: 1 };
+  const w = world();
+  w.index.set("home/live", { ...home, n: 0 }); // what the browser's own cache would answer
+  assert.deepEqual(await w.store.readFreshOrSettled("home/live", OWN), { status: "missing", path: "home/live" });
+  assert.deepEqual(w.calls, ["live home/live"]);
+  // With a stored copy, the copy is served and the next read asks again.
+  const s = world({ idb: new Map([["v7_home/live", rec(home, T0 - 61_000)]]) });
+  s.index.set("home/live", { ...home, n: 0 });
+  assert.deepEqual(await s.store.readFreshOrSettled("home/live", OWN), { status: "ok", data: home });
+  assert.deepEqual(s.calls, ["live home/live"]);
+  assert.deepEqual(s.idb.get("v7_home/live"), rec(home, T0 - 61_000));
 });
 
 test("a failed read with no copy is missing", async () => {

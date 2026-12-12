@@ -80,6 +80,13 @@ test("currentUntil: fresh → fetchedAt + 60 000, settled → next unsettled fro
   assert.equal(currentUntil([], 70 * h, 70 * h), SETTLED_UNTIL);
   // A copy read while settled is past its current until once a window opens.
   assert.ok(currentUntil(ws, h, 12 * h) < 12 * h);
+  // A settled copy checked before the last window that closed (inside it, or before it
+  // opened) is already expired; checked at or after its end, it is current.
+  assert.ok(currentUntil(ws, 15 * h, 25 * h) < 25 * h);
+  assert.ok(currentUntil(ws, h, 25 * h) < 25 * h);
+  assert.equal(currentUntil(ws, 20 * h, 25 * h), 50 * h);
+  assert.ok(currentUntil(ws, 30 * h, 70 * h) < 70 * h);
+  assert.equal(currentUntil(ws, 60 * h, 70 * h), SETTLED_UNTIL);
   assert.equal(isFresh(ws, 20 * h - 1), true);
   assert.equal(isFresh(ws, 20 * h), false);
   assert.equal(nextUnsettledFrom(ws, 10 * h), 50 * h);
