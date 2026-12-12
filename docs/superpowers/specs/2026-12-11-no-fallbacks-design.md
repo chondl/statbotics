@@ -40,7 +40,8 @@ the code as built, and how the reviews were answered.
 9. The other operator steps, each in its requirement: before the seeing ship, `make schedule`
    once and `make resume-cron` (F4.10), the weekly location workflow's three settings
    (F11.1), and confirming the server's key for The Blue Alliance is not the one in the source
-   (F5.5); after it, choice B's command if one is chosen.
+   (F5.5); after it, choice B's command if one is chosen; after the failing ship, deleting the
+   icon files from Google's storage (F3.6).
 10. [Teams that cannot be placed in a California half](#f11-what-fails-today-is-fixed-before-the-seeing-ship),
     asked only if the remade location tables still leave one unplaced.
 
@@ -235,14 +236,31 @@ reader, is in the [details file](2026-12-11-no-fallbacks-design-details.md#the-w
   API instead of plain names and page routes, and the two comparison scripts of
   `rig/verify/` that read page routes are deleted.
 - **F3.2** Stay: the two filtered tabs' server routes (the tenet's two exceptions); the
-  renderers in `backend/src/site/`; the full `manifest.json`; the icon files in Google's
-  storage, which the pipeline reads for each team's earlier icon and for building icon sheets;
-  `make site-route-show`; the proxy Worker `statbotics-proxy` for the API; the blob addresses
-  and legacy aliases [C12].
-- **F3.3** The Cloudflare R2 copies of the icon files [C7] and `team_to_events` [C15], read only
-  by site builds older than build `DEIkw-IAEQy8sVABxMlKz`, go at the first ship at which
-  `builds.json` retains no older build; `site_static.py stage` refuses the removal before that.
-  check-prepared takes its list of seasons from the icon sheet indexes, not the icon files.
+  renderers in `backend/src/site/`; the full `manifest.json`; `make site-route-show`; the
+  proxy Worker `statbotics-proxy` for the API; the blob addresses and legacy aliases [C12].
+- **F3.3** `team_to_events` [C15], read only by site builds older than build
+  `DEIkw-IAEQy8sVABxMlKz`, goes at the first ship at which `builds.json` retains no older build;
+  `site_static.py stage` refuses the removal before that.
+- **F3.5** The icon files leave Google's storage. These are the data-URI icon files
+  `icons/{year}/{start}` [C7]: 275 files, 37.8 MB, 11 per season for 2002 to 2027 except 2021
+  (listed Sat 12-12). The daily icon job rewrites a live season's file when an avatar changes,
+  and a season's reprocess rewrites its files (every past season's on Fri 12-11); a closed
+  season's files change only at a reprocess. The pipeline reads them for a team's earlier icon
+  and to build icon sheets; check-prepared checks them; site builds before the icon sheets read
+  their Cloudflare R2 copies at the data address. Their one home becomes those R2 copies
+  (`icons/{year}/{start}.bin`, the same bytes, already written first at every write): the
+  pipeline reads and writes them there only, with the R2 key it already holds. Nothing deletes
+  them: the blob collection touches only `v2/` and team parts, no epoch reaches `icons/`, and the
+  move confirms the bucket has no lifecycle rule. check-prepared fails unless every season has
+  its 11 files. GitHub was the other place allowed; it is not used, because the server holds no
+  credential to write to GitHub, every daily rewrite would grow the history, and the files would
+  then sit for good in the public history.
+- **F3.6** The move, in order, each step checked before the next: (1) every file in Google's
+  storage has an R2 copy with the same MD5 (275 of 275); (2) the ship that switches the readers
+  and writers to R2, after which check-prepared passes and the next icon job finishes; (3) the
+  operator deletes `gs://statbotics-staging-site/icons/` (recoverable for 7 days by the bucket's
+  soft delete). Retained site builds keep reading the R2 copies, which stay. Readers of `icons/`
+  through the blob addresses lose them; choice E's notice names them.
 - **F3.4** The decommissioning runs only after the release that follows the failing ship, so
   going back one release never restores code or documents that point at a deleted service.
 
@@ -287,7 +305,8 @@ Outside programs that read them see files that stop changing (the last copies st
 errors.
 
 **Recommendation: option 2.** The plain names were never documented for outside use, the calls
-seen are few, and the notice gives readers a date.
+seen are few, and the notice gives readers a date. Under either option the notice also says
+that `icons/` leaves the blob addresses (F3.6); the same files stay at the data address.
 
 **What is not known.** Who the outside readers are. A 7-day read of Google's storage access logs
 would say; it needs data-access logging switched on, an operator step.
@@ -554,7 +573,8 @@ if not, issues a new one.
 ### F8 and F9. Shims end, and documents tell the truth (P9, P10)
 
 In the details file: shims whose transition is over go after a read of every season confirms
-it [C1 to C5, C14]; C7 and C15 go as F3.3 says; no document promises a fallback the code lacks.
+it [C1 to C5, C14]; C15 goes as F3.3 says and C7 moves as F3.5 says; no document promises a
+fallback the code lacks.
 
 ### F10. Two designed degradations made visible or tested
 
@@ -653,7 +673,8 @@ classifying the flagged sites; shims.
    made: F1, F3.1, F4.6, F6, F8.1, F8.3, F10, round 2.
 4. The one-address ship, once check-prepared has passed inside both ships before it: F7.1,
    F8.2, round 3. Then the decommissioning (F3.4).
-5. C7's R2 copies and C15 at the first ship F3.3 lets through.
+5. C15 at the first ship F3.3 lets through. The icon move (F3.6): its first check before the
+   failing ship, which carries the switch; the deletion from Google's storage after it.
 
 A failed deploy: a failed image build changes nothing; a missing setting stops the ship before
 the roll (F5.3); a failed upload leaves the old site with the new server; a failed check after

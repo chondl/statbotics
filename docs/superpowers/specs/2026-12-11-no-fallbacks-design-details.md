@@ -123,8 +123,9 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 | The rule that Google's layout stays readable by the old frontend [C8] | goes (U8, in `backend/CLAUDE.md`) | the layout stays as the pipeline's store, with no promise to the old frontend |
 | The ping route [C9] | goes (U8) | only the old frontend calls it; `test_ping.py` keeps its tests of the gate and loses those of the route |
 | Ten page routes and the site router's root [C10] | go (U8) | read by the old frontend and by `make smoke`, `verify/trailing.py`, `verify/capture_baseline.py` and `verify/compare_verification.py`; the first two move to the index and the public API, the last two are deleted |
-| Icon files `icons/{year}/{start}` in Google's storage | stay | the pipeline reads them for a team's earlier icon (`avatars.py`), for seasons before 2018, and to build icon sheets (`icons.py`) |
-| Their copies in Cloudflare R2 [C7] and `team_to_events` [C15] | go (U8) at the first ship at which `builds.json` retains no build older than `DEIkw-IAEQy8sVABxMlKz` | read only by site builds before it; check-prepared takes its seasons from the icon sheet indexes instead |
+| Icon files `icons/{year}/{start}` in Google's storage [C7] | go (operator, after the switch, F3.6) | their one home becomes the R2 copies |
+| Their copies in Cloudflare R2, `icons/{year}/{start}.bin` | stay, kept for good, written and read only there | the pipeline reads them for a team's earlier icon (`avatars.py`), for seasons before 2018, and to build icon sheets (`icons.py`); check-prepared checks every season's 11; earlier site builds read them |
+| `team_to_events` [C15] | goes (U8) at the first ship at which `builds.json` retains no build older than `DEIkw-IAEQy8sVABxMlKz` | read only by site builds before it |
 | The two filtered server routes | stay | the tenet's two exceptions |
 | The renderers in `backend/src/site/` | stay | the pipeline writes prepared files with them |
 | The full `manifest.json` | stays | the pipeline's own index |
@@ -207,8 +208,8 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 - **F8.3** A read confirms the live seasons' snapshots are in the current format, and every
   season's tables carry `ca_half` (any that do not are reprocessed); then the JSON snapshot
   reader [C5] and the no-rows answer for old tables [C14] go.
-- **F8.4** `site_static.py stage` refuses a build that stops writing the R2 icon copies or
-  `team_to_events` while `builds.json` retains a build staged before `DEIkw-IAEQy8sVABxMlKz`.
+- **F8.4** `site_static.py stage` refuses a build that stops writing `team_to_events` while
+  `builds.json` retains a build staged before `DEIkw-IAEQy8sVABxMlKz`.
 
 ### F9. Documents
 
@@ -303,7 +304,7 @@ rows that depend on that choice.
 | C4 deleting `v6_` store entries | Removed at the one-address ship | F8.2 |
 | C5 JSON snapshot reader | Removed after confirmation | F8.3 |
 | C6 unversioned copies in Google's storage | Removed under choice **E** option 2; kept under option 1 | F3.1 |
-| C7 data-URI icon files | Their R2 copies removed when no retained build reads them; Google's copies stay as the pipeline's input | F3.3, F8.4 |
+| C7 data-URI icon files | No longer a shim: the pipeline's own icon store, moved to R2 for good; Google's copies removed | F3.5, F3.6 |
 | C8 Google's layout kept for the old frontend | Removed: the promise ends | F3.1 |
 | C9 read-triggered ping route | Removed | F3.1 |
 | C10 server page routes | Removed: ten page routes and the router's root | F3.1, F3.2 |
@@ -311,7 +312,7 @@ rows that depend on that choice.
 | C12 legacy domains and aliases | **Not fixed**: permanent, for API clients | F3.2 |
 | C13 `/apikey` redirect | **Not fixed**: permanent, an old link | — |
 | C14 Parquet before `ca_half` answers no rows | Removed after confirmation | F8.3 |
-| C15 `team_to_events` for older builds | As C7's R2 copies | F3.3, F8.4 |
+| C15 `team_to_events` for older builds | Removed when no retained build reads it | F3.3, F8.4 |
 
 Tally: fixed or removed, 30 masking items and 13 shims, 43 in all (42 under choice E option 1);
 fixed before this work, M32; kept, the 14 designed degradations; not fixed, M27, C12 and C13
@@ -434,8 +435,10 @@ tests.
 | F2.4, F6.3, F6.4 | `test_invariants.py` "an unknown district, an event without valid dates and an invalid time zone each fail" | backend |
 | F2.5 | `test_tba_evidence.py` "one object per distinct body per path per day, with four headers, never the request's"; "a body not JSON or over 1 MB is refused with a note"; "the blob collection deletes evidence of a closed season" | backend |
 | F3.1 | `test_info_and_api_page.py` "the site router serves only the two filtered routes"; `test_ping.py` "the ping route answers 404; the gate's tests still pass"; `test_rollover_rehearsal.py` "no unversioned copy is written" (choice E option 2); `test_documents.py` "no document describes the way back or keeps Google's layout for it"; `test_ship_target.py` "no target or `deploy.sh` step names the old service, and every Cloudflare call checks its answer"; `test_smoke.py` "smoke reads through the index and the public API" | backend, rig |
-| F3.2 | `test_info_and_api_page.py` "the two filtered routes answer"; `test_team_icons.py` "an earlier season's icon files are read for a team without an avatar" | backend |
-| F3.3 | `test_site_static.py` "stage refuses removing the R2 icon copies or `team_to_events` while an older build is retained" (F8.4); `test_check_prepared.py` "seasons with icons come from the sheet indexes" | rig |
+| F3.2 | `test_info_and_api_page.py` "the two filtered routes answer" | backend |
+| F3.3 | `test_site_static.py` "stage refuses removing `team_to_events` while an older build is retained" (F8.4) | rig |
+| F3.5 | `test_team_icons.py` "icon files are read and written in R2 only; an earlier season's are read for a team without an avatar"; `test_icon_sheets.py` "sheets are built from the R2 icon files"; `test_gc.py` "the blob collection deletes nothing under `icons/`"; `test_check_prepared.py` "a season without its 11 icon files is a miss" | backend, rig |
+| F3.6 | the move's three checks, run by the coordinator and the operator, recorded in the build record | — |
 | F3.4 | operator steps, each checked by its expected answer; recorded in the build record | — |
 | F4.1 | `test_failures.py` "a killed run reads as not finished"; "a change seen with no finished cycle is late"; "an unreadable record, or an absent `_started.json`, is failing"; "a record write that fails fails the run"; "a lost race re-applies the run's own change, then fails"; "two instances writing one source keep both changes"; "a failure stays visible for its window after a success"; "a failure or lateness before `since` is standing"; "a pause note holds lateness until its end, then fails"; "counts survive the end of a failure's window"; `test_ship_target.py` "`pause-cron` and `resume-cron` pause and resume the jobs and write and delete the note; `reprocess-year` resumes them on failure" | backend, rig |
 | F4.2 | `test_failures.py` "a trailing cycle's health check results leave the current season's in place" | backend |
@@ -487,9 +490,9 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
 | U4 Settings | F5.1, F5.2, F9.1's comment | `backend/src/settings.py`, `backend/src/constants.py`, `backend/Dockerfile` | U7 |
 | U3 TBA and location data | F2.1 to F2.3, F2.5, F5.5's code, F6.4's correction table, F11.1's builder and decision 10's list | `backend/src/tba/**`, `backend/src/data/tba.py`, `backend/tests/fake_tba.py`, `backend/scripts/make_location_tables.py`, `backend/src/data/locations/**` | U7 |
 | U6 Rig and ship | F4.1's rig part, F4.4, F4.7, F4.8, F4.10, F5.3, F5.6's rig parts, F8.4, F11.3, F12.1's rig part, F12.4, G5's line in `DEPLOY.md` §2; choice B: F4.11 or F4.12; choice C option 2's workflow | `docs/superpowers/rig/deploy/{Makefile,deploy.sh,ship_check.py,check_prepared.py,site_static.py,release.py}` and their tests, `DEPLOY.md` except the way back's parts until U8 | U7; choices B and C |
-| U2 Publish path, in two merges | first merge (seeing ship): F4.5, F4.9, every run wrapped in `failures.run`, the tick's repair of home files, F6.3's writers; second merge (failing ship): F1 under choice A, F4.6, F5.6's backend parts, F6.2's writer, F8.1 and F8.3's deletions, F10.2, G2's rehearsal cases | `backend/src/google/{storage,publish,snapshot,site_store,trailing_publish,year_epoch}.py`, `backend/src/site/{home,noteworthy,match}.py`, `backend/src/data/{main,router,sweep,avatars}.py`, `backend/src/db_duckdb/main.py`, `backend/src/utils/**`, `backend/tests/test_rollover_rehearsal.py` | U7; choice A for the second merge |
+| U2 Publish path, in two merges | first merge (seeing ship): F4.5, F4.9, every run wrapped in `failures.run`, the tick's repair of home files, F6.3's writers; second merge (failing ship): F1 under choice A, F4.6, F5.6's backend parts, F6.2's writer, F8.1 and F8.3's deletions, F10.2, G2's rehearsal cases, F3.5's switch of the icon files to R2 | `backend/src/google/{storage,publish,snapshot,site_store,trailing_publish,year_epoch,icons}.py`, `backend/src/site/{home,noteworthy,match}.py`, `backend/src/data/{main,router,sweep,avatars}.py`, `backend/src/db_duckdb/main.py`, `backend/src/utils/**`, `backend/tests/test_rollover_rehearsal.py` | U7; choice A for the second merge |
 | U5 Pages | F5.4, F6.1, F6.2's and F6.3's page parts, F7.1, F8.1's reader removal, F8.2, F10.1, F12.1's footer | `frontend/**` except `frontend/CLAUDE.md`, `frontend/tests/fallbacks.test.mjs`, `frontend/Dockerfile` and the `start` script | U7 |
-| U8 Retirement | F3.1 and F3's smoke and verify changes in the failing ship; later, F3.3 | then: the unversioned copies and `team_to_events` in `backend/src/google/publish.py` and `storage.py`, `backend/src/google/icons.py`'s R2 copies, the ping route in `backend/src/data/router.py`, the page routes of `backend/src/site/{event,match,team,team_year}.py` and the root in `backend/src/site/router.py`, `frontend/Dockerfile` and `start`, the old frontend's parts of the Makefile, `deploy.sh`, `site_route.py` and `artifact-cleanup-policy.json`, `docs/superpowers/rig/smoke/smoke.py`, `docs/superpowers/rig/verify/**`, `backend/tests/test_ping.py` and the `legacy_uploads` assertions in three test files, the way back in `DEPLOY.md`, `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, `backend/CLAUDE.md` and `frontend/CLAUDE.md` | U2 and U6 |
+| U8 Retirement | F3.1 and F3's smoke and verify changes in the failing ship; later, F3.3 | then: the unversioned copies and `team_to_events` in `backend/src/google/publish.py` and `storage.py`, the ping route in `backend/src/data/router.py`, the page routes of `backend/src/site/{event,match,team,team_year}.py` and the root in `backend/src/site/router.py`, `frontend/Dockerfile` and `start`, the old frontend's parts of the Makefile, `deploy.sh`, `site_route.py` and `artifact-cleanup-policy.json`, `docs/superpowers/rig/smoke/smoke.py`, `docs/superpowers/rig/verify/**`, `backend/tests/test_ping.py` and the `legacy_uploads` assertions in three test files, the way back in `DEPLOY.md`, `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, `backend/CLAUDE.md` and `frontend/CLAUDE.md` | U2 and U6 |
 
 ## Differences from the code as built
 
@@ -515,7 +518,8 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
   `check_prepared.py`; the footer shows the release's commit.
 - Releases: nothing records which commit is in production today. `make ship` gains the commit
   stamp, the release entry and its printed time.
-- The retirement: the pieces of "The way back: what goes and what stays".
+- The retirement: the pieces of "The way back: what goes and what stays". The icon files are
+  read from and written to Google's storage and mirrored to R2 today; after the move, R2 only.
 - Rig: `make ship` runs three checks and judges them by its start time; the Worker counts and
   their 90 s wait become a configuration rule; `make pause-cron` and `make resume-cron` also
   write and delete the pause note; the location table builder gains a second source.
@@ -534,7 +538,7 @@ Reviews of drafts are kept beside this file:
 
 | Finding | Where the design answers it |
 |---|---|
-| Code 1: the icon files are read by the pipeline | "The way back: what goes and what stays" (Google's copies stay; R2 copies go); F3.2, F3.3 |
+| Code 1: the icon files are read by the pipeline | F3.5, F3.6: they move to R2 for good, where the pipeline reads and writes them; check-prepared checks every season's 11 |
 | Code 2: `make smoke` and the verify scripts read what goes | F3.1; the table; U8 |
 | Code 3, systems 4: `dns-pp` routes the site to the proxy; decommissioning order and commands | `deploy.sh` loses the site's address and checks every answer; main, "Decommissioning the way back" |
 | Code 4: documents, tests and the cleanup policy left out; `CLAUDE.md` edited a ship early | The table; U8 owns them, in the failing ship |
