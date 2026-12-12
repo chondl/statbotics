@@ -176,7 +176,8 @@ digits get no early read. The route table is written once, as compact ES5 text, 
 **Intent reads.** When a visitor shows intent to follow an in-site link to a team, event
 or match page (a mouse or pen resting on it for 80 ms or pressing it, a touch held 80 ms or
 a tap's release, keyboard focus shown as focused resting 300 ms; never scrolling, a quick
-Tab or a link merely in view), the destination page's first reads start
+Tab or a link merely in view; a scroll ends a dwell only by taking the link from under the
+pointer), the destination page's first reads start
 (`src/api/core/intent.ts`, listeners in `src/api/intentReads.ts` installed by `_app.tsx`).
 What a page reads first for an address is one function per page kind in
 `src/api/core/pageReads.ts` (`destinationOf`, `readTeamPage`, `readEventFile`,

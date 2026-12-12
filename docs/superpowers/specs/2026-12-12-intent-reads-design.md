@@ -18,10 +18,14 @@ event page or a match page, the site starts the reads the destination page makes
   shown as focused (`:focus-visible`), resting on the link for 300 ms. One set of listeners
   on the document (`src/api/intentReads.ts`) sees every link of every page.
 - **Scrolling is never intent.** A touch that becomes a scroll is cancelled by the browser
-  (`pointercancel`) before its dwell ends; any scroll ends a dwell; a link that arrives under
-  a pointer at rest (a `pointerover` at unchanged coordinates: the page moved, the pointer
-  did not) starts nothing; a quick Tab moves focus on before 300 ms. A link in view is not
-  intent.
+  (`pointercancel`) before its dwell ends; a scroll that takes the link from under the
+  pointer ends its dwell; a link that arrives under a pointer at rest (a pointer event at
+  unchanged coordinates: the page moved, the pointer did not) starts nothing until the
+  pointer moves on it; a quick Tab moves focus on before 300 ms. A link in view is not
+  intent. A scroll that leaves the same link under the pointer (the browser keeping content
+  in place as the page grows, a page scrolling itself, the end of a smooth scroll) does not
+  end the dwell: such a scroll can land in the 80 ms after the pointer comes to rest, most
+  often while a page is still drawing, and the visitor's pointing is still intent.
 - **Which reads.** `src/api/core/pageReads.ts` holds the one function per page kind:
   `destinationOf(pathname)` (the team routes take their season from the same
   `teamPageYear`); `readPageFirst(destination)` runs `readTeamPage` (current season: season
@@ -108,6 +112,7 @@ Unit tests are in `intentReads.test.mjs`, page tests in `pages/intent.test.mjs`.
 |---|---|---|
 | 1. Hover, press, touch, focus | unit "a pointer resting for the dwell starts the intent read", "a press starts at once; …", "keyboard focus starts the read after the focus dwell; …"; page "intent requests: hover for the dwell then click, …", "a tap on a link starts the intent read at its release", "a touch held on a link for the dwell starts the intent read", "keyboard focus resting on a link starts the intent read; …" | F, P |
 | 1. Scrolling and sweeping start none | unit "a sweep across links starts nothing", "tabbing quickly through links starts nothing"; page "a sweep across links starts no request", "a wheel scroll with the pointer at rest over links starts no request", "a touch scroll over a list of links starts no request", "keyboard focus resting …; tabbing quickly through links starts none" | F, P |
+| 1. A scroll the visitor did not cause | page "a scroll that leaves the same link under a resting pointer does not end its dwell", "a link scrolled under a resting pointer starts its read once the pointer moves on it" | P |
 | 1. Which links | unit "destinationOf: the page each address shows", "addresses that show no data page start nothing", "inSiteLinkPath: …"; page "links to another origin, opening elsewhere or downloading start no request" | F, P |
 | 2. One source of truth | unit "the page's fetchers and intent reads use the one function per page kind", "an intent read and then the page's own read make each request once" (the move to a team's last season included), "lastSeasonOf: …" | F |
 | 3. Through the store | unit "an intent read still in flight is shared by the page's own read", "a page read sharing an intent read that fails makes its own request at once", "a failed intent read leaves the page's own read to read again"; page "a click while its intent read is in flight does not inherit that read's failure", "a failed intent read still leaves a working page", the rows below | F, P |

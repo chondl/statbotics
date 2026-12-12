@@ -131,7 +131,7 @@ export function startFakeData(states) {
         hold(key) {
           let release;
           const promise = new Promise((r) => (release = r));
-          holds.set(key, { promise });
+          holds.set(key, { promise, release });
           return () => {
             holds.delete(key);
             release();
@@ -140,6 +140,13 @@ export function startFakeData(states) {
         // Answers the next request for an R2 key with 503.
         fail(key) {
           failing.add(key);
+        },
+        // Releases every held key and drops every failure not yet used: what one test set
+        // up never reaches the next (the suite calls it when a test's page closes).
+        reset() {
+          failing.clear();
+          for (const { release } of holds.values()) release();
+          holds.clear();
         },
         // The log entry of the next request whose key matches, once it is received; it
         // rejects after `limitMs` (a failure bound: a passing test never waits it out).
