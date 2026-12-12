@@ -169,15 +169,12 @@ The pipeline and its runs:
 A rollback is shipping again with different code: going back to the release before the one
 just shipped. Anything more involved is fixed and shipped as a new release.
 
-- **F12.1** A release records its commit. The ship stamps it into what it builds: every page
-  carries it (a `meta` tag, and its short form in the footer, linked to the commit on GitHub),
-  and the roll sets `RELEASE_COMMIT` on the server, which `/info` shows; after the upload the
-  ship's checks fail if `/info` or a page names another commit. At its end the ship
-  appends one entry to the release list in Google's storage (one object per release, written
-  once): commit, start time, each step's time, time to live, each check's result. `make
-  releases` prints the list. "What is in production" is the newest entry, read with no server
-  running; a person compares a page's footer with it, and a footer that still names an older
-  commit after a reload is a stale page.
+- **F12.1** A release records its commit in two places. The ship stamps it into what it builds,
+  so every page shows it in its footer and the server reports it in `/info` (one line of the
+  ship check compares the two with the commit shipped); and it appends one
+  entry (commit, time, how long the ship took) to the release list in Google's storage, whose
+  newest entry is what is in production. A page whose footer names an older commit than that
+  entry after a reload is a stale page.
 - **F12.2** **Going back one release.** Revert the merges since the previous release
   (`git revert -m 1` of each, newest first) on a branch; check that its tree equals the previous
   release's commit (`git diff <commit>` prints nothing); open the pull request, merge it, pull,
@@ -189,12 +186,11 @@ just shipped. Anything more involved is fixed and shipped as a new release.
   for each kind of state, what the previous release does with the newer one. A contained test
   compares the declared list with the one at the commit the branch started from and fails when
   a file a page of that commit reads is no longer written; fields and stores outside the
-  declared list are left to the table and to the review lens (G5).
-- **F12.4** The ship prints each step's time and the time to live; over 5 minutes is printed as
-  a finding and noted in the entry, never a failure. Rebuilding a commit gives that commit's
-  release: the server's base image is pinned by digest, Python packages are pinned exactly (as
-  today), the site's packages are installed from the lockfile at every ship
-  (`yarn install --frozen-lockfile`, its time printed), and the upload tool's version is pinned.
+  declared list are left to the table and to the review lens (G5). A release that changes the
+  site's packages or the server's base image says so in its pull request, because going back
+  from it means reinstalling or rebuilding with the earlier ones.
+- **F12.4** The ship prints how long it took; over 5 minutes is printed as a finding, never a
+  failure.
 
 **Measured time.** `make ship` took 3 min 21 s, 3 min 24 s and 3 min 34 s on Fri 12-11 (the
 page-load work's ship records); the image build was 1 min 37 s to 1 min 51 s of that, and every
@@ -256,10 +252,9 @@ After the one-address ship is live and checked (F3.4), in this order; each step'
 seen before the next.
 
 1. `make site-route-show` prints `statbotics.popcornpenguins.com/* -> statbotics-site`.
-2. `make proxy-worker` (F3.1, a target that uploads only the `statbotics-proxy` script and fails
-   on any answer but 2xx) uploads the proxy without the site's address. A read of the script
-   shows no `statbotics.popcornpenguins.com` key. Reversible: Cloudflare keeps the earlier
-   version.
+2. `deploy.sh dns-pp`, as F3.1 leaves it (the API's records and route, the proxy without the
+   site's address, every answer checked), uploads the proxy. A read of the script shows no
+   `statbotics.popcornpenguins.com` key. Reversible: Cloudflare keeps the earlier version.
 3. The service's request log over 7 days (`gcloud logging read` for service
    `statbotics-web-pp`) shows no request but crawlers'. On Sat 12-12 the last were Googlebot
    and bingbot on Fri 12-11.
@@ -409,8 +404,8 @@ depends on the belief for safety. It is checked once, after the seeing ship.
    us-central1 --no-traffic --update-env-vars GCS_BUCKET=statbotics-staging-site --remove-tags
    refusal-check`, then `gcloud run services update-traffic statbotics-api --region
    us-central1 --to-latest`, which unpins traffic. Then `/info` shows the current commit. If
-   the second command were missed, every later ship would make revisions with no traffic, and
-   F12.1's commit check after the next ship would fail on it.
+   the second command were missed, later ships would make revisions with no traffic; the ship
+   check's line comparing `/info`'s commit with the one just shipped would show it.
 
 ## How failures are seen
 

@@ -116,7 +116,7 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 | Makefile `site-route-back`, `site-route`, `build-web`, `deploy-web`, `WEB_SERVICE`, `IMAGE_WEB`, and its comments about a frontend image | go (U8) | only the way back uses them |
 | `site_route.py point` | goes (U8) | only `site-route` and `site-route-back` call it; `show` stays |
 | `deploy.sh`: `step_frontend`, `build_web_image` and its call in `step_images`, `step_frontend` in `all`, `WEB_SERVICE`, `IMAGE_WEB`, `WEB_MEMORY`, `WEB_CPU`, the web service lookup, and the site's address in `deploy_cf_target`'s records, routes and proxy map | go (U8) | they build, deploy, look up or route to the old service; `deploy_cf_target` also posts the site's route to the proxy, which would break the site once the map lacks it. Every remaining Cloudflare call checks its answer |
-| The proxy Worker's live map entry for the site's address | goes (operator, `make proxy-worker`) | the new target uploads only the proxy script and fails on a non-2xx answer; `deploy.sh dns-pp` is not used for it, since it also rewrites the blob Worker and posts records and routes |
+| The proxy Worker's live map entry for the site's address | goes (operator, `deploy.sh dns-pp` after U8's change) | `dns-pp` then posts only the API's records and route, uploads the proxy without the site's address and the blob Worker as committed, and checks every answer |
 | `artifact-cleanup-policy.json`'s rule for `statbotics-web` | goes (U8) | no such image remains |
 | The way back in `DEPLOY.md` (opening, §1, §2, §7, §9, §10), `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, and the root, backend (line 9, "Router Structure") and frontend `CLAUDE.md` | goes (U8) | they describe a service that no longer exists |
 | Unversioned copies of current-season files in Google's storage [C6] | goes under choice E option 2 (U8); stays under option 1 | read by the old frontend, by `make smoke` and `verify/trailing.py` (both moved to the index), and possibly by outside readers through the blob addresses |
@@ -226,10 +226,10 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 
 ### F12. Releases, the rig's part
 
-- The ship's sequence after the upload (the commit check, the three checks, the release entry)
-  lives in `docs/superpowers/rig/deploy/release.py` (standard library and the `gcloud storage`
-  command), which the `ship` recipe calls in one line; its tests run it with fake `gcloud`,
-  `wrangler` and `git` on the path.
+- The ship's steps after the upload (the three checks, then the release entry) live in
+  `docs/superpowers/rig/deploy/release.py` (standard library and the `gcloud storage` command),
+  which the `ship` recipe calls in one line; its tests run it with fake commands on the path.
+  The ship check gains one line: `/info` and a page name the commit just shipped.
 - The roll is `gcloud run services update … --image … --update-env-vars RELEASE_COMMIT=<commit>`,
   which keeps every other setting; the image build is unchanged.
 
@@ -321,7 +321,7 @@ fixed before this work, M32; kept, the 14 designed degradations; not fixed, M27,
 
 | Entity | Where | Grammar | Owner |
 |---|---|---|---|
-| Release entry | `gs://statbotics-staging-site/site-builds/releases/{UTC time}-{short commit}.json`, written once per ship | time `YYYYMMDDTHHMMSSZ`, short commit 12 hex characters; JSON: `commit`, `started_at`, `steps` (name to seconds), `live_after_s`, `checks` (name to pass or fail), `slow` | U6 (`release.py`) |
+| Release entry | `gs://statbotics-staging-site/site-builds/releases/{UTC time}-{short commit}.json`, written once per ship | time `YYYYMMDDTHHMMSSZ`, short commit 12 hex characters; JSON: `commit`, `time`, `ship_seconds` | U6 (`release.py`) |
 | Release commit on a page and the server | `meta name="statbotics-release"`, the footer, `/info` `RELEASE_COMMIT` | full commit; the footer shows 12 characters | U5, U1 |
 | Failure record | `failures/{source}.json`, `failures/pause.json`, `failures/_started.json` in the same bucket | `source` from `sources.json`; kinds from the kinds table; subjects match a prepared file's path, an event key (`\d{4}[a-z0-9]+`) or a season year | U1 |
 | Sources table | `backend/src/failures/sources.json` | as the sources table | U1 |
@@ -329,7 +329,7 @@ fixed before this work, M32; kept, the 14 designed degradations; not fixed, M27,
 | Allowed-fallbacks list | `backend/tests/data/allowed_fallbacks.json`, its counts pinned in the two fallback guards | `kept` and, until round 3, `baseline` entries (below) | U7 |
 | Declared list's `for_each` | `backend/tests/data/prepared_files.json` | `"listed_team"` or `"listed_event"` | U7 |
 | Settings helper | `backend/src/settings.py` | below | U4 |
-| Make targets | `releases`, `failure-check`, `proxy-worker`, `failure-alert` or `failure-log-alert` (choice B) | | U6, U8 |
+| Make targets | `failure-check`, and `failure-alert` or `failure-log-alert` (choice B) | | U6 |
 
 ## The fallback guards: counts, shapes and rounds
 
@@ -396,8 +396,8 @@ def tunable(name: str) -> str                  # its default is listed in this f
 ```
 
 `GET /v3/data/failures?since=<ISO time>` answers as `verdict`. `release.py` is called as
-`release.py finish --commit C --started T --site URL --api URL` and exits non-zero when a check
-fails for this release.
+`release.py finish --commit C --started T` and exits non-zero when a check fails for this
+release.
 
 ## Outside systems: what was seen and the fakes
 
@@ -407,7 +407,7 @@ fails for this release.
 | Google's storage | `backend/tests/fake_gcs.py`: generations, `if_generation_match`, `NotFound`, hooks; gains a throttling fault | objects publicly readable, uniform access, 7-day soft delete (Fri 12-11) | generation preconditions as documented; one write per second per object, as documented | read and write failures; release entries |
 | TBA | `backend/tests/fake_tba.py`, with its own seen-or-believed table | `null` alliances, partial lists, all at once (2026isios, Tue 12-08) | other odd shapes; 401, 403 and 429 as TBA documents them | the TBA cache archives (every answer); evidence objects for unreadable answers |
 | Cloud Run | none; tests call routes through FastAPI's test client, run the settings step with the standard library, and replace the gate's call with a stand-in that can fail or hang | the start-up probe passes about 1 s after start, before the app is imported (13 to 51 s); a synchronous route holds the instance until gunicorn kills the worker after about 700 s ([API start-up check](../plans/2026-12-11-page-load-performance/api-startup-check.md)); `--no-traffic` pins traffic (documented) | a revision that exits before listening is never ready, until the start-up calibration | revision logs |
-| Cloud Build, Docker Hub, PyPI, npm | none | every build pulls the base image and installs every package (ship 3's build log) | a rebuild of a commit gives the same build once F12.4 pins the base and installs from the lockfile | each release's step times |
+| Cloud Build, Docker Hub, PyPI, npm | none | every build pulls the base image and installs every package (ship 3's build log) | a rebuild of an earlier commit gives the same server and site while its base image and packages are unchanged (F12.3's pull-request note covers the rest) | each release's ship time |
 | Cloud Scheduler | none; tests assert each route's status code | five jobs, no retries; the blob collection's deadline 180 s; two jobs aimed at the legacy Cloudflare alias; one at an older address; all five paused at one moment on Fri 12-11 | — | not watched; the record's run times stand in |
 | Cloud Monitoring | none | — | an uptime check from the USA region uses three checkers; uptime alerting stays uncharged after Sep 1 2027 | the uptime check's history |
 | Cloudflare hosting | the page suite's local servers; `test_ship_check.py`, `test_site_static.py` with fake commands | carried build files answer after the next ship; browsers told `max-age=14400`; the proxy Worker's live map still names the old service (Sat 12-12) | 20,000 files per version on the free plan; the export has 168 | the ship check's output |
@@ -457,17 +457,17 @@ tests.
 | F6.3 | `test_rollover_rehearsal.py` "the live seasons' season-wide files carry their windows"; `store.test.mjs` "such a file without windows is missing"; "an event without valid dates is read fresh" | backend, frontend |
 | F6.4 | `test_offseason_ingest.py` "an event correction table entry replaces TBA's time zone" | backend |
 | F7.1 | `store.test.mjs` "a season part's live copy that answers 404 shows the status line and reads no index"; "an event read as unsettled that misses still reads through the index" | frontend |
-| F8.1, F8.3 | `check_shims.py` and its test: read-only reads of every season, run by the coordinator before each deletion | rig |
+| F8.1, F8.3 | read-only reads of every season by the coordinator before each deletion, recorded in the build record; then the fallback guards | — |
 | F8.2 | `store.test.mjs` "no code reads or deletes `v6_` entries" | frontend |
 | F9.1, G4, G5 | `test_documents.py` "no document promises a fallback to the site API"; "the firm rule, the lens and the guards' scope are in their files" | backend |
 | F10.1 | `store.test.mjs` "a stored copy served after a failed read carries its time"; `requests.test.mjs` "the page shows the not-updated line in the visitor's time zone" | frontend, pages |
 | F10.2 | `test_team_icons.py` "a refused avatar keeps the latest earlier icon and is logged" | backend |
 | F11.1 | `test_locations.py` "a team FIRST cannot place is placed by TBA's postal code"; "a team neither places fails the builder, naming it"; the existing "tables equal their remake from evidence"; under decision 10, "a hand placement places its team" or "a listed team with no half is skipped" | backend |
 | F11.2, F11.4 | F4.9's tests; the read-only run of the checks is the coordinator's, recorded in the build record | backend |
-| F12.1 | `test_release.py` "the entry holds every field and is written once"; "the ship fails when `/info` or a page names another commit"; `guards.test.mjs` "every page carries the commit in a `meta` tag and the footer"; `test_info_and_api_page.py` "`/info` shows `RELEASE_COMMIT`" | rig, frontend, backend |
+| F12.1 | `test_release.py` "one entry with commit, time and ship time, written once"; `test_ship_check.py` "a server or page naming another commit fails the check"; `guards.test.mjs` "every page's footer carries the commit"; `test_info_and_api_page.py` "`/info` shows `RELEASE_COMMIT`" | rig, frontend, backend |
 | F12.2 | the operator's steps; the tree check is `git diff <commit>` printing nothing | — |
 | F12.3 | `test_declared_list.py` "a file a page of the starting commit reads is still declared and written" | backend |
-| F12.4 | `test_release.py` "a time to live over 5 minutes is printed and noted, and the ship succeeds"; `test_ship_target.py` "the export installs from the lockfile"; `test_dockerfile.py` "the base image is pinned by digest" | rig, backend |
+| F12.4 | `test_release.py` "a ship over 5 minutes prints a finding and succeeds" | rig |
 | G1, G3 | `test_allowed_fallbacks.py`, `fallbacks.test.mjs` "no unlisted fallback"; "no stale entry"; "each kept entry's test and deciding section exist"; "counts equal their pins" | backend, frontend |
 | G2 | `test_declared_list.py` "every `for_each` file exists for every listed entity of the rehearsal" | backend |
 
@@ -484,12 +484,12 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
 |---|---|---|---|
 | U7 Guards and rules | G1 to G5 round 1 (but G5's line in `DEPLOY.md`); `for_each`; F12.3's test; F9.1 in `backend/CLAUDE.md`; choice C's rule | `backend/tests/data/allowed_fallbacks.json`, `backend/tests/test_allowed_fallbacks.py`, `frontend/tests/fallbacks.test.mjs`, `backend/tests/test_documents.py`, `backend/tests/data/prepared_files.json`, `backend/tests/test_declared_list.py`, the root `CLAUDE.md` | the first step; choice C |
 | U1 Failure record | F4.1 to F4.3, F2.4, the health checks of F6.3 and F6.4, the throttling fault, `RELEASE_COMMIT` and the removal of `R2_MIRROR` in `/info` | `backend/src/failures/**`, `backend/main.py`, `backend/src/data/invariants.py`, `backend/tests/fake_gcs.py` | U7 |
-| U4 Settings | F5.1, F5.2, F12.4's base image pin, F9.1's comment | `backend/src/settings.py`, `backend/src/constants.py`, `backend/Dockerfile` | U7 |
+| U4 Settings | F5.1, F5.2, F9.1's comment | `backend/src/settings.py`, `backend/src/constants.py`, `backend/Dockerfile` | U7 |
 | U3 TBA and location data | F2.1 to F2.3, F2.5, F5.5's code, F6.4's correction table, F11.1's builder and decision 10's list | `backend/src/tba/**`, `backend/src/data/tba.py`, `backend/tests/fake_tba.py`, `backend/scripts/make_location_tables.py`, `backend/src/data/locations/**` | U7 |
-| U6 Rig and ship | F4.1's rig part, F4.4, F4.7, F4.8, F4.10, F5.3, F5.6's rig parts, F8.1 and F8.3's reads, F8.4, F11.3, F12.1's rig part, F12.4, G5's line in `DEPLOY.md` §2; choice B: F4.11 or F4.12; choice C option 2's workflow | `docs/superpowers/rig/deploy/{Makefile,deploy.sh,ship_check.py,check_prepared.py,site_static.py,release.py,check_shims.py}` and their tests, `DEPLOY.md` except the way back's parts until U8 | U7; choices B and C |
+| U6 Rig and ship | F4.1's rig part, F4.4, F4.7, F4.8, F4.10, F5.3, F5.6's rig parts, F8.4, F11.3, F12.1's rig part, F12.4, G5's line in `DEPLOY.md` §2; choice B: F4.11 or F4.12; choice C option 2's workflow | `docs/superpowers/rig/deploy/{Makefile,deploy.sh,ship_check.py,check_prepared.py,site_static.py,release.py}` and their tests, `DEPLOY.md` except the way back's parts until U8 | U7; choices B and C |
 | U2 Publish path, in two merges | first merge (seeing ship): F4.5, F4.9, every run wrapped in `failures.run`, the tick's repair of home files, F6.3's writers; second merge (failing ship): F1 under choice A, F4.6, F5.6's backend parts, F6.2's writer, F8.1 and F8.3's deletions, F10.2, G2's rehearsal cases | `backend/src/google/{storage,publish,snapshot,site_store,trailing_publish,year_epoch}.py`, `backend/src/site/{home,noteworthy,match}.py`, `backend/src/data/{main,router,sweep,avatars}.py`, `backend/src/db_duckdb/main.py`, `backend/src/utils/**`, `backend/tests/test_rollover_rehearsal.py` | U7; choice A for the second merge |
-| U5 Pages | F5.4, F6.1, F6.2's and F6.3's page parts, F7.1, F8.1's reader removal, F8.2, F10.1, F12.1's footer and `meta` tag, the export's lockfile install | `frontend/**` except `frontend/CLAUDE.md`, `frontend/tests/fallbacks.test.mjs`, `frontend/Dockerfile` and the `start` script | U7 |
-| U8 Retirement | F3.1 and F3's smoke and verify changes in the failing ship; later, F3.3 | then: the unversioned copies and `team_to_events` in `backend/src/google/publish.py` and `storage.py`, `backend/src/google/icons.py`'s R2 copies, the ping route in `backend/src/data/router.py`, the page routes of `backend/src/site/{event,match,team,team_year}.py` and the root in `backend/src/site/router.py`, `frontend/Dockerfile` and `start`, the old frontend's parts of the Makefile, `deploy.sh`, `site_route.py` and `artifact-cleanup-policy.json`, `make proxy-worker`, `docs/superpowers/rig/smoke/smoke.py`, `docs/superpowers/rig/verify/**`, `backend/tests/test_ping.py` and the `legacy_uploads` assertions in three test files, the way back in `DEPLOY.md`, `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, `backend/CLAUDE.md` and `frontend/CLAUDE.md` | U2 and U6 |
+| U5 Pages | F5.4, F6.1, F6.2's and F6.3's page parts, F7.1, F8.1's reader removal, F8.2, F10.1, F12.1's footer | `frontend/**` except `frontend/CLAUDE.md`, `frontend/tests/fallbacks.test.mjs`, `frontend/Dockerfile` and the `start` script | U7 |
+| U8 Retirement | F3.1 and F3's smoke and verify changes in the failing ship; later, F3.3 | then: the unversioned copies and `team_to_events` in `backend/src/google/publish.py` and `storage.py`, `backend/src/google/icons.py`'s R2 copies, the ping route in `backend/src/data/router.py`, the page routes of `backend/src/site/{event,match,team,team_year}.py` and the root in `backend/src/site/router.py`, `frontend/Dockerfile` and `start`, the old frontend's parts of the Makefile, `deploy.sh`, `site_route.py` and `artifact-cleanup-policy.json`, `docs/superpowers/rig/smoke/smoke.py`, `docs/superpowers/rig/verify/**`, `backend/tests/test_ping.py` and the `legacy_uploads` assertions in three test files, the way back in `DEPLOY.md`, `DATA-REFRESH.md`, `STAGING.md`, `BILLING.md`, `backend/CLAUDE.md` and `frontend/CLAUDE.md` | U2 and U6 |
 
 ## Differences from the code as built
 
@@ -513,10 +513,8 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
 - Pages: `store.ts` stops reading season parts and the top-100 file through the index; four data
   functions return `missing`, not `[]`; the epoch default leaves the frontend and
   `check_prepared.py`; the footer shows the release's commit.
-- Releases: nothing records which commit is in production today; the base image `python:3.11-slim`
-  floats, `make ship` never installs the site's packages, and the upload tool is `wrangler@4`.
-  `make ship` gains the commit stamp, the release entry, the per-step times and the lockfile
-  install; `make releases` is new.
+- Releases: nothing records which commit is in production today. `make ship` gains the commit
+  stamp, the release entry and its printed time.
 - The retirement: the pieces of "The way back: what goes and what stays".
 - Rig: `make ship` runs three checks and judges them by its start time; the Worker counts and
   their 90 s wait become a configuration rule; `make pause-cron` and `make resume-cron` also
@@ -538,13 +536,13 @@ Reviews of drafts are kept beside this file:
 |---|---|
 | Code 1: the icon files are read by the pipeline | "The way back: what goes and what stays" (Google's copies stay; R2 copies go); F3.2, F3.3 |
 | Code 2: `make smoke` and the verify scripts read what goes | F3.1; the table; U8 |
-| Code 3, systems 4: `dns-pp` routes the site to the proxy; decommissioning order and commands | `make proxy-worker`; `deploy.sh` loses the site's address and checks every answer; main, "Decommissioning the way back" |
+| Code 3, systems 4: `dns-pp` routes the site to the proxy; decommissioning order and commands | `deploy.sh` loses the site's address and checks every answer; main, "Decommissioning the way back" |
 | Code 4: documents, tests and the cleanup policy left out; `CLAUDE.md` edited a ship early | The table; U8 owns them, in the failing ship |
 | Code 5, systems 2: a field-level check cannot be built; other stores | The check covers declared files only (F12.3), said plainly; the state table covers the rest |
 | Code 6: the global epoch is not one-way | No one-way list; the main document corrects the claim by scope (only one release back) |
 | Code 7, systems 7, 14 (tree check): `make rollback` gaps; several releases back | No rollback command; going back is one release, by revert and ship (F12.2), with the tree checked by `git diff` |
 | Code 8: nothing to roll back to before the seeing ship | Going back one release needs no release entry: the revert names the merges |
-| Code 9: `/release.json` is kept 4 hours | No such file; the footer is part of the page, and the release list is read with `make releases` |
+| Code 9: `/release.json` is kept 4 hours | No such file; the footer is part of the page, compared with the newest entry of the release list |
 | Code 10: one record written twice | One entry, written once at the end (F12.1) |
 | Code 11: `RELEASE_COMMIT` and the build argument | Set by the roll's `--update-env-vars`; not checked before the roll (F5.1) |
 | Code 12: F1.9 decides what choice A asks | Event files are their own file group, confined by F1.9 |
@@ -554,14 +552,14 @@ Reviews of drafts are kept beside this file:
 | Systems 1: depends on the server answering | The release list is read from Google's storage; the only `/info` read is after the upload |
 | Systems 3: the ship's checks red for standing failures | The failure check's `since`; refused and absent snapshots are notes |
 | Systems 5: plain-name readers on the blob addresses | Choice E |
-| Systems 6: the rebuild is not the release; no layer cache | F12.4; the corrected timing |
+| Systems 6: the rebuild is not the release; no layer cache | F12.3's pull-request note for a changed base image or packages; the corrected timing |
 | Systems 8: outside configuration and the retirement | The state table; the decommissioning waits a release (F3.4) |
 | Systems 9: the weekly location workflow | Main, "Known to fail soon"; F11.1's three settings |
 | Systems 10: TBA's 401, 403 and 429 | F2.1, F2.3; the kinds table |
 | Systems 11: what GitHub would hold | Choice C option 2 |
 | Systems 12: the uptime check's reason and figures | Choice B option 2; F4.11 |
 | Systems 13: the reprocess pause | F4.1's rig part |
-| Systems 14: `_started.json`, two writers, full cycles after going back, 4-hour HTML, GitHub as a dependency, calibration undo, slow ships' audience, evidence objects, sweep files, instant rollbacks | "Writing the record"; the state table; main timing and beliefs; the start-up calibration; F12.4 (noted in the entry, listed by `make releases`); F2.5; the way back table; main, "Measured time" |
+| Systems 14: `_started.json`, two writers, full cycles after going back, 4-hour HTML, GitHub as a dependency, calibration undo, slow ships' audience, evidence objects, sweep files, instant rollbacks | "Writing the record"; the state table; main timing and beliefs; the start-up calibration; F12.4 (printed by the ship, its time in the entry); F2.5; the way back table; main, "Measured time" |
 
 Proposals not taken:
 
@@ -574,5 +572,8 @@ Proposals not taken:
 - Code 8's seeded release entry before the seeing ship: no step now reads release entries to go
   back.
 - Systems 1's pre-build read of the newest release entry: the pre-build comparison is gone.
-- Systems 14's showing slow ships in `make failure-check`: `make releases` shows each entry's
-  time and flag.
+- Systems 14's showing slow ships in `make failure-check`: the ship prints the finding, and each
+  entry keeps the ship's time.
+- Systems 6's pinned base image, pinned upload tool and lockfile install at every ship: not needed
+  to go back one release in the ordinary case, and the install adds time to every ship; a
+  release that changes them says so in its pull request (F12.3).
