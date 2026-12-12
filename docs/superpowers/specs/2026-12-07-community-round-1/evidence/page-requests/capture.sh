@@ -1,6 +1,6 @@
 #!/bin/bash
 # For each page: clear browser storage, load, wait, dump resource timing entries.
-OUT=/tmp/claude-1000/s/692560288724/scratchpad/perf/out
+OUT=/tmp/s/692560288724/scratchpad/perf/out
 mkdir -p "$OUT"
 S=perfcap
 B=https://statbotics.popcornpenguins.com

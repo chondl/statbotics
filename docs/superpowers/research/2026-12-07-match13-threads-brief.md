@@ -180,4 +180,4 @@ Other sites: Peekorobo API with key in `X-API-Key` header, interactive docs, and
 - Hourly registration tracker and decline-aware DCMP odds (525300#1; 509593#57): medium.
 
 ## Not read
-Other files in /tmp/claude-1000/s/692560288724/scratchpad/cd/raw/ (482653, 485043, 496148, 499100, 502070, 504802, 507555, 512666, 514974, 515311, 515565, 516721, 517970, 518221, 519349, 519531, 522599, 523282) were outside the 8 named sources. Images in all threads (benchmark charts, screenshots) cannot be read from the text files, so chart contents are not described.
+Other files in /tmp/s/692560288724/scratchpad/cd/raw/ (482653, 485043, 496148, 499100, 502070, 504802, 507555, 512666, 514974, 515311, 515565, 516721, 517970, 518221, 519349, 519531, 522599, 523282) were outside the 8 named sources. Images in all threads (benchmark charts, screenshots) cannot be read from the text files, so chart contents are not described.

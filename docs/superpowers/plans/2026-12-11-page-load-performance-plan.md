@@ -175,7 +175,7 @@ unit's file makes the smallest edit and lists it in its report.
    report under "Contract deviations".
 2. Test first. Each task's tests are named below with what they assert.
 3. Commands, from the worktree root, with your own uv cache directory:
-   - backend: `UV_CACHE_DIR=/tmp/claude-1000/uv-<unit> uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/ -q` with `backend` as the working directory; `flake8 src/` there;
+   - backend: `UV_CACHE_DIR=/tmp/uv-<unit> uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/ -q` with `backend` as the working directory; `flake8 src/` there;
    - frontend: link `frontend/node_modules` to `/repos/popcornpenguins/statbotics/frontend/node_modules` (do not install); `node --test tests/*.mjs`, `yarn tsc --noEmit`, `yarn lint` in `frontend/`;
    - deploy scripts: `python3 -m unittest discover -s docs/superpowers/rig/deploy -p "test_*.py"`.
 4. Never run `make ship`, `make reprocess-*`, `gcloud`, `wrangler`, or anything that reaches

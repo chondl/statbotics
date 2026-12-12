@@ -39,7 +39,7 @@ its own branch `build/cr1-<unit>`, pushed to origin. The orchestrator merges.
 4. Do not change the shapes or names in the contract. If one is unworkable, choose the
    nearest workable shape, and put it first in your report under "Contract deviations".
 5. Commands (run from your worktree root; use your own uv cache dir):
-   - Backend suite: `UV_CACHE_DIR=/tmp/claude-1000/uv-<unit> uv run --no-project --python 3.11 --with-requirements backend/requirements.txt --with pytest --with httpx==0.24.1 python -m pytest backend/tests/ -q` run with `backend` as the working directory (see DEPLOY.md lines 91 to 97 for the exact form).
+   - Backend suite: `UV_CACHE_DIR=/tmp/uv-<unit> uv run --no-project --python 3.11 --with-requirements backend/requirements.txt --with pytest --with httpx==0.24.1 python -m pytest backend/tests/ -q` run with `backend` as the working directory (see DEPLOY.md lines 91 to 97 for the exact form).
    - Backend lint: `flake8 src/` in `backend/`.
    - Frontend: link `frontend/node_modules` to `/repos/popcornpenguins/statbotics/frontend/node_modules` (a symlink; do not install), then `node --test tests/*.mjs`, `yarn tsc --noEmit`, `yarn lint` in `frontend/`.
 6. Never run `next build`, `yarn build`, `make ship`, `make reprocess-*`, `gcloud`,
