@@ -182,3 +182,45 @@ Playwright, no check-ins during implementation.
   season. Document review of after-the-build.md dispatched (Fable).
 - Sat 12-12 00:03 PT: spec final pass returned (0e357cb on `spec/no-fallbacks`, pushed; main 694 lines, details 485); both reviews rounds done. Reopened for the owner. Open in it: GitHub mailing on a failed scheduled workflow is believed, not checked.
 - Sat 12-12 00:10 PT: document review of after-the-build.md returned (blockers: improvement claims without their conditions; a 249 ms median called a miss; "probe" undefined); writer applied all findings (main 274 lines, details 371). Records and reports committed by PR.
+- Sat 12-12 07:28 PT: owner recorded a Chrome trace of in-site moves between 2023 team and
+  event pages (kept in `traces-inbox/`, not committed). Analysis: team pages median 261 ms,
+  maximum 461 ms (9 moves); event pages median 244 ms, maximum 511 ms (3 moves); the one
+  data request is 79% of the delay, every one a cache miss at the edge read from the
+  bucket (132 to 446 ms to first byte; hits 24 to 79 ms); a return visit 78 ms. The
+  double download of icon sheets in the trace came from DevTools' "Disable cache" box,
+  which the owner confirmed was ticked.
+- Sat 12-12 07:55 PT: owner's decision: add intent reads (start a destination's data
+  request on hover dwell, pointer or touch down, or focus). Built as a bounded change on
+  `build/intent-prefetch` (Opus), with a short design document, one review of the whole,
+  the gate and a ship. Owner's note, not acted on: an instance behind Cloudflare's cache in
+  place of the bucket may come later, for live events, to avoid constant writes to R2.
+- Sat 12-12 08:00 PT: coordinator checked read-only: the R2 bucket is in western North
+  America; 14 uncached past-season team files each missed at San Jose with 193 to 298 ms to
+  first byte on a new connection (a file that does not exist: 129 ms). The miss cost is
+  the bucket read itself and cannot be tuned by moving the bucket.
+- Sat 12-12 08:12 PT: intent reads returned DONE on `build/intent-prefetch` (design
+  ba6d6eb, code 27ebae8, page suite 0e3c9a6; backend 601, frontend 308, deploy 39, page
+  suite 46 of 46). Dwell 80 ms; one intent read per destination per 60 s; at most 2 in
+  flight; none under save-data or a slow connection. Review of the whole dispatched
+  (Fable).
+- Sat 12-12 08:21 PT: review of intent reads returned: no hidden failure, the reshaping of first reads sound; one must-fix (scrolling starts intent reads: 9 requests in 10 touch-scroll gestures, 6 in 8 wheel steps, measured with the fakes) and six that can follow. Rulings: scrolling and tabbing start nothing; the in-flight bound counts requests; a click during a failed intent read makes its own request. Builder resumed for all seven.
+- Sat 12-12 08:41 PT: intent reads fixes returned (6beba91; 53 of 53 page tests), but the
+  coordinator's gate after merging `cph-staging` failed in the page suite; builder resumed
+  to find the cause (a flaky row is a defect to fix at its cause).
+- Owner's directions on the fallbacks spec (nothing approved yet): (1) retire and
+  decommission the way back at Google Cloud entirely; (2) no special rollback mechanism:
+  record each release's git commit, keep a deploy fast (under 5 minutes), and roll back
+  by redeploying an earlier commit. Facts read by the coordinator: `make ship` took 3 min
+  21 s, 3 min 24 s and 3 min 34 s on Fri 12-11; no release records its git commit today;
+  the deploy refuses to build from anything but a clean `cph-staging`. Spec writer resumed
+  for a complete revision; a fresh adversarial review follows.
+- Sat 12-12 08:51 PT: complete revision of the fallbacks spec returned (de78672 on `spec/no-fallbacks`; main 765 lines, details 537): the way back is decommissioned as part of the design; rollback is `make rollback RELEASE=<commit>` (a restoring commit through a pull request) then `make ship`, about 4 min 30 s by its figures; every release records its commit. Two fresh adversarial reviewers dispatched (Fable code-grounded, Opus outside systems), neither shown the earlier reviews.
+- Sat 12-12 08:56 PT: the page-suite failure was a race in a test helper (page clock paused at a time already past), fixed without loosening a test (7060f6d); the gate passed three runs in a row. PR 93 (intent reads) merged into `cph-staging` (db6ad55); primary checkout pulled. Ship 4 agent dispatched (Opus): ship, checks, live behaviour checks, and a three-arm measurement of first visits (no hover, 150 ms, 300 ms); record to ship4-record.md.
+- Sat 12-12 09:03 PT: both fresh reviews of the revised spec returned (15 code-grounded, 13 and more on outside systems); the spec is not ready for the owner. Ruling: simplify. Rollback is a plain revert through a pull request, the ordinary gate and the ordinary ship, with no special command; mechanisms the reviews show to be fragile are deleted, not patched. Writer resumed. Outside this work and urgent: the weekly location workflow is expected to fail on its first scheduled run, Mon 12-14 06:17 PT.
+- Sat 12-12 09:04 PT: Ship 4 returned BLOCKED: nothing deployed. The gate failed in the page suite at db6ad55 (two intent tests, intermittent: a hover that sometimes starts no read). The live site still serves the third ship. Builder resumed on `build/intent-tests` to prove the cause, answer whether a real visitor can meet the same order of events, fix it without retries or longer waits, and show stability under load (15 runs of the intent tests, 3 full gates).
+- Sat 12-12 09:15 PT: owner: rollback must be incredibly simple, one release back only; anything else is fix and ship again. Spec revised to that and to both fresh reviews (38c04cd), then trimmed after the coordinator read the rollback section (406db91; main 677 lines, details about 580): a release records its commit in the build and in one release-list entry; going back is a revert through a pull request and `make ship`; one rule (the previous release can live with what the new one wrote). Reopened for the owner; nothing approved. The simplified version has not had a fresh adversarial review.
+- Sat 12-12 09:30 PT: owner: move the old-style icon files out of Google storage, to GitHub or to Cloudflare kept for good. Spec updated (1004e02; main 698 lines): 275 files, 37.8 MB, already copied byte for byte in R2; R2 chosen (the pipeline already holds its key; the server has no way to write to GitHub; daily rewrites would grow git history). Owner asked for an adversarial review after the simplification: two fresh reviewers dispatched on 1004e02 (Fable code-grounded, Opus outside systems), told to report missing safety and also needless mechanism.
+- Sat 12-12 09:38 PT: intent-tests fix returned (d2ad38b on `build/intent-tests`): the intermittent failure was a real product defect, a scroll event landing in the 80 ms after the pointer rests on a link ended the dwell; fixed in the product (a scroll ends a dwell only when the link under the pointer changed) and in the test helpers (wait for the scroll event itself). Intent tests 15 of 15, gate 3 of 3, part under CPU load; page suite 55 of 55. PR 94 merged (97927ba). Ship agent resumed from step 1.
+- Sat 12-12 09:44 PT: both fresh reviews of the simplified spec returned (11 code-grounded, 13 on outside systems). Rulings: the timed part of a ship ends at live and builds both halves before rolling either, the checks follow; the release record is one commit field in the existing list of shipped builds; the icon deletion from Google storage waits one release; a refused snapshot starts a full cycle in the first release; the start-up calibration on production, a branch-comparing test and two guards are deleted. Writer resumed; the spec re-bases on 97927ba.
+- Sat 12-12 09:53 PT: reviews of the simplified spec folded in (7daafa5 on `spec/no-fallbacks`; main 697 lines, details 594; re-based on 97927ba). Coordinator read the rollback section (36 lines) and render-checked both files; reopened for the owner. Nothing approved. No further review round is planned unless the owner asks.
+- Sat 12-12 10:02 PT: Ship 4 returned DONE ([ship4-record.md](ship4-record.md)): intent reads live; `make ship` Sat 12-12 09:40:52 to 09:44:16 PT (3 min 24 s); build id KjNTR9B5bPxvcMOBeNNm3; gate, `check-prepared`, ship check and smoke pass; live behaviour as designed. Measured (72 first-visit moves, all cache misses, San Jose), click to displayed, median (max) ms: team pages 278 (597) clicking at once, 153 (480) after a 150 ms rest, 64 (101) after 300 ms; event pages 274 (782), 201 (591), 70 (326). Records and the report section committed by PR.
