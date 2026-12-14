@@ -1,8 +1,8 @@
 # No fallbacks: details
 
-Companion to [the no-fallbacks design](2026-12-11-no-fallbacks-design.md), which defines every
-term used here, the build record included. This file holds requirements as well as tables: the requirements the main
-document cites by range are stated here in full, with the same numbers. Code facts are those
+Companion to [the no-fallbacks requirements](2026-12-11-no-fallbacks-design-requirements.md), which define every
+term used here, the build record included. This file holds requirements as well as tables: the requirements the requirements
+file cites by range are stated here in full, with the same numbers. Code facts are those
 of `cph-staging` at `97927ba`.
 
 ## How failures are seen
@@ -236,7 +236,7 @@ What F3.5 rests on, as listed and checked on Sat 12-12.
   `RELEASE_COMMIT`, `SENTRY_DSN` (the address the pages' reports are sent to) and
   `SENTRY_REPORT_SHARE` (the share of browsers that report, F13.6); `constants.tsx` has no
   production defaults.
-- **F5.5** As stated in the main document.
+- **F5.5** As stated in the requirements file.
 - **F5.6** Production has no mode with the R2 mirror off, and the parts built for it go:
   `mirror_mode()`'s `"off"` and the `if backend is None` returns in `site_store.py`,
   `require_service_mirror_mode` and `SERVICE_R2_MIRROR`, the Makefile's `job-mirror-check` and
@@ -271,7 +271,7 @@ What F3.5 rests on, as listed and checked on Sat 12-12.
 - **F11.3** The scheduled jobs are corrected (F4.10) and running before it.
 - **F11.4** The coordinator runs the ship check and check-prepared read-only against production
   as the ship will (the failure check's route does not exist yet). Every condition they report is fixed by this work before the ship; only one whose fix
-  needs the owner is added to the main document's "Not fixed by this work and why".
+  needs the owner is added to the requirements file's "Not fixed by this work and why".
 
 ### F12. Releases, the rig's part
 
@@ -379,7 +379,7 @@ kept, the 14 designed degradations; not fixed, M27, C12 (its blob addresses apar
 | Entity | Where | Grammar | Owner |
 |---|---|---|---|
 | A release's commit in `builds.json` | the build's existing entry gains `commit` (40 hex characters) and `live_at` (UTC time), written when the upload ends | | U6 (`site_static.py`) |
-| Release commit on a page and the server | `meta name="statbotics-release"`, the footer, `/info` `RELEASE_COMMIT` | full commit; the footer shows 12 characters | U5, U1 |
+| Release commit on a page and the server | `meta name="statbotics-release"`, the footer, `/info` `RELEASE_COMMIT` | full commit; the footer shows "Release " and 12 characters | U5, U1 |
 | The private bucket | Cloudflare R2 bucket `statbotics-private`, no public address; the server reaches it with the R2 key it holds and the setting `R2_PRIVATE_BUCKET`, the ship with its Cloudflare token | holds `failures/`, `evidence/` and `site-builds/` | U6 (`make private-bucket`) |
 | Failure record | `failures/{source}.json`, `failures/pause.json`, `failures/_started.json` in the private bucket | `source` from `sources.json`; kinds from the kinds table; subjects match a prepared file's path, an event key (`\d{4}[a-z0-9]+`) or a season year | U1 |
 | Sources table | `backend/src/failures/sources.json` | as the sources table | U1 |
@@ -529,16 +529,16 @@ tests.
 | F8.1, F8.3 | read-only reads of every season by the coordinator before each deletion, recorded in the build record; then the fallback guards | — |
 | F8.2 | `store.test.mjs` "no code reads or deletes `v6_` entries" | frontend |
 | F9.1, G4, G5 | `test_documents.py` "no document promises a fallback to the site API"; "the firm rule, the lens and the guards' scope are in their files" | backend |
-| F10.1 | `store.test.mjs` "a stored copy served after a failed read carries its time"; `requests.test.mjs` "the page shows the not-updated line in the visitor's time zone" | frontend, pages |
+| F10.1 | `store.test.mjs` "a stored copy served after a failed read carries its time"; `requests.test.mjs` "the page shows the not-updated line with the date in the browser's language and time zone" | frontend, pages |
 | F10.2 | `test_team_icons.py` "a refused avatar keeps the latest earlier icon and is logged" | backend |
-| F11.1 | `test_locations.py` "a team FIRST cannot place is placed by TBA's postal code"; "a team neither places fails the builder, naming it"; the existing "tables equal their remake from evidence"; under the open choice, "a hand placement places its team" or "a listed team with no half is skipped" | backend |
+| F11.1 | `test_locations.py` "a team FIRST has no address for is placed by TBA's city, as an event's city is"; "a team neither places fails the builder, naming it"; the existing "tables equal their remake from evidence" | backend |
 | F11.2, F11.4 | F4.9's tests; the read-only run of the checks is the coordinator's, recorded in the build record | backend |
 | F12.1 | `test_site_static.py` "`shipped` writes the commit and the live time into the build's entry"; `test_ship_check.py` "a server or page naming another commit fails the check"; `guards.test.mjs` "every page's footer carries the commit"; `test_info_and_api_page.py` "`/info` shows `RELEASE_COMMIT`" | rig, frontend, backend |
 | F12.2 | the operator's steps; the checks are `git diff <commit> -- backend frontend docs/superpowers/rig` printing nothing and the test gate passing | — |
 | F12.3 | the state table and the review lens; no test | — |
 | F12.4 | `test_ship_target.py` "`ship` builds the image and the export and fetches the upload tool before the roll" (fake commands); the printed time and finding are read from a run | rig |
 | F12.5 | `test_site_static.py` "the archive is read and written in the private bucket with no `gcloud storage` command"; "while both archives are written, a build is in both"; `test_ship_target.py` "`private-bucket` creates the bucket once, with no public address" (fake commands); the one copy and each ship's read are the coordinator's, recorded in the build record | rig |
-| F13.1, F13.2 | `test_failures.py` "a failure first recorded is one Sentry error with its traceback, release, source, kind and subject"; "the same failure at the next run is a Sentry log line"; "a note is a Sentry log line"; `test_sentry_setup.py` "the eleventh error of one kind in a day from a route is a Sentry log line" | backend |
+| F13.1, F13.2 | `test_failures.py` "a failure first recorded is one Sentry error with its traceback, release, source, kind and subject"; "the same failure at the next run is a Sentry log line"; "a source found newly late is one Sentry error, and none the next time it is asked"; "a note is a Sentry log line"; `test_sentry_setup.py` "the eleventh error of one kind in a day from a route is a Sentry log line" | backend |
 | F13.4 | `test_ship_target.py` "a failed step or check is reported with the commit and the failing lines"; "a report Sentry refuses is printed and the ship's exit code is unchanged" (fake sender) | rig |
 | F13.5, F13.10 | `test_ship_target.py` "`sentry-setup` creates what is absent, corrects what differs and changes nothing else"; "it fails naming what Sentry refuses"; "the token appears in no output or file" (fake Sentry); the coordinator reads the uptime monitor's and the cron monitor's first results back, recorded in the build record | rig |
 | F13.9 | `test_workflows.py` "every file under `.github/workflows/` ends with the step that reports a failed run"; "the location workflow reports in at its start and its end"; "no workflow names a Sentry secret"; the coordinator starts the location workflow by hand once and reads its report back, and reads back one made to fail on a branch; recorded in the build record | rig |
@@ -562,7 +562,7 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
 | U7 Guards and rules | G1 to G5 round 1 (but G5's line in `DEPLOY.md`); `for_each`; F9.1 in `backend/CLAUDE.md`; the rule that whoever merges ships at once; the tenet's exception for error reports (U8 later takes the root `CLAUDE.md`'s lines on the way back) | `backend/tests/data/allowed_fallbacks.json`, `backend/tests/test_allowed_fallbacks.py`, `frontend/tests/fallbacks.test.mjs`, `backend/tests/test_documents.py`, `backend/tests/data/prepared_files.json`, `backend/tests/test_declared_list.py`, the root `CLAUDE.md` | the first step |
 | U1 Failure record and Sentry on the server | F4.1 to F4.3, F13.1 to F13.3, F2.4, the health checks of F6.3 and F6.4, `RELEASE_COMMIT`, and the removal of `R2_MIRROR` and the old flags (F5.7) from `/info` | `backend/src/failures/**`, `backend/main.py`, `backend/src/data/invariants.py` | U7 |
 | U4 Settings | F5.1, F5.2, F9.1's comment | `backend/src/settings.py`, `backend/src/constants.py`, `backend/Dockerfile` | U7 |
-| U3 TBA and location data | F2.1 to F2.3, F2.5, F5.5's code, F6.4's correction table, F11.1's builder and the open choice's list | `backend/src/tba/**`, `backend/src/data/tba.py`, `backend/tests/fake_tba.py`, `backend/scripts/make_location_tables.py`, `backend/src/data/locations/**` | U7 |
+| U3 TBA and location data | F2.1 to F2.3, F2.5, F5.5's code, F6.4's correction table, F11.1's builder | `backend/src/tba/**`, `backend/src/data/tba.py`, `backend/tests/fake_tba.py`, `backend/scripts/make_location_tables.py`, `backend/src/data/locations/**` | U7 |
 | U6 Rig and ship | F4.1's rig part, F4.4, F4.7, F4.8, F4.10, F5.3, F5.6's rig parts (the mirror tools included), F11.3, F12.1's rig part, F12.4, F12.5 and `make private-bucket`, F13.4, F13.9 (the workflows' reporting step, the location workflow's reports to the cron monitor, `test_workflows.py`), F13.10 (`make sentry-setup`), the uptime monitor's values in `DEPLOY.md` (F13.5), G5's line in `DEPLOY.md` §2, `TEST_DEPLOY` over the whole rig | `docs/superpowers/rig/deploy/{Makefile,deploy.sh,ship_check.py,check_prepared.py,site_static.py,failure_check.py}` and their tests, `backend/scripts/copy_gcs_to_r2.py` and its test (deleted), `.github/workflows/**`, `DEPLOY.md` except the way back's parts until U8 | U7 |
 | U2 Publish path, in two merges | first merge (seeing ship): F4.5, F4.6, F4.9, every run wrapped in `failures.run`, F5.7's module globals, F6.3's writers; second merge (failing ship): F1 (F1.9's rebuilding and F1.10's retries included), F5.6's backend parts, F6.2's writer, F8.1 and F8.3's deletions, F10.2, G2's rehearsal cases, F3.5's switch of the icon files to R2 | `backend/src/google/{storage,publish,snapshot,site_store,trailing_publish,year_epoch,icons}.py`, `backend/src/site/{home,noteworthy,match}.py`, `backend/src/data/{main,router,sweep,avatars}.py`, `backend/src/db_duckdb/main.py`, `backend/src/utils/**`, `backend/tests/test_rollover_rehearsal.py` | U7 |
 | U5 Pages | F5.4, F6.1, F6.2's and F6.3's page parts, F7.1, F8.1's reader removal, F8.2, F10.1, F12.1's footer, F13.6 (the page collector and its entry in `guards.test.mjs`), the API page's notice (F3.7) | `frontend/**` except `frontend/CLAUDE.md`, `frontend/tests/fallbacks.test.mjs`, `frontend/Dockerfile` and the `start` script | U7 |
@@ -604,7 +604,7 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
 - Rig: `make ship`'s second part runs three checks and judges the failure check by its start
   time; the Worker counts and their 90 s wait become a configuration rule; `make pause-cron` and
   `make resume-cron` read the job names from the sources table and also write and delete the
-  pause window; the mirror tools go; the location table builder gains a second source.
+  pause window; the mirror tools go; the location table builder places a team by TBA's city when FIRST has no address.
 - Documents: those of F9.1, the way back's, and the root `CLAUDE.md` sentence
   "`make ship-check` runs after it".
 
@@ -635,9 +635,9 @@ design as it stands; those to review 4, finding by finding:
 | Code 8: pieces without an owner | The way back table; F5.6, F5.7; U6, U8; `make test-deploy` over the whole rig |
 | Code 9, systems 9: a source with no record; the home-file repair state | "Sources and lateness"; a failed home write stops the cycle and the next cycle writes the home files (F1.4), so no repair state is kept |
 | Code 10: the starting commit | `97927ba`; the counts re-taken for the frontend |
-| Code 11, systems 6: job names; `RELEASE_COMMIT` on the job; one commit read; the rollover and icons; checks after going back; first-met event in an outage; `TBA_KEY` | The sources table's job column; F5.1; F12.1; F3.5; main "How failures are seen"; F2.1; F9.1 |
+| Code 11, systems 6: job names; `RELEASE_COMMIT` on the job; one commit read; the rollover and icons; checks after going back; first-met event in an outage; `TBA_KEY` | The sources table's job column; F5.1; F12.1; F3.5; the requirements file's "How failures are seen"; F2.1; F9.1 |
 | Code, "what the rollback holds that the aim does not need" | The release list, `ship_seconds`, the stale-page definition, F12.3's test and F8.4 are gone |
-| Systems 4: the site built after the roll; outages | The ship builds both halves first; main "Measured time" says what each outage does |
+| Systems 4: the site built after the roll; outages | The ship builds both halves first; the requirements file's "Measured time" says what each outage does |
 | Systems 5: decommissioning step 2 and the commands | `deploy.sh proxy`, one checked upload; `--project` on every command; expected answers as read |
 | Systems 7: `paused-too-long` and the start-up calibration | Both deleted; the Cloud Run belief stated with what follows if wrong |
 | Systems 8: the uptime check and the failure record in the state table | The failure record's row, now naming Sentry's uptime monitor |
