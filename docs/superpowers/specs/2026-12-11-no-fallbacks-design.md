@@ -13,13 +13,15 @@ clients or old data during a transition; C1 to C15). This design does seven thin
 - it retires the old frontend service in Google Cloud and the blob addresses, two addresses
   that serve Google's storage to outside readers;
 - it records the git commit of every release, so that a rollback is an ordinary revert and ship;
-- it sends every error, from the server, the ships and the pages, to one outside service,
-  Sentry, where a person is told and an agent can read the detail;
+- it sends every error, from the server, the ships, the pages and the GitHub workflows, to
+  one outside service, Sentry, where a person is told and an agent can read the detail;
 - it makes work that never ran visible;
 - it adds guards so that coding agents, who make almost every change here, stop adding new
   fallbacks.
 
-Nothing here is built. The work starts from `cph-staging` at `97927ba`. Requirements are
+Nothing here is built. The work starts from `cph-staging` at `97927ba`; the branch has since
+moved to `5ff8a66` (Mon 12-14), which changed only documents, the location tables and the
+weekly location workflow. Requirements are
 numbered: F1 to F13 fix and remove, G1 to G5 stop new fallbacks. The [Terms](#terms) section
 defines every other name used below.
 
@@ -37,8 +39,8 @@ the code as built, and how the reviews were answered.
 2. The exact wording of [the firm rule, the review lens and the brief line](#part-2-stopping-new-ones)
    (G4, G5), and of [the exception for error reports](#f13-errors-go-to-sentry) (F13.6) to the tenet, the owner's
    rule that a page reads only static files.
-3. [The operator's steps](#the-operators-steps), the things a person must do by hand, which
-   include creating the Sentry account.
+3. [The operator's steps](#the-operators-steps), the things done by hand. Yours are few:
+   the Sentry account and its token, two confirmations and one date.
 4. [The one open choice](#f11-what-fails-today-is-fixed-first): what to do with a California
    team that the location data cannot assign to NorCal or SoCal. It is asked only if the
    remade tables still leave one unassigned.
@@ -125,7 +127,9 @@ Sentry:
 - **Sentry** is the outside service that receives errors, on its free plan. A **Sentry
   error** is one event counted against that plan's 5,000 errors a month; a **Sentry log line**
   counts against its separate 5 GB of logs. **The uptime monitor** is Sentry's one monitor
-  that calls an address on a schedule and tells a person when it fails. **The page collector**
+  that calls an address on a schedule and tells a person when it fails. **The cron monitor**
+  is Sentry's one monitor that expects a job to report in on a schedule and tells a person
+  when it does not. **The page collector**
   is Sentry's program for browsers, running on the site's pages.
 
 Releases:
@@ -309,10 +313,12 @@ only for it go. The full table, piece by piece and reader by reader, is in the
   in Google's storage go with the decommissioning, one release later, so going back from the
   switch finds them. Retained site builds keep reading the copies in the site bucket.
 - **F3.7** **The blob addresses are retired.** After this work they would serve only files that
-  no longer change. The old one took one request in the seven days to Mon 12-14. How much the
-  newer one is used is not known: the Cloudflare token cannot read that zone's request
-  counts. So the notice and its date stand in for a measurement, and decommissioning step 7
-  shows who still asks before the Workers are deleted. The
+  no longer change, and almost nobody asks them now. The old one took one request in the
+  seven days to Mon 12-14. The Worker behind the newer one took 1,800 to 2,600 requests a day
+  while the site's pages still read through it; after the page-load work's ships of Thu 12-10
+  and Fri 12-11 that fell to 106, 18 and 2 on the three days to Mon 12-14 14:35 PT
+  (Cloudflare's count of the Worker's requests). A program that polled it would leave a
+  steady floor, and there is none: what remains is old open tabs running out. The
   seeing ship puts a notice in the API page's list of changes: the blob addresses stop
   updating with the failing ship and are removed on a date the owner names. The failing ship
   stops writing the unversioned copies. The decommissioning deletes the two Workers, their
@@ -347,9 +353,10 @@ it deletes.
 5. `gcloud run services delete statbotics-web-pp --region us-central1`. Irreversible.
 6. `gcloud artifacts packages delete statbotics-web-pp --repository statbotics --location
    us-central1` (five images). Irreversible.
-7. `wrangler tail statbotics-blob-proxy`, watched through one cycle, shows no request from a
-   page of the site, and the date in F3.7's notice has passed. Requests from outside programs
-   may still appear; the owner sees which before step 8 and decides whether to wait.
+7. Cloudflare's count of the blob Worker's requests for the last seven days is at or near
+   zero, as it was heading on Mon 12-14 (F3.7), and the date in F3.7's notice has passed. If
+   the count has risen, `wrangler tail statbotics-blob-proxy` shows who asks, and the owner
+   decides whether to wait.
 8. `deploy.sh blobs-retire` (added by U8: checked calls, nothing else) deletes the two blob
    Workers, their routes and the DNS records `blobs-statbotics` in both zones. Both names then
    stop resolving. They can be made again only from the git history.
@@ -451,9 +458,7 @@ requirements below are shaped by that.
 - **F13.5** **The uptime monitor** calls the failure check at the server's own `run.app`
   address every five minutes, waits up to 30 s, and alerts after two failures in a row. A
   ship's roll does not mail: the new revision answers within a minute, so at most one call
-  fails. The owner creates the monitor in Sentry's settings once, after the seeing ship, with
-  the values `DEPLOY.md` gives. Sentry's one cron monitor is not used: the uptime monitor
-  already covers every source.
+  fails. The coordinator creates the monitor after the seeing ship (F13.10).
 - **F13.6** **Pages.** The page collector reports two things: an error the page's code did not
   catch, and every status line a page shows, with the prepared file's path and the answer's
   status. The second is how a missing file is heard of from a real visitor. Four conditions:
@@ -487,10 +492,33 @@ requirements below are shaped by that.
 - **F13.8** **The API's proxy Worker.** An exception in `statbotics-proxy` reaches Sentry
   through Cloudflare's own export of Worker logs, which the coordinator turns on after the
   seeing ship. Cloudflare documents Sentry as a destination; it has not been tried here.
+- **F13.9** **GitHub workflows.** The repository has two: the weekly location workflow, which
+  remakes the location tables every Monday and merges its own change, and upstream's lint
+  check, which runs only for upstream's `master` and so never for the mirror's branch.
+  - Every workflow ends with a step that runs when an earlier step failed and sends a Sentry
+    error with the workflow's name, the failed step and a link to the run. A test fails on a
+    workflow file without that step, so a workflow added later is covered too.
+  - The weekly location workflow also reports in to Sentry's cron monitor when it starts and
+    when it finishes. Sentry alerts when a Monday passes without a run, which a failure step
+    can never report. That happens: GitHub stops a repository's scheduled workflows after 60
+    days without activity, and a fork's schedule can be switched off.
+  - The workflows read the address for reports from the rig's checked-in settings, so GitHub
+    gains no secret for this.
+- **F13.10** **The coordinator sets Sentry up, by one repeatable command.** Once the owner has
+  made the Sentry account and put its token in the Keychain, `make sentry-setup` creates, or
+  corrects when they exist: the two projects (one for the server, the rig and the workflows,
+  one for the pages), each set not to store visitors' network addresses; the uptime monitor
+  with F13.5's values; the cron monitor with the location workflow's schedule; and mail to
+  the owner on a new issue and on either monitor. The command prints what it found and what
+  it changed, and fails naming anything Sentry's interface would not let it set, which the
+  coordinator then reports to the owner. That Sentry's interface can create an uptime
+  monitor is seen in Sentry's own tooling, not in its published reference.
 
 The mirror keeps its own lateness rules and its small failure record. Sentry's paid plan
 would replace them with a cron monitor per job; the free plan has one, so the mirror's failure
-check does that work and the one uptime monitor watches it.
+check does that work and the one uptime monitor watches it. The one cron monitor goes to the
+weekly location workflow, the only scheduled work that runs outside the server, where the
+failure check cannot see it.
 
 ## Part 1: fixing and removing
 
@@ -637,9 +665,9 @@ fallback the code lacks.
   a team neither places fails the builder, naming it. The coordinator remakes both tables. The
   weekly location workflow has the two settings it needs: on Mon 12-14 the Actions secret
   `TBA_AUTH_KEY` was set (the server's key, which then has two homes), Actions may create pull
-  requests, and a run started by hand at 13:37 PT succeeded and opened pull request 96. That pull
-  request, open at 14:15 PT, updates both tables from FIRST and names neither team, so both
-  are still unplaced until the builder gains TBA's postal code.
+  requests, and a run started by hand succeeded. The workflow now tests and merges its own
+  change: its pull request 96 merged at 14:30 PT. The remade 2027 table still names neither
+  team, so both stay unplaced until the builder gains TBA's postal code.
 
 **The open choice, asked only if a team is still unplaced** after the remake. While one
 exists, the builder and the health check fail, and the seeing ship cannot pass its checks. Per
@@ -740,9 +768,10 @@ Each ship is a plain `make ship` with the checklist of `DEPLOY.md` §2.
    icon move's first check (F3.6); the operator's steps for Sentry and the private bucket; the
    one copy of the build archive (F12.5).
 2. The seeing ship turns on the seeing: failures are recorded, sent to Sentry and checked
-   at the end of the ship, and nothing yet behaves differently for a visitor. It carries F2, F4 (F4.6 included), F5 except F5.6's backend parts, F6.3's writers,
+   at the end of the ship, the workflows report to Sentry, and nothing yet behaves
+   differently for a visitor. It carries F2, F4 (F4.6 included), F5 except F5.6's backend parts, F6.3's writers,
    F9, F11.2, F12, F13, round 1 of G1's classification, G2 except its rehearsal cases, G3 to G5, and the
-   API page's notice (F3.7). Then the owner creates the uptime monitor, and the coordinator
+   API page's notice (F3.7). Then the coordinator creates the uptime monitor (F13.10) and
    sends one test error from the server, the rig, a page and the proxy Worker and reads each
    back from Sentry.
 3. The failing ship, once the record has seen one run of each scheduled source, makes a
@@ -764,10 +793,11 @@ forward or goes back.
 Each is in its requirement; this is the list in order.
 
 - Before the seeing ship:
-  - The owner creates a Sentry organisation on the free plan with two projects, one for the
-    server and the rig and one for the pages, sets each not to store visitors' network
-    addresses, and gives the coordinator each project's address for reports. The owner puts one Sentry token in the Keychain as
-    `SENTRY_AUTH_TOKEN` (F13.7).
+  - The owner creates a Sentry organisation on the free plan and one token for it, and puts
+    the token in the Keychain as `SENTRY_AUTH_TOKEN` (`make secret-set SCOPE=statbotics
+    NAME=SENTRY_AUTH_TOKEN` in `~/agents/control`). That is all the owner does in Sentry.
+  - The coordinator runs `make sentry-setup` (F13.10) and checks the two addresses for
+    reports into the rig's settings.
   - `make private-bucket` creates the private bucket with the Cloudflare token already held.
     The owner confirms in Cloudflare's R2 settings that the server's R2 key covers the new
     bucket, and widens it if the key names its buckets. Whether it does is not known.
@@ -775,7 +805,8 @@ Each is in its requirement; this is the list in order.
   - The owner confirms the server's key for The Blue Alliance is not the one in the source
     (F5.5).
   - The owner names the date for the blob addresses' notice (F3.7).
-- After the seeing ship: the owner creates the uptime monitor (F13.5). The coordinator turns
+- After the seeing ship: the coordinator runs `make sentry-setup` again, which now creates
+  the uptime monitor, since the failure check exists (F13.5). The coordinator turns
   on the export of the proxy Worker's logs to Sentry (F13.8); if Cloudflare allows that only
   in its dashboard, the owner does it.
 - After the failing ship: `make cleanup-policy`, which applies the image cleanup policy
@@ -789,7 +820,9 @@ Each is in its requirement; this is the list in order.
   alerts when the month's Sentry errors are spent; Sentry's uptime monitor offers a five-minute
   interval, a 30 s wait (one page of its documentation says 10 s) and an alert after two
   failures; Sentry's program for browsers can load after the page and keep earlier errors;
-  Cloudflare exports Worker logs to Sentry; R2 allows one write a second to one object; the
+  Cloudflare exports Worker logs to Sentry; Sentry's interface lets one command create the
+  projects, their settings and both monitors; a job reports in to the cron monitor with the
+  address for reports alone; R2 allows one write a second to one object; the
   Cloudflare token can read and write objects in a private bucket fast enough for the build
   archive. Not known: how many visitors the site has, so the page collector's share starts at
   all browsers and is lowered if a month's use shows the need. Seen: a merge takes seconds,
