@@ -414,8 +414,12 @@ checked in at `scripts/data/ca_zcta_2020.csv` (remade by
 `src/data/locations/evidence/{year}/`; `--from-evidence` remakes a table
 without fetching, and the tests check the committed tables equal that remake
 byte for byte. An answer of an unknown shape raises `ShapeError` and nothing
-is written. The weekly workflow `.github/workflows/location-tables.yml` opens
-a pull request when a live season's table would change. The running mirror
+is written. The weekly workflow `.github/workflows/location-tables.yml`
+(Mondays 06:17 PT) remakes the live seasons' tables and, when one would
+change, runs the location tests and merges the change into `cph-staging`
+itself, through a pull request titled "Location tables changed at FIRST" that
+nobody reviews. It does not ship: the new table reaches the site at the next
+`make ship`. Only a failed run needs a person. The running mirror
 only reads the tables (`src/data/locations.py`); there is no table, so no
 half, before 2026.
 
