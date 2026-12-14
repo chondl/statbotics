@@ -1,14 +1,23 @@
 # Weekly check of the location tables (NorCal / SoCal halves and event
 # coordinates). Reruns backend/scripts/make_location_tables.py for the live
-# seasons and opens a pull request when a table would change: a team or an
-# event added since the table was made. The answers the script read are kept
-# beside the tables; they change every week (fetch dates), so they ride along
-# only when a table changes.
+# seasons. When a table would change (a team or an event added since the table
+# was made), it runs the location tests on the remade tables and, if they pass,
+# merges the change into cph-staging through a pull request it opens and merges
+# itself. Nobody reviews that pull request. The merged table reaches the site
+# at the next `make ship`; this workflow does not ship.
 #
-# One-time repository setup: scheduled workflows are off on a fork until
-# switched on (Actions tab); "Allow GitHub Actions to create and approve pull
-# requests" on (Settings > Actions > General); the secret TBA_AUTH_KEY (a read
-# key for The Blue Alliance, which lists the mirror's events).
+# The answers the script read are kept beside the tables; they change every
+# week (fetch dates), so they ride along only when a table changes.
+#
+# A failed run is the only thing that needs a person: the script refused a
+# reshaped answer, a test failed on the remade tables, or the merge was refused.
+# GitHub mails a failed scheduled run to whoever last changed the schedule line.
+#
+# One-time repository setup (done Mon 2026-12-14): scheduled workflows on (they
+# are off on a fork until switched on in the Actions tab); "Allow GitHub Actions
+# to create and approve pull requests" on (Settings > Actions > General); the
+# secret TBA_AUTH_KEY (a read key for The Blue Alliance, which lists the
+# mirror's events).
 name: Location tables
 
 on:
@@ -28,6 +37,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
       - name: Remake the live seasons' tables
         env:
           TBA_AUTH_KEY: ${{ secrets.TBA_AUTH_KEY }}
@@ -42,7 +53,14 @@ jobs:
             echo "changed=true" >> "$GITHUB_OUTPUT"
             git diff --stat -- backend/src/data/locations/
           fi
+      - name: Test the remade tables
+        if: steps.diff.outputs.changed == 'true'
+        working-directory: backend
+        run: |
+          python -m pip install --quiet -r requirements.txt pytest httpx==0.24.1
+          python -m pytest tests/test_location_tables.py tests/test_locations.py -q
       - name: Open a pull request
+        id: pr
         if: steps.diff.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v6
         with:
@@ -53,5 +71,11 @@ jobs:
           title: "Location tables changed at FIRST"
           body: |
             The weekly run of `backend/scripts/make_location_tables.py --live`
-            found a team or event added or moved. Merge, then ship, for the
-            mirror to use the new table.
+            found a team or event added or moved. The location tests passed on
+            the remade tables, and the workflow merges this pull request
+            itself. The mirror uses the new table after the next `make ship`.
+      - name: Merge the pull request
+        if: steps.diff.outputs.changed == 'true' && steps.pr.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr merge "${{ steps.pr.outputs.pull-request-number }}" --repo "${{ github.repository }}" --merge --delete-branch
