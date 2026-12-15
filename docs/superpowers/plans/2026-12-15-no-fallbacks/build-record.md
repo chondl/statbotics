@@ -283,3 +283,95 @@ https://api-statbotics.popcornpenguins.com --ran-since 2026-12-15T10:20:56Z --so
 - `make sentry-usage`: `statbotics-server: 3 of 5,000`, `statbotics-pages: 1 of 5,000`, `all
   projects: 4 of 5,000`.
 - Uptime monitor 11280040 since its creation: 15 successes, 0 failures.
+
+## After the failing ship
+
+The failing ship: PR 100 merged, `make ship` started 2026-12-15T11:56:09Z (Tue 12-15 03:56 PT;
+this is `T2`), release `cd1e48e790af`, ship log `20261215T115609Z-cd1e48e790af.log`: `ship:
+live in 231 s`, `commit: cd1e48e790af on the server and the pages`, `check-prepared: ok (10072
+files)`, `failure-check: ok`, `ship: ok`. Commands below run as `make -C
+docs/superpowers/rig/deploy <target>` from the deploy checkout.
+
+### DEPLOY.md §2, the items after the ship
+
+- Tue 12-15 04:05 PT, `make site-route-show`: `statbotics.popcornpenguins.com/* ->
+  statbotics-site`.
+- Tue 12-15 04:05 PT, `make smoke`: `OK: 10/10 checks passed` (index cycle
+  2026-12-15T12:00:30Z, a cycle after `T2`).
+- Tue 12-15 04:05 PT, `make verify-web`: site, API and legacy API 200; legacy site `301 ->
+  https://statbotics.popcornpenguins.com/teams?x=1`.
+- Tue 12-15 04:05 PT, `make verify-trailing` (2026, 2026mmr; its tool changed in this ship):
+  file and API agree (Completed, 32 teams, 40 matches), `OK`.
+- Tue 12-15 04:06 PT, the code-live check (curl of the live API): the eleven removed paths of
+  `test_site_routes.py` (`/v3/site/` and the ten page routes) and `/v3/site/ping/event/…`
+  (2027casf, 2026cancmp) answer 404; `/v3/site/upcoming_matches?country=USA&elim=qual&limit=5`
+  and `/v3/site/noteworthy_matches/2027?district=fim` answer 200; `/v3/team/254`,
+  `/v3/event/2026cancmp`, `/v3/team_year/254/2026`, `/v3/matches?event=2026cancmp&limit=5`
+  answer 200; `api-statbotics.iterativerefinement.com/v3/team/254` 200; `/info`
+  `RELEASE_COMMIT` `cd1e48e790af740a163de1a529a835a5980c79b1`; `/v3/data/failures` 200
+  `{"ok":true,…,"failing":[],"standing":[]}`.
+
+### Step 28
+
+- Tue 12-15 04:06 PT, `make cleanup-policy`: `Updated repository [statbotics]. Dry run is
+  disabled.`, exit 0.
+- Tue 12-15 04:06 PT, `make run-job SOURCE=job-icon-update` (12:06:13Z); `failure_check.py
+  --ran-since 2026-12-15T11:56:09Z --sources job-icon-update` repeated every 30 s: at 04:08 PT
+  `job-icon-update: last finished 2026-12-15T12:08:28Z`, `ran-since: ok`, exit 0, first try of
+  the job. Log: `ICONS 2026 … written=0 sheets=0 failed=0`, `ICONS 2027 … written=1 sheets=1
+  failed=0`, `ICON SHEETS built for [], deleted 1 unnamed`. No failure recorded, no Sentry
+  error.
+- The ship log holds `check-prepared: ok (10072 files)`.
+
+### The browser check (playwright-cli)
+
+- Tue 12-15 04:07 PT: `/`, `/teams`, `/events`, `/team/254`, `/team/254/2026`,
+  `/event/2026cancmp`, `/match/2026cancmp_qm10`, `/event/2019casj`, `/compare` with 254 and
+  1678 chosen in the picker, the search box (`Cheesy` finds `254 | The Cheesy Poofs`; `Silicon
+  Valley` lists 24 events, Enter opens `/event/2026casnv`) and the API page `/docs/api`. Each
+  draws its data, none shows "Could not load this page's data" or "Could not update this
+  page's data", each footer ends `Release cd1e48e790af`, no request goes to
+  `api-statbotics.popcornpenguins.com`.
+- Console errors: only `Failed to load resource: 404` for the live copy of a settled
+  trailing-season event (`live/event/2026cancmp.bin`, `live/event/2026casnv.bin`), the probe's
+  designed miss before the index read (check-prepared asserts the same 404). `/api` is not a
+  page of the site (404); the API page is `/docs/api`.
+- Tue 12-15 04:08 PT, the status line on purpose: `hist/3/event/2018casj.bin` answered 404 by
+  browser routing for one load of `/event/2018casj`; the page shows "Could not load this
+  page's data"; the report was sent (Sentry answered 200). `make sentry-recent MIN=15` at
+  04:09 PT: `Tue 12-15 04:08 PT statbotics-pages cd1e48e790af send (1)`; its event: message
+  `status line: event/2018casj`, tags `path: event/2018casj`, `status: 404`, release
+  `cd1e48e…`. The issue's title is `send` (the synthetic frame's function), not the message.
+
+### The watch
+
+- Ticks after `T2` finished 12:00, 12:05 and 12:10 UTC (`tick` last finished advanced
+  12:05:04Z to 12:10:08Z at 04:10 PT). At 04:10 PT `make failure-check`: `failure-check: ok`;
+  `/info` `FAILURES`: every source `failures: []`, `notes: []`; `make sentry-recent MIN=16`:
+  only the report above.
+- Tue 12-15 04:10 PT, `make reprocess-curr-year`: `{"status":"success"}`, `HTTP 200`;
+  `cycle-current: last finished 2026-12-15T12:12:37Z`, `ran-since: ok`; the index's cycle moved
+  from 2026-12-15T12:00:30Z to 2026-12-15T12:12:35Z.
+- Tue 12-15 04:13 PT, `make check-prepared`, twice: `MISS
+  https://data-statbotics.popcornpenguins.com/icon_sheets/2027/7000.860ca6b648c9.webp: answers
+  404, want 200`, `check-prepared: 1 misses`, exit 2. Cause, read-only: the 04:08 icon job
+  wrote a new sheet `icon_sheets/2027/7000.dcf7e881a6d8.webp` (200) and the new index at the
+  fixed address `icon_sheets/2027/7000.bin`, then `gc_sheets` deleted the old sheet (created
+  Sat 12-12, past the 48 h grace measured from its creation). Cloudflare's edge still serves
+  the old index (`max-age=86400`, `age: 50749`, `cf-cache-status: HIT`, naming
+  `7000.860ca6b648c9`); a past-the-cache read of the index names `7000.dcf7e881a6d8`. A plain
+  GET of the old sheet still answers 200 from the edge's cache (`HIT`, `age: 259229`); HEAD and
+  a past-the-cache GET answer 404. `gc_sheets` is unchanged by this ship (since `6f6e14a`,
+  Sat 12-12); the icon job reading and writing R2 is not the cause.
+- Tue 12-15 04:14 PT: `make failure-check`: `failure-check: ok`; `/info` `FAILURES`: every
+  source no failure (`cycle-current` 12:12:37Z); no trailing cycle since `T2`
+  (`TRAILING_STATUS` finished 2026-12-14T20:48:33Z).
+- `make sentry-usage`: `statbotics-server: 3 of 5,000`, `statbotics-pages: 2 of 5,000`, `all
+  projects: 5 of 5,000`. Uptime monitor 11280040 since `T2`: 3 successes, 0 failures. Cron
+  monitor `location-tables`: active, `ok`, last check-in 2026-12-15T11:30:48Z.
+
+### Gate to the one-address ship
+
+- `grep -l '^check-prepared: ok'` of both ship logs names both
+  (`20261215T102056Z-ae5987b6cd3a.log`, `20261215T115609Z-cd1e48e790af.log`); `tail -1` of each
+  reads `ship: ok`. The gate as worded is met; the check-prepared miss above stands open.
