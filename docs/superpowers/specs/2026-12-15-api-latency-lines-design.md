@@ -7,7 +7,7 @@ whenever the thread that serves requests stops answering. The owner chose to sen
 to Sentry on Tue 12-15, "so we have a single source of truth for the most important
 information". Every figure below comes from Cloud Run's request log for Sun 11-15 10:28 to
 Tue 12-15 10:39 PT (661,208 requests), analysed in
-[the API latency report](https://github.com/chondl/statbotics/blob/8bde989/docs/superpowers/research/2026-12-15-api-latency/api-latency.md). All times are
+[the API latency report](../research/2026-12-15-api-latency/api-latency.md). All times are
 Pacific.
 
 ## Terms
