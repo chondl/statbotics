@@ -14,7 +14,8 @@ Six changes to the mirror (the site at statbotics.popcornpenguins.com):
 3. **Events order.** The Events page puts the events you follow and the events near you
    first.
 4. **Records.** The record leaderboards designed in community round 1 (item 10) and
-   deferred on Thu 12-10 are built: a Records page with 18 boards.
+   deferred on Thu 12-10 are built: a Records page with 19 boards: the 18 of
+   that design and one new one, Most improved teams.
 5. **Smaller leftovers.** Eight small faults that the December work's own reports name as
    left open.
 
@@ -44,7 +45,9 @@ service: error reports to Sentry, and a team's robot photo from The Blue Allianc
 
 ## What you need to do
 
-1. **Approve this design.** Approval keeps the four degradations under
+1. **Approve this design.** Approval takes the recommended option of
+   [the choice for you](#a-choice-for-you-how-most-improved-teams-is-measured) unless you
+   name another, keeps the four degradations under
    [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep), and
    confirms one change to the no-fallbacks design: the list of each team's events is kept
    ([When it is built](#when-it-is-built)).
@@ -189,12 +192,12 @@ note is what the build follows, with the corrections in the details.
 tab of the Matches page. The 2026 tab downloads 166 KB.
 
 **The design.** A **Records** page, linked in the header between Matches and Misc and in
-the phone menu, with 18 boards:
+the phone menu, with 19 boards:
 
 | Board group | Boards |
 |---|---|
 | Match records | Highest scores, Highest combined scores, Highest losing scores, Highest auto scores, Highest teleop scores, Highest endgame scores (the six that exist), Biggest upsets, Biggest blowouts, Closest playoff finishes |
-| Team records | Best records, Win rate against expectation, Win streaks, Most matches played, EPA leaders |
+| Team records | Best records, Win rate against expectation, Win streaks, Most matches played, EPA leaders, Most improved teams |
 | Event and region records | Most unpredictable events, Best team of each region, Strongest countries, Districts against regionals |
 
 - **Opening Records shows the All records view:** one card per board, naming the board and
@@ -237,11 +240,17 @@ the phone menu, with 18 boards:
   16 entries of placeholder teams at district events, which the same rule covers; what
   those entries are has not been looked into.
 - **Minimum.** A team is on a team board only after 12 matches in the season.
+- **Most improved teams** ranks teams by how far they have climbed against all other
+  teams since the season began. It changes through the season as results arrive, and when
+  the season ends it is that season's final ranking. A row shows the team, its percentile
+  at the start and now ("6th to 89th"), its EPA at the start and now, and its improvement
+  score. How the score is worked out is the
+  [choice for you](#a-choice-for-you-how-most-improved-teams-is-measured) below.
 - **All time.** Best records, Win streaks and Most matches played have an All time entry
   at the top of the year list, ranking whole team histories since 2002; a win streak may
   run from one season into the next, and Best records asks for 100 matches there. Lifetime
   boards are what people praised on another site, and the mirror holds the data. The
-  other 15 boards rank numbers that differ from game to game and never offer it. A reader
+  other 16 boards rank numbers that differ from game to game and never offer it. A reader
   who opens All time downloads one file, about 150 KB by estimate; the pipeline rebuilds
   it from the seasons' team records whenever any season's results change, a corrected old
   result included.
@@ -317,6 +326,77 @@ a reader chose, the page says "No matches fit these filters." and not the box.
 The record files sit at their own addresses, outside each past season's set of files, so
 filling them does not rewrite the rest of a past season.
 
+## A choice for you: how Most improved teams is measured
+
+**What it is.** One number per team that says how much it improved from the start of the
+season to now, by which the board is ranked.
+
+**What the mirror holds.** For every team and season, the EPA the team started the season
+with (carried over from its earlier seasons and pulled toward the average) and its EPA
+now. From those, a team's **percentile** at the start and now can be worked out: the share
+of the season's teams it is ahead of. All figures below are 2026, for the 3,100 teams that
+played at least 12 matches.
+
+**Options.**
+
+- **EPA gained.** Now minus start, in points. In 2026 the average EPA rose from 39 to 61
+  as teams learned the game, and the spread between teams grew from 20 to 53 points, so
+  strong teams gain the most points whatever they do. The top ten is the season's best
+  teams: HighTide (4414) first, 114 to 357, though it went from the 99.5th percentile to
+  the 100th. This does not find improvement.
+- **Percentile points gained.** Now minus start, in percentiles. It finds real climbers:
+  the Mechameleons (9025) lead, 6th to 89th. But it counts every percentile the same, so
+  41st to 50th scores as much as 90th to 99th, and a team that starts near the top cannot
+  place however much it improves.
+- **Standing gained** (recommended). Each percentile is first turned into a **standing**:
+  how many standard deviations from the middle of the field that percentile sits on a
+  bell curve (50th is 0, 84th is +1, 98th is +2, 16th is -1). The score is standing now
+  minus standing at the start. A percentile near either end counts for more than one in
+  the middle, which is the weighting you described:
+
+  | Move | Score |
+  |---|---|
+  | 41st to 50th | +0.23 |
+  | 60th to 80th | +0.59 |
+  | 10th to 30th | +0.76 |
+  | 90th to 99th | +1.04 |
+  | 1st to 10th | +1.04 |
+
+  The 2026 top five under it:
+
+  | Team | Percentile, start to now | EPA, start to now | Score |
+  |---|---|---|---|
+  | 7725 PrepaTec - NUTS & VOLTS | 0.3 to 75 | 0.1 to 79.7 | +3.44 |
+  | 9025 Mechameleons | 6 to 89 | 14.1 to 130.3 | +2.80 |
+  | 10131 Royal Turtles | 26 to 97 | 24.2 to 199.8 | +2.56 |
+  | 8783 Apeiron | 0.4 to 43 | 1.6 to 36.9 | +2.50 |
+  | 8421 CRUSADERS | 1.3 to 57 | 6.9 to 48.6 | +2.39 |
+
+  For comparison, HighTide scores +0.69 and is 510th; team 6238 went from the 82nd to the
+  88th percentile, scores +0.29 and is 1,041st.
+
+**Three rules that go with any option.**
+
+- **Both percentiles are taken among the same teams:** the season's teams that have
+  played 12 matches so far. Early in a season that is a small field, and it grows.
+- **A team with no earlier season to start from is left out.** A rookie, or a team back
+  after a missed season, is given the same starting EPA as every other such team (23.7 in
+  2026, shared by 197 teams), which says nothing about where it was. Under Standing gained
+  the best 2026 rookie, Storm Surge (11415), would otherwise be 10th.
+- **A region filter narrows the rows, not the field.** Choosing California lists
+  California's most improved teams, each still measured against all teams.
+
+**What a reader sees under the recommendation.** The top of the board mixes teams that
+climbed out of the very bottom (0.4th to 43rd percentile) with teams that climbed into
+the top (26th to 97th), because both ends are weighted. If you want only climbs toward
+the top to count for more, say so: the score can be made one-sided, and the bottom
+climbers then drop down the board.
+
+**Recommendation.** Standing gained, with the three rules.
+
+**Not known.** How the board looks in the first weeks of a season, when few teams have 12
+matches; whether the starting EPA is held for every season back to 2002.
+
 ## 5. Smaller leftovers from the December work
 
 The build reports and designs of community round 1, display fixes, page-load performance
@@ -357,7 +437,7 @@ Two of these carry more than their line suggests:
   takes the leftover up again only if they do not.
 - *Help text that is live but that you have not approved* (the home page's two panels, the
   box at the top of the EPA blog post, five changed panels). Nothing to build; it waits
-  for your reading. The 18 Records help panels, whose text is each board's rule from the
+  for your reading. The 19 Records help panels, whose text is each board's rule from the
   design note, will join it.
 - *The simulation before an event uses end-of-event ranking-point strengths.* A change to
   the model, not a small fix.

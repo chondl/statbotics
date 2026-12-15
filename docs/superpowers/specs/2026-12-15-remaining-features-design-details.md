@@ -198,6 +198,16 @@ Corrections to the note:
   one is left out of Biggest upsets, Biggest blowouts and Closest playoff finishes.
 - The auto, teleop and endgame boards, and EPA leaders' parts, are offered only for a
   season that has a score breakdown.
+- A nineteenth board, Most improved teams, is added to the team boards; the note does not
+  have it. Its rule, under the design's recommended option: among the season's teams with
+  at least 12 season matches and a starting EPA that came from an earlier season (not the
+  default given to a rookie or a returning team), percentile at the start is the mid-rank
+  share of teams with a lower starting EPA (`epa.stats.start`), percentile now the same
+  for current EPA; each percentile, held between 0.05% and 99.95%, is turned into the
+  standard normal quantile; the score is the difference. Equal scores: higher EPA now
+  first. No Week filter, no All time, no Offseason. Region filters narrow the rows only.
+  Checked on 2026 data Tue 12-15: 3,100 teams with 12 matches, 197 at the default start
+  of 23.7; top three 7725 (+3.44), 9025 (+2.80), 10131 (+2.56).
 - Every board is computed in the pipeline. The note's plan to compute some in the browser
   from the 630 KB season file is dropped.
 
@@ -358,6 +368,7 @@ or a season's epoch.
 `highest-auto-scores`, `highest-teleop-scores`, `highest-endgame-scores`,
 `biggest-upsets`, `biggest-blowouts`, `closest-playoff-finishes`, `best-records`,
 `win-rate-against-expectation`, `win-streaks`, `most-matches-played`, `epa-leaders`,
+`most-improved-teams`,
 `most-unpredictable-events`, `best-team-of-each-region`, `strongest-countries`,
 `districts-against-regionals`. The list is fixed; a board renamed later keeps its old
 address as a redirect.
