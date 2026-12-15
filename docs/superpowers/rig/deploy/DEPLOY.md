@@ -98,7 +98,12 @@ earlier one failed:
 - `check-prepared`: `check_prepared.py` at the data address;
 - `failure-check`: `failure_check.py --since <the ship's start>`; a failure first
   recorded before the start, or a source already late before it, is printed
-  as standing and does not fail the ship.
+  as standing and does not fail the ship. A failure first recorded during the
+  ship fails it, even one that only repeats a known fault: a trailing cycle
+  that runs between the roll and the failure check records the season's
+  failing health checks anew, so `ship: failed (failure-check)` naming
+  `health-check-failed` of a season whose checks are known to fail is a true
+  line, not a failed release.
 
 The last line is `ship: ok`, or `ship: failed (<the failed steps or checks>)`
 with a non-zero exit. A failed check leaves the release live and the ship
@@ -253,7 +258,12 @@ maximum runtime 30 minutes each), the one scheduled work outside the server.
 Sentry's free plan accepts 5,000 errors a month and drops the rest until the
 month ends; the mirror's own limits keep within it (a standing failure costs one
 error, a route error at most 10 a day, a browser one report per error a day and
-5 per page load). The checklist above reads the month's use at every ship.
+5 per page load). A failure stays in its source's record for 7 days after it
+last occurred, beyond the time the failure check counts it, and a repeat within
+that time is a Sentry log line; so is a source the failure check finds failing
+again within 7 days of last finding it. A fault that keeps recurring at least
+once a week costs one Sentry error in all, however often it is met; one that
+recurs less often costs one each time, at most one a week. The checklist above reads the month's use at every ship.
 
 ## 3. Data rebuild flows
 

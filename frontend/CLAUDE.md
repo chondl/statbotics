@@ -98,6 +98,11 @@ Blue Alliance's API.
 The page collector (`src/api/errorReports.ts`) reports an error the page's code did not
 catch and every status line a page shows (`DataStatus` calls `reportStatusLine` with the
 file's path and the answer's status, `httpStatus` on `missing`, which the reader sets).
+A status line drawn elsewhere reports the same way: pass the read's own result to
+`DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file
+and status from `liveStatusLine`). An error a part of a page catches and replaces with its
+status line (the home page's `Contain`) goes through `reportCaughtError`, under the same
+limits.
 Before content is drawn only the keeper runs: an inline script of at most 400 bytes in every
 page's head (`_document.tsx`) that pushes uncaught errors to `window.__statbotics_errors`.
 `_app.tsx` starts the collector after the load event, once the page's first reads are done

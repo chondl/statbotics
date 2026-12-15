@@ -514,9 +514,14 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
 - **Sentry** (`src/failures/sentry.py`, `sentry-sdk`): `init()` runs at
   `main.py`'s import (and in `reprocess_year`); with `SENTRY_DSN` empty it
   starts nothing. A failure first recorded is a Sentry error; while it
-  stands, a log line; a note is always a log line. An error no route
-  catches goes through `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors
-  a day per distinct error per process. Every event loses its request (but
+  stands, a log line; a note is always a log line. A stored failure, and an
+  entry of `_alerted.json`, is kept for `RETAIN` (7 days) after it was last
+  seen, beyond its visibility, so a fault met only at the hourly probe or
+  once a cycle is still one Sentry error; the failure check and `/info`
+  judge by visibility alone. An error no route catches goes through
+  `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
+  and top frame per process (the text is left out, so a varying text cannot
+  make every call new). Every event loses its request (but
   the path), its user, the values of `TBA_AUTH_KEY` and the R2 keys, and any
   R2 storage host; frame variables are never collected. A send that fails is
   printed `sentry: not sent: …` and never fails a run.
