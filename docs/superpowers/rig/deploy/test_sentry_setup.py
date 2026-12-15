@@ -74,24 +74,42 @@ class FakeSentry:
         " (customer.json)",
         "GET organizations/{org}/stats_v2/ answers 400 {'detail': 'No projects available'} while"
         " there is no project (stats-month.json, stats-month-errors-by-project.json)",
+        # The first `make sentry-setup`, Tue 12-15 01:19 PT, read back with read-only calls
+        # (testdata/sentry/after-setup-*.json). Every write below was accepted on the free plan.
+        "POST teams/{org}/{team}/projects/ {'name', 'slug', 'platform', 'default_rules': false}"
+        " creates the project with one active key named Default, scrubIPAddresses false (the"
+        " setup's PUT then sets it true) and options['quotas:spike-protection-disabled'] false"
+        " (after-setup-project-*.json, after-setup-keys-server.json)",
+        "a new project gets two detectors of its own, type error ('Error Monitor') and"
+        " issue_stream ('Issue Stream'), projectId its id as a string (after-setup-detectors.json)",
+        "a new javascript project starts with browser-extensions, web-crawlers and"
+        " filtered-transaction active and legacy-browsers active as the list of LEGACY_BROWSERS;"
+        " a python project with only filtered-transaction (after-setup-filters-*.json)",
+        "PUT projects/{org}/{slug}/ {'scrubIPAddresses': true} is accepted",
+        "key['dsn']['public'] is the DSN (after-setup-keys-server.json)",
+        "POST organizations/{org}/monitors/ creates the cron monitor (id a UUID, no 'type' in the"
+        " answer, config gains failure_issue_threshold and recovery_threshold null) and a"
+        " detector of type monitor_check_in_failure named as the monitor in its project"
+        " (after-setup-monitors.json, after-setup-detectors.json)",
+        "POST organizations/{org}/workflows/ with the shape the setup sends is accepted and GET"
+        " shows it back with ids added (after-setup-workflows.json); the email action reads"
+        " {'targetType': 'user', 'targetIdentifier': member.user.id}",
+        "GET organizations/{org}/events/?dataset=errors answers {'data': [], 'meta': {...}}"
+        " when nothing was seen (after-setup-events-recent.json)",
     ]
     BELIEVED = [
-        # From Sentry's documentation and its own tooling; no creation call was made.
-        "POST teams/{org}/{team}/projects/ creates a project (201) with a default active key,"
-        " scrubIPAddresses false, options['quotas:spike-protection-disabled'] false, and the"
-        " inbound filters listed inactive",
-        "PUT projects/{org}/{slug}/ sets platform and scrubIPAddresses",
-        "POST organizations/{org}/spike-protections/ {'projects': [slug]} switches it on",
-        "GET/PUT projects/{org}/{slug}/filters/[{id}/]: {'active': true}, legacy-browsers by"
-        " {'subfilters': [...]}, after which its 'active' is the list",
-        "GET/POST projects/{org}/{slug}/keys/: key['dsn']['public'] is the DSN",
-        "POST organizations/{org}/monitors/ creates a cron monitor and a detector of type"
-        " monitor_check_in_failure named as the monitor in its project; PUT .../monitors/{slug}/",
+        # From Sentry's documentation and its own tooling; not yet called for real.
+        "POST organizations/{org}/spike-protections/ {'projects': [slug]} switches it on"
+        " (never needed: new projects have it on)",
+        "PUT projects/{org}/{slug}/filters/{id}/: {'active': true}, legacy-browsers by"
+        " {'subfilters': [...]} (never needed: the pages project starts with them on)",
+        "POST projects/{org}/{slug}/keys/ (never needed: each project has its Default key)",
+        "PUT organizations/{org}/monitors/{slug}/ changes the cron monitor",
         "POST organizations/{org}/detectors/ with type uptime_domain_failure creates the uptime"
         " monitor; GET shows dataSources[0].queryObj and config; PUT .../detectors/{id}/",
-        "POST organizations/{org}/workflows/, PUT .../workflows/{id}/ with the shape GET shows",
-        "a detector's projectId is its project's id as the project answer gives it (a string)",
-        "an email action {'targetType': 'user', 'targetIdentifier': member.user.id} mails that member",
+        "PUT organizations/{org}/workflows/{id}/ with the shape GET shows",
+        "a workflow linked to the issue stream detectors mails on a new issue in either project"
+        " (read back at the first test errors, plan step 18)",
         "stats_v2 with groupBy=project&groupBy=outcome answers groups of {'by': {'project': id,"
         " 'outcome'}, 'totals': {'sum(quantity)': n}}",
         "GET organizations/{org}/events/?dataset=errors answers {'data': [{'title', 'project',"
@@ -127,18 +145,30 @@ class FakeSentry:
         p = {"id": pid, "slug": slug, "name": slug, "platform": platform,
              "scrubIPAddresses": False, "options": {"quotas:spike-protection-disabled": False}}
         self.projects[slug] = p
-        self.keys[slug] = [{"id": "k" + pid, "name": "Default", "isActive": True,
+        self.keys[slug] = [{"id": "k" + pid, "name": "Default", "label": "Default", "isActive": True,
                             "dsn": {"public": f"https://{pid[-8:]}abc@o1.ingest.us.sentry.io/{pid}"}}]
-        self.filters[slug] = [{"id": i, "active": False} for i in
-                              ("browser-extensions", "localhost", "filtered-transaction",
-                               "web-crawlers", "legacy-browsers")]
+        # As after-setup-filters-*.json: a javascript project starts with the crawler,
+        # extension and old-browser filters on, a python one with only filtered-transaction.
+        js = platform == "javascript"
+        self.filters[slug] = [
+            {"id": "browser-extensions", "active": js},
+            {"id": "filtered-transaction", "active": True},
+            {"id": "legacy-browsers", "active": list(ss.LEGACY_BROWSERS) if js else False},
+            {"id": "localhost", "active": False},
+            {"id": "web-crawlers", "active": js}]
+        # As after-setup-detectors.json: every project gets an error and an issue stream detector.
+        for dtype, dname in (("error", "Error Monitor"), ("issue_stream", "Issue Stream")):
+            self.detectors.append({"id": self.new_id(), "type": dtype, "name": dname, "projectId": pid,
+                                   "enabled": True, "workflowIds": [], "config": {}, "dataSources": None})
         return p
 
     def add_monitor(self, body: dict) -> dict:
         project = self.projects[body["project"]]
-        m = {"id": self.new_id(), "slug": body["slug"], "name": body["name"], "status": "active",
-             "type": body["type"], "project": {"slug": project["slug"], "id": project["id"]},
-             "config": copy.deepcopy(body["config"])}
+        m = {"id": "be126a8b-63b9-4615-92ef-" + self.new_id()[-12:], "slug": body["slug"],
+             "name": body["name"], "status": "active",
+             "project": {"slug": project["slug"], "id": project["id"]},
+             "config": {"failure_issue_threshold": None, "recovery_threshold": None,
+                        **copy.deepcopy(body["config"])}}
         self.monitors[m["slug"]] = m
         self.detectors.append({"id": self.new_id(), "type": "monitor_check_in_failure",
                                "name": m["name"], "projectId": project["id"], "enabled": True,
@@ -200,6 +230,7 @@ class FakeSentry:
         m = r(f"teams/{o}/([^/]+)/projects/", path)
         if method == "POST" and m:
             assert m.group(1) == self.org["teams"][0]["slug"]
+            assert body["default_rules"] is False, "a project is created without Sentry's default alert"
             if body["slug"] in self.projects:
                 return 409, {"detail": "A project with this slug already exists."}, "application/json"
             return 201, self.add_project(body["slug"], body["platform"]), "application/json"
@@ -328,21 +359,24 @@ class SetupTests(Base):
         self.assertEqual((server["platform"], pages["platform"]), ("python", "javascript"))
         self.assertTrue(server["scrubIPAddresses"] and pages["scrubIPAddresses"])
         active = {f["id"] for f in self.fake.filters["statbotics-pages"] if f["active"]}
-        self.assertEqual(active, {"web-crawlers", "browser-extensions", "legacy-browsers"})
-        self.assertFalse(any(f["active"] for f in self.fake.filters["statbotics-server"]))
+        self.assertLessEqual({"web-crawlers", "browser-extensions", "legacy-browsers"}, active)
+        self.assertFalse(any(f["active"] for f in self.fake.filters["statbotics-server"]
+                             if f["id"] in ss.PAGES_FILTERS))
         cron = self.fake.monitors["location-tables"]
         self.assertEqual(cron["project"]["slug"], "statbotics-server")
-        self.assertEqual(cron["config"], {"schedule_type": "crontab", "schedule": "17 14 * * 1",
-                                          "checkin_margin": 30, "max_runtime": 30, "timezone": "UTC"})
+        self.assertLessEqual({"schedule_type": "crontab", "schedule": "17 14 * * 1", "checkin_margin": 30,
+                              "max_runtime": 30, "timezone": "UTC"}.items(), cron["config"].items())
         [uptime] = [d for d in self.fake.detectors if d["type"] == "uptime_domain_failure"]
         self.assertEqual(uptime["projectId"], server["id"])
         q = uptime["dataSources"][0]["queryObj"]
         self.assertEqual((q["url"], q["intervalSeconds"], q["timeoutMs"]), (CHECK_URL, 300, 30000))
         self.assertEqual((uptime["config"]["downtimeThreshold"], uptime["config"]["recoveryThreshold"]), (2, 1))
         [mail] = [w for w in self.fake.workflows if w["name"] == ss.WORKFLOW_NAME]
-        stream = next(d["id"] for d in self.fake.detectors if d["type"] == "issue_stream")
+        streams = {d["id"] for d in self.fake.detectors if d["type"] == "issue_stream"}
+        self.assertEqual(len(streams), 3)  # the organisation's and each project's
         cron_detector = next(d["id"] for d in self.fake.detectors if d["type"] == "monitor_check_in_failure")
-        self.assertEqual(set(mail["detectorIds"]), {stream, uptime["id"], cron_detector})
+        self.assertEqual(set(mail["detectorIds"]), streams | {uptime["id"], cron_detector})
+        self.assertFalse(any(d["id"] in mail["detectorIds"] for d in self.fake.detectors if d["type"] == "error"))
         [action] = mail["actionFilters"][0]["actions"]
         self.assertEqual((action["type"], action["config"]["targetType"], action["config"]["targetIdentifier"]),
                          ("email", "user", "100002"))  # the organisation's one member (members.json)
@@ -419,6 +453,7 @@ class SetupTests(Base):
 
     def test_setup_a_refused_project_skips_what_depends_on_it(self):
         self.fake.refuse[("POST", f"teams/{ORG}/[^/]+/projects/")] = (403, {"detail": "Project limit"})
+        ss.write_setting(self.settings, "SENTRY_DSN_SERVER", "")
         code, out = self.setup()
         self.assertEqual(code, 1)
         self.assertIn("project statbotics-server: refused (403: Project limit)", out)
@@ -458,7 +493,7 @@ class SetupTests(Base):
                 if not made:
                     self.assertIn(f"uptime monitor: not created (the failure check answered {status})", out)
                     mail = next(w for w in self.fake.workflows if w["name"] == ss.WORKFLOW_NAME)
-                    self.assertEqual(len(mail["detectorIds"]), 2)  # issue stream and cron
+                    self.assertEqual(len(mail["detectorIds"]), 4)  # three issue streams and cron
         self.fake = FakeSentry()
         code, out = self.run_cmd("setup")
         self.assertIn("uptime monitor: not created (no --failure-check-url)", out)
@@ -476,6 +511,23 @@ class SetupTests(Base):
                     f"SENTRY_DSN_PAGES={pages}" if l.startswith("SENTRY_DSN_PAGES=") else l for l in before]
         self.assertEqual(after, expected)
         self.assertIn("SENTRY_DSN_SERVER: changed", out)
+
+    def test_the_fakes_world_after_setup_matches_the_real_one(self):
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        for slug, name in (("statbotics-pages", "pages"), ("statbotics-server", "server")):
+            real = {f["id"]: f["active"] for f in seen(f"after-setup-filters-{name}")["body"]}
+            self.assertEqual({f["id"]: f["active"] for f in self.fake.filters[slug]}, real, slug)
+        real_detectors = sorted((d["type"], d["name"], d["projectId"] is None)
+                                for d in seen("after-setup-detectors")["body"])
+        fake_detectors = sorted((d["type"], d["name"], d["projectId"] is None) for d in self.fake.detectors
+                                if d["type"] != "uptime_domain_failure")  # not made at the first setup
+        self.assertEqual(fake_detectors, real_detectors)
+        [real_monitor] = seen("after-setup-monitors")["body"]
+        self.assertEqual(self.fake.monitors["location-tables"]["config"], real_monitor["config"])
+        real_mail = next(w for w in seen("after-setup-workflows")["body"] if w["name"] == ss.WORKFLOW_NAME)
+        fake_mail = next(w for w in self.fake.workflows if w["name"] == ss.WORKFLOW_NAME)
+        self.assertEqual(len(fake_mail["detectorIds"]), len(real_mail["detectorIds"]) + 1)  # + uptime
 
     def test_a_missing_setting_fails_naming_it(self):
         with open(self.settings, "w") as f:

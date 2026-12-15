@@ -1,0 +1,72 @@
+{
+ "body": [
+  {
+   "browserSdk": {
+    "choices": [
+     [
+      "11.x",
+      "11.x"
+     ],
+     [
+      "10.x",
+      "10.x"
+     ],
+     [
+      "9.x",
+      "9.x"
+     ],
+     [
+      "8.x",
+      "8.x"
+     ],
+     [
+      "7.x",
+      "7.x"
+     ]
+    ]
+   },
+   "browserSdkVersion": "11.x",
+   "dateCreated": "2026-12-15T09:19:32.429545Z",
+   "dsn": {
+    "cdn": "https://js.sentry-cdn.com/00000000000000000000000000000000.min.js",
+    "crons": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/cron/___MONITOR_SLUG___/00000000000000000000000000000000/",
+    "csp": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/csp-report/?sentry_key=00000000000000000000000000000000",
+    "integration": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/integration/",
+    "minidump": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/minidump/?sentry_key=00000000000000000000000000000000",
+    "nel": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/nel/?sentry_key=00000000000000000000000000000000",
+    "otlp_logs": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/integration/otlp/v1/logs",
+    "otlp_traces": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/integration/otlp/v1/traces",
+    "playstation": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/playstation/?sentry_key=00000000000000000000000000000000",
+    "public": "https://person@example.com/4512604901081088",
+    "secret": "https://00000000000000000000000000000000:person@example.com/4512604901081088",
+    "security": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/security/?sentry_key=00000000000000000000000000000000",
+    "unreal": "https://o1000000000000001.ingest.us.sentry.io/api/4512604901081088/unreal/00000000000000000000000000000000/"
+   },
+   "dynamicSdkLoaderOptions": {
+    "hasDebug": false,
+    "hasFeedback": false,
+    "hasLogsAndMetrics": false,
+    "hasPerformance": true,
+    "hasReplay": true
+   },
+   "id": "00000000000000000000000000000000",
+   "isActive": true,
+   "label": "Default",
+   "name": "Default",
+   "projectId": 4512604901081088,
+   "public": "00000000000000000000000000000000",
+   "rateLimit": null,
+   "secret": "00000000000000000000000000000000"
+  }
+ ],
+ "headers": {
+  "content-length": "2088",
+  "content-type": "application/json",
+  "link": "<https://us.sentry.io/api/0/projects/christopher-hondl/statbotics-server/keys/?&cursor=6972937:0:1>; rel=\"previous\"; results=\"false\"; cursor=\"6972937:0:1\", <https://us.sentry.io/api/0/projects/christopher-hondl/statbotics-server/keys/?&cursor=6972937:10:0>; rel=\"next\"; results=\"false\"; cursor=\"6972937:10:0\"",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "39"
+ },
+ "request": "GET /api/0/projects/christopher-hondl/statbotics-server/keys/",
+ "status": 200
+}

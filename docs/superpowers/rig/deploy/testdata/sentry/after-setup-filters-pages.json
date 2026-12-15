@@ -1,0 +1,42 @@
+{
+ "body": [
+  {
+   "active": true,
+   "id": "browser-extensions"
+  },
+  {
+   "active": true,
+   "id": "filtered-transaction"
+  },
+  {
+   "active": [
+    "android",
+    "chrome",
+    "edge",
+    "firefox",
+    "ie",
+    "opera",
+    "opera_mini",
+    "safari"
+   ],
+   "id": "legacy-browsers"
+  },
+  {
+   "active": false,
+   "id": "localhost"
+  },
+  {
+   "active": true,
+   "id": "web-crawlers"
+  }
+ ],
+ "headers": {
+  "content-length": "264",
+  "content-type": "application/json",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "39"
+ },
+ "request": "GET /api/0/projects/christopher-hondl/statbotics-pages/filters/",
+ "status": 200
+}

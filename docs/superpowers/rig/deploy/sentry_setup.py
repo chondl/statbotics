@@ -50,8 +50,9 @@ USER_AGENT = "statbotics-rig/sentry-setup"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 PAGES_FILTERS = ("web-crawlers", "browser-extensions", "legacy-browsers")
-# legacy-browsers is set by its sub-filters, not `active` (Sentry's documentation).
-LEGACY_BROWSERS = ["chrome", "edge", "firefox", "ie", "opera", "opera_mini", "safari", "android"]
+# legacy-browsers is set by its sub-filters, not `active` (Sentry's documentation). The list
+# is the one a new javascript project starts with, in Sentry's order (seen Tue 12-15).
+LEGACY_BROWSERS = ["android", "chrome", "edge", "firefox", "ie", "opera", "opera_mini", "safari"]
 CRON_CONFIG = {"schedule_type": "crontab", "schedule": "17 14 * * 1", "checkin_margin": 30,
                "max_runtime": 30, "timezone": "UTC"}
 UPTIME_NAME = "statbotics failure check"
@@ -182,14 +183,14 @@ class Setup:
             sys.exit(f"sentry-setup: the organisation has {len(org['teams'])} teams, expected one")
         team = org["teams"][0]["slug"]
         server = self.project(self.s["SENTRY_PROJECT_SERVER"], "python", team, filters=())
-        self.project(self.s["SENTRY_PROJECT_PAGES"], "javascript", team, filters=PAGES_FILTERS)
+        pages = self.project(self.s["SENTRY_PROJECT_PAGES"], "javascript", team, filters=PAGES_FILTERS)
         if server is None:
             for item in (f"cron monitor {self.s['SENTRY_CRON_MONITOR']}", "uptime monitor", "alerts"):
                 self.r.item(item, f"not made (no project {self.s['SENTRY_PROJECT_SERVER']})")
             return
         self.cron(server)
         self.uptime(server, failure_check_url)
-        self.alerts(server)
+        self.alerts(server, pages)
 
     # -- projects ---------------------------------------------------------------------
     def project(self, slug: str, platform: str, team: str, filters: tuple):
@@ -198,7 +199,9 @@ class Setup:
         created = status == 404
         if created:
             if self.write(name, "POST", f"teams/{self.org}/{team}/projects/",
-                          {"name": slug, "slug": slug, "platform": platform}) is None:
+                          {"name": slug, "slug": slug, "platform": platform,
+                           # No default alert rule: the one alert is the workflow below.
+                           "default_rules": False}) is None:
                 return None
             self.r.item(name, "created")
             p = self.need(f"projects/{self.org}/{slug}/")
@@ -312,7 +315,9 @@ class Setup:
             self.r.item(name, f"changed ({', '.join(diff)})")
 
     # -- the alert ----------------------------------------------------------------------
-    def alerts(self, server: dict) -> None:
+    def alerts(self, server: dict, pages: dict | None) -> None:
+        """The workflow is linked to the organisation's issue stream, each project's own issue
+        stream (Sentry makes one with every project) and the server project's monitors."""
         name = "alerts"
         members = self.need(f"organizations/{self.org}/members/")
         if len(members) != 1:
@@ -321,14 +326,18 @@ class Setup:
             return
         user = members[0]["user"]["id"]
         detectors = self.need(f"organizations/{self.org}/detectors/")
-        stream = [d["id"] for d in detectors if d["type"] == "issue_stream" and d["projectId"] is None]
+        streams = []
+        for project_id, label in [(None, "all projects")] + [
+                (p["id"], p["slug"]) for p in (server, pages) if p is not None]:
+            found = [d["id"] for d in detectors if d["type"] == "issue_stream" and d["projectId"] == project_id]
+            if len(found) != 1:
+                self.r.refused.append(name)
+                self.r.item(name, f"refused ({len(found)} issue stream detectors for {label}, expected one)")
+                return
+            streams += found
         monitors = [d["id"] for d in detectors if d["projectId"] == server["id"]
                     and d["type"] in ("uptime_domain_failure", "monitor_check_in_failure")]
-        if len(stream) != 1:
-            self.r.refused.append(name)
-            self.r.item(name, f"refused ({len(stream)} issue stream detectors for all projects, expected one)")
-            return
-        wanted_ids = sorted(stream + monitors)
+        wanted_ids = sorted(streams + monitors)
         want = {
             "name": WORKFLOW_NAME, "enabled": True, "environment": None, "config": {"frequency": 0},
             "triggers": {"logicType": "any-short", "actions": [], "conditions": [
