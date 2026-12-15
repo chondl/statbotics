@@ -14,15 +14,25 @@ etag stored, so the next visit of the year re-detects the change and retries.
 Revalidation can therefore never update the stored cache while leaving
 published data (Parquet / DB / blobs) stale.
 
-Failure honesty: a path TBA did not answer is a note (``tba-unavailable``)
-and is listed in the response (status "error"). A reprocess that records a
-failure fails the sweep's run (job-tba-sweep) for the season, and one that
-raises goes up after the cursor moves on; either way the route answers 500.
-Archives are only persisted through tba_cache.persist().
+TBA's answers are read by the shared reader (src.tba.main, requirements F2),
+so an answer means the same here as in every other reader. A fault leaves
+the path's pickle and etag as they were, so the next visit of the season
+asks again: an outage or a 429 is a note naming the season (``unanswered``
+in the response); a 401 or 403 is the failure ``tba-rejected`` naming the
+season, and the visit asks nothing more; an answer it cannot read is
+``tba-unreadable``, kept as evidence. A 404 for a held path is ``tba-gone``
+naming the path (``gone`` in the response): its stored answer and all that
+was published from it stay, and the failure stands until TBA answers the
+path again or a person settles it (src/tba/settled_paths.json). A settled
+path is not asked, and every run clears the settled paths' failures.
+
+A run that recorded a failure answers 500 (``"failed": True``); notes alone
+answer 200. A reprocess that records a failure fails the sweep's run
+(job-tba-sweep) for the season, and one that raises goes up after the
+cursor moves on. Archives are only persisted through tba_cache.persist().
 """
 
 import os
-import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
 import src.data.main as data_main
@@ -95,39 +105,63 @@ def _advance(year: int, result: Dict[str, Any]) -> None:
     tba_cache.persist()  # cursor (global) + any dirty year archive
 
 
+def _unanswered(year: int, run: Any, fault: Any) -> None:
+    """Record a fault the way the shared reader does, naming the season
+    where the reader names an event: a note for an outage or a 429, the
+    failure ``tba-rejected`` for a refused key, and ``tba-unreadable`` (with
+    the answer kept as evidence) for one it cannot read."""
+    if isinstance(fault, tba_main.TBAUnreadable):
+        tba_main.record(fault)
+    elif fault.kind in failures.KINDS_NOTE:
+        run.note(fault.kind, str(year))
+    else:
+        run.fail(fault.kind, str(year))
+
+
 def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
     tba_cache.hydrate(year)
+    # A settled path's failure clears at the sweep's next run, whichever
+    # season it visits.
+    tba_main.clear_settled()
 
     result: Dict[str, Any] = {"status": "success", "year": year, "reprocessed": False}
     errors: List[str] = []
+    unanswered: List[str] = []
+    gone: List[str] = []
 
-    paths = tba_cache.manifest_paths(str(year))
-    if not paths:
+    held = tba_cache.manifest_paths(str(year))
+    if not held:
         # Cold year: no manifest means nothing to revalidate (a full-history
         # rebuild seeds it). The cursor still advances — one year per day.
         print(f"TBA sweep: no manifest for {year} (cold); skipping")
         result["status"] = "skipped"
         _advance(year, result)
     else:
+        paths = [url for url in held if url not in tba_main.SETTLED]
         changed: List[Tuple[str, Optional[str]]] = []
         for url in paths:  # SERIAL by design — see module docstring
             etag = tba_cache.stored_etag(url)
             try:
                 data, new_etag = tba_main._get_tba(url, etag)
-            except Exception:
-                # TBA did not answer this path (F2.1): a note, and the
-                # decision it informs stays as it was (its etag unrecorded,
-                # so the next visit of the season asks again).
-                traceback.print_exc()
-                run.note("tba-unavailable", str(year))
-                errors.append(url)
+            except tba_main.TBAFault as fault:
+                # TBA did not answer this path readably (F2.1, F2.3): the
+                # path's pickle and etag stay, so the next visit of the
+                # season asks again.
+                _unanswered(year, run, fault)
+                unanswered.append(url)
+                if isinstance(fault, tba_main.TBARejected):
+                    break  # the key is refused: so would every other path be
                 continue
+            if data is False:
+                # 404: TBA no longer has a path the mirror holds. Its pickle,
+                # its etag and all published from it stay (F2.2).
+                tba_main.gone(url)
+                gone.append(url)
+                continue
+            tba_main.answered_again(url)
             if data is True:
                 # 304: the stored pickle is still current.
                 tba_cache.record_not_modified(url, new_etag)
-            elif data is False:
-                # Non-200/304 from TBA: loud, but state untouched.
-                errors.append(url)
             elif dump_cache(os.path.join(tba_main.TBA_CACHE_DIR, url), data):
                 # 200: the pickle now holds the new data. Recording the etag
                 # is deferred until the reprocess lands (module docstring).
@@ -136,6 +170,8 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
                 errors.append(url)  # pickle write failed; etag not recorded
 
         result["checked"] = len(paths)
+        result["unanswered"] = unanswered
+        result["gone"] = gone
         result["changed"] = len(changed)
         result["changed_paths"] = [url for url, _ in changed]
         if changed:

@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 import requests
 
 import src.constants as constants
+import src.tba.main as tba_main
 from src import failures
 from src.constants import DISABLE_GCS
 from src.failures import sentry
@@ -506,7 +507,9 @@ def refresh_teams() -> Dict[str, Any]:
 def _refresh_teams_held() -> Dict[str, Any]:
     timer = Timer()
 
-    fresh_teams = load_teams_tba(cache=False)
+    # A fault is recorded under its own name (a refused key is tba-rejected),
+    # then fails the run: nothing is refreshed from an unanswered list.
+    fresh_teams = tba_main.recorded(lambda: load_teams_tba(cache=False))
     fresh_team_map: Dict[int, Team] = {t.team: t for t in fresh_teams}
     timer.print("Fetch TBA Teams")
 

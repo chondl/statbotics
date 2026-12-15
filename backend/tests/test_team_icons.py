@@ -272,6 +272,39 @@ def test_a_changed_avatar_rewrites_only_its_file(mirror):
     assert result["written"] == ["icons/2026/4000"]
 
 
+@pytest.mark.parametrize("code, kind", [(404, None), (401, "tba-rejected"), (403, "tba-rejected"), (503, None)])
+def test_an_error_answer_to_a_media_read_keeps_every_icon(
+    mirror, monkeypatch, tmp_path, failures_seen, code, kind
+):
+    """No error answer from TBA removes a published icon (the owner's
+    decision, Tue 2026-12-15); a refused key is a failure (tba-rejected).
+    The reads go through read_tba.get_media and tba_main.read_answer."""
+    from src import failures
+    from tests.fake_tba import FakeTBA as RepoFakeTBA
+
+    bucket = FakeBucket()
+    _run(bucket, _tba())
+    before = _icon_objects()
+
+    fake = RepoFakeTBA.install(monkeypatch, tmp_path)
+    for path in ("event/2026cascmp/team_media", "team/frc254/media/2026"):
+        fake.status(path, code)
+    for full in (False, True):
+        with failures.run("job-icon-update", long=True) as run:
+            avatars.update_icons(
+                2026,
+                event_keys=["2026cascmp"],
+                event_teams={4414, 2659, B_4414},
+                all_teams={4414, 2659, 254, B_4414},
+                full=full,
+                bucket=bucket,
+            )
+        assert _icon_objects() == before
+        assert run.failed is (kind is not None)
+    if kind is not None:
+        assert ("job-icon-update", "fail", kind, None) in failures_seen
+
+
 def test_full_fetch_sends_no_etag(mirror):
     bucket, tba = FakeBucket(), _tba()
     _run(bucket, tba)
