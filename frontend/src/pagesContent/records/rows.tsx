@@ -71,9 +71,14 @@ const teamHref = (team: number, year: Year) => (year === "all" ? `/team/${team}`
 
 // ---------- Match boards ----------
 
-// The phone row's value column is 44 px: a one-word header wider than that ("Combined")
-// may break with a hyphen rather than spill past the board's edge.
-const phoneHeader = (header: string) => (header === "Combined" ? "Com­bined" : header);
+// The phone row's value column is 44 px: a word of the header longer than six letters
+// ("Combined", "Endgame") may break with a hyphen (a soft hyphen in its middle) rather
+// than spill past the board's edge.
+const phoneHeader = (header: string) =>
+  header
+    .split(" ")
+    .map((w) => (w.length > 6 ? `${w.slice(0, Math.ceil(w.length / 2))}­${w.slice(Math.ceil(w.length / 2))}` : w))
+    .join(" ");
 
 export function MatchBoardRows({ board, rows, year }: { board: Board; rows: MatchRecord[]; year: Year }) {
   return (
