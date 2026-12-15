@@ -443,8 +443,10 @@ LOG_FIELDS = ["timestamp", "project", "severity", "message", "source"]
 
 
 def _log_rows(api: Sentry, org: str, minutes: int, query: str | None = None):
+    # Without HIGHEST_ACCURACY Sentry scans only part of the lines once there are many, and
+    # misses a rare one (seen Tue 12-15, when the proxy Worker's lines arrived).
     q = {"dataset": "logs", "field": LOG_FIELDS, "statsPeriod": f"{minutes}m", "project": "-1",
-         "sort": "-timestamp", "per_page": "100"}
+         "sort": "-timestamp", "per_page": "100", "sampling": "HIGHEST_ACCURACY"}
     if query is not None:
         q["query"] = query
     return api.call("GET", f"organizations/{org}/events/", query=q)

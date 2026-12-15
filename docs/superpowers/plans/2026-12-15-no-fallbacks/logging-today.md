@@ -34,7 +34,9 @@ The evidence:
 - **Delivery test.** `make sentry-test` sends a test error and a test log line from the
   server and the rig, all four with the same mark, then reads both log lines back from
   Sentry and fails if they do not arrive within five minutes. `make sentry-recent-logs`
-  prints recent log lines from every project.
+  prints recent log lines from every project. Both read with Sentry's most accurate
+  search: once the proxy Worker's lines arrived, a normal search scanned only part of the
+  lines and missed the few test lines among them.
 - **Lost lines are counted.** The server's module now counts and prints, once each, every
   error or log line the Sentry library drops: a failed send, a 429 answer, a line held back
   because of a rate limit, or a full queue. Before, a log line held back because of a rate

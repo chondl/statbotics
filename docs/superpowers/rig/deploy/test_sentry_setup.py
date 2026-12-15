@@ -114,6 +114,9 @@ class FakeSentry:
         " delaySeconds about 61): a read sooner finds nothing",
         "query=message:*TEXT* keeps the lines whose message holds TEXT; query=kind:test the"
         " lines with that attribute",
+        "once the proxy Worker's lines arrived (hundreds an hour), a read without"
+        " sampling=HIGHEST_ACCURACY answered meta.dataScanned 'partial' and no row for"
+        " query=kind:test; with it, 'full' and all seven test lines (Tue 12-15 07:47 PT)",
     ]
     BELIEVED = [
         # From Sentry's documentation and its own tooling; not yet called for real.
@@ -353,6 +356,10 @@ class FakeSentry:
         read = self.log_reads
         self.log_reads += 1
         assert query["project"] == ["-1"], "every project, as Sentry's own Logs page asks"
+        if query.get("sampling") != ["HIGHEST_ACCURACY"]:
+            # As Sentry answered once the proxy Worker's lines arrived: a partial scan
+            # that missed the rare lines asked for.
+            return {"data": [], "meta": {"dataset": "logs", "dataScanned": "partial"}}
         rows = [row for at, row in self.log_lines if at <= read]
         q = query.get("query", [""])[0]
         m = re.fullmatch(r"message:\*(.+)\*", q)
