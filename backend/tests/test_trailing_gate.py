@@ -95,7 +95,7 @@ class Rig:
         monkeypatch.setattr(
             data_tba,
             "get_event_matches_tba",
-            lambda year, key, time, etag, cache=False: ([], self.match_etag),
+            lambda year, key, time, etag, cache=False, end_time=None: ([], self.match_etag),
         )
         monkeypatch.setattr(
             data_tba,

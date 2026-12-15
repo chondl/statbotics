@@ -90,7 +90,7 @@ def process_year(objs: objs_type) -> objs_type:
         event_team_events_dict[team_event.event].append(team_event)
 
     team_matches_dict: Dict[int, List[Match]] = defaultdict(list)
-    for match in sorted(objs[4].values(), key=lambda m: m.time):
+    for match in sorted(objs[4].values(), key=lambda m: (m.time, m.key)):
         for team in match.get_red() + match.get_blue():
             team_matches_dict[team].append(match)
 

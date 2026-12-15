@@ -713,7 +713,7 @@ def test_close_drops_matchless_event_and_completes_no_elim_event(
     monkeypatch.setattr(
         data_tba,
         "get_event_matches_tba",
-        lambda year, key, time, etag, cache: (matches[key], None),
+        lambda year, key, time, etag, cache, end_time=None: (matches[key], None),
     )
     monkeypatch.setattr(
         data_tba, "get_event_teams_tba", lambda key, etag, cache: ([254, 1678], None)

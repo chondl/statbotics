@@ -18,10 +18,11 @@ from zoneinfo import available_timezones
 from src.data import trailing
 from src.data.invariants import Invariant, InvariantResult
 from src.data.utils import objs_type
-from src.db.models import Event
+from src.db.models import Event, Match
 from src.site.freshness import is_settled
 from src.tba.constants import VALID_DISTRICTS
-from src.types.enums import EventStatus, EventType, MatchStatus
+from src.tba.read_tba import match_frame, schedule_key
+from src.types.enums import CompLevel, EventStatus, EventType, MatchStatus
 
 MAX_EXAMPLES = 5
 
@@ -142,7 +143,7 @@ def epa_pre_elim_mismatch(objs: objs_type, year: int) -> Results:
     match was predicted from (by more than rounding)."""
     first_playoff: Dict[str, Optional[float]] = {}
     played_qual: Set[str] = set()
-    for m in sorted(objs[4].values(), key=lambda m: m.time or 0):
+    for m in sorted(objs[4].values(), key=lambda m: (m.time or 0, m.key)):
         if not m.elim:
             for team_str in m.epas or {}:
                 played_qual.add(f"{team_str}_{m.event}")
@@ -158,6 +159,40 @@ def epa_pre_elim_mismatch(objs: objs_type, year: int) -> Results:
         if abs((te.epa_pre_elim or 0) - pre) > 0.011:
             failing.append(key)
     return _result("epa_pre_elim_mismatch", failing)
+
+
+def match_order(objs: objs_type, year: int) -> Results:
+    """A match out of place in the season's order (``read_tba.match_times``):
+    placed outside its event's frame or its season, or, in the season's
+    order (time, then key), before a match its event's schedule puts ahead
+    of it (``schedule_key``). The examples are the matches. An event whose
+    dates are not calendar dates is framed by its season alone (and fails
+    ``event_without_valid_dates``)."""
+    by_event: Dict[str, List[Match]] = {}
+    for m in objs[4].values():
+        by_event.setdefault(m.event, []).append(m)
+    failing: List[str] = []
+    for key, matches in by_event.items():
+        event = objs[2].get(key)
+        start = None if event is None else _date(event.start_date)
+        end = None if event is None else _date(event.end_date)
+        if start is None or end is None:
+            first, last = match_frame(year, 0)
+        else:
+            first, last = match_frame(
+                year, calendar.timegm(start.timetuple()), calendar.timegm(end.timetuple())
+            )
+        previous = None
+        for m in sorted(matches, key=lambda m: (m.time or 0, m.key)):
+            place = schedule_key(
+                year, CompLevel(m.comp_level).value, m.set_number, m.match_number, m.key
+            )
+            if m.time is None or not first <= m.time <= last:
+                failing.append(m.key)
+            elif previous is not None and place < previous:
+                failing.append(m.key)
+            previous = place
+    return _result("match_order", failing)
 
 
 def unknown_district(objs: objs_type, year: int) -> Results:
@@ -224,6 +259,7 @@ INVARIANTS: List[Invariant] = [
     played_team_without_record,
     playoff_team_without_alliance,
     epa_pre_elim_mismatch,
+    match_order,
 ]
 
 # The checks of what TBA's event data names (F2.4, F6.3, F6.4), found by
