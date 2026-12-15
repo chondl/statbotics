@@ -167,14 +167,17 @@ def _send(event: Dict[str, Any], sender: Optional[Callable[[dict], None]] = None
         print(f"sentry: not sent: {type(e).__name__}")
 
 
-# Run lines this process sends in one UTC day at most: a normal day sends
-# about 600, an event day under 2,000; a loop that starts runs without end is
-# cut here (3,000 lines a day of about 1.1 KB billed is about 2% of the free
-# plan's 5 GB a month). Past it a line is printed, not sent, and counted in
-# RUN_LINES_HELD.
+# Start, finish and skip lines this process sends in one UTC day at most: a
+# normal day sends about 600, an event day under 2,000; a loop that starts
+# runs without end is cut here (3,000 lines a day of about 1.1 KB billed is
+# about 2% of the free plan's 5 GB a month). Progress lines have a ceiling of
+# their own, the setting RUN_PROGRESS_LINES_PER_DAY (1,500: one run open all
+# day sends 1,440), so a stuck run's progress lines never take a finish line's
+# place; together at most 4,500 run lines a day (about 5 MB). Past either a
+# line is printed, not sent, and counted in RUN_LINES_HELD.
 RUN_LINES_PER_DAY = 3000
 RUN_LINES_HELD = 0
-_run_line_day: Dict[str, int] = {}
+_run_line_day: Dict[Tuple[str, bool], int] = {}
 _run_line_lock = threading.Lock()
 # A run's last line waits this long at most for the SDK to send what it
 # holds, so the line leaves the process while Cloud Run still gives it CPU
@@ -189,24 +192,31 @@ def reset_run_lines() -> None:
         RUN_LINES_HELD = 0
 
 
-def run_line(message: str, attributes: Dict[str, Any]) -> bool:
+def run_line(message: str, attributes: Dict[str, Any], progress: bool = False) -> bool:
     """One run line: a Sentry log line at level info with structured
-    attributes, scrubbed like every report, under RUN_LINES_PER_DAY. False
-    when held back by the ceiling."""
+    attributes, scrubbed like every report, under RUN_LINES_PER_DAY, or, for a
+    progress line, under RUN_PROGRESS_LINES_PER_DAY. False when held back by
+    its ceiling."""
     global RUN_LINES_HELD
     from src import failures
 
+    if progress:
+        name, ceiling = "RUN_PROGRESS_LINES_PER_DAY", int(settings.tunable("RUN_PROGRESS_LINES_PER_DAY"))
+    else:
+        name, ceiling = "RUN_LINES_PER_DAY", RUN_LINES_PER_DAY
     day = failures.now().strftime("%Y-%m-%d")
     with _run_line_lock:
-        n = _run_line_day.get(day, 0) + 1
-        _run_line_day.clear()
-        _run_line_day[day] = n
-        held = n > RUN_LINES_PER_DAY
+        n = _run_line_day.get((day, progress), 0) + 1
+        for stale in [k for k in _run_line_day if k[0] != day]:
+            del _run_line_day[stale]
+        _run_line_day[(day, progress)] = n
+        held = n > ceiling
         if held:
             RUN_LINES_HELD += 1
     if held:
-        if n == RUN_LINES_PER_DAY + 1:
-            print(f"sentry: run lines past RUN_LINES_PER_DAY ({RUN_LINES_PER_DAY}) on {day}; held back")
+        if n == ceiling + 1:
+            what = "progress lines" if progress else "run lines"
+            print(f"sentry: {what} past {name} ({ceiling}) on {day}; held back")
         return False
     attrs = {"part": "pipeline", **attributes}
     attrs["release"] = settings.required("RELEASE_COMMIT")

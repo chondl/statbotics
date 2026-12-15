@@ -340,7 +340,8 @@ ticks included, and a run skipped because the pipeline lock was held sends one; 
 line carries the outcome, the time against the run's limit and what the run did
 ([the run lines design](../../specs/2026-12-15-pipeline-run-lines-design.md)). About 590
 lines and 0.5 MB a day, 0.3% of the free plan's 5 GB of log lines a month; one process sends
-at most 3,000 a day. `make runs` prints the last day's (`HOURS=` for another span) as a table
+at most 3,000 start, finish and skip lines and `RUN_PROGRESS_LINES_PER_DAY` (1,500) progress
+lines a day, so progress lines never take a finish line's place. `make runs` prints the last day's (`HOURS=` for another span) as a table
 per source; `make sentry-recent-logs` shows them line by line. A run that crosses a leading
 indicator's threshold (slow against its limit, memory near the container's limit, store
 retries, a blob collection backlog) records a note of that kind, a log line sent once while it
@@ -626,7 +627,9 @@ reprocess-year REFRESH_TBA=1` does), `SENTRY_ERRORS_PER_DAY` (10, the route-erro
 cap), `SENTRY_ERRORS_PER_RUN` (20, the most Sentry errors one run of the failure
 record sends; past it, log lines and one error saying how many were held),
 `RUN_PROGRESS_S` (60, the seconds between the progress lines of an open run; the run
-lines design) and `PUBLISH_READ_RETRY_S` (`5,10,20`). `K_REVISION` (empty) is
+lines design), `RUN_PROGRESS_LINES_PER_DAY` (1,500, the progress lines one process sends
+in a UTC day at most, apart from the 3,000 start, finish and skip lines; one run open all
+day sends 1,440) and `PUBLISH_READ_RETRY_S` (`5,10,20`). `K_REVISION` (empty) is
 set by Cloud Run itself in every instance (the revision's name, carried by the API
 latency lines as `revision`); nothing of ours sets it.
 

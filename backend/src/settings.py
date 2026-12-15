@@ -49,6 +49,10 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "SENTRY_ERRORS_PER_RUN": "20",
     # Seconds between the progress lines of an open run (the run lines design).
     "RUN_PROGRESS_S": "60",
+    # Progress lines one process sends in a UTC day at most, apart from the
+    # start, finish and skip lines' RUN_LINES_PER_DAY (one run open all day
+    # sends 1,440).
+    "RUN_PROGRESS_LINES_PER_DAY": "1500",
     # The API latency lines (docs/superpowers/specs/2026-12-15-api-latency-lines-design.md;
     # the evidence for each default is in DEPLOY.md §7). Set by the roll from ship.env.
     "API_SLOW_S": "1.0",

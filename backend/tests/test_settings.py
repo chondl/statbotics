@@ -153,6 +153,7 @@ def test_tunables_take_their_listed_defaults(monkeypatch):
         "SENTRY_ERRORS_PER_DAY": "10",
         "SENTRY_ERRORS_PER_RUN": "20",
         "RUN_PROGRESS_S": "60",
+        "RUN_PROGRESS_LINES_PER_DAY": "1500",
         "API_SLOW_S": "1.0",
         "API_SUMMARY_S": "300",
         "API_STALL_S": "5",

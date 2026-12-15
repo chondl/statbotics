@@ -594,6 +594,10 @@ class Run:
         # and while a progress line copies them from its own thread: the copy
         # is the run as it stood at one moment, never half of one change.
         self._lock = threading.Lock()
+        # Held while a progress line is built and handed to the SDK, and while
+        # ``_close`` sets the outcome (``_progress_line``). Taken before
+        # ``_lock``, never after it.
+        self._lines_lock = threading.Lock()
 
     def _add(self, entries: Dict[Tuple[str, Optional[str]], Dict[str, Any]], kind: str, subject: Optional[str]) -> None:
         at = iso(now())
@@ -760,7 +764,15 @@ class Run:
             self._trend(kind)
         self.closing = attrs
         self.stopped_by = None if stopped_by is None else type(stopped_by).__name__
+        # A progress line being handed to the SDK is let finish first, so the
+        # finish line follows it; a send that does not return within
+        # LINES_WAIT_S (a Sentry that does not take it) never holds the run.
+        took = self._lines_lock.acquire(timeout=LINES_WAIT_S)
         self.outcome = "stopped" if stopped_by is not None else ("failed" if self.failed else "ok")
+        if took:
+            self._lines_lock.release()
+        else:
+            print(f"RUN {self.source}: a progress line still in its send after {LINES_WAIT_S} s; the run closes")
 
     def _measure(self) -> Dict[str, Any]:
         """The run's time, the process's figures, the stores' and the work
@@ -786,7 +798,16 @@ class Run:
     def _progress_line(self) -> None:
         """A progress line: the finish line's attributes as the run stands,
         with ``event`` ``progress`` and ``outcome`` ``running``. It records
-        nothing: no note, no outcome."""
+        nothing: no note, no outcome. None once the run's outcome is set: it
+        is built and handed to the SDK under ``_lines_lock``, which ``_close``
+        takes to set the outcome, so no progress line follows the finish
+        line or says ``running`` of a closed run."""
+        with self._lines_lock:
+            if self.outcome is not None:
+                return
+            self._send_progress_line()
+
+    def _send_progress_line(self) -> None:
         measured = self._measure()
         with self._lock:
             failures_n = sum(int(e["count"]) for e in self.failures.values())
@@ -814,7 +835,7 @@ class Run:
         message = run_lines.progress_message(
             self.source, float(measured["duration_s"]), counted, self.season
         )
-        sentry.run_line(message, attrs)
+        sentry.run_line(message, attrs, progress=True)
 
     def _start_line(self) -> None:
         attrs: Dict[str, Any] = {
@@ -1069,6 +1090,11 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         open_runs.closed(id(r))
         figures.close_store_figures(r._store)
         _emit(lambda: r._finish_line(stopped_by), flush=True)
+
+
+# How long a closing run waits for a progress line being handed to the SDK
+# (``Run._close``); tests of a hung send set it small.
+LINES_WAIT_S: float = sentry.RUN_FLUSH_S
 
 
 # The wait between two progress lines; tests replace it to drive the interval

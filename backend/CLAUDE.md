@@ -748,7 +748,11 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   being sent (so a hung Sentry holds one thread); tests drive the interval
   through `failures._progress_wait`. Every line goes through
   `sentry.run_line` (`RUN_LINE_SENDER`, scrubbed, at most
-  `RUN_LINES_PER_DAY` = 3,000 a day per process) and `flush_run_lines`
+  `RUN_LINES_PER_DAY` = 3,000 start, finish and skip lines and the setting
+  `RUN_PROGRESS_LINES_PER_DAY` = 1,500 progress lines a day per process, so
+  progress never silences a finish line; a progress line is built under
+  `Run._lines_lock`, which `_close` takes, bounded by `LINES_WAIT_S`, to set
+  the outcome, so none follows the finish line) and `flush_run_lines`
   (at most `RUN_FLUSH_S` = 2 s, inside the request: Cloud Run gives the
   SDK's batching thread no CPU after the answer). A joined run sends none;
   a busy skip sends one through `failures.skipped(source)`. The message and
@@ -798,7 +802,8 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   toward the caller's `RUN_FLUSH_S`: against a hung Sentry no caller waits more
   than 2 s, and each sender keeps a fixed number of threads (one progress line in
   flight per process, one sender and one watchdog thread). The ceilings are
-  separate: `RUN_LINES_PER_DAY` (3,000) counts run lines only; `API_LINES_PER_DAY`
+  separate: `RUN_LINES_PER_DAY` (3,000) counts start, finish and skip lines only,
+  `RUN_PROGRESS_LINES_PER_DAY` (1,500) progress lines only; `API_LINES_PER_DAY`
   (5,000) slow-request lines only; `API_STALLS_PER_DAY` (100) stall pairs only;
   summary lines have no ceiling of their own, being at most one per route family
   and state per `API_SUMMARY_S`.

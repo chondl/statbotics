@@ -98,7 +98,13 @@ How it is kept from changing a run:
   with the start line's bound (2 seconds). While one progress line is being sent, in any run
   of the process, every other run's progress line is dropped, printed `sentry: not sent:
   progress line` and counted in `sentry_drops`, so at most one thread waits on Sentry.
-- **It counts towards the day's ceiling** of 3,000 run lines, like every run line.
+- **It has a ceiling of its own**, the setting `RUN_PROGRESS_LINES_PER_DAY` (default 1,500
+  a UTC day per process; one run open all day sends 1,440), apart from the 3,000 start,
+  finish and skip lines, so a stuck run's progress lines never take a finish line's place.
+  Past it a progress line is printed once and counted in `run_lines_held`.
+- **It never follows its run's finish line.** It is built and handed to the library under a
+  lock the closing run takes to set its outcome, and none is built once the outcome is set;
+  a send that does not return within 2 seconds does not hold the run.
 
 `make runs` reads the finish lines (`event:finish`), so it still prints one row per source,
 whatever the progress lines.
@@ -180,9 +186,11 @@ A TBA limit needs no new indicator: a 429 is already the note `tba-limited`.
   once more as the process ends.
 - **It holds no secret.** Every line is scrubbed as every report is (F13.3): no secret value,
   no storage host. A failure's subject is a season, an event key or a file's path.
-- **It cannot spend the allowance.** One process sends at most 3,000 run lines in a UTC day.
-  A normal day sends about 600 and an event day under 2,000; past the ceiling a line is printed
-  and counted in `run_lines_held`, which the next finish line carries.
+- **It cannot spend the allowance.** One process sends at most 3,000 start, finish and skip
+  lines and 1,500 progress lines in a UTC day: 4,500 lines, about 5 MB at the 1.1 KB a line
+  billed, 3% of the month's 5 GB. A normal day sends about 600 and an event day under 2,000;
+  past a ceiling a line is printed and counted in `run_lines_held`, which the next finish line
+  carries.
 
 ## What it costs
 

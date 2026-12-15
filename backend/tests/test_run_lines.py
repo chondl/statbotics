@@ -776,6 +776,7 @@ def test_a_progress_line_sentry_does_not_take_never_holds_a_run_nor_piles_up_thr
         run_lines.append(event)
 
     monkeypatch.setattr(sentry, "RUN_LINE_SENDER", sender)
+    monkeypatch.setattr(failures, "LINES_WAIT_S", 0.05)
     try:
         with failures.run("job-team-refresh", long=True):
             ticker.started()
@@ -808,15 +809,42 @@ def test_a_progress_line_sentry_does_not_take_never_holds_a_run_nor_piles_up_thr
             t.join(HANG_S)
 
 
-def test_progress_lines_count_toward_the_day_s_ceiling(run_lines, clock, ticker, monkeypatch):
-    monkeypatch.setattr(sentry, "RUN_LINES_PER_DAY", 3)
+def test_progress_lines_have_their_own_ceiling_and_never_silence_a_finish_line(
+    run_lines, clock, ticker, monkeypatch, capsys
+):
+    """A run open all day sends 1,440 progress lines; they count against
+    RUN_PROGRESS_LINES_PER_DAY alone, so the start and finish lines'
+    RUN_LINES_PER_DAY is left whole."""
+    monkeypatch.setattr(sentry, "RUN_LINES_PER_DAY", 2)
+    monkeypatch.setenv("RUN_PROGRESS_LINES_PER_DAY", "2")
     with failures.run("cycle-current", long=True):
         ticker.started()
-        for _ in range(3):
+        for _ in range(4):
             clock.t += 60
             ticker.tick()
-    assert [line["attributes"]["event"] for line in run_lines] == ["start", "progress", "progress"]
-    assert sentry.RUN_LINES_HELD == 2
+    events = [line["attributes"]["event"] for line in run_lines]
+    assert events == ["start", "progress", "progress", "finish"]
+    assert sentry.RUN_LINES_HELD == 2 and run_lines[-1]["attributes"]["run_lines_held"] == 2
+    assert capsys.readouterr().out.count("progress lines past RUN_PROGRESS_LINES_PER_DAY (2) on 2026-12-16") == 1
+    with failures.run("tick"):
+        pass
+    assert len(run_lines) == 4  # the start and finish lines' own ceiling still holds
+
+
+def test_the_progress_ceiling_default_lets_a_run_open_all_day_send_every_line():
+    from src import settings
+
+    assert int(settings.tunable("RUN_PROGRESS_LINES_PER_DAY")) >= 24 * 3600 // int(settings.tunable("RUN_PROGRESS_S"))
+
+
+def test_no_progress_line_is_sent_once_the_run_s_outcome_is_set(run_lines, clock, ticker):
+    """Review finding 8: a progress line built after ``_close`` would say
+    ``running`` of a closed run and follow its finish line."""
+    with failures.run("job-team-refresh", long=True) as run:
+        ticker.started()
+    assert run.outcome == "ok"
+    run._progress_line()
+    assert [line["attributes"]["event"] for line in run_lines] == ["start", "finish"]
 
 
 def test_figures_read_by_a_progress_line_are_never_half_of_one_change(run_lines, clock, ticker):
@@ -944,8 +972,9 @@ def test_a_flush_waiting_on_sentry_does_not_make_the_next_flusher_wait_beyond_it
     finally:
         release.set()
         first.join(HANG_S)
-    # Each flush is given what is left of its own bound.
-    assert 0 < calls[0] <= 0.05
+    # Each flush is given what is left of its own bound (0 on a machine slow
+    # enough to spend the bound before the lock is taken).
+    assert 0 <= calls[0] <= 0.05
 
 
 def test_drops_counted_from_many_threads_are_all_counted():
