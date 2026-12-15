@@ -1,5 +1,12 @@
 # What the mirror logs to Sentry today
 
+> **Built since (Tue 12-15):** the stream the owner chose, a log line at the start and at the
+> finish of every pipeline run, ticks included, on the branch `feat/pipeline-run-lines`; it
+> reaches production at the next ship. What each line carries, the leading indicators and the
+> cost as built (about 590 lines and 0.47 MB a day, 0.28% of the 5 GB) are in
+> [the run lines design](../../specs/2026-12-15-pipeline-run-lines-design.md). This page
+> describes the mirror before that ship.
+
 Sentry keeps two kinds of record for the mirror: **errors**, which open issues and send
 mail, and **log lines**, short timestamped messages read on Sentry's Logs page. The free
 plan allows 5,000 errors and 5 GB of log lines a month; the billing month starts on the
@@ -134,7 +141,7 @@ came to 495,543 bytes), because of the many attributes Cloudflare attaches.
 
 | Stream | Lines a day | Size a month | Share of 5 GB |
 |---|---|---|---|
-| Pipeline run start and finish, every source, ticks included | about 600 | about 7 MB | about 0.13% |
+| Pipeline run start and finish, every source, ticks included (**built**: see the note at the top) | about 600 | about 7 MB; 14 MB as built | about 0.13%; 0.28% as built |
 | Pipeline run start and finish, ticks left out | 10 to 100 | under 1.5 MB | under 0.03% |
 | One line per API request, from the server | 14,000 to 30,000 | 160 to 340 MB | 3% to 7% |
 | The proxy Worker's export as it runs today | 8,700 to 18,500 | 400 to 840 MB | 8% to 17% |

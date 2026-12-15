@@ -257,6 +257,17 @@ again within 7 days of last finding it. A fault that keeps recurring at least
 once a week costs one Sentry error in all, however often it is met; one that
 recurs less often costs one each time, at most one a week. The checklist above reads the month's use at every ship.
 
+**Run lines.** Every pipeline run sends Sentry a log line at its start and at its finish,
+ticks included, and a run skipped because the pipeline lock was held sends one; the finish
+line carries the outcome, the time against the run's limit and what the run did
+([the run lines design](../../specs/2026-12-15-pipeline-run-lines-design.md)). About 590
+lines and 0.5 MB a day, 0.3% of the free plan's 5 GB of log lines a month; one process sends
+at most 3,000 a day. `make runs` prints the last day's (`HOURS=` for another span) as a table
+per source; `make sentry-recent-logs` shows them line by line. A run that crosses a leading
+indicator's threshold (slow against its limit, memory near the container's limit, store
+retries, a blob collection backlog) records a note of that kind, a log line sent once while it
+stands.
+
 ## 3. Data rebuild flows
 
 Deploying code does **not** re-ingest data. Choose the smallest rebuild:

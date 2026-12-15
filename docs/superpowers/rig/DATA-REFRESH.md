@@ -549,3 +549,19 @@ catches is a Sentry error up to 10 a day per distinct error per process,
 then a log line. No key, token, request header, cookie or storage host is
 sent; a request's path and query string are (F13.3). Sentry being down never
 fails a run.
+
+**Run lines** show that the pipeline ran, and how well. Every run sends a
+Sentry log line at its start and at its finish, ticks included; a run joined
+to another sends none of its own, and a run skipped because the pipeline lock
+was held sends one skip line and writes nothing to the record. The finish
+line carries the outcome (`ok`, `failed`, `stopped`), the failures and notes
+by kind, the duration against the run's limit (the scheduler's 1800 s; 20
+minutes for a cycle; 3600 s for the reprocess job), the calls and retries to
+Google's storage and R2, the process's peak memory, and the source's work
+figures (probes and what they saw; files built, written and unchanged;
+objects deleted and left; paths changed; teams and icons changed). A run that
+an exception stops still sends it. A figure past a leading indicator's
+threshold records a note (`run-slow`, `memory-high`, `store-retrying`,
+`collection-backlog`). `/info` shows each source's `last_run`. `make runs`
+prints a day's lines per source. The design, with every field and threshold:
+[the run lines design](../specs/2026-12-15-pipeline-run-lines-design.md).

@@ -530,6 +530,16 @@ requirements below are shaped by that.
   500 errors an hour for a project, so ten such hours would spend the month. Sentry's limit
   per reporting key is sold only on its Business plan. The limits that protect the 5,000 are
   the mirror's own, in F13.2 and F13.6 (Sentry's documentation, read Mon 12-14).
+- **F13.11** **Every run sends run lines** (owner, Tue 12-15). Each run of the failure record
+  sends a Sentry log line at its start and one at its finish, ticks included, and a run
+  skipped because the pipeline lock was held sends one line; so a healthy day leaves evidence
+  in Sentry that the pipeline ran. The finish line carries the run's outcome, its time against
+  its limit, what it did and the leading indicators that warn of trouble before it is a
+  failure; a run that an exception stops still sends it. An indicator that crosses its
+  threshold is a note of its own kind, whose log line, unlike other notes', is sent once while
+  the note stands. The lines cost about 0.3% of the
+  5 GB a month and are capped per day. The design is
+  [the run lines design](2026-12-15-pipeline-run-lines-design.md).
 
 The mirror keeps its own lateness rules and its small failure record. Sentry's paid plan
 would replace them with a cron monitor per job; the free plan has one, so the mirror's failure
