@@ -239,6 +239,12 @@ class Ship(MakeCase):
         self.assertEqual(env_names(value), settings_list("roll"))
         self.assertIn(f"RELEASE_COMMIT={COMMIT}", value)
         self.assertIn(f"SENTRY_DSN={self.services.dsn('1')}", value)
+        # The API latency lines' settings come from ship.env, so changing one is a
+        # one-line change there and a ship.
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        for name in settings_list("roll")[3:]:
+            self.assertIn(f"{name}={env[name]}", value.split(","))
         for flag in ("--set-env-vars", "--clear-env-vars", "--remove-env-vars", "--set-secrets", "--env-vars-file"):
             self.assertNotIn(flag, args)
         self.assertNotIn("deploy", args)

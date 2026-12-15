@@ -18,7 +18,9 @@ import { PHONE, listed, suite } from "./suite.mjs";
 
 const S = await suite();
 const k = (path, state = "A") => S.fx.keyOf(state, path);
-const LIMIT_MS = 5000;
+// A failure bound only: a passing test never waits it out, and a loaded machine must not
+// fail on it.
+const LIMIT_MS = 20000;
 const LONG = 10 * INTENT_FOCUS_DWELL_MS;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CASJ_HREF = `/team/${CASJ_TEAM}/2024`;
@@ -505,7 +507,7 @@ test("a link to the page shown starts no request, also after its data's minute",
   try {
     await pg.load("/event/2027aaa", { clock: T0 });
     // The fresh event file is past its minute: a read of it would ask the network.
-    await pg.setClock(T0 + 61_000);
+    await pg.setClock(await pg.later(61_000));
     for (const href of ["/match/2027aaa_qm1", "/event/2027aaa"]) {
       const link = await inject(pg, { href });
       await restAway(pg);

@@ -149,9 +149,9 @@ def process_year(
     # (Team rows get theirs in refresh_teams, with their other TBA fields.)
     apply_locations(objs, year_num)
     timer.print(str(year_num) + " TBA")
-    failures.gauge("full", 0 if partial else 1)
-    failures.gauge("events", len(objs[2]))
-    failures.gauge("matches", len(objs[4]))
+    failures.gauge("full", 0 if partial else 1, season=year_num)
+    failures.gauge("events", len(objs[2]), season=year_num)
+    failures.gauge("matches", len(objs[4]), season=year_num)
 
     year_obj = process_year_avg(objs[0], list(objs[4].values()))
     timer.print(str(year_num) + " AVG")

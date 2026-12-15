@@ -3,6 +3,7 @@ import React, { useEffect } from "react";
 
 import { useRouter } from "next/router";
 
+import ContentDrawn from "../components/ContentDrawn";
 import NotFound from "../pagesContent/shared/notFound";
 import { oneWordTarget } from "../pagesContent/shared/notFoundTarget";
 
@@ -14,7 +15,12 @@ const NotFoundPage = () => {
     if (target) router.replace(target);
   }, [target, router]);
 
-  return <NotFound type="Page" />;
+  return (
+    <>
+      <ContentDrawn />
+      <NotFound type="Page" />
+    </>
+  );
 };
 
 export default NotFoundPage;

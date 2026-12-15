@@ -7,6 +7,7 @@
   sentry_setup.py recent-logs [--minutes N]         make sentry-recent-logs
   sentry_setup.py logs-arrived --mark M --expect N  (inside make sentry-test)
   sentry_setup.py runs [--hours N]                  make runs
+  sentry_setup.py api-latency [--hours N|--days N]  make api-latency [HOURS=N|DAYS=N]
 
 `setup` creates what is absent and corrects what differs, and changes nothing else:
 
@@ -35,7 +36,12 @@ readable (Sentry makes a line readable about a minute after accepting it), up to
 and exits 1 when fewer arrived. `runs` prints the server's run lines of the last N hours as a
 table per source: finish lines read, ended ok, failed and stopped, the slowest and the last;
 then the runs skipped as busy (the run lines design,
-docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md).
+docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md). `api-latency` prints the API
+latency lines of the last N hours: per route family and for the public API together, requests,
+median, 90th and 99th percentile, maximum and 5xx and 429 shares, read from the summary lines'
+summed buckets, then the same by state; the slowest requests; the stalls; the five-minute
+intervals with no summary line from any instance (the API latency lines design,
+docs/superpowers/specs/2026-12-15-api-latency-lines-design.md).
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -447,13 +453,16 @@ def recent(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
 LOG_FIELDS = ["timestamp", "project", "severity", "message", "source"]
 
 
-def _log_rows(api: Sentry, org: str, minutes: int, query: str | None = None, fields=None):
+def _log_rows(api: Sentry, org: str, minutes: int, query: str | None = None, fields=None,
+              sort: str = "-timestamp", per_page: int = 100, cursor: str | None = None):
     # Without HIGHEST_ACCURACY Sentry scans only part of the lines once there are many, and
     # misses a rare one (seen Tue 12-15, when the proxy Worker's lines arrived).
     q = {"dataset": "logs", "field": fields or LOG_FIELDS, "statsPeriod": f"{minutes}m", "project": "-1",
-         "sort": "-timestamp", "per_page": "100", "sampling": "HIGHEST_ACCURACY"}
+         "sort": sort, "per_page": str(per_page), "sampling": "HIGHEST_ACCURACY"}
     if query is not None:
         q["query"] = query
+    if cursor is not None:
+        q["cursor"] = cursor
     return api.call("GET", f"organizations/{org}/events/", query=q)
 
 
@@ -505,8 +514,9 @@ PAGE = 100
 
 
 def _sources() -> list[str]:
+    """The sources with run lines: every one but `api`, whose note is recorded outside any run."""
     with open(SOURCES_JSON) as f:
-        return [s["name"] for s in json.load(f)["sources"]]
+        return [s["name"] for s in json.load(f)["sources"] if s["name"] != "api"]
 
 
 def _seconds(message: str) -> int | None:
@@ -546,6 +556,198 @@ def runs(api: Sentry, settings: dict, report: Report, hours: int) -> int:
     return 0
 
 
+# The API latency lines (docs/superpowers/specs/2026-12-15-api-latency-lines-design.md); the
+# histogram and the families are backend/src/failures/api_lines.py's.
+BOUNDS = (0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0)
+BUCKETS = ("b_0_05", "b_0_1", "b_0_25", "b_0_5", "b_1", "b_2", "b_5", "b_10", "b_30", "b_60", "b_300",
+           "b_inf")
+PUBLIC = ("team", "teams", "team_year", "event", "team_event", "match", "team_match", "year")
+FAMILIES = PUBLIC + ("noteworthy", "upcoming", "info", "failure_check", "pipeline", "docs", "other")
+SLOWEST = 20
+# Pages of interval rows read for the gaps: a week of five-minute intervals.
+GAP_PAGES = 21
+
+
+def _num(name: str) -> str:
+    """A numeric attribute of a log line, as Sentry's interface names it (believed)."""
+    return f"tags[{name},number]"
+
+
+def _percentile(counts: list, p: float, max_s: float) -> float:
+    """As api_lines.percentile: the bucket where the rank falls, interpolated inside it."""
+    total = sum(counts)
+    if total == 0:
+        return 0.0
+    rank, seen = p * total, 0
+    for i, c in enumerate(counts):
+        if c and seen + c >= rank:
+            lo = 0.0 if i == 0 else BOUNDS[i - 1]
+            hi = BOUNDS[i] if i < len(BOUNDS) else max_s
+            if lo <= max_s < hi:
+                hi = max_s
+            return min(lo + (hi - lo) * (rank - seen) / c, max_s)
+        seen += c
+    return max_s
+
+
+def _secs(s: float) -> str:
+    if s < 1:
+        return f"{s:.2f} s"
+    if s < 100:
+        return f"{s:.1f} s"
+    return f"{int(round(s)):,} s"
+
+
+def _span(s: float) -> str:
+    return f"{int(round(s))} s" if s < 90 else f"{int(round(s / 60))} min"
+
+
+def _share(n: float, of: float) -> str:
+    return f"{100 * n / of:.1f}%" if of else "-"
+
+
+def _latency_row(name: str, t: dict) -> str:
+    counts = t["counts"]
+    return (f"{name:<20} {t['n']:>9,} {_secs(_percentile(counts, 0.5, t['max'])):>9}"
+            f" {_secs(_percentile(counts, 0.9, t['max'])):>9} {_secs(_percentile(counts, 0.99, t['max'])):>9}"
+            f" {_secs(t['max']):>9} {_share(t['c5xx'], t['n']):>6} {_share(t['c429'], t['n']):>6}")
+
+
+def _total() -> dict:
+    return {"n": 0, "c5xx": 0, "c429": 0, "max": 0.0, "counts": [0] * len(BUCKETS)}
+
+
+def _add(t: dict, row: dict) -> None:
+    def f(name, how="sum"):
+        return float(row[f"{how}({_num(name)})"])
+    t["n"] += int(f("count"))
+    t["c5xx"] += int(f("count_5xx"))
+    t["c429"] += int(f("count_429"))
+    t["max"] = max(t["max"], f("max_s", "max"))
+    t["counts"] = [a + int(f(b)) for a, b in zip(t["counts"], BUCKETS)]
+
+
+def _gaps(api: Sentry, org: str, minutes: int, now: datetime, report: Report) -> int:
+    """Intervals of the period with no summary line from any instance. The last two intervals
+    are left out: their lines leave with the next request and are readable a minute later."""
+    seen: set[int] = set()
+    interval_s = 0
+    for page in range(GAP_PAGES):
+        status, body = _log_rows(api, org, minutes, query="event:summary",
+                                 fields=["interval_start", _num("interval_s"), "count()"],
+                                 sort="interval_start", cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
+            return 1
+        for row in body["data"]:
+            start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00"))
+            seen.add(int(start.timestamp()))
+            interval_s = int(row[_num("interval_s")])
+        if len(body["data"]) < PAGE:
+            break
+    if not seen:
+        report.say("gaps: no summary line read")
+        return 0
+    end = int(now.timestamp()) // interval_s * interval_s - 2 * interval_s
+    first = -(-(int(now.timestamp()) - minutes * 60) // interval_s) * interval_s
+    missing = [t for t in range(first, end + 1, interval_s) if t not in seen]
+    runs: list[list[int]] = []
+    for t in missing:
+        if runs and t == runs[-1][-1] + interval_s:
+            runs[-1].append(t)
+        else:
+            runs.append([t])
+    if not runs:
+        report.say("gaps: none")
+        return 0
+    report.say("gaps (no summary line from any instance):")
+    for r in runs:
+        when = pacific(datetime.fromtimestamp(r[0], timezone.utc).isoformat())
+        report.say(f"  {when}, {len(r)} interval{'' if len(r) == 1 else 's'} ({len(r) * interval_s // 60} min)")
+    return 0
+
+
+def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: datetime) -> int:
+    """The API latency of the last `hours`, from Sentry's log lines: per route family and for
+    the public API together, requests, median, 90th and 99th percentile, maximum, 5xx and 429
+    shares, from the summed buckets of the summary lines; the same by state; the slowest
+    requests; the stalls; the gaps."""
+    org = settings["SENTRY_ORG"]
+    minutes = hours * 60
+    fields = ["family", "state", f"sum({_num('count')})", f"sum({_num('count_5xx')})",
+              f"sum({_num('count_429')})", f"max({_num('max_s')})"] + [f"sum({_num(b)})" for b in BUCKETS]
+    status, body = _log_rows(api, org, minutes, query="event:summary", fields=fields, sort="family")
+    if status != 200:
+        report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
+        return 1
+    if not body["data"]:
+        report.say(f"sentry-api-latency: no summary lines in the last {hours} h")
+        return 0
+    by_family: dict[str, dict] = {}
+    by_state: dict[tuple[str, str], dict] = {}
+    public = _total()
+    for row in body["data"]:
+        _add(by_family.setdefault(row["family"], _total()), row)
+        _add(by_state.setdefault((row["family"], row["state"]), _total()), row)
+        if row["family"] in PUBLIC:
+            _add(public, row)
+            _add(by_state.setdefault(("public API", row["state"]), _total()), row)
+    order = [f for f in FAMILIES if f in by_family] + sorted(f for f in by_family if f not in FAMILIES)
+    head = (f"{'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'5xx':>6} {'429':>6}")
+    report.say(f"API latency, last {hours} h:")
+    report.say(f"{'family':<20} {head}")
+    if public["n"]:
+        report.say(_latency_row("public API", public))
+    for f in order:
+        report.say(_latency_row(f, by_family[f]))
+    report.say("by state (open: a pipeline run open on the instance when the request arrived):")
+    report.say(f"{'family':<20} {head}")
+    for f in ["public API"] + order:
+        for state in ("open", "none"):
+            if (f, state) in by_state:
+                report.say(_latency_row(f"{f} {state}", by_state[(f, state)]))
+
+    status, body = _log_rows(api, org, minutes, query="event:slow", per_page=SLOWEST,
+                             sort=f"-{_num('duration_s')}",
+                             fields=["timestamp", _num("duration_s"), _num("status"), "path", "pipeline_open",
+                                     _num("in_flight"), "first_request"])
+    if status != 200:
+        report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
+        return 1
+    if not body["data"]:
+        report.say("slowest requests: none")
+    else:
+        report.say(f"slowest requests (at most {SLOWEST}):")
+        for r in body["data"]:
+            first = "  first request" if str(r["first_request"]).lower() == "true" else ""
+            run = f"  while {r['pipeline_open']}" if r["pipeline_open"] else ""
+            report.say(f"  {pacific(r['timestamp'])}  {_secs(float(r[_num('duration_s')])):>8}"
+                       f"  {int(r[_num('status')])}  {r['path']}{run}  {int(r[_num('in_flight')])} in flight{first}")
+
+    stalls = {}
+    for event in ("stall-start", "stall-end"):
+        status, body = _log_rows(api, org, minutes, query=f"event:{event}",
+                                 fields=["timestamp", "stall", _num("stall_s"), "pipeline_open", "stack"])
+        if status != 200:
+            report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
+            return 1
+        for r in body["data"]:
+            stalls.setdefault(r["stall"], {})[event] = r
+    starts = sorted((s for s in stalls.values() if "stall-start" in s), key=lambda s: s["stall-start"]["timestamp"])
+    if not starts:
+        report.say("stalls: none")
+    else:
+        report.say("stalls:")
+        for s in starts:
+            start = s["stall-start"]
+            length = (_span(float(s["stall-end"][_num("stall_s")])) if "stall-end" in s
+                      else "no end line (worker killed, or still stalled)")
+            frames = " | ".join((start["stack"] or "").splitlines()[:3])
+            run = start["pipeline_open"] or "no run"
+            report.say(f"  {pacific(start['timestamp'])}  {length}  {run}  {frames}")
+    return _gaps(api, org, minutes, now, report)
+
+
 # How long `logs-arrived` reads, and how often.
 LOG_WAIT_S = 300
 LOG_POLL_S = 15
@@ -554,10 +756,12 @@ LOG_POLL_S = 15
 def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout,
          now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs"))
+    ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
+                                        "api-latency"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
     ap.add_argument("--hours", type=int, default=24)
+    ap.add_argument("--days", type=int, help="api-latency: a period of whole days, in place of --hours")
     ap.add_argument("--mark")
     ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
@@ -576,6 +780,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return recent_logs(api, settings, report, args.minutes)
     if args.command == "runs":
         return runs(api, settings, report, args.hours)
+    if args.command == "api-latency":
+        return api_latency(api, settings, report, args.days * 24 if args.days else args.hours, now())
     if args.command == "logs-arrived":
         if not args.mark:
             sys.exit("sentry-logs-arrived: --mark is needed")

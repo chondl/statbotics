@@ -14,6 +14,8 @@ import { addressFor } from "./paths.ts";
 import { isFixedPath } from "./resolve.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { HINT_PREFIX } from "../earlyReads.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { yearFromPath } from "../yearFromPath.ts";
 
 export const STORE_VERSION = "v7";
 const OLD_PREFIX = "v6_";
@@ -24,16 +26,17 @@ export const LACKS_WINDOWS = "lacks-windows";
 export type Windows = UnsettledWindow[] | null | typeof LACKS_WINDOWS;
 
 // Where a file's unsettled windows come from (contract 2.3): the file holds them, or the
-// caller supplies them (null: fresh; [] : settled).
+// caller supplies them (null: fresh; [] : settled), or the file is a season file.
 export type Freshness<T> =
   | { kind: "own"; windows: (data: T) => Windows }
-  | { kind: "given"; windows: UnsettledWindow[] | null };
+  | { kind: "given"; windows: UnsettledWindow[] | null }
+  | { kind: "season" };
 
 // A settled file: no windows (contract 2.3, "every other file").
 export const SETTLED: { kind: "given"; windows: UnsettledWindow[] } = { kind: "given", windows: [] };
 
-// The windows a file holds in its `unsettled` field. The current season's season-wide
-// files always carry it; without it the file lacks its windows.
+// The windows a file holds in its `unsettled` field. A live season's season files, its
+// season parts and the home files always carry it; without it the file lacks its windows.
 export function ownWindows(data: unknown): UnsettledWindow[] | typeof LACKS_WINDOWS {
   const windows = (data as { unsettled?: UnsettledWindow[] | null } | null)?.unsettled;
   return Array.isArray(windows) ? windows : LACKS_WINDOWS;
@@ -41,6 +44,15 @@ export function ownWindows(data: unknown): UnsettledWindow[] | typeof LACKS_WIND
 
 // A file whose `unsettled` field gives its windows.
 export const OWN_WINDOWS = { kind: "own" as const, windows: ownWindows };
+
+// A season file, in every season: the season list `team_years/{year}`, its top-100 file,
+// a team's season `team/{n}/{year}` and Noteworthy `noteworthy_matches/{year}`. While its
+// season is live (the current season, or the index's trailing_year) the backend writes its
+// windows into it (F6.3) and one without them is missing data. A past season's file
+// carries none: read when the index names its season past, it is recorded settled
+// (`unsettled: []`, `recordPast`), so a stored copy without windows is one this rule
+// never kept and is read again.
+export const SEASON_FILE: { kind: "season" } = { kind: "season" };
 
 // An event file's own window; a missing or malformed date is fresh.
 export const eventFreshness: Freshness<{ event: { start_date?: string; end_date?: string } }> = {
@@ -61,14 +73,9 @@ export const seasonEventsFreshness: Freshness<{
   windows: (data) => (Array.isArray(data?.events) ? seasonWindows(data.events) : LACKS_WINDOWS),
 };
 
-// Live lists whose files hold no windows (Upcoming Matches, and Noteworthy of the current
-// season): fresh, since no file the page holds says when the season's events are settled.
+// A live list whose files hold no windows (Upcoming Matches): fresh, since no file the
+// page holds says when the season's events are settled.
 export const LIVE_LIST: { kind: "given"; windows: null } = { kind: "given", windows: null };
-
-// Noteworthy of a season: a live list for the current season, settled for every other.
-export function noteworthyFreshness(year: number, currYear: number): Freshness<unknown> {
-  return year === currYear ? LIVE_LIST : SETTLED;
-}
 
 // The record kept in the store at `v7_${path}`. `address`: the URL the data was read from
 // through the index (a versioned or epoch key, so it names the content); absent or null
@@ -111,7 +118,8 @@ type Answer = { result: Fetched<unknown>; fetchedAt: number };
 type MemoEntry = { promise: Promise<Answer>; done: Answer | null; intent: boolean };
 
 export function windowsOf<T>(freshness: Freshness<T>, data: T): Windows {
-  return freshness.kind === "given" ? freshness.windows : freshness.windows(data);
+  if (freshness.kind === "given") return freshness.windows;
+  return freshness.kind === "season" ? ownWindows(data) : freshness.windows(data);
 }
 
 // The windows of a copy that has them (it was checked when read).
@@ -266,6 +274,19 @@ export function makeStore(deps: StoreDeps) {
     }
   }
 
+  // A season file that answered without windows (SEASON_FILE): when the index names its
+  // season past (neither the current season nor its trailing_year), it is recorded
+  // settled. While its season is live, or when the index cannot be read to say, it stays
+  // without them: missing data.
+  async function recordPast<T>(path: string, freshness: Freshness<T>, data: T): Promise<T> {
+    if (freshness.kind !== "season" || ownWindows(data) !== LACKS_WINDOWS) return data;
+    const year = yearFromPath(path);
+    if (year === null || year === deps.currYear) return data;
+    const index = await deps.reader.manifest();
+    if (!index || index.trailing_year === year) return data;
+    return { ...data, unsettled: [] };
+  }
+
   // The background check of a settled copy: at most once per minute per file; it writes
   // the store and the hint, never the memo. It waits for two idle moments: the first can
   // come between the answer and the page drawing it, and the check must not compete with
@@ -288,9 +309,11 @@ export function makeStore(deps: StoreDeps) {
         }
       }
       const { result, address } = await network<T>(path, false);
-      if (result.status !== "ok" || windowsOf(freshness, result.data) === LACKS_WINDOWS) return;
+      if (result.status !== "ok") return;
+      const data = await recordPast(path, freshness, result.data);
+      if (windowsOf(freshness, data) === LACKS_WINDOWS) return;
       const at = deps.now();
-      keep(path, { data: result.data, fetchedAt: at, checkedAt: at, address }, freshness);
+      keep(path, { data, fetchedAt: at, checkedAt: at, address }, freshness);
     };
     deps.idle(() => deps.idle(check));
   }
@@ -314,9 +337,13 @@ export function makeStore(deps: StoreDeps) {
       }
     }
     const read = await network<T>(path, heldFresh);
-    const lacking = read.result.status === "ok" && windowsOf(freshness, read.result.data) === LACKS_WINDOWS;
+    const answer: Fetched<T> =
+      read.result.status === "ok"
+        ? { status: "ok", data: await recordPast(path, freshness, read.result.data) }
+        : read.result;
+    const lacking = answer.status === "ok" && windowsOf(freshness, answer.data) === LACKS_WINDOWS;
     // The file answered 200 without its windows: the status line reports that answer.
-    const result: Fetched<T> = lacking ? { status: "missing", path, httpStatus: 200 } : read.result;
+    const result: Fetched<T> = lacking ? { status: "missing", path, httpStatus: 200 } : answer;
     if (result.status === "ok") {
       learn(path, result.data);
       keep(path, { data: result.data, fetchedAt: t, checkedAt: t, address: read.address }, freshness);

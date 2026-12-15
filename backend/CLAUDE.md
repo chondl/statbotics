@@ -109,11 +109,10 @@ Never add a `/v3/site` route for a page to read.
   team's own events (offseason EPA is sandboxed per event, so a team that plays
   no more events is settled while others still play); each live season's
   `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
-  from, every event but offseason ones. Pages and `check_prepared.py` do not
-  yet require them outside the current season: a page still judges the
-  trailing season's files as settled, and requiring the windows there waits
-  until every live season's files carry them in production (they read a live
-  season's file without them as missing only then). A file published by
+  from, every event but offseason ones. Pages judge every season's files by
+  the windows the file carries and read a live season's file without them as
+  missing (the status line); `check_prepared.py`, in `make ship`, fails on
+  one. A file published by
   code older than its windows gets them at the next publish of its season: `make
   reprocess-year YEAR=<trailing year>` (a full trailing cycle) or `make
   reprocess-curr-year`. The frontend checks the window rule against
@@ -423,6 +422,18 @@ Containment lives in `src/data/epa/agg.py` — see the
 > add another `qual_count`-gated branch, decide explicitly what it should do
 > for offseason events.
 
+**The rule: off-season events never affect statistics; they may be shown**
+(owner, Tue 2026-12-15). Ranks, EPA, normalised EPA, the season's prediction
+accuracy and its percentiles count season events and season teams only. An
+off-season event may appear: a team can have a row in the Teams list because
+it attended one, and a team's next event can be one. Tests that hold it:
+`tests/test_offseason_season_files.py` ("the season's figures count only
+season matches and season teams"; "an offseason event leaves the trailing
+season files byte identical"; "the current season's list changes only by the
+offseason teams' rows"), `tests/test_offseason_epa_containment.py` and
+`tests/test_offseason_sandbox_epa.py` (an offseason match moves no season
+rating), and, against production, `scripts/verify_offseason_isolation.py`.
+
 **The season's figures count season events and season teams only** (owner,
 Tue 2026-12-15): its prediction accuracy (`Year.count`, `epa_acc`, … in
 `src/data/epa/metrics.py`, `year.metrics` in the files, `/v3/year`), its EPA
@@ -728,9 +739,20 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   everywhere: `part`, `source`, `kind`, `subject`.
 - **Run lines** ([the run lines design](../docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md)):
   `failures.run` sends a Sentry log line (level info, structured
-  attributes) at every run's start and finish, through
+  attributes) at every run's start and finish, and a progress line (`event`
+  `progress`, the finish line's attributes as the run stands) every
+  `RUN_PROGRESS_S` (60 s) while it is open, from one daemon thread per run
+  (`failures._Progress`) that copies the run's figures under the run's lock,
+  takes no pipeline lock, stops when the run closes (also on an exception),
+  is flushed at once, and is dropped while another progress line is still
+  being sent (so a hung Sentry holds one thread); tests drive the interval
+  through `failures._progress_wait`. Every line goes through
   `sentry.run_line` (`RUN_LINE_SENDER`, scrubbed, at most
-  `RUN_LINES_PER_DAY` = 3,000 a day per process) and `flush_run_lines`
+  `RUN_LINES_PER_DAY` = 3,000 start, finish and skip lines and the setting
+  `RUN_PROGRESS_LINES_PER_DAY` = 1,500 progress lines a day per process, so
+  progress never silences a finish line; a progress line is built under
+  `Run._lines_lock`, which `_close` takes, bounded by `LINES_WAIT_S`, to set
+  the outcome, so none follows the finish line) and `flush_run_lines`
   (at most `RUN_FLUSH_S` = 2 s, inside the request: Cloud Run gives the
   SDK's batching thread no CPU after the answer). A joined run sends none;
   a busy skip sends one through `failures.skipped(source)`. The message and
@@ -743,13 +765,59 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   log line is sent once while the note stands (`Run._trend`). `/info` shows
   each source's `last_run`. `make runs` prints a day's finish lines per
   source.
+- **API latency lines** ([the API latency lines design](../docs/superpowers/specs/2026-12-15-api-latency-lines-design.md),
+  `src/failures/api_lines.py`): the middleware `api_lines.ApiLatency` (the
+  outermost of `main.py`'s) times every request from when the HTTP protocol read
+  its bytes (`src/serving.py`: gunicorn runs `-k src.serving.Worker`, whose
+  protocol puts the moment in the context variable `RECEIVED`) to its answer's
+  last byte, and counts it into a fixed histogram per route family and state
+  (a run open in the process when it arrived, from `src/failures/open_runs.py`,
+  which `failures.run` writes). A request of `API_SLOW_S` (1 s) or more sends a
+  slow-request line (the pipeline's own requests excepted), at most
+  `API_LINES_PER_DAY` (5,000) a UTC day; every `API_SUMMARY_S` (300 s) the first
+  request to finish in a new interval hands the closed interval's summary lines
+  to the sender thread and waits for them at most `RUN_FLUSH_S`, after its
+  answer, without holding the loop; a clean shutdown sends the open interval.
+  The event loop beats every 0.5 s (`main.py`'s startup event); a watchdog thread
+  sends `stall-start` with the loop thread's stack when the loop has not beaten
+  for `API_STALL_S` (5 s) with requests in flight, and `stall-end` when it beats
+  again (one pair a minute, `API_STALLS_PER_DAY` = 100 a day). An interval whose
+  public API 90th percentile is over 5 s with at least 10 requests records the
+  note `api-slow` against the source `api` (`failures.record_note`, outside any
+  run; no schedule, never counted). Nothing on the request path reads a store,
+  a file or the network; lines go through `sentry.api_line` (`part: server`,
+  scrubbed, `API_LINE_SENDER`), and a line that cannot be built or sent is
+  printed and counted (`api_lines._safely`, on the allowed-fallbacks list). The
+  settings are tunables the roll sets from `ship.env`. `make api-latency` prints
+  the table from Sentry. Tests read the lines from the `api_lines` fixture and
+  set the clocks `api_lines._mono` and `_wall`; `tests/test_startup.py` runs the
+  Dockerfile's `CMD` with the real gunicorn and `src.serving.Worker` on the real
+  app (lines at a fake Sentry, SIGTERM, a client gone, the worker timeout, a
+  worker class that cannot load).
+- **What the run lines and the API latency lines share**: the SDK's log sender
+  (separate test hooks, `RUN_LINE_SENDER` and `API_LINE_SENDER`), the drop count
+  `sentry.DROPS` (under a lock: four threads count into it) and the flush
+  `flush_run_lines`. The SDK's flush holds its worker's lock for all of its wait,
+  so `flush_run_lines` lets one flush run at a time and counts the wait for it
+  toward the caller's `RUN_FLUSH_S`: against a hung Sentry no caller waits more
+  than 2 s, and each sender keeps a fixed number of threads (one progress line in
+  flight per process, one sender and one watchdog thread). The ceilings are
+  separate: `RUN_LINES_PER_DAY` (3,000) counts start, finish and skip lines only,
+  `RUN_PROGRESS_LINES_PER_DAY` (1,500) progress lines only; `API_LINES_PER_DAY`
+  (5,000) slow-request lines only; `API_STALLS_PER_DAY` (100) stall pairs only;
+  summary lines have no ceiling of their own, being at most one per route family
+  and state per `API_SUMMARY_S`.
 - **Adding a work figure to a source**: declare it in `FIGURES`
   (`src/failures/figures.py`, a count or a gauge, with a line of help); add
   it to the source's `SOURCE_FIGURES` when the source's finish line should
   always carry it (0 when not counted); call `failures.count("name", n)` or
   `failures.gauge("name", value)` with the literal name in the thread that
   entered the run, never in a pool's worker (the run is per thread; outside
-  a run the call does nothing). `tests/test_run_lines.py` fails on an
+  a run the call does nothing). A gauge of one season is set with
+  `season=` (`process_year`'s `full`, `events`, `matches`): a run of
+  another season ignores it, so the reprocess job's line carries its own
+  season's events and matches, not those of the current-season re-render it
+  chains inside its run. `tests/test_run_lines.py` fails on an
   undeclared or non-literal name and on a declared name no code counts. The
   store figures (`gcs_*`, `r2_*`) are counted by hooks on the two clients
   (`figures.count_gcs` in `storage._bucket`, `figures.count_r2` in
@@ -767,7 +835,8 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   | `job-reprocess` | `events`, `matches`, `files_built`, `files_written`, `bytes_written`, `health_checks`, `health_checks_failed` |
   | TBA's answers, every source that asks | `tba_200`, `tba_304`, `tba_404`, `tba_429`, `tba_fault` |
 - **Tests** assert on `failures_seen` (every start, fail, note and clear),
-  `sentry_sent` (every event) and `run_lines` (every run line), fixtures in `tests/conftest.py`,
+  `sentry_sent` (every event), `run_lines` (every run line) and `api_lines` (every
+  API latency line), fixtures in `tests/conftest.py`,
   which also makes the record's waits 0. Only `test_failures.py` and its
   neighbours read the stored objects.
 
@@ -837,10 +906,36 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   another's place (no `backup` at 2026isios and 2026sunshow) is on the alliance
   of the side it played on (`apply_to_team_events`); a placeholder robot
   (9970-9999) is on none.
-- **A match TBA gives no time** is placed after the event's latest timed match
-  of an earlier round (`read_tba.untimed_bases`), not from the event's start:
-  2026miwyo's finals, untimed, otherwise came before its qualifications, so the
-  EPA replay rated them first and `epa_pre_elim_mismatch` failed.
+- **Match order** (owner, Tue 2026-12-15; `read_tba.match_times`, tests in
+  `tests/test_match_order.py`). `Match.time` is a match's place in the
+  season's order, which the EPA replay rates in and every reader lists by
+  (pages show `predicted_time`); the order is total: time, then key. Within an
+  event the order is the schedule's, never the times': qualification matches
+  by match number, then each playoff round by match then set number up to
+  2022 (best of three), by set then match number from 2023 (double
+  elimination; `sf9m2` replays `sf9m1`). A match keeps TBA's scheduled `time`
+  when it lies in the event's frame (`match_frame`: its dates widened by three
+  days, inside its season's year) and after the match before it in the
+  season's order (an equal time with a later key is after); a match TBA
+  gives no time keeps, on the same terms, the time the mirror has always
+  given it (`_given_time`: its round's base plus 200-500 by round, ten per
+  set, one per match); any other is placed a second after the match before
+  it. So an event whose order is unchanged keeps its times and a reprocess
+  of its season publishes the same bytes; best-of-three rounds TBA did not
+  time (nearly every event before 2014) were placed set by set and are
+  reordered match by match, so their times change. TBA's `time` is typed by people and goes wrong in blocks
+  (2025alhu's qm59-81 keep Saturday times though played Friday evening,
+  2024micmp2's playoffs carry Friday times, 2019isde3's qualifications are 12
+  hours late, 2006nh's playoffs are timed in 1900, which put them before every
+  2006 match); the match number does not (scheduled times follow it at all
+  but four events, by one match each). TBA's dates are wrong too (2019nyli2
+  played 2.3 days after its listed end), hence the margin. The time played
+  (`actual_time`) is not used. A replayed match is rated in its slot with the
+  replay's result (TBA keeps one record). Where the rule did not use an
+  event's times it logs `MATCH TIMES PLACED <event> <counts>` and notes
+  `match-times-placed`; an event TBA gives no time at all (every season
+  before 2014) is placed, not noted. The health check `match_order` fails for
+  a match outside its frame or out of its event's schedule order.
 
 ## Gotchas met while shipping community round 1 (Fri 2026-12-11)
 

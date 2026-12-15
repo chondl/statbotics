@@ -1,5 +1,6 @@
 """The run lines: one Sentry log line at the start and one at the finish of
-every run of the failure record, and one for a run skipped because the
+every run of the failure record, one each interval while it is open (a
+progress line), and one for a run skipped because the
 pipeline lock was held (the design,
 docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md).
 
@@ -218,6 +219,12 @@ def summary(source: str, f: Dict[str, float], season: Optional[int]) -> str:
 
 def start_message(source: str, trigger: str, season: Optional[int]) -> str:
     return f"{source} started ({trigger})" + ("" if season is None else f", season {season}")
+
+
+def progress_message(source: str, seconds: float, f: Dict[str, float], season: Optional[int]) -> str:
+    """``cycle-current running for 120 s: full, 300 files written of 900
+    built``: what the run has done so far."""
+    return f"{source} running for {int(round(seconds))} s: {summary(source, f, season)}"
 
 
 def finish_message(

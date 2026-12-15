@@ -5,8 +5,8 @@
 // Before the page's content is drawn only the keeper runs: a few lines inline in every
 // page's head (keeperScript, put there by _document.tsx) that push uncaught errors and
 // rejections to window.__statbotics_errors. _app.tsx calls startErrorReports after the
-// window's load event, once the page's first reads are done, at the next idle moment; only
-// then is Sentry's library loaded, as one of the site's own script files, and what was
+// window's load event, once the page's content is drawn and painted (ContentDrawn, see
+// core/contentDrawn.ts); only then is Sentry's library loaded, as one of the site's own script files, and what was
 // kept is sent.
 //
 // Limits, so that one page bug cannot spend the month's allowance (5,000 errors): a browser

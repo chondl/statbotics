@@ -37,6 +37,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from src.failures import figures, run_lines, sentry
+from src.failures import open_runs
+
+# The API's leading indicator (src/failures/api_lines.py), a note recorded
+# outside any run (``record_note``) against the source ``api``.
+API_TRENDS = ("api-slow",)
 
 KINDS_FAILURE = (
     "read-failed",
@@ -57,7 +62,8 @@ KINDS_NOTE = (
     "tba-limited",
     "evidence-refused",
     "health-check-noted",
-) + run_lines.TRENDS
+    "match-times-placed",
+) + run_lines.TRENDS + API_TRENDS
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
 
 # A failure's Sentry title (the report rule, DEPLOY.md "What a report says"):
@@ -124,6 +130,8 @@ NOTE_TITLES = {
         "Collection backlog",
         f"{run_lines.COLLECTION_BACKLOG:,} objects or more were found to delete",
     ),
+    # api_lines.NOTE_P90_S; a test keeps the two equal.
+    "api-slow": ("API slow", "90% of requests took over 5 s in five minutes"),
 }
 
 
@@ -180,7 +188,9 @@ NOTE_DROP = {
     "tba-unavailable": timedelta(days=7),
     "tba-limited": timedelta(days=7),
     "health-check-noted": timedelta(days=7),
+    "match-times-placed": timedelta(days=7),
     **{kind: timedelta(days=7) for kind in run_lines.TRENDS},
+    **{kind: timedelta(days=7) for kind in API_TRENDS},
 }
 # What started a run, for its run lines: the request's
 # ``X-Statbotics-Trigger`` (the server calling itself: ``tick``, ``chain``),
@@ -580,15 +590,24 @@ class Run:
         self.outcome: Optional[str] = None
         self.closing: Dict[str, Any] = {}
         self.instance_age_s, self.cold = run_lines.started_one()
+        # Held while the run's thread changes its figures, failures or notes,
+        # and while a progress line copies them from its own thread: the copy
+        # is the run as it stood at one moment, never half of one change.
+        self._lock = threading.Lock()
+        # Held while a progress line is built and handed to the SDK, and while
+        # ``_close`` sets the outcome (``_progress_line``). Taken before
+        # ``_lock``, never after it.
+        self._lines_lock = threading.Lock()
 
     def _add(self, entries: Dict[Tuple[str, Optional[str]], Dict[str, Any]], kind: str, subject: Optional[str]) -> None:
         at = iso(now())
-        e = entries.get((kind, subject))
-        if e is None:
-            entries[(kind, subject)] = {"kind": kind, "subject": subject, "first": at, "last": at, "count": 1}
-        else:
-            e["last"] = at
-            e["count"] += 1
+        with self._lock:
+            e = entries.get((kind, subject))
+            if e is None:
+                entries[(kind, subject)] = {"kind": kind, "subject": subject, "first": at, "last": at, "count": 1}
+            else:
+                e["last"] = at
+                e["count"] += 1
 
     def _standing(self) -> Set[Tuple[str, Optional[str]]]:
         """The failures the stored object already holds (visible, or kept for
@@ -739,8 +758,26 @@ class Run:
         exception left it)."""
         if self.outcome is not None:
             return
-        seconds = max(0.0, _run_clock() - self._t0)
         figures.close_store_figures(self._store)
+        attrs = self._measure()
+        for kind in run_lines.trends(self.source, attrs):
+            self._trend(kind)
+        self.closing = attrs
+        self.stopped_by = None if stopped_by is None else type(stopped_by).__name__
+        # A progress line being handed to the SDK is let finish first, so the
+        # finish line follows it; a send that does not return within
+        # LINES_WAIT_S (a Sentry that does not take it) never holds the run.
+        took = self._lines_lock.acquire(timeout=LINES_WAIT_S)
+        self.outcome = "stopped" if stopped_by is not None else ("failed" if self.failed else "ok")
+        if took:
+            self._lines_lock.release()
+        else:
+            print(f"RUN {self.source}: a progress line still in its send after {LINES_WAIT_S} s; the run closes")
+
+    def _measure(self) -> Dict[str, Any]:
+        """The run's time, the process's figures, the stores' and the work
+        figures counted so far (the finish and progress lines)."""
+        seconds = max(0.0, _run_clock() - self._t0)
         limit = run_lines.limit_s(SOURCES[self.source])
         attrs: Dict[str, Any] = {
             "duration_s": round(seconds, 1),
@@ -753,12 +790,52 @@ class Run:
             **run_lines.process_figures(),
         }
         attrs.update(self._store.as_attributes())
-        attrs.update(run_lines.figure_attributes(self.source, self.figures))
-        for kind in run_lines.trends(self.source, attrs):
-            self._trend(kind)
-        self.closing = attrs
-        self.stopped_by = None if stopped_by is None else type(stopped_by).__name__
-        self.outcome = "stopped" if stopped_by is not None else ("failed" if self.failed else "ok")
+        with self._lock:
+            counted = dict(self.figures)
+        attrs.update(run_lines.figure_attributes(self.source, counted))
+        return attrs
+
+    def _progress_line(self) -> None:
+        """A progress line: the finish line's attributes as the run stands,
+        with ``event`` ``progress`` and ``outcome`` ``running``. It records
+        nothing: no note, no outcome. None once the run's outcome is set: it
+        is built and handed to the SDK under ``_lines_lock``, which ``_close``
+        takes to set the outcome, so no progress line follows the finish
+        line or says ``running`` of a closed run."""
+        with self._lines_lock:
+            if self.outcome is not None:
+                return
+            self._send_progress_line()
+
+    def _send_progress_line(self) -> None:
+        measured = self._measure()
+        with self._lock:
+            failures_n = sum(int(e["count"]) for e in self.failures.values())
+            notes_n = sum(int(e["count"]) for e in self.notes.values())
+            failure_kinds = run_lines.kinds_text(self.failures)
+            note_kinds = run_lines.kinds_text(self.notes)
+            counted = dict(self.figures)
+        attrs: Dict[str, Any] = {
+            "source": self.source,
+            "event": "progress",
+            "run": self.id,
+            "trigger": self.trigger,
+            "outcome": "running",
+            "failures": failures_n,
+            "notes": notes_n,
+            "failure_kinds": failure_kinds,
+            "note_kinds": note_kinds,
+            "errors_sent": self._errors_sent,
+            "sentry_drops": sentry.DROPS,
+            "run_lines_held": sentry.RUN_LINES_HELD,
+            **measured,
+        }
+        if self.season is not None:
+            attrs["season"] = self.season
+        message = run_lines.progress_message(
+            self.source, float(measured["duration_s"]), counted, self.season
+        )
+        sentry.run_line(message, attrs, progress=True)
 
     def _start_line(self) -> None:
         attrs: Dict[str, Any] = {
@@ -817,8 +894,9 @@ class Run:
     def clear(self, kind: str, subject: Optional[str] = None) -> None:
         _check(kind, KINDS_FAILURE + KINDS_NOTE, subject)
         _observe(self.source, "clear", kind, subject)
-        self.failures.pop((kind, subject), None)
-        self.notes.pop((kind, subject), None)
+        with self._lock:
+            self.failures.pop((kind, subject), None)
+            self.notes.pop((kind, subject), None)
         self.cleared.add((kind, subject))
 
     def clear_everywhere(self, kind: str, subject: Optional[str] = None, *, once: bool = False) -> None:
@@ -960,9 +1038,11 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         yield outer
         return
     r = Run(source, long, season)
+    open_runs.opened(id(r), source, r.id)
     for hook in OPEN_HOOKS:
         hook(r)
     _emit(r._start_line, flush=long)
+    progress = _Progress(r)
     stopped_by: Optional[BaseException] = None
     try:
         if long:
@@ -1006,8 +1086,65 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         raise
     finally:
         _local.run = None
+        progress.stop()
+        open_runs.closed(id(r))
         figures.close_store_figures(r._store)
         _emit(lambda: r._finish_line(stopped_by), flush=True)
+
+
+# How long a closing run waits for a progress line being handed to the SDK
+# (``Run._close``); tests of a hung send set it small.
+LINES_WAIT_S: float = sentry.RUN_FLUSH_S
+
+
+# The wait between two progress lines; tests replace it to drive the interval
+# themselves. True when the run has closed (``stop`` set) instead.
+def _progress_wait(stop: threading.Event, seconds: float) -> bool:
+    return stop.wait(seconds)
+
+
+# Whether a progress line is being sent, in any run of the process. While one
+# is (a Sentry that does not answer), every other run's progress line is
+# dropped and counted, so a hung Sentry holds at most one progress thread in a
+# send however many runs pass meanwhile.
+_progress_sending = threading.Lock()
+
+
+class _Progress:
+    """The progress lines of one open run: a daemon thread that sends one
+    each RUN_PROGRESS_S while the run is open, flushed at once like the start
+    line, so a run stopped or killed at its limit leaves its figures so far.
+    It reads the run under the run's lock and takes no other lock of the
+    pipeline; it changes nothing the run does or records; ``stop`` (in the
+    run's ``finally``, so also when the run raises) ends it without waiting
+    for it. A run shorter than the interval sends none."""
+
+    def __init__(self, run_: Run) -> None:
+        from src import settings
+
+        self._run = run_
+        self._stop = threading.Event()
+        self._seconds = float(settings.tunable("RUN_PROGRESS_S"))
+        self._thread = threading.Thread(
+            target=self._loop, name=f"run-progress-{run_.source}", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not _progress_wait(self._stop, self._seconds):
+            if self._stop.is_set():
+                return
+            if not _progress_sending.acquire(blocking=False):
+                sentry._dropped()
+                print("sentry: not sent: progress line (a progress line is still being sent)")
+                continue
+            try:
+                _emit(self._run._progress_line, flush=True)
+            finally:
+                _progress_sending.release()
 
 
 def _emit(line: Callable[[], None], flush: bool) -> None:
@@ -1033,16 +1170,21 @@ def count(name: str, n: float = 1) -> None:
     figures.check(name, figures.COUNT)
     r: Optional[Run] = getattr(_local, "run", None)
     if r is not None:
-        r.figures[name] = r.figures.get(name, 0) + n
+        with r._lock:
+            r.figures[name] = r.figures.get(name, 0) + n
 
 
-def gauge(name: str, value: float) -> None:
+def gauge(name: str, value: float, season: Optional[int] = None) -> None:
     """Set the gauge ``name`` (declared in figures.FIGURES) of the run open
-    on this thread; nothing outside a run."""
+    on this thread; nothing outside a run. With ``season``, the value is of
+    that season and is not set in a run of another season: the reprocess
+    job of 2025 chains the current season's re-render inside its run, whose
+    figures (2027's events and matches) are not the job's."""
     figures.check(name, figures.GAUGE)
     r: Optional[Run] = getattr(_local, "run", None)
-    if r is not None:
-        r.figures[name] = value
+    if r is not None and (season is None or r.season is None or r.season == season):
+        with r._lock:
+            r.figures[name] = value
 
 
 def skipped(source: str, reason: str = "pipeline-busy") -> None:
@@ -1060,6 +1202,34 @@ def skipped(source: str, reason: str = "pipeline-busy") -> None:
         )
 
     _emit(line, flush=True)
+
+
+def record_note(source: str, kind: str) -> None:
+    """A note recorded outside any run: the API's leading indicator
+    ``api-slow`` (the API latency lines design), written to its source's
+    record as a run's note is (merged, kept NOTE_DROP after it last occurred)
+    and, like a run's leading indicator, a Sentry log line titled by the
+    report rule only when the record did not already hold it (sent once
+    while it stands). Never a failure. A record that cannot be written
+    raises (``RecordUnwritable``)."""
+    if source not in SOURCES:
+        raise KeyError(f"unknown source: {source}")
+    _check(kind, KINDS_NOTE, None)
+    _observe(source, "note", kind, None)
+    at = now()
+    t = iso(at)
+    standing: List[bool] = []
+
+    def apply(current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        obj = current or _blank(source)
+        standing[:] = [any(e["kind"] == kind and e["subject"] is None and _note_kept(e, at) for e in obj["notes"])]
+        _merge(obj["notes"], {"kind": kind, "subject": None, "first": t, "last": t, "count": 1})
+        obj["notes"] = [e for e in obj["notes"] if _note_kept(e, at)]
+        return obj
+
+    _write(_key(source), lambda raw: _parse_record(raw, source), apply)
+    if not standing[0]:
+        sentry.log(note_title(source, kind), part="server", source=source, kind=kind)
 
 
 def _unwritable_on_error(write: Callable[[], None]) -> None:

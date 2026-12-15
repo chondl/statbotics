@@ -20,6 +20,7 @@ from src.tba.read_tba import get_event_teams as get_event_teams_tba
 from src.tba.read_tba import get_events as get_events_tba
 from src.tba.read_tba import get_raw_offseason_events as get_raw_offseason_events_tba
 from src.tba.read_tba import get_teams as get_teams_tba
+from src.tba.read_tba import get_timestamp_from_str
 from src.tba.read_tba import probe_offseason_event as probe_offseason_event_tba
 from src.site.freshness import event_window, is_settled
 from src.types.enums import CompLevel, EventStatus, MatchStatus, MatchWinner
@@ -201,9 +202,12 @@ def check_year_partial(
             continue
 
         key, event_time = event_obj.key, event_obj.time
+        end_time = get_timestamp_from_str(event_obj.end_date)
         prev_etag = etags_dict.get(key + "/matches", default_etag).etag
         if changed(
-            lambda: get_event_matches_tba(year_num, key, event_time, prev_etag, cache=False),
+            lambda: get_event_matches_tba(
+                year_num, key, event_time, prev_etag, cache=False, end_time=end_time
+            ),
             prev_etag,
         ):
             return True  # If any event has new matches, return True
@@ -446,7 +450,14 @@ def process_year(
         def get_event_matches_tba_year(
             etag: OS, cache: bool
         ) -> Tuple[List[MatchDict], OS]:
-            return get_event_matches_tba(year_num, event_key, event_time, etag, cache)
+            return get_event_matches_tba(
+                year_num,
+                event_key,
+                event_time,
+                etag,
+                cache,
+                end_time=get_timestamp_from_str(event_obj.end_date),
+            )
 
         matches, matches_changed = call_tba(
             get_event_matches_tba_year,

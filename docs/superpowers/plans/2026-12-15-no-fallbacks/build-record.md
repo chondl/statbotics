@@ -406,3 +406,188 @@ docs/superpowers/rig/deploy <target>` from the deploy checkout.
   image's creation, so an image three days old was deleted on the run that replaced its
   index. It now waits until the index that replaced it (its creation time in Google's
   storage) and the image are both `SHEET_GRACE` old, twice the index's `max-age`.
+
+## Feedback release 1 (Tue 12-15)
+
+PR 103 merged; `make ship` ended `ship: ok`, release `d456985222f8`, started
+2026-12-15T18:25:52Z (Tue 12-15 10:25 PT), live in 1,240 s (a finding: over five minutes),
+ship log `20261215T182552Z-d456985222f8.log`, `check-prepared: ok (10348 files)`,
+`failure-check: ok`. The steps after it, from the deploy checkout
+(`make -C docs/superpowers/rig/deploy <target>`):
+
+### 1. Before the republishes (read-only)
+
+- Tue 12-15 11:03 PT, the production API (`/v3/year/{y}`, `/v3/team_year/{n}/{y}`,
+  `/v3/event/{k}`, `/v3/events?year=2026`): 2026 win-prob accuracy 0.7914 over 24,319
+  matches, total-points p90 126.21; 2025 0.7778 over 23,768, p90 58.31; 2026 ranks over
+  3,729 teams, 2025 over 3,707. `2026kylou` and `2026rsr` Ongoing (Elims Ongoing),
+  `2026wvrox` Ongoing (Qual 120), `2026miwyo` and `2026aroz` Completed. Ten 2026 events
+  Ongoing with an end date in the past: catstd, gasuw, kylou, pacra, paphi1, rsr, txdri1,
+  txman1, wieau, wvrox (all offseason). Full figures in the table under step 4.
+- Tue 12-15 11:05 PT, `make health-check-live` (with a fresh `UV_CACHE_DIR`; the shared uv
+  cache failed to install `cachecontrol`): `HEALTH FAIL invariant
+  live_event_past_end_not_completed year=2026 count=10`, `HEALTH NOTE invariant
+  playoff_team_without_alliance year=2026 events=2026aroz,2026isios,2026nydix,2026sunshow`,
+  `HEALTH FAIL invariant epa_pre_elim_mismatch year=2026 count=7 examples=2405_2026miwyo,…`,
+  `health: 2 failing` (the third known failure is now a note under the release's checks).
+
+### 2. DEPLOY.md §2 post-ship items
+
+- 11:06 PT `make site-route-show`: `statbotics.popcornpenguins.com/* -> statbotics-site`.
+- 11:06 PT `make smoke`: `OK: 10/10 checks passed`.
+- 11:07 PT `make verify-web`: primary site, primary API and legacy API 200; legacy site 301
+  to the primary.
+- 11:07 PT `/info`: `RELEASE_COMMIT` `d456985222f8ecb97ffcfb37d58722defa8edc90`; `last_run`
+  for `tick` `{'at': '2026-12-15T19:05:06Z', 'duration_s': 0.3, 'outcome': 'ok'}`, `null` for
+  the other sources (none ran since the ship); `FAILURES` holds six sources (no
+  `cycle-trailing`, no `job-reprocess` record yet), no failure, no note.
+- 11:07 PT `/v3/data/failures`: HTTP 200 `{"ok":true,…,"failing":[],"standing":[]}`;
+  `make failure-check`: `failure-check: ok`.
+
+### 3. The republishes
+
+- Tue 12-15 11:07 PT, `make reprocess-year YEAR=2026` (the trailing season: a full trailing
+  cycle in the job): pause window written until 20:07:23Z, the five jobs paused; execution
+  `statbotics-reprocess-2026-9r6gn` `has successfully completed`; the five resumed, `pause
+  window deleted`, exit 0 at 11:17 PT. `failure_check.py --ran-since 2026-12-15T19:07:21Z
+  --sources job-reprocess`: `job-reprocess: last finished 2026-12-15T19:16:32Z`, `ran-since:
+  ok` (`cycle-trailing` itself has no record: the trailing cycle ran joined to the job's run).
+  `/info`: `TRAILING_STATUS` `full: True`, 19:08:21Z to 19:13:57Z, `state: ok`;
+  `job-reprocess` `last_run` `{'at': '2026-12-15T19:16:32Z', 'duration_s': 492.9, 'outcome':
+  'ok'}`, notes `health-check-noted 2026aroz`, `health-check-noted 2026nydix`, no failure.
+- 11:18 PT `make check-prepared`: `0 unsettled event(s) in 2027, 2026`, `check-prepared: ok
+  (10348 files)`, exit 0. `make failure-check`: `failure-check: ok`.
+- Tue 12-15 11:18 PT, `make reprocess-year YEAR=2025`: pause window until 20:18:39Z, the five
+  jobs paused; execution `statbotics-reprocess-2025-xx75q` `has successfully completed`; the
+  five resumed, `pause window deleted`, exit 0 at 11:30 PT. `HIST_EPOCHS` 2025 moved 5 to 6.
+  `--ran-since 2026-12-15T19:18:36Z --sources job-reprocess`: `last finished
+  2026-12-15T19:30:11Z`, `ran-since: ok`. **The run's outcome is `failed`**:
+  - the job's log: `HEALTH FAIL invariant epa_pre_elim_mismatch year=2025 count=25
+    examples=10011_2025alhu,1038_2025alhu,144_2025alhu,2220_2025alhu,2338_2025alhu`
+    (19:24:41Z; 2025alhu is the Rocket City Regional, an in-season event), then the chained
+    2027 re-render (`2027 Write Storage 0:02:30`, `2027 Write Snapshot`) and
+    `REPROCESS_2025_COMPLETE (parquet + site blobs + chained curr-year re-render)`;
+  - Sentry: issue `Health check failed: season 2025 (job-reprocess)` (11:24 PT, count 1);
+    finish line `job-reprocess failed after 506 s: health checks failed for 2025 (notes:
+    memory-high)`, `failure_kinds health-check-failed:1`, `rss_peak_mb 6250` of
+    `mem_limit_mb 8192` (`mem_share 0.763`), and the log line `Memory high: the process used
+    75% of its memory limit or more (job-reprocess)`;
+  - the failure record: `/info` `job-reprocess` `last_run` `{'at': '2026-12-15T19:30:11Z',
+    'duration_s': 506.1, 'outcome': 'failed'}`, `failures: []` (the source's failures are
+    never counted, `visible: {"counted": false}`, so `/info` does not show them), notes
+    `health-check-noted` 2026aroz and 2026nydix, `memory-high` (subject none);
+    `last_ok_by_season` holds 2026 only.
+  - Not retried: a rerun rebuilds the same data and meets the same check. The republishes
+    stop here; `make reprocess-curr-year` was not run. The 2025 job's chained current-season
+    re-render did run in full.
+- 11:31 PT `/v3/data/failures`: HTTP 503, `tick` `late` (at 19:20:06Z): the second pause began
+  at 11:18, before a tick ran after the first resume, so the tick's last finish stayed at
+  19:05:06Z; Sentry issue `Job late: tick has not finished for 15 min`. 11:32 PT `make
+  check-prepared`: `check-prepared: ok (10351 files)`. 11:35 PT, after the 11:35 tick, `make
+  failure-check`: `failure-check: ok`.
+
+### 4. The fixes in production
+
+- **Settled events.** 11:36 PT, the API: `2026kylou`, `2026rsr`, `2026wvrox`, `2026miwyo`,
+  `2026aroz` all `Completed`; no 2026 event is Ongoing with an end date in the past (ten
+  before). 11:38 PT `make health-check-live`: `HEALTH NOTE invariant
+  playoff_team_without_alliance year=2026 events=2026aroz,2026nydix`, `health: ok` (no
+  `epa_pre_elim_mismatch` for 2026miwyo). `/info` shows no `health-check-failed`; the one
+  recorded is 2025's in `job-reprocess` (step 3), which `/info` does not show.
+- **Season statistics.** 11:36 PT, the same reads as step 1:
+
+  | Figure | 2026 before | 2026 after | 2025 before | 2025 after |
+  |---|---|---|---|---|
+  | Win-prob accuracy, matches | 0.7914, 24,319 | 0.7980, 18,164 | 0.7778, 23,768 | 0.7839, 17,846 |
+  | Score RMSE, predictions | 77.08, 48,638 | 67.27, 36,328 | 28.39, 47,536 | 24.39, 35,692 |
+  | Total points p25 / p75 / p90 / p99 | 22.43 / 71.16 / 126.21 / 230.66 | 22.41 / 71.30 / 126.33 / 230.66 | 16.33 / 40.05 / 58.31 / 84.65 | 16.28 / 40.06 / 58.43 / 84.74 |
+  | Teams ranked | 3,729 | 3,714 | 3,707 | 3,687 |
+  | 254 rank, `norm` | 2, 1950 | 2, 1949 | 17, 1840 | 17, 1840 |
+  | 1678 rank, `norm` | 13, 1872 | 13, 1872 | 5, 1921 | 5, 1921 |
+  | 1323 rank, `norm` | 3, 1921 | 3, 1921 | 3, 1960 | 3, 1960 |
+  | 2056 rank, `norm` | 6, 1908 | 6, 1908 | 1, 2010 | 1, 2011 |
+  | 4414 rank, `norm` | 1, 1997 | 1, 1996 | 15, 1849 | 15, 1849 |
+
+  No team's EPA (`total_points`, `unitless`) changed; no rank of the five changed;
+  `score_mean`/`score_sd` unchanged. Teams ranked is 3,714 for 2026, not "at most 3,666"
+  as the open items expected. `/v3/year/2027` answers 200; `/teams` (2027) draws.
+- **Windows.** 11:39 PT, read through `manifest.bin` and the team part files as pages do:
+  `team_years/2026`, its top-100 file, `noteworthy_matches/2026`, `noteworthy_matches/2027`,
+  `team_years/2027` (and the 2027 top-100 live copy) carry `unsettled` (two windows each);
+  `team/254/2026`, `team/1678/2026`, `team/4414/2026` carry seven windows each. The stricter
+  `check_prepared.py` of `release/feedback-2` (`nf-release2`, `--data-url
+  https://data-statbotics.popcornpenguins.com --curr 2027`), read-only: exit 0,
+  `check-prepared: ok (10351 files)`, no miss. Release 2's gate is met.
+- **Run lines.** 11:39 PT `make sentry-test`: both test errors sent; `sentry-logs-arrived: 2
+  of 2 log lines marked st-20261215193954 arrived`; the job deleted. 11:35 PT `make runs`
+  answered from the real Sentry (`tick 5 5 0 0 11 s`, `job-reprocess 2 1 1 0 506 s`, others
+  0, `skipped as busy: none`). Finish lines since the ship: ticks (`tick finished in 11 s: 2
+  probes, nothing changed`, `tick finished in 0 s: idle, nothing probed`) and the two
+  republishes (quoted in step 3, and `job-reprocess finished in 493 s: season 2026: 8,609
+  files written (notes: health-check-noted)`); no `cycle-current` or `cycle-trailing` line
+  (none ran apart; the jobs' cycles are joined). No finish line has `unread`
+  (`mem_limit_mb` 8192 read on the service and in the jobs). Leading indicator: `memory-high`
+  on the 2025 job, `rss_peak_mb 6250`, `mem_share 0.763` (the 2026 job 5,584 MB, 0.682).
+  Finish lines report `matches 0` on both reprocess runs (224 events), which looks uncounted.
+- **Sentry issues** since the ship (`make sentry-recent MIN=85`, 11:51 PT), all
+  `statbotics-server`, release `d456985222f8`: `Health check failed: season 2025
+  (job-reprocess)` (1), `Job late: tick has not finished for 15 min` (1), the two test
+  reports (1 each). Titles read as the report rule intends. None from the pages project.
+- **Browser** (`playwright-cli`, 11:44 to 11:48 PT): home, `/teams`, `/teams?year=2026`,
+  `/events`, `/team/254`, `/team/254/2026`, `/event/2026kylou` (no "Ongoing", no status line),
+  `/event/2026miwyo`, `/match/2026cancmp_qm10`, `/matches?year=2026`: each drew, no "Could not
+  load this page's data", footer `Release d456985222f8`, no request to the mirror's server.
+  Console: one 404 each on `/event/2026kylou`, `/event/2026miwyo`, `/match/2026cancmp_qm10`
+  for `live/event/<key>.bin`, the designed probe of a live year's event with no hint (it goes
+  on through the index). The match page also loads the YouTube embed (youtube.com,
+  doubleclick, googleapis).
+
+### 5. Sentry use and the monitors
+
+- 11:51 PT `make sentry-usage`: `statbotics-server: 8 of 5,000`, `statbotics-pages: 4 of
+  5,000`, `all projects: 12 of 5,000`.
+- Uptime monitor 11280040 since the ship (`uptime-stats`): one failed call at 11:32 PT (the
+  tick-late 503), no incident (two in a row needed). Cron monitor `location-tables`: active,
+  `ok`, last check-in 2026-12-15T11:30:48Z. 11:51 PT `make failure-check`: `failure-check: ok`.
+
+## Feedback release 2, assembled (Tue 12-15)
+
+Branch `release/feedback-2`, from its gate at `e0fac98`, merged in order: `origin/cph-staging`
+(`d456985`, clean), `fix/match-order-boundary` (`b9df94f8`, clean), `release/feedback-3`
+(`d63cbff5`; conflicts in `failures/__init__.py`, where the run's `finally` now stops the
+progress thread and then closes the run in `open_runs`, and in `settings.py` and
+`test_settings.py`, where `RUN_PROGRESS_S` and the five API latency settings both stay),
+`docs/no-fallbacks-open-items` (the API latency design page kept as built, its report link
+made relative).
+
+- **Seams.** The SDK's flush holds its worker's lock for all of its wait, so the four
+  flushing threads (a run's, its progress thread, the API lines' sender and watchdog) queued
+  behind each other against a hung Sentry: `flush_run_lines` now runs one flush at a time and
+  counts the wait toward the caller's `RUN_FLUSH_S` (test: a hung flush and a second caller
+  that returns while the first is still inside). `sentry.DROPS` is counted under a lock. The
+  reprocess job's `matches 0` (and its events, 224) were the chained 2027 re-render's gauges:
+  a gauge of one season is now ignored in a run of another (`gauge(..., season=)`).
+  `api-slow` and `make api-latency` joined the root paragraph and its test. DEPLOY.md's roll
+  step named only three settings; it names the eight of `--list roll`. `K_REVISION` documented.
+- **The server starts.** `tests/test_startup.py` runs the Dockerfile's `CMD` with the real
+  gunicorn and `src.serving.Worker` in production mode (stand-in settings, a fake Sentry on
+  127.0.0.1, names outside the machine refused): the app boots in 1 to 3 s, serves `/` and a
+  404, the slow-request lines arrive `timed_from read`, summary lines at shutdown, SIGTERM
+  exits 0 with "Application shutdown complete"; a client gone mid-request changes nothing;
+  a request in flight at SIGTERM gets its answer; a worker class that is absent, or whose
+  module raises on import, exits non-zero at once naming it. The worker timeout is not in
+  the suite (gunicorn's clock includes the app's import, so a short timeout kills a worker
+  still importing on a loaded machine); compared by hand at `-t 6`, Tue 12-15 20:43 PT, load
+  6.1: with `src.serving.Worker` and with the stock `UvicornWorker` alike, a request holding
+  the event loop ends `RemoteDisconnected` at the timeout, one `WORKER TIMEOUT` and SIGABRT,
+  a new worker boots and answers 200, SIGTERM exits 0. The same disconnect and SIGTERM tests
+  pass with the stock worker. SIGABRT's default action wrote a 300 MB `core` into `backend/`
+  in the first runs; the test now starts servers with no core file allowed.
+- **Latency research.** The first requests of new instances were listed one per request
+  (time, path); they are now an aggregate. `pull.py` no longer pulls the visitor's address.
+- **Suite times.** Backend alone, Tue 12-15 20:37 PT, load 2.6: 1,014 tests in 19.4 s; the
+  slowest ten are the real-server tests (2.7, 1.9, 1.4 s) and existing ones under 1 s; no
+  test of the API latency lines is among them. Gate, 20:46 to 20:56 PT, load 7.2 to 9.2:
+  backend 128 s (1,013 tests), frontend 30 s, deploy 24 s, pages 308 s (63 tests), 490 s in
+  all. Pins: backend kept 24, baseline 16, unfixed 0; frontend kept 35, baseline 5,
+  unfixed 3.

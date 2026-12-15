@@ -47,6 +47,7 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `live-copy-behind` | a live copy differs from the index; counted once it is 15 min old | failure |
 | `health-check-failed` | a health check fails; the subject is the season, the check's name is in the log | failure |
 | `health-check-noted` | a health check met, at a settled off-season event, data TBA lacks (requirements F14.3); the subject is the event, the check's name is in the log | note, dropped after 7 days |
+| `match-times-placed` | the match-order rule did not use some of an event's TBA times (no time where the event's others have one, a time outside the event's frame, a time out of the schedule's order: `read_tba.match_times`); the subject is the event, the counts are in the log line `MATCH TIMES PLACED` | note, dropped after 7 days |
 | `tba-rejected` | TBA answered 401 or 403 | failure |
 | `tba-unreadable` | TBA answered something else the code cannot read (F2.3); clears with the next readable answer for that event, or 48 h after its end | failure |
 | `tba-gone` | TBA no longer has it: TBA answered 404 for a path the mirror holds; the subject is the path (it names the event when the path is an event's); the stored answer and all published from it stay (F2.2); stands until TBA answers the path again or a person adds it to the settled paths (`backend/src/tba/settled_paths.json`), and does not make its run's season fail | failure |
@@ -55,6 +56,7 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `evidence-refused` | an unreadable answer was not kept as evidence (not JSON, or over 1 MB) | note |
 | `run-failed` | an exception no code caught left the run; the subject is the run's season when it has one | failure |
 | `run-slow`, `memory-high`, `store-retrying`, `collection-backlog` | a run crossed a leading indicator's threshold ([the run lines design](2026-12-15-pipeline-run-lines-design.md), "Leading indicators"); its log line is sent once while the note stands | note, dropped after 7 days |
+| `api-slow` | in a five-minute interval the public API's 90th percentile was over 5 s, with at least 10 requests ([the API latency lines design](2026-12-15-api-latency-lines-design.md), "The leading indicator `api-slow`"); recorded against the source `api`, outside any run; its log line is sent once while the note stands | note, dropped after 7 days |
 
 Every failure's Sentry title comes from `failures.TITLES` and every leading indicator's note's log
 line from `failures.NOTE_TITLES` (the report rule, DEPLOY.md "What a report says"); a test

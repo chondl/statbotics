@@ -3,17 +3,14 @@ import { APITeamMatch } from "../types/api";
 import { TeamYearsData } from "../types/data";
 import { Fetched } from "./core/fetched";
 import { paths, teamMatchesOf } from "./core/paths";
-import { OWN_WINDOWS, SETTLED } from "./core/store";
+import { SEASON_FILE } from "./core/store";
 import { readFreshOrSettled } from "./storage";
 import { getTeamYear } from "./team";
 
-// limit 100 reads the season's top-100 file, which every season has. The current
-// season's files hold their own windows (`unsettled`); every other season's are settled.
+// limit 100 reads the season's top-100 file, which every season has. Every season's files
+// are judged by their own windows (`unsettled`), which a live season's carry (SEASON_FILE).
 export function getYearTeamYears(year: number, limit?: 100): Promise<Fetched<TeamYearsData>> {
-  return readFreshOrSettled<TeamYearsData>(
-    paths.yearTeamYears(year, limit, CURR_YEAR),
-    year === CURR_YEAR ? OWN_WINDOWS : SETTLED
-  );
+  return readFreshOrSettled<TeamYearsData>(paths.yearTeamYears(year, limit, CURR_YEAR), SEASON_FILE);
 }
 
 // A team's matches of a season, for the line charts: missing when the file cannot be read.

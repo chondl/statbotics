@@ -48,6 +48,11 @@ SEEN = [
     "(2026catstd), playoff matches never scored (2026kylou sf8m1, -1), finals with `time` "
     "null (2026miwyo), lists naming no `backup` for robots that played (2026sunshow), "
     "an alliance missing from the list (2026nydix)",
+    "`time` is the schedule, not kept up to date: 2025alhu's qm59-qm81, played Friday "
+    "evening, keep Saturday times among the playoffs (fetched Tue 12-15, "
+    "event/2025alhu/matches.json); 2024micmp2's playoffs a day early, 2019isde3's "
+    "qualifications 12 hours late, 2006nh's playoffs in 1900; a replay keeps one record "
+    "with its slot's `time` and the replay's result (2024lake qm13); all recorded Tue 12-15",
 ]
 
 BELIEVED = [

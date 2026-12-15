@@ -182,7 +182,7 @@ for (const sc of scenarios()) {
         );
       assert.deepEqual(inside.dropped, [], `${sc.id} inside the minute: early reads not taken`);
 
-      const warm = await pg.load(sc.path, { clock: t + 61_000, how: "reload" });
+      const warm = await pg.load(sc.path, { clock: await pg.later(61_000), how: "reload" });
       assert.deepEqual(
         listed(warm.before),
         [...sc.warm].sort(),
@@ -235,7 +235,7 @@ test("a 404 kept from before an event started never hides current data", async (
     await shows("B");
 
     S.data.use("B");
-    const live = await pg.load("/event/2027aaa", { clock: T0 + 61_000, how: "reload" });
+    const live = await pg.load("/event/2027aaa", { clock: await pg.later(61_000), how: "reload" });
     assert.deepEqual(listed(live.before), ["live/event/2027aaa"], "unsettled: the live copy");
     await shows("B");
   } finally {
@@ -247,7 +247,9 @@ test("a 404 kept from before an event started never hides current data", async (
 // the live copy's answer is still on its way. The fake holds that answer until it has
 // received the versioned request (a broken page never sends it, and the wait fails), so
 // the test reads the order in which requests start, not how long they took.
-const LIMIT_MS = 5000;
+// A failure bound only: a passing test never waits it out, and a loaded machine (the
+// suite was run with the CPU overloaded six to seven times) must not fail on it.
+const LIMIT_MS = 20000;
 const LIVE_BBB = "live/event/2027bbb.bin";
 
 async function versionedBeforeProbeAnswer(start) {
@@ -516,6 +518,42 @@ test("no request for the collector's script starts before content is drawn, and 
     } finally {
       await pg.close();
     }
+  }
+});
+
+test("the collector waits for the content however long its data takes: the Teams table held", async () => {
+  // The Teams page starts its read one draw after the router is ready, so no count of the
+  // page's reads tells when its table is drawn. The table's file is held while the page
+  // passes idle moments and frames: the order of the collector's request and the table
+  // then does not depend on the machine's speed.
+  S.data.use("A");
+  const pg = await S.open();
+  const held = `live/${TOP}.bin`;
+  const release = S.data.hold(held);
+  const collectorAt = [];
+  pg.page.on("request", (r) => {
+    if (isCollector(r.url().slice(SITE_ORIGIN.length))) collectorAt.push(r.url());
+  });
+  let loaded = null;
+  try {
+    const asked = S.data.received((p) => p === held, LIMIT_MS);
+    loaded = pg.load("/teams", { clock: T0 });
+    await asked;
+    await pg.page.waitForFunction(() => window.next?.router?.isReady === true);
+    for (let i = 0; i < 4; i += 1) {
+      await pg.page.evaluate(
+        () =>
+          new Promise((r) => requestIdleCallback(() => requestAnimationFrame(() => requestIdleCallback(() => r()))))
+      );
+    }
+    assert.deepEqual(collectorAt, [], "Sentry's library asked for while the Teams table's file is held");
+    release();
+    const c = await loaded;
+    assert.deepEqual(c.siteBefore.filter(isCollector), [], "asked before content drawn");
+  } finally {
+    release();
+    await loaded?.catch(() => {});
+    await pg.close();
   }
 });
 

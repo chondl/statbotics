@@ -112,7 +112,7 @@ def test_check_year_partial_alliances_uses_alliances_etag(monkeypatch):
         seen["events"] = etag
         return [], etag
 
-    def fake_matches(year, event, time, etag=None, cache=True):
+    def fake_matches(year, event, time, etag=None, cache=True, end_time=None):
         seen["matches"] = etag
         return [], etag
 

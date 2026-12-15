@@ -1,4 +1,4 @@
-"""The work figures a run's finish line carries (the run lines design,
+"""The work figures a run's progress and finish lines carry (the run lines design,
 docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md).
 
 Pipeline code adds to the run open on its thread with ``failures.count(name,
@@ -139,14 +139,17 @@ class StoreFigures:
         self.slowest = {s: 0.0 for s in STORES}
 
     def as_attributes(self) -> Dict[str, float]:
-        return {
-            "gcs_calls": self.calls["gcs"],
-            "gcs_faults": self.retries["gcs"],
-            "gcs_slowest_s": round(self.slowest["gcs"], 1),
-            "r2_calls": self.calls["r2"],
-            "r2_retries": self.retries["r2"],
-            "r2_slowest_s": round(self.slowest["r2"], 1),
-        }
+        # Under the lock store_call holds while it adds: a progress line reads
+        # these from its own thread while calls are still being counted.
+        with _open_lock:
+            return {
+                "gcs_calls": self.calls["gcs"],
+                "gcs_faults": self.retries["gcs"],
+                "gcs_slowest_s": round(self.slowest["gcs"], 1),
+                "r2_calls": self.calls["r2"],
+                "r2_retries": self.retries["r2"],
+                "r2_slowest_s": round(self.slowest["r2"], 1),
+            }
 
 
 _open_lock = threading.Lock()

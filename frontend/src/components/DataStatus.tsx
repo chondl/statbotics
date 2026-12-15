@@ -2,6 +2,7 @@ import React, { useEffect } from "react";
 
 import { Fetched, MISSING_DATA_TEXT, notUpdatedText } from "../api/core/fetched";
 import { reportStatusLine } from "../api/errorReports";
+import ContentDrawn from "./ContentDrawn";
 
 // The status line a page shows where its main data would be when a prepared
 // file could not be read; for a stored copy drawn because the read failed, the
@@ -23,9 +24,11 @@ export default function DataStatus({ result }: { result: Fetched<unknown> | null
     );
   }
   if (!missing) return null;
+  // The status line is the page's content.
   return (
     <div className="w-full flex justify-center my-8 text-gray-600" role="status">
       {MISSING_DATA_TEXT}
+      <ContentDrawn />
     </div>
   );
 }

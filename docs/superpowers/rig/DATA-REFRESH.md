@@ -618,3 +618,12 @@ threshold records a note (`run-slow`, `memory-high`, `store-retrying`,
 `collection-backlog`). `/info` shows each source's `last_run`. `make runs`
 prints a day's lines per source. The design, with every field and threshold:
 [the run lines design](../specs/2026-12-15-pipeline-run-lines-design.md).
+
+**API latency lines** show what the pipeline does to the API, which shares
+its process. Every request slower than `API_SLOW_S` (1 s) sends a log line
+naming the runs open when it arrived (`pipeline_open`, `pipeline_run`, the
+run ids of their run lines); the five-minute summary lines split each route
+family by whether a run was open, and the pipeline's own requests are a
+family of their own; a stall of the event loop sends the request thread's
+stack. `make api-latency` prints the table. The design:
+[the API latency lines design](../specs/2026-12-15-api-latency-lines-design.md).

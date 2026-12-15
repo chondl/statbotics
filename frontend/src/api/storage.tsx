@@ -42,12 +42,6 @@ function afterIdle(fn: () => void) {
 // The page's first reads take the head script's requests; the rest are dropped after them.
 const handover = makeEarlyHandover<Response>(earlyReads, afterIdle);
 
-// Runs `fn` at an idle moment after the page's first reads are done (the page collector's
-// start, _app.tsx).
-export function afterFirstReads(fn: () => void): void {
-  handover.afterFirstReads(fn);
-}
-
 // The reader's requests: one the head script already sent is taken (once) instead of
 // sending it again.
 function send(url: string, init?: { cache?: "no-cache" }): Promise<Response> {

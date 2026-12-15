@@ -557,6 +557,15 @@ requirements below are shaped by that.
   the note stands. The lines cost about 0.3% of the
   5 GB a month and are capped per day. The design is
   [the run lines design](2026-12-15-pipeline-run-lines-design.md).
+- **F13.12** **API latency goes to Sentry** (owner, Tue 12-15: "so we have a single source of
+  truth for the most important information"). The server sends a log line for every request
+  slower than a threshold that is a setting (`API_SLOW_S`, 1 s, to be lowered once server
+  changes ship), a five-minute summary line per route family and run state whose histogram gives
+  the median and 90th percentile of any period from Sentry, and a line with the request thread's
+  stack when the event loop stalls; an interval whose public API 90th percentile is over 5 s is
+  the note `api-slow`, sent once while it stands. Measuring and sending never changes, delays or
+  fails an answer; the lines cost about 1.1% of the 5 GB a month and are capped per day. The
+  design is [the API latency lines design](2026-12-15-api-latency-lines-design.md).
 
 The mirror keeps its own lateness rules and its small failure record. Sentry's paid plan
 would replace them with a cron monitor per job; the free plan has one, so the mirror's failure
@@ -790,6 +799,24 @@ Where each stays visible: the page itself is unchanged except for speed; a failu
 address behind any of them still shows the status line and reports it (F13.6). The tests are
 in `frontend/tests/store.test.mjs`, `frontend/tests/fetchers.test.mjs` and
 `frontend/tests/safeStorage.test.mjs`, one per site.
+
+### F16. Off-season events never affect statistics
+
+Decided by the owner on Tue 2026-12-15. Off-season events often play with changed rules, so
+they never count in a statistic, and they may be shown.
+
+- **F16.1** Ranks, EPA, normalised EPA, the season's prediction accuracy and its percentiles
+  count season events (every event but an off-season one) and season teams (a team with a team
+  event at a season event) only. An off-season event's own accuracy stays on the event; a team
+  seen only off-season gets a normalised EPA on the season's scale and no rank.
+- **F16.2** Off-season events may be shown: a team can have a row in the Teams list because it
+  attended one, and a team's next event can be one.
+- **F16.3** So an off-season event changes no byte of the trailing season's list or top-100
+  file, which carry the windows of the season events alone; the current season's files carry
+  every event's windows, since their rows and next events include off-season ones (F6.3).
+
+Tests: `backend/tests/test_offseason_season_files.py`, `test_offseason_epa_containment.py` and
+`test_offseason_sandbox_epa.py`; the rule is written in `backend/CLAUDE.md`.
 
 ## Part 2: stopping new ones
 

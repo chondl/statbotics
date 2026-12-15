@@ -27,6 +27,9 @@ SERVICE = (
 )
 JOB = tuple(n for n in SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT"))
 ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET")
+# Tunables the roll sets from ship.env (the API latency lines design): not
+# required, each with a default.
+ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DAY", "API_STALLS_PER_DAY")
 
 
 def _production(monkeypatch):
@@ -50,6 +53,17 @@ def test_the_lists_hold_the_interface_names():
     assert settings.REQUIRED_SERVICE == SERVICE
     assert settings.REQUIRED_JOB == JOB
     assert settings.SET_BY_ROLL == ROLL
+    assert settings.ROLL_TUNABLES == ROLL_TUNABLES
+    assert set(ROLL_TUNABLES) <= set(settings.TUNABLE_DEFAULTS)
+    assert not set(ROLL_TUNABLES) & set(SERVICE)
+
+
+def test_the_api_latency_tunables_have_the_design_s_defaults(monkeypatch):
+    for name in ROLL_TUNABLES:
+        monkeypatch.delenv(name, raising=False)
+    assert [settings.tunable(n) for n in ROLL_TUNABLES] == ["1.0", "300", "5", "5000", "100"]
+    monkeypatch.setenv("API_SLOW_S", "0.5")
+    assert settings.tunable("API_SLOW_S") == "0.5"
 
 
 @pytest.mark.parametrize(
@@ -138,6 +152,14 @@ def test_tunables_take_their_listed_defaults(monkeypatch):
         "PUBLISH_READ_RETRY_S": "5,10,20",
         "SENTRY_ERRORS_PER_DAY": "10",
         "SENTRY_ERRORS_PER_RUN": "20",
+        "RUN_PROGRESS_S": "60",
+        "RUN_PROGRESS_LINES_PER_DAY": "1500",
+        "API_SLOW_S": "1.0",
+        "API_SUMMARY_S": "300",
+        "API_STALL_S": "5",
+        "API_LINES_PER_DAY": "5000",
+        "API_STALLS_PER_DAY": "100",
+        "K_REVISION": "",
     }
     for prod in ("True", "False"):
         monkeypatch.setenv("PROD", prod)
@@ -175,9 +197,9 @@ def test_list_service_job_and_roll_print_exactly_the_interface_names():
     assert service.returncode == 0
     assert service.stdout.splitlines() == [n for n in SERVICE if n not in ROLL]
     assert _settings_cli("--list", "job", env=env).stdout.splitlines() == list(JOB)
-    assert _settings_cli("--list", "roll", env=env).stdout.splitlines() == list(ROLL)
+    assert _settings_cli("--list", "roll", env=env).stdout.splitlines() == list(ROLL + ROLL_TUNABLES)
     # The lists are names, not a check: they print whatever PROD holds.
-    assert _settings_cli("--list", "roll", env={}).stdout.splitlines() == list(ROLL)
+    assert _settings_cli("--list", "roll", env={}).stdout.splitlines() == list(ROLL + ROLL_TUNABLES)
 
 
 def _hist_epoch_comment() -> str:
