@@ -143,7 +143,7 @@ Before-numbers are measured production cycles from 2026-07-20/21 pre-change.
 
 | Cycle | Before | After | Dominant steps after |
 |-------|--------|-------|----------------------|
-| Probe, no new data (cron/ping) | seconds, no pipeline | unchanged | a few conditional GETs |
+| Probe, no new data (the tick) | seconds, no pipeline | unchanged | a few conditional GETs |
 | Fresh-data partial cycle | ~2m10s | **~70 s** | TBA ~29 s (in-window etag checks + daily tier), EPA ~19 s |
 | Full current-year reset (`reset_curr_year`) | ~6m32s (Jul 17) | **~2m07s cold container / archive-warm TBA ~19-42 s** | TBA revalidation, EPA ~18 s, Write Storage ~40 s |
 | Historical-year job (`reprocess-year`) | ~17 min (DB mode) | ~5m09s for the year itself (cold TBA 3m00) + chained curr-year render | TBA cold fetch; no DB writes |

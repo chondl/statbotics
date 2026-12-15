@@ -281,10 +281,7 @@ The site is a static export: `yarn export` (`NODE_ENV=production next build`, th
 The mirror's site ships only through `make ship`
 ([DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md) §1 and §10), which runs the
 export and uploads `out/` to the Worker `statbotics-site`; never `wrangler deploy`
-by hand. There is no `next start` server in production: `yarn start` and the
-`Dockerfile` (a `next start` image) are what the site's server, the old frontend
-Cloud Run service kept only as the way back, was built from, and they no longer
-work with `output: "export"`.
+by hand. There is no server for the site: no `start` script, no `Dockerfile`.
 
 ## Environment
 
