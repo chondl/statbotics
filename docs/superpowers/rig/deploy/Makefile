@@ -633,7 +633,7 @@ ifndef SENTRY_TEST_MARK
 SENTRY_TEST_MARK := st-$(shell date -u +%Y%m%d%H%M%S)
 endif
 SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
-.PHONY: sentry-setup sentry-usage sentry-recent sentry-recent-logs proxy-logs-export sentry-test
+.PHONY: sentry-setup sentry-usage sentry-recent sentry-recent-logs runs proxy-logs-export sentry-test
 sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
 	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
 	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
@@ -647,6 +647,9 @@ sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title
 
 sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), every project: time, project, level, source, message
 	$(SENTRY_SETUP) recent-logs --minutes $(or $(MIN),60)
+
+runs: ## The server's run lines of the last HOURS (default 24) per source: runs, ok, failed, stopped, slowest, last; then busy skips
+	$(SENTRY_SETUP) runs --hours $(or $(HOURS),24)
 
 proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
 	python3 $(RIG_DIR)/proxy_logs.py

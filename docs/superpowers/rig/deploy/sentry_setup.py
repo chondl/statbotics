@@ -6,6 +6,7 @@
   sentry_setup.py recent [--minutes N]              make sentry-recent
   sentry_setup.py recent-logs [--minutes N]         make sentry-recent-logs
   sentry_setup.py logs-arrived --mark M --expect N  (inside make sentry-test)
+  sentry_setup.py runs [--hours N]                  make runs
 
 `setup` creates what is absent and corrects what differs, and changes nothing else:
 
@@ -31,7 +32,10 @@ it only changes what still differs.
 `recent-logs` prints the log lines of the last N minutes, of every project: time, project,
 level, source, message. `logs-arrived` reads until N log lines whose message holds M are
 readable (Sentry makes a line readable about a minute after accepting it), up to 5 minutes,
-and exits 1 when fewer arrived.
+and exits 1 when fewer arrived. `runs` prints the server's run lines of the last N hours as a
+table per source: finish lines read, ended ok, failed and stopped, the slowest and the last;
+then the runs skipped as busy (the run lines design,
+docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md).
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -40,6 +44,7 @@ or written, and never sent anywhere but Sentry. Standard library only.
 import argparse
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -442,10 +447,10 @@ def recent(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
 LOG_FIELDS = ["timestamp", "project", "severity", "message", "source"]
 
 
-def _log_rows(api: Sentry, org: str, minutes: int, query: str | None = None):
+def _log_rows(api: Sentry, org: str, minutes: int, query: str | None = None, fields=None):
     # Without HIGHEST_ACCURACY Sentry scans only part of the lines once there are many, and
     # misses a rare one (seen Tue 12-15, when the proxy Worker's lines arrived).
-    q = {"dataset": "logs", "field": LOG_FIELDS, "statsPeriod": f"{minutes}m", "project": "-1",
+    q = {"dataset": "logs", "field": fields or LOG_FIELDS, "statsPeriod": f"{minutes}m", "project": "-1",
          "sort": "-timestamp", "per_page": "100", "sampling": "HIGHEST_ACCURACY"}
     if query is not None:
         q["query"] = query
@@ -493,6 +498,54 @@ def logs_arrived(api: Sentry, settings: dict, report: Report, mark: str, expect:
     return 0
 
 
+SOURCES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
+                            "backend", "src", "failures", "sources.json")
+RUN_FIELDS = ["timestamp", "source", "outcome", "message"]
+PAGE = 100
+
+
+def _sources() -> list[str]:
+    with open(SOURCES_JSON) as f:
+        return [s["name"] for s in json.load(f)["sources"]]
+
+
+def _seconds(message: str) -> int | None:
+    """A finish line's duration, from its message (`… finished in 14 s: …`)."""
+    m = re.search(r" (?:in|after) (\d+) s", message)
+    return int(m.group(1)) if m else None
+
+
+def runs(api: Sentry, settings: dict, report: Report, hours: int) -> int:
+    """The run lines of the last `hours` (the run lines design): per source, the finish
+    lines read (the newest 100 at most, `100+` when there are more), how many ended ok,
+    failed and stopped, the slowest, and the last; then the skip lines."""
+    org = settings["SENTRY_ORG"]
+    minutes = hours * 60
+    report.say(f"{'source':<20} {'runs':>5} {'ok':>4} {'failed':>6} {'stopped':>7} {'slowest':>8}  last finish")
+    for source in _sources():
+        status, body = _log_rows(api, org, minutes, query=f"event:finish source:{source}", fields=RUN_FIELDS)
+        if status != 200:
+            report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
+            return 1
+        rows = body["data"]
+        n = f"{len(rows)}+" if len(rows) >= PAGE else str(len(rows))
+        count = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("ok", "failed", "stopped")}
+        secs = [s for s in (_seconds(r["message"]) for r in rows) if s is not None]
+        slowest = f"{max(secs)} s" if secs else "-"
+        last = pacific(rows[0]["timestamp"]) if rows else "none"
+        report.say(f"{source:<20} {n:>5} {count['ok']:>4} {count['failed']:>6} {count['stopped']:>7}"
+                   f" {slowest:>8}  {last}")
+    status, body = _log_rows(api, org, minutes, query="event:skipped", fields=RUN_FIELDS)
+    if status != 200:
+        report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
+        return 1
+    skipped: dict[str, int] = {}
+    for r in body["data"]:
+        skipped[r["source"]] = skipped.get(r["source"], 0) + 1
+    report.say("skipped as busy: " + (", ".join(f"{s} {n}" for s, n in sorted(skipped.items())) or "none"))
+    return 0
+
+
 # How long `logs-arrived` reads, and how often.
 LOG_WAIT_S = 300
 LOG_POLL_S = 15
@@ -501,9 +554,10 @@ LOG_POLL_S = 15
 def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout,
          now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived"))
+    ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
+    ap.add_argument("--hours", type=int, default=24)
     ap.add_argument("--mark")
     ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
@@ -520,6 +574,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return recent(api, settings, report, args.minutes)
     if args.command == "recent-logs":
         return recent_logs(api, settings, report, args.minutes)
+    if args.command == "runs":
+        return runs(api, settings, report, args.hours)
     if args.command == "logs-arrived":
         if not args.mark:
             sys.exit("sentry-logs-arrived: --mark is needed")

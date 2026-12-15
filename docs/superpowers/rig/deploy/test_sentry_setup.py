@@ -134,6 +134,9 @@ class FakeSentry:
         " 'outcome'}, 'totals': {'sum(quantity)': n}}",
         "GET organizations/{org}/events/?dataset=errors answers {'data': [{'title', 'project',"
         " 'release', 'last_seen()', 'count()'}]}",
+        "query=event:finish source:tick (two attribute terms, space-separated) keeps the lines"
+        " matching both, and field=outcome reads a run line's attribute as field=source does;"
+        " per_page caps the rows at 100",
     ]
 
     def __init__(self):
@@ -349,7 +352,8 @@ class FakeSentry:
     def add_log_line(self, message: str, readable_from: int = 0, **fields) -> None:
         row = {"timestamp": "2026-12-15T19:41:07+00:00", "project": "statbotics-server",
                "severity": "warn", "message": message, "release": None, "source": None,
-               "kind": None, "subject": None, "timestamp_precise": 1797378067000000000, **fields}
+               "kind": None, "subject": None, "event": None, "outcome": None,
+               "timestamp_precise": 1797378067000000000, **fields}
         self.log_lines.append((readable_from, row))
 
     def logs_answer(self, query: dict) -> dict:
@@ -365,10 +369,13 @@ class FakeSentry:
         m = re.fullmatch(r"message:\*(.+)\*", q)
         if m:
             rows = [row for row in rows if m.group(1) in row["message"]]
-        else:
-            assert q == "", q
+        elif q:
+            # Attribute terms, all of which a line must match (believed: see BELIEVED).
+            terms = [t.split(":", 1) for t in q.split(" ")]
+            assert all(len(t) == 2 for t in terms), q
+            rows = [row for row in rows if all(row.get(k) == v for k, v in terms)]
         rows = [{k: row[k] for k in query["field"]} | {"timestamp_precise": row["timestamp_precise"]}
-                for row in rows]
+                for row in rows][: int(query["per_page"][0])]
         return {"data": rows, "meta": {"dataset": "logs",
                                        "ingestion": {"status": "idle", "delaySeconds": 61.5}}}
 
@@ -679,6 +686,34 @@ class LogTests(Base):
         self.assertIn("server test log line st-1", out)
         self.assertNotIn("st-0", out)
         self.assertEqual(self.fake.stats_queries[0]["query"], ["message:*st-1*"])
+
+    def test_runs_prints_each_source_s_finish_lines_and_the_busy_skips(self):
+        for msg, outcome in [("tick finished in 14 s: 2 probes, nothing changed", "ok"),
+                             ("tick finished in 3 s: idle, nothing probed", "ok")]:
+            self.fake.add_log_line(msg, severity="info", source="tick", event="finish", outcome=outcome)
+        self.fake.add_log_line("cycle-current stopped after 212 s: could not write manifest",
+                               severity="info", source="cycle-current", event="finish", outcome="stopped")
+        self.fake.add_log_line("cycle-current started (tick)", severity="info", source="cycle-current",
+                               event="start")
+        self.fake.add_log_line("job-tba-sweep skipped (scheduler): pipeline busy", severity="info",
+                               source="job-tba-sweep", event="skipped")
+        for i in range(101):
+            self.fake.add_log_line(f"job-icon-update finished in {i} s: 0 icon files and 0 sheets written",
+                                   severity="info", source="job-icon-update", event="finish", outcome="ok")
+        code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertEqual(lines[0].split(), ["source", "runs", "ok", "failed", "stopped", "slowest",
+                                            "last", "finish"])
+        rows = {line.split()[0]: line.split() for line in lines[1:-1]}
+        self.assertEqual(rows["tick"][1:7], ["2", "2", "0", "0", "14", "s"])
+        self.assertEqual(rows["cycle-current"][1:7], ["1", "0", "0", "1", "212", "s"])
+        self.assertEqual(rows["cycle-trailing"][1:7], ["0", "0", "0", "0", "-", "none"])
+        self.assertEqual(rows["job-icon-update"][1], "100+")
+        self.assertEqual(len(rows), 8)
+        self.assertEqual(lines[-1], "skipped as busy: job-tba-sweep 1")
+        self.assertEqual(self.fake.stats_queries[0]["query"], ["event:finish source:tick"])
+        self.assertEqual(self.fake.stats_queries[0]["statsPeriod"], ["1440m"])
 
     def test_logs_arrived_fails_naming_how_many_arrived(self):
         self.fake.add_log_line("server test log line st-2")
