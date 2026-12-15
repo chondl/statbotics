@@ -3,24 +3,26 @@ contract 3.7).
 
 Each invariant is a pure function over the cycle's in-memory objects and
 the season they belong to, returning ``InvariantResult``s (a check that
-holds gives ``count`` 0, or no result). BE-1's event checks
-(``src/data/invariants_event.py``) and BE-2's location checks
+holds gives ``count`` 0, or no result). The event checks
+(``src/data/invariants_event.py``) and the location checks
 (``src/data/locations.py`` ``location_invariants``) are found by name; this
-module owns ``manifest_too_large``, the registry, the ``HEALTH FAIL`` log
-line and the ``/info`` ``INVARIANTS`` field.
+module owns ``manifest_too_large``, the registry and the ``HEALTH FAIL`` log
+line.
 
 A failing check logs, once per cycle,
 
     HEALTH FAIL invariant {name} year={year} count={count} examples={k1},{k2},…
 
-with at most five examples. An email alert on ``^HEALTH FAIL`` is owner
-choice 17 and not built.
+with at most five examples, and the cycle's run records
+``health-check-failed`` with the season, which the failure check shows and
+Sentry is told of (``src/failures``). ``scripts/check_health.py`` runs the
+same checks read-only over the live seasons' snapshots.
 """
 
 import importlib
-import traceback
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
+from src import failures
 from src.data.utils import objs_type
 
 
@@ -37,10 +39,6 @@ MAX_EXAMPLES = 5
 MANIFEST_LIMIT = 1000
 
 _registered: List[Invariant] = []
-
-# The failing invariants of the last cycle, by name; {} when all held; None
-# before the first cycle in this process. Read by /info.
-last_results: Optional[Dict[str, Dict[str, Any]]] = None
 
 
 def register(fn: Invariant) -> Invariant:
@@ -70,14 +68,18 @@ def manifest_too_large(objs: objs_type, year: int) -> List[InvariantResult]:
 
 def _external() -> List[Invariant]:
     """Invariants other units supply, found by module and name:
-    ``src.data.invariants_event.INVARIANTS`` (a list) and
+    ``src.data.invariants_event.INVARIANTS`` and ``SHAPE_INVARIANTS`` (lists) and
     ``src.data.locations.location_invariants``. Imported here, at call time,
     because both modules import this one for ``InvariantResult``. Looked up
     through ``importlib`` (``sys.modules``), not as attributes of the
     ``src.data`` package."""
     event_module = importlib.import_module("src.data.invariants_event")
     location_module = importlib.import_module("src.data.locations")
-    return [*event_module.INVARIANTS, location_module.location_invariants]
+    return [
+        *event_module.INVARIANTS,
+        *event_module.SHAPE_INVARIANTS,
+        location_module.location_invariants,
+    ]
 
 
 def all_invariants() -> List[Invariant]:
@@ -96,22 +98,15 @@ def health_line(year: int, result: InvariantResult) -> str:
     )
 
 
-def run_invariants(
+def check(
     objs: objs_type, year: int, invariants: Optional[List[Invariant]] = None
 ) -> Dict[str, Dict[str, Any]]:
-    """Run every invariant over one season's objects; log and record the
-    failing ones. Never raises: an invariant that raises is itself a
-    failure, named ``{function}_error``."""
-    global last_results
+    """Run every invariant over one season's objects and log the failing
+    ones; record nothing. An invariant that raises is not caught: a check
+    that cannot judge fails its run (``run-failed``)."""
     failing: Dict[str, Dict[str, Any]] = {}
     for fn in invariants if invariants is not None else all_invariants():
-        try:
-            results = list(fn(objs, year))
-        except Exception as e:
-            traceback.print_exc()
-            name = getattr(fn, "__name__", "invariant")
-            results = [InvariantResult(f"{name}_error", 1, [type(e).__name__])]
-        for result in results:
+        for result in fn(objs, year):
             if result.count <= 0:
                 continue
             print(health_line(year, result))
@@ -120,5 +115,19 @@ def run_invariants(
                 "count": result.count,
                 "examples": [str(e) for e in result.examples[:MAX_EXAMPLES]],
             }
-    last_results = failing
+    return failing
+
+
+def run_invariants(
+    objs: objs_type, year: int, invariants: Optional[List[Invariant]] = None
+) -> Dict[str, Dict[str, Any]]:
+    """``check``, then a failing season is ``health-check-failed`` with the
+    season as subject in the run this thread is in (F4.2: kept per season,
+    because each cycle source's object holds its own seasons). Every
+    pipeline entry point runs inside a run; a direct call outside one (a test
+    driving a cycle function) has no source to record under, and its
+    ``HEALTH FAIL`` lines are its record."""
+    failing = check(objs, year, invariants)
+    if failing and failures.in_run():
+        failures.current().fail("health-check-failed", str(year))
     return failing

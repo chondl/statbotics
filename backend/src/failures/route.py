@@ -1,14 +1,17 @@
 """The failure check: ``GET /v3/data/failures?since=<ISO>`` (interfaces 4).
 
-200 when nothing is failing, else 503. Step 0 stub: the verdict is always ok
-and ``main.py`` does not mount the router yet (U1 mounts it at ``/v3/data``).
+200 when nothing is failing, else 503, with each failing and standing item.
+A plain ``def`` handler: FastAPI runs it in its threadpool, so it answers while
+a pipeline holds ``PIPELINE_LOCK`` (F4.9). It sends one Sentry error for each
+``{source}:{reason}`` newly failing (``failures.alert``). The answer holds
+only sources, reasons, kinds, subjects and times (F4.3).
 """
 
 from dataclasses import asdict
 from datetime import datetime
 from typing import Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 from src import failures, settings
@@ -19,12 +22,16 @@ router = APIRouter()
 def _parse(since: Optional[str]) -> Optional[datetime]:
     if not since:
         return None
-    return datetime.fromisoformat(since.replace("Z", "+00:00"))
+    try:
+        return failures.parse_iso(since)
+    except ValueError as e:
+        raise HTTPException(400, "since must be YYYY-MM-DDTHH:MM:SSZ") from e
 
 
 @router.get("/failures")
 def failure_check(since: Optional[str] = None) -> JSONResponse:
     v = failures.verdict(failures.now(), _parse(since))
+    failures.alert(v)
     body = {
         "ok": v.ok,
         "checked": v.checked,

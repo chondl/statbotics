@@ -5,23 +5,30 @@ from dotenv import load_dotenv  # type: ignore
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pyinstrument import Profiler
 
 load_dotenv()
 
 # flake8: noqa E402
+from src import failures, settings
 from src.api.router import router as api_router
 from src.constants import HIST_EPOCH, PROD
 from src.data.router import (
     data_router as data_data_router,
     site_router as data_site_router,
 )
+from src.failures import sentry
+from src.failures.route import router as failure_router
 from src.site.router import router as site_router
 
 """
 SETUP
 """
+
+# Every error the server records or does not catch goes to Sentry (F13.1);
+# nothing is sent when SENTRY_DSN is empty (local runs and tests).
+sentry.init()
 
 # The API reference's heading text (item 2). The API needs no key and has no
 # rate limit; the API page explains how to use it.
@@ -81,14 +88,14 @@ def hist_epoch_next_min(hist_epochs: Optional[Dict[str, int]]) -> Optional[int]:
     return max([HIST_EPOCH, *hist_epochs.values()]) + 1
 
 
-def _read_hist_epochs() -> Optional[Dict[str, int]]:
+def _read_hist_epochs() -> Dict[str, int]:
+    """The manifest's year epochs; {} when there is no manifest. A manifest
+    that cannot be read raises, so /info answers 500 and the error reaches
+    Sentry instead of a null."""
     from src.google import storage as gcs_storage
 
-    try:
-        manifest = gcs_storage.read_manifest()
-        return dict(manifest.hist_epochs) if manifest is not None else {}
-    except Exception:
-        return None
+    manifest = gcs_storage.read_manifest()
+    return dict(manifest.hist_epochs) if manifest is not None else {}
 
 
 @router.get("/info")
@@ -98,24 +105,32 @@ def get_info():
     from src.google import trailing_publish
 
     hist_epochs = _read_hist_epochs()
-    try:
-        trailing_status = trailing_publish.read_trailing_status()
-    except Exception:
-        trailing_status = None
 
     return {
+        "RELEASE_COMMIT": settings.required("RELEASE_COMMIT"),
         "TRAILING_YEAR": trailing.trailing_year(),
         "TRAILING_WINDOW_OPEN": trailing.trailing_window_open(),
-        "TRAILING_STATUS": trailing_status,
+        "TRAILING_STATUS": trailing_publish.read_trailing_status(),
         "HIST_EPOCHS": hist_epochs,
         "HIST_EPOCH_NEXT_MIN": hist_epoch_next_min(hist_epochs),
         "MANIFEST_CONFLICTS": gcs_storage.manifest_conflicts,
+        "FAILURES": failures.public_record(),
         "PROD": PROD,
         "PYTHON_VERSION": platform.python_version(),
     }
 
 
+@app.exception_handler(Exception)
+async def report_route_error(request: Request, exc: Exception) -> JSONResponse:
+    """An error no route caught goes to Sentry (capped per distinct error a
+    day, F13.2) and the caller gets a 500. The traceback stays in the
+    server's log: Starlette logs the exception after this answer."""
+    sentry.route_error(exc)
+    return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
+
+
 app.include_router(router, include_in_schema=False)
+app.include_router(failure_router, prefix="/v3/data", include_in_schema=False)
 app.include_router(api_router, prefix="/v3")
 app.include_router(data_data_router, prefix="/v3/data", include_in_schema=False)
 app.include_router(data_site_router, prefix="/v3/site", include_in_schema=False)

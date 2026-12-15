@@ -436,19 +436,16 @@ def test_info_reports_trailing_fields(monkeypatch):
     assert info["MANIFEST_CONFLICTS"] == 2
 
 
-def test_info_best_effort(monkeypatch):
+def test_an_unreadable_manifest_makes_info_fail(monkeypatch):
+    """/info answers 500 (and the error reaches Sentry) rather than nulls."""
     import main
-    from src.google import trailing_publish
 
     def boom(*a, **kw):
         raise storage.ManifestReadError("boom")
 
-    monkeypatch.setattr(trailing_publish, "read_trailing_status", boom)
     monkeypatch.setattr(storage, "read_manifest", boom)
-    info = main.get_info()
-    assert info["TRAILING_STATUS"] is None
-    assert info["HIST_EPOCHS"] is None
-    assert info["HIST_EPOCH_NEXT_MIN"] is None
+    with pytest.raises(storage.ManifestReadError):
+        main.get_info()
 
 
 def test_hist_epoch_next_min_rule(monkeypatch):
