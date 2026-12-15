@@ -1,37 +1,16 @@
+"""The builders of the `teams/all`, `team/{n}` and `team/{n}/{year}` prepared files
+(src/google/storage.py).
+
+The page routes that served the same shapes went with the way back (F3.1).
+"""
+
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter
-from fastapi.responses import Response
-
-from src.api import (
-    get_matches_cached,
-    get_team_cached,
-    get_team_events_cached,
-    get_team_year_cached,
-    get_team_years_cached,
-    get_teams_cached,
-    get_year_cached,
-)
 from src.db.models import Match, Team, TeamEvent, TeamYear, Year
-
-# from src.site.helper import compress
-from src.utils.decorators import (
-    async_fail_gracefully_plural,
-    async_fail_gracefully_singular,
-)
-
-router = APIRouter()
 
 
 def _read_all_teams(teams: List[Team]) -> List[Dict[str, Any]]:
     return [{"team": x.team, "name": x.name, "active": x.active} for x in teams]
-
-
-@router.get("/teams/all")
-@async_fail_gracefully_plural
-async def read_all_teams(response: Response, no_cache: bool = False) -> Any:
-    teams: List[Team] = await get_teams_cached(site=True, no_cache=no_cache)
-    return _read_all_teams(teams)
 
 
 def _read_team(team: Team, team_years: List[TeamYear]) -> Dict[str, Any]:
@@ -61,62 +40,6 @@ def _read_team(team: Team, team_years: List[TeamYear]) -> Dict[str, Any]:
         "team": team.to_dict(),
         "team_years": team_year_stats,
     }
-
-
-@router.get("/team/{team_num}")
-@async_fail_gracefully_singular
-async def read_team_years(
-    response: Response, team_num: int, no_cache: bool = False
-) -> Any:
-    team: Optional[Team] = await get_team_cached(team=team_num, no_cache=no_cache)
-    if team is None:
-        raise Exception("Team not found")
-
-    team_years: List[TeamYear] = await get_team_years_cached(
-        team=team_num, no_cache=True
-    )
-
-    return _read_team(team, team_years)
-
-
-@router.get("/team/{team_num}/{year}")
-@async_fail_gracefully_singular
-async def read_team_year(
-    response: Response, team_num: int, year: int, no_cache: bool = False
-) -> Any:
-    year_obj: Optional[Year] = await get_year_cached(year=year, no_cache=no_cache)
-    if year_obj is None:
-        raise Exception("Year not found")
-
-    team: Optional[Team] = await get_team_cached(team=team_num, no_cache=no_cache)
-    if team is None:
-        raise Exception("Team not found")
-
-    team_year: Optional[TeamYear] = await get_team_year_cached(
-        team=team_num,
-        year=year,
-        no_cache=no_cache,
-    )
-    if team_year is None:
-        return {
-            "year": year_obj.to_dict(),
-            "team_active_years": {
-                "rookie_year": team.rookie_year,
-                "last_active_year": team.last_active_year,
-            },
-        }
-
-    team_events: List[TeamEvent] = await get_team_events_cached(
-        year=year,
-        team=team_num,
-        no_cache=no_cache,
-    )
-
-    matches: List[Match] = await get_matches_cached(
-        team=team_num, year=year, no_cache=no_cache
-    )
-
-    return _read_team_year(year_obj, team, team_year, team_events, matches)
 
 
 def _read_team_year(
