@@ -309,6 +309,21 @@ export function recordText(r: { w: number; l: number; t: number }): string {
   return `${r.w}-${r.l}-${r.t}`;
 }
 
+// An event's name from a record file's `event_names`, which covers every event key its
+// rows name: a key it lacks is the writer's fault, and an error, not a key shown as a name.
+export function eventNameOf(names: { [key: string]: string }, key: string): string {
+  const name = names[key];
+  if (typeof name !== "string") throw new Error(`records: event_names lacks ${key}`);
+  return name;
+}
+
+// A win streak's events: "A to B", or "A" when it stayed at one event.
+export function streakSpan(names: { [key: string]: string }, r: { streak_first_event: string; streak_last_event: string }): string {
+  const first = eventNameOf(names, r.streak_first_event);
+  const last = eventNameOf(names, r.streak_last_event);
+  return first === last ? first : `${first} to ${last}`;
+}
+
 // "Week 3", or "Offseason".
 export function weekLabel(week: number): string {
   return week === OFFSEASON_WEEK ? "Offseason" : `Week ${week}`;

@@ -7,7 +7,7 @@ import Link from "next/link";
 import { TeamIcon } from "../../components/TeamIcon";
 import { formatTeamNumber } from "../../utils";
 import { Board, GROUPS } from "./boards";
-import { Params, ParamsContext, boardsOf, edgeLine, hrefFor, recordText, valueText, weekLabel } from "./logic";
+import { Params, ParamsContext, boardsOf, edgeLine, hrefFor, recordText, streakSpan, valueText, weekLabel } from "./logic";
 import { districtLabel, partLabel, regionLabel } from "./rows";
 
 type Holder = { variant: string; row: any | null; count: number };
@@ -67,11 +67,8 @@ function holderLines(board: Board, h: Holder, file: HoldersFile): { first: React
       return { first: team, second: recordText(r) };
     case "win_rate_vs_expected":
       return { first: team, second: `won ${r.win_rate.toFixed(1)}%, expected ${r.expected.toFixed(1)}%` };
-    case "win_streaks": {
-      const a = file.event_names[r.streak_first_event] ?? r.streak_first_event;
-      const b = file.event_names[r.streak_last_event] ?? r.streak_last_event;
-      return { first: team, second: `${a === b ? a : `${a} to ${b}`}${r.running ? ", running" : ""}` };
-    }
+    case "win_streaks":
+      return { first: team, second: `${streakSpan(file.event_names, r)}${r.running ? ", running" : ""}` };
     case "most_matches":
       return { first: team, second: `${recordText(r)} at ${r.events} events` };
     case "epa_leaders":

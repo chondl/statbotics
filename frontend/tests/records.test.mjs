@@ -16,6 +16,7 @@ import {
   partsFor,
   queryString,
   showingLine,
+  streakSpan,
   showMoreOffered,
   teamBoardRows,
   valueText,
@@ -272,6 +273,15 @@ test("the edge lines: no matches played, no team at the minimum", () => {
   assert.equal(edgeLine(played, b("win-streaks"), 3, 2027), null);
   // A board offered with no qualifying row draws an empty table.
   assert.equal(edgeLine(played, b("most-unpredictable-events"), 0, 2027), null);
+});
+
+test("a streak's events come from the file's names; a key the names lack is an error", () => {
+  const names = { "2026aaa": "Alpha Event", "2026bbb": "Beta Event" };
+  assert.equal(streakSpan(names, { streak_first_event: "2026aaa", streak_last_event: "2026bbb" }), "Alpha Event to Beta Event");
+  assert.equal(streakSpan(names, { streak_first_event: "2026aaa", streak_last_event: "2026aaa" }), "Alpha Event");
+  assert.throws(() => streakSpan(names, { streak_first_event: "2026aaa", streak_last_event: "2026zzz" }));
+  // The fixtures' names cover every row's events.
+  for (const f of [teams, allTeams]) for (const r of f.teams) if (r.streak) streakSpan(f.event_names, r);
 });
 
 test("each board's value as the green box shows it", () => {

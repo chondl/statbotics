@@ -14,7 +14,7 @@ import { MatchRowData, winCell } from "../../components/matchRow";
 import { CURR_YEAR, RP_NAMES } from "../../constants";
 import { classnames, formatTeamNumber } from "../../utils";
 import { Board } from "./boards";
-import { Year, recordText, signed, valueText, weekLabel } from "./logic";
+import { Year, recordText, signed, streakSpan, valueText, weekLabel } from "./logic";
 
 export type MatchRecord = MatchRowData & {
   event: string;
@@ -71,6 +71,10 @@ const teamHref = (team: number, year: Year) => (year === "all" ? `/team/${team}`
 
 // ---------- Match boards ----------
 
+// The phone row's value column is 44 px: a one-word header wider than that ("Combined")
+// may break with a hyphen rather than spill past the board's edge.
+const phoneHeader = (header: string) => (header === "Combined" ? "Com­bined" : header);
+
 export function MatchBoardRows({ board, rows, year }: { board: Board; rows: MatchRecord[]; year: Year }) {
   return (
     <>
@@ -99,7 +103,7 @@ export function MatchBoardRows({ board, rows, year }: { board: Board; rows: Matc
         </table>
       </div>
       <div className="md:hidden w-full">
-        <PhoneMatchHeader valueHeader={board.valueHeader} />
+        <PhoneMatchHeader valueHeader={phoneHeader(board.valueHeader)} />
         {rows.map((row, i) => (
           <div key={`${row.key}-${i}`}>
             <div className="flex items-center gap-1 px-1 pt-2 pb-1 text-sm min-w-0">
@@ -213,15 +217,13 @@ function partCell(row: any, part: string, percentiles: Percentiles) {
 
 function eventsSpan(row: any, names: { [key: string]: string }) {
   if (!row.streak) return "–";
-  const first = names[row.streak_first_event] ?? row.streak_first_event;
-  const last = names[row.streak_last_event] ?? row.streak_last_event;
-  const span = first === last ? first : `${first} to ${last}`;
-  return `${span} (${row.streak_events} ${row.streak_events === 1 ? "event" : "events"})`;
+  return `${streakSpan(names, row)} (${row.streak_events} ${row.streak_events === 1 ? "event" : "events"})`;
 }
 
 function teamColumns(board: Board, variant: string, year: Year, file: any): Column<any>[] {
-  const percentiles: Percentiles = file.percentiles ?? {};
   const allTime = year === "all";
+  // A season's team file carries the season's percentiles; All time has no EPA column.
+  const percentiles: Percentiles = allTime ? {} : file.percentiles;
   const off = variant === "offseason";
   const epa: Column<any>[] = allTime ? [] : [{ header: "EPA", cell: (r) => epaCell(r.epa, percentiles.total_points) }];
   const record = (r: any) => recordText(off ? r.off : r);
@@ -266,7 +268,7 @@ function teamColumns(board: Board, variant: string, year: Year, file: any): Colu
         },
         { header: "First Match", cell: (r) => matchLink(r.streak_first, r.streak_first_name) },
         { header: "Last Match", cell: (r) => matchLink(r.streak_last, r.streak_last_name) },
-        { header: "Events", cell: (r) => eventsSpan(r, file.event_names ?? {}) },
+        { header: "Events", cell: (r) => eventsSpan(r, file.event_names) },
       ];
     case "most_matches":
       return [
@@ -301,7 +303,7 @@ function teamPhoneDetail(board: Board, variant: string, r: any, file: any): { de
     case "win_rate_vs_expected":
       return { detail: recordText(r), side: `won ${pct(r.win_rate)}\nexpected ${pct(r.expected)}` };
     case "win_streaks":
-      return { detail: eventsSpan(r, file.event_names ?? {}), side: r.running ? "running" : null };
+      return { detail: eventsSpan(r, file.event_names), side: r.running ? "running" : null };
     case "most_matches": {
       const rec = off ? r.off : r;
       return { detail: `${recordText(rec)} at ${rec.events} events`, side: null };
@@ -440,7 +442,7 @@ export function EventBoardRows({
   year: number;
   file: any;
 }) {
-  const median: number | null = board.key === "unpredictable_events" ? file.accuracy_median?.[variant] ?? null : null;
+  const median: number | null = board.key === "unpredictable_events" ? file.accuracy_median[variant] : null;
   const below = (r: any) => median !== null && r.accuracy < median;
   const bestTeam = (r: any) => (
     <Link href={teamHref(r.team, year)} className="text-blue-500 underline">
