@@ -328,6 +328,107 @@ def test_a_401_or_403_is_tba_rejected(isios, failures_seen, code):
     assert (dict(objs[2]), _ranks(objs)) == before  # nothing dropped
 
 
+def _held_state(objs):
+    """What a cycle keeps of 2026isios: its status and alliances, its
+    matches and its ranks."""
+    event = objs[2]["2026isios"]
+    return (event.status, event.alliances, sorted(objs[4]), _ranks(objs))
+
+
+ISIOS_HELD = ("events/2026", "event/2026isios/matches", RANKINGS, "event/2026isios/alliances")
+
+
+def test_a_404_for_a_held_path_keeps_what_is_stored_at_the_tick(isios, failures_seen):
+    """The owner's decision (Tue 2026-12-15): no error answer from TBA
+    removes stored or published data. A 404 for a path the mirror holds is
+    a failure naming the path (tba-gone); the partial cycle keeps all it has."""
+    teams: list = []
+    objs, _ = _cycle(create_objs(2026), teams)
+    before = _held_state(objs)
+    assert before[2] and before[3]
+
+    for path in ISIOS_HELD:
+        isios.status(path, 404)
+    objs, run = _cycle(objs, teams)
+    assert _held_state(objs) == before
+    assert run.failed is True
+    for path in ISIOS_HELD:
+        assert ("cycle-current", "fail", "tba-gone", path) in failures_seen
+
+    # TBA answering the path again clears its failure.
+    failures_seen.clear()
+    isios.answer("event/2026isios/matches", rec("2026isios", "matches-simple-20261208T011101"))
+    _cycle(objs, teams)
+    assert ("cycle-current", "clear", "tba-gone", "event/2026isios/matches") in failures_seen
+
+
+def test_a_404_for_a_held_path_keeps_what_is_stored_in_a_full_cycle(isios, failures_seen):
+    """A full cycle builds from TBA's answers: a 404 for a held path builds
+    from the stored answer, so the event keeps its matches."""
+    with failures.run("cycle-current", long=True):
+        _, first = data_tba.process_year(2026, [], create_objs(2026), partial=False, cache=False)
+    before = _held_state(first)
+    assert before[2]
+
+    isios.status("event/2026isios/matches", 404)
+    with failures.run("cycle-current", long=True) as run:
+        _, again = data_tba.process_year(2026, [], create_objs(2026), partial=False, cache=False)
+    assert _held_state(again) == before
+    assert run.failed is True
+    assert ("cycle-current", "fail", "tba-gone", "event/2026isios/matches") in failures_seen
+
+
+def test_a_first_404_for_something_never_held_is_no_such_thing(monkeypatch, tmp_path, failures_seen):
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    with failures.run("tick") as run:
+        assert read_tba.get_event_alliances("2026nothere", cache=False) == (True, None)
+        assert read_tba.get_event_rankings("2026nothere", cache=False) == ({}, None)
+    assert fake.paths() == ["event/2026nothere/alliances", "event/2026nothere/rankings"]
+    assert run.failed is False
+
+
+TEAM_PAGE = [
+    {"key": "frc254", "nickname": "The Cheesy Poofs", "rookie_year": 1999,
+     "country": "USA", "state_prov": "California", "city": "San Jose", "postal_code": "95126"},
+]
+
+
+@pytest.fixture
+def team_pages(monkeypatch, tmp_path):
+    """TBA's team list as the team refresh reads it: one page, then 404s
+    (synthesised; the page's fields as TBA's /teams/{page} gives them)."""
+    import src.tba.cache as tba_cache
+
+    monkeypatch.setattr(tba_cache, "_download_archive", lambda name: None)
+    monkeypatch.setattr(tba_cache, "_upload_archive", lambda name, data: None)
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    fake.answer("teams/0", TEAM_PAGE)
+    return fake
+
+
+def test_the_team_refresh_keeps_a_held_page_tba_no_longer_has(team_pages, failures_seen):
+    with failures.run("job-team-refresh"):
+        first = [t.team for t in data_tba.load_teams(cache=False)]
+    assert first == [254]
+
+    team_pages.status("teams/0", 404)
+    with failures.run("job-team-refresh") as run:
+        assert [t.team for t in data_tba.load_teams(cache=False)] == first
+    assert run.failed is True
+    assert ("job-team-refresh", "fail", "tba-gone", "teams/0") in failures_seen
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_a_refused_key_fails_the_team_refresh_as_tba_rejected(team_pages, failures_seen, code):
+    import src.data.main as data_main
+
+    team_pages.status("teams/0", code)
+    with pytest.raises(tba_main.TBARejected):
+        with failures.run("job-team-refresh"):
+            data_main._refresh_teams_held()
+    assert ("job-team-refresh", "fail", "tba-rejected", None) in failures_seen
+
+
 def test_an_unidentifiable_ranking_row_is_a_failure(isios, failures_seen, private):
     answer = rec("2026isios", "rankings-20261208T012324")
     answer["rankings"][3]["team_key"] = "frc??"

@@ -47,6 +47,29 @@ app = FastAPI(
     version="3.0.0",
 )
 
+class RunTrigger:
+    """What started a request, for the run lines of the runs it enters
+    (failures.TRIGGER): the server calling itself, Cloud Scheduler, or any
+    other caller. Plain ASGI, so the value reaches the threadpool that runs
+    the pipeline routes (anyio copies the context into the worker)."""
+
+    def __init__(self, app: Any) -> None:
+        self.inner = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.inner(scope, receive, send)
+            return
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        token = failures.TRIGGER.set(failures.trigger_of(headers))
+        try:
+            await self.inner(scope, receive, send)
+        finally:
+            failures.TRIGGER.reset(token)
+
+
+app.add_middleware(RunTrigger)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -140,7 +163,16 @@ async def report_route_error(request: Request, exc: Exception) -> JSONResponse:
     """An error no route caught goes to Sentry (capped per distinct error a
     day, F13.2) and the caller gets a 500. The traceback stays in the
     server's log: Starlette logs the exception after this answer."""
-    sentry.route_error(exc)
+    # The title and subject name the path alone, so one route is one issue whatever its
+    # query; the event's request keeps the query string (F13.3).
+    path = request.url.path
+    sentry.route_error(
+        exc,
+        title=f"API request failed: {path}",
+        part="server",
+        subject=path,
+        request_url=str(request.url),
+    )
     return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
 
 

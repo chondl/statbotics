@@ -11,6 +11,7 @@ import attr
 import zstandard
 from google.api_core.exceptions import NotFound
 
+from src import failures
 from src.data.utils import objs_type
 from src.db.models import ETag, Event, Match, Team, TeamEvent, TeamYear, Year
 from src.google.storage import _bucket
@@ -82,6 +83,7 @@ def write_snapshot(year: int, objs: objs_type, teams: List[Team]) -> None:
     except Exception:
         record("write-failed", key)
         raise
+    failures.gauge("snapshot_bytes", len(data))
 
 
 @dataclass(frozen=True)

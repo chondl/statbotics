@@ -68,7 +68,12 @@ const eventFresh = {
 };
 const SETTLED = { kind: "given", windows: [] };
 
-function world({ idb = new Map(), local = new Map(), noLocal = false, setNever = false } = {}) {
+// faults: the browser's store or localStorage failing, as the designed degradations of
+// the page's storage meet them: "get" (a read throws), "setNow" (a write throws at once),
+// "setLater" (a write is refused after it was accepted), "keys" (listing the store
+// fails), "hint" (localStorage throws on every write).
+function world({ idb = new Map(), local = new Map(), noLocal = false, setNever = false, faults = [] } = {}) {
+  const logs = [];
   const clock = { t: T0 };
   const calls = [];
   const index = new Map(); // logical path -> data, read through the index
@@ -124,10 +129,13 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
   const store = {
     get: async (k) => {
       gets.push(k);
+      if (faults.includes("get")) throw new DOMException("The store cannot be read", "UnknownError");
       return structuredClone(idb.get(k));
     },
     set: (k, v) => {
       sets.push(k);
+      if (faults.includes("setNow")) throw new DOMException("The store is blocked", "InvalidStateError");
+      if (faults.includes("setLater")) return Promise.reject(new DOMException("The disk is full", "QuotaExceededError"));
       if (setNever) return new Promise(() => {});
       idb.set(k, structuredClone(v));
       return Promise.resolve();
@@ -136,16 +144,26 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
       dels.push(k);
       idb.delete(k);
     },
-    keys: async () => [...idb.keys()],
+    keys: async () => {
+      if (faults.includes("keys")) throw new DOMException("The store cannot be listed", "UnknownError");
+      return [...idb.keys()];
+    },
+  };
+  const hintStorage = {
+    setItem: (k, v) => {
+      if (faults.includes("hint")) throw new DOMException("localStorage is full", "QuotaExceededError");
+      local.set(k, v);
+    },
   };
   const make = () =>
     makeStore({
       reader,
       store,
-      hints: () => (noLocal ? null : { setItem: (k, v) => local.set(k, v) }),
+      hints: () => (noLocal ? null : hintStorage),
       now: () => clock.t,
       currYear: CURR,
       idle: (fn) => idleQueue.push(fn),
+      log: (...args) => logs.push(args.map(String).join(" ")),
     });
   const flushIdle = async () => {
     while (idleQueue.length) await idleQueue.shift()();
@@ -159,7 +177,7 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
       release();
     };
   };
-  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf };
+  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs };
 }
 
 const rec = (data, at, address) =>
@@ -574,6 +592,83 @@ test("v6 entries are deleted once, at the first idle moment", async () => {
   await w.store.readFreshOrSettled("teams/all", SETTLED);
   await w.flushIdle();
   assert.deepEqual(w.dels, ["v6_event/2026casj", "v6_event/2026casj_expiry"]);
+});
+
+// The designed degradations of the browser's storage (requirements, "The browser's own
+// storage and the prefetch"): each failure costs speed or a later visit's copy, never the
+// data this read gets.
+
+test("old store entries that cannot be deleted stay for a later visit and change no read", async () => {
+  const idb = new Map([["v6_event/2026casj", 1]]);
+  const w = world({ idb, faults: ["keys"] });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await w.flushIdle();
+  assert.ok(idb.has("v6_event/2026casj"));
+  assert.deepEqual(w.dels, []);
+});
+
+test("a store that cannot be read: the network read and its result, as with an empty store", async () => {
+  const held = new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 30_000)]]);
+  const w = world({ idb: held, faults: ["get"] });
+  w.live.set(AAA, aaa(2));
+  const empty = world();
+  empty.live.set(AAA, aaa(2));
+  const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(r, await empty.store.readFreshOrSettled(AAA, eventFresh));
+  assert.deepEqual(r, { status: "ok", data: aaa(2) });
+  assert.deepEqual(w.calls, empty.calls);
+});
+
+test("a store that refuses a write at once: the read's result is unchanged and the hint is written", async () => {
+  const w = world({ faults: ["setNow"] });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await tick();
+  assert.equal(w.idb.has(`v7_${AAA}`), false);
+  assert.equal(w.local.get(`${HINT}${AAA}`), String(T0 + 60_000));
+});
+
+test("a store that refuses a write later: the read's result is unchanged and a console line says so", async () => {
+  const w = world({ faults: ["setLater"] });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await tick();
+  assert.equal(w.idb.has(`v7_${AAA}`), false);
+  assert.deepEqual(w.logs.filter((l) => l.startsWith("Error setting")).length, 1);
+});
+
+test("a localStorage that throws on a hint's write: the read's result is unchanged and the copy is kept", async () => {
+  const w = world({ faults: ["hint"] });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await tick();
+  assert.deepEqual(w.idb.get(`v7_${AAA}`), rec(aaa(1), T0, null));
+  assert.equal(w.local.size, 0);
+});
+
+test("a prefetch that fails before the network resolves, and the later read asks again", async () => {
+  const w = world();
+  w.index.set("team_years/2026", { n: 1 });
+  const failing = makeStore({
+    reader: {
+      readWithAddress: async (p) => ({ result: { status: "ok", data: w.index.get(p) }, address: `${p}@1` }),
+      resolve: async () => null,
+      readLive: async (p) => ({ status: "missing", path: p }),
+      readProbe: async (p) => ({ result: { status: "missing", path: p }, address: null }),
+      manifest: async () => null,
+      prefetch: async () => {
+        throw new TypeError("Failed to fetch the index");
+      },
+    },
+    store: { get: async () => undefined, set: async () => {}, del: async () => {}, keys: async () => [] },
+    hints: () => null,
+    now: () => T0,
+    currYear: CURR,
+    idle: () => {},
+  });
+  assert.equal(await failing.prefetchFile("team_years/2026"), undefined);
+  assert.deepEqual(await failing.readFreshOrSettled("team_years/2026", SETTLED), { status: "ok", data: { n: 1 } });
 });
 
 test("peekStored gives the stored copy of any age; prefetchFile is the reader's prefetch", async () => {

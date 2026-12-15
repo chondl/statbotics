@@ -162,7 +162,8 @@ The pipeline and its runs:
   trailing cycle and the sweep skip.
 - A **snapshot** is a cycle's saved objects, which the next partial cycle starts from.
   **Windows** are the date ranges, in a season-wide file, during which its events are
-  **unsettled** (from start until 48 hours after the end). A past season's files sit under an
+  **unsettled** (from start until 48 hours after the end); after its window an event is
+  **settled** ([F14](#f14-settled-events)). A past season's files sit under an
   **epoch**, named in the index by `hist_epoch`.
 - A cycle writes prepared files and the index, then the **follow-on files** (the two home
   files, the live copies, the icon files), then the snapshot.
@@ -236,6 +237,12 @@ just shipped. Anything more involved is fixed and shipped as a new release.
 
   The ship reads and writes the archive with the Cloudflare token it already holds, several
   files at a time, and F12.4's printed time shows what the move costs.
+
+  Each archive holds `builds.json`, its list of builds, from its start. An archive without it,
+  or whose list cannot be read, is an error in every read of the list, Google's archive as
+  the private bucket's: the ship stops before the roll, with nothing built or written, and
+  the error names the archive and what to check. Only a new archive starts with no list, by
+  one deliberate step that writes an empty one (decided Tue 12-15).
 
 **Measured time.** `make ship` took 3 min 21 s, 3 min 24 s and 3 min 34 s to live on Fri 12-11
 (the page-load work's ship records); the image build was 1 min 37 s to 1 min 51 s of that, from
@@ -403,7 +410,8 @@ else creates. A record the failure check cannot read, `_started.json` included, 
 
 **What clears a failure.** A failure stays visible after it last occurred for the time its
 source's row in the sources table gives, even if a later run succeeds. A season whose sweep failed stays failing until that
-season next reprocesses successfully.
+season next reprocesses successfully. A failure naming a path TBA no longer has stands until TBA
+answers that path again or a person settles it ([F2](#f2-tbas-answers-are-read-for-what-they-say-p7)).
 
 **Pausing for a reprocess.** `make pause-cron` pauses the five Cloud Scheduler jobs and writes a
 pause window ending after six hours (`HOURS=n` to change it); `make resume-cron` resumes them and
@@ -413,10 +421,13 @@ uptime monitor stays quiet; an expired window is ignored, and the tick's own lat
 jobs still paused.
 
 **What is public and what is not.** The failure check's answer and `/info` are public. They
-carry only source, kind, subject and times; a subject must match the pattern of a prepared
+carry only source, kind, subject and times, and each source's last run's outcome (`ok`,
+`failed`, `stopped`) and duration; a subject must match the pattern of a prepared
 file's path, an event key or a season year. The full error and its traceback go to Sentry,
-which only the owner's account can read, and to the server's own log. No key, request header
-or query string goes to either (F13.3).
+which only the owner's account can read, and to the server's own log. No key, token, request
+header, cookie or visitor network address goes to either; a request's path and query string
+do, and the proxy Worker's exported log lines carry the visitor's user agent, `accept`
+headers and place (F13.3).
 
 **TBA's answers.** Whether an answer from TBA is a note or a failure depends on what it says;
 [F2](#f2-tbas-answers-are-read-for-what-they-say-p7) gives the rule.
@@ -445,9 +456,22 @@ requirements below are shaped by that.
   also one Sentry error, sent by the server when it first finds it; otherwise a job that
   turned late while the failure check was already failing for another reason would send no
   mail. A server that is down while the check is already failing still sends none.
-- **F13.3** **No secret reaches Sentry.** No key, request header or query string is sent. A
-  test's failing fake raises an error that holds a Cloudflare R2 host and the TBA key, and
-  neither reaches Sentry, the failure check's answer or `/info`.
+- **F13.3** **No secret reaches Sentry.** No key, token, request header, cookie or visitor
+  network address is sent. A request's path and its query string are sent, because they help
+  find a problem particular to one kind of data, and the mirror's addresses carry no
+  personal data and no secret: the public API takes no key or token in a query string, and
+  the TBA key travels only in a header of the server's own requests to TBA. A secret value
+  is removed wherever it appears, a query string included, and so is an R2 storage address's
+  host and query string (which could only be a request signature) and a Google storage
+  address's query string (a resumable upload's `upload_id` or a signature, each standing for
+  authorisation to that object). The proxy Worker's log
+  lines, which Cloudflare's own export sends (F13.8), also carry the visitor's user agent,
+  the `accept`, `accept-encoding` and `accept-language` request headers, and the city,
+  region, country and time zone Cloudflare places the visitor in, with its data centre: none
+  is a secret or a network address, and they tell which clients and places a fault meets
+  (owner, Tue 2026-12-15). A test's failing fake
+  raises an error that holds a Cloudflare R2 host and the TBA key, and neither reaches
+  Sentry, the failure check's answer or `/info`.
 - **F13.4** **Ships.** A step or check of `make ship` that fails goes to Sentry with the
   release's commit and the failing lines. A report Sentry does not accept is printed and never
   fails the ship or a run: Sentry being down must not stop the mirror. That is a designed
@@ -494,8 +518,9 @@ requirements below are shaped by that.
   reports are sent to are plain settings, checked in with the rig's other settings; the pages'
   one is public by nature.
 - **F13.8** **The API's proxy Worker.** An exception in `statbotics-proxy` reaches Sentry
-  through Cloudflare's own export of Worker logs, which the coordinator turns on after the
-  seeing ship. Cloudflare documents Sentry as a destination; it has not been tried here.
+  through Cloudflare's own export of Worker logs, turned on by `make proxy-logs-export`
+  (`proxy_logs.py`), which changes nothing else of the Worker. Its lines carry what F13.3
+  lists for them, query strings included.
 - **F13.9** **GitHub workflows.** The repository has two: the weekly location workflow, which
   remakes the location tables every Monday and merges its own change, and upstream's lint
   check, which runs only for upstream's `master` and so never for the mirror's branch.
@@ -523,6 +548,16 @@ requirements below are shaped by that.
   500 errors an hour for a project, so ten such hours would spend the month. Sentry's limit
   per reporting key is sold only on its Business plan. The limits that protect the 5,000 are
   the mirror's own, in F13.2 and F13.6 (Sentry's documentation, read Mon 12-14).
+- **F13.11** **Every run sends run lines** (owner, Tue 12-15). Each run of the failure record
+  sends a Sentry log line at its start and one at its finish, ticks included, and a run
+  skipped because the pipeline lock was held sends one line; so a healthy day leaves evidence
+  in Sentry that the pipeline ran. The finish line carries the run's outcome, its time against
+  its limit, what it did and the leading indicators that warn of trouble before it is a
+  failure; a run that an exception stops still sends it. An indicator that crosses its
+  threshold is a note of its own kind, whose log line, unlike other notes', is sent once while
+  the note stands. The lines cost about 0.3% of the
+  5 GB a month and are capped per day. The design is
+  [the run lines design](2026-12-15-pipeline-run-lines-design.md).
 
 The mirror keeps its own lateness rules and its small failure record. Sentry's paid plan
 would replace them with a cron monitor per job; the free plan has one, so the mirror's failure
@@ -588,7 +623,13 @@ Covers M14 to M17, from the code and the answers recorded in `backend/tests/data
   have informed stays as it was: an offseason event keeps its inclusion (one met for the first
   time stays out until TBA answers), the viability probe has no result, an event keeps its
   stored rankings.
-- **F2.2** A 404 or an empty list is read as "no such thing".
+- **F2.2** A 404 or an empty list is read as "no such thing", for a path the mirror has never
+  held. No error answer from TBA removes or blanks data that was stored or published (owner,
+  Tue 12-15: "if TBA has a hiccup it would break our site"). A 404 for a path the mirror holds
+  means TBA no longer has what it had: the stored answer and everything published from it stay,
+  and a failure naming the path (`tba-gone`) stands until TBA answers that path again or a
+  person settles it in the list of settled paths. Every reader, the daily sweep included, reads
+  TBA's answers by this rule and F2.1 and F2.3.
 - **F2.3** A 401 or 403 is a failure (`tba-rejected`). Any other answer the code cannot read is a
   failure naming the event: an unparseable match is not counted, an unreadable viability answer
   leaves the event unjudged, an unidentifiable ranking row is dropped from the ranks. It clears
@@ -690,6 +731,66 @@ at one moment on Fri 12-11. `make schedule` corrects them and `make resume-cron`
 them, both before the seeing
 ship, and the coordinator runs the ship check and check-prepared read-only before it, fixing
 what they report; the blob collection's fix ships in the seeing ship.
+
+### F14. Settled events
+
+A designed degradation, decided by the owner on Tue 2026-12-15. Off-season events are
+entered at TBA by their own volunteers: playoffs may never be entered, a robot that played in
+another's place may be on no alliance, a match may have no time. The mirror records the best
+data it can, and once an event is settled goes with that data, and shows it without an error.
+
+- **F14.1** A settled event that played is Completed, whatever its playoff results; an event
+  that played no match keeps its status. Before it settles nothing changes. The rule is
+  applied at the end of every cycle's ingest (`settle` in `backend/src/data/tba.py`), so every
+  reader of the status agrees, and a partial cycle that passes an event over completes it too.
+  A visitor sees the event as Completed: no "Ongoing" line in the event lists, no Win Event,
+  and the tabs its matches call for.
+- **F14.2** The mirror computes what the same data allows. A robot that played a playoff match
+  in another's place, which the alliance list does not name, is on the alliance of the side it
+  played on. A match TBA gives no time is placed after the event's latest timed match of an
+  earlier round, so the EPA replay rates the playoffs after the qualifications.
+- **F14.3** What cannot be known is a note, not a failure: a team in a playoff match on no
+  alliance at a settled off-season event (a placeholder robot, or an alliance missing from
+  TBA's list) is the note `health-check-noted` naming the event, in the failure record and
+  Sentry's logs, never counted. At an in-season event, and before an off-season event settles,
+  it fails the health check as before.
+- **F14.4** An event still Ongoing once it has settled fails `live_event_past_end_not_completed`
+  (the mirror's own mistake). An in-season event still Ongoing a day after its end fails it as
+  before; an off-season one is judged once it settles.
+
+### F15. The browser's own storage and the prefetch
+
+A designed degradation, decided by the owner on Tue 2026-12-15. A page keeps copies of the
+files it read in the browser's store (IndexedDB) and hints in localStorage, and asks for some
+files ahead of need (a prefetch). All of it only makes pages faster: the read of a prepared
+file still ends in data, the not-updated line or the status line (F6). When the visitor's
+browser refuses its storage (private browsing, a full disk, site data blocked) or a prefetch
+fails, the page carries on without the speed-up. Raising would turn a browser's refusal into a
+broken page for data that can be read; reporting each to Sentry would spend the pages' report
+allowance on conditions the mirror cannot fix. So none is reported, and each is kept and
+tested where it happens:
+
+- **F15.1** A prefetch that fails, on the network (`makeReader.prefetch`) or before it
+  (`makeStore.prefetchFile`), is dropped: the later read of the file asks again and ends in
+  data or the status line.
+- **F15.2** An index that cannot be used during the background check of a settled stored copy
+  answers "unknown" (`makeReader.resolve`): the check reads the file itself.
+- **F15.3** A store that cannot be read (`makeStore.getRecord`) is read as empty: the page reads
+  the network. The visitor loses the instant draw, and, when the data address also fails, the
+  stored copy (the status line instead of the not-updated line).
+- **F15.4** A store that refuses a write, at once or later (`makeStore.keep`; the later refusal
+  is a console line), keeps no copy: the read's result is unchanged, and the next visit has no
+  stored copy of that file.
+- **F15.5** A localStorage that is full or blocked keeps no hint (`makeStore.writeHint`), and one
+  whose mere access the browser refuses gives none at all (`localStorageOrNull`): the head
+  script starts fewer early reads, so pages are drawn later, with nothing missing.
+- **F15.6** Old `v6_` entries that cannot be deleted (`makeStore.cleanOldOnce`) stay until a
+  later visit; they are never read.
+
+Where each stays visible: the page itself is unchanged except for speed; a failure of the data
+address behind any of them still shows the status line and reports it (F13.6). The tests are
+in `frontend/tests/store.test.mjs`, `frontend/tests/fetchers.test.mjs` and
+`frontend/tests/safeStorage.test.mjs`, one per site.
 
 ## Part 2: stopping new ones
 

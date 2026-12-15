@@ -207,7 +207,11 @@ A **trailing cycle** (`update_trailing_year` in
 [`backend/src/data/main.py`](../../../backend/src/data/main.py)) runs
 `process_year` for the trailing year with current-year (live-year)
 semantics: an event with no matches is Upcoming, one with matches but not
-finished is Ongoing, and both stay in `events/Y`. A full trailing cycle
+finished is Ongoing, and both stay in `events/Y`. Once an event has settled
+(its unsettled window, to 48 hours after its end, has ended) an Ongoing event
+is Completed, whatever its playoffs: every cycle applies this rule at the end
+of its ingest (`settle` in `backend/src/data/tba.py`; requirements F14), so
+an off-season event whose playoffs TBA never got does not stay Ongoing. A full trailing cycle
 fetches TBA fresh (`cache=False`); a partial one resumes from the trailing
 snapshot: an absent or refused one is noted and the cycle escalates to full;
 an unreadable one fails the run (`snapshot-unreadable`) and the next tick
@@ -337,7 +341,7 @@ automatic:
 | `make update-icons` | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
 | `make info` | `/info` | `RELEASE_COMMIT`, `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use), `MANIFEST_CONFLICTS`, `FAILURES` (the failure record's public part, §9). An unreadable manifest makes it answer 500. |
 | `make failure-check` | `/v3/data/failures` | The failure check (§9): `failure-check: ok`, or each failing source with its reason and a non-zero exit. |
-| `make health-check-live` | none: reads the snapshots | Every health check over the live seasons' snapshots in Google's storage, read-only (`backend/scripts/check_health.py`): `health: ok` or one `HEALTH FAIL` line per failing check. |
+| `make health-check-live` | none: reads the snapshots | Every health check over the live seasons' snapshots in Google's storage, read-only (`backend/scripts/check_health.py`): `health: ok` or one `HEALTH FAIL` line per failing check, and a `HEALTH NOTE` line per check that noted events (not counted). |
 | full history | `reset_all_years` | Rebuild 2002→present. See [historical-backfill.md](../deliverables/historical-backfill.md). |
 
 ## 6. Caveats and interactions
@@ -396,9 +400,18 @@ the point it is written there (`backend/src/google/site_store.py`):
   number; R2 only), then `manifest.bin` (schema 2, `max-age=60`), then the
   live copies it changes (below);
 - only versioned objects are written: no unversioned copy of a logical path;
-- garbage collection deletes the R2 copies of what it deletes in Google's
-  storage, and R2 team parts no longer named and older than 48 hours; it
-  deletes nothing under `icons/`.
+- the nightly blob collection (`/v3/data/gc_blobs`) deletes a `v2/` file in
+  Google's storage with its R2 copy, and an R2 team part file, only once the
+  index has not named it for 8 hours 2 minutes (`BLOB_GRACE`), counted from
+  the first run that saw it unnamed, which its record `state/blob_collection`
+  keeps. A page resolves a file through an index at most about two minutes
+  old (Cloudflare's minute, then the page's); the grace also covers a
+  browser's own 4-hour copy of the index, twice over. A file written again
+  (a publish named it again) starts its grace again, and a generation
+  written during the run is not deleted. Without a readable record the run
+  deletes nothing and fails (`read-failed`), and the next run starts every
+  file's grace again; without any record (the first run) every grace starts
+  then. It deletes nothing under `icons/` or `hist/`.
 
 **A cycle stops when a store fails** (requirements F1). A store call that
 still fails after its retries (the R2 client makes five tries; a read of the
@@ -504,8 +517,12 @@ cycle's run records `health-check-failed` with the season (§9), so the
 failure check shows it and Sentry is told. The checks run after the publish,
 so a failing one stops and delays nothing: it is only recorded. Among them: an unknown district,
 an event without valid dates, and an event whose time zone is set and is not
-a known zone (corrected by an entry in the event correction table). A check
-that raises fails the cycle's run. `make health-check-live` runs every check
+a known zone (corrected by an entry in the event correction table). At a
+settled off-season event, what TBA's data lacks is not a failure: a team in a
+playoff match on no alliance logs
+`HEALTH NOTE invariant {name} year={year} events=…` and the run records the
+note `health-check-noted` naming the event, never counted (requirements F14).
+A check that raises fails the cycle's run. `make health-check-live` runs every check
 read-only over production's live seasons.
 
 ## 9. How failures are seen
@@ -529,7 +546,8 @@ The **failure check**, `GET /v3/data/failures`, judges every source:
 - `failed`: a failure recorded within its source's window (15 minutes for
   the tick, 1 hour for the cycles, 26 hours for the jobs), even if a later
   run succeeded; a file that failed to render until it builds; a season the
-  sweep failed until that season next reprocesses successfully.
+  sweep failed until that season next reprocesses successfully; a
+  `tba-gone` failure until it clears (below).
 - `not-finished`: a start with no finish within the source's time (a killed
   or stalled run).
 - `record-unreadable`: an object it cannot read.
@@ -541,10 +559,62 @@ before it as `standing`, which does not make it 503. While a pause window
 reprocess-year`) lasts, no source is late. Sentry's uptime monitor calls the
 failure check every five minutes and mails after two failed calls.
 
+**What TBA no longer has.** No error answer from TBA removes or blanks data
+the mirror stored or published (the owner's decision, Tue 2026-12-15: a
+hiccup at TBA must not break the site). Every reader, the daily sweep
+included, reads TBA's answers through `backend/src/tba/main.py`: an outage
+or a 429 is a note, a 401 or 403 the failure `tba-rejected`, an answer it
+cannot read `tba-unreadable`, and in each case what is stored stays and the
+path is asked again at its next read. A 404 for a path the mirror holds (its
+stored answer exists: TBA deleted or renamed an event, say) keeps the stored
+answer and everything published from it, and is the failure `tba-gone`
+naming the path, in the record of the source that met it (the sweep for a
+past season, the tick, a cycle or the team refresh for a live one). It is one Sentry
+error, then a log line at every later read, and the failure check answers
+503 (`failed`, with `tba-gone` and the path) for as long as it stands; it
+does not make its season fail, so the sweep's other failures for that
+season clear as usual. It clears from every source's record, whichever
+source recorded it, in one of two ways:
+
+- TBA answers the path again (data or a 304) to any source that reads it:
+  the sweep's next visit of the season, a cycle's or the tick's next read.
+  A path no source asks any more (the tick stops probing a completed event,
+  a trailing cycle reads nothing once the trailing window has closed, until
+  the sweep visits that season) waits for the sweep's visit of its season;
+  for a current-season path that is after the season has left the trailing
+  window, so settle it instead.
+- A person settles it: add `{"path": …, "decided": "YYYY-MM-DD", "why": …}`
+  to `backend/src/tba/settled_paths.json` in a pull request and ship it.
+  From then on the sweep no longer asks the path, a 404 for it is no
+  failure, and its stored answer stays published; the first run of any
+  source after the ship clears it from every source's record. Removing the
+  event from the site instead is a separate change, not made by settling.
+
+A first 404 for something never held (an event with no alliances yet) is an
+ordinary "no such thing".
+
 **Sentry** holds the detail. A failure first recorded is one Sentry error
 with its traceback, the release's commit, source, kind and subject; while it
 stands, each repeat is a log line; a note is always a log line. A source
 the failure check finds newly failing is one Sentry error. An error no route
 catches is a Sentry error up to 10 a day per distinct error per process,
-then a log line. No key, request header, query string or storage host is
-sent. Sentry being down never fails a run.
+then a log line. No key, token, request header, cookie or storage host is
+sent; a request's path and query string are, and the proxy Worker's exported
+log lines carry the visitor's user agent, `accept` headers and place (F13.3). Sentry being down never
+fails a run.
+
+**Run lines** show that the pipeline ran, and how well. Every run sends a
+Sentry log line at its start and at its finish, ticks included; a run joined
+to another sends none of its own, and a run skipped because the pipeline lock
+was held sends one skip line and writes nothing to the record. The finish
+line carries the outcome (`ok`, `failed`, `stopped`), the failures and notes
+by kind, the duration against the run's limit (the scheduler's 1800 s; 20
+minutes for a cycle; 3600 s for the reprocess job), the calls and retries to
+Google's storage and R2, the process's peak memory, and the source's work
+figures (probes and what they saw; files built, written and unchanged;
+objects deleted and left; paths changed; teams and icons changed). A run that
+an exception stops still sends it. A figure past a leading indicator's
+threshold records a note (`run-slow`, `memory-high`, `store-retrying`,
+`collection-backlog`). `/info` shows each source's `last_run`. `make runs`
+prints a day's lines per source. The design, with every field and threshold:
+[the run lines design](../specs/2026-12-15-pipeline-run-lines-design.md).

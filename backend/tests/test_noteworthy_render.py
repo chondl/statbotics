@@ -124,9 +124,11 @@ def test_the_current_season_s_noteworthy_and_upcoming_files_come_from_the_cycle_
     def read(path):
         return json.loads(zlib.decompress(rendered[path]))
 
+    # The current season is live: its Noteworthy file carries its windows (F6.3).
     assert read(f"noteworthy_matches/{y}") == json.loads(
-        json.dumps(render_noteworthy(deepcopy(objs)))
+        json.dumps(render_noteworthy(deepcopy(objs), live=True))
     )
+    assert "unsettled" in read(f"noteworthy_matches/{y}")
     done, soon, later = f"{y}casj_qm1", f"{y}casj_qm2", f"{y}casj_qm3"
     assert [r["key"] for r in read(f"noteworthy_matches/{y}")["high_score"]] == [done]
 

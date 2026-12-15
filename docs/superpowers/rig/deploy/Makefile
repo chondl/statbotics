@@ -192,6 +192,7 @@ ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_
 ROLL_CMD = $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
   --update-env-vars "$(ROLL_ENV)"
 ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
+ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
 UPLOAD_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
   && cd $(FRONTEND_DIR) && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
@@ -219,10 +220,13 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # THE deploy path (interfaces 7.2, DEPLOY.md §1). One recipe; its whole output
 # goes to a new ship log, ship-logs/<UTC time>-<commit 12>.log. Each step runs
 # inside `sentry_report.py run`, which sends a failed step's last lines to
-# Sentry and keeps its exit code (a report Sentry refuses is printed only).
+# Sentry, titled `Deploy failed at <step> (release <commit 12>)` with the ship
+# log's name, and keeps its exit code (a report Sentry refuses is printed only).
 #
 # First part, which stops at the first failed step: settings-check (the live
-# service holds every setting it must; read-only), build-api, export-site,
+# service holds every setting it must; read-only), archive-check (each build
+# archive's builds.json reads; an archive without its list stops the ship
+# before anything is built or written), build-api, export-site,
 # upload-tool (fetches wrangler), roll, upload. Both halves are built before
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
@@ -246,9 +250,10 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	{ \
 	  echo "ship: release $(RELEASE), started $$start_iso, log $$log"; \
 	  failed=""; \
-	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n -- "$$@" || failed="$$failed $$n"; }; \
+	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n --log "$$log" -- "$$@" || failed="$$failed $$n"; }; \
 	  first() { [ -z "$$failed" ] && step "$$@"; }; \
 	  first settings-check $(SETTINGS_CHECK); \
+	  first archive-check $(ARCHIVE_CHECK_CMD); \
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
@@ -607,8 +612,13 @@ private-bucket-check: ## Test that the server's R2 key can write the private buc
 
 # ------------------------------ BUILD ARCHIVE ---------------------------------
 # F12.5: the coordinator copies SITE_ARCHIVE to SITE_ARCHIVE_ALSO once before
-# the seeing ship; archive-compare shows both hold the same builds.
-.PHONY: archive-copy archive-compare
+# the seeing ship; archive-compare shows both hold the same builds. Every target
+# that reads an archive's builds.json fails when it is absent; archive-init is
+# the one step that starts a list, in a new archive (DEPLOY.md §10).
+.PHONY: archive-init archive-copy archive-compare
+archive-init: ## Start a new, empty build archive at SITE_ARCHIVE (an empty builds.json); refuses an archive holding a list or any build file
+	$(SITE_STATIC) init --archive $(SITE_ARCHIVE)
+
 archive-copy: ## Copy every build file and builds.json from SITE_ARCHIVE to SITE_ARCHIVE_ALSO (safe to rerun)
 	@test -n "$(SITE_ARCHIVE_ALSO)" || { echo "ERROR: SITE_ARCHIVE_ALSO is empty in ship.env; there is no second archive" >&2; exit 1; }
 	$(SITE_STATIC) copy --from $(SITE_ARCHIVE) --to $(SITE_ARCHIVE_ALSO)
@@ -622,12 +632,18 @@ archive-compare: ## List the builds of both archives and compare; exit 1 on a di
 	else echo "archive-compare: the archives differ ($(SITE_ARCHIVE) first):"; diff <(printf '%s\n' "$$a") <(printf '%s\n' "$$b") || true; exit 1; fi
 
 # ---------------------------------- SENTRY ------------------------------------
-# One test error from the server (a one-off Cloud Run job from :latest that
-# runs `python -m src.failures.sentry --test`, deleted after) and one from the
-# rig. Read them back with `make sentry-recent MIN=30`.
+# One test error and one test log line from the server (a one-off Cloud Run
+# job from :latest that runs `python -m src.failures.sentry --test`, deleted
+# after) and from the rig, all four ending in one mark; the target then reads
+# the two log lines back from Sentry by that mark (a line is readable about a
+# minute after Sentry accepts it). Read the errors back with
+# `make sentry-recent MIN=30`, log lines with `make sentry-recent-logs MIN=30`.
 SENTRY_TEST_JOB ?= statbotics-sentry-test
+ifndef SENTRY_TEST_MARK
+SENTRY_TEST_MARK := st-$(shell date -u +%Y%m%d%H%M%S)
+endif
 SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
-.PHONY: sentry-setup sentry-usage sentry-recent proxy-logs-export sentry-test
+.PHONY: sentry-setup sentry-usage sentry-recent sentry-recent-logs runs proxy-logs-export sentry-test
 sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
 	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
 	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
@@ -639,19 +655,26 @@ sentry-usage: ## The month's accepted Sentry errors per project, of the free pla
 sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
 	$(SENTRY_SETUP) recent --minutes $(or $(MIN),60)
 
+sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), every project: time, project, level, source, message
+	$(SENTRY_SETUP) recent-logs --minutes $(or $(MIN),60)
+
+runs: ## The server's run lines of the last HOURS (default 24) per source: runs, ok, failed, stopped, slowest, last; then busy skips
+	$(SENTRY_SETUP) runs --hours $(or $(HOURS),24)
+
 proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
 	python3 $(RIG_DIR)/proxy_logs.py
 
-sentry-test: ## Send one test error from the server (a one-off job) and one from the rig
+sentry-test: ## Send one test error and one test log line from the server (a one-off job) and from the rig; read the log lines back
 	@set -e; \
 	$(REQUIRE_JOB_SETTINGS); \
 	trap 'rc=$$?; $(GC) run jobs delete $(SENTRY_TEST_JOB) --region $(REGION) --quiet || rc=1; exit $$rc' EXIT; \
 	$(GC) run jobs create $(SENTRY_TEST_JOB) --image $(IMAGE_API) --region $(REGION) \
 	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" --set-secrets "$(JOB_SECRETS)" \
-	  --command python --args "^@@@^-m@@@src.failures.sentry@@@--test" \
+	  --command python --args "^@@@^-m@@@src.failures.sentry@@@--test@@@--mark@@@$(SENTRY_TEST_MARK)" \
 	  --cpu 1 --memory 2Gi --task-timeout 300 --max-retries 0; \
 	$(GC) run jobs execute $(SENTRY_TEST_JOB) --region $(REGION) --wait; \
-	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
+	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE) --mark $(SENTRY_TEST_MARK); \
+	$(SENTRY_SETUP) logs-arrived --mark $(SENTRY_TEST_MARK) --expect 2
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.

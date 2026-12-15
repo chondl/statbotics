@@ -457,6 +457,38 @@ test("prefetch fetches the resolved bytes and parses nothing", async () => {
   assert.deepEqual(w.foreign, []);
 });
 
+test("a prefetch that fails on the network resolves, and the later read asks again", async () => {
+  const w = fakeWorld();
+  const file = `${w.manifest.blobs["team_years/2027"]}.bin`;
+  w.fail(file, "network");
+  assert.equal(await w.reader.prefetch("team_years/2027"), undefined);
+  assert.deepEqual(await w.reader.read("team_years/2027"), { status: "ok", data: { path: "team_years/2027" } });
+  assert.deepEqual(w.calls.filter((c) => c.key === file).length, 2);
+});
+
+test("the index unreadable during a background check: resolve answers unknown (null)", async () => {
+  const w = fakeWorld();
+  w.offline.add("manifest.bin");
+  assert.equal(await w.reader.resolve("team_years/2027"), null);
+  // An index the resolver cannot use (its resolution throws) is unknown too, never an
+  // error out of the background check.
+  const broken = makeReader({
+    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) }),
+    bucketUrl: BUCKET,
+    currYear: CURR,
+    inflate: () => JSON.stringify({ schema: 2, blobs: {} }),
+    yearFromPath,
+    now: () => 0,
+    resolvePath: () => {
+      throw new TypeError("an index of an unknown shape");
+    },
+  });
+  assert.equal(await broken.resolve("team_years/2027"), null);
+  w.offline.delete("manifest.bin");
+  // Once the index can be read, the same check gets the file's address.
+  assert.match(await w.reader.resolve("team_years/2027"), new RegExp(`${w.manifest.blobs["team_years/2027"]}\\.bin$`));
+});
+
 test("a past season's prefetch never asks for the index itself: it uses the browser's copy unless the reader holds a current one", async () => {
   const w = fakeWorld();
   await w.reader.prefetch("team_years/2019");

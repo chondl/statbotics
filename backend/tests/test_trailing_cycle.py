@@ -362,15 +362,21 @@ def test_chain_is_its_own_request(monkeypatch):
     calls = []
     done = threading.Event()
 
-    def fake_get(url, timeout=None):
-        calls.append((url, timeout, threading.current_thread().daemon))
+    def fake_get(url, timeout=None, headers=None):
+        calls.append((url, timeout, headers, threading.current_thread().daemon))
         done.set()
 
     monkeypatch.setattr(data_main.requests, "get", fake_get)
     data_main._schedule_reset_curr_year()
     assert done.wait(5)
+    # Its run lines say a chain started it (main.RunTrigger).
     assert calls == [
-        (f"{data_main.constants.backend_url()}/v3/data/reset_curr_year", (5, 5), True)
+        (
+            f"{data_main.constants.backend_url()}/v3/data/reset_curr_year",
+            (5, 5),
+            {"X-Statbotics-Trigger": "chain"},
+            True,
+        )
     ]
 
 
@@ -390,7 +396,7 @@ def test_a_chain_call_that_times_out_reading_is_let_go_and_any_other_error_is_pr
             self.target()
 
     def answer(error):
-        def get(url, timeout=None):
+        def get(url, timeout=None, headers=None):
             raise error
 
         return get

@@ -3,6 +3,7 @@ import pako from "pako";
 
 import { BUCKET_URL, CURR_YEAR } from "../constants";
 import { log } from "../utils";
+import { localStorageOrNull } from "../utils/safeStorage";
 import { Fetched } from "./core/fetched";
 import type { Gate } from "./core/intent";
 import { Destination, readPageFirst } from "./core/pageReads";
@@ -68,14 +69,6 @@ function getReader(): Reader {
     });
   }
   return reader;
-}
-
-function localStorageOrNull(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch (e) {
-    return null;
-  }
 }
 
 let store: Store | null = null;

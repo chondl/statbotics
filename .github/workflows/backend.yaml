@@ -29,8 +29,8 @@ jobs:
       - name: Report a failed run to Sentry
         if: failure()
         run: >-
-          python3 docs/superpowers/rig/deploy/sentry_report.py error
+          python3 docs/superpowers/rig/deploy/sentry_report.py workflow
           --dsn "$(grep '^SENTRY_DSN_SERVER=' docs/superpowers/rig/deploy/ship.env | cut -d= -f2-)"
-          --release "${{ github.sha }}" --title "workflow failed: ${{ github.workflow }}"
-          --tag "run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          --tag "job=${{ github.job }}"
+          --release "${{ github.sha }}" --name "${{ github.workflow }}"
+          --run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          --job "${{ github.job }}"

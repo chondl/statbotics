@@ -292,6 +292,18 @@ class Archive(unittest.TestCase):
         self.assertEqual([(r[0], r[1].rsplit("/objects/", 1)[-1]) for r in model.requests],
                          [("GET", "site-builds%2Fbuilds.json")])
 
+    def test_an_archive_without_its_list_fails_the_check_rather_than_finding_no_previous_build(self):
+        model = test_fakes.CloudflareModel(["statbotics-private"])
+        real = r2_api.R2Api
+
+        def faked(bucket, token, account, **kw):
+            return real(bucket, token, account, opener=test_fakes.opener(model))
+        env = {r2_api.TOKEN_VAR: "planted-token", r2_api.ACCOUNT_VAR: "ACCOUNT_ID"}
+        with mock.patch.dict("os.environ", env), mock.patch.object(r2_api, "R2Api", faked):
+            with self.assertRaises(SystemExit) as cm:
+                sc.read_builds("r2://statbotics-private/site-builds")
+        self.assertIn("r2://statbotics-private/site-builds has no builds.json", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,8 +1,8 @@
 import statistics
 from collections import defaultdict
-from typing import Any, Dict, Iterable, List, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-from src.data.utils import objs_type
+from src.data.utils import objs_type, season_teams
 from src.db.models import Match, TeamEvent, TeamYear
 from src.models.epa.unitless import epa_to_unitless_epa, get_epa_to_norm_epa_func
 from src.tba.clean_data import is_synthetic_team
@@ -47,17 +47,21 @@ def compact_from_match(
     }
 
 
-def set_ca_half_ranks(team_years: Iterable[TeamYear]) -> None:
+def set_ca_half_ranks(
+    team_years: Iterable[TeamYear], season: Optional[Set[int]] = None
+) -> None:
     """Rank, percentile and count within the California half (NorCal /
     SoCal), ordered by epa like the district rank. Team-years without a half,
-    and synthetic teams, get None."""
+    synthetic teams, and teams outside ``season`` (the season teams, when
+    given) get None."""
     halves: Dict[str, List[TeamYear]] = defaultdict(list)
     tys = list(team_years)
     for ty in tys:
         ty.ca_half_epa_rank = None
         ty.ca_half_epa_percentile = None
         ty.ca_half_team_count = None
-        if ty.ca_half is not None and not is_synthetic_team(ty.team):
+        ranked = season is None or ty.team in season
+        if ty.ca_half is not None and not is_synthetic_team(ty.team) and ranked:
             halves[ty.ca_half].append(ty)
     for members in halves.values():
         ordered = sorted(members, reverse=True, key=lambda ty: ty.epa)
@@ -91,6 +95,7 @@ def process_year(objs: objs_type) -> objs_type:
             team_matches_dict[team].append(match)
 
     # TEAM YEARS
+    population = {t for t in season_teams(objs) if not is_synthetic_team(t)}
     epa_list: List[float] = []
     total_epas: List[Tuple[int, float]] = []
     country_epas: Dict[str, List[Tuple[int, float]]] = defaultdict(list)
@@ -111,8 +116,11 @@ def process_year(objs: objs_type) -> objs_type:
         # offseason events but are not season teams. norm_epa and the rank
         # fields are population-relative, so including them shifts every real
         # team's numbers -- and upstream never had them, since its offseason
-        # filters dropped any event containing one.
-        if is_synthetic_team(ty.team):
+        # filters dropped any event containing one. A team seen only at
+        # offseason events is no season team either: the season's figures
+        # count season teams only (season_teams), so no offseason event
+        # changes them.
+        if ty.team not in population:
             continue
 
         epa_list.append(ty.epa)
@@ -131,16 +139,18 @@ def process_year(objs: objs_type) -> objs_type:
     state_sorted_teams = {k: epa_tups_to_teams(v) for k, v in state_epas.items()}
     district_sorted_teams = {k: epa_tups_to_teams(v) for k, v in district_epas.items()}
 
-    epa_to_norm_epa = get_epa_to_norm_epa_func(epa_list)
+    # norm_epa places an EPA among the season teams' EPAs. A season with no
+    # season team yet (its only rosters are offseason events') has none to
+    # place it among: norm_epa, like every season figure, is absent then.
+    epa_to_norm_epa = get_epa_to_norm_epa_func(epa_list) if epa_list else None
     for ty in objs[1].values():
         unitless_epa: float = epa_to_unitless_epa(ty.epa, mean, sd)
         ty.unitless_epa = r(unitless_epa)
 
-        norm_epa: float = epa_to_norm_epa(ty.epa)
-        ty.norm_epa = r(norm_epa)
+        ty.norm_epa = r(epa_to_norm_epa(ty.epa)) if epa_to_norm_epa else None
 
         team = ty.team
-        if is_synthetic_team(team):
+        if team not in population:
             # Not in any sorted population above: no year-level rank exists.
             continue
 
@@ -171,10 +181,12 @@ def process_year(objs: objs_type) -> objs_type:
         ty.district_epa_rank = district_epa_rank
         ty.district_team_count = district_team_count
 
-    set_ca_half_ranks(objs[1].values())
+    set_ca_half_ranks(objs[1].values(), population)
 
     # YEAR
-    def get_percentiles(arr: List[float]) -> Tuple[float, float, float, float]:
+    def get_percentiles(arr: List[float]) -> Tuple[Any, Any, Any, Any]:
+        if not arr:
+            return None, None, None, None  # no season team: no season figure
         sorted_arr = sorted(arr, reverse=True)
         return (
             sorted_arr[int(len(sorted_arr) * 0.01)],
@@ -193,7 +205,9 @@ def process_year(objs: objs_type) -> objs_type:
         for key in ["auto", "teleop", "endgame", "rp_1", "rp_2", "rp_3"] + [
             f"comp_{i}" for i in range(0, 10)
         ]:
-            raw_epas = [getattr(ty, f"{key}_epa") for ty in objs[1].values()]
+            raw_epas = [
+                getattr(ty, f"{key}_epa") for ty in objs[1].values() if ty.team in population
+            ]
             epas: List[float] = [epa for epa in raw_epas if epa is not None]
             p99, p90, p75, p25 = get_percentiles(epas)
             setattr(year, f"{key}_epa_99p", p99)
@@ -206,8 +220,7 @@ def process_year(objs: objs_type) -> objs_type:
         unitless_epa: float = epa_to_unitless_epa(te.epa, mean, sd)
         te.unitless_epa = r(unitless_epa)
 
-        norm_epa: float = epa_to_norm_epa(te.epa)
-        te.norm_epa = r(norm_epa)
+        te.norm_epa = r(epa_to_norm_epa(te.epa)) if epa_to_norm_epa else None
 
         tms = [m for m in team_matches_dict[te.team] if m.event == te.event]
         qual_tms = [m for m in tms if not m.elim]

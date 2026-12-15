@@ -7,8 +7,11 @@ once; deferred etag recording so a failed reprocess is retried), and the
 cold-year skip. No real TBA or GCS access.
 """
 
+import json
 import os
 import pickle
+from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -16,7 +19,9 @@ import src.data.main as data_main
 import src.data.sweep as sweep
 import src.tba.cache as tba_cache
 import src.tba.main as tba_main
+from src import failures
 from src.constants import CURR_YEAR
+from tests.fake_tba import FakeTBA as RepoFakeTBA
 
 OLD_TS = "2020-01-01T00:00:00Z"
 
@@ -286,21 +291,6 @@ def test_a_reprocess_that_recorded_another_failure_keeps_the_old_etags(gcs, monk
     assert tba_cache.stored_etag(changed_url) == 'W/"' + changed_url + '"'
 
 
-def test_tba_error_is_loud_but_never_corrupts(gcs, reprocess_calls, monkeypatch):
-    _seed_year(2019)
-    tba_cache.set_sweep_cursor(2019)
-    bad_url = "event/2019aaa/rankings"
-    FakeTBA(monkeypatch, {bad_url: "error"})
-
-    result = sweep.revalidate_tba()
-
-    assert result["status"] == "error"
-    assert result["errors"] == [bad_url]
-    assert tba_cache.stored_etag(bad_url) == 'W/"' + bad_url + '"'
-    assert _read_pickle(bad_url) == ["cached"]
-    assert reprocess_calls == []  # errors alone never trigger a reprocess
-
-
 def test_a_path_tba_does_not_answer_is_a_note_and_keeps_its_etag(
     gcs, reprocess_calls, monkeypatch, failures_seen
 ):
@@ -313,16 +303,266 @@ def test_a_path_tba_does_not_answer_is_a_note_and_keeps_its_etag(
 
     def no_answer(url, etag=None):
         if url == bad_url:
-            raise TimeoutError("TBA did not answer")
+            raise tba_main.TBAUnavailable(url, None)
         return fake(url, etag)
 
     monkeypatch.setattr(tba_main, "_get_tba", no_answer)
     result = sweep.revalidate_tba()
-    assert result["errors"] == [bad_url]
+    assert result["unanswered"] == [bad_url]
+    assert result["status"] == "success" and "failed" not in result
     assert ("job-tba-sweep", "note", "tba-unavailable", "2019") in failures_seen
     assert not any(what == "fail" for _, what, _, _ in failures_seen)
     assert tba_cache.stored_etag(bad_url) == 'W/"' + bad_url + '"'
     assert reprocess_calls == []
+
+
+"""
+7. Every answer read through the shared reader (requirements F2), with the
+   repository's fake TBA, which answers through tba_main.read_answer
+"""
+
+HELD = "event/2019aaa/matches"
+
+
+@pytest.fixture
+def held(gcs, monkeypatch, tmp_path):
+    """Season 2019 held: three paths with pickles and stored etags; TBA
+    answers each with a 304 until a test says otherwise."""
+    urls = _seed_year(2019)
+    fake = RepoFakeTBA.install(monkeypatch, tba_main.TBA_CACHE_DIR)
+    for url in urls:
+        fake.answer(url, ["cached"])
+        fake.etag(url, tba_cache.stored_etag(url))
+    tba_cache.set_sweep_cursor(2019)
+    return fake
+
+
+def _visit(year=2019):
+    """The sweep's visit of a season (the cursor set back to it)."""
+    tba_cache.set_sweep_cursor(year)
+    return sweep.revalidate_tba()
+
+
+def _stored(private):
+    return json.loads(private.objects["failures/job-tba-sweep.json"])
+
+
+def _untouched(url):
+    assert tba_cache.stored_etag(url) == 'W/"' + url + '"'
+    assert _read_pickle(url) == ["cached"]
+
+
+@pytest.mark.parametrize(
+    "answer, what, kind, subject",
+    [
+        (503, "note", "tba-unavailable", "2019"),
+        ("timeout", "note", "tba-unavailable", "2019"),
+        (429, "note", "tba-limited", "2019"),
+        (401, "fail", "tba-rejected", "2019"),
+        (403, "fail", "tba-rejected", "2019"),
+        (418, "fail", "tba-unreadable", "2019aaa"),
+    ],
+)
+def test_each_fault_is_read_as_the_reader_reads_it_and_keeps_what_is_stored(
+    held, reprocess_calls, failures_seen, private, answer, what, kind, subject
+):
+    if answer == "timeout":
+        held.timeout(HELD)
+    else:
+        held.status(HELD, answer, b'{"x": 1}')
+
+    result = sweep.revalidate_tba()
+
+    assert ("job-tba-sweep", what, kind, subject) in failures_seen
+    assert [(k, s) for _, w, k, s in failures_seen if w in ("fail", "note")] == [(kind, subject)]
+    assert result.get("failed", False) is (what == "fail")
+    assert result["unanswered"] == [HELD]
+    _untouched(HELD)
+    assert reprocess_calls == []
+    if kind == "tba-unreadable":
+        assert [k for k, _ in private.list("evidence/tba/") if "/event/2019aaa/matches." in k]
+
+    # The next visit of the season asks the path again, with the stored etag.
+    held.calls.clear()
+    _visit()
+    assert (HELD, 'W/"' + HELD + '"') in held.calls
+
+
+def test_a_refused_key_stops_the_visit_at_the_first_refusal(held, failures_seen):
+    """Every path answers 401 while TBA refuses the key: the sweep asks no
+    more of them, and the season's failure is one tba-rejected."""
+    for url in list(held.sequences):
+        held.status(url, 401)
+    result = sweep.revalidate_tba()
+    assert len(held.calls) == 1
+    assert result["failed"] is True
+    assert [k for _, w, k, _ in failures_seen if w == "fail"] == ["tba-rejected"]
+    for url in held.sequences:
+        _untouched(url)
+
+
+def test_a_404_for_a_held_path_keeps_it_and_is_one_standing_failure_naming_it(
+    held, reprocess_calls, failures_seen, sentry_sent, private, monkeypatch
+):
+    """The owner's decision (Tue 2026-12-15): keep the event and record a
+    failure naming it, until someone decides. Nothing changes for visitors;
+    one Sentry error, then log lines at every later visit."""
+    held.status(HELD, 404)
+
+    result = sweep.revalidate_tba()
+
+    assert ("job-tba-sweep", "fail", "tba-gone", HELD) in failures_seen
+    assert result["gone"] == [HELD] and result["failed"] is True
+    _untouched(HELD)
+    assert reprocess_calls == []
+    errors = [e for e in sentry_sent if e.get("level") == "error"]
+    assert len(errors) == 1
+    # Titled by the report rule, as every failure is.
+    assert errors[0]["message"] == f"TBA no longer has it: 404 for {HELD}; the stored answer stays (job-tba-sweep)"
+    assert errors[0]["tags"] == {"part": "pipeline", "source": "job-tba-sweep", "kind": "tba-gone", "subject": HELD}
+
+    # A visit 30 days later: still standing, a log line, not a new error.
+    later = failures.now() + timedelta(days=30)
+    monkeypatch.setattr(failures, "now", lambda: later)
+    _visit()
+    assert len([e for e in sentry_sent if e.get("level") == "error"]) == 1
+    record = _stored(private)
+    assert [(f["kind"], f["subject"]) for f in record["failures"]] == [("tba-gone", HELD)]
+    # The season itself is not failing: its visit counts as successful.
+    assert "2019" in record["last_ok_by_season"]
+    # The failure check answers failing while it stands, whatever the time.
+    v = failures.verdict(later + timedelta(days=90))
+    assert ("job-tba-sweep", "failed", "tba-gone", HELD) in [
+        (i.source, i.reason, i.kind, i.subject) for i in v.failing
+    ]
+
+
+def test_a_gone_path_clears_when_tba_answers_it_again(held, private):
+    held.status(HELD, 404)
+    sweep.revalidate_tba()
+    assert _stored(private)["failures"]
+
+    held.answer(HELD, ["cached"])
+    held.etag(HELD, 'W/"' + HELD + '"')
+    _visit()
+    assert _stored(private)["failures"] == []
+    _untouched(HELD)
+
+
+def test_a_settled_path_is_not_asked_and_its_failure_clears(held, private, monkeypatch):
+    held.status(HELD, 404)
+    sweep.revalidate_tba()
+    assert _stored(private)["failures"]
+
+    monkeypatch.setattr(tba_main, "SETTLED", frozenset({HELD}))
+    held.calls.clear()
+    # The settled path's failure clears at the sweep's next run, whichever
+    # season it visits; the path is not asked again and its answer stays.
+    result = _visit(2020)
+    assert result["year"] == 2020
+    assert _stored(private)["failures"] == []
+    _visit()
+    assert HELD not in [u for u, _ in held.calls]
+    _untouched(HELD)
+
+
+def _gone_in(source, private):
+    """The paths a source's stored record holds ``tba-gone`` for."""
+    raw = private.objects.get(f"failures/{source}.json")
+    record = {"failures": []} if raw is None else json.loads(raw)
+    return [f["subject"] for f in record["failures"] if f["kind"] == "tba-gone"]
+
+
+def _gone_failing(at):
+    return [(i.source, i.subject) for i in failures.verdict(at).failing if i.kind == "tba-gone"]
+
+
+def test_a_settled_path_recorded_by_a_cycle_clears_at_the_next_tick_with_no_sweep(
+    private, monkeypatch
+):
+    """The tick and both cycles record ``tba-gone`` too, and stop reading a
+    path by design (a completed event, a closed trailing window, a rollover).
+    Settling the path clears it in every source's record at the next run of
+    any source, here a tick that reads no path."""
+    path = "event/2027aaa/matches"
+    with failures.run("cycle-current", long=True):
+        tba_main.gone(path)
+    assert _gone_in("cycle-current", private) == [path]
+
+    monkeypatch.setattr(tba_main, "SETTLED", frozenset({path}))
+    with failures.run("tick"):
+        pass
+    assert _gone_in("cycle-current", private) == []
+    assert _gone_failing(failures.now() + timedelta(days=30)) == []
+
+
+TRAILING_PATH = "event/2026aaa/matches"
+
+
+@pytest.fixture
+def trailing_held(gcs, monkeypatch):
+    """Season 2026 held, the trailing season whose window has closed (the
+    conftest pins it closed): the sweep visits it like any past season."""
+    urls = _seed_year(2026)
+    fake = RepoFakeTBA.install(monkeypatch, tba_main.TBA_CACHE_DIR)
+    for url in urls:
+        fake.answer(url, ["cached"])
+        fake.etag(url, tba_cache.stored_etag(url))
+    return fake
+
+
+def test_a_trailing_paths_failure_clears_when_tba_answers_it_after_the_window_closed(
+    trailing_held, private
+):
+    """Recorded by a trailing cycle, which never reads 2026 again once the
+    window closed: TBA answering the path to the sweep clears it there too."""
+    with failures.run("cycle-trailing", long=True):
+        tba_main.gone(TRAILING_PATH)
+    assert _gone_in("cycle-trailing", private) == [TRAILING_PATH]
+
+    result = _visit(2026)
+    assert result["year"] == 2026 and result["gone"] == []
+    assert _gone_in("cycle-trailing", private) == []
+    assert _gone_failing(failures.now() + timedelta(days=30)) == []
+
+
+def test_a_trailing_paths_failure_clears_when_settled_after_the_window_closed(
+    trailing_held, private, monkeypatch
+):
+    with failures.run("cycle-trailing", long=True):
+        tba_main.gone(TRAILING_PATH)
+    monkeypatch.setattr(tba_main, "SETTLED", frozenset({TRAILING_PATH}))
+    with failures.run("job-team-refresh", long=True):
+        pass
+    assert _gone_in("cycle-trailing", private) == []
+    assert _gone_failing(failures.now() + timedelta(days=30)) == []
+
+
+def test_a_settled_path_is_cleared_in_other_records_once_per_process(private, monkeypatch):
+    """SETTLED is code, fixed for the process, and no run records a settled
+    path, so other sources' records are read for it once, not at every run."""
+    path = "event/2027aaa/matches"
+    with failures.run("cycle-current", long=True):
+        tba_main.gone(path)
+    monkeypatch.setattr(tba_main, "SETTLED", frozenset({path}))
+    with failures.run("tick"):
+        pass
+    reads = []
+    real = private.get_tagged
+    monkeypatch.setattr(private, "get_tagged", lambda key: reads.append(key) or real(key))
+    with failures.run("tick"):
+        pass
+    assert set(reads) == {"failures/tick.json"}
+
+
+def test_the_settled_paths_file_is_a_list_of_paths_with_their_decision():
+    raw = json.loads(
+        (Path(tba_main.__file__).parent / "settled_paths.json").read_text()
+    )
+    for entry in raw["settled"]:
+        assert set(entry) == {"path", "decided", "why"}
+        failures._check("tba-gone", failures.KINDS_FAILURE, entry["path"])
+    assert tba_main.SETTLED == frozenset(e["path"] for e in raw["settled"])
 
 
 """
