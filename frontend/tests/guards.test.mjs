@@ -1,6 +1,9 @@
 // Guards that keep pages off the mirror's server (contract 4.2): pages read only
 // prepared files, and exactly two reads (filtered Noteworthy, filtered Upcoming
-// Matches) go to the server, from one module.
+// Matches) go to the server, from one module. Outside the mirror a page reaches only Sentry
+// (from the page collector, src/api/errorReports.ts) and The Blue Alliance (from the robot
+// photo helper, src/utils.tsx) (requirements F13.6). The export's settings, the release in
+// every page and the server exceptions' answers are checked here too.
 //
 // They are a fast check of the source text. Each rule names what may appear and in which
 // files; a test runs every rule over the six ways the review of Fri 2026-12-11 broke the

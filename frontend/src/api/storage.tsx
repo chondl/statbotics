@@ -138,9 +138,11 @@ export function rehint<T>(path: string, freshness: Freshness<T>): void {
   getStore().rehint<T>(path, freshness);
 }
 
-// The store's copy of a file, of any age, or null.
+// The store's copy of a file, of any age, or null. Counted as one of the page's first reads
+// (the current-season team page peeks before it reads), so the page collector does not
+// start while it is on its way.
 export function peekStored<T>(path: string): Promise<{ data: T; fetchedAt: number } | null> {
-  return getStore().peekStored<T>(path);
+  return handover.track(getStore().peekStored<T>(path));
 }
 
 // Loads a file's bytes into the browser's cache without inflating or parsing them.

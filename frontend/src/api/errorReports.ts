@@ -25,7 +25,10 @@ export const SENT_KEY = "statbotics.errors.v1:sent";
 export const REPORTS_PER_LOAD = 5;
 
 type SentryLib = Pick<typeof SentryBrowser, "init" | "captureException" | "captureMessage">;
-type StorageLike = { getItem(key: string): string | null; setItem(key: string, value: string): void };
+type StorageLike = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+};
 type Queue = { push(item: unknown): unknown };
 
 export type ErrorReportSettings = { dsn: string; release: string; share: number };
@@ -186,7 +189,12 @@ export function makeErrorReports(deps: ErrorReportDeps) {
       release: settings.release,
       // Sentry's library 11 replaced `sendDefaultPii` with this switchboard: nothing of the
       // visitor, no cookie, no header, no query string.
-      dataCollection: { userInfo: false, cookies: false, httpHeaders: false, urlQueryParams: false },
+      dataCollection: {
+        userInfo: false,
+        cookies: false,
+        httpHeaders: false,
+        urlQueryParams: false,
+      },
       defaultIntegrations: false,
       integrations: [],
       beforeSend: (event) => scrubEvent(event),
