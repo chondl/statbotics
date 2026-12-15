@@ -116,10 +116,10 @@ and 2027 only; 212 of 2027's 224 events have them (seen).
 
 - **R3.1** The order within each event group is the design's table. It is one pure
   function of (events, followed teams, followed events, each team's events, reader's
-  place, now), tested without a browser, covering: no follows and no place gives the order
-  as built; an event in step 1 is not repeated in step 2 or 3; events without coordinates;
+  place, now), tested without a browser, covering: no follows and no place gives the base
+  order (the design's term for each event group's order as built); an event in step 1 is not repeated in step 2 or 3; events without coordinates;
   fewer than 8 events with coordinates; filters applied before ordering; a past season
-  gives the order as built.
+  gives the base order.
 - **R3.2** The distance test and the "is a followed team registered at this event" test
   are shared with the home page, not copied: one definition each.
 - **R3.3** The page computes the order once per load, when the events file and, for a

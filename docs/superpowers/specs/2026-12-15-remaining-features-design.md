@@ -110,19 +110,24 @@ applied:
 | Event group | Order |
 |---|---|
 | Ongoing | 1. events a followed team is registered at; 2. followed events; 3. every other event, nearest to the reader's place first |
-| Upcoming, Completed | 1. events a followed team is registered at; 2. followed events; 3. the 8 nearest other events, nearest first; 4. every other event in date order, as built |
+| Upcoming, Completed | 1. events a followed team is registered at; 2. followed events; 3. the 8 nearest other events, nearest first; 4. every other event in the base order (by date) |
 
-- Inside steps 1 and 2 the events keep the event group's order as built.
-- When the reader's place is not known, the events after steps 1 and 2 keep the event
-  group's order as built.
+Each event group has a **base order**, the order the page uses as built: Ongoing events
+playing matches first, then the strongest field; Upcoming events soonest first; Completed
+events most recent first.
+
+- Inside step 1, and inside step 2, events are in the base order. A reader who follows
+  teams registered at four Upcoming events sees those four first, soonest first.
+- When the reader's place is not known, the events after steps 1 and 2 are in the base
+  order.
 - An event whose coordinates are not known is never one of the nearest; in Ongoing it
   comes after the events that have coordinates.
 - A card placed by step 1 or 2 carries the word "Following"; a card placed by distance
   carries "Near you". Without the words the order would look arbitrary where the dates
   start again.
-- A reader with no follows and no known place sees exactly the order as built.
+- A reader with no follows and no known place sees exactly the base order.
 - The Table tab keeps its own column sorting and is not changed.
-- **A past season keeps the order as built.** Once a season has closed, every one of its events is completed; the
+- **A past season keeps the base order.** Once a season has closed, every one of its events is completed; the
   mirror holds event coordinates for 2026 and 2027 only, and followed events exist for the
   current season only.
 
@@ -389,7 +394,7 @@ This design has four degradations:
 
 - **The reader's place is not known when the Events page is ready to draw** (the lookup is
   blocked, fails, or has not answered yet). The page puts follows first and leaves every
-  other event in the order as built, with no "Near you" cards. The home page already keeps the degradation for a lookup that
+  other event in the base order, with no "Near you" cards. The home page already keeps the degradation for a lookup that
   fails.
 - **The list of each team's events cannot be read.** For a reader who follows a team, the
   Events page draws without step 1 of the order, and the failure is reported to Sentry as
