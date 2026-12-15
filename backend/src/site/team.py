@@ -1,7 +1,7 @@
 """The builders of the `teams/all`, `team/{n}` and `team/{n}/{year}` prepared files
 (src/google/storage.py).
 
-The page routes that served the same shapes went with the way back (F3.1).
+No route serves these shapes: pages read the prepared files (F3.1).
 """
 
 from typing import Any, Dict, List, Optional

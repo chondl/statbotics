@@ -2,7 +2,7 @@
 (the tenet's two exceptions, F3.2), and the builders of the matching prepared
 files (src/google/storage.py, src/site/noteworthy.py).
 
-The match page route went with the way back (F3.1).
+No route serves the match page's shape: pages read the prepared files (F3.1).
 """
 
 from typing import Any, Dict, List, Optional, Tuple

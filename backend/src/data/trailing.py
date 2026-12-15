@@ -29,7 +29,7 @@ Current-year-only (stay as they are):
   - src/data/teams.py:11,47,48,54 (47 and 48 are docstring)
   - src/data/epa/main.py:4,43
   - src/google/storage.py:12,175,188,192,204,365
-  - src/site/team_year.py:7,22
+  - src/site/team_year.py:8,15
   - src/db_duckdb/main.py:11,535,563,564
 """
 
