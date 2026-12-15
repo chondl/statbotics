@@ -415,8 +415,9 @@ jobs still paused.
 **What is public and what is not.** The failure check's answer and `/info` are public. They
 carry only source, kind, subject and times; a subject must match the pattern of a prepared
 file's path, an event key or a season year. The full error and its traceback go to Sentry,
-which only the owner's account can read, and to the server's own log. No key, request header
-or query string goes to either (F13.3).
+which only the owner's account can read, and to the server's own log. No key, token, request
+header, cookie or visitor network address goes to either; a request's path and query string
+do (F13.3).
 
 **TBA's answers.** Whether an answer from TBA is a note or a failure depends on what it says;
 [F2](#f2-tbas-answers-are-read-for-what-they-say-p7) gives the rule.
@@ -445,9 +446,15 @@ requirements below are shaped by that.
   also one Sentry error, sent by the server when it first finds it; otherwise a job that
   turned late while the failure check was already failing for another reason would send no
   mail. A server that is down while the check is already failing still sends none.
-- **F13.3** **No secret reaches Sentry.** No key, request header or query string is sent. A
-  test's failing fake raises an error that holds a Cloudflare R2 host and the TBA key, and
-  neither reaches Sentry, the failure check's answer or `/info`.
+- **F13.3** **No secret reaches Sentry.** No key, token, request header, cookie or visitor
+  network address is sent. A request's path and its query string are sent, because they help
+  find a problem particular to one kind of data, and the mirror's addresses carry no
+  personal data and no secret: the public API takes no key or token in a query string, and
+  the TBA key travels only in a header of the server's own requests to TBA. A secret value
+  is removed wherever it appears, a query string included, and so is a storage address's
+  host and query string (which could only be a request signature). A test's failing fake
+  raises an error that holds a Cloudflare R2 host and the TBA key, and neither reaches
+  Sentry, the failure check's answer or `/info`.
 - **F13.4** **Ships.** A step or check of `make ship` that fails goes to Sentry with the
   release's commit and the failing lines. A report Sentry does not accept is printed and never
   fails the ship or a run: Sentry being down must not stop the mirror. That is a designed

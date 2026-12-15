@@ -546,5 +546,6 @@ with its traceback, the release's commit, source, kind and subject; while it
 stands, each repeat is a log line; a note is always a log line. A source
 the failure check finds newly failing is one Sentry error. An error no route
 catches is a Sentry error up to 10 a day per distinct error per process,
-then a log line. No key, request header, query string or storage host is
-sent. Sentry being down never fails a run.
+then a log line. No key, token, request header, cookie or storage host is
+sent; a request's path and query string are (F13.3). Sentry being down never
+fails a run.

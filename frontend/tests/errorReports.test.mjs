@@ -184,8 +184,10 @@ test("a report carries no cookie", async () => {
   const [event] = await p.events();
   assert.ok(event, "the report was sent");
   assert.equal(event.user, undefined);
-  assert.deepEqual(event.request, { url: "https://statbotics.example/teams" });
-  assert.doesNotMatch(JSON.stringify(event), /secret|203\.0\.113\.9|visitor-1|state=CA/);
+  // F13.3 (owner, Tue 12-15): the page's address is sent with its query string, which
+  // carries no personal data and no secret.
+  assert.deepEqual(event.request, { url: "https://statbotics.example/teams?state=CA" });
+  assert.doesNotMatch(JSON.stringify(event), /secret|203\.0\.113\.9|visitor-1|User-Agent/);
 });
 
 test("with storage blocked, reports are capped per page load and nothing throws", async () => {

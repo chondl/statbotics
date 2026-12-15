@@ -109,7 +109,8 @@ page's head (`_document.tsx`) that pushes uncaught errors to `window.__statbotic
 (`afterFirstReads` in `storage.tsx`), at an idle moment; only then is Sentry's library loaded,
 as a chunk of the site. Limits: a browser reports when its draw (kept in localStorage) is
 below `SENTRY_REPORT_SHARE`; one report per distinct error per UTC day; at most 5 per page
-load. No visitor, cookie, header or query string is sent. With `SENTRY_DSN` empty (a local
+load. No visitor, cookie or header is sent; the page's address goes with its query string,
+which carries no personal data and no secret. With `SENTRY_DSN` empty (a local
 build) nothing is loaded or sent. The page suite's fake Sentry (`tests/pages/fakeSentry.mjs`,
 port 6245) receives the test export's reports.
 

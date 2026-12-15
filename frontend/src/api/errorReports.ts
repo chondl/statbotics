@@ -60,14 +60,14 @@ export function keeperScript(): string {
   );
 }
 
-// What is sent of an event: no visitor, and of the request only the page's address without
-// its query string (no headers, no cookies).
+// What is sent of an event: no visitor, and of the request only the page's address with
+// its query string, which carries no personal data and no secret (no headers, no cookies).
 export function scrubEvent<E extends { user?: unknown; request?: { url?: string } }>(event: E): E {
   delete event.user;
   if (event.request) {
     const url = event.request.url;
     const request: { url?: string } = {};
-    if (typeof url === "string") request.url = url.split(/[?#]/)[0];
+    if (typeof url === "string") request.url = url;
     event.request = request;
   }
   return event;
@@ -194,12 +194,12 @@ export function makeErrorReports(deps: ErrorReportDeps) {
       dsn: settings.dsn,
       release: settings.release,
       // Sentry's library 11 replaced `sendDefaultPii` with this switchboard: nothing of the
-      // visitor, no cookie, no header, no query string.
+      // visitor, no cookie, no header; an address keeps its query string.
       dataCollection: {
         userInfo: false,
         cookies: false,
         httpHeaders: false,
-        urlQueryParams: false,
+        urlQueryParams: true,
       },
       defaultIntegrations: false,
       integrations: [],
