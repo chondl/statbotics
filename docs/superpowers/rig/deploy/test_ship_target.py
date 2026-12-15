@@ -272,7 +272,13 @@ class Ship(MakeCase):
         events = self.services.sentry.events()
         self.assertEqual(len(events), 1)
         ev = events[0]
-        self.assertEqual(ev["logentry"]["formatted"], "ship step failed: check-prepared")
+        title, first_step = ev["logentry"]["formatted"].split("\n")
+        self.assertEqual(title, f"Deploy failed at check-prepared (release {COMMIT[:12]})")
+        log = ev["tags"]["ship_log"]
+        self.assertRegex(log, rf"^\d{{8}}T\d{{6}}Z-{COMMIT[:12]}\.log$")
+        [named] = [line for line in out.splitlines() if line.startswith("ship: release ")]
+        self.assertTrue(named.endswith(f"/ship-logs/{log}"), named)  # the log the ship names
+        self.assertEqual(first_step, f"First step: read the ship log {log}; run `make check-prepared`.")
         self.assertEqual(ev["release"], COMMIT)
         self.assertIn("check-prepared: 3 misses", ev["extra"]["lines"])
         self.assertEqual(self.services.sentry.envelopes[0][0], "1")  # the server project
@@ -425,7 +431,7 @@ class SentryTest(MakeCase):
         self.assertLess(self.index("gcloud", "create"), self.index("gcloud", "execute"))
         self.assertLess(self.index("gcloud", "execute"), self.index("gcloud", "delete"))
         titles = [e["logentry"]["formatted"] for e in self.services.sentry.events()]
-        self.assertEqual(titles, ["rig test error"])
+        self.assertEqual(titles, [f"Test report from the deploy rig (release {COMMIT[:12]})"])
 
     def test_the_sentry_targets_give_the_setup_script_its_arguments(self):
         for target, extra in (("sentry-setup", ()), ("sentry-usage", ()), ("sentry-recent", ("MIN=30",)),

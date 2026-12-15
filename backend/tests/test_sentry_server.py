@@ -45,7 +45,12 @@ def test_the_eleventh_error_of_one_kind_in_a_day_from_a_route_is_a_sentry_log_li
         assert client.get("/boom").status_code == 500
     kinds = [e.get("type", "error") for e in sentry_sent]
     assert kinds == ["error"] * 10 + ["log"]
-    assert sentry_sent[0]["exception"]["values"][-1]["type"] == "LookupError"
+    main_exc = sentry_sent[0]["exception"]["values"][-1]
+    assert main_exc["type"] == "LookupError"
+    # Titled by what failed, in plain words; grouped by the stack trace (no fingerprint).
+    assert main_exc["value"] == "API request failed: /boom — no such season"
+    assert sentry_sent[0]["tags"] == {"part": "server", "subject": "/boom"}
+    assert "fingerprint" not in sentry_sent[0]
     # The cap is per UTC day: the next day starts again.
     clock["at"] = T0 + timedelta(hours=2)
     client.get("/boom")
@@ -59,7 +64,7 @@ def test_the_cap_counts_each_distinct_error_on_its_own(clock, sentry_sent, monke
         try:
             raise exc
         except Exception as e:  # noqa: BLE001 - handed to route_error as a route would
-            sentry.route_error(e)
+            sentry.route_error(e, title="API request failed: /x", part="server")
 
     raise_(KeyError("a"))
     raise_(KeyError("a"))
@@ -75,7 +80,7 @@ def test_errors_differing_only_in_their_text_share_one_cap(clock, sentry_sent):
         try:
             raise LookupError(text)
         except LookupError as e:
-            sentry.route_error(e)
+            sentry.route_error(e, title="API request failed: /x", part="server")
 
     for i in range(200):
         raise_(f"no such season {i}")
@@ -111,9 +116,12 @@ def test_the_transport_prints_what_it_drops(capsys):
 
 
 def test_no_request_header_query_string_or_user_reaches_the_sender(client, sentry_sent):
-    client.get("/boom?token=s3cr3t-query", headers={"X-Secret-Header": "s3cr3t-header"})
+    client.get("/boom?token=s3cr3t-query#frag", headers={"X-Secret-Header": "s3cr3t-header"})
     sent = json.dumps(sentry_sent)
     assert sentry_sent and "s3cr3t" not in sent and "X-Secret-Header" not in sent
+    # The title and the subject name the request by its path alone.
+    assert sentry_sent[0]["tags"]["subject"] == "/boom"
+    assert sentry_sent[0]["message"] == "API request failed: /boom"
     event = sentry.before_send(
         {
             "level": "error",
@@ -178,12 +186,23 @@ def test_init_is_idempotent_and_sends_nothing_with_an_empty_sentry_dsn(monkeypat
     assert options["server_name"] == ""
 
 
-def test_the_test_entry_sends_one_error_titled_server_test_error(sentry_sent, monkeypatch):
+def test_the_test_entry_sends_one_error_titled_as_a_test_from_the_server(sentry_sent, monkeypatch):
     monkeypatch.setattr(sentry, "_initialized", False)
     assert sentry.main(("--test",)) == 0
     [event] = sentry_sent
-    assert event["level"] == "error" and event["message"] == "server test error"
+    assert event["level"] == "error"
+    assert event["message"] == "Test report from the server (release 000000000000)"
+    assert event["tags"] == {"part": "server", "kind": "test"}
+    assert event["fingerprint"] == ["server test error"]
     assert sentry.main(()) == 2
+
+
+def test_a_report_with_no_error_must_name_its_fault(sentry_sent):
+    """Without a stack trace Sentry groups by the message's text, so a reworded title
+    would open a new issue: a report with no error carries a fingerprint."""
+    with pytest.raises(ValueError):
+        sentry.error(None, "Something happened", part="server")
+    assert sentry_sent == []
 
 
 def test_the_test_entry_fails_when_its_error_is_not_sent(monkeypatch, capsys):

@@ -525,13 +525,26 @@ test("a missing file's status line reaches the fake Sentry with its path", async
   const pg = await S.open();
   const path = `team/${GONE_TEAM}`;
   try {
-    const report = S.sentry.received((e) => e.tags?.path === path, LIMIT_MS + 15000);
+    const report = S.sentry.received((e) => e.tags?.subject === path, LIMIT_MS + 15000);
     await pg.setClock(T0);
-    await pg.page.goto(`${SITE_ORIGIN}/${path}`, { waitUntil: "commit" });
+    await pg.page.goto(`${SITE_ORIGIN}/${path}?from=search#top`, { waitUntil: "commit" });
     const { event, cookie } = await report;
-    assert.equal(event.message, `status line: ${path}`);
+    // What Sentry titles the issue by: with no exception and no logentry, the message's first
+    // line (the first report, built with the library's defaults, carried a synthetic stack
+    // trace and was titled by its top function, `send`).
+    assert.equal(event.exception, undefined);
+    assert.equal(event.logentry, undefined);
+    assert.equal(event.message.split("\n")[0], `Page could not load its data: ${path} answered 404`);
     assert.equal(event.level, "error");
-    assert.deepEqual(event.tags, { path, status: "404" });
+    assert.deepEqual(event.tags, {
+      part: "pages",
+      kind: "status-line",
+      subject: path,
+      status: "404",
+      // The query string stays (it names the data shown); the fragment does not.
+      page: `/${path}?from=search`,
+    });
+    assert.doesNotMatch(JSON.stringify(event), /#top/);
     assert.deepEqual(event.fingerprint, ["status-line", path, "404"]);
     assert.equal(event.release, SITE_RELEASE);
     assert.equal(cookie, null);
@@ -555,14 +568,18 @@ test("the Matches tabs' status lines reach the fake Sentry with the file's path 
     const pg = await S.open();
     try {
       const mark = S.sentry.mark();
-      const report = S.sentry.received((e) => e.tags?.path === c.path, LIMIT_MS + 15000);
+      const report = S.sentry.received((e) => e.tags?.subject === c.path, LIMIT_MS + 15000);
       await pg.setClock(T0);
       await pg.page.goto(`${SITE_ORIGIN}${c.url}`, { waitUntil: "commit" });
       const { event } = await report.catch((e) => {
         const got = S.sentry.since(mark).map((r) => r.event.tags ?? r.event.message);
         throw new Error(`${c.url}: ${e.message}; received ${JSON.stringify(got)}`);
       });
-      assert.deepEqual(event.tags, { path: c.path, status: c.status }, c.url);
+      assert.deepEqual(
+        [event.tags.subject, event.tags.status, event.tags.page],
+        [c.path, c.status, c.url],
+        c.url
+      );
       assert.match(await pg.page.innerText("body"), /Could not load/, `${c.url}: no status line`);
     } finally {
       await pg.close();

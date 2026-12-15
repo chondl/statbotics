@@ -559,6 +559,30 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   the path), its user, the values of `TBA_AUTH_KEY` and the R2 keys, and any
   R2 storage host; frame variables are never collected. A send that fails is
   printed `sentry: not sent: …` and never fails a run.
+- **What a report says** follows the report rule
+  ([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)):
+  a title in plain words (`failures.TITLES`, `failures.title`,
+  `failures.check_title`), the first step as the message's second line where
+  one is known (`FIRST_STEPS`), and tags `part` (`pipeline` for every run and
+  the failure check's alerts, `server` for a route error and the test entry),
+  `source`, `kind`, `subject`. With an error, Sentry titles the issue
+  `<type>: <value>` and groups it by the stack trace, so `sentry.error` puts
+  the title at the head of the error's value and sends no fingerprint; with
+  none, it must be given a fingerprint naming the fault (it raises without
+  one), never the title's words.
+
+  | Report | Title | Fingerprint |
+  |---|---|---|
+  | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error `Health check failed: season 2026 (cycle-trailing)` | Sentry's (stack trace); with no error `["pipeline", source, kind, subject]` |
+  | `render-failed`, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | Sentry's |
+  | escaping exception (`run-failed`) | `<type>: Update stopped: an error no code caught, season 2024 (job-reprocess) — <text>` | Sentry's |
+  | held back | `Errors held back: 4 more from cycle-current not sent (SENTRY_ERRORS_PER_RUN); see the log lines` | `["pipeline", source, "held-back"]` |
+  | failure check alert | `Job late: job-icon-update has not finished for 26 h` (and `Cycle late`, `Run not finished`, `Failure check failing`, `Failure record unreadable`); tag `reason` | `["failure-check", source, reason]` |
+  | route error | `<type>: API request failed: /v3/team/254 — <text>`; `subject` the path | Sentry's |
+  | `--test` | `Test report from the server (release <commit 12>)` | `["server test error"]` |
+
+  A new failure kind needs its entry in `TITLES` (a test fails without one).
+  Log lines keep their text `source: kind subject`.
 - **Tests** assert on `failures_seen` (every start, fail, note and clear)
   and `sentry_sent` (every event), both fixtures in `tests/conftest.py`,
   which also makes the record's waits 0. Only `test_failures.py` and its

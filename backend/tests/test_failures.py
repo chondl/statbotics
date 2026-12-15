@@ -654,11 +654,71 @@ def test_a_failure_first_recorded_is_one_sentry_error_with_its_traceback_release
     assert event["level"] == "error"
     assert event["release"] == "0" * 40
     assert event["tags"] == {
-        "source": "cycle-current", "kind": "write-failed", "subject": "event/2027casf"
+        "part": "pipeline", "source": "cycle-current", "kind": "write-failed", "subject": "event/2027casf"
     }
     [exc] = event["exception"]["values"]
     assert exc["type"] == "OSError"
     assert [f["function"] for f in exc["stacktrace"]["frames"]][-1] == "upload"
+    # Sentry titles an issue with an error "<type>: <value>": the title leads the value, and
+    # the error's own text follows. Grouping stays Sentry's, by the stack trace and the type
+    # (no fingerprint), so rewording a title never splits an issue.
+    title = "Update stopped: could not write event/2027casf (cycle-current)"
+    assert exc["value"] == f"{title} — upload refused"
+    assert event["message"] == title
+    assert "fingerprint" not in event
+
+
+def test_a_failure_with_no_error_is_titled_by_its_message_and_grouped_by_its_fault(
+    private, clock, sentry_sent
+):
+    with failures.run("cycle-trailing", long=True) as run:
+        run.fail("health-check-failed", "2026")
+    [event] = sentry_sent
+    assert "exception" not in event
+    assert event["message"] == (
+        "Health check failed: season 2026 (cycle-trailing)\n"
+        "First step: run `make health-check-live`."
+    )
+    assert event["fingerprint"] == ["pipeline", "cycle-trailing", "health-check-failed", "2026"]
+    assert event["tags"] == {
+        "part": "pipeline", "source": "cycle-trailing", "kind": "health-check-failed", "subject": "2026"
+    }
+
+
+def test_every_failure_kind_has_a_title_in_plain_words():
+    assert set(failures.TITLES) == set(failures.KINDS_FAILURE)
+    assert failures.title("cycle-current", "write-failed", "manifest.json") == (
+        "Update stopped: could not write manifest.json (cycle-current)"
+    )
+    assert failures.title("tick", "tba-unreadable", "2027casf") == (
+        "TBA answer not readable: event 2027casf (tick)"
+    )
+    for kind in failures.KINDS_FAILURE:
+        for subject in (None, "2027", "team/254"):
+            text = failures.title("tick", kind, subject)
+            assert kind not in text and "{" not in text and len(text) <= 100, text
+
+
+def test_a_failure_check_alert_says_what_is_late_and_for_how_long():
+    Item = failures.Item
+    assert failures.check_title(Item("job-icon-update", "late", None, None, None)) == (
+        "Job late: job-icon-update has not finished for 26 h"
+    )
+    assert failures.check_title(Item("tick", "late", None, None, None)) == (
+        "Job late: tick has not finished for 15 min"
+    )
+    assert failures.check_title(Item("cycle-current", "late", None, None, None)) == (
+        "Cycle late: cycle-current has not finished 20 min after a change at TBA was seen"
+    )
+    assert failures.check_title(Item("tick", "not-finished", None, None, None)) == (
+        "Run not finished: tick started and has not finished within 15 min"
+    )
+    assert failures.check_title(Item("_started", "record-unreadable", None, None, None)) == (
+        "Failure record unreadable: failures/_started.json"
+    )
+    assert failures.check_title(Item("tick", "record-unreadable", None, None, None)) == (
+        "Failure record unreadable: failures/tick.json"
+    )
 
 
 def test_the_same_failure_at_the_next_run_is_a_sentry_log_line(private, clock, sentry_sent):
@@ -686,8 +746,13 @@ def test_an_escaping_exception_is_one_sentry_error(private, clock, sentry_sent):
             raise ValueError("bad season")
     [event] = sentry_sent
     assert event["level"] == "error"
-    assert event["tags"] == {"source": "job-reprocess", "kind": "run-failed", "subject": "2024"}
+    assert event["tags"] == {
+        "part": "pipeline", "source": "job-reprocess", "kind": "run-failed", "subject": "2024"
+    }
     assert event["exception"]["values"][-1]["type"] == "ValueError"
+    assert event["exception"]["values"][-1]["value"] == (
+        "Update stopped: an error no code caught, season 2024 (job-reprocess) — bad season"
+    )
 
 
 def _render_every_team(teams, broken):
@@ -720,9 +785,11 @@ def test_one_renderer_fault_met_by_every_team_is_one_sentry_error_with_its_count
     assert len(stored(private, "cycle-current")["failures"]) == 3000
     errors = [e for e in sentry_sent if e.get("type") != "log"]
     [error] = errors
-    assert error["tags"] == {"source": "cycle-current", "kind": "render-failed"}
+    assert error["tags"] == {"part": "pipeline", "source": "cycle-current", "kind": "render-failed"}
     assert error["extra"] == {"count": 3000, "sample": [f"team/{n}" for n in range(1, 6)]}
-    assert "x3000 (KeyError at build:" in error["message"]
+    assert error["message"] == (
+        "File not rebuilt: could not build 3000 files, team/1 among them (cycle-current)"
+    )
     assert error["exception"]["values"][-1]["type"] == "KeyError"
     assert len(sentry_sent) - 1 == 3000  # one log line per file
 
@@ -738,8 +805,10 @@ def test_one_file_that_cannot_be_built_is_one_sentry_error_naming_it(private, cl
     with failures.run("cycle-current", long=True):
         _render_every_team([1, 2], {2})
     [error] = [e for e in sentry_sent if e.get("type") != "log"]
-    assert error["tags"] == {"source": "cycle-current", "kind": "render-failed", "subject": "team/2"}
-    assert error["message"] == "cycle-current: render-failed team/2"
+    assert error["tags"] == {
+        "part": "pipeline", "source": "cycle-current", "kind": "render-failed", "subject": "team/2"
+    }
+    assert error["message"] == "File not rebuilt: could not build team/2 (cycle-current)"
 
 
 def test_a_run_sends_at_most_sentry_errors_per_run_errors_then_one_saying_how_many_were_held(
@@ -756,8 +825,11 @@ def test_a_run_sends_at_most_sentry_errors_per_run_errors_then_one_saying_how_ma
         "event/2027ca0", "event/2027ca1", "event/2027ca2", None
     ]
     assert errors[-1]["message"] == (
-        "cycle-current: 4 more errors not sent (SENTRY_ERRORS_PER_RUN); see the log lines"
+        "Errors held back: 4 more from cycle-current not sent (SENTRY_ERRORS_PER_RUN); "
+        "see the log lines"
     )
+    # One issue however many were held back.
+    assert errors[-1]["fingerprint"] == ["pipeline", "cycle-current", "held-back"]
     # The three held write failures and the run's own error are log lines.
     assert len([e for e in sentry_sent if e.get("type") == "log"]) == 4
 
@@ -798,7 +870,11 @@ def test_a_source_found_newly_late_is_one_sentry_error_and_none_the_next_time_it
     assert route.failure_check().status_code == 503
     [event] = sentry_sent
     assert event["level"] == "error"
-    assert event["tags"]["source"] == "tick"
+    assert event["tags"] == {"part": "pipeline", "source": "tick", "reason": "late"}
+    assert event["message"] == (
+        "Job late: tick has not finished for 15 min\nFirst step: run `make failure-check`."
+    )
+    assert event["fingerprint"] == ["failure-check", "tick", "late"]
     assert route.failure_check().status_code == 503
     assert len(sentry_sent) == 1
     alerted = json.loads(private.objects["failures/_alerted.json"])
@@ -868,7 +944,7 @@ def test_a_failing_fake_whose_error_holds_an_r2_host_and_the_tba_key_sends_neith
 
 
 def errors(sent) -> list:
-    return [e["message"] for e in sent if e.get("type") != "log"]
+    return [e["message"].split("\n")[0] for e in sent if e.get("type") != "log"]
 
 
 def test_a_failure_met_only_at_the_hourly_probe_for_a_day_is_one_sentry_error(private, clock, sentry_sent):
@@ -882,7 +958,7 @@ def test_a_failure_met_only_at_the_hourly_probe_for_a_day_is_one_sentry_error(pr
         clock.move(minutes=20)
         assert "failed" not in {i.reason for i in failures.verdict(failures.now()).failing}
         clock.move(minutes=40)
-    assert errors(sentry_sent) == ["tick: snapshot-unreadable 2027"]
+    assert errors(sentry_sent) == ["Snapshot unreadable: could not read the snapshot of season 2027 (tick)"]
     assert len(sentry_sent) == 24
 
 
@@ -903,8 +979,8 @@ def test_a_trailing_health_check_failing_every_two_hours_with_the_check_asked_ev
             route.failure_check()
             clock.move(minutes=5)
     assert sorted(errors(sentry_sent)) == [
-        "cycle-trailing: health-check-failed 2026",
-        "failure check: cycle-trailing failed",
+        "Failure check failing: Health check failed: season 2026 (cycle-trailing)",
+        "Health check failed: season 2026 (cycle-trailing)",
     ]
 
 

@@ -117,9 +117,11 @@ result; read the time to live from it.
 
 **Ships report to Sentry.** Each step and check runs inside
 `sentry_report.py run`: when one fails, Sentry's server project gets one error
-titled `ship step failed: <name>`, with the release and the last 50 lines, the
+titled `Deploy failed at <step> (release <commit 12>)`, with the release, the
+ship log's file name and the last 50 lines, the
 values of `TBA_AUTH_KEY`, `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` and
-`SENTRY_AUTH_TOKEN` replaced by `[removed]`. A report Sentry refuses, or that
+`SENTRY_AUTH_TOKEN` replaced by `[removed]` (see
+[What a report says](#what-a-report-says)). A report Sentry refuses, or that
 fails or times out, prints `sentry: not sent: …` and changes no exit code:
 Sentry being down never stops a ship.
 
@@ -256,6 +258,58 @@ that time is a Sentry log line; so is a source the failure check finds failing
 again within 7 days of last finding it. A fault that keeps recurring at least
 once a week costs one Sentry error in all, however often it is met; one that
 recurs less often costs one each time, at most one a week. The checklist above reads the month's use at every ship.
+
+### What a report says
+
+Sentry's mail for a new issue shows the issue's title (the subject line), the
+error's type and message, the project, the environment and the tags; the free
+plan cannot change that mail. So every sender makes its report readable from
+the mail alone, by one rule, **the report rule**:
+
+- **The title** says in plain words what happened, to what, and the cause where
+  known: `<what happened>: <the subject and the cause> (<where>)`, under 100
+  characters. It names things as the failure record and the requirements do
+  (sources such as `cycle-current`, files by their path, seasons, events,
+  steps). Sentry titles an issue with no error by its message's first line,
+  and an issue with an error `<error type>: <error value>`; such a report puts
+  the title at the head of the error's value, so the mail reads, for example,
+  `OSError: Update stopped: could not write manifest.json (cycle-current) — …`.
+  No report carries a synthetic stack trace (Sentry would title it by the
+  stack's top function); a real error keeps its own.
+- **The first step**, where one is truly known, is the message's second line:
+  `First step: …`.
+- **The tags**, where they exist: `part` (`pages`, `server`, `pipeline`,
+  `deploy`, `workflow`), `source`, `kind`, `subject` (the thing that failed),
+  and per part the ones in the table. `release` is Sentry's own (the whole
+  commit; Sentry shows its first 12 characters).
+- **The grouping** never follows the title's words: a report with an error is
+  grouped by Sentry by its stack trace and error type; a report with none
+  carries a fingerprint naming the fault. A title can be reworded without
+  opening new issues.
+
+| Sender | Report | Title | Tags besides `part` | First step |
+|---|---|---|---|---|
+| Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment) | open the page; run `make check-prepared` |
+| Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page` | — |
+| Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
+| Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
+| Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
+| Pipeline | errors past the run's limit | `Errors held back: 4 more from cycle-current not sent (SENTRY_ERRORS_PER_RUN); see the log lines` | `source` | — |
+| Pipeline | the failure check finds a source newly failing | `Job late: job-icon-update has not finished for 26 h`, `Cycle late: …`, `Run not finished: …`, `Failure check failing: …`, `Failure record unreadable: failures/tick.json` | `source`, `reason`, and `kind`, `subject` of a failure | run `make failure-check` |
+| Server | `make sentry-test` | `Test report from the server (release d7201830387f)` | `kind` `test` | — |
+| Deploy | a failed step of `make ship` | `Deploy failed at check-prepared (release d7201830387f)` | `kind` `step-failed`, `subject` (the step), `ship_log` (the ship log's file name) | read the ship log; for `ship-check`, `check-prepared` and `failure-check`, run that target |
+| Deploy | `make sentry-test` | `Test report from the deploy rig (release d7201830387f)` | `kind` `test` | — |
+| Workflow | a failed GitHub workflow run | `Workflow failed: Location tables` | `kind` `workflow-failed`, `subject` (the workflow's name), `run` (the run's address), `job` | open the run |
+
+The fingerprints are those of the first reports, where there were any:
+`["status-line", <file>, <status>]` for a status line,
+`["ship step failed: <step>"]`, `["workflow failed: <name>"]`,
+`["rig test error"]` and `["server test error"]`; a pipeline report with no
+error has `["pipeline", <source>, <kind>, <subject>]`, the alert
+`["failure-check", <source>, <reason>]`, and the held-back count
+`["pipeline", <source>, "held-back"]`. The proxy Worker's exceptions reach
+Sentry through Cloudflare's own export of its logs (F13.8), whose titles no
+code of the mirror forms.
 
 ## 3. Data rebuild flows
 

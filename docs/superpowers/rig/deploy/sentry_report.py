@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 """The rig's and the workflows' sender to Sentry (interfaces 5.2). Standard library only.
 
-    sentry_report.py error   --dsn DSN --release COMMIT --title TEXT [--tag k=v ...] [--file LINES_FILE]
-    sentry_report.py run     --dsn DSN --release COMMIT --step NAME -- COMMAND ARGS...
-    sentry_report.py checkin --dsn DSN --monitor SLUG --status in_progress|ok|error
-    sentry_report.py test    --dsn DSN --release COMMIT
+    sentry_report.py workflow --dsn DSN --release COMMIT --name WORKFLOW --run RUN_URL --job JOB
+    sentry_report.py run      --dsn DSN --release COMMIT --step NAME --log SHIP_LOG -- COMMAND ARGS...
+    sentry_report.py checkin  --dsn DSN --monitor SLUG --status in_progress|ok|error
+    sentry_report.py test     --dsn DSN --release COMMIT
+
+Every report follows the report rule (DEPLOY.md, "What a report says"): its title says in
+plain words what happened, to what, and the cause where known; the first thing to do, where
+it is known, is the message's second line; tags `part`, `kind` and `subject`; a fingerprint
+that names the fault, not the title's words.
 
 `run` runs the command and passes its output through; when the command exits non-zero it
-sends one Sentry error titled `ship step failed: NAME` with the last 50 lines, the values of
-the secret variables in SECRET_VARS replaced by `[removed]`, and exits with the command's
-code. A send that Sentry refuses, that fails or that times out prints `sentry: not sent: …`
+sends one Sentry error titled `Deploy failed at NAME (release <12 hex>)` with the last 50
+lines, the values of the secret variables in SECRET_VARS replaced by `[removed]`, and the
+ship log's file name, and exits with the command's code. `workflow` is a failed GitHub
+workflow run: `Workflow failed: WORKFLOW`, with the run's address. A send that Sentry
+refuses, that fails or that times out prints `sentry: not sent: …`
 and never changes an exit code (F13.4: Sentry being down must not stop the mirror), except
 in `test`, whose job is to prove delivery: it exits 1 when its error is not accepted. An
 empty DSN fails, naming the setting that holds it.
@@ -61,7 +68,9 @@ def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def event(title, release, tags=None, lines=None):
+def event(title, release, tags, fingerprint, lines=None, first_step=None):
+    """One Sentry error. Sentry titles an event with no exception by its message's first
+    line; `fingerprint` groups it, so a title can be reworded without opening a new issue."""
     ev = {
         "event_id": uuid.uuid4().hex,
         "timestamp": now_iso(),
@@ -69,9 +78,9 @@ def event(title, release, tags=None, lines=None):
         "level": "error",
         "logger": "rig",
         "release": release,
-        "logentry": {"formatted": title},
-        "fingerprint": [title],
-        "tags": dict(tags or {}),
+        "logentry": {"formatted": title if first_step is None else f"{title}\n{first_step}"},
+        "fingerprint": list(fingerprint),
+        "tags": dict(tags),
     }
     if lines is not None:
         ev["extra"] = {"lines": lines}
@@ -123,7 +132,29 @@ def redact(text):
     return text
 
 
-def run_command(args, step, dsn, release, opener):
+# Steps of `make ship` that are checks a person can run again on their own.
+RERUNNABLE = ("ship-check", "check-prepared", "failure-check")
+
+
+def step_failed(step, release, ship_log, lines):
+    """A failed step of `make ship`. Its fingerprint is the first reports' title, so each
+    step keeps the one issue it has had since the first ship."""
+    first_step = f"First step: read the ship log {ship_log}"
+    if step in RERUNNABLE:
+        first_step += f"; run `make {step}`"
+    return event(f"Deploy failed at {step} (release {release[:12]})", release,
+                 {"part": "deploy", "kind": "step-failed", "subject": step, "ship_log": ship_log},
+                 [f"ship step failed: {step}"], lines=lines, first_step=first_step + ".")
+
+
+def workflow_failed(name, release, run, job):
+    """A failed GitHub workflow run; fingerprint as `step_failed`'s."""
+    return event(f"Workflow failed: {name}", release,
+                 {"part": "workflow", "kind": "workflow-failed", "subject": name, "run": run, "job": job},
+                 [f"workflow failed: {name}"], first_step=f"First step: open the run {run}.")
+
+
+def run_command(args, step, ship_log, dsn, release, opener):
     last = collections.deque(maxlen=LAST_LINES)
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                           bufsize=1) as proc:
@@ -134,18 +165,8 @@ def run_command(args, step, dsn, release, opener):
         code = proc.wait()
     if code != 0:
         lines = redact("\n".join(last))
-        send_event(event(f"ship step failed: {step}", release, {"step": step}, lines), dsn, opener)
+        send_event(step_failed(step, release, os.path.basename(ship_log), lines), dsn, opener)
     return code
-
-
-def _tags(pairs):
-    out = {}
-    for p in pairs or []:
-        k, sep, v = p.partition("=")
-        if not sep:
-            sys.exit(f"sentry_report: a tag is k=v, not {p!r}")
-        out[k] = v
-    return out
 
 
 def main(argv=None, opener=urllib.request.urlopen):
@@ -156,35 +177,35 @@ def main(argv=None, opener=urllib.request.urlopen):
         argv, command = argv[:i], argv[i + 1:]
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    e = sub.add_parser("error")
-    e.add_argument("--title", required=True)
-    e.add_argument("--tag", action="append")
-    e.add_argument("--file")
+    w = sub.add_parser("workflow")
+    w.add_argument("--name", required=True)
+    w.add_argument("--run", required=True)
+    w.add_argument("--job", required=True)
     r = sub.add_parser("run")
     r.add_argument("--step", required=True)
+    r.add_argument("--log", required=True)
     c = sub.add_parser("checkin")
     c.add_argument("--monitor", required=True)
     c.add_argument("--status", required=True, choices=["in_progress", "ok", "error"])
     t = sub.add_parser("test")
-    for p in (e, r, c, t):
+    for p in (w, r, c, t):
         p.add_argument("--dsn", required=True)
-    for p in (e, r, t):
+    for p in (w, r, t):
         p.add_argument("--release", required=True)
     a = ap.parse_args(argv)
     dsn = parse_dsn(a.dsn)
     if a.cmd == "run":
         if not command:
             sys.exit("sentry_report: run needs a command after --")
-        return run_command(command, a.step, dsn, a.release, opener)
-    if a.cmd == "error":
-        lines = None
-        if a.file:
-            with open(a.file) as f:
-                lines = redact("\n".join(f.read().splitlines()[-LAST_LINES:]))
-        send_event(event(a.title, a.release, _tags(a.tag), lines), dsn, opener)
+        return run_command(command, a.step, a.log, dsn, a.release, opener)
+    if a.cmd == "workflow":
+        send_event(workflow_failed(a.name, a.release, a.run, a.job), dsn, opener)
     elif a.cmd == "test":
-        # The test's job is to prove delivery: a send not accepted fails it.
-        if not send_event(event("rig test error", a.release, {"test": "rig"}), dsn, opener):
+        # The test's job is to prove delivery: a send not accepted fails it. One issue for
+        # every test report, whatever its release.
+        ev = event(f"Test report from the deploy rig (release {a.release[:12]})", a.release,
+                   {"part": "deploy", "kind": "test"}, ["rig test error"])
+        if not send_event(ev, dsn, opener):
             return 1
     else:
         url = f"{dsn.base}/api/{dsn.project}/cron/{a.monitor}/{dsn.public_key}/?status={a.status}"
