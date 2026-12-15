@@ -123,7 +123,16 @@ def test_a_run_sends_a_start_and_a_finish_line_at_level_info(run_lines, clock):
         assert name in a, name
 
 
-@pytest.mark.parametrize("source", list(failures.SOURCES))
+# Every source but ``api``, whose note is recorded outside any run (the API
+# latency lines design), has runs and so run lines.
+RUN_SOURCES = [s for s in failures.SOURCES if s != "api"]
+
+
+def test_every_source_with_runs_has_its_figures():
+    assert sorted(figures.SOURCE_FIGURES) == sorted(RUN_SOURCES)
+
+
+@pytest.mark.parametrize("source", RUN_SOURCES)
 def test_every_source_carries_its_figures_and_its_limit(run_lines, clock, source):
     with failures.run(source, long=source != "tick", season=2019 if source == "job-reprocess" else None):
         pass
@@ -541,7 +550,7 @@ def test_a_slow_run_records_a_note_sent_once_while_it_stands(run_lines, sentry_s
 
 
 def test_every_early_warning_note_has_a_title_in_plain_words():
-    assert set(failures.NOTE_TITLES) == set(rl.TRENDS)
+    assert set(failures.NOTE_TITLES) == set(rl.TRENDS) | set(failures.API_TRENDS)
     assert failures.note_title("job-blob-collection", "run-slow") == (
         "Run slow: it used 50% of its time limit or more (job-blob-collection)"
     )

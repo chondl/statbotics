@@ -209,6 +209,21 @@ def run_line(message: str, attributes: Dict[str, Any]) -> bool:
     return True
 
 
+# Every API latency line goes through this; tests replace it (fixture
+# ``api_lines``).
+API_LINE_SENDER: Callable[[dict], None] = _sdk_send
+
+
+def api_line(message: str, attributes: Dict[str, Any], level: str = "info") -> None:
+    """One API latency line (``src/failures/api_lines.py``): a Sentry log line
+    with structured attributes and tag ``part: server``, scrubbed like every
+    report. Its daily ceiling is the caller's (``API_LINES_PER_DAY``,
+    ``API_STALLS_PER_DAY``)."""
+    attrs = {"part": "server", **attributes}
+    attrs["release"] = settings.required("RELEASE_COMMIT")
+    _send(scrub({"type": "log", "level": level, "body": message, "attributes": attrs}), API_LINE_SENDER)
+
+
 def flush_run_lines() -> None:
     """Hand what the SDK holds to Sentry, waiting RUN_FLUSH_S at most. The
     SDK's log batcher sends by itself only every five seconds, from a thread
