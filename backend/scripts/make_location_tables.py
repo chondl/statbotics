@@ -29,6 +29,10 @@ Sources (no FIRST key; The Blue Alliance needs TBA_AUTH_KEY in the environment):
   and nothing is written.
 - The Census Bureau's 2020 ZCTA-to-county table, California rows, checked in
   at backend/scripts/data/ca_zcta_2020.csv (see make_ca_zcta_table.py).
+- Corrections, checked in at backend/scripts/data/location_corrections.json:
+  a point for an event neither FIRST nor a city search places (FIRST answers
+  lat 0, lon 0 for the venue and for every team and event in its city), kept
+  by hand. A correction is used only while the sources give no point.
 
 FIRST's California rule (2025 California District Details, Rev. Wed
 2025-02-05): teams are sorted by the county in which they are located and
@@ -61,6 +65,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 TABLES_DIR = BACKEND / "src" / "data" / "locations"
 ZCTA_PATH = BACKEND / "scripts" / "data" / "ca_zcta_2020.csv"
 CONSTANTS_PATH = BACKEND / "src" / "constants.py"
+CORRECTIONS_PATH = BACKEND / "scripts" / "data" / "location_corrections.json"
 
 FIRST_SEARCH = "https://es02.firstinspires.org/{index}/_search"
 TBA_API = "https://www.thebluealliance.com/api/v3/"
@@ -453,10 +458,14 @@ def build_table(
     city_answers: Dict[str, Any],
     zcta: Zcta,
     tba_teams: Optional[List[Dict[str, Any]]] = None,
+    corrections: Optional[Dict[str, Tuple[float, float]]] = None,
 ) -> Dict[str, Any]:
     """The season's table. ``tba_teams`` is TBA's California district team
     list; it is None only for an evidence set recorded before the builder
-    read it (see read_evidence)."""
+    read it (see read_evidence). ``corrections`` places events neither FIRST
+    nor a city search places (load_corrections); a correction never replaces
+    a point the sources give, and one naming an event TBA does not list
+    raises ShapeError."""
     teams = check_teams(teams_answer, year)
     first_events = check_events(events_answer, year)
     events = [trim_tba_event(e) for e in check_tba_events(tba_events)]
@@ -510,6 +519,13 @@ def build_table(
         if parent is not None and e.get("district") == "ca" and place["ca_half"] is None:
             place["ca_half"] = own_place(e)["ca_half"]
         places[e["key"]] = place
+
+    unknown = sorted(k for k in corrections or {} if k not in places)
+    if unknown:
+        raise ShapeError(f"corrections name events TBA does not list: {','.join(unknown)}")
+    for key, point in (corrections or {}).items():
+        if places[key]["point"] is None:
+            places[key]["point"] = point
 
     out_events: Dict[str, Dict[str, Any]] = {}
     for key in sorted(places):
@@ -648,7 +664,35 @@ def fetch_evidence(
     }
 
 
-def table_from_evidence(year: int, evidence: Dict[str, Any], zcta: Zcta) -> Dict[str, Any]:
+def load_corrections(year: int, path: Path = CORRECTIONS_PATH) -> Dict[str, Tuple[float, float]]:
+    """The season's corrected event places, by event key. Each entry of the
+    file names the event, its point and the place it stands for (the venue,
+    or the city when the venue's point is not known) and why."""
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    _check_type("corrections", doc, (dict,))
+    out: Dict[str, Tuple[float, float]] = {}
+    for i, entry in enumerate(doc[str(year)] if str(year) in doc else []):
+        where = f"corrections[{year}][{i}]"
+        _check_type(where, entry, (dict,))
+        missing = [f for f in ("key", "lat", "lng", "place", "why") if f not in entry]
+        if missing:
+            raise ShapeError(f"{where}: missing {missing}")
+        _check_type(f"{where}.key", entry["key"], (str,))
+        _check_type(f"{where}.lat", entry["lat"], (int, float))
+        _check_type(f"{where}.lng", entry["lng"], (int, float))
+        if entry["key"] in out:
+            raise ShapeError(f"{where}: {entry['key']} corrected twice")
+        out[entry["key"]] = (float(entry["lat"]), float(entry["lng"]))
+    return out
+
+
+def table_from_evidence(
+    year: int,
+    evidence: Dict[str, Any],
+    zcta: Zcta,
+    corrections_path: Path = CORRECTIONS_PATH,
+) -> Dict[str, Any]:
     team_doc = evidence[TBA_TEAMS_FILE] if TBA_TEAMS_FILE in evidence else None
     return build_table(
         year,
@@ -658,6 +702,7 @@ def table_from_evidence(year: int, evidence: Dict[str, Any], zcta: Zcta) -> Dict
         evidence["cities-search.json"]["answers"],
         zcta,
         None if team_doc is None else team_doc["answer"],
+        load_corrections(year, corrections_path),
     )
 
 

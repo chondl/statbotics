@@ -151,6 +151,49 @@ Never add a `/v3/site` route for a page to read.
   every test.
 - The current season is read as `constants.CURR_YEAR` at call time on the
   publishing path, so tests can set it.
+- **The record files** (`src/site/records_publish.py`): `records/{year}/{holders,
+  matches,teams,teams_full,regions}` and `records/all/{teams,teams_full}` are
+  fixed-name files (`put_fixed`, skipped when unchanged), outside the index and
+  the year epochs, written at every publish of their season: each current-season
+  and trailing cycle and each recompute of a past season (`publish_records` in
+  `src/data/main.py`). Each board's rule has one definition in
+  `src/site/records*.py` (the match boards in `records.py`), used for the
+  record files, for `noteworthy_matches/{year}` (`src/site/noteworthy.py`) and
+  for the server's filtered answer (`src/site/match.py`, key `records`). Each
+  season's summary for All time is kept in Google's storage at
+  `state/records/{year}`. The All time pair is rebuilt by every publish once
+  `fill_seasons` has written the marker `state/records_all_time_started`;
+  without the marker a publish leaves the pair alone and records nothing, so
+  deleting the marker silently stops the pair's updates. Past seasons' files and
+  summaries are written from the stored Parquet by `make fill-records`
+  (`fill_season`, `fill_seasons`). The record files are not in the declared list
+  (`tests/data/prepared_files.json`); they join it when the Records page ships.
+  Most improved teams ranks only teams whose starting EPA the model made from an
+  earlier season of the team's own (`starts_from_earlier_season` in
+  `src/models/epa/init.py`, the model's own choice of earlier seasons). Region
+  boards leave out, and print (`RECORDS {year} region: …`), a team with no
+  country or, in the USA and Canada, no state. The server's filtered Upcoming
+  answer reads the seasons of `noteworthy.upcoming_seasons()`, the same as the
+  Upcoming files' writer.
+- **The four Upcoming files** (`upcoming_matches.limit=20.metric={predicted_time,
+  max_epa,sum_epa,diff_epa}`) hold both live seasons' upcoming matches while the
+  trailing season is live, ranked together, whichever season's publish wrote
+  them last (`tests/test_previous_season_upcoming.py`). Each writer builds them
+  from its own season's objects and the other live season's published files
+  (`storage.upcoming_files`, `other_season_upcoming`): the current season's
+  `write_objs` reads the trailing season's, only while the trailing window is
+  open; the trailing publish reads the current season's. The other season's
+  files read are its `events/{year}` and the `event/{key}` of each of its events
+  whose matches can be in the files (`noteworthy.upcoming_events`: not completed,
+  starting no later than the day after the files' span); a week with none reads
+  only the events list. A failed read is recorded `read-failed` with its path
+  and stops that publish, whose files keep their last copy; a season with no
+  `events/{year}` published adds nothing. The trailing publish also sets the
+  index's `trailing_windows`, the window of each trailing-season event whose
+  window has not ended. Window close (`close_trailing_year`) rewrites the four
+  files with the current season's matches alone, read from its published files,
+  and empties `trailing_windows`, in the same index write that retires the
+  season.
 
 ## Commands (run from `backend/`)
 
@@ -392,6 +435,17 @@ on the event. A team seen only offseason gets `norm_epa` on the season's scale
 but no rank. A season with no season team yet has no season figure (`None`).
 `norm_epa` seeds the next seasons' start EPAs (`src/models/epa/init.py`).
 
+**`Year.derived_percentiles`** holds the 99th, 90th, 75th and 25th percentiles
+(`p99`, `p90`, `p75`, `p25`) of each derived breakdown column of the season
+(`derived_breakdown` in `src/breakdown.py`, such as 2025's `total_coral_points`) over the season
+teams, computed in `src/data/epa/agg.py` with the other season figures; `None`
+for a season with no derived column. `Year.to_dict()` merges it into
+`year.percentiles`. A new field is a model change: the snapshot fingerprint of
+the models' field names (`src/google/snapshot.py`) differs, so stored snapshots
+are refused and both live seasons rebuild in full at the first run after the
+deploy that adds it. A past season's stored `year` table without the column
+reads as `None`; the season gets the field when it is next reprocessed.
+
 Verify isolation with
 `PYTHONPATH=. PROD=False GCS_BUCKET=statbotics-staging-site poetry run python
 scripts/verify_offseason_isolation.py 2025 2026` (every TeamYear rating field
@@ -523,6 +577,20 @@ half, before 2026.
   (`location_invariants`). FIRST does not list every offseason event; one
   placed by TBA's city alone can stay without coordinates (11 of 362 in 2026,
   misspelt cities among them).
+- **Location corrections**: an event neither FIRST nor a city search places
+  (FIRST answers lat 0, lon 0 for its venue and for every team and event in its
+  city) is placed by hand in `scripts/data/location_corrections.json`, by season,
+  one entry per event with `key`, `lat`, `lng`, `place` (the venue, or the city
+  when the venue's point is not known) and `why`. A correction is used only
+  while the sources give no point for the event; an entry missing a field, an
+  event corrected twice, or a correction naming an event TBA does not list
+  fails the builder (`ShapeError`) with nothing written.
+- The current season's `events/{year}` carries each event's `lat` and `lng`
+  from the location table (`site.event.coordinates`, null when not known), the
+  same values the home listing carries; past and trailing seasons' events files
+  carry none. The home listing (`home/listing`) carries `weeks`
+  (`home.season_weeks`: each week's first and last start dates, event count,
+  types and countries) all season.
 
 **Team icons** (`src/data/avatars.py`, `src/google/icons.py`). Avatars come
 from TBA's `/event/{key}/team_media` (one request per event) and

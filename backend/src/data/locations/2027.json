@@ -42,18 +42,18 @@
   },
   "2027brba": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": -12.9777,
+   "lng": -38.5016
   },
   "2027brmt": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": -15.601,
+   "lng": -56.0974
   },
   "2027brsp": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": -23.0882,
+   "lng": -47.2234
   },
   "2027caasv": {
    "ca_half": "socal",
@@ -162,13 +162,13 @@
   },
   "2027cngu1": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 22.8017,
+   "lng": 113.525
   },
   "2027cngu2": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 22.8017,
+   "lng": 113.525
   },
   "2027code": {
    "ca_half": null,
@@ -187,8 +187,8 @@
   },
   "2027cttc": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 25.033,
+   "lng": 121.5654
   },
   "2027ctwat": {
    "ca_half": null,
@@ -312,33 +312,33 @@
   },
   "2027iscmp": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 31.7683,
+   "lng": 35.2137
   },
   "2027isde1": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.0853,
+   "lng": 34.7818
   },
   "2027isde2": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.0853,
+   "lng": 34.7818
   },
   "2027isde3": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.0853,
+   "lng": 34.7818
   },
   "2027isde4": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.434,
+   "lng": 34.9196
   },
   "2027isde5": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.434,
+   "lng": 34.9196
   },
   "2027joh": {
    "ca_half": null,

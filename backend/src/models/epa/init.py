@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from src.constants import EPS
 from src.db.models import TeamYear, Year
@@ -19,6 +19,30 @@ def get_constants(year: Year) -> Tuple[int, float, float]:
     curr_sd = year.score_sd or 0
 
     return num_teams, curr_mean, curr_sd
+
+
+def earlier_team_years(
+    team: int, year_num: int, all_team_years: Dict[int, Dict[int, TeamYear]]
+) -> Tuple[Optional[TeamYear], Optional[TeamYear]]:
+    """The team's two latest team years among the four seasons before
+    ``year_num``: the earlier seasons a season's starting EPA is made from
+    (``EPA.start_season``)."""
+    past: List[TeamYear] = []
+    for past_year in range(year_num - 1, year_num - 5, -1):
+        team_year = all_team_years.get(past_year, {}).get(team, None)
+        if team_year is not None:
+            past.append(team_year)
+    return (past[0] if past else None, past[1] if len(past) > 1 else None)
+
+
+def starts_from_earlier_season(
+    team_year_1: Optional[TeamYear], team_year_2: Optional[TeamYear]
+) -> bool:
+    """Whether ``get_init_epa`` makes the start from an earlier season of
+    the team's own: one of the two team years it is given has a
+    ``norm_epa``. Otherwise the start is the default every team with no
+    earlier season shares."""
+    return any(ty is not None and ty.norm_epa is not None for ty in (team_year_1, team_year_2))
 
 
 def get_init_epa(

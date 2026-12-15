@@ -15,6 +15,7 @@ from google.cloud import storage
 from src import failures, settings
 from src.constants import HIST_EPOCH
 from src.failures import figures
+from src.data import trailing
 from src.data.backend import get_events as get_events_db
 from src.data.backend import get_team_years as get_team_years_db
 from src.data.utils import nan_safe_eq, objs_type
@@ -33,8 +34,15 @@ from src.google.store_calls import read_tables, record
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
 from src.site.event import _read_all_events, _read_event, _read_events
 from src.site.freshness import event_window, season_windows
+from src.site.home import _places
 from src.types.enums import EventType
-from src.site.noteworthy import UPCOMING_LIMIT, render_noteworthy, render_upcoming
+from src.site.noteworthy import (
+    UPCOMING_LIMIT,
+    render_noteworthy,
+    render_upcoming,
+    upcoming_events,
+    upcoming_seasons,
+)
 from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
 
@@ -275,7 +283,21 @@ def _publish(
     error raised: the cycle stops before the index (F1.1). Only versioned
     objects are written: no unversioned copy of a logical path."""
     bucket = _bucket()
+    upload_plan(plan, bucket)
 
+    # manifest is written last so readers always resolve a complete blob set
+    def apply(manifest: Manifest) -> None:
+        plan.apply(manifest)
+        if mutate is not None:
+            mutate(manifest)
+
+    return update_manifest(apply, bucket)
+
+
+def upload_plan(plan: UploadPlan, bucket: Any = None) -> None:
+    """The plan's objects, before any manifest write names them; an object
+    that cannot be written is recorded ``write-failed`` and its error raised."""
+    bucket = bucket or _bucket()
     jobs: List[Any] = [(versioned, data, IMMUTABLE_CACHE) for versioned, data in plan.uploads.items()]
     if jobs:
         with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as executor:
@@ -286,14 +308,6 @@ def _publish(
                 raise e.error
         failures.count("files_written", len(jobs))
         failures.count("bytes_written", sum(len(data) for _, data, _ in jobs))
-
-    # manifest is written last so readers always resolve a complete blob set
-    def apply(manifest: Manifest) -> None:
-        plan.apply(manifest)
-        if mutate is not None:
-            mutate(manifest)
-
-    return update_manifest(apply, bucket)
 
 
 def _fold_parquet(
@@ -467,6 +481,68 @@ class Rendered:
             failures.current().clear("render-failed", subject_of(path))
 
 
+UPCOMING_PATHS = {
+    m: f"upcoming_matches.limit={UPCOMING_LIMIT}.metric={m}"
+    for m in ("predicted_time", "max_epa", "sum_epa", "diff_epa")
+}
+
+
+def _read_published(prev: Manifest, logical: str) -> Any:
+    """A prepared file as the index names it; a read that fails is recorded
+    (``read-failed``) and stops the publish (F1.1)."""
+    try:
+        return orjson.loads(zlib.decompress(_bucket().blob(prev.blobs[logical]).download_as_bytes()))
+    except Exception:
+        record("read-failed", logical)
+        raise
+
+
+def other_season_upcoming(
+    prev: Optional[Manifest], year: Optional[int], now_s: float
+) -> List[Tuple[Dict[str, Any], str]]:
+    """The upcoming matches of the other live season ``year`` (None when it is
+    not live), with their event names, from its published files: its events
+    list, then the event file of each event whose matches can be in an
+    Upcoming file (``upcoming_events``). A week with no such event reads
+    only the events list. A season with no events list published yet has no
+    match to add."""
+    if year is None or prev is None or f"events/{year}" not in prev.blobs:
+        return []
+    events = _read_published(prev, f"events/{year}")["events"]
+    out: List[Tuple[Dict[str, Any], str]] = []
+    for key in upcoming_events(events, now_s):
+        page = _read_published(prev, f"event/{key}")
+        out += [(m, page["event"]["name"]) for m in page["matches"]]
+    return out
+
+
+def upcoming_files(
+    objs: objs_type, prev: Optional[Manifest], other_year: Optional[int]
+) -> Tuple[List[str], Callable[[], Dict[str, Any]]]:
+    """The four Upcoming files' paths and builder: this season's upcoming
+    matches with those of ``other_year``, the other live season (leftover
+    5.2). The other season's files are read here, before building, so a
+    failed read stops the publish rather than keeping the files' last copy."""
+    now_s = time.time()
+    others = other_season_upcoming(prev, other_year, now_s)
+    return list(UPCOMING_PATHS.values()), lambda: {
+        UPCOMING_PATHS[m]: rows for m, rows in render_upcoming(objs, now_s, others).items()
+    }
+
+
+def current_season_upcoming(prev: Optional[Manifest]) -> Dict[str, bytes]:
+    """The four Upcoming files with the current season's matches alone, read
+    from its published files: window close writes them, so no match of the
+    retired season stays in them until the current season's next publish."""
+    now_s = time.time()
+    others = other_season_upcoming(prev, constants.CURR_YEAR, now_s)
+    no_own = (None, {}, {}, {}, {}, {})
+    return {
+        UPCOMING_PATHS[m]: compress(rows)
+        for m, rows in render_upcoming(no_own, now_s, others).items()
+    }
+
+
 def _read_prev_manifest() -> Optional[Manifest]:
     """The live manifest a publish plans from; a read that fails is
     recorded and stops the publish: the event and team gates would
@@ -518,9 +594,10 @@ def write_objs(
     all_events = read_tables("events/all", get_events_db)
     out.one("events/all", lambda: _read_all_events(all_events))
 
-    # events/{CURR_YEAR}
+    # events/{CURR_YEAR}, with each event's coordinates for the Events page
+    # (only the current season's: past files keep their bytes)
     events = list(objs[2].values())
-    out.one(f"events/{year}", lambda: _read_events(year_obj, events))
+    out.one(f"events/{year}", lambda: _read_events(year_obj, events, place=_places(year)))
 
     # event/{event.key}
     event_to_matches = defaultdict(list)
@@ -600,18 +677,12 @@ def write_objs(
             )
 
     # noteworthy_matches/{year} and the four Upcoming files, from the
-    # cycle's own objects (F1.8): no read that can fail.
+    # cycle's own objects (F1.8): no read of the API's tables. While the
+    # trailing season is live, the Upcoming files also hold its matches,
+    # read from its published files (leftover 5.2).
     out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs, live=True))
-    upcoming_paths = {
-        m: f"upcoming_matches.limit={UPCOMING_LIMIT}.metric={m}"
-        for m in ("predicted_time", "max_epa", "sum_epa", "diff_epa")
-    }
-    out.many(
-        list(upcoming_paths.values()),
-        lambda: {
-            upcoming_paths[m]: rows for m, rows in render_upcoming(objs, time.time()).items()
-        },
-    )
+    others = [y for y in upcoming_seasons() if y != year]
+    out.many(*upcoming_files(objs, prev, others[0] if others else None))
 
     cycle = datetime.now(timezone.utc).isoformat()
     plan = plan_uploads(out.files, prev, cycle)
