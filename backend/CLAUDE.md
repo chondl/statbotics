@@ -258,11 +258,12 @@ close and year epochs fix all three; the design is
 > least that value (`null` when the manifest is unreadable). The next
 > manifest write drops `hist_epochs` entries at or below the global epoch.
 
-A global bump invalidates every year. Years missing from the new epoch fall
-back to the site API, which serves the same data from Parquet. The daily TBA
-sweep does **not** refill the new epoch: `revalidate_tba` reprocesses a year
-only when a TBA path returned 200 (`sweep.py`), so an unchanged year stays
-API-served until something reprocesses it. Site-blob renderers keep their
+A global bump invalidates every year: a past season's page finds no file under
+the new epoch and shows the status line until that season is reprocessed
+(`make reprocess-year YEAR=<year>`). Pages have no other address to read. The
+daily TBA sweep does **not** refill the new epoch: `revalidate_tba` reprocesses
+a year only when a TBA path returned 200 (`sweep.py`), so an unchanged year
+stays without its files until something reprocesses it. Site-blob renderers keep their
 input order (no sorting), so a re-render of unchanged data is byte-identical
 and does not advance a year epoch.
 
@@ -271,7 +272,7 @@ and does not advance a year epoch.
 - `main.py` — `get_tba()` wraps TBA HTTP calls with etag support and a local pickle cache (`cache/` dir).
 - `read_tba.py` — higher-level functions that call `get_tba()` and return typed objects.
 - `breakdown.py` — game-specific score breakdown parsing (see above).
-- Auth key is in `src/tba/constants.py` via env var `TBA_KEY`.
+- The TBA key is the setting `TBA_AUTH_KEY`, read through `src/settings.py`.
 
 ### Packed team ids (B/C/D… teams)
 
@@ -475,8 +476,8 @@ rule (the county line) and both championship rosters against it.
 ## GCS / Deployment
 
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.
-- GCS buckets: `site_v1` (prod), `site_dev_v1` (dev). The frontend reads from these buckets first, falling back to the site API.
-- Set env var `PROD=True` to select the production bucket and backend URL.
+- The pipeline's store is the Google bucket named by the setting `GCS_BUCKET` (`statbotics-staging-site` in production, `site_dev_v1` locally). Pages never read it: they read the prepared files in R2 (see the tenet above).
+- Settings are read through `src/settings.py`: `PROD` is exactly `True` (production, where a missing required setting raises naming it) or `False` (local, with local defaults).
 
 ## Event data: playoffs, alliances, Win Event (community round 1)
 
