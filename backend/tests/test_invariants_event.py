@@ -13,7 +13,9 @@ def match(key, elim, pre=None, post=None):
     return Match(
         key=key, year=2027, event="2027x", elim=elim,
         comp_level=CompLevel.FINAL if elim else CompLevel.QUAL, set_number=1,
-        match_number=1, time=2 if elim else 1, status=MatchStatus.COMPLETED,
+        # 2027-03-01 00:00 UTC and a second later: inside the season's year
+        # (the check match_order).
+        match_number=1, time=1803859201 if elim else 1803859200, status=MatchStatus.COMPLETED,
         red_1=1, red_2=2, red_3=3, blue_1=4, blue_2=5, blue_3=6, red_dq="",
         red_surrogate="", blue_dq="", blue_surrogate="", winner="red",
         pre_epas={str(t): {"epa": pre} for t in range(1, 7)} if pre else None,
@@ -48,7 +50,7 @@ def test_all_pass_on_consistent_objects():
     results = inv.event_invariants(objs, 2027)
     assert {r.name for r in results} == {
         "live_event_past_end_not_completed", "played_team_without_record",
-        "playoff_team_without_alliance", "epa_pre_elim_mismatch",
+        "playoff_team_without_alliance", "epa_pre_elim_mismatch", "match_order",
     }
     assert all(r.count == 0 for r in results)
 

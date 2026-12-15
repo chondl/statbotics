@@ -62,6 +62,7 @@ KINDS_NOTE = (
     "tba-limited",
     "evidence-refused",
     "health-check-noted",
+    "match-times-placed",
 ) + run_lines.TRENDS + API_TRENDS
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
 
@@ -187,6 +188,7 @@ NOTE_DROP = {
     "tba-unavailable": timedelta(days=7),
     "tba-limited": timedelta(days=7),
     "health-check-noted": timedelta(days=7),
+    "match-times-placed": timedelta(days=7),
     **{kind: timedelta(days=7) for kind in run_lines.TRENDS},
     **{kind: timedelta(days=7) for kind in API_TRENDS},
 }

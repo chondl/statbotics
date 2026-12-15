@@ -44,6 +44,10 @@ The Rocket City Regional of 2025, which failed `epa_pre_elim_mismatch` in produc
 |---|---|
 | `events/2025` | Only `2025alhu`'s entry, from `GET /event/2025alhu` (not the season's list) |
 | `event/2025alhu/matches` | Qualification matches 59 to 81 keep scheduled Saturday times among the playoff matches, though their `actual_time` is Friday evening. Trimmed: qualification matches 55 onwards and every playoff match, without `videos` |
+| `event/2024micmp2/matches` | The simple form (`/matches/simple`): the playoff matches carry Friday times, a day before they were played |
+| `event/2019isde3/matches` | The simple form: qualification matches 33 to 57 timed twelve hours late |
+| `event/2006nh/matches` | The simple form: every playoff match timed 1900-01-01 |
+| `event/2024lake/matches` | The simple form: qm13 replayed two hours after its slot; one record, the slot's `time`, the replay's result |
 
 ## Recorded during the event: `recordings/2026isios/`
 

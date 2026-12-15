@@ -901,19 +901,30 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   another's place (no `backup` at 2026isios and 2026sunshow) is on the alliance
   of the side it played on (`apply_to_team_events`); a placeholder robot
   (9970-9999) is on none.
-- **An event's matches are placed in round order** (`read_tba.match_times`):
-  `Match.time` is the order every reader and the EPA replay use (pages show
-  `predicted_time`). TBA's `time` is the scheduled time and is kept when it is
-  in round order; a later round with a match untimed, or timed at or before
-  the latest match of an earlier round, is placed whole after that match; an
-  untimed qualification match is placed from the event's start. TBA's
-  schedule is not kept up to date: 2025alhu's qualification matches 59 to 81,
-  played Friday evening, keep Saturday times among the playoff matches;
-  2024micmp2's playoffs keep times a day early; 2006nh's are timed in 1900;
-  2026miwyo's finals have none. Placed by those times, the EPA replay rated
-  playoff matches before qualification matches and `epa_pre_elim_mismatch`
-  failed (25 team events at 2025alhu). Ten in-season events of 2006-2025 had
-  that shape in the files published before the fix.
+- **Match order** (owner, Tue 2026-12-15; `read_tba.match_times`, tests in
+  `tests/test_match_order.py`). `Match.time` is a match's place in the
+  season's order, which the EPA replay rates in and every reader lists by
+  (pages show `predicted_time`); the order is total: time, then key. Within an
+  event the order is the schedule's, never the times': qualification matches
+  by match number, then each playoff round by match then set number up to
+  2022 (best of three), by set then match number from 2023 (double
+  elimination; `sf9m2` replays `sf9m1`). A match keeps TBA's scheduled `time`
+  when it lies in the event's frame (`match_frame`: its dates widened by three
+  days, inside its season's year) and after the match before it; any other
+  is placed a second after the match before it, the first from the event's
+  first day. TBA's `time` is typed by people and goes wrong in blocks
+  (2025alhu's qm59-81 keep Saturday times though played Friday evening,
+  2024micmp2's playoffs carry Friday times, 2019isde3's qualifications are 12
+  hours late, 2006nh's playoffs are timed in 1900, which put them before every
+  2006 match); the match number does not (scheduled times follow it at all
+  but four events, by one match each). TBA's dates are wrong too (2019nyli2
+  played 2.3 days after its listed end), hence the margin. The time played
+  (`actual_time`) is not used. A replayed match is rated in its slot with the
+  replay's result (TBA keeps one record). Where the rule did not use an
+  event's times it logs `MATCH TIMES PLACED <event> <counts>` and notes
+  `match-times-placed`; an event TBA gives no time at all (every season
+  before 2014) is placed, not noted. The health check `match_order` fails for
+  a match outside its frame or out of its event's schedule order.
 
 ## Gotchas met while shipping community round 1 (Fri 2026-12-11)
 

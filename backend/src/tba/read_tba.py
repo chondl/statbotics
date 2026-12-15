@@ -1,3 +1,4 @@
+import calendar
 import json
 import re
 import time
@@ -5,14 +6,16 @@ from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, Union, cast
 
+import attr
+
 import src.tba.main as tba_main
+from src import failures
 from src.tba import cache as tba_cache
 from src.tba.breakdown import clean_breakdown, post_clean_breakdown
 from src.tba.clean_data import (
     TEAM_NUMBER_MASK,
     clean_district,
     clean_state,
-    get_match_time,
     parse_team,
 )
 from src.tba.constants import (
@@ -434,43 +437,126 @@ def get_events(
 _ROUND_ORDER = {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}
 
 
-def _timed(m: Dict[str, Any]) -> bool:
-    return isinstance(m.get("time"), int) and not isinstance(m["time"], bool) and m["time"] != 0
+DAY_S = 24 * 3600
+# An event's frame is its dates widened by this much on each side: TBA's
+# dates are themselves wrong at times (2019nyli2's matches were played 2.3
+# days after its listed end; 2014abca's a day after).
+FRAME_MARGIN_S = 3 * DAY_S
+# From this season, playoffs are double elimination: a round's order is set
+# then match (sf9m2 replays sf9m1). Before it, best of three: match then set
+# (qf1m1, qf2m1, ..., qf1m2).
+DOUBLE_ELIMINATION_FROM = 2023
 
 
-def match_times(matches: List[Any], event_time: int) -> Dict[str, int]:
-    """The time the mirror gives each match, by key: the order every reader,
-    the EPA replay first, rates and lists an event's matches in. An event
-    plays its rounds in order, so every match of a later round is placed
-    after the event's latest match of an earlier round.
+def match_frame(year: int, event_time: int, end_time: Optional[int] = None) -> Tuple[int, int]:
+    """``(first, last)`` second a match of the event may be placed at: its
+    season's year (UTC) and, given the event's first and last days
+    (``event_time``, ``end_time``: their 00:00 UTC), those days widened by
+    ``FRAME_MARGIN_S``."""
+    first = calendar.timegm((year, 1, 1, 0, 0, 0))
+    last = calendar.timegm((year + 1, 1, 1, 0, 0, 0)) - 1
+    if end_time is not None:
+        first = max(first, event_time - FRAME_MARGIN_S)
+        last = min(last, end_time + DAY_S + FRAME_MARGIN_S)
+    return first, last
 
-    TBA's ``time`` is the scheduled time, kept when it is in round order. A
-    qualification match TBA gives no time is placed from the event's start
-    (``get_match_time`` adds the round, set and match). A later round with a
-    match that is untimed, or timed at or before the latest match of an
-    earlier round, is placed whole after that match, in bracket order.
-    2026miwyo's finals have no time; 2025alhu's last qualification matches
-    keep scheduled times among the playoff matches though they were played
-    the evening before; 2024micmp2's playoff matches keep times a day early;
-    2006nh's are timed in 1900. Placed by TBA's times, the EPA replay rated
-    playoff matches before qualification matches."""
-    rounds: Dict[str, List[Dict[str, Any]]] = {level: [] for level in _ROUND_ORDER}
-    for m in matches:
-        if isinstance(m, dict) and m.get("comp_level") in _ROUND_ORDER:
-            rounds[m["comp_level"]].append(m)
-    out: Dict[str, int] = {}
-    latest = event_time
-    for level, members in rounds.items():
-        whole = level != "qm" and not all(_timed(m) and m["time"] > latest for m in members)
-        for m in members:
-            if whole or not _timed(m):
-                out[m["key"]] = get_match_time(
-                    CompLevel(level), m["set_number"], m["match_number"], latest
-                )
+
+def schedule_key(
+    year: int, comp_level: str, set_number: int, match_number: int, key: str
+) -> Tuple[int, int, int, str]:
+    """A match's place in its event's schedule: the qualification matches by
+    number, then each playoff round in bracket order. TBA's match numbers
+    are the schedule's own; its times are typed by people."""
+    if comp_level == "qm":
+        inner = (match_number, 0)
+    elif year < DOUBLE_ELIMINATION_FROM:
+        inner = (match_number, set_number)
+    else:
+        inner = (set_number, match_number)
+    return (_ROUND_ORDER[comp_level],) + inner + (key,)
+
+
+@attr.s(auto_attribs=True, frozen=True)
+class Placement:
+    """Each match's time in the season's order, by key, and how many of TBA's
+    times the rule did not use: ``untimed`` (no time, at an event whose other
+    matches have one), ``outside`` (outside the frame), ``out_of_order`` (at
+    or before the match before it in the schedule)."""
+
+    times: Dict[str, int]
+    untimed: int = 0
+    outside: int = 0
+    out_of_order: int = 0
+
+    def overridden(self) -> Dict[str, int]:
+        found = {
+            "untimed": self.untimed,
+            "outside the dates": self.outside,
+            "out of order": self.out_of_order,
+        }
+        return {why: n for why, n in found.items() if n}
+
+
+def match_times(
+    matches: List[Any], year: int, event_time: int, end_time: Optional[int] = None
+) -> Placement:
+    """The time the mirror gives each match (``Match.time``): its place in
+    the season's order, which the EPA replay rates in and every reader lists
+    by. The order within the event is the schedule's (``schedule_key``),
+    whatever the times say. A match keeps TBA's scheduled ``time`` when it
+    lies in the frame (``match_frame``) and after the match before it;
+    any other match is placed one second after the match before it, the
+    first from the event's first day. So no match leaves its event's frame
+    or its season. TBA's times go wrong in blocks: 2025alhu's qualification
+    matches 59 to 81 keep Saturday times though played Friday evening,
+    2024micmp2's playoffs carry Friday times, 2019isde3's qualification
+    matches are twelve hours late, 2006nh's playoffs are timed in 1900,
+    2026miwyo's finals have none."""
+    first, last = match_frame(year, event_time, end_time)
+    members = [
+        m for m in matches if isinstance(m, dict) and m.get("comp_level") in _ROUND_ORDER
+    ]
+    members.sort(
+        key=lambda m: schedule_key(
+            year, m["comp_level"], m["set_number"], m["match_number"], m["key"]
+        )
+    )
+
+    def usable(t: Any) -> bool:
+        return isinstance(t, int) and not isinstance(t, bool) and t != 0 and first <= t <= last
+
+    timed = [m["time"] for m in members if usable(m.get("time"))]
+    prev = min([min(max(event_time, first), last)] + timed) - 1
+    times: Dict[str, int] = {}
+    untimed = outside = out_of_order = 0
+    for m in members:
+        t = m.get("time")
+        if usable(t) and t > prev:
+            prev = t
+        else:
+            prev += 1
+            if usable(t):
+                out_of_order += 1
+            elif isinstance(t, int) and not isinstance(t, bool) and t != 0:
+                outside += 1
             else:
-                out[m["key"]] = m["time"]
-        latest = max([latest] + [out[m["key"]] for m in members])
-    return out
+                untimed += 1
+        times[m["key"]] = prev
+    # An event TBA gives no time at all (every season before 2014) is placed,
+    # not overridden.
+    return Placement(times, untimed if timed or outside else 0, outside, out_of_order)
+
+
+def _note_placement(event: str, placement: Placement) -> None:
+    """Names the event whose TBA times the rule did not all use: a log line
+    with the counts, and the note ``match-times-placed`` in the run."""
+    overridden = placement.overridden()
+    if not overridden:
+        return
+    counts = " ".join(f"{why.replace(' ', '_')}={n}" for why, n in overridden.items())
+    print(f"MATCH TIMES PLACED {event} {counts}")
+    if failures.in_run():
+        failures.current().note("match-times-placed", event)
 
 
 def get_event_matches(
@@ -479,7 +565,11 @@ def get_event_matches(
     event_time: int,
     etag: Optional[str] = None,
     cache: bool = True,
+    end_time: Optional[int] = None,
 ) -> Tuple[List[MatchDict], Optional[str]]:
+    """The event's matches. ``event_time`` and ``end_time`` are its first and
+    last days at 00:00 UTC (``match_frame``); without ``end_time`` the frame
+    is the season's year."""
     out: List[MatchDict] = []
     query_str = "event/" + str(event) + "/matches"
     matches, new_etag = get_tba(query_str, etag=etag, cache=cache)
@@ -491,7 +581,9 @@ def get_event_matches(
 
     now_ts = int(datetime.now().timestamp())
     unreadable = False
-    times = match_times(matches, event_time)
+    placement = match_times(matches, year, event_time, end_time)
+    _note_placement(event, placement)
+    times = placement.times
 
     for match in matches:
         if _match_teams(match) is None:

@@ -34,7 +34,9 @@ def process_year(
     model = EPA()
 
     model.start_season(year, all_team_years, team_years)
-    for curr_match in sorted(matches.values(), key=lambda m: m.time):
+    # The season's order: time (read_tba.match_times), then key, so the same
+    # matches always replay in the same order.
+    for curr_match in sorted(matches.values(), key=lambda m: (m.time, m.key)):
         curr_event = match_events[curr_match.key]
         curr_team_events = match_team_events[curr_match.key]
         curr_team_years = match_team_years[curr_match.key]

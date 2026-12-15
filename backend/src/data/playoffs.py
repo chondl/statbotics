@@ -481,7 +481,7 @@ def fielded_teams(
     """The three robots an alliance is predicted to field: those of its
     latest played playoff match, else captain, pick 1 and pick 2 (the backup
     robot in place of the one it replaced)."""
-    for m in sorted(matches, key=lambda m: m.time or 0, reverse=True):
+    for m in sorted(matches, key=lambda m: (m.time or 0, m.key), reverse=True):
         if not m.elim or m.status != MatchStatus.COMPLETED:
             continue
         for teams in (m.get_red(), m.get_blue()):
@@ -609,7 +609,7 @@ def apply_to_team_events(
         if backup and backup.get("in") is not None:
             by_team.setdefault(backup["in"], (names[i], False))
     t2a = team_to_alliance(event.alliances)
-    for m in sorted(matches, key=lambda m: m.time or 0):
+    for m in sorted(matches, key=lambda m: (m.time or 0, m.key)):
         if not m.elim or m.status != MatchStatus.COMPLETED:
             continue
         for side in (m.get_red(), m.get_blue()):
