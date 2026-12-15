@@ -55,6 +55,11 @@ def env_names(value):
     return [kv.split("=", 1)[0] for kv in value.split(sep) if kv]
 
 
+def real_site_static(services):
+    """The make override that runs the real site_static.py against the faked Cloudflare."""
+    return f"SITE_STATIC=python3 {os.path.join(HERE, 'site_static.py')} --api {services.cf_api}"
+
+
 class MakeCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -175,6 +180,8 @@ class Ship(MakeCase):
         stage = self.index("site_static", "stage")
         upload = self.index("wrangler", "deploy")
         shipped = self.index("site_static", "shipped")
+        check = self.index("site_static", "check", "--write-also")
+        self.assertLess(check, min(build, export, tool))
         self.assertLess(max(build, export, tool), roll)
         self.assertLess(roll, stage)
         self.assertLess(stage, upload)
@@ -303,6 +310,22 @@ class Ship(MakeCase):
         self.assertIn("sentry: not sent: HTTP 429", out_refused)
         self.assertEqual(rc_refused, rc_accepted)
         self.assertEqual(out_refused.splitlines()[-1], out_accepted.splitlines()[-1])
+
+    def test_an_archive_without_its_list_stops_the_ship_before_it_builds_rolls_uploads_or_records(self):
+        # The real site_static.py against the faked Cloudflare: the fake command cannot show that
+        # the recipe stops on the script's own exit before the first write anywhere.
+        private = self.services.cloudflare.buckets["statbotics-private"]
+        private["site-builds/files/B1/_buildManifest.js"] = (b"m", "application/octet-stream")
+        before = dict(private)
+        rc, out, _ = self.make("ship", real_site_static(self.services))
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (archive-check)")
+        self.assertIn("r2://statbotics-private/site-builds has no builds.json", out)
+        self.assertFalse(self.calls("yarn") or self.calls("wrangler"))
+        self.assertEqual([c["args"] for c in self.calls("gcloud")
+                          if {"submit", "update", "storage", "deploy"} & set(c["args"])], [])
+        self.assertEqual([r[:2] for r in self.services.cloudflare.requests if r[0] != "GET"], [])
+        self.assertEqual(private, before)
 
     def test_an_empty_dsn_stops_the_ship_naming_it(self):
         rc, out, err = self.make("ship", "SENTRY_DSN_PAGES=")
@@ -471,6 +494,28 @@ class Archives(MakeCase):
         self.assertEqual(self.calls("site_static")[-1]["args"],
                          ["copy", "--from", "r2://statbotics-private/site-builds",
                           "--to", "gs://statbotics-staging-site/site-builds"])
+
+    def test_archive_init_starts_a_new_archive_once_and_no_target_reads_a_source_without_a_list(self):
+        # The real site_static.py against the faked Cloudflare, both archives in the private
+        # bucket: the targets' arguments and exit codes as make runs the script.
+        real, other = real_site_static(self.services), "SITE_ARCHIVE_ALSO=r2://statbotics-private/copy"
+        private = self.services.cloudflare.buckets["statbotics-private"]
+        for target in ("archive-compare", "archive-copy"):
+            rc, out, err = self.make(target, real, other)
+            self.assertNotEqual(rc, 0, target)
+            self.assertIn("r2://statbotics-private/site-builds has no builds.json", out + err)
+        self.assertEqual(private, {})
+        rc, out, err = self.make("archive-init", real)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(private["site-builds/builds.json"][0]), [])
+        rc, out, err = self.make("archive-init", real)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("already holds builds.json", out + err)
+        # The destination of the first copy has no list yet; that is expected.
+        for target in ("archive-copy", "archive-compare"):
+            rc, out, err = self.make(target, real, other)
+            self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(private["copy/builds.json"][0]), [])
 
 
 class ReadOnlyChecks(MakeCase):

@@ -65,24 +65,28 @@ variables (§9). Its first part stops at the first step that fails:
    (read-only) and refuses the roll, naming each one, when the service lacks a
    setting it must hold (`python3 -m src.settings --list service` in the
    backend gives the list).
-2. `build-api`: builds the backend image (`statbotics-api:latest`) with Cloud Build.
-3. `export-site`: builds the static export from the deploy checkout
+2. `archive-check`: `site_static.py check` reads `builds.json` from
+   `SITE_ARCHIVE` and from `SITE_ARCHIVE_ALSO` (read-only), and stops the ship
+   when either has none or cannot be read (§10, "An archive without its list").
+3. `build-api`: builds the backend image (`statbotics-api:latest`) with Cloud Build.
+4. `export-site`: builds the static export from the deploy checkout
    (`yarn export` with `BUCKET_URL=https://data-statbotics.popcornpenguins.com`,
    the release as `RELEASE_COMMIT`, the pages' reporting address as
    `SENTRY_DSN` and `SENTRY_REPORT_SHARE`, into `frontend/out`).
-4. `upload-tool`: `wrangler --version`, which fetches the upload tool.
-5. `roll`: `gcloud run services update statbotics-api --image …
+5. `upload-tool`: `wrangler --version`, which fetches the upload tool.
+6. `roll`: `gcloud run services update statbotics-api --image …
    --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN` and
    `R2_PRIVATE_BUCKET` (`python3 -m src.settings --list roll`); every other
    setting the service holds is kept.
-6. `upload`: `site_static.py stage`, `wrangler deploy` to the Worker
+7. `upload`: `site_static.py stage`, `wrangler deploy` to the Worker
    `statbotics-site`, then `site_static.py shipped`, which writes the commit and
    the time it went live into the build's `builds.json` entry (§10). Every
    address whose route points at `statbotics-site` (the preview address always;
    the site's address after the cutover, §10) serves the new files at once.
 
 Both halves are built before anything in production changes: a failed build or
-export changes nothing, and a missing setting stops the ship before the roll. A
+export changes nothing, and a missing setting or an archive without its list
+stops the ship before the roll. A
 failed upload leaves the new server with the old site until a ship succeeds.
 The ship then prints `ship: live in N s`, and `ship: finding: over 5 minutes to
 live` when it took longer (a finding, never a failure), and writes
@@ -614,7 +618,7 @@ the operator's environment.
 | Env var | Used by |
 |---|---|
 | `TBA_AUTH_KEY` | `deploy.sh secrets` (writes it to Secret Manager); rig scripts via `rig_bootstrap.py` |
-| `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` | `make ship` (the upload to `statbotics-site`, the build archive in the private bucket, `failures/_started.json`); `make ship-check` (the Worker rule); `make private-bucket`, `archive-copy`, `archive-compare`; `make pause-cron`, `resume-cron`, `reprocess-year` (the pause window); `make site-route-show`; `deploy.sh dns-pp`, `proxy` and `blobs-retire` (PRIMARY zone popcornpenguins.com) |
+| `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` | `make ship` (the upload to `statbotics-site`, the build archive in the private bucket, `failures/_started.json`); `make ship-check` (the Worker rule); `make private-bucket`, `archive-init`, `archive-copy`, `archive-compare`; `make pause-cron`, `resume-cron`, `reprocess-year` (the pause window); `make site-route-show`; `deploy.sh dns-pp`, `proxy` and `blobs-retire` (PRIMARY zone popcornpenguins.com) |
 | `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` | the same targets; also the R2 account id (`R2_ACCOUNT_ID`) given to reprocess jobs, `make sentry-test`'s job and `make private-bucket-check` |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `deploy.sh secrets` (writes them to Secret Manager as `r2-access-key-id` and `r2-secret-access-key`, which the mirror's server and the reprocess jobs read; `make private-bucket-check` reads them from there) |
 | `SENTRY_AUTH_TOKEN` | `make sentry-setup`, `sentry-usage`, `sentry-recent`: reading and setting up Sentry through its interface. Never printed or written. `make ship` and the workflows do not need it: the two reporting addresses are plain settings in [ship.env](ship.env) |
@@ -725,6 +729,35 @@ private bucket's archive and writes Google's too. `make archive-copy` copies
 `builds.json`; safe to run again), and `make archive-compare` lists both
 archives' builds (`site_static.py list`: `id commit live_at`, oldest first) and
 exits 1 when they differ.
+
+**An archive without its list.** An archive that has recorded a build always
+holds `builds.json`, so its absence means the file was deleted, the setting
+names the wrong bucket or prefix, or the credential lost access. Every command
+that reads an archive's list fails then, naming the archive: `make ship`'s
+`archive-check` (and `stage` and `shipped` after it), `make ship-check`,
+`archive-copy`'s source and `archive-compare`. A read that fails for another
+reason fails too, and says which: the bucket does not exist, Cloudflare refused
+the token (HTTP 401 or 403), a fault at Cloudflare (HTTP 5xx), Cloudflare could
+not be reached, or the file is not a JSON list. A stored empty list is valid.
+
+A ship refused this way stopped at `archive-check`, before anything was built,
+rolled, uploaded or recorded: its log ends `ship: failed (archive-check)` and
+production is as the previous ship left it. To recover:
+
+- A wrong setting: correct `SITE_ARCHIVE` or `SITE_ARCHIVE_ALSO` in
+  [ship.env](ship.env), then `make ship`.
+- A refused token: check `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` (§9) can read
+  the private bucket, then `make ship`.
+- A list deleted from one archive while the other still holds its list: copy
+  the other into it, naming the direction on the command line (a command-line
+  value overrides ship.env), for example
+  `make archive-copy SITE_ARCHIVE=gs://statbotics-staging-site/site-builds SITE_ARCHIVE_ALSO=r2://statbotics-private/site-builds`;
+  then `make archive-compare` and `make ship`.
+
+Only a new archive is started without a list: `make archive-init` writes an
+empty `builds.json` at `SITE_ARCHIVE` and refuses an archive that already holds
+a list or any build file. The destination of `archive-copy` needs no
+`archive-init`: its first copy writes the list.
 
 A shipped build is retained until 7 days after the next shipped build; the
 latest shipped build is always retained. A build staged but never marked shipped

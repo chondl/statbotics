@@ -37,7 +37,7 @@ The items in short:
 | [9](#9-the-previous-seasons-icon-files-absent) | server, team icons | a team's icon |
 | [10](#10-a-readable-tba-answer-outside-any-run) | server, TBA reads in a script | nothing |
 | [11](#11-an-evidence-set-without-the-tba-team-list) | location tables builder | nothing today |
-| [12](#12-an-r2-build-archive-without-buildsjson) | ship, build archive | earlier builds' site files |
+| [12](#12-an-r2-build-archive-without-buildsjson) | ship, build archive | decided Tue 2026-12-15: fixed |
 | [13](#13-the-trailing-seasons-files-read-as-settled) | page, freshness of the trailing season | up-to-date trailing-season lists and team pages |
 | [14](#14-a-failing-health-check-outside-any-run) | server, health checks | nothing in production |
 
@@ -195,23 +195,9 @@ mirror cannot fix.
 
 ### 12. An R2 build archive without `builds.json`
 
-- **Site:** `docs/superpowers/rig/deploy/site_static.py`, the R2 archive's `read_builds`
-  (`return [] if data is None else json.loads(data)`). The Google archive reads an absent
-  `builds.json` the same way.
-- **Today:** an archive with no `builds.json` reads as an archive with no builds. That is
-  right for the first build ever. From the failing ship on, `SITE_ARCHIVE` is
-  `r2://statbotics-private/site-builds`, which `make archive-copy` filled before the seeing
-  ship.
-- **When it fails, a visitor sees:** if the R2 archive lost its `builds.json`, the next
-  `make ship` would stage the new build alone, carrying no earlier build's files into the
-  site, and `shipped` would then drop the earlier builds' files from the archive. A visitor
-  with a page of an earlier build open, whose code asks for a file of that build, would get
-  a failed load on the next navigation. The ship check reads the previous build from the
-  same file and would see none.
-- **Keep:** the design records that an empty archive is a first build.
-- **Fix:** an archive holding files but no `builds.json` is an error that stops the ship
-  before the roll; a true first build is named by a flag. Cost: one more flag for a case
-  that happens once.
+Decided Tue 2026-12-15 by the owner: fixed, in both archives; see
+[DEPLOY.md §10, "An archive without its list"](../../rig/deploy/DEPLOY.md) and requirement
+F12.5 of [the design requirements](../../specs/2026-12-11-no-fallbacks-design-requirements.md).
 
 ### 13. The trailing season's files read as settled
 
