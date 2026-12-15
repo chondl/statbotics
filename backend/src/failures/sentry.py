@@ -22,6 +22,7 @@ send that fails or times out is printed and dropped (F13.4).
 import re
 import sys
 import threading
+import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 from urllib.parse import urlsplit
@@ -130,12 +131,16 @@ class _PrintingTransport(HttpTransport):
 
 
 # Sends this process dropped (the transport's count): `--test` fails on one.
+# Counted from several threads (a run's, its progress thread, the API latency
+# lines' sender and watchdog), so under a lock: a lost count would hide a drop.
 DROPS = 0
+_drops_lock = threading.Lock()
 
 
 def _dropped() -> None:
     global DROPS
-    DROPS += 1
+    with _drops_lock:
+        DROPS += 1
 
 
 def _sdk_send(event: Dict[str, Any]) -> None:
@@ -229,8 +234,27 @@ def flush_run_lines() -> None:
     SDK's log batcher sends by itself only every five seconds, from a thread
     Cloud Run stops giving CPU once the request has answered; a flush inside
     the request is what makes a run's last line leave the process. A no-op
-    when the SDK is not started (SENTRY_DSN empty)."""
-    sentry_sdk.flush(timeout=RUN_FLUSH_S)
+    when the SDK is not started (SENTRY_DSN empty).
+
+    Four threads flush (a run's, its progress thread, the API latency lines'
+    sender and watchdog), and the SDK's own flush holds its worker's lock
+    for all of its wait, so flushes queue behind each other: against a hung
+    Sentry the fourth would wait four times RUN_FLUSH_S. The wait for a
+    flush already under way counts toward this caller's RUN_FLUSH_S; when it
+    is spent, the caller goes on, its lines left to the SDK (sent with the
+    flush under way or the next one)."""
+    deadline = time.monotonic() + RUN_FLUSH_S
+    if not _flush_lock.acquire(timeout=RUN_FLUSH_S):
+        print(f"sentry: flush not started in RUN_FLUSH_S ({RUN_FLUSH_S} s): another flush is waiting on Sentry")
+        return
+    try:
+        sentry_sdk.flush(timeout=max(0.0, deadline - time.monotonic()))
+    finally:
+        _flush_lock.release()
+
+
+# One SDK flush at a time (``flush_run_lines``).
+_flush_lock = threading.Lock()
 
 
 _init_lock = threading.Lock()

@@ -896,6 +896,50 @@ def test_sentry_not_answering_does_not_hold_the_run(real_sdk, clock, monkeypatch
         _Stuck.release.set()
 
 
+def test_a_flush_waiting_on_sentry_does_not_make_the_next_flusher_wait_beyond_its_own_bound(
+    monkeypatch, capsys
+):
+    # The run lines and the API latency lines flush from different threads, and
+    # the SDK's flush holds its worker's lock for all of its wait. Here one flush
+    # hangs (as against a Sentry that does not answer, held until the test lets
+    # it go); a second flusher returns within its own RUN_FLUSH_S while the first
+    # is still inside, never queuing behind it.
+    monkeypatch.setattr(sentry, "RUN_FLUSH_S", 0.05)
+    inside = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def hung_flush(timeout=None):
+        calls.append(timeout)
+        inside.set()
+        release.wait(HANG_S)
+
+    monkeypatch.setattr(sentry.sentry_sdk, "flush", hung_flush)
+    first = threading.Thread(target=sentry.flush_run_lines, daemon=True)
+    first.start()
+    try:
+        assert inside.wait(HANG_S)
+        sentry.flush_run_lines()
+        assert not release.is_set() and first.is_alive(), "the second flusher returned only after the first"
+        assert len(calls) == 1, "the second flusher queued in the SDK behind the first"
+        assert "flush not started in RUN_FLUSH_S" in capsys.readouterr().out
+    finally:
+        release.set()
+        first.join(HANG_S)
+    # Each flush is given what is left of its own bound.
+    assert 0 < calls[0] <= 0.05
+
+
+def test_drops_counted_from_many_threads_are_all_counted():
+    before = sentry.DROPS
+    threads = [threading.Thread(target=lambda: [sentry._dropped() for _ in range(2000)]) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(HANG_S)
+    assert sentry.DROPS == before + 16000
+
+
 def test_the_message_names_the_work_of_each_source():
     f = {"objects_deleted": 76702, "objects_listed": 89875, "backlog_left": 0}
     assert rl.summary("job-blob-collection", f, None) == "76,702 of 89,875 objects deleted, 0 left"

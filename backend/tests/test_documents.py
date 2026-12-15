@@ -211,16 +211,17 @@ def test_the_way_back_pattern_finds_the_wordings_it_must():
 def test_the_root_claude_md_says_how_to_check_that_the_mirror_runs_well():
     # The leading-indicator notes send no mail (the owner's decision): this paragraph is how
     # they are heard, so it keeps naming every note and every command they are read with.
+    from src import failures
     from src.failures import run_lines
 
     operating = _section(ROOT_CLAUDE.read_text(), "Deploying & operating the staging mirror")
     m = re.search(r"^### Checking that the mirror runs well\s*$(.*?)(?=^#|\Z)", operating, re.M | re.S)
     assert m, "no paragraph 'Checking that the mirror runs well' under 'Deploying & operating'"
     paragraph = _flat(m.group(1))
-    for note in run_lines.TRENDS:
+    for note in run_lines.TRENDS + failures.API_TRENDS:
         assert f"`{note}`" in paragraph, note
     for command in ("make failure-check", "make info", "make sentry-recent", "make runs",
-                    "make sentry-recent-logs"):
+                    "make sentry-recent-logs", "make api-latency"):
         assert f"`{command}" in paragraph, command
 
 

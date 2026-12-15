@@ -89,13 +89,15 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 When asked whether the system is running smoothly, read, from
 `docs/superpowers/rig/deploy`: the failure check (`make failure-check`) and
 `/info` (`make info`); Sentry's recent issues (`make sentry-recent MIN=1440`);
-the run lines (`make runs`, `make sentry-recent-logs MIN=1440`); and the
-leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
-`collection-backlog` (in `/info`'s failure record and in the run lines). For
+the run lines (`make runs`, `make sentry-recent-logs MIN=1440`); the API
+latency lines (`make api-latency`: the API's latency table, slow-request and
+loop-stall lines); and the leading-indicator notes `run-slow`, `memory-high`,
+`store-retrying` and `collection-backlog` (in `/info`'s failure record and in
+the run lines) and `api-slow` (in `/info`'s failure record, source `api`). For
 each note that stands, find its cause and fix it, or propose the change needed
 before it becomes a failure. By the owner's decision the notes send no mail,
 so this check is how they are heard. A test (`backend/tests/test_documents.py`)
-keeps this paragraph naming the four notes and the commands.
+keeps this paragraph naming the five notes and the commands.
 
 ## Tenet: pages read only static files
 

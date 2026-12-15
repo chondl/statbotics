@@ -75,9 +75,11 @@ variables (§9). Its first part stops at the first step that fails:
    `SENTRY_DSN` and `SENTRY_REPORT_SHARE`, into `frontend/out`).
 5. `upload-tool`: `wrangler --version`, which fetches the upload tool.
 6. `roll`: `gcloud run services update statbotics-api --image …
-   --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN` and
-   `R2_PRIVATE_BUCKET` (`python3 -m src.settings --list roll`); every other
-   setting the service holds is kept.
+   --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN`,
+   `R2_PRIVATE_BUCKET` and the five API latency settings from
+   [ship.env](ship.env) (`API_SLOW_S`, `API_SUMMARY_S`, `API_STALL_S`,
+   `API_LINES_PER_DAY`, `API_STALLS_PER_DAY`; `python3 -m src.settings --list
+   roll`, §7); every other setting the service holds is kept.
 7. `upload`: `site_static.py stage`, `wrangler deploy` to the Worker
    `statbotics-site`, then `site_static.py shipped`, which writes the commit and
    the time it went live into the build's `builds.json` entry (§10). Every
@@ -602,7 +604,9 @@ reprocess-year REFRESH_TBA=1` does), `SENTRY_ERRORS_PER_DAY` (10, the route-erro
 cap), `SENTRY_ERRORS_PER_RUN` (20, the most Sentry errors one run of the failure
 record sends; past it, log lines and one error saying how many were held),
 `RUN_PROGRESS_S` (60, the seconds between the progress lines of an open run; the run
-lines design) and `PUBLISH_READ_RETRY_S` (`5,10,20`).
+lines design) and `PUBLISH_READ_RETRY_S` (`5,10,20`). `K_REVISION` (empty) is
+set by Cloud Run itself in every instance (the revision's name, carried by the API
+latency lines as `revision`); nothing of ours sets it.
 
 First-time stand-up order (`deploy.sh all`): `apis → bucket → secrets → images →
 backend → seed → scheduler → dns-pp → dns-legacy`. The `sql` step no longer
