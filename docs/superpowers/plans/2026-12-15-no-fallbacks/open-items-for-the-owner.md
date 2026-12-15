@@ -59,9 +59,9 @@ reprocessed, which the daily sweep does by itself when The Blue Alliance changes
 it. The 2027 start ratings shift slightly once 2026 is republished. Nothing is to decide unless
 this reach is not what was meant; the republish after the deploy makes it visible.
 
-### 3. Whether an early-warning note sends mail
+### 3. Whether a leading indicator's note sends mail
 
-The run lines record four early-warning notes (a run slow against its limit, memory near the
+The run lines record four leading indicators as notes (a run slow against its limit, memory near the
 container's limit, storage calls retried, a large blob collection backlog). Today each is a
 Sentry log line, sent once while the note stands, and sends no mail. The options: leave them
 as log lines, read with `make runs` and `make sentry-recent-logs`; or send one Sentry error
@@ -80,7 +80,7 @@ The build recommends one Sentry error when a note first stands.
   and the ship checks it first (`archive-check`).
 - **The trailing season's files read as settled:** the live seasons' team-year and
   Noteworthy files now carry their windows (pages read them in the second feedback release).
-- **The blob clean-up's grace:** counts from when the index stopped naming a file (8 h 2 min),
+- **The blob collection's grace:** counts from when the index stopped naming a file (8 h 2 min),
   recorded in `state/blob_collection`.
 - **The daily sweep's answers from The Blue Alliance:** read by the shared reader; a 401 or
   403 is the failure `tba-rejected`, a 404 for a held path keeps the data and is the failure
@@ -97,11 +97,11 @@ The build recommends one Sentry error when a note first stands.
 ## Faults found that are not fixed
 
 - **A job that outlasts Cloud Scheduler's limit still records nothing wrong in the failure
-  record.** The nightly blob clean-up took 65 minutes when run by hand; Cloud Scheduler marked
+  record.** The nightly blob collection took 65 minutes when run by hand; Cloud Scheduler marked
   the attempt failed at 30 minutes. The run lines now show it: a start line with no finish
   line, and a finish line's time against the limit.
 - **A tick took 579 to 1,045 seconds** on the evenings of Fri 12-11 to Sun 12-14, around
-  20:30 PT, beside a blob clean-up whose requests ended 503 after 834 to 1,013 seconds. Not
+  20:30 PT, beside a blob collection whose requests ended 503 after 834 to 1,013 seconds. Not
   investigated.
 - **A health check that itself crashes during a full current-season update stops that update
   and does not clear by itself.** Unchanged by this work.

@@ -110,7 +110,7 @@ def title(source: str, kind: str, subject: Optional[str]) -> str:
     return f"{head}: {what} ({source})"
 
 
-# An early-warning note's title (run_lines.TRENDS), by the same rule; its log
+# A leading indicator's note title (run_lines.TRENDS), by the same rule; its log
 # line is sent once while the note stands. ``{share}`` is the source's slow
 # share in words.
 NOTE_TITLES = {
@@ -128,7 +128,7 @@ NOTE_TITLES = {
 
 
 def note_title(source: str, kind: str) -> str:
-    """An early-warning note's title, e.g. ``Run slow: it used 15% of its time
+    """A leading indicator's note title, e.g. ``Run slow: it used 15% of its time
     limit or more (tick)``."""
     head, what = NOTE_TITLES[kind]
     share = run_lines.SLOW_SHARE.get(source, run_lines.SLOW_SHARE_DEFAULT)

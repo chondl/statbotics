@@ -647,7 +647,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
 
   A new failure kind needs its entry in `TITLES` (a test fails without one).
   Log lines of failures and notes keep their text `source: kind subject`;
-  the log line of an early-warning note (below) is titled by the same rule
+  the log line of a leading indicator's note (below) is titled by the same rule
   (`failures.NOTE_TITLES`, `failures.note_title`), e.g. `Run slow: it
   used 15% of its time limit or more (tick)`, and the run lines keep their
   own message form (`tick finished in 14 s: …`). The tags are the same

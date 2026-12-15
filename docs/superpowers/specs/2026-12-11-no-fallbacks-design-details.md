@@ -54,9 +54,9 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `tba-limited` | TBA answered 429 | note, dropped after 7 days |
 | `evidence-refused` | an unreadable answer was not kept as evidence (not JSON, or over 1 MB) | note |
 | `run-failed` | an exception no code caught left the run; the subject is the run's season when it has one | failure |
-| `run-slow`, `memory-high`, `store-retrying`, `collection-backlog` | a run crossed an early-warning threshold ([the run lines design](2026-12-15-pipeline-run-lines-design.md), "Leading indicators"); its log line is sent once while the note stands | note, dropped after 7 days |
+| `run-slow`, `memory-high`, `store-retrying`, `collection-backlog` | a run crossed a leading indicator's threshold ([the run lines design](2026-12-15-pipeline-run-lines-design.md), "Leading indicators"); its log line is sent once while the note stands | note, dropped after 7 days |
 
-Every failure's Sentry title comes from `failures.TITLES` and every early-warning note's log
+Every failure's Sentry title comes from `failures.TITLES` and every leading indicator's note's log
 line from `failures.NOTE_TITLES` (the report rule, DEPLOY.md "What a report says"); a test
 fails on a kind without one, and on a kind this table and the code's lists do not both hold.
 

@@ -316,8 +316,8 @@ Sentry through Cloudflare's own export of its logs (F13.8), whose titles no
 code of the mirror forms.
 
 Log lines follow the same tags (`part`, `source`, `kind`, `subject`). A standing
-failure's or a note's log line reads `<source>: <kind> <subject>`; an
-early-warning note's line is titled by the report rule, e.g.
+failure's or a note's log line reads `<source>: <kind> <subject>`; a
+leading indicator's note has its line titled by the report rule, e.g.
 `Run slow: it used 15% of its time limit or more (tick)`; the two test log lines
 read `Test log line from the server (release …)` and `Test log line from the
 deploy rig (release …)`, each followed by `make sentry-test`'s mark.
