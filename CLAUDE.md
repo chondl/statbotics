@@ -158,8 +158,8 @@ absent or failing, and fail on any flagged site the allowed-fallbacks list does 
   (`os.environ.get`, `os.getenv`, `os.environ.setdefault`) outside `backend/src/settings.py`.
   Its scope: `backend/src/**/*.py`, `backend/main.py`,
   `docs/superpowers/rig/deploy/*.py`, `docs/superpowers/rig/smoke/**/*.py`,
-  `docs/superpowers/rig/verify/**/*.py` and `backend/scripts/make_location_tables.py`
-  (test files left out).
+  `docs/superpowers/rig/verify/**/*.py`, `backend/scripts/make_location_tables.py` and
+  `backend/scripts/check_health.py` (test files left out).
 - `frontend/tests/fallbacks.test.mjs`, by TypeScript's syntax tree: a `catch` block with no
   `throw` and a `.catch(` handler that does not throw inline, in `frontend/src/**`; `?? []`,
   `|| []`, `?? {}`, `|| {}` and a ternary to `[]` or `{}`, in `frontend/src/api/**`; and

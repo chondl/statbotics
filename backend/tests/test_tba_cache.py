@@ -412,12 +412,13 @@ def test_hydrate_failure_blocks_persist_but_never_raises(tmp_path, monkeypatch, 
 
     tba_cache._dirty.update({"2025", "global"})
 
-    def boom_up(name, data):
-        raise AssertionError("must not upload an archive whose hydrate failed")
-
-    monkeypatch.setattr(tba_cache, "_upload_archive", boom_up)
+    # Uploads are recorded, not refused with an exception: persist catches upload
+    # errors, so a raising fake would pass even if hydrate stopped blocking.
+    uploaded = []
+    monkeypatch.setattr(tba_cache, "_upload_archive", lambda name, data: uploaded.append(name))
     tba_cache.persist()  # must not raise
 
+    assert uploaded == []  # neither archive whose hydrate failed is written over
     assert "WARNING" in capsys.readouterr().out
 
 

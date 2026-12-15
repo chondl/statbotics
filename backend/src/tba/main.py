@@ -173,10 +173,7 @@ def unreadable(path: str, data: Any) -> None:
 def open_run() -> Optional[failures.Run]:
     """The run in progress, or None outside one: a script, or a test of a
     reader alone, records nothing, so it has nothing to clear."""
-    try:
-        return failures.current()
-    except RuntimeError:
-        return None
+    return failures.current() if failures.in_run() else None
 
 
 def readable(path: str) -> None:
