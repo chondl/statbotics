@@ -4,12 +4,14 @@ round-trip, every write is a pinned-generation conditional write retried on
 
 import gzip
 import json
+import zlib
 
 import pytest
 from google.api_core.exceptions import ServiceUnavailable
 
 import src.google.parquet as parquet
 import src.google.storage as storage
+from src import failures
 from src.constants import HIST_EPOCH
 from src.google.publish import MANIFEST_OBJECT, Manifest, effective_hist_epoch
 from tests.fake_gcs import FakeBucket
@@ -179,9 +181,11 @@ def test_update_manifest_exhaustion_raises_and_counts(bucket, monkeypatch):
     bucket.before_upload.append(always_conflict)
     calls = []
     with pytest.raises(storage.ManifestConflictError):
-        storage.update_manifest(lambda m: calls.append(1))
+        with failures.run("cycle-current", long=True):
+            storage.update_manifest(lambda m: calls.append(1))
     assert len(calls) == 1 + storage.MANIFEST_RETRIES
     assert storage.manifest_conflicts == 1
+    assert ("cycle-current", "fail", "write-failed", "manifest") in failures.OBSERVED
 
 
 def test_read_error_aborts_write(bucket):
@@ -195,9 +199,11 @@ def test_read_error_aborts_write(bucket):
         storage.read_manifest()
     calls = []
     with pytest.raises(storage.ManifestReadError):
-        storage.update_manifest(lambda m: calls.append(1))
+        with failures.run("cycle-current", long=True):
+            storage.update_manifest(lambda m: calls.append(1))
     assert calls == []
     assert MANIFEST_OBJECT not in bucket.uploads
+    assert ("cycle-current", "fail", "read-failed", "manifest") in failures.OBSERVED
 
 
 def test_read_manifest_not_found_is_none(bucket):
@@ -258,9 +264,10 @@ def test_gc_refuses_on_read_error(bucket):
         raise ServiceUnavailable("transient")
 
     bucket.before_download.append(boom)
-    with failures.run("job-blob-collection", long=True) as run:
-        assert storage.gc_versioned_blobs(grace_hours=0)["status"] == "refused"
-    assert run.failed
+    with pytest.raises(storage.ManifestReadError):
+        with failures.run("job-blob-collection", long=True):
+            storage.gc_versioned_blobs(grace_hours=0)
+    assert ("job-blob-collection", "fail", "read-failed", "manifest") in failures.OBSERVED
     assert "v2/old.abc" in bucket.objects
 
 
@@ -283,8 +290,10 @@ def test_write_parquet_aborts_on_read_error(bucket):
     bucket.before_download.append(boom)
     objs, teams = make_objs()
     with pytest.raises(storage.ManifestReadError):
-        parquet.write_parquet(2025, objs, teams)
+        with failures.run("job-reprocess", long=True, season=2025):
+            parquet.write_parquet(2025, objs, teams)
     assert bucket.uploads == []
+    assert ("job-reprocess", "fail", "read-failed", "manifest") in failures.OBSERVED
 
 
 def test_publish_applies_updates_and_removals(bucket):
@@ -293,12 +302,28 @@ def test_publish_applies_updates_and_removals(bucket):
     seed(bucket, Manifest(hist_epoch=HIST_EPOCH, blobs={"a": "v2/a.1", "gone": "v2/g.1"}))
     plan = UploadPlan(
         uploads={"v2/b.2": b"bb"},
-        legacy_uploads={"b": b"bb"},
         blob_updates={"b": "v2/b.2"},
         blob_removals={"gone"},
     )
     storage._publish(plan)
     assert stored(bucket).blobs == {"a": "v2/a.1", "b": "v2/b.2"}
-    assert bucket.objects["v2/b.2"] == b"bb" and bucket.objects["b"] == b"bb"
+    assert bucket.objects["v2/b.2"] == b"bb"
+    # No unversioned copy of a logical path (F3.1, C6).
+    assert "b" not in bucket.objects
     # Manifest written last.
     assert bucket.uploads[-1] == MANIFEST_OBJECT
+
+
+def test_every_index_carries_hist_epoch(bucket, mirror):
+    """F6.2: ``manifest.json`` and ``manifest.bin`` both carry
+    ``hist_epoch``; an index read without it is unreadable, never epoch 1."""
+    storage.update_manifest(lambda m: m.blobs.update({"teams/all": "v2/teams/all.abc"}))
+    raw = json.loads(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    assert raw["hist_epoch"] == HIST_EPOCH
+    index = json.loads(zlib.decompress(mirror.objects["manifest.bin"]))
+    assert index["hist_epoch"] == HIST_EPOCH
+
+    del raw["hist_epoch"]
+    bucket.put(MANIFEST_OBJECT, gzip.compress(json.dumps(raw).encode()))
+    with pytest.raises(storage.ManifestReadError, match="hist_epoch"):
+        storage.read_manifest()

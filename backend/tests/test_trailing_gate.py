@@ -244,21 +244,33 @@ def test_gate_backgrounds_both(rig, monkeypatch, trailing_open):
     assert rig.calls[1].endswith("/v3/data/update_trailing_year?full=0")
 
 
-def test_gate_records_a_manifest_read_error(rig, failures_seen):
+def test_gate_records_a_manifest_read_error_and_the_tick_stops(rig, failures_seen):
+    # A store read that fails stops the tick there (F1.1): recorded, raised
+    # (the server answers 500), nothing scheduled; the next tick probes again.
+    # The first read of the index is the live copies' sync, at the tick's
+    # start: no probe runs after it.
     rig.manifest = storage.ManifestReadError("boom")
-    resp = rig.client.get("/v3/site/update_curr_year")
-    assert resp.status_code == 500
-    assert resp.json() == {"status": "error", "trailing": None, "chain": False}
+    with pytest.raises(storage.ManifestReadError):
+        rig.client.get("/v3/site/update_curr_year")
     assert rig.calls == []
     fails = [(k, s) for src, w, k, s in failures_seen if w == "fail"]
-    assert ("read-failed", str(TY)) in fails  # the trailing probe
-    assert ("read-failed", str(CURR_YEAR)) in fails  # the chain probe
+    assert fails == [("read-failed", str(CURR_YEAR)), ("run-failed", None)]
 
 
-def test_gate_records_a_manifest_read_error_while_open(rig, trailing_open):
-    rig.manifest = storage.ManifestReadError("boom")
-    resp = rig.client.get("/v3/site/update_curr_year")
-    assert resp.status_code == 500 and resp.json()["trailing"] is None
+def test_gate_records_a_trailing_probe_s_manifest_read_error(
+    rig, monkeypatch, trailing_open, failures_seen
+):
+    rig.manifest = Manifest(trailing_year=TY)
+    monkeypatch.setattr(dr, "_sync_live_copies", lambda: None)
+
+    def unreadable(bucket=None):
+        raise storage.ManifestReadError("boom")
+
+    monkeypatch.setattr(storage, "read_manifest", unreadable)
+    with pytest.raises(storage.ManifestReadError):
+        rig.client.get("/v3/site/update_curr_year")
+    assert not any(c.endswith("update_trailing_year?full=0") for c in rig.calls)
+    assert ("tick", "fail", "read-failed", str(TY)) in failures_seen
 
 
 # ------------------------------------------------ chain_pending, busy, errors
@@ -311,7 +323,9 @@ def test_gate_skips_probes_while_pipeline_busy(rig, monkeypatch, trailing_open):
     assert rig.calls == []
 
 
-def test_gate_runs_trailing_when_current_probe_raises(rig, monkeypatch, trailing_open, capsys):
+def test_gate_stops_when_current_probe_raises(rig, monkeypatch, trailing_open, failures_seen):
+    # The tick stops at the probe that raised (F1.1): recorded, raised, and
+    # the trailing half is not scheduled this tick; the next tick runs both.
     rig.manifest = Manifest(trailing_year=None)
 
     def boom(year):
@@ -320,16 +334,10 @@ def test_gate_runs_trailing_when_current_probe_raises(rig, monkeypatch, trailing
         return rig.snapshots.get(year)
 
     monkeypatch.setattr(dr, "read_snapshot", boom)
-    resp = rig.client.get("/v3/site/update_curr_year")
-    assert resp.status_code == 500
-    body = resp.json()
-    # The answer names the error's type only; its text is in the log.
-    assert body["status"] == "error" and body["error"] == "RuntimeError"
-    assert body["trailing"] == "full"
-    # The trailing self-call still ran (background tasks ride the 500).
-    assert len(rig.calls) == 1
-    assert rig.calls[0].endswith("/v3/data/update_trailing_year?full=1")
-    assert "current-year probe failed" in capsys.readouterr().err
+    with pytest.raises(RuntimeError, match="current-year probe failed"):
+        rig.client.get("/v3/site/update_curr_year")
+    assert rig.calls == []
+    assert ("tick", "fail", "run-failed", str(CURR_YEAR)) in failures_seen
 
 
 def test_curr_year_endpoints_report_busy(monkeypatch):
@@ -489,5 +497,7 @@ def test_read_trailing_status(monkeypatch):
     assert trailing_publish.read_trailing_status() is None
     trailing_publish.write_trailing_status({"year": TY, "state": "ok"})
     assert trailing_publish.read_trailing_status() == {"year": TY, "state": "ok"}
+    # A status that does not parse is an error (/info shows null for it).
     b.put(trailing_publish.TRAILING_STATUS_OBJECT, b"not json")
-    assert trailing_publish.read_trailing_status() is None
+    with pytest.raises(ValueError):
+        trailing_publish.read_trailing_status()

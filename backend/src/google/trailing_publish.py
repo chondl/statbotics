@@ -9,14 +9,16 @@ trailing publish that commits after the window closed aborts (Review Focus
 """
 
 import json
-import traceback
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
+
+from google.api_core.exceptions import NotFound
 
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
 from src.google import storage
+from src.google.store_calls import record
 from src.google.parquet import build_parquet_uploads, parquet_logical
 from src.google.publish import Manifest, plan_uploads
 from src.google.year_path import year_from_path
@@ -46,10 +48,12 @@ def trailing_publish(year: int, objs: objs_type, teams: List[Team]) -> bool:
     (writing no manifest) once the window has closed, and lets a
     ManifestReadError propagate before any upload."""
     _require_live(year)
-    rendered = storage.render_site_blobs(year, objs, teams, live=True)
+    # A ManifestReadError stops the cycle (recorded) before any upload.
+    prev = storage._read_prev_manifest()
+    out = storage.Rendered(prev)
+    rendered = storage.render_site_blobs(year, objs, teams, live=True, out=out)
     parquet = build_parquet_uploads(year, objs, teams)
 
-    prev = storage.read_manifest()
     cycle = datetime.now(timezone.utc).isoformat()
     plan = plan_uploads(rendered, prev, cycle)
     storage._fold_parquet(plan, prev, parquet)
@@ -57,19 +61,24 @@ def trailing_publish(year: int, objs: objs_type, teams: List[Team]) -> bool:
 
     def mutate(m: Manifest) -> None:
         _require_live(year)
+        out.apply(m)
         # Same write as the digest change: a crash before the chained
         # current-year re-render leaves the gate a record to act on.
         if team_years_changed:
             m.chain_pending = True
 
-    if plan.uploads or plan.blob_updates or plan.blob_removals:
+    list_changes = bool(out.failed or (out.retry & set(out.files)))
+    if plan.uploads or plan.blob_updates or plan.blob_removals or list_changes:
         # The plan's delta is applied only to the in-memory copy; the guard
         # raising aborts the whole write.
-        storage._publish(plan, mutate=mutate, legacy=False)
+        storage._publish(plan, mutate=mutate)
     else:
         _require_live(year)
+    out.clear_built()
 
-    _last_rendered[year] = set(rendered)
+    # A file that could not be built keeps its index entry (its last copy):
+    # stamp_trailing_bootstrap must not remove it.
+    _last_rendered[year] = set(rendered) | out.failed
     return team_years_changed
 
 
@@ -101,33 +110,38 @@ def stamp_trailing_bootstrap(year: int) -> None:
 
 
 def write_trailing_status(status: Dict[str, Any]) -> None:
-    """Best-effort ``trailing/status.json`` (no-store), read by /info."""
+    """``trailing/status.json`` (no-store), read by /info. A write that
+    fails is recorded (``write-failed``) and raised: it stops the trailing
+    cycle like any other store call (F1.1)."""
+    blob = storage._bucket().blob(TRAILING_STATUS_OBJECT)
+    blob.cache_control = "no-store"
     try:
-        blob = storage._bucket().blob(TRAILING_STATUS_OBJECT)
-        blob.cache_control = "no-store"
         blob.upload_from_string(json.dumps(status), "application/json")
     except Exception:
-        traceback.print_exc()
-        print("WARNING: trailing/status.json write failed")
+        record("write-failed", TRAILING_STATUS_OBJECT)
+        raise
 
 
 def read_trailing_status() -> Optional[Dict[str, Any]]:
-    """``trailing/status.json`` for /info; best-effort, None on any error
-    (including absent or unparseable)."""
+    """``trailing/status.json`` for /info; None when it does not exist. A
+    read that fails, or a status that is not an object, raises."""
     try:
         raw = storage._bucket().blob(TRAILING_STATUS_OBJECT).download_as_bytes()
-        status = json.loads(raw)
-        return status if isinstance(status, dict) else None
-    except Exception:
+    except NotFound:
         return None
+    status = json.loads(raw)
+    if not isinstance(status, dict):
+        raise ValueError(f"{TRAILING_STATUS_OBJECT} is not an object")
+    return status
 
 
 def chain_pending_now() -> bool:
-    """The manifest's chain_pending flag; False (logged) when the manifest
-    cannot be read — the flag stays in GCS and the gate acts on it later."""
+    """The manifest's chain_pending flag. A manifest read that fails is
+    recorded and raised: the trailing cycle fails, and the flag stays in
+    the index for the gate to act on."""
     try:
         manifest = storage.read_manifest()
-    except Exception as e:
-        print(f"WARNING: chain_pending unreadable ({type(e).__name__}: {e}); the gate will chain")
-        return False
+    except storage.ManifestReadError:
+        record("read-failed", "manifest.json")
+        raise
     return manifest is not None and manifest.chain_pending

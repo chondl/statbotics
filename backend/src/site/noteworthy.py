@@ -1,20 +1,19 @@
-"""The unfiltered Noteworthy file of a season, from in-memory objects
-(contract 3.6).
+"""The unfiltered Noteworthy file of a season and the current season's
+Upcoming files, from in-memory objects (contract 3.6, F1.8).
 
-Past and trailing years render ``noteworthy_matches/{year}`` here, from the
-pipeline's own objects: DuckDB would read the previous cycle's Parquet. The
+Every season renders ``noteworthy_matches/{year}`` here, from the
+pipeline's own objects: DuckDB would read the previous cycle's Parquet, and
+a read that can fail. The
 rule is ``db_duckdb.main.get_noteworthy_matches`` with no filter: completed
 matches of the year at events other than offseason events, top 30 per
 board, ties by match time. Scores are ``*_no_foul`` from 2016 (``*_score``
 before), the losing score is always ``*_score``, and a missing value sorts
 last (DuckDB's ``greatest``/``least`` skip NULLs; ``+`` with a NULL is NULL).
-The current year keeps today's DuckDB render.
 """
 
 from typing import Any, Callable, Dict, List, Optional
 
 from src.db.models import Match
-from src.site.match import _read_noteworthy_matches
 from src.types.enums import EventType, MatchStatus
 
 TOP = 30
@@ -76,4 +75,55 @@ def noteworthy_matches(objs: Any) -> Dict[str, List[Match]]:
 def render_noteworthy(objs: Any) -> Dict[str, List[dict]]:
     """``noteworthy_matches/{year}``'s payload: today's keys, Match.to_dict
     rows."""
-    return _read_noteworthy_matches(noteworthy_matches(objs))
+    return {board: [m.to_dict() for m in ms] for board, ms in noteworthy_matches(objs).items()}
+
+
+# The current season's four Upcoming files, ``upcoming_matches.limit=20.
+# metric={metric}``, from the cycle's own objects (F1.8): the rule of
+# ``db_duckdb.main.get_upcoming_matches`` with no filter and ``minutes=-1``:
+# the season's upcoming matches predicted from five minutes ago to seven days
+# after it, 20 of them. ``predicted_time`` orders by predicted time;
+# ``max_epa`` and ``sum_epa`` by the larger or the summed predicted score,
+# highest first; ``diff_epa`` by the predicted margin, smallest first. A
+# missing value sorts last, ties by match time.
+UPCOMING_METRICS = ("predicted_time", "max_epa", "sum_epa", "diff_epa")
+UPCOMING_LIMIT = 20
+UPCOMING_FROM_S = 5 * 60
+UPCOMING_SPAN_S = 7 * 24 * 60 * 60
+
+
+def _upcoming_value(m: Match, metric: str) -> Optional[float]:
+    red, blue = m.epa_red_score_pred, m.epa_blue_score_pred
+    if metric == "predicted_time":
+        return m.predicted_time
+    if metric == "max_epa":
+        return _greatest(red, blue)
+    if metric == "sum_epa":
+        return _sum(red, blue)
+    return None if red is None or blue is None else abs(red - blue)
+
+
+def render_upcoming(objs: Any, now_s: float) -> Dict[str, List[dict]]:
+    """Each Upcoming file's payload by metric: ``{"match", "event_name"}``
+    rows, as the site route answered."""
+    events = objs[2]
+    start = int(now_s) - UPCOMING_FROM_S
+    pool = [
+        m
+        for m in objs[4].values()
+        if m.status == MatchStatus.UPCOMING
+        and m.predicted_time is not None
+        and start < m.predicted_time < start + UPCOMING_SPAN_S
+        and m.event in events
+    ]
+    out: Dict[str, List[dict]] = {}
+    for metric in UPCOMING_METRICS:
+        highest_first = metric in ("max_epa", "sum_epa")
+
+        def key(m: Match, metric: str = metric, highest_first: bool = highest_first) -> Any:
+            v = _upcoming_value(m, metric)
+            return (v is None, -(v or 0) if highest_first else (v or 0), m.time)
+
+        rows = sorted(pool, key=key)[:UPCOMING_LIMIT]
+        out[metric] = [{"match": m.to_dict(), "event_name": events[m.event].name} for m in rows]
+    return out

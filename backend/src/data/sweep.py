@@ -14,10 +14,11 @@ etag stored, so the next visit of the year re-detects the change and retries.
 Revalidation can therefore never update the stored cache while leaving
 published data (Parquet / DB / blobs) stale.
 
-Failure honesty: per-path errors and a failed reprocess are collected into
-the response (status "error"); a failed reprocess is also recorded as a
-failure of the season in the sweep's run (job-tba-sweep), so the route
-answers 500. Archives are only persisted through tba_cache.persist().
+Failure honesty: a path TBA did not answer is a note (``tba-unavailable``)
+and is listed in the response (status "error"). A reprocess that records a
+failure fails the sweep's run (job-tba-sweep) for the season, and one that
+raises goes up after the cursor moves on; either way the route answers 500.
+Archives are only persisted through tba_cache.persist().
 """
 
 import os
@@ -85,6 +86,15 @@ def _sweep_year() -> int:
     return normalize_cursor(tba_cache.sweep_cursor())
 
 
+def _advance(year: int, result: Dict[str, Any]) -> None:
+    """Move the round-robin cursor on and persist the archives (the cursor
+    is in the global one)."""
+    next_year = next_sweep_year(year)
+    tba_cache.set_sweep_cursor(next_year)
+    result["next_year"] = next_year
+    tba_cache.persist()  # cursor (global) + any dirty year archive
+
+
 def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
     tba_cache.hydrate(year)
 
@@ -97,6 +107,7 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
         # rebuild seeds it). The cursor still advances — one year per day.
         print(f"TBA sweep: no manifest for {year} (cold); skipping")
         result["status"] = "skipped"
+        _advance(year, result)
     else:
         changed: List[Tuple[str, Optional[str]]] = []
         for url in paths:  # SERIAL by design — see module docstring
@@ -104,7 +115,11 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
             try:
                 data, new_etag = tba_main._get_tba(url, etag)
             except Exception:
+                # TBA did not answer this path (F2.1): a note, and the
+                # decision it informs stays as it was (its etag unrecorded,
+                # so the next visit of the season asks again).
                 traceback.print_exc()
+                run.note("tba-unavailable", str(year))
                 errors.append(url)
                 continue
             if data is True:
@@ -128,20 +143,19 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
             # The reprocess joins this run: a failure it records, or an
             # exception it raises, fails the sweep for the season, and the
             # season stays failing until it reprocesses successfully. Its
-            # etags stay unrecorded, so the next visit retries. A health
-            # check failure is the exception: it is recorded after the
+            # etags stay unrecorded, so the next visit retries. An exception
+            # goes up (the route answers 5xx) after the cursor moves on, so
+            # one failing season does not hold the sweep of the others. A
+            # health check failure is the exception: it is recorded after the
             # publish (invariants.run_invariants), so the reprocess did its
             # work and its etags are recorded; the season stays failing, and
             # reprocessing it again at every visit would change nothing.
             counts_before = {k: e["count"] for k, e in run.failures.items()}
-            raised = False
             try:
                 data_main.reprocess_year(year)
-            except Exception:
-                traceback.print_exc()
-                run.fail("run-failed", str(year))
-                raised = True
-            work_failed = raised or any(
+            finally:
+                _advance(year, result)
+            work_failed = any(
                 e["count"] > counts_before.get(k, 0)
                 for k, e in run.failures.items()
                 if k[0] != "health-check-failed"
@@ -152,11 +166,9 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
                 for url, new_etag in changed:
                     tba_cache.record_success(url, new_etag)
                 result["reprocessed"] = True
-
-    next_year = next_sweep_year(year)
-    tba_cache.set_sweep_cursor(next_year)
-    result["next_year"] = next_year
-    tba_cache.persist()  # cursor (global) + any dirty year archive
+                tba_cache.persist()  # the recorded etags
+        else:
+            _advance(year, result)
 
     if errors:
         result["status"] = "error"

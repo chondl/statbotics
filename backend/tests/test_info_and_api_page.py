@@ -3,8 +3,22 @@ code left (item 2)."""
 
 from pathlib import Path
 
+import pytest
+
 import main
 from src import failures
+from src.google import storage
+from tests.fake_gcs import FakeBucket
+
+
+@pytest.fixture(autouse=True)
+def bucket(monkeypatch):
+    """/info reads trailing/status.json from the pipeline's store; a read
+    that fails raises, so every test here gives it a bucket (empty: no
+    trailing status)."""
+    b = FakeBucket()
+    monkeypatch.setattr(storage, "_bucket", lambda: b)
+    return b
 
 
 OLD_FLAGS = (

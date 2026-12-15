@@ -66,14 +66,15 @@ def test_a_tick_whose_gate_probe_or_sync_failed_answers_5xx(
     assert client.get("/v3/site/update_curr_year").status_code == 200
     assert fails(failures_seen, "tick") == []
 
-    # The current season's probe raises.
+    # The current season's probe raises: the tick stops there (recorded with
+    # the season, and as the run's escaping error).
     def boom(year):
         raise RuntimeError("probe failed")
 
     monkeypatch.setattr(dr, "read_snapshot", boom)
     resp = client.get("/v3/site/update_curr_year")
-    assert resp.status_code == 500 and resp.json()["status"] == "error"
-    assert fails(failures_seen, "tick") == [("run-failed", YEAR)]
+    assert resp.status_code == 500
+    assert fails(failures_seen, "tick") == [("run-failed", YEAR), ("run-failed", None)]
 
     # The current season's snapshot cannot be downloaded.
     failures_seen.clear()
@@ -90,9 +91,11 @@ def test_a_tick_whose_gate_probe_or_sync_failed_answers_5xx(
 
     monkeypatch.setattr(dr, "chain_gate_pending", manifest_unreadable)
     assert client.get("/v3/site/update_curr_year").status_code == 500
-    assert fails(failures_seen, "tick") == [("read-failed", YEAR)]
+    assert fails(failures_seen, "tick") == [("read-failed", YEAR), ("run-failed", None)]
 
-    # The live copies' sync fails.
+    # The live copies' sync cannot write its copy record (the time the
+    # copies started to differ is not known): a failure at once. A copy that
+    # fails is no failure for 15 minutes (test_live_copies.py).
     failures_seen.clear()
     monkeypatch.setattr(dr, "chain_gate_pending", lambda: False)
 
@@ -139,11 +142,13 @@ def test_a_failed_reprocess_answers_5xx_and_keeps_the_season_failing(
     monkeypatch.setattr(data_main, "reprocess_year", boom)
     resp = client.get("/v3/data/revalidate_tba")
     assert resp.status_code == 500
-    assert resp.json()["status"] == "error"
     # The sweep's run carries the season, and its failure names it: the
     # failure check keeps the season failing until it reprocesses.
     assert ("job-tba-sweep", "start", None, None) in failures_seen
     assert fails(failures_seen, "job-tba-sweep") == [("run-failed", "2019")]
+    # The cursor moved on all the same: one failing season does not hold the
+    # sweep of the others.
+    assert tba_cache.sweep_cursor() == 2020
 
 
 def test_a_reprocess_that_records_a_failure_fails_the_sweep(
@@ -193,8 +198,10 @@ def test_a_failed_blob_collection_answers_5xx(client, monkeypatch, failures_seen
     monkeypatch.setattr(storage, "read_manifest", unreadable)
     resp = client.get("/v3/data/gc_blobs")
     assert resp.status_code == 500
-    assert resp.json()["status"] == "error"
-    assert fails(failures_seen, "job-blob-collection") == [("read-failed", None)]
+    assert fails(failures_seen, "job-blob-collection") == [
+        ("read-failed", "manifest"),
+        ("run-failed", None),
+    ]
 
 
 def test_a_failed_team_refresh_answers_5xx(client, monkeypatch, failures_seen):
@@ -235,13 +242,10 @@ def no_work(monkeypatch, quiet_gate):
         storage, "gc_versioned_blobs", lambda grace_hours=0, dry_run=False: {}
     )
     monkeypatch.setattr(dr, "gc_versioned_blobs", lambda grace_hours=0, dry_run=False: {})
-    monkeypatch.setattr(dr, "_ping_last_probe", float("-inf"))
-    monkeypatch.setattr(dr, "_ping_inflight", False)
 
 
 ENTRY_POINTS = [
     ("/v3/site/update_curr_year", "tick"),
-    (f"/v3/site/ping/event/{CURR_YEAR}iri", "tick"),
     ("/v3/data/update_curr_year", "cycle-current"),
     ("/v3/data/update_curr_year_debug", "cycle-current"),
     ("/v3/data/reset_curr_year", "cycle-current"),
@@ -300,6 +304,4 @@ def test_pipeline_routes_are_plain_def():
     import inspect
 
     for route in dr.data_router.routes + dr.site_router.routes:
-        if route.path.startswith("/ping/"):
-            continue  # pure memory, awaits nothing
         assert not inspect.iscoroutinefunction(route.endpoint), route.path

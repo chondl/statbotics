@@ -757,6 +757,11 @@ def test_a_failing_fake_whose_error_holds_an_r2_host_and_the_tba_key_sends_neith
         with failures.run("cycle-current", long=True):
             fetch("y")
     answers = json.dumps(sentry_sent) + route.failure_check().body.decode()
+    from src.google import storage
+    from tests.fake_gcs import FakeBucket
+
+    empty = FakeBucket()  # /info reads trailing/status.json; none here
+    monkeypatch.setattr(storage, "_bucket", lambda: empty)
     answers += json.dumps(main.get_info(), default=str)
     assert sentry_sent and "[removed]" in json.dumps(sentry_sent)
     assert key not in answers
