@@ -2,8 +2,10 @@ from src import settings
 
 # GLOBAL
 
+# PROD must be exactly "True" or "False"; anything else refuses (F5.1).
 PROD = settings.mode() == "production"
 
+# Required on the server: in production a missing one raises naming it.
 # 8001 emulates the data server
 # The ETL self-trigger (update_curr_year_background, the freshness ping probe)
 # HTTP-calls BACKEND_URL to reach the data router. In the original multi-service
@@ -28,10 +30,10 @@ DISABLE_GCS = False
 # longer needs a bump: year_epoch.publish_past_year moves just that year to a
 # new year epoch. Bump this only for a renderer change across all years, and
 # then to at least /info HIST_EPOCH_NEXT_MIN (above max(hist_epochs)), or the
-# years already advanced keep their older render. Years not yet re-exported into a new
-# global epoch fall back to the site API, which serves the same data from
-# Parquet; the daily TBA sweep does NOT refill them (it reprocesses a year
-# only on a TBA 200).
+# years already advanced keep their older render. A bump leaves every past
+# season without files under the new epoch: its pages show the status line
+# until that season is reprocessed (make reprocess-year YEAR=<year>). The daily
+# TBA sweep does NOT refill them (it reprocesses a year only on a TBA 200).
 # Bumped to 2 on 2026-07-30: the 2025 hist blobs still held pre-offseason
 # renders, then immutable within an epoch.
 HIST_EPOCH = 2

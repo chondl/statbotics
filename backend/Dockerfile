@@ -18,6 +18,10 @@ COPY . .
 
 # Cloud Run injects $PORT (default 8080). Single gunicorn/uvicorn worker mirrors
 # prod's data service (structurally single-writer); -t 1200 covers long ETL runs.
+# The settings check (standard library) runs first: a revision missing a setting
+# exits 1 naming it before gunicorn starts, so it never listens (F5.2).
+# tests/test_startup.py runs this line.
 ENV PORT=8080
-CMD exec gunicorn -w 1 -t 1200 -k uvicorn.workers.UvicornWorker \
+CMD python3 -m src.settings --check server && \
+    exec gunicorn -w 1 -t 1200 -k uvicorn.workers.UvicornWorker \
     --bind :$PORT main:app

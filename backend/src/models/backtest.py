@@ -10,8 +10,11 @@ recorded in the design spec justified building this; it does not justify
 merging.
 
 Usage:
-    cd backend && PROD=True poetry run python -m src.models.backtest 2025 2026
-    cd backend && PROD=True poetry run python -m src.models.backtest 2026 --sweep 0 6 12
+    cd backend && PROD=False GCS_BUCKET=statbotics-staging-site poetry run python -m src.models.backtest 2025 2026
+    cd backend && PROD=False GCS_BUCKET=statbotics-staging-site poetry run python -m src.models.backtest 2026 --sweep 0 6 12
+
+It only reads, so it runs in local mode against the production bucket:
+PROD=True would require every setting the service holds (src/settings.py).
 """
 
 import argparse

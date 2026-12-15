@@ -3,13 +3,13 @@
 Standard library only: the image's start command runs
 ``python3 -m src.settings --check server`` before gunicorn.
 
-- ``mode()``: ``PROD == "True"`` is production, ``"False"`` local.
-- ``required(name)``: a setting the service or a job must hold. In local mode
-  an unset one takes its ``LOCAL_DEFAULTS`` entry (``""`` when it has none).
+- ``mode()``: ``PROD == "True"`` is production, ``"False"`` local; unset or
+  anything else raises ``MissingSetting("PROD")`` (F5.1). Tests set
+  ``PROD=False`` in ``tests/conftest.py`` before any ``src`` import.
+- ``required(name)``: a setting the service or a job must hold. In production
+  an unset or empty one raises ``MissingSetting(name)``; in local mode it takes
+  its ``LOCAL_DEFAULTS`` entry (``""`` when it has none).
 - ``tunable(name)``: a setting with a default that holds everywhere.
-
-Step 0 stub: ``mode()`` takes an unset ``PROD`` as local and ``required``
-refuses nothing in production yet; U4 adds both refusals.
 """
 
 import os
@@ -61,15 +61,18 @@ def mode() -> Literal["production", "local"]:
     value = os.environ.get("PROD")
     if value == "True":
         return "production"
-    # Step 0: anything else is local. U4: only "False" is; else MissingSetting("PROD").
-    return "local"
+    if value == "False":
+        return "local"
+    raise MissingSetting("PROD")
 
 
 def required(name: str) -> str:
+    production = mode() == "production"
     value = os.environ.get(name)
     if value:
         return value
-    # Step 0: no refusal in production yet (U4 raises MissingSetting(name) there).
+    if production:
+        raise MissingSetting(name)
     return LOCAL_DEFAULTS.get(name, "")
 
 
@@ -79,6 +82,13 @@ def tunable(name: str) -> str:
 
 
 def _missing(names: Tuple[str, ...]) -> Tuple[str, ...]:
+    """What ``required`` would refuse: ``PROD`` when it is not exactly True or
+    False; in production also every other name unset or empty."""
+    prod = os.environ.get("PROD")
+    if prod not in ("True", "False"):
+        return ("PROD",)
+    if prod == "False":
+        return ()
     return tuple(n for n in names if not os.environ.get(n))
 
 
