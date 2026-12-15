@@ -103,6 +103,15 @@ The build recommends one Sentry error when a note first stands.
 - **A tick took 579 to 1,045 seconds** on the evenings of Fri 12-11 to Sun 12-14, around
   20:30 PT, beside a blob collection whose requests ended 503 after 834 to 1,013 seconds. Not
   investigated.
+- **On a heavily loaded machine the Teams page loads the error collector before its table
+  is drawn.** The collector starts two idle moments after the page's first reads finish,
+  which is meant to come after the content they bring is drawn. With the test machine's CPU
+  overloaded on purpose (about six times its share), the page test "no request for the
+  collector's script starts before content is drawn" failed on `/teams` in 4 of 5 runs, and
+  the page itself recorded Sentry's library requested about 100 ms before the table appeared.
+  It passed in all three runs on a quiet machine. It is the failure seen while the build's
+  agents overloaded the machine on Tue 12-15. Fixing it means choosing what tells the
+  collector the content is drawn.
 - **A health check that itself crashes during a full current-season update stops that update
   and does not clear by itself.** Unchanged by this work.
 - **The first deploy took 450 seconds to go live,** over the ship's own five-minute mark. The
