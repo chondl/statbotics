@@ -318,7 +318,9 @@ code of the mirror forms.
 Log lines follow the same tags (`part`, `source`, `kind`, `subject`). A standing
 failure's or a note's log line reads `<source>: <kind> <subject>`; a
 leading indicator's note has its line titled by the report rule, e.g.
-`Run slow: it used 15% of its time limit or more (tick)`; the two test log lines
+`Run slow: it used 15% of its time limit or more (tick)`; the API latency lines (tag `part`
+`server`, attribute `event` `slow`, `summary`, `stall-start` or `stall-end`) read `Slow API
+answer: …`, `API latency: …`, `Server stalled: …` and `Server stall ended: …`; the two test log lines
 read `Test log line from the server (release …)` and `Test log line from the
 deploy rig (release …)`, each followed by `make sentry-test`'s mark.
 
@@ -341,6 +343,21 @@ per source; `make sentry-recent-logs` shows them line by line. A run that crosse
 indicator's threshold (slow against its limit, memory near the container's limit, store
 retries, a blob collection backlog) records a note of that kind, a log line sent once while it
 stands.
+
+**API latency lines.** The server sends Sentry a log line for every request slower than
+`API_SLOW_S` (`Slow API answer: GET /v3/matches took 18.4 s while cycle-current was running (23 in
+flight)`), a summary line per route family and run state every `API_SUMMARY_S` with a histogram
+whose buckets sum across lines and instances, and a `stall-start` line with the request thread's
+stack when the event loop has not run for `API_STALL_S` with requests in flight, then
+`stall-end` ([the API latency lines design](../../specs/2026-12-15-api-latency-lines-design.md)).
+About 1.8 MB a day, 1.1% of the 5 GB a month. An interval whose public API 90th percentile is
+over 5 s (with at least 10 requests) records the note `api-slow` against the source `api`
+(`API slow: 90% of requests took over 5 s in five minutes (api)`), a log line sent once while it
+stands, never mail. `make api-latency` prints, from Sentry, per route family and for the public
+API together the requests, median, 90th and 99th percentile, maximum and 5xx and 429 shares,
+split by whether a pipeline run was open, then the slowest requests, the stalls with the top of
+their stacks, and the intervals no instance reported (`HOURS=`, default 24; `DAYS=7` for a week).
+Its query form is believed until its first run against the real Sentry.
 
 ## 3. Data rebuild flows
 
@@ -560,9 +577,22 @@ and API after each cycle.
 every name of `REQUIRED_SERVICE` (`python3 -m src.settings --check server` in
 the image's start command refuses otherwise); a reprocess job those of
 `REQUIRED_JOB` (the same without `BACKEND_URL` and `RELEASE_COMMIT`). The roll
-sets `RELEASE_COMMIT`, `SENTRY_DSN` and `R2_PRIVATE_BUCKET` (`--list roll`);
-the others the service keeps from before (`--list service`, read by the ship's
-`settings-check`). Tunables have defaults that hold in production, and nothing
+sets `RELEASE_COMMIT`, `SENTRY_DSN` and `R2_PRIVATE_BUCKET`, and the five API
+latency settings below from [ship.env](ship.env) (`--list roll`); the others
+the service keeps from before (`--list service`, read by the ship's
+`settings-check`). The API latency settings are tunables, not required: a
+revision starts without them, and changing one is a one-line change to
+`ship.env` and a ship.
+
+| Setting | Default | What it does | Evidence for the default |
+|---|---|---|---|
+| `API_SLOW_S` | `1.0` | A request this slow or slower sends a slow-request line | 30 days of Cloud Run's request log: 649 requests a day over 1 s (3.0%, 0.29% of the 5 GB); below 1 s lies the ordinary work (the public API's 90th percentile with no run open is 0.34 s, and `team_year`'s shoulder of 1,221 requests a day at 0.5 to 1 s); above it, the requests delayed by runs, bursts and new instances. To be lowered to about 0.5 s once the server no longer stalls |
+| `API_SUMMARY_S` | `300` | The summary's interval, aligned to the clock | The tick's period; it resolves runs of 10 s to 17 min and stalls of 1 to 17 min; 970 summary lines a day measured |
+| `API_STALL_S` | `5` | The event loop not running this long with requests in flight is a stall: a `stall-start` line with the request thread's stack | Above any single ordinary read (the public API's 99th percentile is 3.2 s); the nightly freezes lasted 11 to 17 minutes |
+| `API_LINES_PER_DAY` | `5000` | Slow-request lines one process sends in a UTC day at most; past it they are counted (`slow_lines_held`) | Half again the worst day measured (3,370 on Fri 11-20); bounds a runaway at about 3.75 MB a day |
+| `API_STALLS_PER_DAY` | `100` | Stall pairs one process sends in a UTC day at most, besides one pair a minute; past it they are counted (`stall_pairs_held`) | About 6 stall episodes a day were measured; 100 pairs is at most 0.6 MB a day |
+
+Other tunables have defaults that hold in production, and nothing
 sets them: `DUCKDB_SYNC_TTL` (30 s), `TBA_CACHE_DIR` (`/tmp/tba-cache`),
 `REFRESH_TBA` (empty; `1` bypasses the TBA cache manifest, as `make
 reprocess-year REFRESH_TBA=1` does), `SENTRY_ERRORS_PER_DAY` (10, the route-error

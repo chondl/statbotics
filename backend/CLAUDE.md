@@ -675,6 +675,32 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   log line is sent once while the note stands (`Run._trend`). `/info` shows
   each source's `last_run`. `make runs` prints a day's finish lines per
   source.
+- **API latency lines** ([the API latency lines design](../docs/superpowers/specs/2026-12-15-api-latency-lines-design.md),
+  `src/failures/api_lines.py`): the middleware `api_lines.ApiLatency` (the
+  outermost of `main.py`'s) times every request from when the HTTP protocol read
+  its bytes (`src/serving.py`: gunicorn runs `-k src.serving.Worker`, whose
+  protocol puts the moment in the context variable `RECEIVED`) to its answer's
+  last byte, and counts it into a fixed histogram per route family and state
+  (a run open in the process when it arrived, from `src/failures/open_runs.py`,
+  which `failures.run` writes). A request of `API_SLOW_S` (1 s) or more sends a
+  slow-request line (the pipeline's own requests excepted), at most
+  `API_LINES_PER_DAY` (5,000) a UTC day; every `API_SUMMARY_S` (300 s) the first
+  request to finish in a new interval hands the closed interval's summary lines
+  to the sender thread and waits for them at most `RUN_FLUSH_S`, after its
+  answer, without holding the loop; a clean shutdown sends the open interval.
+  The event loop beats every 0.5 s (`main.py`'s startup event); a watchdog thread
+  sends `stall-start` with the loop thread's stack when the loop has not beaten
+  for `API_STALL_S` (5 s) with requests in flight, and `stall-end` when it beats
+  again (one pair a minute, `API_STALLS_PER_DAY` = 100 a day). An interval whose
+  public API 90th percentile is over 5 s with at least 10 requests records the
+  note `api-slow` against the source `api` (`failures.record_note`, outside any
+  run; no schedule, never counted). Nothing on the request path reads a store,
+  a file or the network; lines go through `sentry.api_line` (`part: server`,
+  scrubbed, `API_LINE_SENDER`), and a line that cannot be built or sent is
+  printed and counted (`api_lines._safely`, on the allowed-fallbacks list). The
+  settings are tunables the roll sets from `ship.env`. `make api-latency` prints
+  the table from Sentry. Tests read the lines from the `api_lines` fixture and
+  set the clocks `api_lines._mono` and `_wall`.
 - **Adding a work figure to a source**: declare it in `FIGURES`
   (`src/failures/figures.py`, a count or a gauge, with a line of help); add
   it to the source's `SOURCE_FIGURES` when the source's finish line should
@@ -699,7 +725,8 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   | `job-reprocess` | `events`, `matches`, `files_built`, `files_written`, `bytes_written`, `health_checks`, `health_checks_failed` |
   | TBA's answers, every source that asks | `tba_200`, `tba_304`, `tba_404`, `tba_429`, `tba_fault` |
 - **Tests** assert on `failures_seen` (every start, fail, note and clear),
-  `sentry_sent` (every event) and `run_lines` (every run line), fixtures in `tests/conftest.py`,
+  `sentry_sent` (every event), `run_lines` (every run line) and `api_lines` (every
+  API latency line), fixtures in `tests/conftest.py`,
   which also makes the record's waits 0. Only `test_failures.py` and its
   neighbours read the stored objects.
 

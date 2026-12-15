@@ -558,6 +558,15 @@ requirements below are shaped by that.
   the note stands. The lines cost about 0.3% of the
   5 GB a month and are capped per day. The design is
   [the run lines design](2026-12-15-pipeline-run-lines-design.md).
+- **F13.12** **API latency goes to Sentry** (owner, Tue 12-15: "so we have a single source of
+  truth for the most important information"). The server sends a log line for every request
+  slower than a threshold that is a setting (`API_SLOW_S`, 1 s, to be lowered once server
+  changes ship), a five-minute summary line per route family and run state whose histogram gives
+  the median and 90th percentile of any period from Sentry, and a line with the request thread's
+  stack when the event loop stalls; an interval whose public API 90th percentile is over 5 s is
+  the note `api-slow`, sent once while it stands. Measuring and sending never changes, delays or
+  fails an answer; the lines cost about 1.1% of the 5 GB a month and are capped per day. The
+  design is [the API latency lines design](2026-12-15-api-latency-lines-design.md).
 
 The mirror keeps its own lateness rules and its small failure record. Sentry's paid plan
 would replace them with a cron monitor per job; the free plan has one, so the mirror's failure
