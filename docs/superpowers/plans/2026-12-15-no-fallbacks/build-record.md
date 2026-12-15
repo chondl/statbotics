@@ -375,3 +375,34 @@ docs/superpowers/rig/deploy <target>` from the deploy checkout.
 - `grep -l '^check-prepared: ok'` of both ship logs names both
   (`20261215T102056Z-ae5987b6cd3a.log`, `20261215T115609Z-cd1e48e790af.log`); `tail -1` of each
   reads `ship: ok`. The gate as worded is met; the check-prepared miss above stands open.
+
+### The deleted icon sheet put back (Tue 12-15)
+
+- Tue 12-15 04:16 PT, read-only: R2 lists under `icon_sheets/2027/7000` only the index
+  (12:08:25Z) and `7000.dcf7e881a6d8.webp` (12:08:24Z); Google's bucket the same two, with
+  no older generation. `gsutil stat` of the index: creation time Tue 12:08:25Z (the overwrite
+  is a new generation). Every other object under `icon_sheets/` was written Sat 12-12
+  01:29–03:40Z; each of the 275 indexes, as Cloudflare serves it and past the cache, names a
+  sheet R2 holds, except Cloudflare's copy of `2027/7000` (`HIT`, `age: 51002`, naming
+  `7000.860ca6b648c9`). No other sheet was ever deleted.
+- 04:18 PT: a plain GET of `icon_sheets/2027/7000.860ca6b648c9.webp` answered 200 from
+  Cloudflare's cache (`HIT`, `age: 259538`, `etag: "5d4c36e5966d37730df2d80be8334aa9"`,
+  314,140 bytes). The bytes: SHA-256 `860ca6b648c94402…` (first 12 hex = the name's), MD5 =
+  the ETag, a lossless WebP (`VP8L`) that decodes to 1280 x 240 RGBA, the size the cached
+  index's 180 slots in 32 columns of 40 px give. Kept in the session scratchpad
+  (`build/sheetfix/7000.860ca6b648c9.webp`).
+- 04:19:11 PT (12:19:11Z): the one write. The object put back in the R2 bucket
+  `statbotics-site` at `icon_sheets/2027/7000.860ca6b648c9.webp` through Cloudflare's object
+  interface (the token `r2_api.py` uses), `Content-Type: image/webp`, `Cache-Control: public,
+  max-age=31536000, immutable` (as `site_store.put_image`); R2's listing shows that metadata,
+  size 314140, the same ETag. Not written to Google's bucket, so `gc_sheets` (which lists
+  Google's) never sees it: it stays in R2 until removed by hand, safe to remove once every
+  copy of the old index has expired (Cloudflare's at Tue 12-15 14:07 PT, a browser's a
+  day later, Wed 12-16 14:07 PT).
+- 04:19 PT: a past-the-cache GET answers 200 (`MISS`), SHA-256 `860ca6b648c9…`; HEAD 200.
+  04:19:47 PT `make check-prepared`: exit 0, `check-prepared: ok (10072 files)`. Nothing
+  purged, nothing deleted.
+- The cause, fixed on `fix/icon-sheet-grace`: `gc_sheets` counted the 48 h grace from the
+  image's creation, so an image three days old was deleted on the run that replaced its
+  index. It now waits until the index that replaced it (its creation time in Google's
+  storage) and the image are both `SHEET_GRACE` old, twice the index's `max-age`.
