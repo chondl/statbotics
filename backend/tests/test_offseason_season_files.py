@@ -131,6 +131,24 @@ def test_the_season_s_figures_count_only_season_matches_and_season_teams(monkeyp
         assert team_years[f"{t}_{Y}"].total_epa_rank is None
 
 
+def test_the_derived_breakdown_columns_have_percentiles_over_the_season_teams(monkeypatch):
+    """Leftover 5.1: the Breakdown table colors a column by ``year.percentiles``
+    under its name; 2026's derived columns (Total Fuel, Teleop Fuel, Total
+    Tower) get theirs from the same population as every season figure."""
+    from src.breakdown import derived_breakdown
+
+    objs = processed(with_offseason_event(rehearsal_season(), OFFSEASON_ONLY, [254, 1678]), monkeypatch)
+    year, team_years = objs[0], objs[1]
+    percentiles = year.to_dict()["percentiles"]
+    season = [ty for ty in team_years.values() if ty.team not in OFFSEASON_ONLY]
+    assert len(season) == 4
+    for name in derived_breakdown[Y]:
+        values = sorted((ty.to_dict()["epa"]["breakdown"][name] for ty in season), reverse=True)
+        assert percentiles[name] == {
+            "p99": values[0], "p90": values[0], "p75": values[1], "p25": values[3],
+        }
+
+
 def test_the_current_season_s_list_changes_only_by_the_offseason_teams_rows(monkeypatch):
     import src.site.team_year as site_team_year
 
