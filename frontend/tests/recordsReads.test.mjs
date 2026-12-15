@@ -39,16 +39,25 @@ test("the record files' paths", () => {
   assert.equal(recordsPaths.teams(2026), "records/2026/teams");
   assert.equal(recordsPaths.regions(2026), "records/2026/regions");
   assert.equal(recordsPaths.allTeams(), "records/all/teams");
+  assert.equal(recordsPaths.teamsFull(2026), "records/2026/teams_full");
+  assert.equal(recordsPaths.allTeamsFull(), "records/all/teams_full");
 });
 
 test("each view's one source", () => {
   assert.deepEqual(src(null, { year: "2026", week: "3" }), { kind: "file", path: "records/2026/holders" });
   assert.deepEqual(src("biggest-upsets", { year: "2026" }), { kind: "file", path: "records/2026/matches" });
-  assert.deepEqual(src("best-records", { year: "2026", state: "CA", week: "9" }), {
+  // A team board: the first-30 file of its pair with no region, the full file with one;
+  // a week or a switch does not move it.
+  assert.deepEqual(src("best-records", { year: "2026", week: "9" }), { kind: "file", path: "records/2026/teams" });
+  assert.deepEqual(src("win-rate-against-expectation", { year: "2026", side: "below" }), {
     kind: "file",
     path: "records/2026/teams",
   });
-  assert.deepEqual(src("win-streaks", { year: "all", state: "CA" }), { kind: "file", path: "records/all/teams" });
+  for (const q of [{ country: "USA" }, { state: "CA", week: "9" }, { district: "fim" }]) {
+    assert.deepEqual(src("best-records", { year: "2026", ...q }), { kind: "file", path: "records/2026/teams_full" }, JSON.stringify(q));
+  }
+  assert.deepEqual(src("win-streaks", { year: "all" }), { kind: "file", path: "records/all/teams" });
+  assert.deepEqual(src("win-streaks", { year: "all", state: "CA" }), { kind: "file", path: "records/all/teams_full" });
   assert.deepEqual(src("most-unpredictable-events", { year: "2026", week: "3", state: "MI" }), {
     kind: "file",
     path: "records/2026/regions",
@@ -75,13 +84,16 @@ test("freshness: the current season's files and All time by their own windows, e
   assert.equal(recordsFreshness("records/2027/holders", CURR), OWN_WINDOWS);
   assert.equal(recordsFreshness("records/2027/teams", CURR), OWN_WINDOWS);
   assert.equal(recordsFreshness("records/all/teams", CURR), OWN_WINDOWS);
+  assert.equal(recordsFreshness("records/all/teams_full", CURR), OWN_WINDOWS);
+  assert.equal(recordsFreshness("records/2027/teams_full", CURR), OWN_WINDOWS);
+  assert.equal(recordsFreshness("records/2026/teams_full", CURR), SETTLED);
   assert.equal(recordsFreshness("records/2026/teams", CURR), SETTLED, "the trailing season is settled here");
   assert.equal(recordsFreshness("records/2019/matches", CURR), SETTLED);
 });
 
 test("record files sit at fixed addresses, never through the index", () => {
   const deps = { bucketUrl: "https://data.test", currYear: CURR, yearFromPath };
-  for (const path of ["records/2027/holders", "records/2026/teams", "records/2010/matches", "records/all/teams"]) {
+  for (const path of ["records/2027/holders", "records/2026/teams", "records/2026/teams_full", "records/2010/matches", "records/all/teams", "records/all/teams_full"]) {
     assert.equal(isFixedPath(path), true, path);
     assert.equal(liveKey(path), path);
     assert.equal(addressFor(path, CURR, 0, null), "fixed");
@@ -89,6 +101,8 @@ test("record files sit at fixed addresses, never through the index", () => {
   }
   assert.equal(yearFromPath("records/2026/holders"), 2026);
   assert.equal(yearFromPath("records/all/teams"), null);
+  assert.equal(yearFromPath("records/2026/teams_full"), 2026);
+  assert.equal(yearFromPath("records/all/teams_full"), null);
 });
 
 function deps() {
@@ -115,6 +129,8 @@ test("a default view reads exactly one file by the one read function, with its f
     ["highest-scores", { year: "2026" }, "records/2026/matches", SETTLED],
     ["epa-leaders", { year: "2026", part: "rp_1" }, "records/2026/teams", SETTLED],
     ["most-matches-played", { year: "all" }, "records/all/teams", OWN_WINDOWS],
+    ["most-matches-played", { year: "all", country: "USA" }, "records/all/teams_full", OWN_WINDOWS],
+    ["epa-leaders", { year: "2026", district: "fim" }, "records/2026/teams_full", SETTLED],
     ["districts-against-regionals", { year: "2027" }, "records/2027/regions", OWN_WINDOWS],
   ]) {
     const w = deps();

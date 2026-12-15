@@ -16,9 +16,12 @@ import { noteworthyPath } from "./serverQuery.ts";
 export const recordsPaths = {
   holders: (year: number) => `records/${year}/holders`,
   matches: (year: number) => `records/${year}/matches`,
+  // The team boards' pairs: the first 30 of every ranking, and every qualifying team.
   teams: (year: number) => `records/${year}/teams`,
+  teamsFull: (year: number) => `records/${year}/teams_full`,
   regions: (year: number) => `records/${year}/regions`,
   allTeams: () => "records/all/teams",
+  allTeamsFull: () => "records/all/teams_full",
 };
 
 export type ServerFilters = {
@@ -45,15 +48,20 @@ type ViewParams = {
   playoff: string | null;
 };
 
+// A team board reads the first-30 file of its pair unless a region is set, when it reads
+// the file of every qualifying team and narrows it; a view never reads both.
 export function recordsSource(board: BoardLike, p: ViewParams, currYear: number): RecordsSource {
+  const region = p.country !== null || p.state !== null || p.district !== null;
   if (p.year === "all") {
     if (board?.group !== "team") throw new Error("records: All time is a team board's");
-    return { kind: "file", path: recordsPaths.allTeams() };
+    return { kind: "file", path: region ? recordsPaths.allTeamsFull() : recordsPaths.allTeams() };
   }
   const year = p.year;
   void currYear;
   if (board === null) return { kind: "file", path: recordsPaths.holders(year) };
-  if (board.group === "team") return { kind: "file", path: recordsPaths.teams(year) };
+  if (board.group === "team") {
+    return { kind: "file", path: region ? recordsPaths.teamsFull(year) : recordsPaths.teams(year) };
+  }
   if (board.group === "region") return { kind: "file", path: recordsPaths.regions(year) };
   const filtered = p.week !== null || p.country !== null || p.state !== null || p.district !== null || p.playoff !== null;
   if (!filtered) return { kind: "file", path: recordsPaths.matches(year) };
@@ -67,7 +75,7 @@ export function recordsSource(board: BoardLike, p: ViewParams, currYear: number)
 // The current season's files and All time hold their windows (`unsettled`); every other
 // season's files are settled (the details' freshness table).
 export function recordsFreshness(path: string, currYear: number): Freshness<unknown> {
-  if (path === recordsPaths.allTeams() || path.startsWith(`records/${currYear}/`)) return OWN_WINDOWS;
+  if (path.startsWith("records/all/") || path.startsWith(`records/${currYear}/`)) return OWN_WINDOWS;
   return SETTLED;
 }
 

@@ -29,6 +29,8 @@ const fixture = (name) =>
 const teams = fixture("records-2026-teams");
 const regions = fixture("records-2026-regions");
 const allTeams = fixture("records-all-teams");
+const teamsFull = fixture("records-2026-teams_full");
+const allTeamsFull = fixture("records-all-teams_full");
 
 const CURR = 2027;
 const ctx = (over = {}) => ({ currYear: CURR, defaultYear: CURR, breakdown: null, ...over });
@@ -191,34 +193,51 @@ test("filters: a country clears state and district; a district clears country an
   assert.equal(applyFilter(p, "playoff", "qual").playoff, "qual");
 });
 
-test("a team board narrows its ranking by the team's home and takes the first 30; the page never sorts", () => {
+test("a team board: the first 30 of its ranking with no region; with one, every qualifying team narrowed by home, first 30; the page never sorts", () => {
   const board = b("best-records");
   const p = normalize(board, { year: "2026" }, ctx());
   const all = teamBoardRows(teams, board, "all", p);
   assert.deepEqual(all.rows.map((r) => r.team), teams.orders.best_records.all.slice(0, 30));
-  assert.equal(all.total, 30);
+  assert.equal(all.total, 35, "the line's total is the ranking's count");
   assert.equal(all.qualifying, 35);
   // Region: the team's home.
-  const mi = teamBoardRows(teams, board, "all", normalize(board, { year: "2026", state: "MI" }, ctx()));
+  const mi = teamBoardRows(teamsFull, board, "all", normalize(board, { year: "2026", state: "MI" }, ctx()));
   assert.ok(mi.rows.length > 0 && mi.rows.every((r) => r.state === "MI"));
   assert.deepEqual(
     mi.rows.map((r) => r.team),
-    teams.orders.best_records.all.filter((n) => teams.teams.find((t) => t.team === n).state === "MI")
+    teamsFull.orders.best_records.all.filter((n) => teamsFull.teams.find((t) => t.team === n).state === "MI")
   );
-  const norcal = teamBoardRows(teams, board, "all", normalize(board, { year: "2026", district: "norcal" }, ctx()));
+  const norcal = teamBoardRows(teamsFull, board, "all", normalize(board, { year: "2026", district: "norcal" }, ctx()));
   assert.ok(norcal.rows.length > 0 && norcal.rows.every((r) => r.district === "ca" && r.ca_half === "norcal"));
-  const regionals = teamBoardRows(teams, board, "all", normalize(board, { year: "2026", district: "regionals" }, ctx()));
+  const regionals = teamBoardRows(teamsFull, board, "all", normalize(board, { year: "2026", district: "regionals" }, ctx()));
   assert.ok(regionals.rows.length > 0 && regionals.rows.every((r) => r.district === null));
-  const turkiye = teamBoardRows(teams, board, "all", normalize(board, { year: "2026", country: "Türkiye" }, ctx()));
+  const turkiye = teamBoardRows(teamsFull, board, "all", normalize(board, { year: "2026", country: "Türkiye" }, ctx()));
   assert.ok(turkiye.rows.length > 0 && turkiye.rows.every((r) => r.country === "Türkiye"));
   // Europe holds the Netherlands and not Türkiye, as on the Teams page.
-  const europe = teamBoardRows(teams, b("win-streaks"), "all", normalize(b("win-streaks"), { year: "2026", country: "Europe" }, ctx()));
+  const europe = teamBoardRows(teamsFull, b("win-streaks"), "all", normalize(b("win-streaks"), { year: "2026", country: "Europe" }, ctx()));
   assert.deepEqual(europe.rows.map((r) => r.country), ["Netherlands"]);
+  // With a region the line's total is the narrowed count, not capped; the rows are 30.
+  assert.equal(mi.total, mi.rows.length);
+  const many = Array.from({ length: 40 }, (_, i) => ({ team: 100 + i, state: i % 7 ? "CA" : "OR", country: "USA" }));
+  const big = {
+    teams: many,
+    orders: { win_streaks: { all: many.map((r) => r.team) } },
+    counts: { win_streaks: { all: 40 } },
+  };
+  const ca = teamBoardRows(big, b("win-streaks"), "all", normalize(b("win-streaks"), { year: "2026", state: "CA" }, ctx()));
+  assert.deepEqual([ca.rows.length, ca.total, ca.qualifying], [30, 34, 40]);
   // Offseason ranks offseason records.
   assert.deepEqual(teamBoardRows(teams, board, "offseason", p).rows.map((r) => r.team), teams.orders.best_records.offseason);
   // All time rows.
   const at = teamBoardRows(allTeams, b("win-streaks"), "all", normalize(b("win-streaks"), { year: "all" }, ctx()));
   assert.deepEqual(at.rows.map((r) => r.team), allTeams.orders.win_streaks.all);
+  const atCa = teamBoardRows(allTeamsFull, b("win-streaks"), "all", normalize(b("win-streaks"), { year: "all", state: "CA" }, ctx()));
+  assert.ok(atCa.rows.length > 0 && atCa.rows.every((r) => r.state === "CA"));
+  // Both files of a pair give the same count.
+  assert.deepEqual(teams.counts, teamsFull.counts);
+  // A file without the variant's count is an error.
+  const noCount = { ...teams, counts: { ...teams.counts, best_records: {} } };
+  assert.throws(() => teamBoardRows(noCount, board, "all", p));
 });
 
 test("a ranking that names a team the file does not hold is an error, not a shorter board", () => {

@@ -71,6 +71,8 @@ export default function BoardView({
   const variant = variantOf(board, params, breakdown);
 
   let body: React.ReactNode;
+  // held: the rows the board can show (Show More shows them all); total: the "of" of its line.
+  let held = 0;
   let total = 0;
   let edge: string | null = null;
   const notOffered =
@@ -83,25 +85,26 @@ export default function BoardView({
     const boards = data.kind === "file" ? data.file.boards : data.records;
     const rows: MatchRecord[] | undefined = boards[board.key];
     if (!Array.isArray(rows)) throw new Error(`records: no board ${board.key} in what was read`);
-    total = Math.min(rows.length, 30);
+    held = total = Math.min(rows.length, 30);
     if (file) edge = edgeLine(file, board, total, year);
-    body = <MatchBoardRows board={board} rows={rows.slice(0, visibleCount(board, total, more))} year={year} />;
+    body = <MatchBoardRows board={board} rows={rows.slice(0, visibleCount(board, held, more))} year={year} />;
   } else if (board.group === "team") {
     const got = teamBoardRows(file, board, variant, params);
+    held = got.rows.length;
     total = got.total;
     edge = edgeLine(file, board, got.qualifying, year);
     body = (
-      <TeamBoardRows board={board} variant={variant} rows={got.rows.slice(0, visibleCount(board, total, more))} year={year} file={file} />
+      <TeamBoardRows board={board} variant={variant} rows={got.rows.slice(0, visibleCount(board, held, more))} year={year} file={file} />
     );
   } else {
     const got = eventBoardRows<any>(file, board, variant, params);
-    total = got.total;
+    held = total = got.total;
     edge = edgeLine(file, board, total, year);
     body = (
       <EventBoardRows
         board={board}
         variant={variant}
-        rows={got.rows.slice(0, visibleCount(board, total, more))}
+        rows={got.rows.slice(0, visibleCount(board, held, more))}
         year={year as number}
         file={file}
       />
@@ -109,7 +112,7 @@ export default function BoardView({
   }
 
   const parts = board.switch === "part" && year !== "all" ? partsFor(year, breakdown) : [];
-  const shown = visibleCount(board, total, more);
+  const shown = visibleCount(board, held, more);
 
   return (
     <div className="w-full">
@@ -132,7 +135,7 @@ export default function BoardView({
             onChoose={(v) => onSwitch("part", v)}
           />
         )}
-        {!edge && !notOffered && showMoreOffered(board, total) && (
+        {!edge && !notOffered && showMoreOffered(board, held) && (
           <button
             type="button"
             className="hidden md:inline-flex h-9 px-3 items-center rounded bg-blue-500 hover:bg-blue-600 text-white text-sm font-bold"
@@ -156,7 +159,7 @@ export default function BoardView({
       ) : (
         <>
           {body}
-          {showMoreOffered(board, total) && (
+          {showMoreOffered(board, held) && (
             <button
               type="button"
               className="md:hidden w-full h-11 mt-3 rounded bg-blue-500 hover:bg-blue-600 text-white text-sm font-bold"

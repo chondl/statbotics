@@ -22,8 +22,10 @@ const FILES = {
   "records/2026/holders": "records-2026-holders",
   "records/2026/matches": "records-2026-matches",
   "records/2026/teams": "records-2026-teams",
+  "records/2026/teams_full": "records-2026-teams_full",
   "records/2026/regions": "records-2026-regions",
   "records/all/teams": "records-all-teams",
+  "records/all/teams_full": "records-all-teams_full",
   "records/2027/holders": "records-2027-holders",
 };
 for (const [path, name] of Object.entries(FILES)) {
@@ -81,7 +83,10 @@ test("one board of each group draws from its one file", async () => {
   S.data.use("A");
   for (const [path, file, shows] of [
     ["/records/biggest-upsets?year=2026", "records/2026/matches", "Showing 10 of 30."],
-    ["/records/win-rate-against-expectation?year=2026", "records/2026/teams", "Showing 10 of 30."],
+    // The line's total is the ranking's count from the first-30 file.
+    ["/records/win-rate-against-expectation?year=2026", "records/2026/teams", "Showing 10 of 31."],
+    // With a region, the file of every qualifying team, and never the first-30 file too.
+    ["/records/win-streaks?year=2026&state=MI", "records/2026/teams_full", "Showing "],
     ["/records/most-unpredictable-events?year=2026", "records/2026/regions", "Showing 10 of 14."],
     ["/records/win-streaks?year=all", "records/all/teams", "Showing 10 of 15."],
   ]) {

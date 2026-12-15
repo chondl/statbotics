@@ -1,4 +1,4 @@
-// Writes the record files' fixtures beside this script: the five record files of the
+// Writes the record files' fixtures beside this script: the record files of the
 // Records interface (docs/superpowers/plans/2026-12-15-remaining-features-interfaces.md,
 // section 2) for a made-up 2026, the 2027 holders file before any match (no breakdown yet),
 // and one answer of the mirror's server to a filtered match board (section 3). Every value
@@ -375,13 +375,33 @@ const eventNamesOf = (rows) => {
   return out;
 };
 
-const teamsFile = {
-  ...season,
-  percentiles: PERCENTILES,
-  event_names: eventNamesOf(teamRows),
-  teams: teamRows,
-  orders: teamOrders,
-};
+// A team boards' pair (the interface's "split in two"): the file of every qualifying team,
+// and the cut holding the first 30 of every ranking and only the rows those name; both
+// carry `counts`, each ranking's full length. `names` gives an event key's name.
+function pair(file, names) {
+  const counts = {};
+  const orders = {};
+  for (const [board, variants] of Object.entries(file.orders)) {
+    counts[board] = {};
+    orders[board] = {};
+    for (const [variant, list] of Object.entries(variants)) {
+      counts[board][variant] = list.length;
+      orders[board][variant] = list.slice(0, 30);
+    }
+  }
+  const held = new Set(Object.values(orders).flatMap((v) => Object.values(v).flat()));
+  const teams = file.teams.filter((r) => held.has(r.team));
+  const cutNames = {};
+  for (const r of teams) {
+    for (const k of [r.streak_first_event, r.streak_last_event]) if (k) cutNames[k] = names[k];
+  }
+  return { cut: { ...file, event_names: cutNames, teams, orders, counts }, full: { ...file, counts } };
+}
+
+const teamsPair = pair(
+  { ...season, percentiles: PERCENTILES, event_names: eventNamesOf(teamRows), teams: teamRows, orders: teamOrders },
+  eventName
+);
 
 const regionsFile = {
   ...season,
@@ -451,17 +471,20 @@ const holders2027 = {
   ),
 };
 
-const allTeamsFile = {
-  played: true,
-  unsettled: [[1772064000000, 1772697600000]],
-  event_names: allNames,
-  teams: allTimeRows,
-  orders: {
-    best_records: { all: allDesc((r) => r.win_rate).slice(0, 12) },
-    win_streaks: { all: allDesc((r) => r.streak) },
-    most_matches: { all: allDesc((r) => r.matches) },
+const allTeamsPair = pair(
+  {
+    played: true,
+    unsettled: [[1772064000000, 1772697600000]],
+    event_names: allNames,
+    teams: allTimeRows,
+    orders: {
+      best_records: { all: allDesc((r) => r.win_rate).slice(0, 12) },
+      win_streaks: { all: allDesc((r) => r.streak) },
+      most_matches: { all: allDesc((r) => r.matches) },
+    },
   },
-};
+  allNames
+);
 
 // The server's answer for 2026, week 3, state MI: the six old keys and three new ones in
 // the old rows' shape (empty here: the page reads only `records`), and `records`, the nine
@@ -473,8 +496,10 @@ const serverAnswer = { ...Object.fromEntries(MATCH_BOARDS.map((b) => [b, []])), 
 
 write("records-2026-holders", holders);
 write("records-2026-matches", matchesFile);
-write("records-2026-teams", teamsFile);
+write("records-2026-teams", teamsPair.cut);
+write("records-2026-teams_full", teamsPair.full);
 write("records-2026-regions", regionsFile);
-write("records-all-teams", allTeamsFile);
+write("records-all-teams", allTeamsPair.cut);
+write("records-all-teams_full", allTeamsPair.full);
 write("records-2027-holders", holders2027);
 write("server-noteworthy-2026-week3-MI", serverAnswer);

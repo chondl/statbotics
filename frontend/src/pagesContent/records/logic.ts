@@ -194,10 +194,20 @@ export function inRegion(row: Located, p: Params): boolean {
   return true;
 }
 
-type TeamsFile<R> = { teams: R[]; orders: { [board: string]: { [variant: string]: number[] } } };
+type TeamsFile<R> = {
+  teams: R[];
+  orders: { [board: string]: { [variant: string]: number[] } };
+  counts: { [board: string]: { [variant: string]: number } };
+};
 
-// A team board's rows: its ranking for the variant, narrowed by the team's home, the
-// first 30. `qualifying`: every team the ranking holds, before narrowing.
+export function hasRegion(p: Params): boolean {
+  return p.country !== null || p.state !== null || p.district !== null;
+}
+
+// A team board's rows, from either file of its pair: its ranking for the variant, narrowed
+// by the team's home when a region is set (then the file holds every qualifying team), the
+// first 30. `qualifying`: the variant's qualifying teams (`counts`); `total`: the teams the
+// board lists, `qualifying` with no region, the narrowed count with one.
 export function teamBoardRows<R extends { team: number } & Located>(
   file: TeamsFile<R>,
   board: Board,
@@ -206,14 +216,17 @@ export function teamBoardRows<R extends { team: number } & Located>(
 ): { rows: R[]; total: number; qualifying: number } {
   const order = file.orders[board.key]?.[variant];
   if (!Array.isArray(order)) throw new Error(`records: no ranking ${board.key}.${variant} in the file`);
+  const qualifying = file.counts[board.key]?.[variant];
+  if (typeof qualifying !== "number") throw new Error(`records: no count ${board.key}.${variant} in the file`);
   const byTeam = new Map(file.teams.map((r) => [r.team, r]));
   const rows = order.map((n) => {
     const row = byTeam.get(n);
     if (!row) throw new Error(`records: ${board.key}.${variant} names team ${n}, which the file does not hold`);
     return row;
   });
-  const narrowed = rows.filter((r) => inRegion(r, p)).slice(0, MAX_ROWS);
-  return { rows: narrowed, total: narrowed.length, qualifying: order.length };
+  if (!hasRegion(p)) return { rows: rows.slice(0, MAX_ROWS), total: qualifying, qualifying };
+  const narrowed = rows.filter((r) => inRegion(r, p));
+  return { rows: narrowed.slice(0, MAX_ROWS), total: narrowed.length, qualifying };
 }
 
 type RegionsFile = { boards: { [board: string]: { [variant: string]: unknown[] } } };
