@@ -324,6 +324,70 @@ def test_a_failed_home_write_stops_the_cycle_and_the_next_cycle_writes_the_home_
     assert "home/listing" in bucket.objects
 
 
+def test_the_preseason_read_of_last_season_is_retried_and_one_that_keeps_failing_stops_the_cycle(
+    bucket, mirror, monkeypatch, failures_seen
+):
+    """Before the season's first event the listing's preseason summary reads
+    last season from the API's tables (``home.prev_season``). A read that
+    fails is tried again after each wait of ``PUBLISH_READ_RETRY_S``; one
+    still failing stops the cycle, recorded ``read-failed home/listing``,
+    before either home file is written (F1.1, F1.10). In season last
+    season is not read."""
+    import src.data.backend as backend
+    from src import failures
+    from src.google import store_calls
+
+    slept = []
+    monkeypatch.setattr(store_calls.time, "sleep", slept.append)
+    monkeypatch.setenv("PUBLISH_READ_RETRY_S", "0,0,0")
+    calls = []
+    answers = []
+
+    def team_years(**kw):
+        calls.append(kw)
+        if answers:
+            return answers.pop()
+        raise OSError("tables re-syncing")
+
+    monkeypatch.setattr(backend, "get_team_years", team_years)
+    monkeypatch.setattr(backend, "get_events", lambda **kw: [])
+    objs, teams = fixture()
+    preseason = datetime(2027, 2, 1, tzinfo=timezone.utc)
+
+    with pytest.raises(OSError, match="re-syncing"):
+        with failures.run("cycle-current", long=True):
+            home.publish_home(objs, teams, preseason, place, run=failures.current())
+    assert len(calls) == 4 and {c["year"] for c in calls} == {YEAR - 1}
+    assert slept == [0.0, 0.0, 0.0]
+    assert ("cycle-current", "fail", "read-failed", "home/listing") in failures_seen
+    assert "home/listing" not in bucket.objects and "home/live" not in bucket.objects
+
+    # A read that answers on a later try costs nothing: the files are written.
+    calls.clear()
+    answers.append([TeamYear(team=4414, year=YEAR - 1, name="HighTide", norm_epa=2101.2)])
+
+    def flaky(**kw):
+        if not calls:
+            calls.append(kw)
+            raise OSError("tables re-syncing")
+        return team_years(**kw)
+
+    monkeypatch.setattr(backend, "get_team_years", flaky)
+    with failures.run("cycle-current", long=True) as run:
+        assert home.publish_home(objs, teams, preseason, place, run=run) == {"listing": True, "live": True}
+    assert not run.failed
+    assert stored(bucket, "home/listing")["preseason"]["last_top"] == [
+        {"team": 4414, "name": "HighTide", "norm_epa": 2101.2}
+    ]
+
+    # In season (NOW is after the first event's start) last season is not read.
+    calls.clear()
+    monkeypatch.setattr(backend, "get_team_years", team_years)
+    with failures.run("cycle-current", long=True) as run:
+        home.publish_home(objs, teams, NOW, place, run=run)
+    assert calls == [] and not run.failed
+
+
 def test_home_files_that_cannot_be_built_keep_their_last_copies(bucket, mirror, monkeypatch, failures_seen):
     """F1.9: in a cycle's run, a home file that cannot be built from the
     data read keeps its last copy, is recorded as ``render-failed``, and the

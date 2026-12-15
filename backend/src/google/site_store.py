@@ -51,7 +51,6 @@ from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
 from src import settings
-from src.constants import PROD  # noqa: F401  (tests/conftest.py still sets it; nothing reads it)
 from src.google.team_parts import build_r2_index, index_entry_count, zjson
 
 R2_VARS = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET")

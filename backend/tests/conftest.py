@@ -76,7 +76,6 @@ def mirror(monkeypatch):
     cleared so no test can reach Cloudflare."""
     for var in site_store.R2_VARS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(site_store, "PROD", False)
     return site_store.reset_fake()
 
 

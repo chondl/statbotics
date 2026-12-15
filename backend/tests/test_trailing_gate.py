@@ -497,7 +497,44 @@ def test_read_trailing_status(monkeypatch):
     assert trailing_publish.read_trailing_status() is None
     trailing_publish.write_trailing_status({"year": TY, "state": "ok"})
     assert trailing_publish.read_trailing_status() == {"year": TY, "state": "ok"}
-    # A status that does not parse is an error (/info shows null for it).
+    # A status that does not parse is an error (/info answers 500 for it).
     b.put(trailing_publish.TRAILING_STATUS_OBJECT, b"not json")
     with pytest.raises(ValueError):
         trailing_publish.read_trailing_status()
+
+
+@pytest.mark.parametrize("which", ["running", "ok"])
+def test_a_failed_trailing_status_write_is_recorded_and_stops_the_trailing_cycle(
+    which, monkeypatch, failures_seen, trailing_open
+):
+    """``trailing/status.json`` is written through the pipeline's store like
+    any other file (F1.1): a write that fails is recorded ``write-failed``
+    and raised, so the trailing cycle fails. The first write fails before
+    anything is published; the last one after the publish, which stays."""
+    import src.data.main as data_main
+    from src.google import store_calls, trailing_publish
+    from tests.fake_gcs import FakeBucket
+
+    b = FakeBucket()
+    monkeypatch.setattr(storage, "_bucket", lambda: b)
+
+    def refuse(blob):
+        if blob.name != trailing_publish.TRAILING_STATUS_OBJECT:
+            return
+        current = json.loads(b.objects[blob.name]) if blob.name in b.objects else None
+        if which == "running" or (current or {}).get("state") == "running":
+            raise ConnectionError("storage did not answer")
+
+    b.before_upload.append(refuse)
+    ran = []
+    monkeypatch.setattr(data_main, "DISABLE_GCS", False)
+    monkeypatch.setattr(data_main, "load_teams_tba", lambda cache=True: [])
+    monkeypatch.setattr(data_main, "process_year", lambda *a, **k: ran.append(a[0]))
+    monkeypatch.setattr(data_main, "stamp_trailing_bootstrap", lambda year: None)
+    monkeypatch.setattr(data_main, "chain_pending_now", lambda: False)
+    with pytest.raises(ConnectionError):
+        data_main.update_trailing_year(full=True)
+    subject = store_calls.subject_of(trailing_publish.TRAILING_STATUS_OBJECT)
+    assert ("cycle-trailing", "fail", "write-failed", subject) in failures_seen
+    assert any(s == "cycle-trailing" and e == "fail" and k == "run-failed" for s, e, k, _ in failures_seen)
+    assert ran == ([] if which == "running" else [TY])
