@@ -6,10 +6,11 @@ of Worker logs. This script
 
   * creates, or corrects, the log destination `statbotics-sentry-logs`: Sentry's log
     address of the server project, from `SENTRY_DSN_SERVER` in the rig settings file;
-  * turns on the Worker's logs with that destination and with the query string removed
-    from them (`redact_query_string`), by changing only the Worker's `observability`
-    setting (its code, routes, bindings and other settings stay as they are). Cloudflare
-    adds defaults of its own to the setting; only the values this script sets are compared.
+  * turns on the Worker's logs with that destination, by changing only the Worker's
+    `observability` setting (its code, routes, bindings and other settings stay as they are).
+    Cloudflare adds defaults of its own to the setting (`redact_query_string` false among
+    them, which keeps query strings in the logs, as F13.3 wants); only the values this
+    script sets are compared.
 
 It prints `found`, `created` or `changed` per item and `proxy-logs: ok`, or exits 1 naming
 what Cloudflare refused. Run it again after a refusal: it only changes what still differs.
@@ -82,11 +83,10 @@ def read_dsn(path: str) -> str:
 
 
 def wanted_observability(current: dict | None) -> dict:
-    """The Worker's observability setting with its logs exported to DESTINATION and no
-    query string in them (F13.3: no query string reaches Sentry), every other value kept."""
+    """The Worker's observability setting with its logs exported to DESTINATION, every
+    other value kept (`redact_query_string` among them: query strings reach Sentry, F13.3)."""
     obs = dict(current or {})
     obs["enabled"] = True
-    obs["redact_query_string"] = True
     obs.setdefault("head_sampling_rate", 1)
     logs = dict(obs["logs"] if obs.get("logs") else {})
     logs["enabled"] = True

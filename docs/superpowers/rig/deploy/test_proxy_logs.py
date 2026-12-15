@@ -57,6 +57,9 @@ class FakeCloudflare:
         " its answer adds Cloudflare's own defaults: redact_query_string false, logs.persist"
         " true and traces {enabled false, persist true, head_sampling_rate 1} (CF_DEFAULTS); a"
         " GET afterwards shows the same",
+        "with redact_query_string false, an exported line's message is the request with its"
+        " query string, e.g. 'GET https://api-statbotics.popcornpenguins.com/v3/team_events"
+        "?event=2025nyli2&limit=100' (read from Sentry Tue 12-15 07:36 PT)",
         "with the export on, Cloudflare sends one log line 'Hello from Cloudflare 👋"
         " (statbotics-sentry-logs)' to the destination, and Sentry's server project accepts it",
     ]
@@ -66,8 +69,6 @@ class FakeCloudflare:
         " {slug, name, enabled, configuration: {type, logpushDataset, url}} (headers not shown)",
         "PATCH workers/observability/destinations/{slug} corrects a destination",
         "PATCH workers/scripts/{name}/script-settings changes only the keys given",
-        "observability.redact_query_string true is accepted and removes the query string of"
-        " the request address in the Worker's logs",
     ]
     # What Cloudflare adds to an observability setting it is given (seen Tue 12-15 07:31 PT).
     CF_DEFAULTS = {"redact_query_string": False,
@@ -242,22 +243,25 @@ class ProxyLogsTests(unittest.TestCase):
             self.run_cmd()
         self.assertEqual(e.exception.code, 1)
 
-    def test_no_query_string_reaches_sentry(self):
-        # F13.3. The live setting after the first run, as Cloudflare answered it.
-        self.fake.settings["observability"] = {
+    def test_the_live_setting_is_found_and_its_query_string_setting_left_as_it_is(self):
+        # The live setting after the first run, as Cloudflare answered it. Query strings
+        # reach Sentry (F13.3: the mirror's addresses carry no personal data and no secret).
+        live = {
             "enabled": True, "head_sampling_rate": 1, "redact_query_string": False,
             "logs": {"enabled": True, "destinations": [pl.DESTINATION], "head_sampling_rate": 1,
                      "persist": True, "invocation_logs": True},
             "traces": {"enabled": False, "persist": True, "head_sampling_rate": 1}}
-        code, out = self.run_cmd()
-        self.assertEqual(code, 0, out)
-        self.assertIn("statbotics-proxy log export: changed", out)
-        obs = self.fake.settings["observability"]
-        self.assertIs(obs["redact_query_string"], True)
-        self.assertEqual(obs["traces"], {"enabled": False, "persist": True, "head_sampling_rate": 1})
-        self.fake.calls.clear()
-        self.assertEqual(self.run_cmd()[0], 0)
-        self.assertEqual([c for c in self.fake.writes() if c[1].startswith("scripts/")], [])
+        for redact in (False, True):
+            with self.subTest(redact_query_string=redact):
+                self.fake = FakeCloudflare()
+                self.fake.settings["observability"] = copy.deepcopy(live) | {"redact_query_string": redact}
+                self.fake.destinations = [{"slug": pl.DESTINATION, "name": pl.DESTINATION, "enabled": True,
+                                           "configuration": {"url": pl.sentry_log_address(DSN)[0]}}]
+                code, out = self.run_cmd()
+                self.assertEqual(code, 0, out)
+                self.assertIn("statbotics-proxy log export: found", out)
+                self.assertEqual(self.fake.writes(), [])
+                self.assertIs(self.fake.settings["observability"]["redact_query_string"], redact)
 
     def test_the_token_appears_in_no_output(self):
         code, out = self.run_cmd()
