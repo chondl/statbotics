@@ -2,18 +2,16 @@
 
 import React, { useMemo } from "react";
 
-import { CURR_YEAR } from "../../constants";
 import TabsSection from "../shared/tabs";
-import NoteworthyMatches from "./noteworthy";
 import UpcomingMatches from "./upcoming";
 
+// The Matches page holds the Upcoming list alone (R4.8a): no tab row, and the list's help
+// button at the right of its first line. The list marks its own content drawn.
 const Tabs = ({
-  year,
   error,
   filters,
   setFilters,
 }: {
-  year: number;
   error: boolean;
   filters: { [key: string]: any };
   setFilters: (filters: { [key: string]: any }) => void;
@@ -27,23 +25,10 @@ const Tabs = ({
     ),
     [filters, setFilters]
   );
-  const MemoizedNoteworthy = useMemo(
-    () => (
-      <NoteworthyMatches
-        year={year}
-        filters={filters}
-        setFilters={(newFilters) => setFilters({ ...filters, ...newFilters })}
-      />
-    ),
-    [year, filters, setFilters]
-  );
 
-  const tabs = [
-    year === CURR_YEAR && { title: "Upcoming", content: MemoizedUpcoming, panel: "matches.upcoming" as const },
-    { title: "Noteworthy", content: MemoizedNoteworthy },
-  ].filter(Boolean);
+  const tabs = [{ title: "Upcoming", content: MemoizedUpcoming, panel: "matches.upcoming" as const }];
 
-  return <TabsSection loading={false} error={error} tabs={tabs} contentInTabs />;
+  return <TabsSection loading={false} error={error} tabs={tabs} hideLoneTab contentInTabs />;
 };
 
 export default Tabs;

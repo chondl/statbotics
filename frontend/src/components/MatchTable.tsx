@@ -25,7 +25,7 @@ export type MatchValueColumn = {
   value: (match: APIMatch) => React.ReactNode;
 };
 
-// "2026cancmp Playoff Match 4" on the Noteworthy boards.
+// "2026cancmp Playoff Match 4" on the Records match boards.
 const rawMatchTitle = (match: APIMatch) => `${match.event} ${match.display_name}`;
 
 // Column shares of the table's flexible part in the computer layout, in percent: the
@@ -360,7 +360,7 @@ const MatchTable = ({
   groups?: MatchGroup[];
   alliances?: EventAlliances | null;
   valueColumn?: MatchValueColumn | null;
-  // False where rows come from many events (Noteworthy, Upcoming): a chip there names an
+  // False where rows come from many events (the Records match boards, Upcoming): a chip there names an
   // alliance out of its event and pushes only some rows' team numbers sideways.
   showChips?: boolean;
   // True where the words around the table already say playoff: "Match 12".

@@ -20,8 +20,10 @@ const has = (panel, s) => text(panel).includes(s);
 const RP_2026 = ["Energized RP", "Supercharged RP", "Traversal RP"];
 const RP_2024 = ["Melody RP", "Ensemble RP"];
 
-test("the contract's 22 keys, the two Figures panels and the 19 Records boards each give a titled panel", () => {
-  assert.equal(HELP_PANEL_KEYS.length, 24 + 19);
+// The contract's 22 keys less the Noteworthy tab's (removed with the tab; the Records boards
+// have their own), the two Figures panels and the 19 Records boards.
+test("the contract's 21 remaining keys, the two Figures panels and the 19 Records boards each give a titled panel", () => {
+  assert.equal(HELP_PANEL_KEYS.length, 23 + 19);
   for (const key of HELP_PANEL_KEYS) {
     for (const year of [2005, 2015, 2016, 2024, 2026, 2027]) {
       for (const before of [false, true]) {
@@ -41,7 +43,6 @@ test("Auto, Teleop, Endgame and RP sections only from 2016", () => {
   assert.equal(has(getPanel("teams.insights", ctx(2016)), "**RP columns**"), true);
   assert.equal(has(getPanel("event.insights", ctx(2010)), "**RP columns**"), false);
   assert.equal(has(getPanel("match", ctx(2015)), "RP1"), false);
-  assert.equal(has(getPanel("matches.noteworthy", ctx(2015)), "Clean scores"), false);
   assert.equal(has(getPanel("event.figures", ctx(2015)), "Each bar splits"), false);
   assert.equal(has(getPanel("event.figures", ctx(2016)), "Each bar splits"), true);
   assert.equal(has(getPanel("teams.bubble", ctx(2015)), "across is EPA and up is Wins"), true);

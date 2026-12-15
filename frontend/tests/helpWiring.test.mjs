@@ -33,7 +33,6 @@ const WIRING = {
   "team.figures": "pagesContent/team/figures.tsx",
   match: "pagesContent/match/[match_id]/summary.tsx",
   "matches.upcoming": "pagesContent/matches/tabs.tsx",
-  "matches.noteworthy": "pagesContent/matches/noteworthy.tsx",
   "compare.this_year": "pagesContent/compare/tabs.tsx",
   "compare.all_time": "pagesContent/compare/tabs.tsx",
   // Each Records board names its panel in the board table; the board's title line
@@ -133,8 +132,8 @@ test("the event page's team tables set their rows per page; the Events page's ta
 });
 
 // Tables whose rows come from many events draw no alliance chips.
-test("the Noteworthy and Upcoming tabs draw no alliance chips; the team match list does", () => {
-  for (const f of ["pagesContent/matches/noteworthy.tsx", "pagesContent/matches/upcoming.tsx"]) {
+test("the Records match boards and the Upcoming list draw no alliance chips; the team match list does", () => {
+  for (const f of ["pagesContent/records/rows.tsx", "pagesContent/matches/upcoming.tsx"]) {
     assert.ok(readFileSync(join(SRC, f), "utf8").includes("showChips={false}"), `${f} draws chips`);
   }
   assert.ok(!readFileSync(join(SRC, "pagesContent/team/overview.tsx"), "utf8").includes("showChips"));

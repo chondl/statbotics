@@ -26,7 +26,6 @@ export type HelpPanelKey =
   | "team.overview"
   | "team.figures"
   | "team.summary"
-  | "matches.noteworthy"
   | "matches.upcoming"
   | "compare.this_year"
   | "compare.all_time"
@@ -81,7 +80,6 @@ export const HELP_PANEL_KEYS: HelpPanelKey[] = [
   "team.overview",
   "team.figures",
   "team.summary",
-  "matches.noteworthy",
   "matches.upcoming",
   "compare.this_year",
   "compare.all_time",
@@ -574,18 +572,6 @@ const PANELS: { [key in HelpPanelKey]: Build } = {
       "**Each match** shows its event, the alliances, the expected start in your time zone, and under Preds the predicted scores, the favorite and its chance of winning. A dot (●) after a predicted score is a bonus ranking point the alliance is more likely than not to earn.",
       "**Filters.** Country, State and District pick events by location. Comp Level picks qualification or playoff matches. Time Range keeps matches starting within the next 15 minutes to 2 hours, or All Matches.",
       "**Sort.** Max EPA puts the highest predicted alliance score first, Sum EPA the highest combined predicted score, Diff EPA the closest predicted matches. The refresh button reloads the list.",
-    ],
-  }),
-  "matches.noteworthy": ({ from2016 }) => ({
-    title: "Noteworthy Matches",
-    sections: [
-      "The season's record-setting matches. The colored score shows which alliance set it.",
-      from2016 &&
-        "**Clean scores**. Highest Clean Scores and Highest Combined Clean Scores leave out penalty points. Highest Losing Scores includes them.",
-      "**One entry per match.** Each match appears once, so the top of Highest Clean Scores is really the highest winning score.",
-      from2016 &&
-        "**Auto, Teleop and Endgame** list the highest single-alliance score in each period of the match.",
-      "**Weeks.** Pick a week to see its records. Offseason matches are ranked only under Offseason, because those events often change the rules.",
     ],
   }),
   "compare.this_year": () => ({

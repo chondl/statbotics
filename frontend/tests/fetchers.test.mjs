@@ -568,7 +568,7 @@ test("every path a fetcher builds is a declared file that exists for its season 
   const built = [paths.teamsAll(), paths.eventsAll(), paths.seasonPart(CURR, START)];
   for (const sort of ["predicted_time", "max_epa", "sum_epa", "diff_epa"]) built.push(paths.upcoming(sort));
   for (const year of [CURR, TRAILING, ...PAST]) {
-    built.push(paths.yearEvents(year), paths.noteworthy(year), paths.event(`${year}casj`));
+    built.push(paths.yearEvents(year), paths.event(`${year}casj`));
     built.push(paths.yearTeamYears(year, undefined, CURR), paths.yearTeamYears(year, 100, CURR));
     if (!teamYearIsBuilt(year, CURR)) built.push(paths.teamYear(TEAM, year));
   }

@@ -16,6 +16,13 @@ import { matchLabel } from "../../components/matchNames";
 import { CURR_YEAR } from "../../constants";
 import { APIMatch } from "../../types/api";
 import { truncate } from "../../utils";
+import {
+  NONE_FIT_TEXT,
+  NONE_SCHEDULED_LEAD,
+  NONE_SCHEDULED_LINK,
+  NONE_SCHEDULED_REST,
+  matchesView,
+} from "./matchesPage";
 
 type MatchData = {
   match: APIMatch;
@@ -104,6 +111,10 @@ const UpcomingMatches = ({
   const error = result !== null && result.status !== "ok";
   const data: MatchData | null = result?.status === "ok" ? result.data : null;
 
+  const { country, state, district, playoff, filterMatches } = actualFilters;
+  const filtered = !!(country || state || district || playoff || filterMatches);
+  const view = matchesView({ loading, filtered, count: data?.length ?? 0 });
+
   useEffect(() => {
     if (requested.current.has(key)) {
       return;
@@ -139,12 +150,21 @@ const UpcomingMatches = ({
       <FilterBar defaultFilters={defaultFilters} filters={actualFilters} setFilters={setFilters} />
       <div className="mt-8 flex flex-col gap-8">
         {!loading && <ContentDrawn />}
-        {data && data?.length > 0 && !loading ? (
+        {view === "list" && data ? (
           data.map((match) => <UpcomingMatch key={match.match.key} match={match} />)
+        ) : view === "none-scheduled" ? (
+          <div className="w-full max-w-2xl mx-auto mt-4 px-4 py-3 rounded bg-blue-50 border border-blue-200 text-gray-800">
+            <strong>{NONE_SCHEDULED_LEAD}</strong>
+            {NONE_SCHEDULED_REST}
+            <Link href="/records" className="text-blue-600 hover:text-blue-700 underline">
+              {NONE_SCHEDULED_LINK}
+            </Link>
+            .
+          </div>
         ) : (
           <div className="w-full flex-grow flex flex-col items-center justify-center">
             <div className="text-gray-700 mt-4">
-              {loading ? "Loading data, please wait..." : "No upcoming matches"}
+              {view === "loading" ? "Loading data, please wait..." : NONE_FIT_TEXT}
             </div>
           </div>
         )}
