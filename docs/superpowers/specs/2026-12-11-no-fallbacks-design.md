@@ -68,9 +68,9 @@ turns out other than expected:
 - Requests to the old data addresses have risen again by the time they are due to be deleted.
   You decide whether to wait.
 
-**What stays with you afterwards.** One choice, below:
-[who looks at Sentry](#choice-who-looks-at-sentry). The design does not depend on you
-reading Sentry's mail or passing it on.
+**What stays with you afterwards.** When Sentry mails you, you start an agent to look; it
+reads the detail from Sentry itself, so you pass nothing on. A failure left alone mails once
+and then stays quiet in Sentry until someone deals with it.
 
 ## What a visitor sees
 
@@ -137,29 +137,8 @@ the list of errors, the failure check's history and the location job's Monday ru
 has to forward a mail. Checked Mon 12-14 with the stored token: it has the rights to read
 all three and to do the setup.
 
-### Choice: who looks at Sentry
-
-Sentry's mail is the only thing in this design that pushes news of a failure to a person.
-The owner plans to ignore that mail. So without something else, a failure is recorded in
-full and then nobody looks, which is the problem this work exists to end. The mail keeps
-being sent under every option; it is free and it is the record of when Sentry noticed.
-
-| Option | Who notices, and when | What it costs |
-|---|---|---|
-| 1. Every agent session on the mirror reads Sentry first | The next time anyone starts work on the mirror. In a busy week that is the same day. In a quiet month a failure can stand for weeks | Nothing. One instruction in the repository's agent file |
-| 2. A scheduled agent reads Sentry every day | Within a day. It fixes what it can by the usual route (a pull request, then a deploy) and leaves a short report of what it found | One short agent run a day against the Claude plan, more on a day it has something to fix. Not measured |
-| 3. Both | Within a day, and sooner when a session is already at work | As option 2 |
-
-Under options 2 and 3 a visitor can still see a broken page for up to a day before an agent
-looks. Nothing here wakes an agent within minutes.
-
-**Recommended: option 3.** Option 1 alone repeats the present situation whenever nobody is
-working on the mirror, and the events season is when failures matter most.
-
-**Not known.** Whether a scheduled agent can be given the Sentry token, the Cloudflare
-token and the Google sign-in it needs to deploy a fix. If it cannot deploy, it can still
-read Sentry and open a pull request, and the fix waits for a session that can deploy. What a
-daily run costs has not been measured.
+Mail is how you hear. When a mail matters to you, you start an agent and say so; it reads
+the rest from Sentry.
 
 **The free plan's limits.** The plan allows 5,000 errors a month and sells no more; past
 that, Sentry drops new errors until the month ends. The design limits what each fault can
@@ -283,6 +262,8 @@ Then three deploys, each a normal deploy:
   late. The first deploy tests each with a deliberate error from every source.
 - **Visitor numbers are unknown,** so nobody can say how fast page errors would use the
   5,000.
+- **Mail is the only thing that pushes news of a failure to a person.** If a mail goes
+  unread, the failure stands until the next agent session looks at Sentry.
 - **While the failure check is already failing, a dead server sends no new mail.** A job that
   newly turns late still does, as a new error. Some failures stand for a long time, so this
   window is real.
