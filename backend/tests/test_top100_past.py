@@ -84,4 +84,5 @@ def test_the_trailing_publish_writes_it_versioned_in_the_index(bucket, mirror, t
     key = m.blobs[path]
     assert key.startswith(f"v2/{path}.")
     assert mirror.objects[key + ".bin"] == bucket.objects[key]
-    assert "unsettled" not in decode(bucket.objects[key])
+    # A live season's top-100 file carries its windows (F6.3).
+    assert "unsettled" in decode(bucket.objects[key])

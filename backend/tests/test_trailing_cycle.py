@@ -465,7 +465,7 @@ def test_sweep_reprocess_chain_runs_under_its_own_lock(monkeypatch):
     )
     monkeypatch.setattr(data_main, "_refresh_teams_held", lambda: ran.append("teams") or {})
 
-    def held():
+    def held(year, run):
         data_main.update_curr_year(partial=False, tba_partial=False)
         data_main.refresh_teams()
         return {"status": "success"}
@@ -820,8 +820,11 @@ def test_crash_before_chain_then_gate_still_chains(pipe, bucket, monkeypatch, tr
     assert sent == [1]
 
     # The gate, with no trailing action, schedules the chain from the flag.
+    from src import failures
+
     tasks = BackgroundTasks()
-    assert dr._schedule_chain(tasks, None) is True
+    with failures.run("tick"):
+        assert dr._schedule_chain(tasks, None) is True
     assert [t.func for t in tasks.tasks] == [dr.reset_curr_year_background]
 
 

@@ -287,6 +287,29 @@ def test_publish_rewrites_listing_only_on_change_and_keeps_changed_at(bucket, mi
     assert stored(bucket, "home/live")["changed_at"] == (later + timedelta(minutes=5)).isoformat()
 
 
+@pytest.mark.parametrize(
+    "error, kind",
+    [
+        (home.site_store.MirrorWriteError("R2 put home/live.bin failed"), "write-failed"),
+        (KeyError("start_date"), "render-failed"),
+    ],
+)
+def test_a_failed_home_publish_is_recorded_in_the_cycle_s_run_not_raised(
+    monkeypatch, failures_seen, error, kind
+):
+    from src import failures
+
+    def fails(objs, teams):
+        raise error
+
+    monkeypatch.setattr(home, "publish_home", fails)
+    objs, teams = fixture()
+    with failures.run("cycle-current", long=True) as run:
+        home.publish_home_best_effort(objs, teams)
+    assert run.failed
+    assert ("cycle-current", "fail", kind, "home") in failures_seen
+
+
 def test_stamp_checked_only_while_an_event_is_within_its_dates(bucket, mirror):
     objs, teams = fixture()
     home.publish_home(objs, teams, NOW, place, no_prev)

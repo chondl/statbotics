@@ -46,7 +46,7 @@ def trailing_publish(year: int, objs: objs_type, teams: List[Team]) -> bool:
     (writing no manifest) once the window has closed, and lets a
     ManifestReadError propagate before any upload."""
     _require_live(year)
-    rendered = storage.render_site_blobs(year, objs, teams)
+    rendered = storage.render_site_blobs(year, objs, teams, live=True)
     parquet = build_parquet_uploads(year, objs, teams)
 
     prev = storage.read_manifest()
