@@ -298,6 +298,68 @@ def test_fetch_asks_first_for_the_city_of_a_team_it_has_no_address_for(evidence_
     assert ev["tba-teams.json"]["answer"][-1] == unlisted
 
 
+def test_no_2027_event_lacks_coordinates():
+    table = json.loads((TABLES / "2027.json").read_text("utf-8"))
+    assert [k for k, e in table["events"].items() if e["lat"] is None] == []
+
+
+def test_a_correction_places_an_event_the_sources_cannot(evidence_2026, zcta):
+    corrections = {"2026isde1": (32.3215, 34.8532)}
+    table = mlt.build_table(
+        2026,
+        evidence_2026["teams-search.json"]["answer"],
+        evidence_2026["events-search.json"]["answer"],
+        evidence_2026["tba-events.json"]["answer"],
+        evidence_2026["cities-search.json"]["answers"],
+        zcta,
+        evidence_2026["tba-teams.json"]["answer"],
+        corrections=corrections,
+    )
+    assert (table["events"]["2026isde1"]["lat"], table["events"]["2026isde1"]["lng"]) == (
+        32.3215,
+        34.8532,
+    )
+
+
+def test_a_correction_never_replaces_a_place_the_sources_give(table_2026, evidence_2026, zcta):
+    table = mlt.build_table(
+        2026,
+        evidence_2026["teams-search.json"]["answer"],
+        evidence_2026["events-search.json"]["answer"],
+        evidence_2026["tba-events.json"]["answer"],
+        evidence_2026["cities-search.json"]["answers"],
+        zcta,
+        evidence_2026["tba-teams.json"]["answer"],
+        corrections={"2026cancmp": (1.0, 1.0)},
+    )
+    assert table["events"]["2026cancmp"] == table_2026["events"]["2026cancmp"]
+
+
+def test_a_correction_for_an_unknown_event_raises(evidence_2026, zcta):
+    with pytest.raises(mlt.ShapeError, match="2026nosuch"):
+        mlt.build_table(
+            2026,
+            evidence_2026["teams-search.json"]["answer"],
+            evidence_2026["events-search.json"]["answer"],
+            evidence_2026["tba-events.json"]["answer"],
+            evidence_2026["cities-search.json"]["answers"],
+            zcta,
+            evidence_2026["tba-teams.json"]["answer"],
+            corrections={"2026nosuch": (1.0, 1.0)},
+        )
+
+
+def test_corrections_file_names_each_place(tmp_path):
+    p = tmp_path / "c.json"
+    p.write_text(json.dumps({"2027": [{"key": "2027isde1", "lat": 32.0853, "lng": 34.7818,
+                                       "place": "Tel Aviv-Yafo", "why": "x"}]}))
+    assert mlt.load_corrections(2027, p) == {"2027isde1": (32.0853, 34.7818)}
+    assert mlt.load_corrections(2026, p) == {}
+    p.write_text(json.dumps({"2027": [{"key": "2027isde1", "lat": 32.0853}]}))
+    with pytest.raises(mlt.ShapeError):
+        mlt.load_corrections(2027, p)
+
+
 def test_live_years_follow_curr_year(tmp_path):
     p = tmp_path / "constants.py"
     p.write_text("PROD = False\nCURR_YEAR = 2027\n")

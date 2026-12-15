@@ -36,7 +36,13 @@ from src.google.parquet import build_parquet_uploads, write_parquet
 from src.google.snapshot import Absent, Loaded, Unreadable, read_snapshot, write_snapshot
 from src.google.store_calls import read_tables, subject_of
 from src.google.storage import publish_team_artifacts, render_site_blobs
-from src.google.storage import _read_prev_manifest, update_manifest
+from src.google.publish import plan_uploads
+from src.google.storage import (
+    _read_prev_manifest,
+    current_season_upcoming,
+    update_manifest,
+    upload_plan,
+)
 from src.google.storage import write_objs as write_objs_storage
 from src.google.trailing_publish import (
     chain_pending_now,
@@ -862,6 +868,7 @@ def _close_trailing_year_held() -> Dict[str, Any]:
 
         def clear(m: Any) -> None:
             m.trailing_year = None
+            m.trailing_windows = {}
             # The past-year render above built every file of the season (a
             # builder that raises stops it), and none is built again: the
             # season's paths leave the index's render_failed list.
@@ -869,7 +876,18 @@ def _close_trailing_year_held() -> Dict[str, Any]:
             dropped.update(gone)
             m.render_failed = sorted(set(m.render_failed) - gone)
 
-        chain = update_manifest(clear).chain_pending
+        # The Upcoming files lose the retired season's matches in the same
+        # manifest write (leftover 5.2): the current season's alone, read from
+        # its published files.
+        prev = _read_prev_manifest()
+        upcoming = plan_uploads(current_season_upcoming(prev), prev, "")
+        upload_plan(upcoming)
+
+        def close(m: Any) -> None:
+            upcoming.apply(m)
+            clear(m)
+
+        chain = update_manifest(close).chain_pending
         for path in sorted(dropped):
             failures.current().clear("render-failed", subject_of(path))
     except Exception as e:
