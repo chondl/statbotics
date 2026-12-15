@@ -119,6 +119,43 @@ def test_the_fallback_pattern_finds_the_wordings_it_must():
         assert FALLBACK_TO_SITE_API.search(_flat(text)), text
 
 
+MAKEFILE = REPO / "docs" / "superpowers" / "rig" / "deploy" / "Makefile"
+MAKE_DOCUMENTS = (
+    "docs/superpowers/rig/deploy/DEPLOY.md",
+    "docs/superpowers/rig/DATA-REFRESH.md",
+    "backend/CLAUDE.md",
+)
+# Targets the seeing ship removed; a document naming one sends a reader to a
+# command that no longer exists.
+REMOVED_TARGETS = ("mirror-env", "mirror-copy", "job-mirror-check")
+MAKE_COMMAND = re.compile(r"(?:`|^|\$ |&& |\b[A-Z][A-Z0-9_]*=\S* )make ([a-z][a-z0-9-]*)")
+
+
+def _make_targets() -> set[str]:
+    return set(re.findall(r"^([a-zA-Z][a-zA-Z0-9_-]*):", MAKEFILE.read_text(), re.M))
+
+
+def test_no_document_names_a_removed_make_target():
+    known = _make_targets()
+    found = []
+    for rel in MAKE_DOCUMENTS:
+        text = _flat((REPO / rel).read_text())
+        found += [f"{rel}: {name}" for name in REMOVED_TARGETS if re.search(rf"\b{name}\b", text)]
+        found += [f"{rel}: make {name}" for name in sorted(set(MAKE_COMMAND.findall(text)) - known)]
+    assert found == []
+
+
+def test_the_make_command_pattern_finds_the_wordings_it_must():
+    for text, name in (
+        ("run `make mirror-copy` first", "mirror-copy"),
+        ("$ make ship-check", "ship-check"),
+        ("make reprocess-year YEAR=2025", "reprocess-year"),
+        ("cd x && make info", "info"),
+        ("`MIN=30 make pipeline-errors` lists", "pipeline-errors"),
+    ):
+        assert MAKE_COMMAND.findall(text) == [name], text
+
+
 def test_tba_key_appears_in_no_document():
     named = [str(d.relative_to(REPO)) for d in _documents() if re.search(r"\bTBA_KEY\b", d.read_text())]
     assert named == []

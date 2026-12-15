@@ -135,7 +135,7 @@ Results are then published to GCS via `src/google/`: Parquet tables per year (`p
 Use `trailing.is_live_year(year)`, not `year == CURR_YEAR`, for behaviour an ongoing event needs; the comment block at the top of `src/data/trailing.py` classifies every `CURR_YEAR` use.
 
 **Entry points** in `src/data/main.py`:
-- `update_curr_year(partial=True)` — incremental update, resuming from the state snapshot. It refuses to run when the snapshot is unreadable rather than publishing near-empty artifacts over good ones.
+- `update_curr_year(partial=True)` — incremental update, resuming from the state snapshot (`read_snapshot` answers `Absent`, `Unreadable`, `Refused` or `Loaded`). It runs only from a loaded snapshot, never from empty objects that would publish near-empty files over good ones: an unreadable snapshot fails the run (`snapshot-unreadable`, and the next cycle tries again); an absent or refused one is a note (`snapshot-absent`, `snapshot-refused`), and the gate starts a full cycle that writes a new one. A trailing cycle does the same, escalating to a full trailing cycle itself.
 - `update_curr_year(partial=False)` / `reset_all_years()` — full recompute from scratch.
 - `update_trailing_year(full)` — one trailing cycle; `close_trailing_year()` — window close, which retires the trailing year into a past year after the window closes. The gate (`GET /v3/site/update_curr_year`, `src/data/router.py` `trailing_gate_action`) schedules both; see [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §3.
 - `reprocess_year(year)` — one past year (the sweep and `make reprocess-year`); for a live trailing year it runs a full trailing cycle instead.
@@ -269,7 +269,8 @@ and does not advance a year epoch.
 
 ## TBA API (`src/tba/`)
 
-- `main.py` — `get_tba()` wraps TBA HTTP calls with etag support and a local pickle cache (`cache/` dir).
+- `main.py` — `get_tba()` wraps TBA HTTP calls with etag support and a local pickle cache (`cache/` dir). Every answer is read for what it says (`read_answer`): data, a 304, "no such thing" (a 404), or a fault raised — `TBAUnavailable` (5xx, a timeout, no answer: note `tba-unavailable`), `TBALimited` (429: note `tba-limited`), `TBARejected` (401, 403: failure `tba-rejected`), `TBAUnreadable` (anything else: failure `tba-unreadable`). A read that is not answered leaves its decision as it was (the previous inclusion, the stored rankings or alliances); `record` writes the fault to the run in progress and `answered` does both. A readable answer clears its event's `tba-unreadable`.
+- `evidence.py` — an unreadable answer is kept in the private bucket as `evidence/tba/{day}/{path}.{sha256 first 12}.json` (status, body, four headers, never the request's); a body that is not JSON or is over 1 MB is not kept (note `evidence-refused`). The blob collection deletes evidence of a closed season.
 - `read_tba.py` — higher-level functions that call `get_tba()` and return typed objects.
 - `breakdown.py` — game-specific score breakdown parsing (see above).
 - The TBA key is the setting `TBA_AUTH_KEY`, read through `src/settings.py`.
@@ -317,9 +318,10 @@ Containment lives in `src/data/epa/agg.py` — see the
 > for offseason events.
 
 Verify isolation with
-`PYTHONPATH=. PROD=True GCS_BUCKET=statbotics-staging-site poetry run python
+`PYTHONPATH=. PROD=False GCS_BUCKET=statbotics-staging-site poetry run python
 scripts/verify_offseason_isolation.py 2025 2026` (every TeamYear rating field
-must be bit-identical), and prediction quality with
+must be bit-identical; it only reads, so it runs in local mode against the
+production bucket), and prediction quality with
 `python -m src.models.backtest 2025 2026`.
 
 ### Offseason quality filters re-run every cycle
@@ -411,9 +413,13 @@ See `src/data/CLAUDE.md` for the query and instructions.
 half (`norcal` / `socal`), each California district event's half, and every
 event's coordinates. Sources: FIRST's team and event search
 (`es02.firstinspires.org/{teams,events}/_search`, no key, undocumented),
-TBA's `/events/{year}` (`TBA_AUTH_KEY`), and the Census 2020 ZCTA table
-checked in at `scripts/data/ca_zcta_2020.csv` (remade by
-`scripts/make_ca_zcta_table.py`). The answers it read go to
+TBA's `/events/{year}` and `/district/{year}ca/teams` (`TBA_AUTH_KEY`), and
+the Census 2020 ZCTA table checked in at `scripts/data/ca_zcta_2020.csv`
+(remade by `scripts/make_ca_zcta_table.py`). An event FIRST does not list is
+placed by the city TBA gives; a California district team FIRST has no
+address for is placed by its TBA city the same way (the half of FIRST's
+teams registered in that city), and a team neither places fails the builder
+(`Unplaced`, naming it) with nothing written. The answers it read go to
 `src/data/locations/evidence/{year}/`; `--from-evidence` remakes a table
 without fetching, and the tests check the committed tables equal that remake
 byte for byte. An answer of an unknown shape raises `ShapeError` and nothing
@@ -538,8 +544,9 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   reads `display_name` and `display_status_str`.
 - **The alliance list is stored on the event** (`Event.alliances`, TBA's order,
   number = list position) and carried across cycles that do not re-read it.
-  `read_tba.get_event_alliances` answers `True` for "keep what you have" (a 304 or
-  an unreadable answer), else the list or `None`. TBA's partial list during
+  `read_tba.get_event_alliances` answers `True` for "keep what you have" (a 304, a
+  404 or an answer that cannot be read), else the list or `None`; when TBA does
+  not answer readably it raises, and the caller keeps the stored list. TBA's partial list during
   selection has only `picks`; 2026isios kept no `name` even after the event.
 - **Partial cycles read an active event's rankings and alliances before the
   matches shortcut**, and apply them even when matches are unchanged. Skipping on

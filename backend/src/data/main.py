@@ -204,8 +204,9 @@ def process_year(
     # outputs (snapshot / storage / parquet) are written. Never raises.
     tba_cache.persist()
 
-    # Health checks over the year's in-memory objects (item 17). Never
-    # raises; failures log HEALTH FAIL and show in /info INVARIANTS.
+    # Health checks over the year's in-memory objects (item 17): a failing
+    # check logs HEALTH FAIL and records health-check-failed with the season
+    # in this run; a check that raises fails the run.
     run_invariants(objs, year_num)
 
     return teams, objs

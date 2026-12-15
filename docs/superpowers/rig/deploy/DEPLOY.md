@@ -296,11 +296,13 @@ file (`hist/{e}/team_years/Y.limit=100.metric=epa`, the first view of its Teams
 page) and the season's icon sheets and sheet indexes at their fixed addresses
 (`icon_sheets/Y/…`). `make update-icons` writes the live seasons' sheets.
 
-**What a reprocess job holds.** `make reprocess-year` gives the job exactly the
+**What a reprocess job holds.** `make reprocess-year` gives the job the
 settings `python3 -m src.settings --list job` names: `PROD`, `GCS_BUCKET`,
 `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_PRIVATE_BUCKET` and `SENTRY_DSN` as plain
-settings, and `TBA_AUTH_KEY` and the R2 key pair from Secret Manager. It asks
-the server nothing, so it starts while the server is busy with a rebuild.
+settings, and `TBA_AUTH_KEY` and the R2 key pair from Secret Manager; and, like
+`make sentry-test`, `RELEASE_COMMIT` (the checkout's commit), which every Sentry
+report from the job carries. It asks the server nothing, so it starts while the
+server is busy with a rebuild.
 
 **After a rebuild, `make check-prepared`.** It makes read-only requests at the data
 address and exits 0 only when every file this build's pages read is there: the
@@ -391,9 +393,13 @@ Component **contracts** — swap any implementation that satisfies these:
 1. **Backend container.** FastAPI via `gunicorn -k uvicorn.workers.UvicornWorker
    main:app` on `$PORT`. Serves `/v3` (REST), `/v3/site` (frontend-shaped +
    writes blobs), `/v3/data/*` (ETL triggers). Needs TBA egress, **≥2 GiB RAM**
-   (8Gi in practice). Env: `PROD=True`, `GCS_BUCKET`, `TBA_AUTH_KEY`,
-   `API_BACKEND=duckdb`, `BACKEND_URL` (the service's own public URL — the data
-   router calls back through it).
+   (8Gi in practice). Env: every name in `backend/src/settings.py`
+   `REQUIRED_SERVICE` — `PROD=True`, `GCS_BUCKET`, `TBA_AUTH_KEY`, the four
+   `R2_*` settings of the site bucket, `R2_PRIVATE_BUCKET`, `SENTRY_DSN`,
+   `RELEASE_COMMIT` and `BACKEND_URL` (the service's own public URL — the data
+   router calls back through it). The start command
+   (`python3 -m src.settings --check server`) exits before gunicorn when one is
+   missing.
 2. **Relational DB — NONE.** Deleted 2026-07-27. The blob store below is the
    entire datastore; there is no second source of truth to keep in sync.
 3. **Blob store.** Public-read, S3-compatible. Backend writes with
@@ -441,7 +447,7 @@ page, list, and API after each cycle.
 | Relational DB | **none** | Deleted 2026-07-27. Final `pg_dump` archived at `gs://statbotics-staging-db-final-export/` (private). |
 | Blob store | **GCS** bucket `statbotics-staging-site` | uniform access, `allUsers:objectViewer`, CORS for the site's origin. **World-readable — never put dumps or private data here.** |
 | Seed / stand-up | **Cloud Run job** `statbotics-seed` (created on demand by `deploy.sh seed`) | db-less: `reset_all_years` + `refresh_teams` + a trailing partial cycle. See also [historical-backfill.md](../../deliverables/historical-backfill.md). |
-| Static site | **Cloudflare** assets-only Worker `statbotics-site` (`frontend/wrangler.toml`: no `main`, assets from `./out`, `html_handling = "auto-trailing-slash"`, `not_found_handling = "404-page"`) | Built and uploaded by `make ship` (`ship-site`: `export-site` with `BACKEND_URL=https://api-statbotics.popcornpenguins.com/v3/site`, `BUCKET_URL=https://data-statbotics.popcornpenguins.com`, `PROD=True`; then `wrangler deploy --name statbotics-site --domain preview-statbotics.popcornpenguins.com`). The site's address reaches it through the Worker route `statbotics.popcornpenguins.com/*` (§10). |
+| Static site | **Cloudflare** assets-only Worker `statbotics-site` (`frontend/wrangler.toml`: no `main`, assets from `./out`, `html_handling = "auto-trailing-slash"`, `not_found_handling = "404-page"`) | Built and uploaded by `make ship` (`ship-site`: `export-site` with `BACKEND_URL=https://api-statbotics.popcornpenguins.com/v3/site`, `BUCKET_URL=https://data-statbotics.popcornpenguins.com`, `PROD=True`, `RELEASE_COMMIT` (the release), `SENTRY_DSN` (`SENTRY_DSN_PAGES` of [ship.env](ship.env)) and `SENTRY_REPORT_SHARE`, without any of which the export refuses to build; then `wrangler deploy --name statbotics-site --domain preview-statbotics.popcornpenguins.com`). The site's address reaches it through the Worker route `statbotics.popcornpenguins.com/*` (§10). |
 | (the way back) | **Cloud Run** `statbotics-web-pp`, the site's server | Unused while the route points at `statbotics-site`; keeps its last image (a `next start` server reading the old prepared-file address) as the way back, `make site-route-back`. `make ship` no longer builds or rolls it. (`statbotics-web`, the old iterativerefinement frontend, was deleted 2026-08-29.) |
 | Edge blob store | **Cloudflare R2** bucket `statbotics-site`, custom domain `data-statbotics.popcornpenguins.com` (no Worker route) | Every site-read object is also written there as key + `.bin`, plus the index `manifest.bin` (backend `src/google/site_store.py`). The server and its jobs require `R2_ACCOUNT_ID`, `R2_BUCKET` and the key pair below (`src/settings.py`); there is no mode without them. See [DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files). |
 | Private bucket | **Cloudflare R2** bucket `statbotics-private`, no public address, no custom domain | The failure record (`failures/{source}.json`, `failures/_started.json`, `failures/pause.json`, `failures/_alerted.json`), TBA's answers kept as evidence (`evidence/tba/…`) and, from the seeing ship, the build archive (`site-builds/`, §10). Created by `make private-bucket` (prints `exists` or `created`). The server reaches it with its R2 key and the setting `R2_PRIVATE_BUCKET`, which the roll sets; `make private-bucket-check` puts, reads and deletes `failures/_probe.json` with that key. The rig reaches it with the Cloudflare token (`r2_api.py`). |
@@ -449,6 +455,18 @@ page, list, and API after each cycle.
 | CDN/DNS/TLS | **Cloudflare**, in **two accounts** — PRIMARY zone `popcornpenguins.com` (`deploy.sh dns-pp`, plus `make site-route` for the site's address) and legacy zone `iterativerefinement.com` (`deploy.sh dns-legacy`) | PRIMARY routes: `statbotics.popcornpenguins.com/*` → `statbotics-site` (or `statbotics-proxy` on the way back); `api-statbotics.popcornpenguins.com/*` → `statbotics-proxy`, which rewrites Host to the `*.run.app` origin; `blobs-statbotics.popcornpenguins.com/*` → `statbotics-blob-proxy` over Google's storage, kept for old open tabs and other readers. `preview-statbotics…` is the custom domain of `statbotics-site`; `data-statbotics…` is the custom domain of the R2 bucket. Edge TLS throughout. Legacy worker 301s the site's legacy hostname to the primary (path+query preserved; `REDIRECT_STATUS=302` env overrides for a staged cutover) and still proxies the legacy api hostname; the legacy blob worker still proxies the bucket. run.app hosts are stable across revisions, so redeploys need no DNS change. |
 | Secrets | **Secret Manager** `tba-auth-key`, `r2-access-key-id`, `r2-secret-access-key` | compute SA granted `secretAccessor`. The R2 pair comes from `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the operator's environment (`./deploy.sh secrets`). `db-password` was deleted with Cloud SQL on 2026-07-27. |
 | Images | **Artifact Registry** repo `statbotics` | built by Cloud Build |
+
+**The server's settings** (`backend/src/settings.py`). The service must hold
+every name of `REQUIRED_SERVICE` (`python3 -m src.settings --check server` in
+the image's start command refuses otherwise); a reprocess job those of
+`REQUIRED_JOB` (the same without `BACKEND_URL` and `RELEASE_COMMIT`). The roll
+sets `RELEASE_COMMIT`, `SENTRY_DSN` and `R2_PRIVATE_BUCKET` (`--list roll`);
+the others the service keeps from before (`--list service`, read by the ship's
+`settings-check`). Tunables have defaults that hold in production, and nothing
+sets them: `DUCKDB_SYNC_TTL` (30 s), `TBA_CACHE_DIR` (`/tmp/tba-cache`),
+`REFRESH_TBA` (empty; `1` bypasses the TBA cache manifest, as `make
+reprocess-year REFRESH_TBA=1` does), `SENTRY_ERRORS_PER_DAY` (10, the route-error
+cap) and `PUBLISH_READ_RETRY_S` (`5,10,20`).
 
 First-time stand-up order (`deploy.sh all`): `apis → bucket → secrets → images →
 backend → seed → frontend → scheduler → dns-pp → dns-legacy`. The `sql` step no longer

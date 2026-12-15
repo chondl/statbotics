@@ -231,7 +231,9 @@ A **trailing cycle** (`update_trailing_year` in
 semantics: an event with no matches is Upcoming, one with matches but not
 finished is Ongoing, and both stay in `events/Y`. A full trailing cycle
 fetches TBA fresh (`cache=False`); a partial one resumes from the trailing
-snapshot (and escalates to full if it is unreadable). The cycle then:
+snapshot: an absent or refused one is noted and the cycle escalates to full;
+an unreadable one fails the run (`snapshot-unreadable`) and the next tick
+tries again. The cycle then:
 
 1. runs the **trailing publish**: site blobs and Parquet as versioned `v2/`
    objects in one manifest write; unchanged paths upload nothing. The

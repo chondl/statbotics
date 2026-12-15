@@ -69,9 +69,11 @@ Health: `curl https://api-statbotics.popcornpenguins.com/info`.
   constructs no engine or session and serves `/v3`+`/v3/site` purely from
   Parquet + the snapshot — unconditionally. The `DISABLE_DB` flag that used to
   select this was deleted on 2026-07-27 once it had exactly one legal value;
-  don't reintroduce it. Health signal: `/info` shows `SEED_INCOMPLETE: false`
-  when the historical Parquet backfill is intact (it is: 144 objects, 24 years ×
-  6 tables), alongside `PUBLISH_SKIPPED` and `PARTIAL_SKIPPED`.
+  don't reintroduce it. Health signal: the failure check (`make failure-check`,
+  [DATA-REFRESH.md §9](DATA-REFRESH.md#9-how-failures-are-seen)) answers 200; a
+  cycle that finds no prior seasons' `team_years` Parquet to seed EPA from
+  records `read-failed` for its season (the historical Parquet backfill is
+  intact: 144 objects, 24 years × 6 tables).
 
 ## Historical Parquet + hist blobs (pipeline-owned)
 
