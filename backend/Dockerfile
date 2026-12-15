@@ -20,8 +20,9 @@ COPY . .
 # prod's data service (structurally single-writer); -t 1200 covers long ETL runs.
 # The settings check (standard library) runs first: a revision missing a setting
 # exits 1 naming it before gunicorn starts, so it never listens (F5.2).
-# tests/test_startup.py runs this line.
+# tests/test_startup.py runs this line. The worker class (src/serving.py) is
+# uvicorn's, stamping when each request was read for the API latency lines.
 ENV PORT=8080
 CMD python3 -m src.settings --check server && \
-    exec gunicorn -w 1 -t 1200 -k uvicorn.workers.UvicornWorker \
+    exec gunicorn -w 1 -t 1200 -k src.serving.Worker \
     --bind :$PORT main:app

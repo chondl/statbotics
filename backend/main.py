@@ -19,7 +19,7 @@ from src.data.router import (
     data_router as data_data_router,
     site_router as data_site_router,
 )
-from src.failures import sentry
+from src.failures import api_lines, sentry
 from src.failures.route import router as failure_router
 from src.site.router import router as site_router
 
@@ -92,6 +92,23 @@ if not PROD:
             return HTMLResponse(profiler.output_html())
         else:
             return await call_next(request)
+
+
+# Added last, so it is the outermost of the app's middleware: every request's
+# time and answer, counted for the API latency lines (src/failures/api_lines.py).
+app.add_middleware(api_lines.ApiLatency)
+
+
+@app.on_event("startup")
+async def start_api_lines() -> None:
+    """The event loop's heartbeat and the stall watchdog."""
+    api_lines.start()
+
+
+@app.on_event("shutdown")
+async def stop_api_lines() -> None:
+    """A clean shutdown sends the open interval's summary lines."""
+    await api_lines.shutdown()
 
 
 router = APIRouter()

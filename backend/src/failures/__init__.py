@@ -37,6 +37,11 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
 from src.failures import figures, run_lines, sentry
+from src.failures import open_runs
+
+# The API's leading indicator (src/failures/api_lines.py), a note recorded
+# outside any run (``record_note``) against the source ``api``.
+API_TRENDS = ("api-slow",)
 
 KINDS_FAILURE = (
     "read-failed",
@@ -57,7 +62,7 @@ KINDS_NOTE = (
     "tba-limited",
     "evidence-refused",
     "health-check-noted",
-) + run_lines.TRENDS
+) + run_lines.TRENDS + API_TRENDS
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
 
 # A failure's Sentry title (the report rule, DEPLOY.md "What a report says"):
@@ -124,6 +129,8 @@ NOTE_TITLES = {
         "Collection backlog",
         f"{run_lines.COLLECTION_BACKLOG:,} objects or more were found to delete",
     ),
+    # api_lines.NOTE_P90_S; a test keeps the two equal.
+    "api-slow": ("API slow", "90% of requests took over 5 s in five minutes"),
 }
 
 
@@ -181,6 +188,7 @@ NOTE_DROP = {
     "tba-limited": timedelta(days=7),
     "health-check-noted": timedelta(days=7),
     **{kind: timedelta(days=7) for kind in run_lines.TRENDS},
+    **{kind: timedelta(days=7) for kind in API_TRENDS},
 }
 # What started a run, for its run lines: the request's
 # ``X-Statbotics-Trigger`` (the server calling itself: ``tick``, ``chain``),
@@ -1007,6 +1015,7 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         yield outer
         return
     r = Run(source, long, season)
+    open_runs.opened(id(r), source, r.id)
     for hook in OPEN_HOOKS:
         hook(r)
     _emit(r._start_line, flush=long)
@@ -1055,6 +1064,7 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
     finally:
         _local.run = None
         progress.stop()
+        open_runs.closed(id(r))
         figures.close_store_figures(r._store)
         _emit(lambda: r._finish_line(stopped_by), flush=True)
 
@@ -1161,6 +1171,34 @@ def skipped(source: str, reason: str = "pipeline-busy") -> None:
         )
 
     _emit(line, flush=True)
+
+
+def record_note(source: str, kind: str) -> None:
+    """A note recorded outside any run: the API's leading indicator
+    ``api-slow`` (the API latency lines design), written to its source's
+    record as a run's note is (merged, kept NOTE_DROP after it last occurred)
+    and, like a run's leading indicator, a Sentry log line titled by the
+    report rule only when the record did not already hold it (sent once
+    while it stands). Never a failure. A record that cannot be written
+    raises (``RecordUnwritable``)."""
+    if source not in SOURCES:
+        raise KeyError(f"unknown source: {source}")
+    _check(kind, KINDS_NOTE, None)
+    _observe(source, "note", kind, None)
+    at = now()
+    t = iso(at)
+    standing: List[bool] = []
+
+    def apply(current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        obj = current or _blank(source)
+        standing[:] = [any(e["kind"] == kind and e["subject"] is None and _note_kept(e, at) for e in obj["notes"])]
+        _merge(obj["notes"], {"kind": kind, "subject": None, "first": t, "last": t, "count": 1})
+        obj["notes"] = [e for e in obj["notes"] if _note_kept(e, at)]
+        return obj
+
+    _write(_key(source), lambda raw: _parse_record(raw, source), apply)
+    if not standing[0]:
+        sentry.log(note_title(source, kind), part="server", source=source, kind=kind)
 
 
 def _unwritable_on_error(write: Callable[[], None]) -> None:

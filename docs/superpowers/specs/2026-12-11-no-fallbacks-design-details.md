@@ -55,6 +55,7 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `evidence-refused` | an unreadable answer was not kept as evidence (not JSON, or over 1 MB) | note |
 | `run-failed` | an exception no code caught left the run; the subject is the run's season when it has one | failure |
 | `run-slow`, `memory-high`, `store-retrying`, `collection-backlog` | a run crossed a leading indicator's threshold ([the run lines design](2026-12-15-pipeline-run-lines-design.md), "Leading indicators"); its log line is sent once while the note stands | note, dropped after 7 days |
+| `api-slow` | in a five-minute interval the public API's 90th percentile was over 5 s, with at least 10 requests ([the API latency lines design](2026-12-15-api-latency-lines-design.md), "The leading indicator `api-slow`"); recorded against the source `api`, outside any run; its log line is sent once while the note stands | note, dropped after 7 days |
 
 Every failure's Sentry title comes from `failures.TITLES` and every leading indicator's note's log
 line from `failures.NOTE_TITLES` (the report rule, DEPLOY.md "What a report says"); a test
