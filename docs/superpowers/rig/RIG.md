@@ -163,34 +163,26 @@ sizing uses THESE numbers.
 points it at any environment; non-zero exit on any failure.
 
 ```bash
-python3 /Users/chondl/learn/statbotics/docs/superpowers/rig/smoke/smoke.py \
-  --base-url http://127.0.0.1:8000 --data-url http://127.0.0.1:8001 \
-  --gcs http://localhost:4443 --bucket site_dev_v1 --year 2026 [--run-update]
+python3 docs/superpowers/rig/smoke/smoke.py \
+  --base-url https://api-statbotics.popcornpenguins.com \
+  --data-url https://data-statbotics.popcornpenguins.com \
+  [--year 2027] [--run-update]
 ```
 
-(All flags default to the values above, so bare `python3 smoke.py` works.)
+`--base-url` (the server) and `--data-url` (the data address the pages read) are
+required; `--year` defaults to `CURR_YEAR`. `make smoke` runs it inside `make ship`.
 
 Checks: (1) liveness `/` + `/info`; (2) API reads `/v3/team/254` (team==254 + EPA
-fields), `/v3/site/team_years/{year}` non-empty — served by DuckDB over Parquet;
-(3) blob reads `teams/all`,
-`team_years/{year}`, one discovered `event/{key}` — fetched, zlib-decompressed,
-parsed, non-trivial; (4) consistency probe — a sampled team's EPA in an
-`event/{key}` blob equals the same team_event EPA from the site API
-(and `team_years` blob == API) within 0.5 pt; (5) `--run-update` triggers a cycle
-on the data server and asserts the publish landed via EITHER path:
-
-- **legacy**: `team_years/{year}` blob generation advanced, OR
-- **manifest**: `manifest.json` exists and advanced (object generation changed,
-  its bytes changed, or it appeared for the first time).
-
-The manifest path exists because Track 2's copy-on-write publishing
-intentionally stops re-uploading unchanged blobs each cycle — only the manifest
-advances, and check 5 must not fail on that. Both branches are verified: the
-legacy branch via live cycles, the manifest branch via fake-gcs object
-simulation (generation + content change detection; first appearance counts as
-an advance). Still stdlib-only and fully env-parametrized.
-
-Current result against the rig: **10/10 pass** (incl. `--run-update`).
+fields) and `/v3/team_years?year=Y` non-empty, served by DuckDB over Parquet;
+(3) file reads at the data address: the index `manifest.bin`, `teams/all`,
+`team_years/{year}` and one `event/{key}`, each resolved through the index as the
+pages resolve it (a live year by the index's `blobs`, any other year under its
+year epoch `hist/{e}/`), zlib-decompressed and parsed; a path the index lacks or a
+file that does not answer fails; (4) consistency probe: a sampled team's EPA in
+the `event/{key}` file equals `/v3/team_events?event=KEY`, and `team_years/{year}`
+equals `/v3/team_years?year=Y`, within 0.5 pt; (5) `--run-update` calls
+`GET /v3/data/update_curr_year` on the server and asserts the index changed. It
+reads no page route of the server and no copy in Google's storage.
 
 **Consistency-probe note (important for Track 1).** The literal repro in spec
 2.4.1 — "for an upcoming event with no matches, event EPA == year EPA" — cannot
