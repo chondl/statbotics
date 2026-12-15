@@ -32,6 +32,7 @@ from src.data.locations import event_place, load_locations
 from src.data.utils import objs_type
 from src.db.models import Event, Match, Team, TeamEvent
 from src.google import site_store
+from src.site.event import PlaceLookup, coordinates
 from src.site.freshness import season_windows
 from src.types.enums import CompLevel, EventType, MatchStatus
 
@@ -48,8 +49,6 @@ TOP_PROJECTED = 10
 LAST_TOP = 5
 RECENT = 3
 UPCOMING = 3
-
-PlaceLookup = Callable[[str], Optional[Tuple[float, float, Optional[str]]]]
 
 
 def _now(now: Optional[datetime]) -> datetime:
@@ -117,7 +116,6 @@ def _places(year: int) -> PlaceLookup:
 def _event_entry(
     e: Event, teams: List[List[Any]], place: PlaceLookup
 ) -> Dict[str, Any]:
-    where = place(e.key)
     return {
         "name": e.name,
         "city": getattr(e, "city", None),
@@ -129,8 +127,7 @@ def _event_entry(
         "timezone": getattr(e, "timezone", None),
         "type": _enum(e.type),
         "week": e.week,
-        "lat": where[0] if where else None,
-        "lng": where[1] if where else None,
+        **coordinates(place, e.key),
         "video": e.video,
         "teams": teams,
     }

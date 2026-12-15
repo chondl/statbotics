@@ -34,6 +34,7 @@ from src.google.store_calls import read_tables, record
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
 from src.site.event import _read_all_events, _read_event, _read_events
 from src.site.freshness import event_window, season_windows
+from src.site.home import _places
 from src.types.enums import EventType
 from src.site.noteworthy import (
     UPCOMING_LIMIT,
@@ -573,9 +574,10 @@ def write_objs(
     all_events = read_tables("events/all", get_events_db)
     out.one("events/all", lambda: _read_all_events(all_events))
 
-    # events/{CURR_YEAR}
+    # events/{CURR_YEAR}, with each event's coordinates for the Events page
+    # (only the current season's: past files keep their bytes)
     events = list(objs[2].values())
-    out.one(f"events/{year}", lambda: _read_events(year_obj, events))
+    out.one(f"events/{year}", lambda: _read_events(year_obj, events, place=_places(year)))
 
     # event/{event.key}
     event_to_matches = defaultdict(list)
