@@ -8,6 +8,9 @@ export type ManifestJson = {
   hist_epoch?: number;
   hist_epochs?: { [year: string]: number };
   trailing_year?: number | null;
+  // The window [from, until) in ms of each trailing-season event whose window has not
+  // ended, while the trailing season is live (leftover 5.2).
+  trailing_windows?: { [eventKey: string]: [number, number] };
   chain_pending?: boolean;
   blobs?: { [logicalPath: string]: string };
   team_parts?: { [start: string]: string };
