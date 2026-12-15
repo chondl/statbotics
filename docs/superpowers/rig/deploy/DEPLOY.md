@@ -407,8 +407,11 @@ settled event (it prints the `cf-cache-status` of a repeated 404), the top-100
 file of every past and trailing season, and each sheet index and sheet of every
 season with icon files. A sheet index is read twice, the copy Cloudflare serves and
 R2's own past the cache, and the sheet each copy names is asked for past the cache, so
-a cached index or image does not hide a sheet R2 no longer holds. It prints one line
-per miss.
+a cached index or image does not hide a sheet R2 no longer holds. Every file a page
+judges by its own windows must carry them (`unsettled`): the home files and, for each
+live season, the season list, the top-100 file, the season parts, the Noteworthy file
+and the sampled team-year files; a page reads such a file without them as missing. It
+prints one line per miss.
 
 Before a deploy that changes how the manifest is written, take
 `make manifest-backup` (copies `manifest.json` to

@@ -147,15 +147,27 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
 
 - A file's **unsettled windows** say when its data can change. An event file's window is
   its own dates, from 14 h before its start date to 84 h after its end date (UTC); a
-  missing or malformed date counts as fresh. The current season's top-100 file, season
-  list, season parts and the two home files hold their windows in an `unsettled` field;
-  one without it is missing data (`LACKS_WINDOWS` in `store.ts`), neither stored nor
-  drawn, and so is a season's event list without its `events`.
-  `team/{n}` takes its season part's windows on the current-season team page and is
-  settled everywhere else. A season's event list `events/{year}` takes the merged windows
-  of the events it holds (`seasonWindows`). Upcoming Matches and the current season's
-  Noteworthy hold no windows and are always fresh. Every other file (`teams/all`,
-  `events/all`, everything of a past season) is settled.
+  missing or malformed date counts as fresh. Files that hold their windows in an
+  `unsettled` field: the current season's season parts and the two home files, and the
+  **season files** of every season (`SEASON_FILE` in `store.ts`): the season list
+  `team_years/{year}` and its top-100 file (the windows of the events that can change
+  them, as the backend decides; the pages read whatever windows the file carries and
+  assume none), a team's season `team/{n}/{year}` (the windows
+  of the team's own events) and Noteworthy `noteworthy_matches/{year}` (those of the
+  events its boards are drawn from, every event but offseason ones). The backend writes
+  them while the file's season is live and never into a past season's file. One rule,
+  with no special case for the current season: a live season's file without windows is
+  missing data (`LACKS_WINDOWS`), neither stored nor drawn, and so is a season's event
+  list without its `events`; a season file without them that the index names past
+  (neither the current season nor its `trailing_year`) is recorded settled
+  (`unsettled: []`, `recordPast`). So a trailing team page whose windows are all closed is
+  drawn from its stored copy at once, and one with an open window (an offseason event)
+  is read fresh. A stored copy without windows is one this rule never kept (written
+  before it): it is read again. `team/{n}` takes its season part's windows on the
+  current-season team page and is settled everywhere else. A season's event list
+  `events/{year}` takes the merged windows of the events it holds (`seasonWindows`).
+  Upcoming Matches holds no windows and is always fresh. Every other file (`teams/all`,
+  `events/all`, a past season's event files and event list) is settled.
 - A **fresh** copy (now inside a window) is used with no request for 60 s after it was read;
   after that the page waits for current data and draws once. A **settled** copy is drawn at
   once only if it was last checked at or after the end of its latest closed window (the
@@ -221,7 +233,10 @@ each promise in `window.__statboticsEarly`; the reader's request for the same UR
 `cache: "no-cache"` takes it, once (`takeEarly`). Only the page's first reads may take
 one: at the first idle moment with no page read in flight, every early read not taken is
 dropped (`makeEarlyHandover`). Team addresses that are not plain
-digits get no early read. The route table is written once, as compact ES5 text, and
+digits get no early read. A season other than the current one is read through the
+index, so its Teams page and team page ask for the index early unless the file's hint is
+current; the hint follows the file's own windows (current until the next window opens
+once all have closed, a minute while one is open). The route table is written once, as compact ES5 text, and
 `earlyRequests` runs the same text in tests.
 
 **Intent reads.** When a visitor shows intent to follow an in-site link to a team, event
@@ -250,7 +265,8 @@ The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 `team_years/{year}.part={start}` and then the event files its row's `event_keys` names, with
 `team/{n}` and the index read beside them; event files the held season part names are
 re-read together with it. A past or trailing season's team page reads one data file,
-`team/{n}/{year}`, which holds the team too; it reads `team/{n}` (which every team in
+`team/{n}/{year}` (a season file: fresh while one of its windows is open), which holds
+the team too; it reads `team/{n}` (which every team in
 `teams/all` has) only when that file cannot be read, to tell "no such season" (not found)
 from a file that should exist (the status line) (`readPastTeamYear`), with `readNow`
 (the network only: a stored copy of any age must not answer a question about now). A

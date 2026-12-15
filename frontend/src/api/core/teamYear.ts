@@ -36,6 +36,9 @@ export function teamFreshness(part: SeasonPart | null | undefined): Freshness<Te
 
 // team/{n}'s freshness by the page reading it: the current-season team page uses its
 // season part's windows; every other page (past or trailing season, Compare) settled.
+// There team/{n} is read only to name the team's seasons: a past or trailing season's
+// rows in it are its end-of-season ratings, which offseason events never change (their
+// EPA is sandboxed per event), and the team page's own data is team/{n}/{year}.
 export function teamFileFreshness(
   year: number | undefined,
   currYear: number,
