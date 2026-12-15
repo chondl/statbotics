@@ -124,6 +124,12 @@ site's query strings name the data shown and carry nothing personal), never its 
 With `SENTRY_DSN` empty (a local build) nothing is loaded or sent. The page suite's fake
 Sentry (`tests/pages/fakeSentry.mjs`, port 6245) receives the test export's reports.
 
+In the page suite the browser's clock runs on from each time a test sets it, and a page
+reads its files some time after that, seconds later on a loaded machine. A step meant to
+come "after the minute" sets the clock with `pg.later(61_000)` (the page's clock now plus
+the minute), never the earlier load's clock time plus 61 s, which left one second of
+margin and failed under CPU load.
+
 What a report says follows the report rule
 ([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)),
 so that Sentry's mail alone says what went wrong and where:

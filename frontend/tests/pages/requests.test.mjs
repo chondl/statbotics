@@ -182,7 +182,7 @@ for (const sc of scenarios()) {
         );
       assert.deepEqual(inside.dropped, [], `${sc.id} inside the minute: early reads not taken`);
 
-      const warm = await pg.load(sc.path, { clock: t + 61_000, how: "reload" });
+      const warm = await pg.load(sc.path, { clock: await pg.later(61_000), how: "reload" });
       assert.deepEqual(
         listed(warm.before),
         [...sc.warm].sort(),
@@ -235,7 +235,7 @@ test("a 404 kept from before an event started never hides current data", async (
     await shows("B");
 
     S.data.use("B");
-    const live = await pg.load("/event/2027aaa", { clock: T0 + 61_000, how: "reload" });
+    const live = await pg.load("/event/2027aaa", { clock: await pg.later(61_000), how: "reload" });
     assert.deepEqual(listed(live.before), ["live/event/2027aaa"], "unsettled: the live copy");
     await shows("B");
   } finally {
@@ -247,7 +247,9 @@ test("a 404 kept from before an event started never hides current data", async (
 // the live copy's answer is still on its way. The fake holds that answer until it has
 // received the versioned request (a broken page never sends it, and the wait fails), so
 // the test reads the order in which requests start, not how long they took.
-const LIMIT_MS = 5000;
+// A failure bound only: a passing test never waits it out, and a loaded machine (the
+// suite was run with the CPU overloaded six to seven times) must not fail on it.
+const LIMIT_MS = 20000;
 const LIVE_BBB = "live/event/2027bbb.bin";
 
 async function versionedBeforeProbeAnswer(start) {

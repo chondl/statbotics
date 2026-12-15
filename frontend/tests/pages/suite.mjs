@@ -216,6 +216,12 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
 
   const probe = () => page.evaluate(() => window.__ps);
 
+  // The page's clock `ms` from now. The clock runs from each time it is set, so the page
+  // read its files some time after the clock time a load was given, more on a slow
+  // machine: "after the minute" is measured from the page's clock now, never from the
+  // clock time given to the earlier load, or a copy read late is still inside its minute.
+  const later = async (ms) => (await page.evaluate(() => Date.now())) + ms;
+
   return {
     context,
     page,
@@ -226,6 +232,7 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
     setClock,
     waitQuiet,
     probe,
+    later,
     // Every test closes its page in a finally: whatever it held or set to fail at the fake
     // data address is undone then, so a failing test leaves nothing for the next one.
     close: async () => {
