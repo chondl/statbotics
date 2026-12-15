@@ -783,7 +783,7 @@ def _update_trailing_year_held(full: bool) -> Dict[str, Any]:
         if full:
             stamp_trailing_bootstrap(year)
     except Exception as e:
-        status.update(state="error", finished=_now_iso(), error=f"{type(e).__name__}: {e}")
+        status.update(state="error", finished=_now_iso(), error=type(e).__name__)
         write_trailing_status(status)
         raise
 
@@ -867,7 +867,7 @@ def _close_trailing_year_held() -> Dict[str, Any]:
 
         chain = update_manifest(clear).chain_pending
     except Exception as e:
-        status.update(state="error", finished=_now_iso(), error=f"{type(e).__name__}: {e}")
+        status.update(state="error", finished=_now_iso(), error=type(e).__name__)
         write_trailing_status(status)
         print(f"TRAILING {year} CLOSE error secs={_secs(start)}")
         raise

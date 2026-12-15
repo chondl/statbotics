@@ -1,4 +1,5 @@
 import platform
+import re
 from typing import Any, Callable, Dict, Optional
 
 from dotenv import load_dotenv  # type: ignore
@@ -98,6 +99,20 @@ def _read_hist_epochs() -> Dict[str, int]:
     return dict(manifest.hist_epochs) if manifest is not None else {}
 
 
+_ERROR_TYPE = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+
+
+def public_trailing_status(status: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """``trailing/status.json`` as /info shows it: its ``error`` cut to the
+    error's type name. The cycle writes only the type, but a status written
+    by an earlier release holds the error's text, which can name a storage
+    host (F4.3)."""
+    if status is None or not isinstance(status.get("error"), str):
+        return status
+    match = _ERROR_TYPE.match(status["error"])
+    return dict(status, error=match.group(0) if match else "[removed]")
+
+
 @router.get("/info")
 def get_info():
     from src.data import trailing
@@ -110,7 +125,7 @@ def get_info():
         "RELEASE_COMMIT": settings.required("RELEASE_COMMIT"),
         "TRAILING_YEAR": trailing.trailing_year(),
         "TRAILING_WINDOW_OPEN": trailing.trailing_window_open(),
-        "TRAILING_STATUS": trailing_publish.read_trailing_status(),
+        "TRAILING_STATUS": public_trailing_status(trailing_publish.read_trailing_status()),
         "HIST_EPOCHS": hist_epochs,
         "HIST_EPOCH_NEXT_MIN": hist_epoch_next_min(hist_epochs),
         "MANIFEST_CONFLICTS": gcs_storage.manifest_conflicts,

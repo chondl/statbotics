@@ -436,6 +436,24 @@ def test_info_reports_trailing_fields(monkeypatch):
     assert info["MANIFEST_CONFLICTS"] == 2
 
 
+def test_info_shows_only_the_type_of_a_trailing_cycle_s_error(monkeypatch):
+    """Seeing-ship review, finding 4 (F4.3): a status written by an earlier
+    release holds the error's text, which can name the R2 storage host."""
+    import main
+    from src.google import trailing_publish
+
+    status = {
+        "year": TY,
+        "state": "error",
+        "error": "ConnectionError: https://0123abcd.r2.cloudflarestorage.com/statbotics-private/x?k=v",
+    }
+    monkeypatch.setattr(trailing_publish, "read_trailing_status", lambda: status)
+    monkeypatch.setattr(storage, "read_manifest", lambda bucket=None: Manifest())
+    info = main.get_info()
+    assert info["TRAILING_STATUS"] == {"year": TY, "state": "error", "error": "ConnectionError"}
+    assert "r2.cloudflarestorage.com" not in json.dumps(info, default=str)
+
+
 def test_an_unreadable_manifest_makes_info_fail(monkeypatch):
     """/info answers 500 (and the error reaches Sentry) rather than nulls."""
     import main

@@ -391,7 +391,8 @@ def test_publish_after_close_aborts(pipe, bucket, monkeypatch, trailing_open):
     assert MANIFEST_OBJECT not in bucket.uploads
     assert snapshot.snapshot_key(Y) not in bucket.objects
     status = json.loads(bucket.objects[tp.TRAILING_STATUS_OBJECT])
-    assert status["state"] == "error" and "TrailingClosed" in status["error"]
+    # Only the error's type: its text can name a storage host (F4.3).
+    assert status["state"] == "error" and status["error"] == "TrailingClosed"
     assert pipe.chains == 0
 
 
@@ -663,7 +664,8 @@ def test_close_rerun_after_crash_at_each_step(pipe, bucket, monkeypatch, crash):
     else:
         assert stored(bucket).hist_epochs == {}
     status = json.loads(bucket.objects[tp.TRAILING_STATUS_OBJECT])
-    assert status["state"] == "error"
+    # Only the error's type: its text can name a storage host (F4.3).
+    assert status["state"] == "error" and status["error"] == "RuntimeError"
 
     assert data_main.close_trailing_year()["status"] == "closed"
     rendered = storage.render_site_blobs(Y, make_source(casj_score=150), TEAMS)
