@@ -14,6 +14,7 @@ import src.google.parquet as parquet
 import src.google.snapshot as snapshot
 import src.google.storage as storage
 import src.google.trailing_publish as tp
+from src import failures
 from src.google import site_store, year_epoch
 from src.google.publish import MANIFEST_OBJECT, Manifest
 from tests.fake_gcs import FakeBucket
@@ -77,9 +78,12 @@ def test_failed_mirror_write_writes_neither_index(bucket, mirror, trailing_open)
 
     mirror.before_put.append(boom)
     with pytest.raises(site_store.MirrorWriteError):
-        tp.trailing_publish(Y, make_source(), deepcopy(TEAMS))
+        with failures.run("cycle-trailing", long=True):
+            tp.trailing_publish(Y, make_source(), deepcopy(TEAMS))
     assert MANIFEST_OBJECT not in bucket.objects
     assert "manifest.bin" not in mirror.objects
+    # Recorded with the file's path (F1.1).
+    assert ("cycle-trailing", "fail", "write-failed", f"event/{Y}casj") in failures.OBSERVED
 
 
 def test_past_year_publish_mirrors_hist_objects(bucket, mirror):
@@ -112,28 +116,3 @@ def test_gc_deletes_mirror_copies_and_unreferenced_parts(bucket, mirror, trailin
     assert "v2/manifest/teams/0.oldoldoldold.bin" not in mirror.objects
     for key in referenced_parts:
         assert key + ".bin" in mirror.objects
-
-
-def test_icon_files_reach_each_store_once(mirror):
-    """The icon writer (contract 2.3) through the real site_store into the
-    fake R2 mirror: one write to each store per changed file, key plus
-    ``.bin`` in R2, the day cache in both, and nothing on a rewrite with the
-    same icons. (tests/test_team_icons.py replaces mirror_put, so only this
-    test shows the two units agree.)"""
-    from src.google import icons
-    from src.google.team_parts import TEAM_PART_STARTS
-
-    bucket = FakeBucket()
-    entries = {254: {"icon": "data:image/webp;base64,AA==", "white": False}}
-    keys = [f"icons/2026/{s}" for s in TEAM_PART_STARTS]
-
-    assert icons.write_icon_files(2026, entries, bucket) == keys
-    assert bucket.uploads == keys
-    assert mirror.puts == [k + ".bin" for k in keys]
-    for k in keys:
-        assert mirror.objects[k + ".bin"] == bucket.objects[k]
-        assert mirror.metadata[k + ".bin"]["cache_control"] == "public, max-age=86400"
-        assert bucket.metadata[k]["cache_control"] == "public, max-age=86400"
-
-    assert icons.write_icon_files(2026, entries, bucket) == []
-    assert len(bucket.uploads) == len(keys) and len(mirror.puts) == len(keys)

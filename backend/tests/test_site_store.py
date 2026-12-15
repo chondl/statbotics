@@ -31,51 +31,30 @@ def set_r2_env(monkeypatch):
 
 def test_modes(monkeypatch):
     assert site_store.mirror_mode() == "fake"
-    monkeypatch.setattr(site_store, "PROD", True)
-    assert site_store.mirror_mode() == "off"
     set_r2_env(monkeypatch)
-    monkeypatch.delenv("R2_BUCKET")
-    assert site_store.mirror_mode() == "off"
-    monkeypatch.setenv("R2_BUCKET", "statbotics-site")
     assert site_store.mirror_mode() == "r2"
 
 
-def test_a_job_refuses_to_run_with_the_mirror_off_while_the_service_has_it_on(monkeypatch):
-    monkeypatch.setattr(site_store, "PROD", True)
+def test_production_has_no_mirror_off_mode(monkeypatch, mirror):
+    """F5.6: in production a missing R2 setting raises naming it, at the
+    mode and at every call that writes; nothing is skipped."""
+    from src.settings import MissingSetting
+
+    monkeypatch.setenv("PROD", "True")
     set_r2_env(monkeypatch)
-    monkeypatch.delenv("R2_ACCOUNT_ID")
-    monkeypatch.delenv("R2_SECRET_ACCESS_KEY")
-    site_store.require_service_mirror_mode()  # no service mode given: no check
-    monkeypatch.setenv("SERVICE_R2_MIRROR", "r2")
-    with pytest.raises(site_store.MirrorSettingsError) as e:
-        site_store.require_service_mirror_mode()
-    assert "R2_ACCOUNT_ID, R2_SECRET_ACCESS_KEY" in str(e.value)
-    set_r2_env(monkeypatch)
-    site_store.require_service_mirror_mode()
-    monkeypatch.setenv("SERVICE_R2_MIRROR", "off")
     monkeypatch.delenv("R2_BUCKET")
-    site_store.require_service_mirror_mode()
-
-
-def test_the_reprocess_job_checks_the_mirror_before_any_work(monkeypatch):
-    import src.data.main as dm
-
-    ran = []
-    monkeypatch.setattr(dm, "process_year", lambda *a, **k: ran.append("process_year"))
-    monkeypatch.setattr(dm, "update_trailing_year", lambda *a, **k: ran.append("trailing"))
-    monkeypatch.setattr(site_store, "PROD", True)
-    monkeypatch.setenv("SERVICE_R2_MIRROR", "r2")
-    with pytest.raises(site_store.MirrorSettingsError, match="R2_ACCOUNT_ID"):
-        dm.reprocess_year(2020)
-    assert ran == []
-
-
-def test_off_mode_is_a_no_op(monkeypatch, mirror):
-    monkeypatch.setattr(site_store, "PROD", True)
-    site_store.mirror_put("v2/a.1", b"x", site_store.IMMUTABLE_CACHE)
-    site_store.mirror_delete(["v2/a.1"])
-    site_store.publish_index(Manifest())
+    with pytest.raises(MissingSetting, match="R2_BUCKET"):
+        site_store.mirror_mode()
+    for call in (
+        lambda: site_store.mirror_put("v2/a.1", b"x", site_store.IMMUTABLE_CACHE),
+        lambda: site_store.mirror_delete(["v2/a.1"]),
+        lambda: site_store.publish_index(Manifest()),
+    ):
+        with pytest.raises(MissingSetting, match="R2_BUCKET"):
+            call()
     assert mirror.objects == {} and mirror.puts == []
+    assert not hasattr(site_store, "require_service_mirror_mode")
+    assert not hasattr(site_store, "SERVICE_MODE_VAR")
 
 
 def test_the_private_bucket_is_the_private_fake_in_tests(private, mirror):
@@ -247,15 +226,3 @@ def test_put_fixed_retry_after_a_failed_r2_write_reaches_both_stores(bucket, mir
     assert bucket.objects["home/listing"] == b"new"
     assert mirror.objects["home/listing.bin"] == b"new"
 
-
-def test_icon_files_retry_after_a_failed_r2_write_reaches_both_stores(bucket, mirror):
-    from src.google import icons
-
-    entries = {4414: {"icon": "data:image/webp;base64,AA==", "white": False}}
-    _fail_once(mirror)
-    with pytest.raises(site_store.MirrorWriteError):
-        icons.write_icon_files(2020, entries, bucket=bucket)
-    icons.write_icon_files(2020, entries, bucket=bucket)
-    for key in (k for k in bucket.objects if k.startswith("icons/2020/")):
-        assert mirror.objects[key + ".bin"] == bucket.objects[key]
-    assert len(mirror.objects) == len(bucket.objects)

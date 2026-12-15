@@ -10,10 +10,11 @@ const fixture = JSON.parse(
 const match = (key) => fixture.matches.find((m) => m.key === `2026cancmp_${key}`);
 
 test("a match becomes the row the tables and the home page share", () => {
-  const row = toMatchRowData(match("sf4m1"));
+  // The recorded file predates display_name; every season's files carry it now (F8.1).
+  const row = toMatchRowData({ ...match("sf4m1"), display_name: "Playoff Match 4" });
   assert.deepEqual(row, {
     key: "2026cancmp_sf4m1",
-    name: "Semis 4-1",
+    name: "Playoff Match 4",
     red: [6036, 3501, 5940],
     blue: [8, 841, 5026],
     red_alliance: null,

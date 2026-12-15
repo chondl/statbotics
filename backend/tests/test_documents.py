@@ -125,9 +125,11 @@ MAKE_DOCUMENTS = (
     "docs/superpowers/rig/DATA-REFRESH.md",
     "backend/CLAUDE.md",
 )
-# Targets the seeing ship removed; a document naming one sends a reader to a
-# command that no longer exists.
-REMOVED_TARGETS = ("mirror-env", "mirror-copy", "job-mirror-check")
+# Targets the seeing ship and the failing ship removed; a document naming one
+# sends a reader to a command that no longer exists. (`make site-route`, whose
+# name is a prefix of the kept `site-route-show`, is caught by the check of
+# every `make <target>` against the Makefile.)
+REMOVED_TARGETS = ("mirror-env", "mirror-copy", "job-mirror-check", "site-route-back", "build-web", "deploy-web")
 MAKE_COMMAND = re.compile(r"(?:`|^|\$ |&& |\b[A-Z][A-Z0-9_]*=\S* )make ([a-z][a-z0-9-]*)")
 
 
@@ -154,6 +156,56 @@ def test_the_make_command_pattern_finds_the_wordings_it_must():
         ("`MIN=30 make pipeline-errors` lists", "pipeline-errors"),
     ):
         assert MAKE_COMMAND.findall(text) == [name], text
+
+
+# The documents the way-back table names (requirements F3.1; details, "The way
+# back: what goes and what stays").
+OPERATING_DOCUMENTS = (
+    "CLAUDE.md",
+    "backend/CLAUDE.md",
+    "frontend/CLAUDE.md",
+    "docs/superpowers/rig/deploy/DEPLOY.md",
+    "docs/superpowers/rig/DATA-REFRESH.md",
+    "docs/superpowers/rig/STAGING.md",
+    "docs/superpowers/rig/BILLING.md",
+    "docs/superpowers/rig/RIG.md",
+)
+WAY_BACK = re.compile(
+    r"way back|site-route-back|keeps its last image|read-triggered|"
+    r"frontend deployed before|keeps its layout|readable by the old frontend|"
+    r"schema-1 `blobs` map|ping route stays|`yarn start`|next start",
+    re.I,
+)
+DECOMMISSIONING = "11. The decommissioning"
+
+
+def _way_back_named(rel: str, text: str) -> list[str]:
+    found = [f"{rel}: {m.group(0)}" for m in WAY_BACK.finditer(_flat(text))]
+    # The old frontend's service is named only where the decommissioning deletes it.
+    outside = re.sub(rf"^## {re.escape(DECOMMISSIONING)}.*?(?=^## |\Z)", "", text, flags=re.M | re.S)
+    if "statbotics-web-pp" in outside:
+        found.append(f"{rel}: statbotics-web-pp outside '## {DECOMMISSIONING}'")
+    return found
+
+
+def test_no_document_describes_the_way_back_or_keeps_google_s_layout_for_it():
+    found = []
+    for rel in OPERATING_DOCUMENTS:
+        found += _way_back_named(rel, (REPO / rel).read_text())
+    assert found == []
+
+
+def test_the_way_back_pattern_finds_the_wordings_it_must():
+    for text in (
+        "keeps its last image, unused, as the way back (`make site-route-back`)",
+        "the read-triggered ping is legacy",
+        "keeps its layout (`manifest.json` schema 1): the frontend deployed before the round reads it",
+        "`yarn start` and the `Dockerfile`",
+        "Cloud Run service `statbotics-web-pp` (the site's server)",
+    ):
+        assert _way_back_named("x.md", text), text
+    kept = "## 11. The decommissioning\n\nThe Cloud Run service `statbotics-web-pp` goes.\n"
+    assert _way_back_named("x.md", kept) == []
 
 
 def test_tba_key_appears_in_no_document():

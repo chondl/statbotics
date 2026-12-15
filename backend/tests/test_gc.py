@@ -95,6 +95,26 @@ def test_the_blob_collection_deletes_evidence_of_a_closed_season(
     assert remaining == sorted(kept)
 
 
+def test_the_blob_collection_deletes_nothing_under_icons(bucket, client, mirror):
+    """F3.5: the icon files' one home is R2 (and, until the decommissioning,
+    Google's old copies): the collection deletes only unreferenced ``v2/``
+    objects, their R2 copies and old team part files."""
+    icons = ["icons/2026/0", "icons/2018/1000", "icon_sheets/2026/0"]
+    for key in icons:
+        bucket.put(key, b"icon")
+        mirror.objects[key + ".bin"] = b"icon"
+    mirror.objects["icon_sheets/2026/0.0123456789ab.webp"] = b"sheet"
+    bucket.put("v2/event/2027aaa.old", b"x")
+    site_store.mirror_put("v2/event/2027aaa.old", b"x", site_store.IMMUTABLE_CACHE)
+    resp = client.get("/v3/data/gc_blobs?grace_hours=0")
+    assert resp.status_code == 200 and resp.json()["deleted"] == 1
+    assert all(key in bucket.objects for key in icons)
+    assert all(key + ".bin" in mirror.objects for key in icons)
+    assert "icon_sheets/2026/0.0123456789ab.webp" in mirror.objects
+    assert not any(k.startswith("icons/") or k.startswith("icon_sheets/") for k in mirror.deletes)
+    assert "v2/event/2027aaa.old.bin" not in mirror.objects
+
+
 def test_the_season_of_an_evidence_object():
     assert site_store.evidence_season(evidence("2026-12-14", "event/2025casf")) == 2025
     assert site_store.evidence_season(evidence("2026-12-14", "events/2024")) == 2024

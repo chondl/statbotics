@@ -244,21 +244,33 @@ def test_gate_backgrounds_both(rig, monkeypatch, trailing_open):
     assert rig.calls[1].endswith("/v3/data/update_trailing_year?full=0")
 
 
-def test_gate_records_a_manifest_read_error(rig, failures_seen):
+def test_gate_records_a_manifest_read_error_and_the_tick_stops(rig, failures_seen):
+    # A store read that fails stops the tick there (F1.1): recorded, raised
+    # (the server answers 500), nothing scheduled; the next tick probes again.
+    # The first read of the index is the live copies' sync, at the tick's
+    # start: no probe runs after it.
     rig.manifest = storage.ManifestReadError("boom")
-    resp = rig.client.get("/v3/site/update_curr_year")
-    assert resp.status_code == 500
-    assert resp.json() == {"status": "error", "trailing": None, "chain": False}
+    with pytest.raises(storage.ManifestReadError):
+        rig.client.get("/v3/site/update_curr_year")
     assert rig.calls == []
     fails = [(k, s) for src, w, k, s in failures_seen if w == "fail"]
-    assert ("read-failed", str(TY)) in fails  # the trailing probe
-    assert ("read-failed", str(CURR_YEAR)) in fails  # the chain probe
+    assert fails == [("read-failed", str(CURR_YEAR)), ("run-failed", None)]
 
 
-def test_gate_records_a_manifest_read_error_while_open(rig, trailing_open):
-    rig.manifest = storage.ManifestReadError("boom")
-    resp = rig.client.get("/v3/site/update_curr_year")
-    assert resp.status_code == 500 and resp.json()["trailing"] is None
+def test_gate_records_a_trailing_probe_s_manifest_read_error(
+    rig, monkeypatch, trailing_open, failures_seen
+):
+    rig.manifest = Manifest(trailing_year=TY)
+    monkeypatch.setattr(dr, "_sync_live_copies", lambda: None)
+
+    def unreadable(bucket=None):
+        raise storage.ManifestReadError("boom")
+
+    monkeypatch.setattr(storage, "read_manifest", unreadable)
+    with pytest.raises(storage.ManifestReadError):
+        rig.client.get("/v3/site/update_curr_year")
+    assert not any(c.endswith("update_trailing_year?full=0") for c in rig.calls)
+    assert ("tick", "fail", "read-failed", str(TY)) in failures_seen
 
 
 # ------------------------------------------------ chain_pending, busy, errors
@@ -311,7 +323,9 @@ def test_gate_skips_probes_while_pipeline_busy(rig, monkeypatch, trailing_open):
     assert rig.calls == []
 
 
-def test_gate_runs_trailing_when_current_probe_raises(rig, monkeypatch, trailing_open, capsys):
+def test_gate_stops_when_current_probe_raises(rig, monkeypatch, trailing_open, failures_seen):
+    # The tick stops at the probe that raised (F1.1): recorded, raised, and
+    # the trailing half is not scheduled this tick; the next tick runs both.
     rig.manifest = Manifest(trailing_year=None)
 
     def boom(year):
@@ -320,16 +334,131 @@ def test_gate_runs_trailing_when_current_probe_raises(rig, monkeypatch, trailing
         return rig.snapshots.get(year)
 
     monkeypatch.setattr(dr, "read_snapshot", boom)
-    resp = rig.client.get("/v3/site/update_curr_year")
-    assert resp.status_code == 500
-    body = resp.json()
-    # The answer names the error's type only; its text is in the log.
-    assert body["status"] == "error" and body["error"] == "RuntimeError"
-    assert body["trailing"] == "full"
-    # The trailing self-call still ran (background tasks ride the 500).
-    assert len(rig.calls) == 1
-    assert rig.calls[0].endswith("/v3/data/update_trailing_year?full=1")
-    assert "current-year probe failed" in capsys.readouterr().err
+    with pytest.raises(RuntimeError, match="current-year probe failed"):
+        rig.client.get("/v3/site/update_curr_year")
+    assert rig.calls == []
+    assert ("tick", "fail", "run-failed", str(CURR_YEAR)) in failures_seen
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The real probe-due rule (the conftest pins it true without the
+    ``cadence`` marker) with a monotonic clock the test moves, and the
+    process state of a fresh server."""
+    now = [1000.0]
+    monkeypatch.setattr(dr, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(dr, "_event_windows", {})
+    monkeypatch.setattr(dr, "_last_probe_mono", float("-inf"))
+    return now
+
+
+TICK_S = 300.0
+
+
+@pytest.mark.cadence
+def test_a_stopped_tick_is_tried_again_at_the_next_five_minute_tick(
+    rig, monkeypatch, clock, trailing_open, failures_seen
+):
+    """Design, "How the mirror behaves when something fails": a stopped
+    update tries again whole at the next five-minute run, not at the next
+    hourly probe. An ordinary tick keeps the hourly cadence. The stop here is
+    stop / carry-on A22: the home live file's stamp fails, the tick answers
+    5xx, recorded, with nothing scheduled."""
+    rig.manifest = Manifest(trailing_year=None)  # the trailing half answers "full"
+
+    def unwritable():
+        raise RuntimeError("home/live could not be written")
+
+    monkeypatch.setattr(dr.home, "stamp_checked", unwritable)
+    with pytest.raises(RuntimeError):
+        rig.client.get("/v3/site/update_curr_year")
+    assert rig.calls == []
+    assert ("tick", "fail", "run-failed", str(CURR_YEAR)) in failures_seen
+
+    # Five minutes later the fault is gone: the tick probes and the trailing
+    # half runs.
+    monkeypatch.setattr(dr.home, "stamp_checked", lambda: False)
+    clock[0] += TICK_S
+    assert rig.gate()["trailing"] == "full"
+    assert rig.calls[-1].endswith("/v3/data/update_trailing_year?full=1")
+
+    # That tick succeeded: the next one is idle until the hour has passed.
+    clock[0] += TICK_S
+    assert rig.gate()["reason"] == "idle"
+
+
+@pytest.mark.cadence
+def test_a_tick_whose_trailing_probe_or_chain_read_failed_probes_at_the_next_tick(
+    rig, monkeypatch, clock, trailing_open
+):
+    rig.manifest = Manifest(trailing_year=None, chain_pending=True)
+    monkeypatch.setattr(dr, "_sync_live_copies", lambda: None)
+    real_pending = dr.chain_gate_pending
+    for broken in ("trailing_gate_action", "chain_gate_pending"):
+        clock[0] += dr.IDLE_PROBE_INTERVAL_S  # an hourly probe is due
+
+        def boom():
+            raise storage.ManifestReadError("boom")
+
+        monkeypatch.setattr(dr, broken, boom)
+        with pytest.raises(storage.ManifestReadError):
+            rig.client.get("/v3/site/update_curr_year")
+        monkeypatch.setattr(dr, "trailing_gate_action", lambda: None)
+        monkeypatch.setattr(dr, "chain_gate_pending", real_pending)
+        clock[0] += TICK_S
+        assert rig.gate()["chain"] is True, broken
+
+
+@pytest.mark.cadence
+def test_a_tick_that_records_a_failure_without_stopping_probes_at_the_next_tick(
+    rig, monkeypatch, clock
+):
+    rig.manifest = Manifest(trailing_year=None, blobs={})
+    rig.snapshots[CURR_YEAR] = Unreadable("ServiceUnavailable")
+    assert rig.client.get("/v3/site/update_curr_year").status_code == 500
+    rig.snapshots[CURR_YEAR] = snapshot_for([], [])
+    clock[0] += TICK_S
+    assert rig.gate() == {"status": "skipped", "trailing": None, "chain": False}
+
+
+@pytest.mark.cadence
+@pytest.mark.parametrize("cycle", ["update_curr_year", "reset_curr_year", "update_trailing_year", "close_trailing_year"])
+@pytest.mark.parametrize("how", ["raises", "records", "succeeds"])
+def test_a_cycle_that_stopped_or_failed_leaves_the_probe_due_and_a_good_one_does_not(
+    rig, monkeypatch, clock, cycle, how
+):
+    """The cycle a probe scheduled stops: its snapshot is not written, and
+    the next five-minute tick probes, sees the same change and runs it again.
+    The current-season cycles (and the chain, which is reset_curr_year) run in
+    ``cycle-current``; the trailing cycle and window close in
+    ``cycle-trailing``."""
+    from src import failures
+
+    rig.manifest = Manifest(trailing_year=None, blobs={})
+    assert rig.gate()["status"] == "skipped"  # an ordinary probe
+    clock[0] += TICK_S
+    assert rig.gate()["reason"] == "idle"
+
+    def work(*a, **k):
+        if how == "raises":
+            raise ConnectionError("storage did not answer")
+        if how == "records":
+            failures.current().fail("run-failed", None)
+        return {}
+
+    monkeypatch.setattr(dr.data_main, "_update_curr_year_held", work)
+    monkeypatch.setattr(dr.data_main, "_refresh_teams_held", lambda: {})
+    monkeypatch.setattr(dr.data_main, "_update_trailing_year_held", lambda full: work() or {"status": "ok"})
+    monkeypatch.setattr(dr.data_main, "_close_trailing_year_held", lambda: work() or {"status": "ok"})
+    client = data_client()
+    if how == "raises":
+        with pytest.raises(ConnectionError):
+            client.get(f"/v3/data/{cycle}")
+    else:
+        client.get(f"/v3/data/{cycle}")
+    clock[0] += TICK_S
+    body = rig.gate()
+    assert (body.get("reason") == "idle") == (how == "succeeds"), body
 
 
 def test_curr_year_endpoints_report_busy(monkeypatch):
@@ -489,5 +618,44 @@ def test_read_trailing_status(monkeypatch):
     assert trailing_publish.read_trailing_status() is None
     trailing_publish.write_trailing_status({"year": TY, "state": "ok"})
     assert trailing_publish.read_trailing_status() == {"year": TY, "state": "ok"}
+    # A status that does not parse is an error (/info answers 500 for it).
     b.put(trailing_publish.TRAILING_STATUS_OBJECT, b"not json")
-    assert trailing_publish.read_trailing_status() is None
+    with pytest.raises(ValueError):
+        trailing_publish.read_trailing_status()
+
+
+@pytest.mark.parametrize("which", ["running", "ok"])
+def test_a_failed_trailing_status_write_is_recorded_and_stops_the_trailing_cycle(
+    which, monkeypatch, failures_seen, trailing_open
+):
+    """``trailing/status.json`` is written through the pipeline's store like
+    any other file (F1.1): a write that fails is recorded ``write-failed``
+    and raised, so the trailing cycle fails. The first write fails before
+    anything is published; the last one after the publish, which stays."""
+    import src.data.main as data_main
+    from src.google import store_calls, trailing_publish
+    from tests.fake_gcs import FakeBucket
+
+    b = FakeBucket()
+    monkeypatch.setattr(storage, "_bucket", lambda: b)
+
+    def refuse(blob):
+        if blob.name != trailing_publish.TRAILING_STATUS_OBJECT:
+            return
+        current = json.loads(b.objects[blob.name]) if blob.name in b.objects else None
+        if which == "running" or (current or {}).get("state") == "running":
+            raise ConnectionError("storage did not answer")
+
+    b.before_upload.append(refuse)
+    ran = []
+    monkeypatch.setattr(data_main, "DISABLE_GCS", False)
+    monkeypatch.setattr(data_main, "load_teams_tba", lambda cache=True: [])
+    monkeypatch.setattr(data_main, "process_year", lambda *a, **k: ran.append(a[0]))
+    monkeypatch.setattr(data_main, "stamp_trailing_bootstrap", lambda year: None)
+    monkeypatch.setattr(data_main, "chain_pending_now", lambda: False)
+    with pytest.raises(ConnectionError):
+        data_main.update_trailing_year(full=True)
+    subject = store_calls.subject_of(trailing_publish.TRAILING_STATUS_OBJECT)
+    assert ("cycle-trailing", "fail", "write-failed", subject) in failures_seen
+    assert any(s == "cycle-trailing" and e == "fail" and k == "run-failed" for s, e, k, _ in failures_seen)
+    assert ran == ([] if which == "running" else [TY])

@@ -1,11 +1,10 @@
-import re
 import time
 import traceback
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
-from fastapi import APIRouter, BackgroundTasks, Response
+from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import JSONResponse
 
 import src.constants as constants
@@ -55,13 +54,21 @@ def _answer(result: Dict[str, Any], failed: bool) -> Any:
 
 def _held_run(source: str, work: Any) -> Any:
     """Run ``work`` holding PIPELINE_LOCK inside a long run of ``source``;
-    busy (writing nothing) when another pipeline holds the lock."""
+    busy (writing nothing) when another pipeline holds the lock. A cycle
+    that stops or fails leaves the gate's probe due (_probe_due_again)."""
     with try_hold() as held:
         if not held:
             print(f"PIPELINE BUSY: skipped {source}")
             return dict(BUSY_RESPONSE)
-        with failures.run(source, long=True) as run:
-            result = work()
+        try:
+            with failures.run(source, long=True) as run:
+                result = work()
+        except BaseException:
+            if source == "cycle-current":
+                _probe_due_again()
+            raise
+        if run.failed and source == "cycle-current":
+            _probe_due_again()
         return _answer(result, run.failed)
 
 
@@ -151,18 +158,28 @@ def gc_blobs_endpoint(grace_hours: int = GC_GRACE_HOURS, dry_run: bool = False):
 # Both take the pipeline lock and enter their run (cycle-trailing)
 # themselves, and return {"status": "busy"} when another pipeline holds it;
 # a run that recorded a failure says so with "failed".
-def _trailing_answer(result: Dict[str, Any]) -> Any:
-    return _answer(result, bool(result.pop("failed", False)))
+def _trailing_answer(work: Any) -> Any:
+    """``work``'s answer; a trailing cycle or window close that stops or
+    fails leaves the gate's probe due (_probe_due_again)."""
+    try:
+        result = work()
+    except BaseException:
+        _probe_due_again()
+        raise
+    failed = bool(result.pop("failed", False))
+    if failed:
+        _probe_due_again()
+    return _answer(result, failed)
 
 
 @data_router.get("/update_trailing_year")
 def update_trailing_year_endpoint(full: bool = False):
-    return _trailing_answer(data_main.update_trailing_year(full=full))
+    return _trailing_answer(lambda: data_main.update_trailing_year(full=full))
 
 
 @data_router.get("/close_trailing_year")
 def close_trailing_year_endpoint():
-    return _trailing_answer(data_main.close_trailing_year())
+    return _trailing_answer(data_main.close_trailing_year)
 
 
 def update_curr_year_background():
@@ -242,17 +259,23 @@ def trailing_gate_action() -> Optional[str]:
     return None
 
 
+def _probe_failed(name: str, e: BaseException, season: int) -> None:
+    """A gate probe that failed, recorded in the tick's run with the store's
+    kind (else run-failed); the caller raises it, so the tick stops there and
+    answers 5xx, and the next tick probes again."""
+    traceback.print_exc()
+    print(f"{name}: probe failed ({type(e).__name__}); the tick stops")
+    failures.current().fail(failure_kind(e), str(season))
+
+
 def _schedule_trailing(background_tasks: BackgroundTasks) -> Optional[str]:
     """Evaluate the trailing action and schedule its self-call. A probe
-    failure is recorded in the tick's run (the tick answers 5xx) and yields
-    None, so the gate's other halves still run."""
+    that fails is recorded in the tick's run and raised (_probe_failed)."""
     try:
         action = trailing_gate_action()
     except Exception as e:
-        traceback.print_exc()
-        print(f"TRAILING GATE: probe failed ({type(e).__name__}); no trailing action")
-        failures.current().fail(failure_kind(e), str(trailing.trailing_year()))
-        return None
+        _probe_failed("TRAILING GATE", e, trailing.trailing_year())
+        raise
     if action == "close":
         background_tasks.add_task(close_trailing_year_background)
     elif action in ("full", "partial"):
@@ -274,14 +297,12 @@ def _schedule_chain(
     its work and chains itself) or the gate already started a full
     current-season cycle. Inside the tick's run a set chain_pending is a
     change seen for the current season whether or not it is scheduled here,
-    and a failed manifest read is recorded (the tick answers 5xx)."""
+    and a failed manifest read is recorded and raised (_probe_failed)."""
     try:
         pending = chain_gate_pending()
     except Exception as e:
-        traceback.print_exc()
-        print(f"CHAIN GATE: probe failed ({type(e).__name__}); no chain")
-        failures.current().fail(failure_kind(e), str(constants.CURR_YEAR))
-        return False
+        _probe_failed("CHAIN GATE", e, constants.CURR_YEAR)
+        raise
     if not pending:
         return False
     failures.change_seen(constants.CURR_YEAR)
@@ -306,8 +327,9 @@ def _schedule_trailing_and_chain(
 # A tick probes TBA when an event of a live year is within its dates, or when
 # an hour has passed since the last probe in this process; otherwise it
 # answers {"status": "skipped", "reason": "idle"} without reading anything.
-# No page triggers a refresh; the ping route below stays only for the
-# frontend deployed before the round. "Within its dates" is the browser's
+# A tick that stopped or failed, and a cycle that stopped or failed, leave
+# the probe due, so the next tick tries again (_probe_due_again).
+# No page triggers a refresh. "Within its dates" is the browser's
 # UTC fallback window (contract 5.3), wide enough for every time zone:
 # start <= date(now + 14 h) and end >= date(now - 12 h).
 IDLE_PROBE_INTERVAL_S = 3600 - 150  # hourly; absorbs scheduler jitter
@@ -362,16 +384,22 @@ def _probe_due_now() -> bool:
     )
 
 
+def _probe_due_again() -> None:
+    """A tick, or a cycle a tick scheduled, that stopped or failed leaves the
+    probe due: the next five-minute tick probes again and, seeing the same
+    change, runs the stopped work again whole. A fault that persists costs one
+    probe per tick, plus one re-run of the stopped cycle (ticks while it runs
+    skip as busy): the load of a tick while an event is within its dates."""
+    global _last_probe_mono
+    _last_probe_mono = float("-inf")
+
+
 def _stamp_home_checked() -> None:
     """A successful probe found nothing new: the home live file's
-    checked_at moves (the cycle writes it otherwise). A failed write is
-    recorded in the tick's run (the tick answers 5xx); the next probe stamps
-    it again."""
-    try:
-        home.stamp_checked()
-    except Exception as e:
-        print(f"HOME: checked_at not stamped ({type(e).__name__}: {e})")
-        failures.current().fail("write-failed", "home")
+    checked_at moves (the cycle writes it otherwise). A read or write that
+    fails is recorded in the tick's run with the file's path and raised: the
+    tick answers 5xx, and the next tick probes and stamps it again."""
+    home.stamp_checked()
 
 
 def _sync_live_copies() -> None:
@@ -379,12 +407,18 @@ def _sync_live_copies() -> None:
     moment, so an event gets its live copy when it enters its unsettled
     window and loses it when it settles, with no publish. Skipped while a
     pipeline holds the lock (its own index write syncs). The copy record is
-    read before the index (site_store.sync_live_copies_at_gate). A failure
-    is recorded in the tick's run, never raised."""
+    read before the index (site_store.sync_live_copies_at_gate). A copy that
+    fails is repaired at the next tick and is a failure once it has differed
+    for 15 minutes (F1.5); a read of the copy record or the index that fails
+    stops the tick, recorded."""
     with try_hold() as held:
         if not held:
             return
-        site_store.sync_live_copies_at_gate(gcs_storage.read_manifest)
+        try:
+            site_store.sync_live_copies_at_gate(gcs_storage.read_manifest)
+        except Exception as e:
+            _probe_failed("LIVE COPIES", e, constants.CURR_YEAR)
+            raise
 
 
 GATE_BUSY = {"status": "skipped", "reason": "pipeline-busy", "trailing": None, "chain": False}
@@ -398,10 +432,10 @@ def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: boo
     # the tick's run; the next tick runs.
     if PIPELINE_LOCK.locked():
         return dict(GATE_BUSY)
-    # Raising would drop the background tasks (Starlette runs them only after
-    # a response is sent), so a failed tick answers 500 with them attached:
-    # the cycle a probe scheduled must not wait for the next probe behind one
-    # probe's failure or the record's.
+    # Raising drops the background tasks (Starlette runs them only after a
+    # response is sent), so a tick whose end write fails answers 500 with
+    # them attached: the cycle a probe scheduled must not wait for the next
+    # probe behind the record's failure.
     result: Dict[str, Any] = {}
     try:
         with failures.run("tick") as run:
@@ -409,13 +443,22 @@ def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: boo
     except failures.RecordUnwritable as e:
         # The tick's end write failed: the tick fails (it answers 500 and
         # turns late in the failure check); its traceback is in the log.
+        _probe_due_again()
         traceback.print_exc()
         return JSONResponse(
             status_code=500,
             content={**result, "status": "error", "error": type(e).__name__},
             background=background_tasks,
         )
+    except BaseException:
+        # A probe or a store call that raised has stopped the tick (it goes
+        # up, recorded, and the server answers 500 with nothing scheduled).
+        _probe_due_again()
+        raise
+    # A failure recorded without a raise (an unreadable snapshot, F4.6)
+    # answers 500 with what the tick did schedule.
     if run.failed:
+        _probe_due_again()
         return JSONResponse(
             status_code=500, content={**result, "status": "error"}, background=background_tasks
         )
@@ -433,9 +476,8 @@ def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
     try:
         result = _curr_year_gate(background_tasks)
     except Exception as e:
-        traceback.print_exc()
-        failures.current().fail(failure_kind(e), str(constants.CURR_YEAR))
-        result = {"status": "error", "error": type(e).__name__}
+        _probe_failed("CURRENT GATE", e, constants.CURR_YEAR)
+        raise
     # Scheduled after the current-year task: background tasks run in order,
     # so a current-year cycle finishes before the trailing call arrives.
     started = result.get("reason") in ("snapshot-absent", "snapshot-refused")
@@ -472,55 +514,3 @@ def _curr_year_gate(background_tasks: BackgroundTasks) -> Dict[str, Any]:
     failures.change_seen(year)
     background_tasks.add_task(update_curr_year_background)
     return {"status": "backgrounded"}
-
-
-# Read-triggered freshness ping.
-#
-# Event pages fire-and-forget GET /v3/site/ping/event/{key} while an event is
-# live. The hot path below is pure in-process memory (no DB, no GCS, no TBA):
-# during the cooldown or while a probe is in flight, a ping costs a regex, a
-# float compare, and a 204. The data service runs a single gunicorn worker by
-# design, so these module globals are authoritative for the process. That one
-# process still runs several pipelines at once (threadpool endpoints and
-# background self-calls); PIPELINE_LOCK (src/data/pipeline_lock.py)
-# serialises them, and the gate skips its probes while the lock is held.
-#
-# A cold ping schedules a background self-HTTP to /v3/site/update_curr_year —
-# the existing cheap probe (TBA etag pre-check, then a backgrounded partial
-# cycle only if something actually changed). The 300s cooldown bounds TBA
-# traffic to one probe per 5 minutes no matter how many viewers pile on.
-PING_COOLDOWN_S = 300
-
-_ping_last_probe: float = float("-inf")
-_ping_inflight: bool = False
-
-
-def _ping_probe():
-    global _ping_inflight
-    try:
-        # Bounded timeout so a hung probe can never wedge _ping_inflight (and
-        # thus disable the fast path) permanently: (connect, read) seconds.
-        requests.get(f"{constants.backend_url()}/v3/site/update_curr_year", timeout=(5, 30))
-    finally:
-        _ping_inflight = False
-
-
-# Pure memory and awaiting nothing, it stays on the event loop. Only a cold
-# ping, which schedules work, enters the tick's run: the hot path writes
-# nothing to the failure record.
-@site_router.get("/ping/event/{event_key}")
-async def ping_event_endpoint(event_key: str, background_tasks: BackgroundTasks):
-    global _ping_last_probe, _ping_inflight
-    keys = [str(constants.CURR_YEAR)]
-    if trailing.trailing_window_open():
-        keys.append(str(trailing.trailing_year()))
-    if not re.fullmatch(rf"(?:{'|'.join(keys)})[a-z0-9]+", event_key):
-        return Response(status_code=204)
-    now = time.monotonic()
-    if _ping_inflight or now - _ping_last_probe < PING_COOLDOWN_S:
-        return Response(status_code=204)
-    with failures.run("tick"):
-        _ping_last_probe = now
-        _ping_inflight = True
-        background_tasks.add_task(_ping_probe)
-    return Response(status_code=202)

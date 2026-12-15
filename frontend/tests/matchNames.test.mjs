@@ -3,7 +3,6 @@ import { test } from "node:test";
 
 import {
   chipTitle,
-  legacyMatchLabel,
   matchHeading,
   matchLabel,
   matchLabelInPlayoffs,
@@ -20,15 +19,6 @@ test("the site's name comes from display_name when the file has it", () => {
   );
 });
 
-test("files written before the round keep today's short names", () => {
-  assert.equal(matchLabel(sf4m1), "Semis 4-1");
-  assert.equal(matchLabel({ ...sf4m1, display_name: null }), "Semis 4-1");
-  assert.equal(matchLabel({ comp_level: "qm", set_number: 1, match_number: 13 }), "Quals 13");
-  assert.equal(legacyMatchLabel("f", 2, 1), "Finals 1-2");
-  assert.equal(legacyMatchLabel("qf", 1, 3), "Quarters 3-1");
-  assert.equal(legacyMatchLabel("ef", 1, 8), "Eighths 8-1");
-});
-
 test("the browser tab names the match and the event", () => {
   assert.equal(
     matchPageTitle(
@@ -37,8 +27,6 @@ test("the browser tab names the match and the event", () => {
     ),
     "Playoff Match 4 - 2026 FIRST California Northern State Championship - Statbotics"
   );
-  // Before the season is reprocessed the title uses the name the page heading shows.
-  assert.equal(matchPageTitle(sf4m1, "2026 X"), "Semis 4 Match 1 - 2026 X - Statbotics");
 });
 
 const cmptx = {

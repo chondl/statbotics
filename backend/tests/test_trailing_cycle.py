@@ -11,6 +11,7 @@ import threading
 import zlib
 from collections import defaultdict
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
@@ -22,11 +23,13 @@ import src.google.parquet as parquet
 import src.google.snapshot as snapshot
 import src.google.storage as storage
 import src.google.trailing_publish as tp
+from src import failures
 from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.data.pipeline_lock import PIPELINE_LOCK
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
 from src.google.publish import MANIFEST_OBJECT, Manifest, historical_key
+from src.site import home
 from src.types.enums import (
     CompLevel,
     EventStatus,
@@ -187,7 +190,13 @@ def pipe(monkeypatch, bucket):
     monkeypatch.setattr(data_main, "process_year_avg", lambda year_obj, m: year_obj)
     monkeypatch.setattr(data_main, "process_year_wins", lambda objs: objs)
     monkeypatch.setattr(data_main, "process_year_epa", lambda objs, aty: objs)
-    monkeypatch.setattr(data_main, "get_team_years_db", lambda **kw: [])
+    # The EPA seed's prior seasons (process_year_epa is stubbed, so one row
+    # per season is enough): a seed with none stops the cycle (F1.7).
+    monkeypatch.setattr(
+        data_main,
+        "get_team_years_db",
+        lambda year=None, **kw: [SimpleNamespace(team=254, year=year)] if year else [],
+    )
     monkeypatch.setattr(data_main, "load_teams_tba", fake_load_teams)
     monkeypatch.setattr(data_main, "_schedule_reset_curr_year", chain)
     return p
@@ -370,7 +379,8 @@ def test_a_chain_call_that_times_out_reading_is_let_go_and_any_other_error_is_pr
 ):
     """D13: the short read timeout only frees the calling thread; the server
     runs the chained request on, and chain_pending stays in the index until
-    it publishes. Any other failure of the call is printed."""
+    it publishes. Any other failure of the call leaves the thread's target,
+    so Python prints its traceback (threading.excepthook)."""
 
     class Inline:
         def __init__(self, target, name, daemon):
@@ -390,8 +400,8 @@ def test_a_chain_call_that_times_out_reading_is_let_go_and_any_other_error_is_pr
     data_main._schedule_reset_curr_year()
     assert capsys.readouterr().err == ""
     monkeypatch.setattr(data_main.requests, "get", answer(data_main.requests.exceptions.ConnectionError()))
-    data_main._schedule_reset_curr_year()
-    assert "ConnectionError" in capsys.readouterr().err
+    with pytest.raises(data_main.requests.exceptions.ConnectionError):
+        data_main._schedule_reset_curr_year()
 
 
 def test_chain_runs_after_lock_released(pipe, monkeypatch, trailing_open):
@@ -506,6 +516,33 @@ def test_sweep_reprocess_chain_runs_under_its_own_lock(monkeypatch):
     assert not PIPELINE_LOCK.locked()
 
 
+def test_a_failed_index_read_after_the_trailing_publish_stops_the_cycle_without_the_chain(
+    pipe, bucket, monkeypatch, failures_seen, trailing_open
+):
+    """Stop / carry-on A11: chain_pending_now's index read fails after the
+    trailing publish and its snapshot. It is recorded (read-failed, the
+    index) and raised; the publish and the snapshot stay, the chain is not
+    scheduled, and chain_pending stays in the index for the gate."""
+    seed(bucket, Manifest(hist_epoch=HIST_EPOCH, chain_pending=True))
+    real_stamp = data_main.stamp_trailing_bootstrap
+
+    def stamp_then_index_unreadable(year):
+        real_stamp(year)
+
+        def unreadable(bucket=None):
+            raise storage.ManifestReadError("boom")
+
+        monkeypatch.setattr(storage, "read_manifest", unreadable)
+
+    monkeypatch.setattr(data_main, "stamp_trailing_bootstrap", stamp_then_index_unreadable)
+    with pytest.raises(storage.ManifestReadError):
+        data_main.update_trailing_year(full=True)
+    assert ("cycle-trailing", "fail", "read-failed", "manifest") in failures_seen
+    assert pipe.chains == 0
+    assert snapshot.snapshot_key(Y) in bucket.objects
+    assert stored(bucket).trailing_year == Y and stored(bucket).chain_pending
+
+
 # ----------------------------------------------------------- window close
 
 
@@ -575,6 +612,43 @@ def test_close_retires_year(pipe, bucket, monkeypatch, capsys):
 
     # Done: the next tick has nothing to do.
     assert data_main.close_trailing_year()["status"] == "not_needed"
+
+
+def test_close_drops_the_season_s_render_failed_paths_and_clears_their_failures(
+    pipe, bucket, monkeypatch, failures_seen
+):
+    """Failing-ship review, finding 5: no file of a closed season is built
+    again, so its entries leave the index's render_failed list and their
+    failures clear; another season's entry stays."""
+    bootstrap_open(monkeypatch)
+    other = f"event/{Y + 1}casj"
+
+    def listed(m):
+        m.render_failed = sorted([f"event/{Y}casj", f"team/254/{Y}", other])
+
+    storage.update_manifest(listed)
+    data_main.close_trailing_year()
+    assert stored(bucket).render_failed == [other]
+    cleared = {s for src, w, k, s in failures_seen if w == "clear" and k == "render-failed"}
+    assert cleared == {f"event/{Y}casj", f"team/254/{Y}"}
+
+
+def test_close_records_a_failed_index_read_as_read_failed_and_writes_nothing(
+    pipe, bucket, monkeypatch, failures_seen
+):
+    """Failing-ship review, finding 6: the index read of window close
+    records read-failed naming the index, like every other publish path."""
+    seed(bucket, Manifest(hist_epoch=HIST_EPOCH, trailing_year=Y))
+    bucket.uploads.clear()
+
+    def unreadable(bucket=None):
+        raise storage.ManifestReadError("boom")
+
+    monkeypatch.setattr(storage, "read_manifest", unreadable)
+    with pytest.raises(storage.ManifestReadError):
+        data_main.close_trailing_year()
+    assert ("cycle-trailing", "fail", "read-failed", "manifest") in failures_seen
+    assert bucket.uploads == [] and pipe.tba_calls == []
 
 
 def test_close_chains_when_team_years_change(pipe, bucket, monkeypatch):
@@ -867,8 +941,10 @@ def test_full_curr_year_publish_clears_chain_pending(bucket, monkeypatch):
     monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [])
     monkeypatch.setattr(storage, "get_team_years_db", lambda **kw: [])
     monkeypatch.setattr(storage, "get_events_db", lambda **kw: [])
+    monkeypatch.setattr(home, "prev_season", lambda y: {"last_champions": None, "last_top": []})
     objs = (Year(year=CURR_YEAR), {}, {}, {}, {}, {})
-    data_main.publish_curr_year(objs, [])
+    with failures.run("cycle-current", long=True):
+        data_main.publish_curr_year(objs, [])
     assert stored(bucket).chain_pending is False
 
 
@@ -897,6 +973,7 @@ def test_inline_chain_clears_chain_pending(pipe, bucket, monkeypatch, trailing_o
 
     monkeypatch.setattr(data_main, "_update_curr_year_held", fake_held)
     monkeypatch.setattr(data_main, "_refresh_teams_held", lambda: {})
+    monkeypatch.setattr(home, "prev_season", lambda y: {"last_champions": None, "last_top": []})
     monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [])
     monkeypatch.setattr(storage, "get_team_years_db", lambda **kw: [])
     monkeypatch.setattr(storage, "get_events_db", lambda **kw: [])

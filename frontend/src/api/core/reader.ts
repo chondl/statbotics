@@ -205,8 +205,7 @@ export function makeReader(deps: ReaderDeps): Reader {
         if (!r.url) return { url: null, res: null, httpStatus: r.httpStatus };
         const res = await deps.fetch(r.url).catch(() => null);
         return { url: r.url, res, httpStatus: res ? res.status : null };
-      })
-      .catch(() => ({ url: null, res: null, httpStatus: null }));
+      });
     const liveData = await bodyJson<T>(await live);
     if (liveData !== null) return { result: { status: "ok", data: liveData }, address: null };
     const v = await versioned;

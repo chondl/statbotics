@@ -287,27 +287,132 @@ def test_publish_rewrites_listing_only_on_change_and_keeps_changed_at(bucket, mi
     assert stored(bucket, "home/live")["changed_at"] == (later + timedelta(minutes=5)).isoformat()
 
 
-@pytest.mark.parametrize(
-    "error, kind",
-    [
-        (home.site_store.MirrorWriteError("R2 put home/live.bin failed"), "write-failed"),
-        (KeyError("start_date"), "render-failed"),
-    ],
-)
-def test_a_failed_home_publish_is_recorded_in_the_cycle_s_run_not_raised(
-    monkeypatch, failures_seen, error, kind
+def test_a_failed_home_write_stops_the_cycle_and_the_next_cycle_writes_the_home_files(
+    bucket, mirror, monkeypatch, failures_seen
 ):
+    """F1.4: the home files are follow-on files written before the
+    snapshot. A write that fails is recorded with its path and raised, so
+    the cycle stops before its snapshot (test_team_lifecycle.py pins the
+    order); the next cycle writes both files."""
+    import src.data.main as data_main
     from src import failures
 
-    def fails(objs, teams):
-        raise error
+    def fail(key):
+        if key == "home/live.bin":
+            raise RuntimeError("R2 unavailable")
 
-    monkeypatch.setattr(home, "publish_home", fails)
+    mirror.before_put.append(fail)
     objs, teams = fixture()
+    snapshots = []
+    monkeypatch.setattr(data_main, "write_snapshot", lambda *a: snapshots.append(a))
+    monkeypatch.setattr(home, "prev_season", no_prev)
+    monkeypatch.setattr(home, "_now", lambda now: now or NOW)
+    monkeypatch.setattr(home, "_places", lambda year: place)
+    with pytest.raises(home.site_store.MirrorWriteError):
+        with failures.run("cycle-current", long=True):
+            data_main.publish_home(objs, teams, run=failures.current())
+            data_main.write_snapshot(2027, objs, teams)
+    assert snapshots == []
+    assert ("cycle-current", "fail", "write-failed", "home/live") in failures_seen
+    assert "home/live" not in bucket.objects
+
+    mirror.before_put.remove(fail)
     with failures.run("cycle-current", long=True) as run:
-        home.publish_home_best_effort(objs, teams)
-    assert run.failed
-    assert ("cycle-current", "fail", kind, "home") in failures_seen
+        assert home.publish_home(objs, teams, run=failures.current())["live"] is True
+    assert not run.failed
+    assert stored(bucket, "home/live")["events"]
+    assert "home/listing" in bucket.objects
+
+
+def test_the_preseason_read_of_last_season_is_retried_and_one_that_keeps_failing_stops_the_cycle(
+    bucket, mirror, monkeypatch, failures_seen
+):
+    """Before the season's first event the listing's preseason summary reads
+    last season from the API's tables (``home.prev_season``). A read that
+    fails is tried again after each wait of ``PUBLISH_READ_RETRY_S``; one
+    still failing stops the cycle, recorded ``read-failed home/listing``,
+    before either home file is written (F1.1, F1.10). In season last
+    season is not read."""
+    import src.data.backend as backend
+    from src import failures
+    from src.google import store_calls
+
+    slept = []
+    monkeypatch.setattr(store_calls.time, "sleep", slept.append)
+    monkeypatch.setenv("PUBLISH_READ_RETRY_S", "0,0,0")
+    calls = []
+    answers = []
+
+    def team_years(**kw):
+        calls.append(kw)
+        if answers:
+            return answers.pop()
+        raise OSError("tables re-syncing")
+
+    monkeypatch.setattr(backend, "get_team_years", team_years)
+    monkeypatch.setattr(backend, "get_events", lambda **kw: [])
+    objs, teams = fixture()
+    preseason = datetime(2027, 2, 1, tzinfo=timezone.utc)
+
+    with pytest.raises(OSError, match="re-syncing"):
+        with failures.run("cycle-current", long=True):
+            home.publish_home(objs, teams, preseason, place, run=failures.current())
+    assert len(calls) == 4 and {c["year"] for c in calls} == {YEAR - 1}
+    assert slept == [0.0, 0.0, 0.0]
+    assert ("cycle-current", "fail", "read-failed", "home/listing") in failures_seen
+    assert "home/listing" not in bucket.objects and "home/live" not in bucket.objects
+
+    # A read that answers on a later try costs nothing: the files are written.
+    calls.clear()
+    answers.append([TeamYear(team=4414, year=YEAR - 1, name="HighTide", norm_epa=2101.2)])
+
+    def flaky(**kw):
+        if not calls:
+            calls.append(kw)
+            raise OSError("tables re-syncing")
+        return team_years(**kw)
+
+    monkeypatch.setattr(backend, "get_team_years", flaky)
+    with failures.run("cycle-current", long=True) as run:
+        assert home.publish_home(objs, teams, preseason, place, run=run) == {"listing": True, "live": True}
+    assert not run.failed
+    assert stored(bucket, "home/listing")["preseason"]["last_top"] == [
+        {"team": 4414, "name": "HighTide", "norm_epa": 2101.2}
+    ]
+
+    # In season (NOW is after the first event's start) last season is not read.
+    calls.clear()
+    monkeypatch.setattr(backend, "get_team_years", team_years)
+    with failures.run("cycle-current", long=True) as run:
+        home.publish_home(objs, teams, NOW, place, run=run)
+    assert calls == [] and not run.failed
+
+
+def test_home_files_that_cannot_be_built_keep_their_last_copies(bucket, mirror, monkeypatch, failures_seen):
+    """F1.9: in a cycle's run, a home file that cannot be built from the
+    data read keeps its last copy, is recorded as ``render-failed``, and the
+    cycle goes on; the next build that succeeds clears it."""
+    from src import failures
+
+    objs, teams = fixture()
+    home.publish_home(objs, teams, NOW, place, no_prev)
+    before = dict(bucket.objects)
+
+    def broken(*args, **kwargs):
+        raise KeyError("start_date")
+
+    with monkeypatch.context() as m:
+        m.setattr(home, "build_live_events", broken)
+        with failures.run("cycle-current", long=True) as run:
+            assert home.publish_home(objs, teams, NOW, place, no_prev, run=run) == {
+                "listing": False,
+                "live": False,
+            }
+    assert bucket.objects == before
+    assert ("cycle-current", "fail", "render-failed", "home/live") in failures_seen
+    with failures.run("cycle-current", long=True) as run:
+        home.publish_home(objs, teams, NOW, place, no_prev, run=run)
+    assert ("cycle-current", "clear", "render-failed", "home/live") in failures_seen
 
 
 def test_stamp_checked_only_while_an_event_is_within_its_dates(bucket, mirror):

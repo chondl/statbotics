@@ -443,16 +443,17 @@ class Archives(MakeCase):
         self.answer("site_static", ["list", "--archive", "r2://statbotics-private/site-builds"], "B1 - -\n")
         rc, out, err = self.make("archive-compare")
         self.assertEqual(rc, 0, out + err)
-        self.answer("site_static", ["list", "--archive", "r2://statbotics-private/site-builds"], "")
+        self.answer("site_static", ["list", "--archive", "gs://statbotics-staging-site/site-builds"], "")
         rc, out, _ = self.make("archive-compare")
         self.assertNotEqual(rc, 0)
 
     def test_archive_copy_copies_from_the_read_archive_to_the_other(self):
+        # The failing ship reads and writes the private bucket's archive (interfaces 6.2).
         rc, out, err = self.make("archive-copy")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.calls("site_static")[-1]["args"],
-                         ["copy", "--from", "gs://statbotics-staging-site/site-builds",
-                          "--to", "r2://statbotics-private/site-builds"])
+                         ["copy", "--from", "r2://statbotics-private/site-builds",
+                          "--to", "gs://statbotics-staging-site/site-builds"])
 
 
 class ReadOnlyChecks(MakeCase):

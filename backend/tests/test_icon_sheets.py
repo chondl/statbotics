@@ -119,9 +119,23 @@ def test_the_sheet_is_written_before_its_index_and_an_existing_sheet_is_not_writ
     assert len(mirror.puts) == puts and len(bucket.uploads) == uploads
 
 
+def test_sheets_are_built_from_the_r2_icon_files(bucket, mirror, monkeypatch):
+    """F3.5: a season with icon files in R2 and no sheets gets its sheets
+    from R2's files; an icon file left in Google's storage is not read."""
+
+    monkeypatch.setattr(avatars, "live_years", lambda: [])
+    icons.write_icon_files(2019, {4414: RED})
+    stale = {"year": 2020, "start": 4000, "teams": {"4414": BLUE}}
+    bucket.put("icons/2020/4000", zlib.compress(json.dumps(stale).encode()))
+    avatars.update_live_icons(fetch=lambda path, etag: (False, None), bucket=bucket)
+    assert index_of(bucket, 2019, 4000)["teams"] == {"4414": [0, 0]}
+    assert "icon_sheets/2020/4000" not in bucket.objects
+    assert icons.sheets_for_seasons_without(bucket) == []
+
+
 def test_the_icon_job_writes_sheets_with_the_icon_files(bucket, mirror):
     # A season before 2018 takes 2018's icons: no fetch at all.
-    icons.write_icon_files(2018, {4414: RED}, bucket)
+    icons.write_icon_files(2018, {4414: RED})
     result = avatars.update_icons(2012, [], set(), {4414, 254}, True, bucket=bucket)
     assert result["sheets"] == [f"icon_sheets/2012/{s}" for s in TEAM_PART_STARTS]
     assert index_of(bucket, 2012, 4000)["teams"] == {"4414": [0, 0]}
@@ -135,7 +149,7 @@ def test_the_icon_job_builds_sheets_for_a_season_with_icon_files_and_no_sheets(
         raise AssertionError(f"reached TBA: {path}")
 
     monkeypatch.setattr(avatars, "live_years", lambda: [])
-    icons.write_icon_files(2019, {4414: RED, 254: BLUE}, bucket)
+    icons.write_icon_files(2019, {4414: RED, 254: BLUE})
     avatars.update_live_icons(fetch=no_tba, bucket=bucket)
     assert index_of(bucket, 2019, 4000)["teams"] == {"4414": [0, 0]}
     assert index_of(bucket, 2019, 0)["teams"] == {"254": [0, 0]}
@@ -146,8 +160,8 @@ def test_the_icon_job_builds_sheets_for_a_season_with_icon_files_and_no_sheets(
 
 
 def test_a_season_holding_only_some_of_its_sheet_indexes_is_repaired(bucket, mirror):
-    # A reprocess whose write_sheets failed part way (write_past_icons only logs).
-    icons.write_icon_files(2019, {4414: RED, 254: BLUE}, bucket)
+    # A reprocess whose write_sheets failed part way.
+    icons.write_icon_files(2019, {4414: RED, 254: BLUE})
     icons.write_sheets(2019, {4414: RED, 254: BLUE}, bucket)
     lost = [icons.sheet_index_key(2019, s) for s in TEAM_PART_STARTS[5:]]
     for key in lost:

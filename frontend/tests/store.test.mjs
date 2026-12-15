@@ -10,6 +10,8 @@ import { resolvePath } from "../src/api/core/resolve.ts";
 import { isFresh } from "../src/api/core/freshness.ts";
 import {
   LIVE_LIST,
+  OWN_WINDOWS,
+  eventFreshness,
   makeStore,
   noteworthyFreshness,
   seasonEventsFreshness,
@@ -17,7 +19,12 @@ import {
 } from "../src/api/core/store.ts";
 import { takeEarly } from "../src/api/earlyReads.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
-import { readCurrentTeamYear, readPastTeamYear, teamFileFreshness } from "../src/api/core/teamYear.ts";
+import {
+  readCurrentTeamYear,
+  readPastTeamYear,
+  seasonPartFreshness,
+  teamFileFreshness,
+} from "../src/api/core/teamYear.ts";
 
 const CURR = 2027;
 const H = 3_600_000;
@@ -443,7 +450,79 @@ test("a rejected early read serves the stored copy", async () => {
   const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 10 * 60_000)]]) });
   w.live.set(AAA, new Error("offline"));
   w.index.set(AAA, new Error("offline"));
-  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), {
+    status: "ok",
+    data: aaa(1),
+    storedAt: T0 - 10 * 60_000,
+  });
+});
+
+test("a stored copy served after a failed read carries its time", async () => {
+  const fetchedAt = T0 - 10 * 60_000;
+  const w = world({ idb: new Map([[`v7_${AAA}`, { data: aaa(1), fetchedAt, checkedAt: T0 - 5 * 60_000 }]]) });
+  w.live.set(AAA, new Error("offline"));
+  w.index.set(AAA, new Error("offline"));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), {
+    status: "ok",
+    data: aaa(1),
+    storedAt: fetchedAt,
+  });
+  // A copy drawn because it is current, and a copy from the network, carry no time.
+  const s = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 30_000)]]) });
+  assert.deepEqual(await s.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  const n = world();
+  n.live.set(AAA, aaa(2));
+  assert.deepEqual(await n.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(2) });
+});
+
+test("such a file without windows is missing", async () => {
+  // The current season's season-wide files (season parts, the season list, the top-100
+  // file, the home files) carry their windows (F6.3); one without them is missing data.
+  const bare = { ...part0([]) };
+  delete bare.unsettled;
+  for (const freshness of [OWN_WINDOWS, seasonPartFreshness]) {
+    const w = world();
+    w.live.set(PART0, bare);
+    assert.deepEqual(await w.store.readFreshOrSettled(PART0, freshness), {
+      status: "missing",
+      path: PART0,
+      httpStatus: 200,
+    });
+    assert.deepEqual(w.sets, [], "a file without windows is not stored");
+  }
+  // A stored copy without windows is never drawn: neither as current nor after a failed read.
+  const held = world({ idb: new Map([[`v7_${PART0}`, rec(bare, T0 - 1_000)]]) });
+  held.live.set(PART0, part0([], 2));
+  assert.equal((await held.store.readFreshOrSettled(PART0, OWN_WINDOWS)).data.n, 2);
+  assert.deepEqual(held.calls, [`live ${PART0}`]);
+  const offline = world({ idb: new Map([[`v7_${PART0}`, rec(bare, T0 - 1_000)]]) });
+  offline.live.set(PART0, new Error("offline"));
+  offline.index.set(PART0, new Error("offline"));
+  assert.deepEqual(await offline.store.readFreshOrSettled(PART0, OWN_WINDOWS), {
+    status: "missing",
+    path: PART0,
+  });
+  // A season's event list without its events cannot date them: missing too.
+  const list = world();
+  list.index.set("events/2027", { year: { year: 2027 } });
+  assert.deepEqual(await list.store.readFreshOrSettled("events/2027", seasonEventsFreshness), {
+    status: "missing",
+    path: "events/2027",
+    httpStatus: 200,
+  });
+});
+
+test("an event without valid dates is read fresh", async () => {
+  // A bad date fails a health check at the writer (F6.3); the page reads such an event
+  // as fresh, so it is asked again after its minute.
+  for (const [start, end] of [[undefined, "2027-03-07"], ["2027-02-30", "2027-03-07"], ["2027-03-05", "soon"]]) {
+    const file = eventFile("2027aaa", start, end, 1);
+    assert.equal(isFresh(windowsOf(eventFreshness, file), T0 + 1_000 * H), true);
+    const w = world({ idb: new Map([[`v7_${AAA}`, rec(file, T0 - 61_000)]]) });
+    w.live.set(AAA, eventFile("2027aaa", start, end, 2));
+    assert.equal((await w.store.readFreshOrSettled(AAA, eventFreshness)).data.n, 2);
+    assert.deepEqual(w.calls, [`live ${AAA}`]);
+  }
 });
 
 test("a fixed-address file whose no-cache read fails is not read again from the browser's cache", async () => {
@@ -456,7 +535,11 @@ test("a fixed-address file whose no-cache read fails is not read again from the 
   // With a stored copy, the copy is served and the next read asks again.
   const s = world({ idb: new Map([["v7_home/live", rec(home, T0 - 61_000)]]) });
   s.index.set("home/live", { ...home, n: 0 });
-  assert.deepEqual(await s.store.readFreshOrSettled("home/live", OWN), { status: "ok", data: home });
+  assert.deepEqual(await s.store.readFreshOrSettled("home/live", OWN), {
+    status: "ok",
+    data: home,
+    storedAt: T0 - 61_000,
+  });
   assert.deepEqual(s.calls, ["live home/live"]);
   assert.deepEqual(s.idb.get("v7_home/live"), rec(home, T0 - 61_000));
 });
@@ -529,7 +612,6 @@ test("a season's event list is fresh while one of its events is unsettled, settl
   assert.equal(isFresh(windowsOf(seasonEventsFreshness, after), T0), false);
   // An event without dates is left out, as in a file's `unsettled` field.
   assert.equal(isFresh(windowsOf(seasonEventsFreshness, list([{ key: "x" }])), T0), false);
-  assert.equal(isFresh(windowsOf(seasonEventsFreshness, {}), T0), false);
 });
 
 test("Upcoming Matches and the current season's Noteworthy are fresh; other seasons' Noteworthy is settled", async () => {
@@ -788,6 +870,6 @@ test("a rejected early read through the real reader serves the stored copy", asy
   early[`${w.B}/live/event/2027aaa.bin`] = rejected;
   // Offline: the early read rejects, and so does every request the reader sends after it.
   const r = await w.store.readFreshOrSettled(AAA, eventFresh);
-  assert.deepEqual(r, { status: "ok", data: aaa(0) });
+  assert.deepEqual(r, { status: "ok", data: aaa(0), storedAt: T0 - 10 * 60_000 });
   assert.deepEqual(Object.keys(early), []);
 });

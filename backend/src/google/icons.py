@@ -1,18 +1,19 @@
 """Icon files (items 5, 6; contract 2.3): one set per season, split by team
 number, read by every page.
 
-Logical path and GCS key `icons/{year}/{start}`, one per start in
-TEAM_PART_STARTS; fixed names outside `v2/`, outside the manifest, never under
-`hist/`, so garbage collection never lists them. Body: zlib JSON, as every
-prepared file:
+Logical path `icons/{year}/{start}`, one per start in TEAM_PART_STARTS, held
+in the site bucket (R2) only, at the key plus `.bin`; fixed names outside
+`v2/`, outside the manifest, never under `hist/`, so garbage collection never
+lists them. Body: zlib JSON, as every prepared file:
 
     {"year": 2026, "start": 4000,
      "teams": {"4414": {"icon": "data:image/webp;base64,...", "white": true}}}
 
-A team with no icon has no key. Written to the R2 mirror
-(site_store.mirror_put) and then GCS, only when its bytes differ from what
-GCS holds, so a browser that revalidates after its day
-downloads a file again only when an avatar in it changed.
+A team with no icon has no key. Written only when its bytes differ from what
+R2 holds, so a browser that revalidates after its day downloads a file again
+only when an avatar in it changed. A read or write that fails is recorded in
+the run's failure record with the file's path (`read-failed`, `write-failed`)
+and raised.
 
 The pages built for page load read icon sheets instead (see "icon sheets"
 below); the icon files keep being written for the pages of earlier builds.
@@ -23,12 +24,14 @@ import hashlib
 import io
 import zlib
 from collections import defaultdict
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 import orjson
 from PIL import Image
 
+from src import failures
 from src.google import site_store
 from src.google.team_parts import TEAM_PART_STARTS, team_part_start
 
@@ -63,23 +66,44 @@ def _md5_b64(data: bytes) -> str:
     return base64.b64encode(hashlib.md5(data).digest()).decode("ascii")
 
 
-def write_icon_files(
-    year: int, entries: Dict[int, Dict[str, Any]], bucket: Any = None
-) -> List[str]:
-    """Write the season's icon files whose bytes changed; return their keys."""
-    bucket = bucket if bucket is not None else _bucket()
+def _r2() -> Any:
+    """The site bucket's client. The icon files have no other home, so a
+    process without the R2 settings cannot read or write them."""
+    backend = site_store._backend()
+    if backend is None:
+        raise site_store.MirrorWriteError(
+            "the icon files are held in R2 only and this process has no R2 settings"
+        )
+    return backend
+
+
+@contextmanager
+def _recorded(kind: str, key: str) -> Iterator[None]:
+    """Record a failed store call in the run's failure record with the
+    file's path, and raise it."""
+    try:
+        yield
+    except Exception:
+        failures.current().fail(kind, key)
+        raise
+
+
+def _read_icon_file(key: str) -> Optional[bytes]:
+    with _recorded("read-failed", key):
+        return _r2().get(site_store.r2_key(key))
+
+
+def write_icon_files(year: int, entries: Dict[int, Dict[str, Any]]) -> List[str]:
+    """Write the season's icon files whose bytes differ from R2's; return
+    their keys."""
     written: List[str] = []
     for start, data in build_parts(year, entries).items():
         key = icon_key(year, start)
-        stored = bucket.get_blob(key)
-        if stored is not None and stored.md5_hash == _md5_b64(data):
+        if _read_icon_file(key) == data:
             continue
-        # R2 first: a failed R2 write leaves Google's copy old, so the next
-        # attempt sees a difference and writes both (see site_store.put_fixed).
-        site_store.mirror_put(key, data, ICON_CACHE)
-        blob = bucket.blob(key)
-        blob.cache_control = ICON_CACHE
-        blob.upload_from_string(data, "application/octet-stream")
+        with _recorded("write-failed", key):
+            _r2()
+            site_store.mirror_put(key, data, ICON_CACHE)
         written.append(key)
     return written
 
@@ -198,7 +222,9 @@ def sheets_for_seasons_without(bucket: Any = None) -> List[int]:
     season whose sheet writing stopped part way is completed. Returns those
     seasons."""
     bucket = bucket if bucket is not None else _bucket()
-    with_icons = _years_under([b.name for b in bucket.list_blobs(prefix="icons/")], "icons/")
+    with _recorded("read-failed", "icons"):
+        listed = [name for name, _ in _r2().list("icons/")]
+    with_icons = _years_under(listed, "icons/")
     indexes = {b.name for b in bucket.list_blobs(prefix=SHEET_PREFIX)}
     incomplete = {
         year
@@ -207,7 +233,9 @@ def sheets_for_seasons_without(bucket: Any = None) -> List[int]:
     }
     built: List[int] = []
     for year in sorted(incomplete):
-        stored = read_icon_files(year, bucket) or {}
+        stored = read_icon_files(year)
+        if stored is None:
+            raise LookupError(f"icon files of {year} listed in R2 and then not found")
         write_sheets(year, {int(team): entry for team, entry in stored.items()}, bucket)
         built.append(year)
     return built
@@ -244,17 +272,24 @@ def gc_sheets(bucket: Any = None, now: Optional[datetime] = None) -> List[str]:
     return [b.name for b in stale]
 
 
-def read_icon_files(year: int, bucket: Any = None) -> Optional[Dict[str, Dict[str, Any]]]:
-    """Every team entry of a season's icon files, by team id string; None when
-    the season has no icon files at all."""
-    bucket = bucket if bucket is not None else _bucket()
+def read_icon_files(year: int) -> Optional[Dict[str, Dict[str, Any]]]:
+    """Every team entry of a season's icon files in R2, by team id string;
+    None when the season has no icon files at all. A season holding some of
+    its files and not others lost one: that is recorded with the first
+    missing path and raised, since every write writes all of them."""
     out: Dict[str, Dict[str, Any]] = {}
-    found = False
+    missing: List[str] = []
     for start in TEAM_PART_STARTS:
-        blob = bucket.get_blob(icon_key(year, start))
-        if blob is None:
+        key = icon_key(year, start)
+        data = _read_icon_file(key)
+        if data is None:
+            missing.append(key)
             continue
-        found = True
-        body = orjson.loads(zlib.decompress(blob.download_as_bytes()))
+        body = orjson.loads(zlib.decompress(data))
         out.update(body["teams"])
-    return out if found else None
+    if len(missing) == len(TEAM_PART_STARTS):
+        return None
+    if missing:
+        failures.current().fail("read-failed", missing[0])
+        raise LookupError(f"icon files missing from R2: {', '.join(missing)}")
+    return out

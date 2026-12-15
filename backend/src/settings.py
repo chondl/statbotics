@@ -45,6 +45,7 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "REFRESH_TBA": "",
     "PUBLISH_READ_RETRY_S": "5,10,20",
     "SENTRY_ERRORS_PER_DAY": "10",
+    "SENTRY_ERRORS_PER_RUN": "20",
 }
 
 LOCAL_DEFAULTS: Dict[str, str] = {

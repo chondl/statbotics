@@ -4,8 +4,10 @@ import React, { useState } from "react";
 import { GiPodium } from "react-icons/gi";
 import Select from "react-select";
 
+import { Fetched } from "../../api/core/fetched";
 import { getTeamEventTeamMatches } from "../../api/event";
 import { APITeamEvent, APITeamMatch } from "../../types/api";
+import DataStatus from "../DataStatus";
 import { classnames, formatTeamNumber, log, round } from "../../utils";
 import { multiSelectStyles } from "../multiSelect";
 import LineChart from "./Line";
@@ -26,11 +28,17 @@ const EventLineChart = ({
   const [yAxis, setYAxis] = useState(yAxisOptions[0]);
   const [selectedTeams, setSelectedTeams] = useState<any>([]);
   const [allData, setAllData] = useState<{ [key: number]: APITeamMatch[] }>({});
+  // The event file could not be read: the status line above the chart (F6.1).
+  const [missing, setMissing] = useState<Fetched<unknown> | null>(null);
 
   // FUNCTIONS
 
   const fetchData = async (teamNum: number) => {
-    const data = await getTeamEventTeamMatches(teamNum, eventId);
+    const result = await getTeamEventTeamMatches(teamNum, eventId);
+    setMissing(result.status === "missing" ? result : null);
+    // not_found (no such event): nothing is drawn for the team.
+    const data = result.status === "ok" ? result.data : null;
+    if (data === null) return null;
 
     const sortedData = data
       .filter((teamMatch: any) => !teamMatch.elim && teamMatch.status === "Completed")
@@ -44,7 +52,7 @@ const EventLineChart = ({
       const team = selected[selected.length - 1].value;
       if (!allData[team]) {
         const newData = await fetchData(team);
-        setAllData({ ...allData, [team]: newData });
+        if (newData) setAllData({ ...allData, [team]: newData });
       }
     }
     setSelectedTeams(selected);
@@ -56,7 +64,7 @@ const EventLineChart = ({
     let allDataCopy = {};
     for (const team of newTeams) {
       const newData = await fetchData(team.value);
-      allDataCopy = { ...allDataCopy, [team.value]: newData };
+      if (newData) allDataCopy = { ...allDataCopy, [team.value]: newData };
     }
     setAllData(allDataCopy);
   };
@@ -137,6 +145,7 @@ const EventLineChart = ({
       <div className="md:hidden w-4/5 mx-auto flex flex-row justify-center">
         <TeamSelect className="" />
       </div>
+      <DataStatus result={missing} />
       <div className="flex">
         <LineChart data={lineData} xAxis="Match" yAxis={yAxis.label} />
       </div>

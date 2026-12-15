@@ -127,13 +127,10 @@ export function playoffMatchGroups(
 }
 
 // A team page's event block: qualifications, then the playoffs under the team's alliance
-// ("Playoffs · Alliance 1"). Files written before the round group by level as today.
+// ("Playoffs · Alliance 1").
 export function teamMatchGroups(matches: APIMatch[], allianceName: string | null): MatchGroup[] {
   const quals = matches.filter((m) => !m.elim);
   const playoffs = matches.filter((m) => m.elim);
-  if (playoffs.length > 0 && !playoffs.every((m) => m.display_name)) {
-    return compLevelGroups(matches);
-  }
   const out: MatchGroup[] = [];
   if (quals.length > 0) out.push({ key: "qm", title: COMP_LEVEL_TITLES.qm, matches: quals });
   if (playoffs.length > 0) {

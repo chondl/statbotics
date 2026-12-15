@@ -5,8 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 > **This is the `cph-staging` branch — what runs in production (the mirror).**
 > Its architecture differs from the `cph-master`/upstream line: **no database** —
 > DuckDB-over-Parquet serving in a single Cloud Run container, plus offseason
-> support and a five-minute refresh tick (the read-triggered freshness ping
-> stays only for the frontend deployed before community round 1). For how and *when* EPA recomputes
+> support and a five-minute refresh tick (no page triggers a refresh). For how and *when* EPA recomputes
 > and data refreshes in production, read
 > [`docs/superpowers/rig/DATA-REFRESH.md`](../docs/superpowers/rig/DATA-REFRESH.md).
 
@@ -31,21 +30,36 @@ Never add a `/v3/site` route for a page to read.
 
 ### Publishing to R2 (`src/google/site_store.py`)
 
-- Google's storage stays the pipeline's store and keeps its layout
-  (`manifest.json` schema 1 with the full `blobs` map, `v2/…`, `hist/…`): the
-  frontend deployed before the round reads it.
+- Google's storage is the pipeline's own store (`manifest.json`, the
+  pipeline's index, `v2/…`, `hist/…`, Parquet, snapshots); no page reads it.
+  Only versioned objects are written: no unversioned copy of a logical path.
 - Every site-read object written to Google's storage (`v2/…` except Parquet,
-  `hist/…`, `home/…`, `icons/…`) is mirrored at the same point with
+  `hist/…`, `home/…`) is also written to R2 at the same point with
   `mirror_put` (key + `.bin`); deletes with `mirror_delete`. Fixed-name files
-  go through `put_fixed`/`get_fixed`. A fixed-name file (`put_fixed`,
-  `icons.write_icon_files`) is skipped when Google's copy already holds its
-  bytes, so it is written to R2 **before** Google: a failed R2 write leaves
-  Google's copy old and the next attempt writes both. Writing Google first
-  left the two stores apart for good.
-- `update_manifest` writes the R2 index after `manifest.json`: team part files
+  go through `put_fixed`/`get_fixed`. A fixed-name file (`put_fixed`) is
+  skipped when Google's copy already holds its bytes, so it is written to R2
+  **before** Google: a failed R2 write leaves Google's copy old and the next
+  attempt writes both. The icon files `icons/{year}/{start}` are read and
+  written in R2 only (`src/google/icons.py`, below).
+- `publish_index` writes the R2 index after `manifest.json`: team part files
   (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
-  then `manifest.bin` (schema 2) last.
-- A failed mirror write raises `MirrorWriteError` before either index.
+  then `manifest.bin` (schema 2), then the live copies.
+- **A cycle stops when a store fails** (requirements F1). A store call that
+  still fails after its retries is recorded with the file's path
+  (`read-failed`, `write-failed`; `src/google/store_calls.py`) and raised;
+  before the index nothing of the cycle is published, after it what the index
+  names stays and the follow-on files wait. The snapshot is the cycle's last
+  write, so a stopped cycle writes none and the next tick runs it again. A
+  read of the API's tables is tried again after `PUBLISH_READ_RETRY_S`
+  (5, 10, 20 s) before it fails; a failed or partial EPA seed read stops the
+  cycle; a season whose table index names tables with no file matching is an
+  error (`src/db_duckdb/main.py`), never "no rows".
+- **A file that cannot be built keeps its last copy** (F1.9, a designed
+  degradation): `storage.Rendered` leaves it out of the upload, records
+  `render-failed` naming it and adds it to the index's `render_failed` list;
+  every other file publishes, and every later cycle builds the listed files
+  again until they build, which clears the failure. The home files do the
+  same (`home._built_in`).
 - **Live copies** (R2 only): `live/{logical path}.bin`, `public, max-age=60`,
   byte-identical to the version the index names, for exactly the live set:
   every event of a live year while it is unsettled
@@ -63,12 +77,13 @@ Never add a `/v3/site` route for a page to read.
   (`_sync_live_copies` in `src/data/router.py`, under `try_hold`; it reads
   the copy record before the index, so a sync holding an index older than
   the record loses the conditional write). The gate runs the sync in the
-  threadpool (`run_in_threadpool`), so a slow R2 never holds the event
-  loop, and the R2 client times out at 5 s to connect and 20 s to read; a
-  failure
-  there is logged `LIVE COPIES FAILED`, recorded in the tick's run of the
-  failure record (see "Failures and Sentry" below), and repeated by the next
-  tick. The clock
+  threadpool (a plain `def` route), so a slow R2 never holds the event
+  loop, and the R2 client times out at 5 s to connect and 20 s to read. A
+  copy or delete that fails is logged `LIVE COPIES FAILED` and keeps its old
+  record entry, and the record holds `behind_since`: after a publish it stops
+  the cycle (`LiveCopiesBehind`); at a tick it is repaired at the next tick,
+  and once the copies have differed for 15 minutes (`LIVE_BEHIND_MS`) it is
+  `live-copy-behind` in the run (see "Failures and Sentry" below). The clock
   is `site_store._now_ms` (tests set it).
 - **Every team in `teams/all` has its `team/{n}`**, inactive teams included
   (`_team_render_set` in `src/google/storage.py`): any cycle renders a listed team
@@ -81,9 +96,10 @@ Never add a `/v3/site` route for a page to read.
   `tests/data/freshness_vectors.json`. Each season part also carries
   `event_windows`, the window (`event_window`) of every event its rows name, so the
   current-season team page reads each event by one request with no probe.
-- Production always mirrors: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+- R2 is required in production: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are required settings
-  (`src/settings.py`). Tests and local runs use in-memory buckets
+  (`src/settings.py`), and there is no mode in which the pipeline stops
+  writing to R2. Tests and local runs use in-memory buckets
   (`site_store.FAKE` for the site bucket, `site_store.PRIVATE_FAKE` for the
   private bucket). Tests never reach Google or Cloudflare:
   `tests/conftest.py` refuses a real Google client and resets both fakes for
@@ -111,7 +127,7 @@ Three FastAPI routers are mounted at `/v3` in `main.py`:
 |--------|-------|---------|
 | `src/api/` | `/v3` | **Public REST API** — consumed by external users and the Python package. One file per entity: `team`, `year`, `team_year`, `event`, `team_event`, `match`, `team_match`. |
 | `src/data/` | `/v3/data` | **ETL triggers** — internal endpoints that run the data pipeline. `update_curr_year` does a partial (incremental) refresh; `reset_curr_year` does a full refresh; `reset_all_years` rebuilds from 2002. |
-| `src/site/` | `/v3/site` | **Frontend-optimized API** — returns pre-shaped data for the website. Also writes results to GCS so the frontend can read blobs from the bucket instead of calling the API at all. |
+| `src/site/` | `/v3/site` | **The gate and the two filtered tabs** — `GET /v3/site/update_curr_year` (the five-minute tick's gate, in `src/data/router.py`) and the filtered Noteworthy and Upcoming Matches routes, the tenet's two exceptions. The modules also hold the builders (`_read_*`) that turn the pipeline's data into the prepared files pages read. |
 
 In dev, the data router calls back to `http://localhost:8001` (a second uvicorn process). **Production (staging) serves all three routers from one Cloud Run container** — see [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) and [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md). The leftover App Engine service/dispatch YAML in `deploy/` belongs to the upstream split-service layout and is unused here.
 
@@ -127,7 +143,7 @@ For each year, `process_year()` in `src/data/main.py` runs these steps in order:
    - `agg.py` — Aggregates match-level EPA up to event and year level.
    - `metrics.py` — Computes normalized EPA and derived statistics.
 
-Results are then published to GCS via `src/google/`: Parquet tables per year (`parquet.py`), the pickled state snapshot the next cycle resumes from (`snapshot.py`), and the zlib-compressed site blobs the frontend reads (`storage.py`, `publish.py`). GCS is the only store. How the site blobs go out depends on the kind of year (`process_year`'s branches):
+Results are then published via `src/google/`: Parquet tables per year (`parquet.py`) and the pickled state snapshot the next cycle resumes from (`snapshot.py`) to GCS, and the zlib-compressed prepared files the pages read (`storage.py`, `publish.py`) to GCS and R2 ("Publishing to R2" above). The snapshot is always the last write. How the prepared files go out depends on the kind of year (`process_year`'s branches):
 - **`CURR_YEAR`** — versioned `v2/` blobs plus Parquet through the manifest, then the snapshot.
 - **The trailing year (`CURR_YEAR − 1`) while the trailing window is open** (until Dec 28 00:00 America/Los_Angeles of the trailing year; rule in `src/data/trailing.py`) — a *live year* too: current-year event statuses (Upcoming/Ongoing), and the **trailing publish** (`src/google/trailing_publish.py`): site blobs and Parquet as versioned `v2/` blobs in one manifest write, then the snapshot. Never hist blobs.
 - **Any other (past) year** — Parquet, then `year_epoch.publish_past_year`, which writes the site blobs under the year's **year epoch** (`hist/{e}/…`, see the gotcha below).
@@ -441,8 +457,9 @@ half, before 2026.
 - `district=norcal|socal` means `district == "ca" AND ca_half == value` in
   `/v3/teams`, `/v3/team_years`, `/v3/events`; team events and matches join
   through the event (`/v3/matches` takes `district` too); the site's Matches
-  filter (`_event_filters`) likewise. A season whose Parquet predates
-  `ca_half` answers no rows.
+  filter (`_event_filters`) likewise. Every season's tables carry `ca_half`
+  (`scripts/check_shims.py` checks every season's tables in production for
+  it); a table without it makes the read fail, an error, never "no rows".
 - Health checks: `ca_team_without_half`, `listed_event_without_coordinates`
   (`location_invariants`). FIRST does not list every offseason event; one
   placed by TBA's city alone can stay without coordinates (11 of 362 in 2026,
@@ -455,11 +472,17 @@ from TBA's `/event/{key}/team_media` (one request per event) and
 59 at 2026cascmp are JPEG — 40 x 40, at most 64 KB) and saved again as
 lossless WebP, exact pixels, no metadata; `white` flags under 8% ink on
 white. Icon files `icons/{year}/{start}` (one per `TEAM_PART_STARTS` entry,
-`public, max-age=86400`) are written to GCS and `site_store.mirror_put` only
-when their bytes change. A team without an avatar takes its latest earlier
-season's icon; seasons before 2018 take 2018's; packed B-team ids take their
-team's. ETags and converted avatars per answer: `state/avatars/{year}`; last
-full fetch per season: `state/avatars/last_full`.
+`public, max-age=86400`) live in R2 only, at the key plus `.bin`: read there
+for a team's earlier icon and to build icon sheets, and written there
+(`site_store.mirror_put`) only when their bytes change. A read or write that
+fails is recorded with the file's path (`read-failed`, `write-failed`) and
+fails the run, a past season's reprocess included. A team without an avatar
+takes its latest earlier season's icon; seasons before 2018 take 2018's;
+packed B-team ids take their team's. A refused avatar (wrong size, too large,
+not PNG or JPEG, not decodable) keeps the team's latest earlier icon and is
+logged `ICONS {year} refused avatar of team {n}` (a designed degradation). ETags and converted avatars
+per answer: `state/avatars/{year}`; last full fetch per season:
+`state/avatars/last_full`.
 
 The pages draw icons from **icon sheets** (`icons.build_sheet`,
 `write_sheets`), written with the icon files by the same calls: per season
@@ -474,7 +497,9 @@ an image. The daily job also builds sheets for any season with icon files
 that lacks any part's sheet index (`sheets_for_seasons_without`, no TBA) and
 deletes images no
 index names once 48 hours old (`gc_sheets`). The data-URI icon files stay
-written for pages of earlier builds.
+written for pages of earlier builds. The blob collection deletes nothing under
+`icons/`; a lost icon file is rebuilt by `make update-icons` (live seasons) or
+`make reprocess-year` (a past one).
 
 **Season prep:** make the new season's location table
 (`python backend/scripts/make_location_tables.py YEAR`, `TBA_AUTH_KEY` set)
@@ -518,7 +543,12 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   entry of `_alerted.json`, is kept for `RETAIN` (7 days) after it was last
   seen, beyond its visibility, so a fault met only at the hourly probe or
   once a cycle is still one Sentry error; the failure check and `/info`
-  judge by visibility alone. An error no route catches goes through
+  judge by visibility alone. `render-failed` stays recorded per file, but the
+  new ones of one run are one Sentry error per fault (error type and the line
+  it was raised at), sent at the run's end with their count and five sample
+  paths; each file is a log line. One run sends at most
+  `SENTRY_ERRORS_PER_RUN` (20) Sentry errors; past it, log lines, and at the
+  run's end one error saying how many were held back. An error no route catches goes through
   `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
   and top frame per process (the text is left out, so a varying text cannot
   make every call new). Every event loses its request (but

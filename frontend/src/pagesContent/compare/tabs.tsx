@@ -4,7 +4,9 @@ import React, { useEffect, useMemo, useState } from "react";
 
 import dynamic from "next/dynamic";
 
-import { getAllTeams } from "../../api/header";
+import { Fetched } from "../../api/core/fetched";
+import { readTeamsList } from "../../api/header";
+import DataStatus from "../../components/DataStatus";
 import { ShortTeam } from "../../types/data";
 import PageLayout from "../shared/layout";
 import TabLoading from "../shared/tabLoading";
@@ -15,23 +17,29 @@ import SingleYear from "./singleYear";
 const MultiYear = dynamic(() => import("./multiYear"), { ssr: false, loading: TabLoading });
 
 const Tabs = () => {
-  const [teams, setTeams] = useState<ShortTeam[]>([]);
+  const [result, setResult] = useState<Fetched<ShortTeam[]> | null>(null);
 
   useEffect(() => {
-    getAllTeams().then((data) => setTeams(data));
+    readTeamsList().then(setResult);
   }, []);
 
-  const MemoizedSingleYear = useMemo(() => <SingleYear teams={teams} />, [teams]);
-  const MemoizedMultiYear = useMemo(() => <MultiYear teams={teams} />, [teams]);
+  const teams = result?.status === "ok" ? result.data : null;
+  const MemoizedSingleYear = useMemo(() => teams && <SingleYear teams={teams} />, [teams]);
+  const MemoizedMultiYear = useMemo(() => teams && <MultiYear teams={teams} />, [teams]);
 
   let tabs = [
     { title: "This Year", content: MemoizedSingleYear, panel: "compare.this_year" as const },
     { title: "All Time", content: MemoizedMultiYear, panel: "compare.all_time" as const },
   ].filter((tab) => tab.title !== "");
 
+  // teams/all that cannot be read: the status line, not an empty team list (F6.1).
   return (
     <PageLayout title="Compare Teams">
-      <TabsSection loading={teams?.length === 0} error={false} tabs={tabs} />
+      {result?.status === "missing" ? (
+        <DataStatus result={result} />
+      ) : (
+        <TabsSection loading={teams === null} error={false} tabs={tabs} />
+      )}
     </PageLayout>
   );
 };

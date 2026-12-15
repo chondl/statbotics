@@ -299,7 +299,10 @@ class Setup:
             if status not in (200, 503):
                 self.r.item(name, f"not created (the failure check answered {status})")
                 return
-            if self.write(name, "POST", f"organizations/{self.org}/detectors/", want) is not None:
+            # Sentry creates a detector only under its project: a POST to the
+            # organisation's detectors/ answers 405 (seen Tue 12-15).
+            if self.write(name, "POST", f"organizations/{self.org}/projects/{server['slug']}/detectors/",
+                          want) is not None:
                 self.r.item(name, "created")
             return
         d = found[0]

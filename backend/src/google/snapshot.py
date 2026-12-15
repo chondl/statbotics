@@ -3,36 +3,23 @@ import json
 import os
 import pickle
 import traceback
-import zlib
 from dataclasses import dataclass
-from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple, Type, Union
+from typing import List, Optional, Tuple, Union
 from uuid import uuid4
 
 import attr
 import zstandard
 from google.api_core.exceptions import NotFound
-from sqlalchemy import inspect
-from sqlalchemy.sql.sqltypes import Enum as SQLEnum
 
 from src.data.utils import objs_type
 from src.db.models import ETag, Event, Match, Team, TeamEvent, TeamYear, Year
-from src.db.models.etag import ETagORM
-from src.db.models.event import EventORM
-from src.db.models.main import Model, ModelORM
-from src.db.models.match import MatchORM
-from src.db.models.team import TeamORM
-from src.db.models.team_event import TeamEventORM
-from src.db.models.team_year import TeamYearORM
-from src.db.models.year import YearORM
 from src.google.storage import _bucket
+from src.google.store_calls import record
 
 SNAPSHOT_SCHEMA = 2
-LEGACY_SNAPSHOT_SCHEMA = 1
 SNAPSHOT_PREFIX = "state"
 
 _ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
-_ZLIB_MAGIC = b"\x78"
 
 
 def snapshot_key(year: int) -> str:
@@ -50,32 +37,6 @@ def _models_fingerprint() -> str:
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()[:16]
 
 
-def _enum_fields(orm_type: Type[ModelORM]) -> Dict[str, Type[Enum]]:
-    fields: Dict[str, Type[Enum]] = {}
-    for column in inspect(orm_type).columns:
-        if isinstance(column.type, SQLEnum) and column.type.enum_class is not None:
-            fields[column.name] = column.type.enum_class
-    return fields
-
-
-def _load(
-    model_cls: Type[Model], orm_type: Type[ModelORM], data: Dict[str, Any]
-) -> Any:
-    obj = model_cls.from_dict(data)
-    for name, enum_cls in _enum_fields(orm_type).items():
-        value = getattr(obj, name)
-        if value is not None and not isinstance(value, enum_cls):
-            setattr(obj, name, enum_cls(value))
-    return obj
-
-
-def _load_values(
-    model_cls: Type[Model], orm_type: Type[ModelORM], rows: List[Dict[str, Any]]
-) -> Dict[str, Any]:
-    loaded = [_load(model_cls, orm_type, row) for row in rows]
-    return {o.pk(): o for o in loaded}
-
-
 def serialize(objs: objs_type, teams: List[Team]) -> bytes:
     payload = {
         "schema": SNAPSHOT_SCHEMA,
@@ -90,8 +51,6 @@ def serialize(objs: objs_type, teams: List[Team]) -> bytes:
 def deserialize(raw: bytes) -> Tuple[objs_type, List[Team]]:
     if raw[:4] == _ZSTD_MAGIC:
         return _deserialize_pickle(raw)
-    if raw[:1] == _ZLIB_MAGIC:
-        return _deserialize_legacy(raw)
     raise ValueError("unrecognized snapshot format")
 
 
@@ -109,35 +68,20 @@ def _deserialize_pickle(raw: bytes) -> Tuple[objs_type, List[Team]]:
     return payload["objs"], payload["teams"]
 
 
-def _deserialize_legacy(raw: bytes) -> Tuple[objs_type, List[Team]]:
-    payload = json.loads(zlib.decompress(raw).decode("utf-8"))
-    schema = payload.get("schema")
-    if schema != LEGACY_SNAPSHOT_SCHEMA:
-        raise ValueError(
-            f"snapshot schema {schema} != expected {LEGACY_SNAPSHOT_SCHEMA}"
-        )
-    data = payload["objs"]
-    objs: objs_type = (
-        _load(Year, YearORM, data["year"]),
-        _load_values(TeamYear, TeamYearORM, data["team_years"]),
-        _load_values(Event, EventORM, data["events"]),
-        _load_values(TeamEvent, TeamEventORM, data["team_events"]),
-        _load_values(Match, MatchORM, data["matches"]),
-        _load_values(ETag, ETagORM, data["etags"]),
-    )
-    teams = [_load(Team, TeamORM, row) for row in payload["teams"]]
-    return objs, teams
-
-
 def write_snapshot(year: int, objs: objs_type, teams: List[Team]) -> None:
+    """The cycle's last write (F1.4). A write that fails is recorded
+    (``write-failed``) and raised."""
     bucket = _bucket()
     key = snapshot_key(year)
     tmp_key = f"{key}.{os.getpid()}.{uuid4().hex}.tmp"
-    bucket.blob(tmp_key).upload_from_string(
-        serialize(objs, teams), "application/octet-stream"
-    )
-    bucket.copy_blob(bucket.blob(tmp_key), bucket, key)
-    bucket.blob(tmp_key).delete()
+    data = serialize(objs, teams)
+    try:
+        bucket.blob(tmp_key).upload_from_string(data, "application/octet-stream")
+        bucket.copy_blob(bucket.blob(tmp_key), bucket, key)
+        bucket.blob(tmp_key).delete()
+    except Exception:
+        record("write-failed", key)
+        raise
 
 
 @dataclass(frozen=True)
@@ -177,10 +121,10 @@ def read_snapshot(year: int) -> SnapshotState:
         raw: Optional[bytes] = _bucket().blob(snapshot_key(year)).download_as_bytes()
     except NotFound:
         raw = None
-    except Exception as e:
+    except Exception as download_error:
         traceback.print_exc()
-        print(f"SNAPSHOT {year} unreadable: the download failed ({type(e).__name__})")
-        return Unreadable(type(e).__name__)
+        print(f"SNAPSHOT {year} unreadable: the download failed ({type(download_error).__name__})")
+        return Unreadable(type(download_error).__name__)
     if raw is None:
         print(f"SNAPSHOT {year} absent")
         return Absent()

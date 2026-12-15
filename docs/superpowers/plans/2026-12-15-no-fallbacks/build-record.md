@@ -134,3 +134,152 @@ ship log in the primary checkout's `docs/superpowers/rig/deploy/ship-logs/`.
 ### Step 14: the icon files (F3.6 step 1)
 
 - Tue 12-15 01:36 PT, `make icons-compare`: `275 of 275 match`.
+
+## After the seeing ship
+
+The seeing ship: PR 99 merged, `make ship` started 2026-12-15T10:20:56Z (Tue 12-15 02:20 PT;
+this is `T`), release `ae5987b6cd3a`, ship log `20261215T102056Z-ae5987b6cd3a.log`: `ship:
+live in 450 s`, `ship: finding: over 5 minutes to live`, `commit: ae5987b6cd3a on the server
+and the pages`, `check-prepared: ok (10070 files)`, `failure-check: ok` (no `standing:` line),
+last line `ship: ok`. Steps 16 to 25 are run from the primary checkout (`make -C
+docs/superpowers/rig/deploy <target>`), except where a step says the build tree's script ran.
+
+### DEPLOY.md §2, the items after the ship
+
+- Tue 12-15 02:34 PT, `make site-route-show`: `statbotics.popcornpenguins.com/* ->
+  statbotics-site`.
+- Tue 12-15 02:34 PT, `curl https://api-statbotics.popcornpenguins.com/v3/data/failures`: 200,
+  `{"ok":true,…,"release":"ae5987b6…","paused_until":null,"failing":[],"standing":[]}`.
+  `/info`: 200, `RELEASE_COMMIT` `ae5987b6…`, `FAILURES` holds only `tick` (`last_finished`
+  2026-12-15T10:30:12Z, no failure, no note), `TRAILING_STATUS` `ok` (finished
+  2026-12-14T20:48:33Z, before the ship).
+- Tue 12-15 02:35 PT, `make smoke`: `OK: 9/9 checks passed`.
+- Tue 12-15 02:35 PT, `make verify-web`: the primary site, the primary API and the legacy API
+  200; the legacy site 301 to the primary. `make verify-event EVENT=2026cancmp`: the event
+  (`Completed`, 60 teams) and 136 matches.
+- Schedulers: `gcloud scheduler jobs list …`: all five `ENABLED`, 1800 s; nothing paused.
+- Tue 12-15 02:35 PT, a real browser (`playwright-cli`) on the live site: the home page, `/team/254`
+  and `/event/2026cancmp` draw; each footer ends `Release ae5987b6cd3a`, the page's
+  `statbotics-release` meta is the full commit. Requests go only to the site,
+  `data-statbotics.popcornpenguins.com`, Cloudflare's own beacon (`static.cloudflareinsights.com`,
+  `/cdn-cgi/rum`) and, on the team page, `www.thebluealliance.com` (the robot photo); none to
+  `api-statbotics`. The page collector's chunks (those holding `ingest.sentry.io`) start after
+  the last prepared file has arrived: home 463 ms after the icon sheets at 368–403 ms, team 292
+  ms after 259 ms, event 456 ms after 434 ms. The event page's one console error is the
+  expected 404 of `live/event/2026cancmp.bin` (a settled event has no live copy, as
+  `check-prepared` says).
+
+### Step 16: `make sentry-setup` again, the uptime monitor
+
+- Tue 12-15 02:36 PT, `make sentry-setup`: every item `found`, `uptime monitor: refused (405:
+  Method "POST" not allowed.)`, `sentry-setup: refused: uptime monitor`. Sentry creates a
+  detector only under its project: `POST organizations/{org}/projects/{project}/detectors/`
+  (Sentry's documented "Create a Monitor for a Project"); the organisation's `detectors/` takes
+  no POST. The creation had been BELIEVED.
+- Corrected in the build tree, commit `290f33a`: `sentry_setup.py` posts to the project's
+  `detectors/`; `FakeSentry` answers the organisation's POST with 405 as Sentry does and
+  creates under the project; the answer saved as `testdata/sentry/after-setup-uptime-detector.json`;
+  D: 170 tests OK.
+- Tue 12-15 02:37 PT, the build tree's `sentry_setup.py setup --failure-check-url
+  https://statbotics-api-risyqbtj6q-uc.a.run.app/v3/data/failures`: `uptime monitor: created`,
+  `alerts: changed (detectors)`, `sentry-setup: ok`.
+- Read back (`GET organizations/{org}/detectors/`): detector 11280040 "statbotics failure
+  check", `uptime_domain_failure`, project `statbotics-server`, URL as above, `GET`, every 300
+  s, timeout 30000 ms, `downtimeThreshold` 2, `recoveryThreshold` 1, enabled, linked to
+  workflow 6514966.
+- First result (`GET organizations/{org}/uptime-stats/?uptimeDetectorId=11280040`): the
+  10:35 UTC bucket `success: 1, failure: 0, missed_window: 0`.
+
+### Step 17: `make proxy-logs-export`
+
+- Tue 12-15 02:38 PT: `destination statbotics-sentry-logs: refused (403: Authentication
+  error)`, `proxy-logs: failed: …`, exit 1.
+- Which permission: a read-only `GET accounts/{account}/workers/observability/destinations`
+  answers 403 code 10000; `GET …/workers/scripts/statbotics-proxy/script-settings` answers 200
+  (`observability: null`). The token lacks **Workers Observability** (account, Edit); it holds
+  Workers Scripts (the ship's `wrangler deploy` works). For the owner: add Account > Workers
+  Observability > Edit to `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`, then `make
+  proxy-logs-export`.
+
+### Step 18: test errors
+
+- Tue 12-15 02:38 PT, `make sentry-test`: the one-off job `statbotics-sentry-test` ran and was
+  deleted; the rig's send printed nothing (accepted).
+- Tue 12-15 02:40 PT, a page: `playwright-cli open https://statbotics.popcornpenguins.com/`,
+  `eval "setTimeout(() => { throw new Error('page test error') })"`: one `POST
+  …ingest.us.sentry.io/api/4512604901277696/envelope/ => 200`.
+- The proxy Worker (decision 10): not done. Its log export is off (step 17), so there is no
+  exported invocation to read back; no exception can be caused without changing the Worker.
+- `make sentry-recent MIN=30`, each once: `statbotics-server ae5987b6cd3a server test error
+  (1)`, `statbotics-server ae5987b6cd3a rig test error (1)`, `statbotics-pages ae5987b6cd3a
+  Error: page test error (1)`, all seen Tue 12-15 02:40 PT.
+
+### Step 19: the location workflow
+
+- Tue 12-15 02:40 PT, `gh workflow run location-tables.yml --repo chondl/statbotics --ref
+  cph-staging`: run 49521098006 succeeded; no table changed (no pull request).
+- Cron monitor `location-tables`: one check-in, `ok`, 2026-12-15T10:41:00Z, duration 49 s; the
+  monitor `active`, environment `production` `ok`, next check-in 2026-12-21T14:17:00Z.
+- Tue 12-15 02:42 PT, the failing workflow: branch `test/workflow-failure-report` made from
+  `ae5987b` through GitHub's interface, its copy of the workflow with the first step after
+  checkout replaced by `exit 1` (commit `e65ce51`); run 49521400657 failed at that step, `Report
+  a failed run to Sentry` ran. `make sentry-recent`: `statbotics-server e65ce51e07a7 workflow
+  failed: Location tables (1)`. The branch deleted (only that branch).
+
+## Gate to the failing ship
+
+`T` = 2026-12-15T10:20:56Z. Each check is `failure_check.py --url
+https://api-statbotics.popcornpenguins.com --ran-since 2026-12-15T10:20:56Z --sources <source>`.
+
+### Step 21: the four daily jobs
+
+- Tue 12-15 02:43 PT, `make run-job SOURCE=job-blob-collection`. Cloud Scheduler's attempt
+  ended Tue 12-15 03:13 PT `URL_REJECTED-REJECTED_DEADLINE_EXCEEDED` (1800 s; job status
+  `code=2`); the request `GET /v3/data/gc_blobs` was logged 504 after 3600.0 s (Cloud Run's
+  timeout). The run went on in the instance and finished Tue 12-15 03:48 PT: `GC v2/: scanned
+  89875, kept 13173, deleted 76702, freed 2014650514 bytes; R2 team parts scanned 464, deleted
+  451`. Check: `job-blob-collection: last finished 2026-12-15T11:48:30Z`, `ran-since: ok`. The
+  backlog is from the runs cut at the old 180 s deadline (step 12 found 180 s; the 04:30 UTC
+  run had `code=4`). No failure and no note recorded, nothing in Sentry; the scheduler's
+  failed attempt is visible only in Cloud Scheduler. Not retried.
+- Tue 12-15 03:44 PT, `job-tba-sweep`: `last finished 2026-12-15T11:45:20Z`, `ran-since: ok`
+  (season 2007).
+- Tue 12-15 03:45 PT, `job-team-refresh`: `last finished 2026-12-15T11:46:21Z`, `ran-since: ok`.
+- Tue 12-15 03:46 PT, `job-icon-update` (it started while the blob collection was still in its
+  instance: the blob collection does not hold the pipeline lock): `ICONS 2026 … written=0
+  failed=0`, `ICONS 2027 … written=0 failed=0`; `last finished 2026-12-15T11:48:44Z`,
+  `ran-since: ok`.
+
+### Step 22: the current season
+
+- Tue 12-15 03:49 PT, `--sources cycle-current`: `cycle-current: never finished`, exit 1.
+- Tue 12-15 03:49 PT, `make reprocess-curr-year`: `HTTP 524` at the edge (goes on in the
+  server); then `cycle-current: last finished 2026-12-15T11:53:41Z`, `ran-since: ok`.
+
+### Step 23: every source
+
+- Tue 12-15 03:54 PT, `--sources tick,cycle-current,job-blob-collection,job-tba-sweep,
+  job-team-refresh,job-icon-update`: `ran-since: ok`, exit 0.
+
+### Step 24: the archives
+
+- Tue 12-15 03:51 PT, `make archive-compare`: `archive-compare: both archives hold the same 5
+  build(s)`, exit 0.
+
+### Step 25: the reading for the hold rule
+
+- Tue 12-15 03:54 PT, `make failure-check`: `failure-check: ok` (no failing or standing line).
+- `/info` `FAILURES`: `tick`, `cycle-current`, `job-blob-collection`, `job-tba-sweep`,
+  `job-team-refresh`, `job-icon-update`, each with `failures: []` and `notes: []`. No
+  `cycle-trailing` and no `job-reprocess` entry: no trailing cycle and no reprocess job has run
+  since `T` (`TRAILING_STATUS` finished 2026-12-14T20:48:33Z), so the expected
+  `health-check-failed` for 2026 has not yet appeared.
+- `make sentry-recent MIN=100`: the four test issues of steps 18 and 19 only (`server test
+  error`, `rig test error`, `workflow failed: Location tables` in `statbotics-server`; `Error:
+  page test error` in `statbotics-pages`), each count 1.
+- No standing `read-failed`, `write-failed`, `live-copy-behind` or `snapshot-unreadable` on
+  any source; no Sentry error from `statbotics-server` about a store call, a table read or the
+  EPA seed.
+- `make sentry-usage`: `statbotics-server: 3 of 5,000`, `statbotics-pages: 1 of 5,000`, `all
+  projects: 4 of 5,000`.
+- Uptime monitor 11280040 since its creation: 15 successes, 0 failures.

@@ -3,22 +3,16 @@
 **Authoritative reference for one question: how does the mirror recompute EPA and
 re-ingest TBA data, and what triggers it?** This describes the `cph-staging`
 branch, which is **what production runs** — not `cph-master` (the minimal
-upstream-fix line), which lacks both the ping and the DuckDB/Parquet serving stack
-(see [§7](#7-cph-master-vs-cph-staging)).
-
-Verified live against `statbotics-staging` on 2026-07-17 (scheduler config, ping
-endpoint, `/info`). The trailing-year sections (§1, §3, §5, §6) describe the
-code as of 2026-11-24, before its first production run.
+upstream-fix line), which lacks the scheduler tick and the DuckDB/Parquet
+serving stack (see [§7](#7-cph-master-vs-cph-staging)).
 
 ## 1. Design intent
 
-> **Community round 1 (Thu 2026-12-10, owner choice 5).** The refresh no longer
-> depends on anyone viewing a page. The scheduler ticks every five minutes; a
+> **Community round 1 (Thu 2026-12-10, owner choice 5).** The refresh does not
+> depend on anyone viewing a page. The scheduler ticks every five minutes; a
 > tick probes TBA **while an event of a live year is within its dates**, and
-> **hourly otherwise**. No page triggers a refresh: the static site sends no
-> ping. The ping route (B) stays only for the site's server (the old frontend
-> service `statbotics-web-pp`, kept as the way back), and nothing depends on
-> it. Sections 3(A) and 3(B) below say how.
+> **hourly otherwise**. No page triggers a refresh. Section 3(A) below says
+> how.
 
 - **While events are being played, their pages and the home page update
   within ~5 minutes** of TBA posting new schedules or results (plus the
@@ -36,10 +30,9 @@ code as of 2026-11-24, before its first production run.
 
 One trigger delivers this: the **five-minute scheduler tick**, whose cadence
 rule lives in the gate (`probe_due` in `backend/src/data/router.py`). The
-legacy **read-triggered ping** calls the same gate and is subject to the
-same rule. Both call the *same* gate, which probes the current year and then
-the trailing year. There is no other mechanism — no TBA webhook, no
-frontend polling, no second refresh scheduler. Beside the refresh,
+gate probes the current year and then the trailing year. There is no other
+mechanism — no TBA webhook, no page ping, no frontend polling, no second
+refresh scheduler. Beside the refresh,
 Cloud Scheduler also runs daily side jobs that never recompute EPA: the TBA
 sweep, `refresh_teams`, and the **avatar fetch** (`GET /v3/data/update_icons`,
 scheduler job `statbotics-update-icons`, daily 07:30 UTC; by hand
@@ -60,7 +53,11 @@ Every trigger runs the same function: `process_year()` in
 4. `process_year_epa` — the model: `calc.py` **sorts every current-year match by
    time and replays each one** through the EPA model; `agg.py` rolls match EPA up
    to event and year; `metrics.py` computes normalized EPA.
-5. Publish, by kind of year. **GCS is the only store** — the pipeline ends here.
+5. Publish, by kind of year, to the pipeline's store in GCS and, for what
+   pages read, to R2 (§8). A store call that still fails after its retries
+   stops the cycle there and is recorded with the file's path; the snapshot
+   is always the cycle's last write, so a cycle that stops writes none and the
+   next tick sees the same change and runs again (§8).
    - `CURR_YEAR`: compressed site blobs plus current-year Parquet in a single
      `manifest.json` write, then the snapshot.
    - The trailing year while the trailing window is open: the **trailing
@@ -87,9 +84,9 @@ and noteworthy leaderboards. `2026isrtp` is overridden to `DISTRICT` via
 offseason event refreshes that event's schedule, scores, and predictions while
 leaving every rating unchanged.
 
-## 3. When it runs — the tick, the legacy ping, one gate
+## 3. When it runs — the tick and the gate
 
-Both automatic triggers call the **same gate**,
+The automatic trigger calls the **gate**,
 `GET /v3/site/update_curr_year`. It probes the current year, then the
 trailing year, and schedules each heavy cycle as its own background
 self-call:
@@ -97,7 +94,6 @@ self-call:
 ```mermaid
 flowchart TB
   cron["(A) five-minute tick<br/>statbotics-update"] --> due
-  ping["(B) legacy event-page ping"] -->|"cold ping only"| due
   due{"probe due?<br/>event within its dates,<br/>or an hour since the last"}
   due -->|"no"| idle0["status: skipped, idle"]
   due -->|"yes"| gate
@@ -133,9 +129,12 @@ trailing branch adds a `trailing` field to every gate response — `"full"`,
 [(C) The trailing year](#c-the-trailing-year--trailing-cycles). Every
 response also carries `chain` (see
 [The chained current-year re-render](#the-chained-current-year-re-render)).
-If the current-year probe raises, the gate still schedules the trailing
-action and answers HTTP 500 with `status: "error"`, `error`, `trailing` and
-`chain`.
+A probe that raises (the current year's, the trailing year's or the chain's
+manifest read) is recorded in the tick's run with the store's kind
+(`read-failed`, `write-failed`, else `run-failed`) and the season, and stops
+the tick: it answers 5xx with nothing scheduled, and the next tick probes
+again. A tick whose own record write fails answers 500 and still starts the
+cycles it scheduled.
 
 ### (A) Five-minute scheduler tick
 
@@ -151,6 +150,12 @@ the gate asks `probe_due`:
 - **an hour has passed** since the last probe in this process
   (`IDLE_PROBE_INTERVAL_S`, 57.5 min to absorb scheduler jitter): probe;
 - a fresh process (nothing known yet): probe;
+- the last tick stopped or recorded a failure, or a cycle stopped or failed
+  (a current-season cycle, the chain, a trailing cycle or window close):
+  probe, so the stopped work is tried again whole at the next tick. A fault
+  that persists costs one probe per tick plus one re-run of the stopped
+  cycle (ticks while it runs skip as busy), the load of a tick while an
+  event is within its dates;
 - otherwise answer `{"status": "skipped", "reason": "idle", "trailing": null,
   "chain": false}` without reading anything.
 
@@ -162,34 +167,6 @@ R2 team parts — it does not touch EPA.)
 A five-minute refresh keeps the server busy about a third of the time on a
 busy Saturday (spec, choice 5); what a weekend of it costs has not been
 measured.
-
-### (B) Read-triggered ping — legacy (added in fork PR #13)
-
-Kept only for the site's server (`statbotics-web-pp`), which serves the
-site's address only on the way back
-([DEPLOY.md §10](deploy/DEPLOY.md#10-static-site)). The static site never
-calls it, and nothing depends on it. A ping's self-call goes through the same
-`probe_due` rule as a tick.
-
-The site's server's last image (built from the frontend before community
-round 1; the event page in this branch no longer has the call) fires
-`GET /v3/site/ping/event/{key}` fire-and-forget from the event page, **on page
-view**, only for an **event of a live year inside its event date window**
-(`start − 1 day … end + grace`). It learns the live years from `CURR_YEAR` and
-the manifest's `trailing_year`; it has no date logic, and the backend owns the
-trailing window. There is no polling — one fetch per view.
-
-The endpoint ([`backend/src/data/router.py`](../../../backend/src/data/router.py))
-accepts keys of `CURR_YEAR` always and of the trailing year only while the
-trailing window is open. It is pure in-process memory on the hot path:
-validate the key regex, check two
-module globals (`_ping_last_probe`, `_ping_inflight`); if a probe is in flight or
-fewer than 300s have elapsed, return `204` and do nothing. Otherwise flip the
-globals, schedule the probe, return `202`. A cold ping self-calls the **same**
-`GET /v3/site/update_curr_year` gate as the cron.
-
-Effect, on the way back only: a ping can start a probe between two ticks; the
-tick alone already gives the five-minute bound.
 
 ### The shared gate
 
@@ -203,23 +180,24 @@ their event date window, get their roster/schedule probed with **unconditional**
 (TBA etags are not content fingerprints — the 2026wvrox incident; see
 `backend/CLAUDE.md` → offseason filters gotcha), and the gate escalates when one
 would now pass the filters. If nothing changed, the gate returns `{"skipped"}`
-and no recompute happens — so a ping (or cron tick) over unchanged TBA data is
-nearly free. Only a real change escalates to `GET /v3/data/update_curr_year`,
+and no recompute happens — so a tick over unchanged TBA data is nearly free. Only a real change escalates to `GET /v3/data/update_curr_year`,
 the heavy `process_year` cycle.
 
 ### (C) The trailing year — trailing cycles
 
 After the current-year probe the gate always evaluates
 `trailing_gate_action()` (`router.py`), including when the current-year
-probe skipped. A failure there logs `TRAILING GATE: probe failed (…)` and
-yields `trailing: null`; a trailing probe failure never 500s the gate. The action:
+probe skipped. A failure there logs `TRAILING GATE: probe failed (…)`, is
+recorded in the tick's run and stops the tick (5xx), as above; an unreadable
+trailing snapshot is recorded (`snapshot-unreadable`) and yields
+`trailing: null`. The action:
 
 | `trailing` | When | Background self-call |
 |---|---|---|
 | `"full"` | Window open and the manifest's `trailing_year` is not the trailing year (the **bootstrap**, the first full trailing cycle of a rollover), or the trailing snapshot is absent or refused (one whose download fails fails the tick) | `GET /v3/data/update_trailing_year?full=1` |
 | `"partial"` | Window open, marker set, and `check_year_partial(trailing year, …)` sees new TBA data (same checks as the shared gate) | `GET /v3/data/update_trailing_year?full=0` |
 | `"close"` | Window closed and `close_would_act` holds: the manifest still sets `trailing_year` or holds a non-Parquet year key of the trailing year | `GET /v3/data/close_trailing_year` |
-| `null` | Otherwise (nothing new, or window closed and window close is done), or the probe failed | none |
+| `null` | Otherwise (nothing new, or window closed and window close is done), or the trailing snapshot is unreadable | none |
 
 The bootstrap is decided by the manifest's `trailing_year` marker, not by the
 snapshot: the snapshot left over from when the trailing year was current
@@ -355,7 +333,7 @@ automatic:
 | `make pause-cron [HOURS=6]`, `make resume-cron` | Cloud Scheduler | Pauses the five jobs and writes the pause window (§9); resumes them and deletes it. `make reprocess-year` writes a one-hour window and resumes the jobs on every exit. |
 | curl (no make target) | `/v3/data/update_trailing_year?full=1` | One trailing cycle by hand (`full=0` resumes from the snapshot). Answers `{"status": "busy"}` without waiting when the pipeline lock is held, `skipped` when the window is closed. Normally the gate does this. |
 | curl (no make target) | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
-| `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` through `manifest.json` at the old prepared-file address (Google's storage, not the R2 copy the static site reads) and compares with the API. Non-zero exit on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
+| `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` through the index `manifest.bin` at the data address, as the pages do, and compares with the API. There is no second address: a path the index lacks or a file that does not answer fails. Non-zero exit then, on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
 | `make update-icons` | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
 | `make info` | `/info` | `RELEASE_COMMIT`, `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use), `MANIFEST_CONFLICTS`, `FAILURES` (the failure record's public part, §9). An unreadable manifest makes it answer 500. |
 | `make failure-check` | `/v3/data/failures` | The failure check (§9): `failure-check: ok`, or each failing source with its reason and a non-zero exit. |
@@ -364,18 +342,10 @@ automatic:
 
 ## 6. Caveats and interactions
 
-- **The ping cooldown is per-process, global, in-memory.** It is correct only
-  because the data service runs a **single** gunicorn worker / instance. On
-  multi-instance serving the "one probe per 5 min" bound multiplies per process.
-  The state resets to "probe on next ping" at every redeploy.
-- **The cooldown is global across events, not per-event.** One probe covers all
-  events inside their event date windows at once, in both live years (the gate
-  checks them all), so viewing any live event refreshes every live event. The
-  [2026-07-16 spec §7](../specs/2026-07-16-offseason-events-design.md)
-  first designed a *per-event* targeted refresh; the shipped code took that spec's
-  own documented fallback — a global cooldown in front of the existing full cycle.
+- **One probe covers every event.** A probe checks all events inside their
+  event date windows at once, in both live years.
 - **Overlapping cycles: the pipeline lock and the manifest precondition.**
-  Cron and ping still call the gate independently. Within one process the
+  Within one process the
   heavy pipelines serialise on `PIPELINE_LOCK`
   ([`backend/src/data/pipeline_lock.py`](../../../backend/src/data/pipeline_lock.py)),
   taken non-blocking: a trailing endpoint answers `{"status": "busy"}`, and the
@@ -397,15 +367,15 @@ automatic:
 - **Cadence: the tick is infrastructure, the rule is code.** The scheduler's
   five-minute tick is set in `deploy.sh` (`make schedule`); whether a tick
   probes is `probe_due` in the gate. The hourly memory (`_last_probe_mono`)
-  and the remembered event dates are per process, like the ping cooldown: a
-  redeploy or a scale-from-zero probes on the first tick.
+  and the remembered event dates are per process: a redeploy or a
+  scale-from-zero probes on the first tick.
 
 ## 7. `cph-master` vs `cph-staging`
 
 `cph-master` (the minimal upstream-fix line) describes an **older architecture**:
-CockroachDB, three separate App Engine services, no ping. **Production runs
+CockroachDB, three separate App Engine services. **Production runs
 `cph-staging`**: no database at all — DuckDB-over-Parquet serving in one Cloud
-Run container, the ping, the offseason freeze, trailing cycles with window
+Run container, the five-minute tick, the offseason freeze, trailing cycles with window
 close, and year epochs (none of which `cph-master` has). When reasoning
 about live behavior, read `cph-staging`. See [STAGING.md](STAGING.md) and [DEPLOY.md](deploy/DEPLOY.md).
 
@@ -414,20 +384,43 @@ about live behavior, read `cph-staging`. See [STAGING.md](STAGING.md) and [DEPLO
 The site's pages read only static files served by Cloudflare: the static
 site, and the prepared files in the Cloudflare R2 bucket `statbotics-site`,
 served at `data-statbotics.popcornpenguins.com` with no Worker in front. The
-pipeline's store stays Google's storage; what pages read is mirrored to R2 at
-the point it is written (`backend/src/google/site_store.py`):
+pipeline's store stays Google's storage; what pages read is written to R2 at
+the point it is written there (`backend/src/google/site_store.py`):
 
 - every `v2/…` site blob (not Parquet), every `hist/…` blob, and the fixed
-  `home/…`, `icons/…` and `icon_sheets/…` files, under the same key plus
-  `.bin` (icon sheet images keep their `.webp` name);
+  `home/…` and `icon_sheets/…` files, under the same key plus `.bin` (icon
+  sheet images keep their `.webp` name); the icon files `icons/{year}/{start}`
+  are read and written in R2 only;
 - after each `manifest.json` write, the R2 index: the team part files
   `v2/manifest/teams/{start}.{hash}.bin` (per-team entries, split by team
   number; R2 only), then `manifest.bin` (schema 2, `max-age=60`), then the
   live copies it changes (below);
-- a failed mirror write raises before either index is written, so the cycle
-  fails rather than publish an index naming an object R2 lacks;
+- only versioned objects are written: no unversioned copy of a logical path;
 - garbage collection deletes the R2 copies of what it deletes in Google's
-  storage, and R2 team parts no longer named and older than 48 hours.
+  storage, and R2 team parts no longer named and older than 48 hours; it
+  deletes nothing under `icons/`.
+
+**A cycle stops when a store fails** (requirements F1). A store call that
+still fails after its retries (the R2 client makes five tries; a read of the
+API's tables is tried again after 5, 10 and 20 s, `PUBLISH_READ_RETRY_S`) is
+recorded with the file's path (`read-failed`, `write-failed`) and stops the
+cycle there. Before the index is written nothing of the cycle is published;
+after it, what the index names stays published and the follow-on files not
+yet written (the R2 index, the live copies, the home files, team pages) wait.
+The snapshot is the cycle's last write, so a stopped cycle writes none and the
+next tick sees the same change, runs the cycle again and writes whatever is
+still missing; a team page a stopped cycle did not publish is published by a
+later one. A current-season publish is always given the teams list, and a
+failed or partial read for the EPA seed, or a season whose table index names
+tables with no file matching, is an error, never "no rows". The current
+season's Noteworthy and Upcoming files are built from the cycle's own objects.
+
+**A file that cannot be built keeps its last copy** (F1.9, a designed
+degradation). Its builder's error is recorded as `render-failed` naming the
+file, the file is left out of the upload and joins the index's
+`render_failed` list, and every other file publishes. Every later cycle
+builds the files of that list again, changed or not; one that builds leaves
+the list and its failure clears.
 
 **Live copies** (R2 only). A file that may still change is also copied to a
 fixed address, `live/{logical path}.bin` (`public, max-age=60`,
@@ -449,9 +442,13 @@ every `manifest.bin` write and at the start of every gate tick (skipped while
 a pipeline holds the lock), so an event gets its live copy when it enters its
 window and loses it when it settles with no publish. With nothing to change a
 sync reads the record and the live years' event lists and writes nothing. A
-failed copy is logged `LIVE COPIES FAILED`, recorded in the failure record
-(§9), keeps its old record entry and is repeated by the next tick. An event outside the live set answers 404 at
-its live address; the page then reads it through the index.
+failed copy or delete is logged `LIVE COPIES FAILED` and keeps its old record
+entry; the record notes since when the copies have differed
+(`behind_since`). After a publish it stops the cycle; at a tick it is repaired
+at the next tick, and once the copies have differed for 15 minutes it is the
+failure `live-copy-behind` in the run (§9), at once when the record itself
+cannot be read or written. An event outside the live set answers 404 at its
+live address; the page then reads it through the index.
 
 **Season windows.** The current season's `team_years/{CURR_YEAR}`, its
 top-100 file, its season parts and both home files carry `unsettled`: the
@@ -472,15 +469,15 @@ then its sheet index at the fixed `icon_sheets/{year}/{start}`
 (`max-age=86400`) mapping each team to `[slot, white]`. The icon job also
 builds the sheets of any season that has icon files and no sheets, and
 deletes sheet images no index names once they are 48 hours old. The
-data-URI icon files `icons/{year}/{start}` keep being written for pages of
-earlier builds.
+data-URI icon files `icons/{year}/{start}` (R2 only) keep being written for
+pages of earlier builds; a failed read or write of one is recorded with its
+path and fails the run.
 
-Production always mirrors: the service and every reprocess job hold
+R2 is required in production: the service and every reprocess job hold
 `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`,
-which are required settings (`backend/src/settings.py`). Google's `manifest.json` keeps
-schema 1 and its full `blobs` map, so the site's server (the way back) and
-any old open tab, reading through the old prepared-file address
-`blobs-statbotics.popcornpenguins.com`, work unchanged.
+which are required settings (`backend/src/settings.py`), and there is no mode
+in which the pipeline stops writing to R2. Google's `manifest.json` is the
+pipeline's own index; no page reads it.
 
 **Home page files** (built for `CURR_YEAR` from each cycle's objects,
 `backend/src/site/home.py`): `home/listing` (candidate events, those with
@@ -488,18 +485,22 @@ any old open tab, reading through the old prepared-file address
 events when none; rewritten only when its content changes) and `home/live`
 (stage, recent and upcoming matches, ranking, champion; rewritten every
 cycle). A gate probe that finds nothing new rewrites only the live file's
-`checked_at`, while a listed event is within its dates. A failure is logged
-`HOME FILES FAILED` and recorded in the failure record (§9).
+`checked_at`, while a listed event is within its dates. A failed read or
+write of a home file is recorded and stops the cycle, and the next cycle
+writes the home files; home files that cannot be built keep their last copies
+and are `render-failed` until they build (§9).
 
 **Noteworthy per season.** Past and trailing years render
 `noteworthy_matches/{year}` from their own in-memory objects
-(`backend/src/site/noteworthy.py`); the current year keeps the DuckDB render.
+(`backend/src/site/noteworthy.py`), and so does the current year, with its
+four Upcoming files.
 
 **Health checks.** Every `process_year` ends with the health checks
 (`backend/src/data/invariants.py`); each failing one logs
 `HEALTH FAIL invariant {name} year={year} count={count} examples=…`, and the
 cycle's run records `health-check-failed` with the season (§9), so the
-failure check shows it and Sentry is told. Among them: an unknown district,
+failure check shows it and Sentry is told. The checks run after the publish,
+so a failing one stops and delays nothing: it is only recorded. Among them: an unknown district,
 an event without valid dates, and an event whose time zone is set and is not
 a known zone (corrected by an entry in the event correction table). A check
 that raises fails the cycle's run. `make health-check-live` runs every check

@@ -3,6 +3,9 @@ import os
 # Before any `src` import: tests run in local mode (interfaces 1.1), so the
 # local defaults apply and nothing is sent to Sentry (SENTRY_DSN is empty).
 os.environ.setdefault("PROD", "False")
+# A table read in the publish path is tried again after these waits (F1.10);
+# tests never wait out the production 5, 10 and 20 s.
+os.environ.setdefault("PUBLISH_READ_RETRY_S", "0,0,0")
 
 import pytest  # noqa: E402
 
@@ -73,7 +76,6 @@ def mirror(monkeypatch):
     cleared so no test can reach Cloudflare."""
     for var in site_store.R2_VARS:
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setattr(site_store, "PROD", False)
     return site_store.reset_fake()
 
 

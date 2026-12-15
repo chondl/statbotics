@@ -28,12 +28,14 @@ export function yearFromPath(path: string): number | null {
 }
 
 // Epoch whose hist/{epoch}/… objects serve the path:
-// max(hist_epochs[year] ?? 0, hist_epoch). A path with no year uses hist_epoch.
+// max(hist_epochs[year] ?? 0, hist_epoch). A path with no year uses hist_epoch. An index
+// without hist_epoch names no epoch: null, the file is missing (F6.2).
 export function resolveHistEpoch(
   manifest: { hist_epoch?: number; hist_epochs?: Record<string, number> },
   logicalPath: string
-): number {
-  const globalEpoch = manifest.hist_epoch ?? 1;
+): number | null {
+  const globalEpoch = manifest.hist_epoch;
+  if (typeof globalEpoch !== "number") return null;
   const year = yearFromPath(logicalPath);
   if (year === null) {
     return globalEpoch;

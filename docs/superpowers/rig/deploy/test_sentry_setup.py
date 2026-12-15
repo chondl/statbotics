@@ -96,6 +96,14 @@ class FakeSentry:
         " {'targetType': 'user', 'targetIdentifier': member.user.id}",
         "GET organizations/{org}/events/?dataset=errors answers {'data': [], 'meta': {...}}"
         " when nothing was seen (after-setup-events-recent.json)",
+        # The second `make sentry-setup`, after the seeing ship, Tue 12-15 02:36 PT.
+        "POST organizations/{org}/detectors/ answers 405 {'detail': 'Method \"POST\" not allowed.'}",
+        "POST organizations/{org}/projects/{slug}/detectors/ with type uptime_domain_failure and"
+        " the shape the setup sends creates the uptime monitor on the free plan; GET"
+        " organizations/{org}/detectors/ shows it with dataSources[0].queryObj (url, method,"
+        " intervalSeconds, timeoutMs, headers, body, traceSampling, responseCaptureEnabled,"
+        " assertion) and config {mode, environment, downtimeThreshold, recoveryThreshold}"
+        " (after-setup-uptime-detector.json)",
     ]
     BELIEVED = [
         # From Sentry's documentation and its own tooling; not yet called for real.
@@ -105,8 +113,7 @@ class FakeSentry:
         " {'subfilters': [...]} (never needed: the pages project starts with them on)",
         "POST projects/{org}/{slug}/keys/ (never needed: each project has its Default key)",
         "PUT organizations/{org}/monitors/{slug}/ changes the cron monitor",
-        "POST organizations/{org}/detectors/ with type uptime_domain_failure creates the uptime"
-        " monitor; GET shows dataSources[0].queryObj and config; PUT .../detectors/{id}/",
+        "PUT organizations/{org}/detectors/{id}/ changes the uptime monitor",
         "PUT organizations/{org}/workflows/{id}/ with the shape GET shows",
         "a workflow linked to the issue stream detectors mails on a new issue in either project"
         " (read back at the first test errors, plan step 18)",
@@ -179,7 +186,9 @@ class FakeSentry:
         d = {"id": self.new_id(), "type": body["type"], "name": body["name"],
              "projectId": body["projectId"], "enabled": body["enabled"], "workflowIds": [],
              "config": copy.deepcopy(body["config"]),
-             "dataSources": [{"type": "uptime_subscription", "queryObj": copy.deepcopy(body["dataSources"][0])}]}
+             "dataSources": [{"type": "uptime_subscription",
+                              "queryObj": {**copy.deepcopy(body["dataSources"][0]),
+                                           "responseCaptureEnabled": True, "assertion": None}}]}
         self.detectors.append(d)
         return d
 
@@ -280,8 +289,12 @@ class FakeSentry:
         if r(f"organizations/{o}/detectors/", path):
             if method == "GET":
                 return 200, self.detectors, "application/json"
-            if method == "POST":
-                return 201, self.add_uptime(body), "application/json"
+            if method == "POST":  # as Sentry answered Tue 12-15
+                return 405, {"detail": 'Method "POST" not allowed.'}, "application/json"
+        m = r(f"organizations/{o}/projects/([^/]+)/detectors/", path)
+        if method == "POST" and m and m.group(1) in self.projects:
+            assert body["projectId"] == self.projects[m.group(1)]["id"]
+            return 201, self.add_uptime(body), "application/json"
         m = r(f"organizations/{o}/detectors/([^/]+)/", path)
         if method == "PUT" and m:
             for d in self.detectors:
@@ -438,7 +451,7 @@ class SetupTests(Base):
     def test_setup_fails_naming_what_sentry_refuses(self):
         self.fake.refuse[("POST", f"organizations/{ORG}/spike-protections/")] = (
             403, {"detail": "You do not have permission to perform this action."})
-        self.fake.refuse[("POST", f"organizations/{ORG}/detectors/")] = (
+        self.fake.refuse[("POST", f"organizations/{ORG}/projects/statbotics-server/detectors/")] = (
             400, {"dataSources": ["Uptime monitors are limited on your plan."]})
         self.fake.add_project("statbotics-server", "python")["options"]["quotas:spike-protection-disabled"] = True
         code, out = self.setup()

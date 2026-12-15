@@ -79,7 +79,9 @@ export function resolvePath(
     year === deps.currYear ||
     (manifest.trailing_year != null && year === manifest.trailing_year);
   if (!live) {
-    const epoch = Math.max(manifest.hist_epochs?.[String(year)] ?? 0, manifest.hist_epoch ?? 1);
+    // Every index names its epoch (F6.2); without it a past season has no address.
+    if (typeof manifest.hist_epoch !== "number") return { kind: "missing" };
+    const epoch = Math.max(manifest.hist_epochs?.[String(year)] ?? 0, manifest.hist_epoch);
     return { kind: "url", url: keyUrl(deps.bucketUrl, `hist/${epoch}/${path}`) };
   }
 

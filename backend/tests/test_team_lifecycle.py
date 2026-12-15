@@ -223,7 +223,10 @@ class PipelineHarness:
         mp.setattr(data_main, "write_objs_storage", fake_write_objs_storage)
         mp.setattr(data_main, "read_snapshot", lambda year: Absent())
         # The home files are tested in test_home_files.py.
-        mp.setattr(data_main, "publish_home_best_effort", lambda objs, teams: None)
+        def fake_publish_home(objs, teams, run=None):
+            self.events.append("home")
+
+        mp.setattr(data_main, "publish_home", fake_publish_home)
 
     def run_full_cycle(self):
         with failures.run("cycle-current", long=True) as run:
@@ -301,7 +304,8 @@ def test_full_cycle_publishes_blobs_before_snapshot(monkeypatch):
     h.run_full_cycle()
 
     assert h.events.index("tba") < h.events.index("storage")
-    assert h.events.index("storage") < h.events.index("snapshot")
+    # The home files are follow-on files, before the snapshot (F1.4).
+    assert h.events.index("storage") < h.events.index("home") < h.events.index("snapshot")
 
 
 # ----------------- full-cycle failure paths (clobber guards) ------------------
@@ -311,22 +315,23 @@ def _raise(*args: Any, **kw: Any) -> Any:
     raise RuntimeError("backend read unavailable")
 
 
-def test_full_cycle_dbless_team_years_failure_skips_publish(monkeypatch):
+def test_full_cycle_dbless_team_years_failure_stops_the_cycle(monkeypatch):
     # Invariant: db-less, a full cycle may only publish teams that went
-    # through post_process. If the all-years team_years read fails, the teams
-    # list is fresh from load_teams_tba (career fields empty) and publishing
-    # would clobber good blobs and the snapshot — so nothing is published.
+    # through post_process. A team_years read that keeps failing (the EPA
+    # seed's, then the all-years one) stops the cycle, recorded, before
+    # anything is published (F1.7).
+    import pytest
+
     h = PipelineHarness(monkeypatch)
     monkeypatch.setattr(data_main, "get_team_years_db", _raise)
-    run = h.run_full_cycle()
+    with pytest.raises(RuntimeError, match="backend read unavailable"):
+        h.run_full_cycle()
 
     # publish_curr_year never ran: prior published artifacts (snapshot,
     # Parquet, site blobs in the fake GCS recorders) are untouched.
     assert h.snapshot_calls == []
     assert h.storage_calls == []
-    # The failed read is recorded in the cycle's run.
-    assert run.failed
-    assert ("cycle-current", "fail", "read-failed", str(YEAR)) in failures.OBSERVED
+    assert any(e[1:3] == ("fail", "read-failed") for e in failures.OBSERVED)
 
 
 def test_full_cycle_dbless_successful_publish_records_nothing(monkeypatch, failures_seen):
@@ -349,15 +354,19 @@ def test_full_cycle_dbless_storage_failure_leaves_snapshot_behind(monkeypatch):
     assert h.snapshot_calls == []
 
 
-def test_publish_prune_skipped_when_stored_team_events_unreadable(monkeypatch):
-    # If the stored TeamEvent set cannot be read, the no-event prune is
-    # skipped for the cycle: every team is kept (999 included), never pruned
-    # from an unreadable-as-empty set.
+def test_publish_stops_when_stored_team_events_stay_unreadable(monkeypatch, failures_seen):
+    # The stored TeamEvent set the no-event prune needs is read again after
+    # each wait, then the cycle stops, recorded (M23): never pruned from an
+    # unreadable-as-empty set, and never published unpruned.
+    import pytest
+
     h = PipelineHarness(monkeypatch)
     monkeypatch.setattr(data_main, "get_team_event_teams_db", _raise)
-    h.run_full_cycle()
+    with pytest.raises(RuntimeError, match="backend read unavailable"):
+        h.run_full_cycle()
 
-    assert {t.team for t in h.published_teams()} == {254, 148, 999}
+    assert h.storage_calls == [] and h.snapshot_calls == []
+    assert ("cycle-current", "fail", "read-failed", "teams/all") in failures_seen
 
 
 def test_duckdb_team_event_teams_empty_glob_raises(monkeypatch, tmp_path):
@@ -622,7 +631,7 @@ def test_publish_team_artifacts_targets_exactly_affected(monkeypatch):
     committed = deepcopy(prev)
     plan.apply(committed)
     # Renders exactly teams/all + the changed team blob.
-    assert set(plan.legacy_uploads) == {"teams/all", "team/254"}
+    assert set(plan.blob_updates) - {parquet_logical(YEAR, "teams")} == {"teams/all", "team/254"}
     # The teams Parquet table rides the same manifest write.
     assert parquet_logical(YEAR, "teams") in plan.blob_updates
     # Everything else is carried forward untouched.
@@ -647,6 +656,6 @@ def test_publish_team_artifacts_team_blob_embeds_team_years(monkeypatch):
     ]
     storage.publish_team_artifacts(teams, {254}, tys)
 
-    blob = json.loads(zlib.decompress(plans[0].legacy_uploads["team/254"]))
+    blob = json.loads(zlib.decompress(plans[0].uploads[plans[0].blob_updates["team/254"]]))
     years = [row["year"] for row in blob["team_years"]]
     assert years == [YEAR - 1, YEAR]

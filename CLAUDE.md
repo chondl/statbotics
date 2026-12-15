@@ -22,20 +22,18 @@ a static export of `frontend/`, hosted by Cloudflare as the assets-only Worker
 `statbotics-site` at data-statbotics.popcornpenguins.com. The mirror's server
 is one backend Cloud Run service (`statbotics-api`), behind
 api-statbotics.popcornpenguins.com, which serves the API and runs the rebuild.
-The site's server, the old frontend Cloud Run service (`statbotics-web-pp`),
-keeps its last image, unused, as the way back (`make site-route-back`; see
-DEPLOY.md §10). The former domain
-statbotics.iterativerefinement.com 301s there since 2026-08-29;
-api-statbotics.iterativerefinement.com and
-blobs-statbotics.iterativerefinement.com stay up as legacy aliases of the same
-backend/bucket for API clients that may not follow redirects.
+The former domain statbotics.iterativerefinement.com 301s there since
+2026-08-29; api-statbotics.iterativerefinement.com stays up as a legacy alias
+of the same backend for API clients that may not follow redirects. The old
+frontend service and the two `blobs-statbotics` addresses serve no page; the
+decommissioning (DEPLOY.md §11) deletes them.
 **You are on `cph-staging` — the fork branch that runs production** (the mirror),
 and **all work happens on this branch by default. This is the primary checkout at
 the repository root.** The only exception is preparing a minimal PR back to the
 upstream maintainer, which happens on `cph-master` — checked out in the
 `.worktrees/cph-master` worktree, never here. For how and when the mirror
 recomputes EPA and re-ingests TBA data (the five-minute tick that probes while events are within their dates and
-hourly otherwise; the read-triggered ping is legacy),
+hourly otherwise; no page triggers a refresh),
 see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.md).
 
 > **STOP — before ANY deploy or data rebuild, you MUST read
@@ -178,7 +176,12 @@ review lens's to find.
 Each entry of the list is one line: `kept` (a designed degradation, with its condition,
 where it stays visible, its test and the design section that decided it), `baseline` (not
 yet classified; none is left after the one-address ship) or `unfixed` (M27's three
-frontend sites). A change that adds, removes or moves a flagged site updates its entries
+frontend sites, plus sites awaiting the owner's decision, each named with its `condition`
+(what fails and what the visitor loses) and with `awaiting`, the link to its section of the
+undecided degradations, which the guard checks; their behaviour stays as it is until the owner
+decides, see
+[the undecided degradations](docs/superpowers/plans/2026-12-15-no-fallbacks/undecided-degradations.md)).
+A change that adds, removes or moves a flagged site updates its entries
 (a moved line changes its `snippet`, a renamed function its `function`) and the guard's
 `PINNED` counts. In a build of several units each unit edits only the entries of files it
 owns and reports its counts, and the coordinator sets `PINNED` and the list's `"round"` at

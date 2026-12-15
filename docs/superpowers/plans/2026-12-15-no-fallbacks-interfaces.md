@@ -45,6 +45,7 @@ SET_BY_ROLL: tuple[str, ...] = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCK
 TUNABLE_DEFAULTS: dict[str, str] = {
     "DUCKDB_SYNC_TTL": "30", "TBA_CACHE_DIR": "/tmp/tba-cache", "REFRESH_TBA": "",
     "PUBLISH_READ_RETRY_S": "5,10,20", "SENTRY_ERRORS_PER_DAY": "10",
+    "SENTRY_ERRORS_PER_RUN": "20",
 }
 LOCAL_DEFAULTS: dict[str, str]                  # GCS_BUCKET="site_dev_v1", BACKEND_URL="http://localhost:8001",
                                                 # R2_PRIVATE_BUCKET="statbotics-private-local", SENTRY_DSN="",
@@ -311,7 +312,8 @@ query string.
 def init() -> None                              # idempotent; called by main.py at import and by
                                                 # reprocess_year; no-op when SENTRY_DSN == ""
 def error(exc: BaseException | None, message: str, *, source: str | None = None,
-          kind: str | None = None, subject: str | None = None) -> None
+          kind: str | None = None, subject: str | None = None,
+          extra: dict | None = None) -> None
 def log(message: str, *, source=None, kind=None, subject=None) -> None   # a Sentry log line
 def route_error(exc: BaseException) -> None     # capped: SENTRY_ERRORS_PER_DAY per distinct
                                                 # (type, message, top frame) per process per
@@ -326,7 +328,10 @@ given. `before_send` drops `request` except its path, drops `user`, and replaces
 string any value of `TBA_AUTH_KEY`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and any
 `*.r2.cloudflarestorage.com` host with `[removed]`. A send that fails or times out is printed
 and dropped. `Run.fail` sends `error` when its `(kind, subject)` was not in the stored object
-and `log` otherwise; `Run.note` always `log`. The failure check sends one `error` per
+and `log` otherwise; `Run.note` always `log`. A new `render-failed` is a `log` at once, and
+the run's end sends one `error` per fault (error type and the line it was raised at) with
+`extra={"count", "sample"}` (five subjects). One run sends at most `SENTRY_ERRORS_PER_RUN`
+errors; past it a `log`, and at the run's end one `error` saying how many were held back. The failure check sends one `error` per
 `{source}:{reason}` newly in `failing`, recorded in `failures/_alerted.json` (only the writer
 that wins the conditional write sends); an entry leaves when its item leaves `failing`.
 

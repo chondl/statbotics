@@ -1,87 +1,23 @@
+"""The routes of the filtered Upcoming Matches tab and the filtered Noteworthy tab
+(the tenet's two exceptions, F3.2), and the builders of the matching prepared
+files (src/google/storage.py, src/site/noteworthy.py).
+
+No route serves the match page's shape: pages read the prepared files (F3.1).
+"""
+
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter
 from fastapi.responses import Response
 
-from src.api import (
-    get_event_cached,
-    get_match_cached,
-    get_team_events_cached,
-    get_year_cached,
-)
+from src.db.models import Match
 from src.site.backend import get_noteworthy_matches, get_upcoming_matches
-from src.db.models import Event, Match, TeamEvent, Year
-
-# from src.site.helper import compress
 from src.utils.decorators import (
     async_fail_gracefully_plural,
     async_fail_gracefully_singular,
 )
 
 router = APIRouter()
-
-
-def _build_team_matches_for_match(match: Match) -> List[Dict[str, Any]]:
-    """Build per-team match entries from Match.pre_epas and Match.epas."""
-    if not match.pre_epas:
-        return []
-    red_teams = set(match.get_red())
-    team_matches = []
-    for team_str, pre_data in match.pre_epas.items():
-        team_num = int(team_str)
-        alliance = "red" if team_num in red_teams else "blue"
-        post_data = (match.epas or {}).get(team_str, {})
-        team_matches.append(
-            {
-                "match": match.key,
-                "event": match.event,
-                "team": team_num,
-                "alliance": alliance,
-                "time": match.time,
-                "week": match.week,
-                "elim": match.elim,
-                "status": match.status,
-                **pre_data,
-                "post_epa": post_data.get("epa"),
-            }
-        )
-    return team_matches
-
-
-@router.get("/match/{match_id}")
-@async_fail_gracefully_singular
-async def read_match(response: Response, match_id: str, no_cache: bool = False) -> Any:
-    match: Optional[Match] = await get_match_cached(match=match_id, no_cache=no_cache)
-    if match is None:
-        raise Exception("Match not found")
-
-    event: Optional[Event] = await get_event_cached(
-        event=match.event, no_cache=no_cache
-    )
-    if event is None:
-        raise Exception("Event not found")
-
-    year: Optional[Year] = await get_year_cached(year=match.year, no_cache=no_cache)
-    if year is None:
-        raise Exception("Year not found")
-
-    team_matches = _build_team_matches_for_match(match)
-    team_nums = [tm["team"] for tm in team_matches]
-
-    team_events: List[TeamEvent] = await get_team_events_cached(
-        year=year.year, event=match.event, no_cache=no_cache
-    )
-    team_events = [x for x in team_events if x.team in team_nums]
-
-    out = {
-        "year": year.to_dict(),
-        "event": event.to_dict(),
-        "team_events": [x.to_dict() for x in team_events],
-        "match": match.to_dict(),
-        "team_matches": team_matches,
-    }
-
-    return out
 
 
 def _read_upcoming_matches(
