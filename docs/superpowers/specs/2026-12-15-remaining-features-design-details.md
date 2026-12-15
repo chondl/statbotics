@@ -241,34 +241,29 @@ later document or pull request mentions a fix and the code was not traced. Paths
 |---|---|---|
 | 5.1 | `specs/2026-12-07-community-round-1/build-report.md` lines 108-109: coloring "needs their percentiles computed in the backend" | Seen: the derived 2026 columns get no percentiles |
 | 5.2 | `specs/2026-12-07-community-round-1-design.md` lines 2420-2421, "Problems found on the way" | Seen in the code: the upcoming files are filtered to the current season. Cannot be seen live: its example ended Tue 12-08, and after the previous season closes on Mon 12-28 none can occur before November 2027 |
-| 5.3 | The same design, lines 2414-2418 | Seen: `events/2026` holds 10 past events reading "Ongoing" and 2 reading "Upcoming". Cause: `get_event_status` in `backend/src/data/tba.py` sets a live season's status from matches alone. The close on Mon 12-28 will turn these 12 to Completed or Invalid without fixing the cause |
-| 5.4 | The build report, lines 115-117 (its counts are out of date) | Seen: 12 of 2027's 224 events have null coordinates in `backend/src/data/locations/2027.json`: the six in Israel, three in Brazil, two in Guangzhou, `2027cttc`. 21 of 2026's 341 do too; 2026 is not changed, because the Events order and the home page use the current season |
-| 5.5 | The build report, lines 112-113 | Seen: `_preseason` in `backend/src/site/home.py` returns nothing once the first event starts |
-| 5.6 | `specs/2026-12-11-display-fixes-design.md` lines 428-431, under Risks | Believed open; not looked at in a browser |
-| 5.7 | The same design, lines 434-435 | Believed open |
-| 5.8 | `research/2026-12-11-page-load-performance/after-the-build.md` lines 240-242 | Seen: `frontend/src/pagesContent/team/main.tsx` shows Not Found when the team has no last season. The count of 89 was not rechecked |
-| 5.9 | The display-fixes design, lines 448-449 | Believed open |
+| 5.3 | The build report, lines 115-117 (its counts are out of date) | Seen: 12 of 2027's 224 events have null coordinates in `backend/src/data/locations/2027.json`: the six in Israel, three in Brazil, two in Guangzhou, `2027cttc`. 21 of 2026's 341 do too; 2026 is not changed, because the Events order and the home page use the current season |
+| 5.4 | The build report, lines 112-113 | Seen: `_preseason` in `backend/src/site/home.py` returns nothing once the first event starts |
+| 5.5 | `specs/2026-12-11-display-fixes-design.md` lines 428-431, under Risks | Believed open; not looked at in a browser |
+| 5.6 | The same design, lines 434-435 | Believed open |
+| 5.7 | `research/2026-12-11-page-load-performance/after-the-build.md` lines 240-242 | Seen: `frontend/src/pagesContent/team/main.tsx` shows Not Found when the team has no last season. The count of 89 was not rechecked |
+| 5.8 | The display-fixes design, lines 448-449 | Believed open |
 
 - **R5.1** For each leftover the build first reproduces it: a failing test, or a browser
-  observation on the live mirror recorded in the build report. 5.2 and 5.3 are reproduced
-  as tests of the pipeline's rule on made-up dates and matches, because the live data will
-  no longer show them. A leftover is dropped as already fixed only when its cause is shown
+  observation on the live mirror recorded in the build report. 5.2 is reproduced
+  as a test of the pipeline's rule on made-up dates and matches, because the live data will
+  no longer show it. A leftover is dropped as already fixed only when its cause is shown
   to be gone.
-- **R5.2** Each fix is at the cause. 5.2, 5.3 and 5.5 are faults in what the pipeline
+- **R5.2** Each fix is at the cause. 5.2 and 5.4 are faults in what the pipeline
   writes; the page is not taught to correct the file.
 - **R5.3** 5.2: in a week when no event of the previous season is being played, the
   Events page and the Matches page request no file they do not request as built. The
   harness run of R3.8 covers it.
-- **R5.4** 5.3: the existing check `live_event_past_end_not_completed`
-  (`backend/src/data/invariants_event.py`) covers live seasons and "Ongoing" with one
-  day's grace. The build finds why the ten events did not fail it, corrects that, and
-  extends the same check to "Upcoming". No second check is added.
-- **R5.5** 5.4: the corrections live in the input of `backend/scripts/make_location_tables.py`
+- **R5.4** 5.3: the corrections live in the input of `backend/scripts/make_location_tables.py`
   (a list of event key and corrected city or coordinates), so the weekly remake keeps them
   and the test that the tables equal a remake still passes.
-- **R5.6** 5.6 and 5.7 are checked in a browser at 800 px, and 5.7 also with the team's
+- **R5.5** 5.5 and 5.6 are checked in a browser at 800 px, and 5.6 also with the team's
   data held back by the test, as R1.4 does for the photo.
-- **R5.7** 5.8 shows the wording in the design. A team number that is not listed at all
+- **R5.6** 5.7 shows the wording in the design. A team number that is not listed at all
   keeps "Team not found".
 
 ## 6. Head starts for the next page
@@ -363,11 +358,11 @@ mirror and its failure modes, found no blocker and 20 points to fix. What change
 | Followers' ordering in past seasons needed files only a rebuild of every season would create | The Events order applies to the current season only |
 | A new per-season file would repeat `team_to_events` | The existing file is read; no new file |
 | What a follower sees when that file cannot be read was undecided | The design's second degradation |
-| All six 2027 events in Israel, and six more, have no coordinates; the report's "eleven" was out of date | Leftover 5.4 rewritten; corrections in the generator's input (R5.5) |
+| All six 2027 events in Israel, and six more, have no coordinates; the report's "eleven" was out of date | Leftover 5.3 rewritten; corrections in the generator's input (R5.4) |
 | The pipeline already downloads the media lists that hold photo addresses; the browser's request is an unnamed exception to the static-files rule | Raised with the owner, who decided on Tue 12-15 that the photo's address stays with the browser. The no-fallbacks work has since named the request in the rule |
 | Placeholder teams would lead Most matches played when Week is set to Offseason | Left out (corrections to the note) |
-| "Cannot be reproduced, so drop" would drop 5.2 and 5.3 after the season closes on Mon 12-28 | R5.1 |
-| The new data check duplicated an existing one that failed to catch the events | R5.4 |
+| "Cannot be reproduced, so drop" would drop the previous-season-event leftover after the season closes on Mon 12-28 | R5.1 |
+| The new data check duplicated an existing one that failed to catch the events | The leftover was then fixed by the no-fallbacks work's settled-events change (requirements F14) and left this design |
 | The photo box wraps under the text at 1024 px for a team with five rank cards; a broken picture shows a broken-image mark; on a phone the photo could itself jump | R1.1, R1.5, R1.2 |
 | New files' freshness in the browser was not stated | The table above; R3.6 |
 | `team_records/all` "never changes" contradicted the risk about corrections | R4.7 |

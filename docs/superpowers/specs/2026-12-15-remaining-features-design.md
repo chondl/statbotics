@@ -15,7 +15,7 @@ Six changes to the mirror (the site at statbotics.popcornpenguins.com):
    first.
 4. **Records.** The record leaderboards designed in community round 1 (item 10) and
    deferred on Thu 12-10 are built: a Records page with 18 boards.
-5. **Smaller leftovers.** Nine small faults that the December work's own reports name as
+5. **Smaller leftovers.** Eight small faults that the December work's own reports name as
    left open.
 
 6. **Head starts.** The pages reached from the header open faster on a visitor's second
@@ -59,7 +59,7 @@ changes only its own documents, on its own branch (`spec/remaining-features`) in
 worktree. The build then works under the fallback rule, the allowed-fallbacks list and the
 review question.
 
-The six items can go out in separate deploys, with one order to keep: leftover 5.4
+The six items can go out in separate deploys, with one order to keep: leftover 5.3
 (event coordinates) goes out before or with item 3.
 
 ## 1. Robot photo
@@ -303,38 +303,40 @@ filling them does not rewrite the rest of a past season.
 
 The build reports and designs of community round 1, display fixes, page-load performance
 and intent reads (starting a page's download when the visitor is about to follow a link)
-name these as left open. Six were confirmed in the code or the live data on Tue 12-15
-(5.1 to 5.5 and 5.8); the build confirms the other three before changing anything, and for
+name these as left open. Five were confirmed in the code or the live data on Tue 12-15
+(5.1, 5.2, 5.3, 5.4 and 5.7); the build confirms the other three before changing anything, and for
 each finds the cause first, under the fallback rule.
 
 | # | What a visitor sees as of Tue 12-15 | After |
 |---|---|---|
 | 5.1 | On the Teams page's Breakdown tab for 2026, the Total Fuel, Teleop Fuel and Total Tower columns have no color | Colored by percentile, like the other columns |
 | 5.2 | Between the rollover to a new season and the close of the previous one (early November to late December), an event of the previous season that is being played is missing from the Events page and the Matches page unless the reader picks the previous year. In 2026 this was the FIRST Israel Off Season | It is in the Ongoing event group, and its matches are on the Upcoming tab, while it is being played |
-| 5.3 | Ten finished 2026 offseason events read "Ongoing" and show a live icon; two 2026 events read "Upcoming" nine months after their dates | An event whose dates have passed, with the one day's grace the mirror's existing check allows, never reads "Ongoing" or "Upcoming" |
-| 5.4 | Twelve events of 2027 have no coordinates, so they are never "nearest" on the home page: all six in Israel, three in Brazil, two in Guangzhou and one in Taipei | Each has coordinates |
-| 5.5 | The home page's card for a week with nothing listed says how many events that week has only before the season's first event | The line is there all season |
-| 5.6 | In match tables from 2025 on, a four-digit score overlaps the edge of its cell by about 4 pixels at widths near 800 pixels, and a playoff row with three five-digit team numbers touches its neighbour | Neither overlaps or touches at any width |
-| 5.7 | A team with no matches shows the tab row until its data arrives; then the row goes and the contents jump up | Nothing moves when the data arrives |
-| 5.8 | The page of a listed team with no season yet (89 teams by the page-load report's count, not rechecked; most of them 2027 rookies) says "Team not found" | The page shows the team's number, name and home, and the line "Team 11234 has not played a match yet." |
-| 5.9 | On the home page a week's line of event types ("13 district, 9 regional, 1 district championship") can wrap to two lines | It stays on one line |
+| 5.3 | Twelve events of 2027 have no coordinates, so they are never "nearest" on the home page: all six in Israel, three in Brazil, two in Guangzhou and one in Taipei | Each has coordinates |
+| 5.4 | The home page's card for a week with nothing listed says how many events that week has only before the season's first event | The line is there all season |
+| 5.5 | In match tables from 2025 on, a four-digit score overlaps the edge of its cell by about 4 pixels at widths near 800 pixels, and a playoff row with three five-digit team numbers touches its neighbour | Neither overlaps or touches at any width |
+| 5.6 | A team with no matches shows the tab row until its data arrives; then the row goes and the contents jump up | Nothing moves when the data arrives |
+| 5.7 | The page of a listed team with no season yet (89 teams by the page-load report's count, not rechecked; most of them 2027 rookies) says "Team not found" | The page shows the team's number, name and home, and the line "Team 11234 has not played a match yet." |
+| 5.8 | On the home page a week's line of event types ("13 district, 9 regional, 1 district championship") can wrap to two lines | It stays on one line |
 
-Three of these carry more than their line suggests:
+Two of these carry more than their line suggests:
 
 - **5.2 must not slow the Events page.** A reader downloads nothing more than now in any
   week when no event of the previous season is being played. It cannot be seen on the
   live site again before November 2027, so it is proved by a test on made-up dates.
   Such an event is placed in the Ongoing event group by the same order as the current
   season's events.
-- **5.3 will come back** for 2027's offseason events unless its cause is fixed. The cause
-  is in how the pipeline sets an event's status from its matches. The mirror already has
-  a check for an event that reads "Ongoing" past its dates; it did not catch these, and
-  the build finds out why.
-- **5.4 matters to item 3.** Until it is fixed, a reader in Israel would see distant
+- **5.3 matters to item 3.** Until it is fixed, a reader in Israel would see distant
   events marked "Near you" and none of their own.
 
 **Left out, and why.**
 
+- *Finished 2026 offseason events that read "Ongoing" and show a live icon.* Fixed by the
+  no-fallbacks work's settled-events change, merged Tue 12-15: an event that played is
+  Completed once it has settled. By the same decision an event that played no match keeps
+  its status, so two 2026 events still read "Upcoming" until the season closes. The change
+  was merged but not yet deployed on Tue 12-15 at 10:31 PT, when the live data still
+  showed the ten events as "Ongoing"; the build checks that they read "Completed" and
+  takes the leftover up again only if they do not.
 - *Help text that is live but that you have not approved* (the home page's two panels, the
   box at the top of the EPA blog post, five changed panels). Nothing to build; it waits
   for your reading. The 18 Records help panels, whose text is each board's rule from the
