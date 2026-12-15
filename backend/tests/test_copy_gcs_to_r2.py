@@ -107,7 +107,8 @@ def test_copies_icon_files_with_the_day_cache():
     from src.google import icons
 
     source = FakeBucket()
-    icons.write_icon_files(2026, {254: {"icon": "data:image/webp;base64,AA==", "white": False}}, source)
+    for start, data in icons.build_parts(2026, {254: {"icon": "data:image/webp;base64,AA==", "white": False}}).items():
+        source.put(icons.icon_key(2026, start), data, cache_control=icons.ICON_CACHE)
     source.put("icons/2025/0", b"older")
     dest = Dest()
     result = copy.copy_all(source, dest, workers=2)

@@ -247,15 +247,3 @@ def test_put_fixed_retry_after_a_failed_r2_write_reaches_both_stores(bucket, mir
     assert bucket.objects["home/listing"] == b"new"
     assert mirror.objects["home/listing.bin"] == b"new"
 
-
-def test_icon_files_retry_after_a_failed_r2_write_reaches_both_stores(bucket, mirror):
-    from src.google import icons
-
-    entries = {4414: {"icon": "data:image/webp;base64,AA==", "white": False}}
-    _fail_once(mirror)
-    with pytest.raises(site_store.MirrorWriteError):
-        icons.write_icon_files(2020, entries, bucket=bucket)
-    icons.write_icon_files(2020, entries, bucket=bucket)
-    for key in (k for k in bucket.objects if k.startswith("icons/2020/")):
-        assert mirror.objects[key + ".bin"] == bucket.objects[key]
-    assert len(mirror.objects) == len(bucket.objects)

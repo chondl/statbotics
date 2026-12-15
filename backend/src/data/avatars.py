@@ -12,9 +12,11 @@ says whether the avatar is drawn in white (`white`: under 8% visible ink on
 white), for which the frontend draws a dark tile behind it.
 
 Per season, each team gets its avatar of that season, else its most recent
-earlier one (the previous season's icon files, which carry their own
-fallbacks); seasons before 2018, when FIRST avatars began, use 2018's icons.
-A packed second-robot id (604B) gets its team's icon.
+earlier one (the previous season's icon files in R2, which hold the same
+for that season); seasons before 2018, when FIRST avatars began, use 2018's
+icons. A packed second-robot id (604B) gets its team's icon. An avatar
+make_icon refuses (D5, kept) leaves the team that earlier icon and is logged
+`ICONS {year} refused avatar`.
 
 When it runs:
 - live seasons (the current season and the trailing one while its window is
@@ -33,7 +35,6 @@ import base64
 import binascii
 import io
 import struct
-import traceback
 import zlib
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
@@ -91,10 +92,9 @@ def extract_avatars(media: Any) -> Dict[int, str]:
         keys = item.get("team_keys") or []
         if not isinstance(b64, str) or len(keys) != 1:
             continue
-        try:
-            out[int(str(keys[0])[3:])] = b64
-        except ValueError:
-            continue
+        # TBA names an avatar's team "frc{number}"; anything else is an answer
+        # of a shape this code does not know, and raises.
+        out[int(str(keys[0])[3:])] = b64
     return out
 
 
@@ -205,18 +205,20 @@ def update_icons(
     all_teams = set(all_teams)
 
     if year < FIRST_AVATAR_YEAR:
-        source = icons.read_icon_files(FIRST_AVATAR_YEAR, bucket)
+        source = icons.read_icon_files(FIRST_AVATAR_YEAR)
         if source is None:
             # Past seasons are reprocessed from 2002 up: make 2018's first.
             keys, ev_teams, teams = _season_rows(FIRST_AVATAR_YEAR)
             update_icons(FIRST_AVATAR_YEAR, keys, ev_teams, teams, True, fetch, bucket)
-            source = icons.read_icon_files(FIRST_AVATAR_YEAR, bucket) or {}
+            source = icons.read_icon_files(FIRST_AVATAR_YEAR)
+            if source is None:
+                raise LookupError(f"{FIRST_AVATAR_YEAR}'s icon files were written and not found")
         entries = {
             t: source[str(_base_team(t))]
             for t in all_teams
             if str(_base_team(t)) in source
         }
-        written = icons.write_icon_files(year, entries, bucket)
+        written = icons.write_icon_files(year, entries)
         sheets = icons.write_sheets(year, entries, bucket)
         print(
             f"ICONS {year} from={FIRST_AVATAR_YEAR} teams={len(entries)} "
@@ -259,7 +261,7 @@ def update_icons(
         for team, entry in new_paths[path]["icons"].items():
             found[int(team)] = entry
 
-    earlier = icons.read_icon_files(year - 1, bucket) if year > FIRST_AVATAR_YEAR else None
+    earlier = icons.read_icon_files(year - 1) if year > FIRST_AVATAR_YEAR else None
     earlier = earlier or {}
     entries: Dict[int, Entry] = {}
     for team in all_teams:
@@ -268,7 +270,7 @@ def update_icons(
         if entry is not None:
             entries[team] = entry
 
-    written = icons.write_icon_files(year, entries, bucket)
+    written = icons.write_icon_files(year, entries)
     sheets = icons.write_sheets(year, entries, bucket)
     _write_json(bucket, _state_key(year), {"paths": new_paths})
     print(
@@ -337,21 +339,17 @@ def update_live_icons(
 
 def write_past_icons(
     year: int, objs: objs_type, fetch: Optional[Fetch] = None, bucket: Any = None
-) -> Optional[Dict[str, Any]]:
+) -> Dict[str, Any]:
     """A past season's icon files, at its reprocess, from the reprocess's own
-    objects: a full fetch of the season's avatars. Never raises: a failure
-    leaves the season's icon files as they were and logs ICONS FAIL."""
-    try:
-        return update_icons(
-            year,
-            list(objs[2].keys()),
-            {te.team for te in objs[3].values()},
-            {ty.team for ty in objs[1].values()},
-            True,
-            fetch,
-            bucket,
-        )
-    except Exception as e:
-        traceback.print_exc()
-        print(f"ICONS FAIL {year} ({type(e).__name__}: {e})")
-        return None
+    objects: a full fetch of the season's avatars. A store call that fails
+    is recorded with the file's path (src/google/icons.py) and raised, so the
+    reprocess fails (F1.1)."""
+    return update_icons(
+        year,
+        list(objs[2].keys()),
+        {te.team for te in objs[3].values()},
+        {ty.team for ty in objs[1].values()},
+        True,
+        fetch,
+        bucket,
+    )
