@@ -225,3 +225,61 @@ docs/superpowers/rig/deploy <target>`), except where a step says the build tree'
   checkout replaced by `exit 1` (commit `e65ce51`); run 49521400657 failed at that step, `Report
   a failed run to Sentry` ran. `make sentry-recent`: `statbotics-server e65ce51e07a7 workflow
   failed: Location tables (1)`. The branch deleted (only that branch).
+
+## Gate to the failing ship
+
+`T` = 2026-12-15T10:20:56Z. Each check is `failure_check.py --url
+https://api-statbotics.popcornpenguins.com --ran-since 2026-12-15T10:20:56Z --sources <source>`.
+
+### Step 21: the four daily jobs
+
+- Tue 12-15 02:43 PT, `make run-job SOURCE=job-blob-collection`. Cloud Scheduler's attempt
+  ended Tue 12-15 03:13 PT `URL_REJECTED-REJECTED_DEADLINE_EXCEEDED` (1800 s; job status
+  `code=2`); the request `GET /v3/data/gc_blobs` was logged 504 after 3600.0 s (Cloud Run's
+  timeout). The run went on in the instance and finished Tue 12-15 03:48 PT: `GC v2/: scanned
+  89875, kept 13173, deleted 76702, freed 2014650514 bytes; R2 team parts scanned 464, deleted
+  451`. Check: `job-blob-collection: last finished 2026-12-15T11:48:30Z`, `ran-since: ok`. The
+  backlog is from the runs cut at the old 180 s deadline (step 12 found 180 s; the 04:30 UTC
+  run had `code=4`). No failure and no note recorded, nothing in Sentry; the scheduler's
+  failed attempt is visible only in Cloud Scheduler. Not retried.
+- Tue 12-15 03:44 PT, `job-tba-sweep`: `last finished 2026-12-15T11:45:20Z`, `ran-since: ok`
+  (season 2007).
+- Tue 12-15 03:45 PT, `job-team-refresh`: `last finished 2026-12-15T11:46:21Z`, `ran-since: ok`.
+- Tue 12-15 03:46 PT, `job-icon-update` (it started while the blob collection was still in its
+  instance: the blob collection does not hold the pipeline lock): `ICONS 2026 … written=0
+  failed=0`, `ICONS 2027 … written=0 failed=0`; `last finished 2026-12-15T11:48:44Z`,
+  `ran-since: ok`.
+
+### Step 22: the current season
+
+- Tue 12-15 03:49 PT, `--sources cycle-current`: `cycle-current: never finished`, exit 1.
+- Tue 12-15 03:49 PT, `make reprocess-curr-year`: `HTTP 524` at the edge (goes on in the
+  server); then `cycle-current: last finished 2026-12-15T11:53:41Z`, `ran-since: ok`.
+
+### Step 23: every source
+
+- Tue 12-15 03:54 PT, `--sources tick,cycle-current,job-blob-collection,job-tba-sweep,
+  job-team-refresh,job-icon-update`: `ran-since: ok`, exit 0.
+
+### Step 24: the archives
+
+- Tue 12-15 03:51 PT, `make archive-compare`: `archive-compare: both archives hold the same 5
+  build(s)`, exit 0.
+
+### Step 25: the reading for the hold rule
+
+- Tue 12-15 03:54 PT, `make failure-check`: `failure-check: ok` (no failing or standing line).
+- `/info` `FAILURES`: `tick`, `cycle-current`, `job-blob-collection`, `job-tba-sweep`,
+  `job-team-refresh`, `job-icon-update`, each with `failures: []` and `notes: []`. No
+  `cycle-trailing` and no `job-reprocess` entry: no trailing cycle and no reprocess job has run
+  since `T` (`TRAILING_STATUS` finished 2026-12-14T20:48:33Z), so the expected
+  `health-check-failed` for 2026 has not yet appeared.
+- `make sentry-recent MIN=100`: the four test issues of steps 18 and 19 only (`server test
+  error`, `rig test error`, `workflow failed: Location tables` in `statbotics-server`; `Error:
+  page test error` in `statbotics-pages`), each count 1.
+- No standing `read-failed`, `write-failed`, `live-copy-behind` or `snapshot-unreadable` on
+  any source; no Sentry error from `statbotics-server` about a store call, a table read or the
+  EPA seed.
+- `make sentry-usage`: `statbotics-server: 3 of 5,000`, `statbotics-pages: 1 of 5,000`, `all
+  projects: 4 of 5,000`.
+- Uptime monitor 11280040 since its creation: 15 successes, 0 failures.
