@@ -93,13 +93,9 @@ def _read_hist_epochs() -> Optional[Dict[str, int]]:
 
 @router.get("/info")
 def get_info():
-    from src.data import invariants
-    from src.data import main as data_main
     from src.data import trailing
-    from src.google import site_store
     from src.google import storage as gcs_storage
     from src.google import trailing_publish
-    from src.site import home
 
     hist_epochs = _read_hist_epochs()
     try:
@@ -116,20 +112,6 @@ def get_info():
         "MANIFEST_CONFLICTS": gcs_storage.manifest_conflicts,
         "PROD": PROD,
         "PYTHON_VERSION": platform.python_version(),
-        "SEED_INCOMPLETE": data_main.seed_incomplete,
-        "PUBLISH_SKIPPED": data_main.publish_skipped,
-        "PARTIAL_SKIPPED": data_main.partial_skipped,
-        # Health checks of the last cycle (item 17): failing invariants by
-        # name, {} when all held, null before the first cycle.
-        "INVARIANTS": invariants.last_results,
-        # "r2" when the R2 mirror is on; "off" in production without the R2
-        # variables; "fake" locally.
-        "R2_MIRROR": site_store.mirror_mode(),
-        # The last home-file publish's error, null when it succeeded.
-        "HOME_FILES_ERROR": home.last_error,
-        # The last live-copy sync's error, null when it succeeded; the next
-        # index write or gate tick repeats what failed.
-        "LIVE_COPIES_ERROR": site_store.live_copies_error,
     }
 
 

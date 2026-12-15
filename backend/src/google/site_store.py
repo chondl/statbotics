@@ -51,6 +51,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import src.constants as constants
+from src import settings
 from src.constants import PROD
 from src.google.team_parts import build_r2_index, index_entry_count, zjson
 
@@ -275,9 +276,36 @@ def reset_fake() -> FakeMirror:
 
 
 def mirror_mode() -> str:
-    if all(os.getenv(v) for v in R2_VARS):
+    if all(settings.required(v) for v in R2_VARS):
         return "r2"
     return "off" if PROD else "fake"
+
+
+# The private bucket (interfaces 2): the failure record and TBA evidence. No
+# public address. Production: R2 on R2_PRIVATE_BUCKET with the server's R2
+# key; local runs and tests: PRIVATE_FAKE, reset for every test.
+PRIVATE_CACHE = "private, max-age=0"
+PRIVATE_FAKE = FakeMirror()
+_private_r2: Optional[R2Mirror] = None
+
+
+def reset_private_fake() -> FakeMirror:
+    """A fresh in-memory private bucket (tests)."""
+    global PRIVATE_FAKE
+    PRIVATE_FAKE = FakeMirror()
+    return PRIVATE_FAKE
+
+
+def private() -> Any:
+    """The private bucket's client: ``FakeMirror | R2Mirror``."""
+    global _private_r2
+    if settings.mode() != "production":
+        return PRIVATE_FAKE
+    with _r2_lock:
+        if _private_r2 is None:
+            account, key_id, secret, _ = (settings.required(v) for v in R2_VARS)
+            _private_r2 = R2Mirror(account, key_id, secret, settings.required("R2_PRIVATE_BUCKET"))
+        return _private_r2
 
 
 class MirrorSettingsError(Exception):
@@ -297,7 +325,7 @@ def require_service_mirror_mode() -> None:
     itself, tests, local runs)."""
     if os.getenv(SERVICE_MODE_VAR) != "r2" or mirror_mode() == "r2":
         return
-    missing = ", ".join(v for v in R2_VARS if not os.getenv(v))
+    missing = ", ".join(v for v in R2_VARS if not settings.required(v))
     raise MirrorSettingsError(
         f"the service has the R2 mirror on but this job lacks {missing}; "
         "refusing to run with the mirror off"
@@ -313,7 +341,7 @@ def _backend() -> Any:
         return None
     with _r2_lock:
         if _r2 is None:
-            _r2 = R2Mirror(*(os.environ[v] for v in R2_VARS))
+            _r2 = R2Mirror(*(settings.required(v) for v in R2_VARS))
         return _r2
 
 

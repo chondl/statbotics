@@ -1,8 +1,8 @@
-import os
+from src import settings
 
 # GLOBAL
 
-PROD = os.getenv("PROD", "False") == "True"
+PROD = settings.mode() == "production"
 
 # 8001 emulates the data server
 # The ETL self-trigger (update_curr_year_background, the freshness ping probe)
@@ -11,9 +11,7 @@ PROD = os.getenv("PROD", "False") == "True"
 # it is the SAME service, so BACKEND_URL must point at the mirror's own backend
 # (set the env var to the run.app URL), not upstream api.statbotics.io — else the
 # self-trigger hits the wrong host and ingestion never runs.
-BACKEND_URL = os.getenv("BACKEND_URL") or (
-    "https://api.statbotics.io" if PROD else "http://localhost:8001"
-)
+BACKEND_URL = settings.required("BACKEND_URL")
 
 # CONFIG
 

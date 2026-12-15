@@ -1,8 +1,40 @@
-import pytest
+import os
 
-import src.tba.cache as tba_cache
-from src.data import trailing
-from src.google import site_store
+# Before any `src` import: tests run in local mode (interfaces 1.1), so the
+# local defaults apply and nothing is sent to Sentry (SENTRY_DSN is empty).
+os.environ.setdefault("PROD", "False")
+
+import pytest  # noqa: E402
+
+import src.tba.cache as tba_cache  # noqa: E402
+from src import failures  # noqa: E402
+from src.data import trailing  # noqa: E402
+from src.failures import sentry  # noqa: E402
+from src.google import site_store  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def private():
+    """A fresh in-memory private bucket for every test (interfaces 2)."""
+    return site_store.reset_private_fake()
+
+
+@pytest.fixture(autouse=True)
+def failures_seen():
+    """The failure record's test hook (interfaces 3.3), emptied per test:
+    ``(source, "start" | "fail" | "note" | "clear", kind, subject)``."""
+    failures.OBSERVED.clear()
+    failures.reset_for_tests()
+    return failures.OBSERVED
+
+
+@pytest.fixture(autouse=True)
+def sentry_sent(monkeypatch):
+    """Every event the server would send to Sentry, as dicts (interfaces 5.1)."""
+    sent: list = []
+    monkeypatch.setattr(sentry, "SENDER", sent.append)
+    sentry.reset_route_cap()
+    return sent
 
 
 @pytest.fixture(autouse=True)

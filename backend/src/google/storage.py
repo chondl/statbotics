@@ -1,5 +1,4 @@
 import gzip
-import os
 import zlib
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +10,8 @@ import orjson
 import src.constants as constants
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import storage
-from src.constants import HIST_EPOCH, PROD
+from src import settings
+from src.constants import HIST_EPOCH
 from src.data.backend import get_events as get_events_db
 from src.data.backend import get_team_years as get_team_years_db
 from src.data.backend import get_teams as get_teams_db
@@ -37,9 +37,9 @@ from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
 
 # GCS bucket names are globally unique, so staging cannot reuse site_v1 /
-# site_dev_v1. GCS_BUCKET overrides the name for staging (e.g.
-# statbotics-staging-site); prod/local fall back to the historical defaults.
-BUCKET_NAME = os.getenv("GCS_BUCKET") or ("site_v1" if PROD else "site_dev_v1")
+# site_dev_v1. The service and its jobs hold GCS_BUCKET
+# (statbotics-staging-site); local runs default to site_dev_v1.
+BUCKET_NAME = settings.required("GCS_BUCKET")
 
 # Uploads are network-bound: each object goes to Google's storage and to the R2
 # mirror, so the default pool (CPU count + 4) leaves a publish waiting on the wire.

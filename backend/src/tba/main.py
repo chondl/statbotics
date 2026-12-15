@@ -3,6 +3,7 @@ from typing import Any, Optional, Tuple, Union
 
 from requests import Session
 
+from src import settings
 from src.tba import cache as tba_cache
 from src.tba.constants import AUTH_KEY
 from src.tba.utils import dump_cache, load_cache
@@ -10,13 +11,13 @@ from src.tba.utils import dump_cache, load_cache
 read_prefix = "https://www.thebluealliance.com/api/v3/"
 
 # Local pickle-cache root. Resolved once at import; override via TBA_CACHE_DIR.
-TBA_CACHE_DIR = os.getenv("TBA_CACHE_DIR", "/tmp/tba-cache")
+TBA_CACHE_DIR = settings.tunable("TBA_CACHE_DIR")
 
 # TBA_AUTH_KEY (from Secret Manager on staging) overrides the hardcoded public
 # key, keeping the real key out of source. Falls back to AUTH_KEY when unset.
 session = Session()
 session.headers.update(
-    {"X-TBA-Auth-Key": os.getenv("TBA_AUTH_KEY") or AUTH_KEY, "X-TBA-Auth-Id": ""}
+    {"X-TBA-Auth-Key": settings.required("TBA_AUTH_KEY") or AUTH_KEY, "X-TBA-Auth-Id": ""}
 )
 
 

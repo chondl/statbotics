@@ -4,30 +4,24 @@ code left (item 2)."""
 from pathlib import Path
 
 import main
-from src.data import invariants
-from src.data.invariants import InvariantResult
-from src.db.models import Year
 
 
-def test_info_invariants_field(monkeypatch):
+OLD_FLAGS = (
+    "SEED_INCOMPLETE",
+    "PUBLISH_SKIPPED",
+    "PARTIAL_SKIPPED",
+    "HOME_FILES_ERROR",
+    "LIVE_COPIES_ERROR",
+    "INVARIANTS",
+    "R2_MIRROR",
+)
+
+
+def test_info_has_none_of_the_old_flags(monkeypatch):
+    """The failure check and /info FAILURES replace them (interfaces 4)."""
     monkeypatch.setattr(main, "_read_hist_epochs", lambda: {})
-    monkeypatch.setattr(invariants, "last_results", None)
     info = main.get_info()
-    assert info["INVARIANTS"] is None
-    assert info["R2_MIRROR"] == "fake"
-    assert info["HOME_FILES_ERROR"] is None
-    assert info["LIVE_COPIES_ERROR"] is None
-
-    objs = (Year(year=2027), {}, {}, {}, {}, {})
-    invariants.run_invariants(objs, 2027, [lambda o, y: [InvariantResult("x", 0, [])]])
-    assert main.get_info()["INVARIANTS"] == {}
-
-    invariants.run_invariants(
-        objs, 2027, [lambda o, y: [InvariantResult("ca_team_without_half", 3, ["254"])]]
-    )
-    assert main.get_info()["INVARIANTS"] == {
-        "ca_team_without_half": {"year": 2027, "count": 3, "examples": ["254"]}
-    }
+    assert not set(OLD_FLAGS) & set(info)
 
 
 def test_api_text_says_no_key_and_key_code_is_gone():
