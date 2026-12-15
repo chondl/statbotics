@@ -20,8 +20,8 @@ const has = (panel, s) => text(panel).includes(s);
 const RP_2026 = ["Energized RP", "Supercharged RP", "Traversal RP"];
 const RP_2024 = ["Melody RP", "Ensemble RP"];
 
-test("the contract's 22 keys plus the two Figures panels each give a titled panel", () => {
-  assert.equal(HELP_PANEL_KEYS.length, 24);
+test("the contract's 22 keys, the two Figures panels and the 19 Records boards each give a titled panel", () => {
+  assert.equal(HELP_PANEL_KEYS.length, 24 + 19);
   for (const key of HELP_PANEL_KEYS) {
     for (const year of [2005, 2015, 2016, 2024, 2026, 2027]) {
       for (const before of [false, true]) {
@@ -155,4 +155,58 @@ test("before Week 1 when no team-year has a played match", () => {
   assert.equal(isBeforeWeek1([{ record: { wins: 1, losses: 0, ties: 0 } }]), false);
   assert.equal(isBeforeWeek1([]), false);
   assert.equal(isBeforeWeek1(null), false);
+});
+
+// R4.9: one panel per Records board, holding the board's rule.
+const { BOARDS } = await import("../src/pagesContent/records/boards.ts");
+
+test("every Records board has its own panel, titled with the board's name", () => {
+  assert.deepEqual(
+    HELP_PANEL_KEYS.filter((k) => k.startsWith("records.")),
+    BOARDS.map((b) => b.panel)
+  );
+  for (const b of BOARDS) {
+    for (const year of [2010, 2026, 2027]) assert.equal(getPanel(b.panel, ctx(year)).title, b.title, b.slug);
+  }
+});
+
+test("each Records panel states its board's rule", () => {
+  const p = (key, year = 2026) => getPanel(`records.${key}`, ctx(year));
+  // Score boards: without foul points from 2016, the full score before.
+  assert.equal(has(p("high_score"), "foul points"), true);
+  assert.equal(has(p("high_score", 2010), "full score"), true);
+  assert.equal(has(p("high_score", 2010), "foul points"), false);
+  assert.equal(has(p("high_score"), "Each match appears once"), true);
+  assert.equal(has(p("losing_score"), "fouls included"), true);
+  for (const key of ["high_auto_score", "high_teleop_score", "high_endgame_score"]) {
+    assert.equal(has(p(key), "score breakdown"), true, key);
+  }
+  // Ties are ordered on every board.
+  for (const b of BOARDS) {
+    if (["best_team_by_region", "strongest_countries", "districts_vs_regionals"].includes(b.key)) continue;
+    assert.equal(/\*\*Ties\.\*\*/.test(text(p(b.key))), true, b.key);
+  }
+  // Disqualified and placeholder teams.
+  for (const key of ["upsets", "blowouts", "closest_playoff"]) {
+    assert.equal(has(p(key), "disqualified"), true, key);
+    assert.equal(has(p(key), "9970 to 9999"), true, key);
+  }
+  assert.equal(has(p("closest_playoff"), "margin of 0"), true);
+  // Team boards: the 12-match minimum; Best records asks 100 on All time.
+  for (const key of ["best_records", "win_rate_vs_expected", "win_streaks", "most_matches", "epa_leaders", "most_improved"]) {
+    assert.equal(has(p(key), "12 matches"), true, key);
+  }
+  assert.equal(has(p("best_records"), "100 matches"), true);
+  assert.equal(has(p("win_rate_vs_expected"), "top quarter"), true);
+  assert.equal(has(p("win_streaks"), "running"), true);
+  assert.equal(has(p("most_improved"), "one and a half times"), true);
+  assert.equal(has(p("unpredictable_events"), "50 completed matches"), true);
+  assert.equal(has(p("strongest_countries"), "8 best teams"), true);
+  assert.equal(has(p("districts_vs_regionals"), "Regional teams"), true);
+  // Offseason events count only when asked for, on the boards that offer it.
+  assert.equal(has(p("high_score"), "Offseason"), true);
+  assert.equal(has(p("epa_leaders"), "no Offseason choice"), true);
+  // EPA leaders names the season's bonus ranking points from 2016.
+  assert.equal(has(fillSeason(p("epa_leaders"), RP_2026), "Energized RP"), true);
+  assert.equal(has(p("epa_leaders", 2010), "{RP names}"), false);
 });
