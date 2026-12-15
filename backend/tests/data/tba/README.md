@@ -21,6 +21,20 @@ Fetched Thu 2026-12-10 23:48 PT (Fri 07:48 UTC): `event/2022cmptx`, `event/2019c
 `event/2015casj` (event objects; 2019casj has `playoff_type` null), and
 `event/2026isios/matches` (full matches with score breakdowns, for item 15's records).
 
+## Fetched Tue 2026-12-15 07:33 PT (15:33 UTC)
+
+Off-season events of 2026 that failed health checks in production, long after each ended
+(requirements F14, `tests/test_settled_events.py`).
+
+| Path | Why |
+|---|---|
+| `event/{key}/matches/simple` for 2026catstd, 2026gasuw, 2026pacra, 2026paphi1, 2026txdri1, 2026txman1, 2026wieau | Qualification matches only: TBA never got the playoffs |
+| `event/{key}/matches/simple` for 2026kylou, 2026rsr, 2026wvrox | Matches TBA never filled in (2026kylou's sf8m1 scored -1) |
+| `event/2026aroz/matches/simple`, `…/alliances` | Placeholder robot 9999 playing as the third robot of three alliances of two |
+| `event/2026nydix/matches/simple`, `…/alliances` | A list of seven alliances; the eighth, placeholders 9990 to 9992, played |
+| `event/2026sunshow/matches/simple`, `…/alliances` | Robots 4186 and 10339 played in others' places; the list names no `backup` |
+| `event/2026miwyo/matches/simple` | Finals with `time` null |
+
 ## Recorded during the event: `recordings/2026isios/`
 
 Copied from the spec's evidence folder

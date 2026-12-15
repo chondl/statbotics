@@ -268,7 +268,7 @@ def test_backup_robot_belongs_to_its_alliance():
     t2a = playoffs.team_to_alliance(alliances)
     assert t2a[(1 << 16) | 604] == 1
     te = TeamEvent(team=(1 << 16) | 604, event="2026x")
-    playoffs.apply_to_team_events(Event(key="2026x", alliances=alliances), [te])
+    playoffs.apply_to_team_events(Event(key="2026x", alliances=alliances), [te], [])
     assert (te.elim_alliance, te.is_captain) == ("Alliance 1", False)
 
 
@@ -277,7 +277,7 @@ def test_team_event_alliance_and_captain_filled():
     against integer lookups). Now from the stored list."""
     event = recorded_event("2026cancmp", 10)
     tes = [TeamEvent(team=t, event="2026cancmp") for t in (254, 1323, 6036, 5940, 9999)]
-    playoffs.apply_to_team_events(event, tes)
+    playoffs.apply_to_team_events(event, tes, [])
     assert [(te.elim_alliance, te.is_captain) for te in tes] == [
         ("Alliance 1", True),
         ("Alliance 1", False),
@@ -287,7 +287,7 @@ def test_team_event_alliance_and_captain_filled():
     ]
     unnamed = recorded_event("2026isios", 10)
     te = TeamEvent(team=1690, event="2026isios")
-    playoffs.apply_to_team_events(unnamed, [te])
+    playoffs.apply_to_team_events(unnamed, [te], [])
     assert (te.elim_alliance, te.is_captain) == ("Alliance 1", True)
 
 

@@ -30,7 +30,10 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Event, Match, TeamEvent
+from src.tba.constants import PLACEHOLDER_TEAMS
 from src.types.enums import CompLevel, EventStatus, MatchStatus, MatchWinner
+
+_PLACEHOLDERS = frozenset(PLACEHOLDER_TEAMS)
 
 # (red_score, blue_score, red_win_prob) for red alliance teams against blue
 # alliance teams at an event, from the EPA model in its state after the
@@ -584,19 +587,38 @@ def apply_to_matches(event: Event, matches: List[Match]) -> None:
             m.blue_alliance = None if blue is None else chip_list[blue - 1]
 
 
-def apply_to_team_events(event: Event, team_events: List[TeamEvent]) -> None:
+def apply_to_team_events(
+    event: Event, team_events: List[TeamEvent], matches: List[Match]
+) -> None:
     """TeamEvent.elim_alliance (the alliance's name, or "Alliance N") and
-    is_captain, from the stored list. Teams on no alliance get None."""
+    is_captain, from the stored list. A robot the list does not name that
+    played a playoff match in another's place (TBA's lists at off-season
+    events often name no backup: 10695 at 2026isios, 4186 and 10339 at
+    2026sunshow) is on the alliance of the side it played on, found by the
+    side's listed robots, not a captain. A placeholder robot (9970-9999) plays
+    for whichever alliance lacks a robot, so it is on none. Teams on no
+    alliance get None."""
     if event.alliances is None:
         return
     by_team: Dict[int, Tuple[str, bool]] = {}
+    names = [alliance_name(a, i + 1) for i, a in enumerate(event.alliances)]
     for i, a in enumerate(event.alliances):
-        name = alliance_name(a, i + 1)
         for j, t in enumerate(a.get("picks") or []):
-            by_team.setdefault(t, (name, j == 0))
+            by_team.setdefault(t, (names[i], j == 0))
         backup = a.get("backup")
         if backup and backup.get("in") is not None:
-            by_team.setdefault(backup["in"], (name, False))
+            by_team.setdefault(backup["in"], (names[i], False))
+    t2a = team_to_alliance(event.alliances)
+    for m in sorted(matches, key=lambda m: m.time or 0):
+        if not m.elim or m.status != MatchStatus.COMPLETED:
+            continue
+        for side in (m.get_red(), m.get_blue()):
+            number = side_alliance(side, t2a)
+            if number is None:
+                continue
+            for t in side:
+                if t not in _PLACEHOLDERS:
+                    by_team.setdefault(t, (names[number - 1], False))
     for te in team_events:
         te.elim_alliance, te.is_captain = by_team.get(te.team, (None, None))
 
@@ -615,7 +637,7 @@ def process_year(objs: objs_type, predictor: Optional[Predictor]) -> objs_type:
     for event in events.values():
         matches = matches_by_event[event.key]
         apply_to_matches(event, matches)
-        apply_to_team_events(event, tes_by_event[event.key])
+        apply_to_team_events(event, tes_by_event[event.key], matches)
         event.win_event, event.round_1_predictions = None, None
         if predictor is not None:
             event.win_event, event.round_1_predictions = event_predictions(

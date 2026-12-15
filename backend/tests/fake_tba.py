@@ -44,6 +44,10 @@ SEEN = [
     "(alliances-20261208T021105.json; offseason only)",
     "Finished lists with `name` \"Alliance N\" and `backup` (2026cancmp); 2026isios kept "
     "no names even after the event",
+    "Off-season events long after their end (fetched Tue 12-15): playoffs never entered "
+    "(2026catstd), playoff matches never scored (2026kylou sf8m1, -1), finals with `time` "
+    "null (2026miwyo), lists naming no `backup` for robots that played (2026sunshow), "
+    "an alliance missing from the list (2026nydix)",
 ]
 
 BELIEVED = [

@@ -207,7 +207,11 @@ A **trailing cycle** (`update_trailing_year` in
 [`backend/src/data/main.py`](../../../backend/src/data/main.py)) runs
 `process_year` for the trailing year with current-year (live-year)
 semantics: an event with no matches is Upcoming, one with matches but not
-finished is Ongoing, and both stay in `events/Y`. A full trailing cycle
+finished is Ongoing, and both stay in `events/Y`. Once an event has settled
+(its unsettled window, to 48 hours after its end, has ended) an Ongoing event
+is Completed, whatever its playoffs: every cycle applies this rule at the end
+of its ingest (`settle` in `backend/src/data/tba.py`; requirements F14), so
+an off-season event whose playoffs TBA never got does not stay Ongoing. A full trailing cycle
 fetches TBA fresh (`cache=False`); a partial one resumes from the trailing
 snapshot: an absent or refused one is noted and the cycle escalates to full;
 an unreadable one fails the run (`snapshot-unreadable`) and the next tick
@@ -337,7 +341,7 @@ automatic:
 | `make update-icons` | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
 | `make info` | `/info` | `RELEASE_COMMIT`, `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use), `MANIFEST_CONFLICTS`, `FAILURES` (the failure record's public part, §9). An unreadable manifest makes it answer 500. |
 | `make failure-check` | `/v3/data/failures` | The failure check (§9): `failure-check: ok`, or each failing source with its reason and a non-zero exit. |
-| `make health-check-live` | none: reads the snapshots | Every health check over the live seasons' snapshots in Google's storage, read-only (`backend/scripts/check_health.py`): `health: ok` or one `HEALTH FAIL` line per failing check. |
+| `make health-check-live` | none: reads the snapshots | Every health check over the live seasons' snapshots in Google's storage, read-only (`backend/scripts/check_health.py`): `health: ok` or one `HEALTH FAIL` line per failing check, and a `HEALTH NOTE` line per check that noted events (not counted). |
 | full history | `reset_all_years` | Rebuild 2002→present. See [historical-backfill.md](../deliverables/historical-backfill.md). |
 
 ## 6. Caveats and interactions
@@ -504,8 +508,12 @@ cycle's run records `health-check-failed` with the season (§9), so the
 failure check shows it and Sentry is told. The checks run after the publish,
 so a failing one stops and delays nothing: it is only recorded. Among them: an unknown district,
 an event without valid dates, and an event whose time zone is set and is not
-a known zone (corrected by an entry in the event correction table). A check
-that raises fails the cycle's run. `make health-check-live` runs every check
+a known zone (corrected by an entry in the event correction table). At a
+settled off-season event, what TBA's data lacks is not a failure: a team in a
+playoff match on no alliance logs
+`HEALTH NOTE invariant {name} year={year} events=…` and the run records the
+note `health-check-noted` naming the event, never counted (requirements F14).
+A check that raises fails the cycle's run. `make health-check-live` runs every check
 read-only over production's live seasons.
 
 ## 9. How failures are seen

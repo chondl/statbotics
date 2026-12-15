@@ -15,21 +15,33 @@ A failing check logs, once per cycle,
 
 with at most five examples, and the cycle's run records
 ``health-check-failed`` with the season, which the failure check shows and
-Sentry is told of (``src/failures``). ``scripts/check_health.py`` runs the
+Sentry is told of (``src/failures``). A check may also name events it noted
+(``InvariantResult.noted``): it logs
+
+    HEALTH NOTE invariant {name} year={year} events={e1},{e2},…
+
+and the run records the note ``health-check-noted`` per event, never counted. ``scripts/check_health.py`` runs the
 same checks read-only over the live seasons' snapshots.
 """
 
 import importlib
-from typing import Any, Callable, Dict, List, NamedTuple, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from src import failures
 from src.data.utils import objs_type
 
 
 class InvariantResult(NamedTuple):
+    """A check's answer: ``count`` failures with up to five ``examples``, and
+    ``noted``, the events where the check met a condition that is not a
+    failure but is kept in sight (a settled off-season event whose data TBA
+    lacks): a ``HEALTH NOTE`` line and the note ``health-check-noted`` per
+    event, never counted."""
+
     name: str
     count: int
     examples: List[str]
+    noted: Tuple[str, ...] = ()
 
 
 Invariant = Callable[[objs_type, int], List[InvariantResult]]
@@ -98,16 +110,25 @@ def health_line(year: int, result: InvariantResult) -> str:
     )
 
 
-def check(
-    objs: objs_type, year: int, invariants: Optional[List[Invariant]] = None
-) -> Dict[str, Dict[str, Any]]:
-    """Run every invariant over one season's objects and log the failing
-    ones; record nothing. An invariant that raises is not caught: a check
-    that cannot judge fails its run (``run-failed``)."""
+def note_line(year: int, result: InvariantResult) -> str:
+    return (
+        f"HEALTH NOTE invariant {result.name} year={year} "
+        f"events={','.join(result.noted)}"
+    )
+
+
+def _judge(
+    objs: objs_type, year: int, invariants: Optional[List[Invariant]]
+) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+    """The failing checks, and the events noted, each check logged."""
     failing: Dict[str, Dict[str, Any]] = {}
+    noted: List[str] = []
     for fn in invariants if invariants is not None else all_invariants():
         for result in fn(objs, year):
             failures.count("health_checks")
+            if result.noted:
+                print(note_line(year, result))
+                noted += [e for e in result.noted if e not in noted]
             if result.count <= 0:
                 continue
             failures.count("health_checks_failed")
@@ -117,7 +138,17 @@ def check(
                 "count": result.count,
                 "examples": [str(e) for e in result.examples[:MAX_EXAMPLES]],
             }
-    return failing
+    return failing, noted
+
+
+def check(
+    objs: objs_type, year: int, invariants: Optional[List[Invariant]] = None
+) -> Dict[str, Dict[str, Any]]:
+    """Run every invariant over one season's objects and log the failing
+    ones (and the noted events, which are never counted); record nothing. An
+    invariant that raises is not caught: a check that cannot judge fails its
+    run (``run-failed``)."""
+    return _judge(objs, year, invariants)[0]
 
 
 def run_invariants(
@@ -125,11 +156,15 @@ def run_invariants(
 ) -> Dict[str, Dict[str, Any]]:
     """``check``, then a failing season is ``health-check-failed`` with the
     season as subject in the run this thread is in (F4.2: kept per season,
-    because each cycle source's object holds its own seasons). Every
+    because each cycle source's object holds its own seasons), and each noted
+    event is the note ``health-check-noted`` with the event as subject. Every
     pipeline entry point runs inside a run; a direct call outside one (a test
     driving a cycle function) has no source to record under, and its
-    ``HEALTH FAIL`` lines are its record."""
-    failing = check(objs, year, invariants)
-    if failing and failures.in_run():
-        failures.current().fail("health-check-failed", str(year))
+    ``HEALTH FAIL`` and ``HEALTH NOTE`` lines are its record."""
+    failing, noted = _judge(objs, year, invariants)
+    if failures.in_run():
+        for event_key in noted:
+            failures.current().note("health-check-noted", event_key)
+        if failing:
+            failures.current().fail("health-check-failed", str(year))
     return failing

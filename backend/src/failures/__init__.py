@@ -55,6 +55,7 @@ KINDS_NOTE = (
     "tba-unavailable",
     "tba-limited",
     "evidence-refused",
+    "health-check-noted",
 ) + run_lines.TRENDS
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
 
@@ -172,6 +173,7 @@ MIN_WRITE_GAP_S: float = 1.0
 NOTE_DROP = {
     "tba-unavailable": timedelta(days=7),
     "tba-limited": timedelta(days=7),
+    "health-check-noted": timedelta(days=7),
     **{kind: timedelta(days=7) for kind in run_lines.TRENDS},
 }
 # What started a run, for its run lines: the request's

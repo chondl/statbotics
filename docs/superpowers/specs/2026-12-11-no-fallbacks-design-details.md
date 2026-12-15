@@ -46,6 +46,7 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `snapshot-absent`, `snapshot-refused` | no snapshot, or one this code refuses; the gate starts a full cycle, whose own lateness shows if it never finishes | note |
 | `live-copy-behind` | a live copy differs from the index; counted once it is 15 min old | failure |
 | `health-check-failed` | a health check fails; the subject is the season, the check's name is in the log | failure |
+| `health-check-noted` | a health check met, at a settled off-season event, data TBA lacks (requirements F14.3); the subject is the event, the check's name is in the log | note, dropped after 7 days |
 | `tba-rejected` | TBA answered 401 or 403 | failure |
 | `tba-unreadable` | TBA answered something else the code cannot read (F2.3); clears with the next readable answer for that event, or 48 h after its end | failure |
 | `tba-unavailable` | TBA answered 5xx, timed out or did not answer | note, dropped after 7 days |
