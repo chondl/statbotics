@@ -6,8 +6,10 @@ of Worker logs. This script
 
   * creates, or corrects, the log destination `statbotics-sentry-logs`: Sentry's log
     address of the server project, from `SENTRY_DSN_SERVER` in the rig settings file;
-  * turns on the Worker's logs with that destination, by changing only the Worker's
-    `observability` setting (its code, routes, bindings and other settings stay as they are).
+  * turns on the Worker's logs with that destination and with the query string removed
+    from them (`redact_query_string`), by changing only the Worker's `observability`
+    setting (its code, routes, bindings and other settings stay as they are). Cloudflare
+    adds defaults of its own to the setting; only the values this script sets are compared.
 
 It prints `found`, `created` or `changed` per item and `proxy-logs: ok`, or exits 1 naming
 what Cloudflare refused. Run it again after a refusal: it only changes what still differs.
@@ -80,10 +82,11 @@ def read_dsn(path: str) -> str:
 
 
 def wanted_observability(current: dict | None) -> dict:
-    """The Worker's observability setting with its logs exported to DESTINATION, every
-    other value kept."""
+    """The Worker's observability setting with its logs exported to DESTINATION and no
+    query string in them (F13.3: no query string reaches Sentry), every other value kept."""
     obs = dict(current or {})
     obs["enabled"] = True
+    obs["redact_query_string"] = True
     obs.setdefault("head_sampling_rate", 1)
     logs = dict(obs["logs"] if obs.get("logs") else {})
     logs["enabled"] = True
@@ -92,6 +95,14 @@ def wanted_observability(current: dict | None) -> dict:
     logs["destinations"] = sorted(set(logs["destinations"] if logs.get("destinations") else []) | {DESTINATION})
     obs["logs"] = logs
     return obs
+
+
+def kept(answer, wanted) -> bool:
+    """Whether Cloudflare's answer holds every value of `wanted`. Keys Cloudflare adds of its
+    own (its defaults, such as `traces` and `logs.persist`, seen Tue 12-15) do not count."""
+    if isinstance(wanted, dict):
+        return isinstance(answer, dict) and all(k in answer and kept(answer[k], v) for k, v in wanted.items())
+    return answer == wanted
 
 
 def export(cf: Cloudflare, dsn: str, say) -> None:
@@ -113,11 +124,11 @@ def export(cf: Cloudflare, dsn: str, say) -> None:
     what = f"{SCRIPT} log export"
     settings = cf.call(what, "GET", f"scripts/{SCRIPT}/script-settings")
     want = wanted_observability(settings["observability"])
-    if settings["observability"] == want:
+    if kept(settings["observability"], want):
         say(f"{what}: found")
         return
     after = cf.call(what, "PATCH", f"scripts/{SCRIPT}/script-settings", {"observability": want})
-    if after["observability"] != want:
+    if not kept(after["observability"], want):
         raise Refused(f"{what}: refused (Cloudflare kept {json.dumps(after['observability'])})")
     say(f"{what}: changed")
 

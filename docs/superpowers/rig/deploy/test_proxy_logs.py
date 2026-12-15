@@ -51,15 +51,28 @@ class FakeCloudflare:
         " observability, tags, tail_consumers null (workers-proxy-script-settings.json)",
         "GET workers/observability/destinations answers 403, code 10000 'Authentication error',"
         " with the token the rig holds (workers-observability-destinations.json)",
+        # The first `make proxy-logs-export` with a token allowed to write, Tue 12-15 07:31 PT.
+        "POST workers/observability/destinations creates the destination (printed `created`)",
+        "PATCH workers/scripts/statbotics-proxy/script-settings {observability} is applied, and"
+        " its answer adds Cloudflare's own defaults: redact_query_string false, logs.persist"
+        " true and traces {enabled false, persist true, head_sampling_rate 1} (CF_DEFAULTS); a"
+        " GET afterwards shows the same",
+        "with the export on, Cloudflare sends one log line 'Hello from Cloudflare 👋"
+        " (statbotics-sentry-logs)' to the destination, and Sentry's server project accepts it",
     ]
     BELIEVED = [
-        # Cloudflare's documentation; never called with a token allowed to write.
+        # Cloudflare's documentation; not yet called this way.
         "GET workers/observability/destinations answers 200 with result a list of"
         " {slug, name, enabled, configuration: {type, logpushDataset, url}} (headers not shown)",
-        "POST workers/observability/destinations {name, enabled, configuration: {type: logpush,"
-        " logpushDataset: opentelemetry-logs, url, headers}} creates one; PATCH .../{slug}",
-        "PATCH workers/scripts/{name}/script-settings takes JSON and changes only the keys given",
+        "PATCH workers/observability/destinations/{slug} corrects a destination",
+        "PATCH workers/scripts/{name}/script-settings changes only the keys given",
+        "observability.redact_query_string true is accepted and removes the query string of"
+        " the request address in the Worker's logs",
     ]
+    # What Cloudflare adds to an observability setting it is given (seen Tue 12-15 07:31 PT).
+    CF_DEFAULTS = {"redact_query_string": False,
+                   "traces": {"enabled": False, "persist": True, "head_sampling_rate": 1}}
+    CF_LOG_DEFAULTS = {"persist": True}
 
     def __init__(self, destinations_allowed: bool = True):
         self.settings = copy.deepcopy(seen("workers-proxy-script-settings")["body"]["result"])
@@ -111,6 +124,13 @@ class FakeCloudflare:
                 return 200, self.ok(self.settings)
             if method == "PATCH":
                 self.settings.update(copy.deepcopy(body))
+                obs = self.settings["observability"]
+                if obs is not None:
+                    for k, v in self.CF_DEFAULTS.items():
+                        obs.setdefault(k, copy.deepcopy(v))
+                    if obs.get("logs") is not None:
+                        for k, v in self.CF_LOG_DEFAULTS.items():
+                            obs["logs"].setdefault(k, v)
                 return 200, self.ok(self.settings)
         return 404, {"success": False, "errors": [{"code": 10007, "message": "not found"}], "result": None}
 
@@ -192,6 +212,52 @@ class ProxyLogsTests(unittest.TestCase):
         self.assertEqual(self.fake.writes(), [])
         self.assertIn("refused (403: Authentication error)", out)
         self.assertIn("Workers Observability", out)
+
+    def test_the_fake_adds_cloudflares_defaults_as_the_real_one_did(self):
+        code, out = self.run_cmd()
+        self.assertEqual(code, 0, out)
+        obs = self.fake.settings["observability"]
+        self.assertEqual(obs["traces"], {"enabled": False, "persist": True, "head_sampling_rate": 1})
+        self.assertTrue(obs["logs"]["persist"])
+
+    def test_defaults_cloudflare_adds_are_not_a_refusal(self):
+        # Tue 12-15 07:31 PT: the first run printed `refused (Cloudflare kept …)` for a
+        # setting Cloudflare had applied, because it compared the whole answer.
+        code, out = self.run_cmd()
+        self.assertEqual(code, 0, out)
+        self.assertIn("statbotics-proxy log export: changed", out)
+        self.assertNotIn("refused", out)
+
+    def test_a_value_cloudflare_did_not_keep_is_a_refusal(self):
+        real = self.fake.route
+
+        def drops_destinations(method, path, body):
+            status, answer = real(method, path, body)
+            if method == "PATCH" and path.startswith("scripts/"):
+                answer["result"]["observability"]["logs"]["destinations"] = []
+            return status, answer
+
+        self.fake.route = drops_destinations
+        with self.assertRaises(SystemExit) as e:
+            self.run_cmd()
+        self.assertEqual(e.exception.code, 1)
+
+    def test_no_query_string_reaches_sentry(self):
+        # F13.3. The live setting after the first run, as Cloudflare answered it.
+        self.fake.settings["observability"] = {
+            "enabled": True, "head_sampling_rate": 1, "redact_query_string": False,
+            "logs": {"enabled": True, "destinations": [pl.DESTINATION], "head_sampling_rate": 1,
+                     "persist": True, "invocation_logs": True},
+            "traces": {"enabled": False, "persist": True, "head_sampling_rate": 1}}
+        code, out = self.run_cmd()
+        self.assertEqual(code, 0, out)
+        self.assertIn("statbotics-proxy log export: changed", out)
+        obs = self.fake.settings["observability"]
+        self.assertIs(obs["redact_query_string"], True)
+        self.assertEqual(obs["traces"], {"enabled": False, "persist": True, "head_sampling_rate": 1})
+        self.fake.calls.clear()
+        self.assertEqual(self.run_cmd()[0], 0)
+        self.assertEqual([c for c in self.fake.writes() if c[1].startswith("scripts/")], [])
 
     def test_the_token_appears_in_no_output(self):
         code, out = self.run_cmd()
