@@ -1,0 +1,40 @@
+[
+  {
+    "key": "2025alhu",
+    "name": "Rocket City Regional",
+    "short_name": "Rocket City",
+    "event_code": "alhu",
+    "event_type": 0,
+    "event_type_string": "Regional",
+    "parent_event_key": null,
+    "playoff_type": 10,
+    "playoff_type_string": "Double Elimination Bracket (8 Alliances)",
+    "district": null,
+    "division_keys": [],
+    "first_event_id": null,
+    "first_event_code": "alhu",
+    "year": 2025,
+    "timezone": "America/Chicago",
+    "week": 2,
+    "website": "http://firstinalabama.org/events/frc-events/",
+    "remap_teams": null,
+    "city": "Huntsville",
+    "state_prov": "AL",
+    "country": "USA",
+    "postal_code": "35801",
+    "lat": null,
+    "lng": null,
+    "location_name": "Von Braun Center",
+    "address": "700 Monroe Street SW",
+    "gmaps_place_id": null,
+    "gmaps_url": null,
+    "start_date": "2025-03-12",
+    "end_date": "2025-03-15",
+    "webcasts": [
+      {
+        "type": "twitch",
+        "channel": "firstinspires5"
+      }
+    ]
+  }
+]

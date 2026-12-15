@@ -434,23 +434,43 @@ def get_events(
 _ROUND_ORDER = {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}
 
 
-def untimed_bases(matches: List[Any], event_time: int) -> Dict[str, int]:
-    """Per round, the time a match TBA gives no time is placed after
-    (``get_match_time`` adds the round, set and match): the event's latest
-    timed match of an earlier round, or the event's start when there is none.
-    2026miwyo's finals have no time at TBA; placed from the event's start
-    they came before its qualification matches, so the EPA replay rated them
-    first and every reader that orders by time put them first."""
-    latest = [event_time] * len(_ROUND_ORDER)
+def _timed(m: Dict[str, Any]) -> bool:
+    return isinstance(m.get("time"), int) and not isinstance(m["time"], bool) and m["time"] != 0
+
+
+def match_times(matches: List[Any], event_time: int) -> Dict[str, int]:
+    """The time the mirror gives each match, by key: the order every reader,
+    the EPA replay first, rates and lists an event's matches in. An event
+    plays its rounds in order, so every match of a later round is placed
+    after the event's latest match of an earlier round.
+
+    TBA's ``time`` is the scheduled time, kept when it is in round order. A
+    qualification match TBA gives no time is placed from the event's start
+    (``get_match_time`` adds the round, set and match). A later round with a
+    match that is untimed, or timed at or before the latest match of an
+    earlier round, is placed whole after that match, in bracket order.
+    2026miwyo's finals have no time; 2025alhu's last qualification matches
+    keep scheduled times among the playoff matches though they were played
+    the evening before; 2024micmp2's playoff matches keep times a day early;
+    2006nh's are timed in 1900. Placed by TBA's times, the EPA replay rated
+    playoff matches before qualification matches."""
+    rounds: Dict[str, List[Dict[str, Any]]] = {level: [] for level in _ROUND_ORDER}
     for m in matches:
-        if not isinstance(m, dict) or m.get("comp_level") not in _ROUND_ORDER:
-            continue
-        if isinstance(m.get("time"), int):
-            rank = _ROUND_ORDER[m["comp_level"]]
-            latest[rank] = max(latest[rank], m["time"])
-    return {
-        level: max(latest[:rank] or [event_time]) for level, rank in _ROUND_ORDER.items()
-    }
+        if isinstance(m, dict) and m.get("comp_level") in _ROUND_ORDER:
+            rounds[m["comp_level"]].append(m)
+    out: Dict[str, int] = {}
+    latest = event_time
+    for level, members in rounds.items():
+        whole = level != "qm" and not all(_timed(m) and m["time"] > latest for m in members)
+        for m in members:
+            if whole or not _timed(m):
+                out[m["key"]] = get_match_time(
+                    CompLevel(level), m["set_number"], m["match_number"], latest
+                )
+            else:
+                out[m["key"]] = m["time"]
+        latest = max([latest] + [out[m["key"]] for m in members])
+    return out
 
 
 def get_event_matches(
@@ -471,7 +491,7 @@ def get_event_matches(
 
     now_ts = int(datetime.now().timestamp())
     unreadable = False
-    bases = untimed_bases(matches, event_time)
+    times = match_times(matches, event_time)
 
     for match in matches:
         if _match_teams(match) is None:
@@ -547,12 +567,7 @@ def get_event_matches(
                     if len(video) > 20:
                         video = None
 
-        time: int = match["time"] or get_match_time(
-            match["comp_level"],
-            match["set_number"],
-            match["match_number"],
-            bases[match["comp_level"]],
-        )
+        time: int = times[match["key"]]
 
         if defer_missing_breakdown(
             year,

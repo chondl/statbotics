@@ -35,6 +35,16 @@ Off-season events of 2026 that failed health checks in production, long after ea
 | `event/2026sunshow/matches/simple`, `…/alliances` | Robots 4186 and 10339 played in others' places; the list names no `backup` |
 | `event/2026miwyo/matches/simple` | Finals with `time` null |
 
+## Fetched Tue 2026-12-15 19:50 PT (Wed 12-16 03:50 UTC)
+
+The Rocket City Regional of 2025, which failed `epa_pre_elim_mismatch` in production
+([`tests/test_match_order.py`](../../test_match_order.py)).
+
+| Path | Why |
+|---|---|
+| `events/2025` | Only `2025alhu`'s entry, from `GET /event/2025alhu` (not the season's list) |
+| `event/2025alhu/matches` | Qualification matches 59 to 81 keep scheduled Saturday times among the playoff matches, though their `actual_time` is Friday evening. Trimmed: qualification matches 55 onwards and every playoff match, without `videos` |
+
 ## Recorded during the event: `recordings/2026isios/`
 
 Copied from the spec's evidence folder

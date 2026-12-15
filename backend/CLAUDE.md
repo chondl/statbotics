@@ -787,10 +787,19 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   another's place (no `backup` at 2026isios and 2026sunshow) is on the alliance
   of the side it played on (`apply_to_team_events`); a placeholder robot
   (9970-9999) is on none.
-- **A match TBA gives no time** is placed after the event's latest timed match
-  of an earlier round (`read_tba.untimed_bases`), not from the event's start:
-  2026miwyo's finals, untimed, otherwise came before its qualifications, so the
-  EPA replay rated them first and `epa_pre_elim_mismatch` failed.
+- **An event's matches are placed in round order** (`read_tba.match_times`):
+  `Match.time` is the order every reader and the EPA replay use (pages show
+  `predicted_time`). TBA's `time` is the scheduled time and is kept when it is
+  in round order; a later round with a match untimed, or timed at or before
+  the latest match of an earlier round, is placed whole after that match; an
+  untimed qualification match is placed from the event's start. TBA's
+  schedule is not kept up to date: 2025alhu's qualification matches 59 to 81,
+  played Friday evening, keep Saturday times among the playoff matches;
+  2024micmp2's playoffs keep times a day early; 2006nh's are timed in 1900;
+  2026miwyo's finals have none. Placed by those times, the EPA replay rated
+  playoff matches before qualification matches and `epa_pre_elim_mismatch`
+  failed (25 team events at 2025alhu). Ten in-season events of 2006-2025 had
+  that shape in the files published before the fix.
 
 ## Gotchas met while shipping community round 1 (Fri 2026-12-11)
 
