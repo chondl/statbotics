@@ -676,7 +676,7 @@ def test_a_progress_line_sentry_does_not_take_never_holds_a_run_nor_piles_up_thr
 
     def sender(event):
         if event["attributes"]["event"] == "progress":
-            hung.append(threading.current_thread().name)
+            hung.append(threading.current_thread())
             release.wait(HANG_S)
         run_lines.append(event)
 
@@ -708,6 +708,9 @@ def test_a_progress_line_sentry_does_not_take_never_holds_a_run_nor_piles_up_thr
         assert [line["attributes"]["event"] for line in run_lines] == ["start", "finish", "start", "finish"]
     finally:
         release.set()
+        # The hung send ends and lets go of the process's progress send before the next test.
+        for t in hung:
+            t.join(HANG_S)
 
 
 def test_progress_lines_count_toward_the_day_s_ceiling(run_lines, clock, ticker, monkeypatch):
