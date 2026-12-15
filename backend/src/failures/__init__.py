@@ -69,14 +69,29 @@ MIN_WRITE_GAP_S: float = 1.0
 NOTE_DROP = {"tba-unavailable": timedelta(days=7), "tba-limited": timedelta(days=7)}
 # A failure that stays until it is cleared, whatever its source's window.
 UNTIL_CLEARED = ("render-failed",)
+# How long a stored failure, and an entry of ``_alerted.json``, is kept after
+# it was last seen, beyond its visibility: longer than any gap between two
+# runs of a source (daily jobs, hourly probes, cycles hours apart), so a
+# fault that keeps recurring is reported once (F13.2). The failure check
+# judges by visibility alone.
+RETAIN = timedelta(days=7)
+# An ``_alerted.json`` entry still failing has its time moved at most this
+# often, so the failure check does not write the object at every call.
+ALERT_REFRESH = timedelta(days=1)
 
 _sleep: Callable[[float], None] = time.sleep
 _monotonic: Callable[[], float] = time.monotonic
 
-# Test hook: (source, "start", None, None) at every run's entry, joined runs
-# included, and (source, "fail" | "note" | "clear", kind, subject) on every
-# call. The conftest fixture ``failures_seen`` returns it emptied per test.
-OBSERVED: List[Tuple[str, str, Optional[str], Optional[str]]] = []
+# Test hook, off (None) outside tests: (source, "start", None, None) at every
+# run's entry, joined runs included, and (source, "fail" | "note" | "clear",
+# kind, subject) on every call. The conftest fixture ``failures_seen`` sets
+# it to a new list per test.
+OBSERVED: Optional[List[Tuple[str, str, Optional[str], Optional[str]]]] = None
+
+
+def _observe(source: str, call: str, kind: Optional[str], subject: Optional[str]) -> None:
+    if OBSERVED is not None:
+        OBSERVED.append((source, call, kind, subject))
 
 
 @dataclass(frozen=True)
@@ -331,6 +346,15 @@ def _visible(
     return at <= last + timedelta(minutes=source.visible["minutes"])
 
 
+def _retained(
+    source: Source, entry: Dict[str, Any], at: datetime, ok_by_season: Dict[str, str]
+) -> bool:
+    """Whether a stored failure is kept in its object: while it is visible,
+    and for RETAIN after it last occurred. A kept failure that occurs again
+    is a repeat (a Sentry log line), not a new failure."""
+    return _visible(source, entry, at, ok_by_season) or at <= parse_iso(entry["last"]) + RETAIN
+
+
 def _note_kept(entry: Dict[str, Any], at: datetime) -> bool:
     drop = NOTE_DROP.get(entry["kind"])
     return drop is None or at <= parse_iso(entry["last"]) + drop
@@ -391,7 +415,8 @@ class Run:
             e["count"] += 1
 
     def _standing(self) -> Set[Tuple[str, Optional[str]]]:
-        """The failures the stored object already holds and still counts."""
+        """The failures the stored object already holds (visible, or kept for
+        RETAIN after they last occurred): a repeat of one is a log line."""
         if self._stored is None:
             got = _private().get_tagged(_key(self.source))
             self._stored = set()
@@ -401,22 +426,29 @@ class Run:
                 at = now()
                 ok = dict(obj.get("last_ok_by_season", {}))
                 self._stored = {
-                    (e["kind"], e["subject"]) for e in obj["failures"] if _visible(src, e, at, ok)
+                    (e["kind"], e["subject"]) for e in obj["failures"] if _retained(src, e, at, ok)
                 }
         return self._stored
 
-    def _report(self, kind: str, subject: Optional[str], exc: Optional[BaseException]) -> None:
+    def _repeat(self, kind: str, subject: Optional[str]) -> bool:
+        """Whether this failure was already reported, in this run or stored;
+        the first call that is not marks it reported."""
         key = (kind, subject)
-        message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
         if key in self._sent or key in self._standing():
+            return True
+        self._sent.add(key)
+        return False
+
+    def _report(self, kind: str, subject: Optional[str], exc: Optional[BaseException]) -> None:
+        message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
+        if self._repeat(kind, subject):
             sentry.log(message, source=self.source, kind=kind, subject=subject)
             return
-        self._sent.add(key)
         sentry.error(exc, message, source=self.source, kind=kind, subject=subject)
 
     def fail(self, kind: str, subject: Optional[str] = None) -> None:
         _check(kind, KINDS_FAILURE, subject)
-        OBSERVED.append((self.source, "fail", kind, subject))
+        _observe(self.source, "fail", kind, subject)
         self._add(self.failures, kind, subject)
         self.cleared.discard((kind, subject))
         self.failed = True
@@ -424,25 +456,35 @@ class Run:
 
     def note(self, kind: str, subject: Optional[str] = None) -> None:
         _check(kind, KINDS_NOTE, subject)
-        OBSERVED.append((self.source, "note", kind, subject))
+        _observe(self.source, "note", kind, subject)
         self._add(self.notes, kind, subject)
         message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
         sentry.log(message, source=self.source, kind=kind, subject=subject)
 
     def clear(self, kind: str, subject: Optional[str] = None) -> None:
         _check(kind, KINDS_FAILURE + KINDS_NOTE, subject)
-        OBSERVED.append((self.source, "clear", kind, subject))
+        _observe(self.source, "clear", kind, subject)
         self.failures.pop((kind, subject), None)
         self.notes.pop((kind, subject), None)
         self.cleared.add((kind, subject))
 
+    def _escaped_subject(self) -> Optional[str]:
+        return None if self.season is None else str(self.season)
+
     def _escaped(self, exc: BaseException) -> None:
         """An exception leaves the run: ``run-failed``, one Sentry error under
-        the route cap (interfaces 3.3)."""
-        subject = None if self.season is None else str(self.season)
-        OBSERVED.append((self.source, "fail", "run-failed", subject))
+        the route cap when first recorded, a log line while it stands, like
+        any failure (interfaces 3.3, F13.2). Reading the stored object can
+        raise; the caller then reports the exception under the route cap."""
+        subject = self._escaped_subject()
+        _observe(self.source, "fail", "run-failed", subject)
         self._add(self.failures, "run-failed", subject)
         self.failed = True
+        if self._repeat("run-failed", subject):
+            sentry.mark_reported(exc)
+            message = f"{self.source}: run-failed" + ("" if subject is None else f" {subject}")
+            sentry.log(f"{message}: {type(exc).__name__}", source=self.source, kind="run-failed", subject=subject)
+            return
         sentry.route_error(exc, source=self.source, kind="run-failed", subject=subject)
 
     def _apply_start(self, current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -469,7 +511,7 @@ class Run:
             if self.season is not None and not self.failed:
                 obj.setdefault("last_ok_by_season", {})[str(self.season)] = t
         ok = dict(obj.get("last_ok_by_season", {}))
-        obj["failures"] = [e for e in obj["failures"] if _visible(src, e, at, ok)]
+        obj["failures"] = [e for e in obj["failures"] if _retained(src, e, at, ok)]
         obj["notes"] = [e for e in obj["notes"] if _note_kept(e, at)]
         return obj
 
@@ -499,7 +541,7 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
     ignored)."""
     if source not in SOURCES:
         raise KeyError(f"unknown source: {source}")
-    OBSERVED.append((source, "start", None, None))
+    _observe(source, "start", None, None)
     outer: Optional[Run] = getattr(_local, "run", None)
     if outer is not None:
         yield outer
@@ -512,14 +554,17 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         yield r
     except BaseException as exc:
         _local.run = None
-        r._escaped(exc)
         try:
+            r._escaped(exc)
             r._write_end(normal=False)
-        except Exception as write_error:
-            # The run's own error stays the one raised; the record's error is
-            # in the log and chained to it.
+        except Exception as record_error:
+            # The record could not be read or written. The run's own error
+            # stays the one raised, reported under the route cap unless
+            # already reported; the record's error is in the log and chained
+            # to it.
             traceback.print_exc()
-            raise exc from write_error
+            sentry.route_error(exc, source=source, kind="run-failed", subject=r._escaped_subject())
+            raise exc from record_error
         raise
     _local.run = None
     _unwritable_on_error(lambda: r._write_end(normal=True))
@@ -652,14 +697,24 @@ def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
 
 def alert(v: Verdict) -> None:
     """One Sentry error per ``{source}:{reason}`` newly in ``failing``,
-    remembered in ``failures/_alerted.json``; an entry leaves when its item
-    leaves ``failing``. Only the writer that wins the conditional write sends."""
+    remembered in ``failures/_alerted.json`` with the time it was last seen
+    failing (moved at most every ALERT_REFRESH); an entry leaves RETAIN after
+    that, so an item that leaves ``failing`` and comes back meanwhile is no
+    new error, however often the check is asked. Only the writer that wins
+    the conditional write sends."""
     items = {f"{i.source}:{i.reason}": i for i in v.failing}
     new: List[str] = []
+    checked = parse_iso(v.checked)
 
     def apply(current: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         stored = {} if current is None else current["alerted"]
-        kept = {k: t for k, t in stored.items() if k in items}
+        kept: Dict[str, str] = {}
+        for k, t in stored.items():
+            seen = parse_iso(t)
+            if k in items:
+                kept[k] = t if checked < seen + ALERT_REFRESH else v.checked
+            elif checked <= seen + RETAIN:
+                kept[k] = t
         new[:] = [k for k in items if k not in stored]
         for k in new:
             kept[k] = v.checked
@@ -683,17 +738,22 @@ def alert(v: Verdict) -> None:
 
 
 def public_record() -> dict:
-    """``/info`` FAILURES: each source's record without ``change_seen``;
-    ``{"unreadable": true}`` for an object that cannot be read; never raises."""
+    """``/info`` FAILURES: each source's record without ``change_seen`` and
+    with only the failures still visible (a failure kept past its visibility
+    only to judge a repeat is left out); ``{"unreadable": true}`` for an
+    object that cannot be read; never raises."""
     out: Dict[str, Any] = {}
-    for name in SOURCES:
+    at = now()
+    for name, src in SOURCES.items():
         state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
         if state == "unreadable":
             out[name] = {"unreadable": True}
         elif obj is not None:
+            ok = dict(obj.get("last_ok_by_season", {}))
+            shown = dict(obj, failures=[e for e in obj["failures"] if _visible(src, e, at, ok)])
             out[name] = {
-                k: obj[k]
+                k: shown[k]
                 for k in ("last_started", "last_finished", "last_ok_by_season", "failures", "notes")
-                if k in obj
+                if k in shown
             }
     return out

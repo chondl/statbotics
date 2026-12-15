@@ -191,6 +191,12 @@ def _top_frame(exc: BaseException) -> str:
     return f"{f.filename}:{f.name}:{f.lineno}"
 
 
+def mark_reported(exc: BaseException) -> None:
+    """``exc`` is accounted for (a repeat of a standing failure, sent as a log
+    line): ``route_error`` sends nothing for it when it reaches a route."""
+    setattr(exc, _REPORTED, True)
+
+
 def route_error(
     exc: BaseException,
     *,

@@ -707,9 +707,23 @@ def test_a_source_found_newly_late_is_one_sentry_error_and_none_the_next_time_it
     assert len(sentry_sent) == 1
     alerted = json.loads(private.objects["failures/_alerted.json"])
     assert alerted == {"schema": 1, "alerted": {"tick:late": iso(T0 + timedelta(minutes=16))}}
-    # The item leaves failing, so its entry leaves; a new lateness is new again.
+    # The item leaves failing; its entry stays for RETAIN after it was last seen
+    # failing, so a lateness that comes back within that time is no new error.
     with failures.run("tick"):
         pass
+    assert route.failure_check().status_code == 200
+    assert "tick:late" in json.loads(private.objects["failures/_alerted.json"])["alerted"]
+    clock.move(minutes=16)
+    assert route.failure_check().status_code == 503
+    assert len(sentry_sent) == 1
+    # Past RETAIN with the item out of failing, the entry leaves, and a new
+    # lateness is new again.
+    with failures.run("tick"):
+        pass
+    clock.move(minutes=1)
+    route.failure_check()
+    clock.move(days=7, minutes=1)
+    finish_all(clock)
     assert route.failure_check().status_code == 200
     assert json.loads(private.objects["failures/_alerted.json"])["alerted"] == {}
     clock.move(minutes=16)
@@ -747,3 +761,97 @@ def test_a_failing_fake_whose_error_holds_an_r2_host_and_the_tba_key_sends_neith
     assert sentry_sent and "[removed]" in json.dumps(sentry_sent)
     assert key not in answers
     assert "r2.cloudflarestorage.com" not in answers
+
+
+# --- what a recurring failure costs in Sentry (F13.2) --------------------------
+
+
+def errors(sent) -> list:
+    return [e["message"] for e in sent if e.get("type") != "log"]
+
+
+def test_a_failure_met_only_at_the_hourly_probe_for_a_day_is_one_sentry_error(private, clock, sentry_sent):
+    """Seeing-ship review, finding 2: the tick is visible for 15 minutes, but
+    outside event dates it probes once an hour; a fault met at every probe is
+    still one Sentry error, and the failure check still judges by visibility."""
+    started(private, T0)
+    for _ in range(24):
+        with failures.run("tick") as run:
+            run.fail("snapshot-unreadable", "2027")
+        clock.move(minutes=20)
+        assert "failed" not in {i.reason for i in failures.verdict(failures.now()).failing}
+        clock.move(minutes=40)
+    assert errors(sentry_sent) == ["tick: snapshot-unreadable 2027"]
+    assert len(sentry_sent) == 24
+
+
+def test_a_trailing_health_check_failing_every_two_hours_with_the_check_asked_every_five_minutes_is_two_errors(
+    private, clock, sentry_sent
+):
+    """One for the failure, one for the failure check's alert, for the whole day."""
+    from src.failures import route
+
+    started(private, T0)
+    for hour in range(24):
+        if hour % 2 == 0:
+            with failures.run("cycle-trailing", long=True) as run:
+                run.fail("health-check-failed", "2026")
+        for _ in range(12):
+            with failures.run("tick"):
+                pass
+            route.failure_check()
+            clock.move(minutes=5)
+    assert sorted(errors(sentry_sent)) == [
+        "cycle-trailing: health-check-failed 2026",
+        "failure check: cycle-trailing failed",
+    ]
+
+
+def test_an_exception_escaping_at_every_hourly_probe_is_one_sentry_error(private, clock, sentry_sent):
+    for _ in range(24):
+        with pytest.raises(RuntimeError):
+            with failures.run("tick"):
+                raise RuntimeError("the probe broke")
+        clock.move(hours=1)
+    assert len(errors(sentry_sent)) == 1
+    assert len(sentry_sent) == 24
+
+
+def test_a_failure_not_met_for_seven_days_is_forgotten_and_new_again(private, clock, sentry_sent):
+    with failures.run("job-icon-update", long=True) as run:
+        run.fail("write-failed", "icons/2027/0")
+    clock.move(days=6, hours=23)
+    with failures.run("job-icon-update", long=True) as run:
+        run.fail("write-failed", "icons/2027/0")
+    assert len(errors(sentry_sent)) == 1
+    clock.move(days=7, minutes=1)
+    with failures.run("job-icon-update", long=True):
+        pass
+    assert stored(private, "job-icon-update")["failures"] == []
+    with failures.run("job-icon-update", long=True) as run:
+        run.fail("write-failed", "icons/2027/0")
+    assert len(errors(sentry_sent)) == 2
+
+
+def test_the_public_record_shows_only_failures_still_visible(private, clock):
+    with failures.run("tick") as run:
+        run.fail("live-copy-behind", "event/2027casf")
+    assert len(failures.public_record()["tick"]["failures"]) == 1
+    clock.move(minutes=16)
+    with failures.run("tick"):
+        pass
+    assert failures.public_record()["tick"]["failures"] == []
+    assert len(stored(private, "tick")["failures"]) == 1  # kept, to judge a repeat
+
+
+def test_outside_tests_the_hook_is_off_and_a_run_keeps_nothing_in_memory(private, clock, monkeypatch):
+    """Seeing-ship review, finding 6: the hook grew for as long as the server ran."""
+    monkeypatch.setattr(failures, "OBSERVED", None)
+    with failures.run("cycle-current", long=True) as run:
+        run.fail("write-failed", "event/2027casf")
+        run.note("tba-limited", "2027casf")
+        run.clear("tba-unreadable", "2027casf")
+    with pytest.raises(KeyError):
+        with failures.run("tick"):
+            raise KeyError("boom")
+    assert failures.OBSERVED is None
