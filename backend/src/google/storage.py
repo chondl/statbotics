@@ -33,6 +33,7 @@ from src.google.store_calls import read_tables, record
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
 from src.site.event import _read_all_events, _read_event, _read_events
 from src.site.freshness import event_window, season_windows
+from src.types.enums import EventType
 from src.site.noteworthy import UPCOMING_LIMIT, render_noteworthy, render_upcoming
 from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
@@ -948,7 +949,11 @@ def render_site_blobs(
         season_list = _read_team_years(year, year_obj, team_years)
         top_100 = _top_100(season_list)
         if live:
-            windows = season_windows(events)
+            # The windows of the events that can change these files: the season
+            # events. An offseason event changes no season figure and, outside
+            # the current season, no row (only teams with a season match are
+            # listed, and no row names a next event).
+            windows = season_windows([e for e in events if e.type != EventType.OFFSEASON])
             season_list = {**season_list, "unsettled": windows}
             top_100 = {**top_100, "unsettled": windows}
         return {

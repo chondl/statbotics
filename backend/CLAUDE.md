@@ -92,16 +92,17 @@ Never add a `/v3/site` route for a page to read.
   published `teams/all`, and `check_prepared.py` on the live data.
 - **Windows in the files** (F6.3): every file a page judges by its own windows
   carries them as `unsettled` while its season is live, and no past season's
-  file does (its bytes and year epoch stay put). The season windows
-  (`season_windows`, every event of the season) are in each live season's
-  `team_years/{year}` and top-100 file, the current season's season parts and
-  both home files. Offseason events stay in those windows because they change
-  the files: both embed the season (`year`), whose prediction accuracy
-  (`year.metrics`, `src/data/epa/metrics.py`) counts every completed match and
-  whose EPA percentiles (`year.percentiles`) take every team year, a team seen
-  only offseason included; the current season's rows also name the next event,
-  offseason ones included (`competing`). No team's row changes for the trailing
-  season (`tests/test_offseason_season_files.py`); each trailing `team/{n}/{year}` holds the windows of the
+  file does (its bytes and year epoch stay put). A file's windows are those of
+  the events that can change it, and nothing else. The current season's
+  `team_years/{year}`, top-100 file, season parts and both home files hold the
+  season windows (`season_windows`, every event): its rows list every team
+  year, a team seen only offseason included, and name each team's next event,
+  offseason ones included (`competing`). The trailing season's `team_years/{year}`
+  and top-100 file hold the windows of its season events alone (every event but
+  offseason ones): they list only teams with a season match and name no next
+  event, and the season's figures never count offseason events (below), so they
+  are settled once the last season event has (`tests/test_offseason_season_files.py`);
+  each trailing `team/{n}/{year}` holds the windows of the
   team's own events (offseason EPA is sandboxed per event, so a team that plays
   no more events is settled while others still play); each live season's
   `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
@@ -372,6 +373,18 @@ Containment lives in `src/data/epa/agg.py` — see the
 > fork evolving. That fallback now runs inside `model._sandbox(...)`. If you
 > add another `qual_count`-gated branch, decide explicitly what it should do
 > for offseason events.
+
+**The season's figures count season events and season teams only** (owner,
+Tue 2026-12-15): its prediction accuracy (`Year.count`, `epa_acc`, … in
+`src/data/epa/metrics.py`, `year.metrics` in the files, `/v3/year`), its EPA
+percentiles (`epa_99p`, …, `year.percentiles`), every team year's ranks
+(`epa.ranks.*`) and `norm_epa`'s scale (`src/data/epa/agg.py`). A season event
+is any event but an offseason one, a season team one with a team event at a
+season event (`season_event_keys`, `season_teams` in `src/data/utils.py`; a
+roster makes one before any match). An offseason event's own accuracy stays
+on the event. A team seen only offseason gets `norm_epa` on the season's scale
+but no rank. A season with no season team yet has no season figure (`None`).
+`norm_epa` seeds the next seasons' start EPAs (`src/models/epa/init.py`).
 
 Verify isolation with
 `PYTHONPATH=. PROD=False GCS_BUCKET=statbotics-staging-site poetry run python

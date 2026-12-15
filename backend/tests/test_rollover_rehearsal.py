@@ -421,18 +421,22 @@ def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch
     assert data_main.update_trailing_year(full=True)["status"] == "success"
     run_current_cycle()
 
-    def windows_of(year: int) -> List[List[int]]:
+    def windows_of(year: int, season_events_only: bool = False) -> List[List[int]]:
         events = season_source(year)[2].values()
+        if season_events_only:
+            events = [e for e in events if e.type != EventType.OFFSEASON]
         return [list(w) for w in sorted(event_window(e.start_date, e.end_date) for e in events)]
 
-    live = [f"team_years/{y}" for y in (2027, 2026)]
-    live += [f"team_years/{y}.limit=100.metric=epa" for y in (2027, 2026)]
+    live = [f"team_years/2027", "team_years/2027.limit=100.metric=epa"]
     live += [f"team_years/2027.part={s}" for s in DECLARED["team_part_starts"]]
     # Every fixture team plays both events, so its own events' windows are the season's.
     live += [f"team/{t.team}/2026" for t in TEAMS]
     for path in live:
         year = year_from_path(path)
         assert season_wide_file(bucket, path).get("unsettled") == windows_of(year), path
+    # The trailing season's list and top-100 file change only by its season events.
+    for path in ("team_years/2026", "team_years/2026.limit=100.metric=epa"):
+        assert season_wide_file(bucket, path)["unsettled"] == windows_of(2026, True), path
     for path in ("home/listing", "home/live"):
         assert season_wide_file(bucket, path)["unsettled"] == windows_of(2027), path
     # Noteworthy is drawn from every event but offseason ones: the regional's window.
