@@ -549,3 +549,45 @@ ship log `20261215T182552Z-d456985222f8.log`, `check-prepared: ok (10348 files)`
 - Uptime monitor 11280040 since the ship (`uptime-stats`): one failed call at 11:32 PT (the
   tick-late 503), no incident (two in a row needed). Cron monitor `location-tables`: active,
   `ok`, last check-in 2026-12-15T11:30:48Z. 11:51 PT `make failure-check`: `failure-check: ok`.
+
+## Feedback release 2, assembled (Tue 12-15)
+
+Branch `release/feedback-2`, from its gate at `e0fac98`, merged in order: `origin/cph-staging`
+(`d456985`, clean), `fix/match-order-boundary` (`b9df94f8`, clean), `release/feedback-3`
+(`d63cbff5`; conflicts in `failures/__init__.py`, where the run's `finally` now stops the
+progress thread and then closes the run in `open_runs`, and in `settings.py` and
+`test_settings.py`, where `RUN_PROGRESS_S` and the five API latency settings both stay),
+`docs/no-fallbacks-open-items` (the API latency design page kept as built, its report link
+made relative).
+
+- **Seams.** The SDK's flush holds its worker's lock for all of its wait, so the four
+  flushing threads (a run's, its progress thread, the API lines' sender and watchdog) queued
+  behind each other against a hung Sentry: `flush_run_lines` now runs one flush at a time and
+  counts the wait toward the caller's `RUN_FLUSH_S` (test: a hung flush and a second caller
+  that returns while the first is still inside). `sentry.DROPS` is counted under a lock. The
+  reprocess job's `matches 0` (and its events, 224) were the chained 2027 re-render's gauges:
+  a gauge of one season is now ignored in a run of another (`gauge(..., season=)`).
+  `api-slow` and `make api-latency` joined the root paragraph and its test. DEPLOY.md's roll
+  step named only three settings; it names the eight of `--list roll`. `K_REVISION` documented.
+- **The server starts.** `tests/test_startup.py` runs the Dockerfile's `CMD` with the real
+  gunicorn and `src.serving.Worker` in production mode (stand-in settings, a fake Sentry on
+  127.0.0.1, names outside the machine refused): the app boots in 1 to 3 s, serves `/` and a
+  404, the slow-request lines arrive `timed_from read`, summary lines at shutdown, SIGTERM
+  exits 0 with "Application shutdown complete"; a client gone mid-request changes nothing;
+  a request in flight at SIGTERM gets its answer; a worker class that is absent, or whose
+  module raises on import, exits non-zero at once naming it. The worker timeout is not in
+  the suite (gunicorn's clock includes the app's import, so a short timeout kills a worker
+  still importing on a loaded machine); compared by hand at `-t 6`, Tue 12-15 20:43 PT, load
+  6.1: with `src.serving.Worker` and with the stock `UvicornWorker` alike, a request holding
+  the event loop ends `RemoteDisconnected` at the timeout, one `WORKER TIMEOUT` and SIGABRT,
+  a new worker boots and answers 200, SIGTERM exits 0. The same disconnect and SIGTERM tests
+  pass with the stock worker. SIGABRT's default action wrote a 300 MB `core` into `backend/`
+  in the first runs; the test now starts servers with no core file allowed.
+- **Latency research.** The first requests of new instances were listed one per request
+  (time, path); they are now an aggregate. `pull.py` no longer pulls the visitor's address.
+- **Suite times.** Backend alone, Tue 12-15 20:37 PT, load 2.6: 1,014 tests in 19.4 s; the
+  slowest ten are the real-server tests (2.7, 1.9, 1.4 s) and existing ones under 1 s; no
+  test of the API latency lines is among them. Gate, 20:46 to 20:56 PT, load 7.2 to 9.2:
+  backend 128 s (1,013 tests), frontend 30 s, deploy 24 s, pages 308 s (63 tests), 490 s in
+  all. Pins: backend kept 24, baseline 16, unfixed 0; frontend kept 35, baseline 5,
+  unfixed 3.
