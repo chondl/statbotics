@@ -44,8 +44,7 @@ service: error reports to Sentry, and a team's robot photo from The Blue Allianc
 
 ## What you need to do
 
-1. **Approve this design.** Approval takes the recommended option of the one open choice
-   under [A choice for you](#a-choice-for-you) unless you name the other, and keeps the four degradations under
+1. **Approve this design.** Approval keeps the four degradations under
    [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep).
 
 Nothing else. No new account, secret or paid service is involved. The agent that runs the
@@ -85,7 +84,11 @@ box appears under the rank boxes and pushes the offseason lines and the match li
 
 **What it costs.** On a wide screen every team's text column is 332 pixels narrower than
 the full width (the 300-pixel box and its 32-pixel margin), whether or not the team has a photo. The share of teams with a photo is
-not known. [A choice for you](#a-choice-for-you) below is a way to avoid this cost.
+not known.
+
+**Where the photo's address comes from does not change.** The browser asks The Blue
+Alliance for it, as built, which the static-files rule allows by name. The pipeline, the
+team files and the match page's Team Photos are not touched.
 
 ## 2. Teams rows
 
@@ -296,42 +299,6 @@ a reader chose, the page says "No matches fit these filters." and not the box.
 The record files sit at their own addresses, outside each past season's set of files, so
 filling them does not rewrite the rest of a past season.
 
-## A choice for you
-
-### Where the robot photo's address comes from
-
-**What it is.** Section 1 follows what you chose on Tue 12-15: the box is always kept on
-a wide screen, and the browser asks The Blue Alliance for the photo. The reviews found a
-fact that was not in front of you then, so the choice is put again.
-
-**As built.** The browser asks The Blue Alliance for each team's photo, using a key that
-is in the site's code. Two pages do it: a team's season page and the match page's Team
-Photos. The static-files rule allows this request by name, since the no-fallbacks work.
-Separately, for team icons, the pipeline
-already downloads from The Blue Alliance each event's media list, the list that is
-believed to hold the same photo addresses, and keeps only the icons.
-
-**Options.**
-
-- **The browser asks, as built** (recommended for this batch). Nothing changes in the
-  pipeline. The box is kept for every team on a wide screen, photo or not. The
-  static-files rule stays as it is.
-- **The pipeline keeps the address.** Each team's season file carries the photo's
-  address, or says there is none. The page then keeps the box only for a team that has a
-  photo, a team without one keeps the full width, the pages ask The Blue Alliance for
-  nothing, and the key leaves the site's code. The picture itself still comes from the
-  image host, so the static-files rule's allowance narrows to that host. It costs a rewrite of every past season's
-  team files, which the Records work is designed to avoid, and it rests on a belief that
-  has not been checked: that the media lists the pipeline downloads hold every team's
-  preferred photo.
-
-**Recommendation.** The browser asks, for this batch: it is the small change you asked
-for and depends on nothing. The second option is the better end state and can follow as
-its own piece of work once the belief is checked.
-
-**Not known.** The share of teams with a photo; whether the event media lists hold the
-preferred photos; for which seasons the pipeline has downloaded them.
-
 ## 5. Smaller leftovers from the December work
 
 The build reports and designs of community round 1, display fixes, page-load performance
@@ -505,6 +472,6 @@ in the Records edge table, the Matches page's box and its "No matches fit these 
 | Noteworthy file | Read by the Noteworthy tab | Read by no page, and deleted once pages from before the deploy have aged out |
 | Header and phone menu | No Records link | Records, between Matches and Misc |
 | Matches page | Upcoming and Noteworthy tabs | The Upcoming list alone, with no tab row, and a box describing the page when no match is scheduled; old Noteworthy addresses redirect to Records |
-| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Names "a filtered match board on the Records page". Under the photo choice's second option: allows only the picture from the image host, not the request to The Blue Alliance |
+| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Names "a filtered match board on the Records page". |
 | Head starts | For team, event and match links only | Also the idle set after the first page of a visit, and the header's links |
 | Location tables | Twelve events of 2027 without coordinates | Coordinates for each, from corrections kept in the input of the program that makes the tables |
