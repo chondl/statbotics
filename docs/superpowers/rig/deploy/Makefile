@@ -622,12 +622,18 @@ archive-compare: ## List the builds of both archives and compare; exit 1 on a di
 	else echo "archive-compare: the archives differ ($(SITE_ARCHIVE) first):"; diff <(printf '%s\n' "$$a") <(printf '%s\n' "$$b") || true; exit 1; fi
 
 # ---------------------------------- SENTRY ------------------------------------
-# One test error from the server (a one-off Cloud Run job from :latest that
-# runs `python -m src.failures.sentry --test`, deleted after) and one from the
-# rig. Read them back with `make sentry-recent MIN=30`.
+# One test error and one test log line from the server (a one-off Cloud Run
+# job from :latest that runs `python -m src.failures.sentry --test`, deleted
+# after) and from the rig, all four ending in one mark; the target then reads
+# the two log lines back from Sentry by that mark (a line is readable about a
+# minute after Sentry accepts it). Read the errors back with
+# `make sentry-recent MIN=30`, log lines with `make sentry-recent-logs MIN=30`.
 SENTRY_TEST_JOB ?= statbotics-sentry-test
+ifndef SENTRY_TEST_MARK
+SENTRY_TEST_MARK := st-$(shell date -u +%Y%m%d%H%M%S)
+endif
 SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
-.PHONY: sentry-setup sentry-usage sentry-recent proxy-logs-export sentry-test
+.PHONY: sentry-setup sentry-usage sentry-recent sentry-recent-logs proxy-logs-export sentry-test
 sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
 	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
 	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
@@ -639,19 +645,23 @@ sentry-usage: ## The month's accepted Sentry errors per project, of the free pla
 sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
 	$(SENTRY_SETUP) recent --minutes $(or $(MIN),60)
 
+sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), every project: time, project, level, source, message
+	$(SENTRY_SETUP) recent-logs --minutes $(or $(MIN),60)
+
 proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
 	python3 $(RIG_DIR)/proxy_logs.py
 
-sentry-test: ## Send one test error from the server (a one-off job) and one from the rig
+sentry-test: ## Send one test error and one test log line from the server (a one-off job) and from the rig; read the log lines back
 	@set -e; \
 	$(REQUIRE_JOB_SETTINGS); \
 	trap 'rc=$$?; $(GC) run jobs delete $(SENTRY_TEST_JOB) --region $(REGION) --quiet || rc=1; exit $$rc' EXIT; \
 	$(GC) run jobs create $(SENTRY_TEST_JOB) --image $(IMAGE_API) --region $(REGION) \
 	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" --set-secrets "$(JOB_SECRETS)" \
-	  --command python --args "^@@@^-m@@@src.failures.sentry@@@--test" \
+	  --command python --args "^@@@^-m@@@src.failures.sentry@@@--test@@@--mark@@@$(SENTRY_TEST_MARK)" \
 	  --cpu 1 --memory 2Gi --task-timeout 300 --max-retries 0; \
 	$(GC) run jobs execute $(SENTRY_TEST_JOB) --region $(REGION) --wait; \
-	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
+	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE) --mark $(SENTRY_TEST_MARK); \
+	$(SENTRY_SETUP) logs-arrived --mark $(SENTRY_TEST_MARK) --expect 2
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.

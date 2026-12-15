@@ -33,8 +33,10 @@ from src import settings
 SECRET_SETTINGS = ("TBA_AUTH_KEY", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
 REMOVED = "[removed]"
 R2_HOST = re.compile(r"([A-Za-z0-9-]+\.)*r2\.cloudflarestorage\.com")
-# An address's query string and fragment (F13.3: no query string reaches Sentry).
-URL_QUERY = re.compile(r"(https?://[^\s?#]*)[?#][^\s]*")
+# A storage address's query string and fragment: one there could only be a request
+# signature. Other addresses keep theirs (F13.3: the mirror's addresses carry no
+# personal data and no secret; a secret value is removed wherever it appears).
+R2_QUERY = re.compile(r"(https?://(?:[A-Za-z0-9-]+\.)*r2\.cloudflarestorage\.com[^\s?#]*)[?#][^\s]*")
 
 # The client options events are built with: no frame variables.
 _OPTIONS = _get_options(include_local_variables=False)
@@ -43,7 +45,7 @@ _OPTIONS = _get_options(include_local_variables=False)
 def _scrub_text(text: str, secrets: Tuple[str, ...]) -> str:
     for secret in secrets:
         text = text.replace(secret, REMOVED)
-    return URL_QUERY.sub(r"\1", R2_HOST.sub(REMOVED, text))
+    return R2_HOST.sub(REMOVED, R2_QUERY.sub(r"\1", text))
 
 
 def _secrets() -> Tuple[str, ...]:
@@ -64,12 +66,14 @@ def scrub(value: Any, secrets: Optional[Tuple[str, ...]] = None) -> Any:
 
 
 def before_send(event: Any, hint: Any = None) -> Any:
-    """No request but its path, no user, no secret (F13.3)."""
+    """Of the request only its path and query string; no header, cookie, user or
+    secret (F13.3)."""
     event = dict(event)
     event.pop("user", None)
     request = event.pop("request", None)
     if isinstance(request, dict) and isinstance(request.get("url"), str):
-        event["request"] = {"url": urlsplit(request["url"]).path}
+        u = urlsplit(request["url"])
+        event["request"] = {"url": u.path + (f"?{u.query}" if u.query else "")}
     return scrub(event)
 
 
@@ -77,17 +81,41 @@ def _before_send_log(log: Any, hint: Any = None) -> Any:
     return scrub(log)
 
 
+# What the SDK reports lost item by item: an error or a log line.
+_COUNTED = ("error", "log_item")
+
+
 class _PrintingTransport(HttpTransport):
-    """The SDK's transport, printing every send it drops."""
+    """The SDK's transport, printing and counting every error and log line it
+    loses, once each. The SDK records each lost item with ``record_lost_event``
+    (a failed send, a full queue, a rate limit it holds back for, a log line
+    held back past the batch's limit); a 429 alone is reported only through
+    ``on_dropped_event``, since Sentry records that loss itself."""
+
+    # A failed send's own reason (``network``, ``status_500``) while its items
+    # are recorded lost; the SDK records them all as ``network_error``.
+    _loss: Optional[str] = None
 
     def _handle_request_error(self, envelope: Any, loss_reason: str = "network", record_reason: str = "network_error") -> None:
-        _dropped()
-        print(f"sentry: not sent: {loss_reason}")
-        super()._handle_request_error(envelope, loss_reason, record_reason)
+        self._loss = loss_reason
+        try:
+            super()._handle_request_error(envelope, loss_reason, record_reason)
+        finally:
+            self._loss = None
 
     def on_dropped_event(self, reason: str) -> None:
-        _dropped()
-        print(f"sentry: not sent: {reason}")
+        if reason == "status_429":
+            _dropped()
+            print(f"sentry: not sent: {reason}")
+
+    def record_lost_event(
+        self, reason: str, data_category: Any = None, item: Any = None, *, quantity: int = 1
+    ) -> None:
+        category = item.data_category if item is not None else data_category
+        if category in _COUNTED:
+            _dropped()
+            print(f"sentry: not sent: {self._loss or reason} ({category})")
+        super().record_lost_event(reason, data_category, item, quantity=quantity)
 
 
 # Sends this process dropped (the transport's count): `--test` fails on one.
@@ -260,14 +288,18 @@ def route_error(
 
 
 def main(argv: Tuple[str, ...]) -> int:
-    if argv == ("--test",):
+    """``--test [--mark M]``: one test error and one test log line, both ending
+    in ``M`` when given (``make sentry-test`` reads the log line back by it)."""
+    if argv[:1] == ("--test",) and len(argv) in (1, 3) and argv[1:2] in ((), ("--mark",)):
+        mark = "" if len(argv) == 1 else f" {argv[2]}"
         # The test's job is to prove delivery: a send dropped or refused fails it.
         init()
         before = DROPS
-        error(None, "server test error")
+        error(None, f"server test error{mark}")
+        log(f"server test log line{mark}", kind="test")
         sentry_sdk.flush()
         return 0 if DROPS == before else 1
-    print("usage: python -m src.failures.sentry --test")
+    print("usage: python -m src.failures.sentry --test [--mark MARK]")
     return 2
 
 

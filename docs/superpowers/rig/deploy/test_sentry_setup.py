@@ -104,6 +104,16 @@ class FakeSentry:
         " intervalSeconds, timeoutMs, headers, body, traceSampling, responseCaptureEnabled,"
         " assertion) and config {mode, environment, downtimeThreshold, recoveryThreshold}"
         " (after-setup-uptime-detector.json)",
+        # Log lines, read back Tue 12-15 07:26-07:36 PT.
+        "GET organizations/{org}/events/?dataset=logs&project=-1&field=timestamp&field=project"
+        "&field=severity&field=message&field=release&field=source&field=kind&field=subject"
+        " answers {'data': [{'timestamp': '2026-12-15T15:30:41+00:00', ..., 'timestamp_precise'}],"
+        " 'meta': {..., 'ingestion': {'status': 'idle', 'delaySeconds': 61.5}}}; an attribute a"
+        " line lacks is null; dataset=ourlogs answers the same",
+        "a log line becomes readable about a minute after Sentry accepted it (meta.ingestion"
+        " delaySeconds about 61): a read sooner finds nothing",
+        "query=message:*TEXT* keeps the lines whose message holds TEXT; query=kind:test the"
+        " lines with that attribute",
     ]
     BELIEVED = [
         # From Sentry's documentation and its own tooling; not yet called for real.
@@ -135,6 +145,10 @@ class FakeSentry:
         self.monitors: dict[str, dict] = {}
         self.accepted: dict[str, int] = {}  # project slug -> accepted errors this month
         self.events: list[dict] = []
+        # Log lines Sentry holds, each readable from the read with this index on (the
+        # ingestion delay, counted in reads instead of seconds).
+        self.log_lines: list[tuple[int, dict]] = []
+        self.log_reads = 0
         self.refuse: dict[tuple[str, str], tuple[int, dict]] = {}
         self.calls: list[tuple[str, str, object]] = []
         self.stats_queries: list[dict] = []
@@ -324,8 +338,32 @@ class FakeSentry:
             return 200, {"groups": groups, "intervals": []}, "application/json"
         if method == "GET" and r(f"organizations/{o}/events/", path):
             self.stats_queries.append(query)
+            if query["dataset"] == ["logs"]:
+                return 200, self.logs_answer(query), "application/json"
             return 200, {"data": self.events, "meta": {}}, "application/json"
         return 404, b"", "text/html; charset=utf-8"  # as alert-rules.json and subscription.json
+
+    def add_log_line(self, message: str, readable_from: int = 0, **fields) -> None:
+        row = {"timestamp": "2026-12-15T19:41:07+00:00", "project": "statbotics-server",
+               "severity": "warn", "message": message, "release": None, "source": None,
+               "kind": None, "subject": None, "timestamp_precise": 1797378067000000000, **fields}
+        self.log_lines.append((readable_from, row))
+
+    def logs_answer(self, query: dict) -> dict:
+        read = self.log_reads
+        self.log_reads += 1
+        assert query["project"] == ["-1"], "every project, as Sentry's own Logs page asks"
+        rows = [row for at, row in self.log_lines if at <= read]
+        q = query.get("query", [""])[0]
+        m = re.fullmatch(r"message:\*(.+)\*", q)
+        if m:
+            rows = [row for row in rows if m.group(1) in row["message"]]
+        else:
+            assert q == "", q
+        rows = [{k: row[k] for k in query["field"]} | {"timestamp_precise": row["timestamp_precise"]}
+                for row in rows]
+        return {"data": rows, "meta": {"dataset": "logs",
+                                       "ingestion": {"status": "idle", "delaySeconds": 61.5}}}
 
     # -- what tests read ----------------------------------------------------------------
     def writes(self) -> list[tuple[str, str, object]]:
@@ -589,6 +627,59 @@ class UsageTests(Base):
     def test_recent_with_nothing_says_so(self):
         code, out = self.run_cmd("recent", "--minutes", "60")
         self.assertEqual((code, out), (0, "sentry-recent: nothing in the last 60 minutes\n"))
+
+
+class LogTests(Base):
+    def run_logs(self, *args):
+        out = io.StringIO()
+        code = ss.main([*args, "--settings", self.settings], opener=self.fake,
+                       environ={"SENTRY_AUTH_TOKEN": TOKEN}, out=out, now=lambda: NOW,
+                       sleep=self.slept.append)
+        return code, out.getvalue()
+
+    def setUp(self):
+        super().setUp()
+        self.slept: list[float] = []
+
+    def test_recent_logs_prints_time_project_level_source_and_message(self):
+        self.fake.add_log_line("tick: tba-unavailable 2027casf", source="tick", kind="tba-unavailable",
+                               release="0123456789ab" + "c" * 28)
+        self.fake.add_log_line("GET https://api-statbotics.popcornpenguins.com/v3/teams?limit=5",
+                               severity="info", source="cloudflare-workers-observability")
+        code, out = self.run_logs("recent-logs", "--minutes", "30")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [
+            "Tue 12-15 11:41 PT  statbotics-server  warn  tick  tick: tba-unavailable 2027casf",
+            "Tue 12-15 11:41 PT  statbotics-server  info  cloudflare-workers-observability"
+            "  GET https://api-statbotics.popcornpenguins.com/v3/teams?limit=5",
+        ])
+        [q] = self.fake.stats_queries
+        self.assertEqual((q["dataset"], q["statsPeriod"], q["project"]), (["logs"], ["30m"], ["-1"]))
+
+    def test_recent_logs_with_nothing_says_so(self):
+        code, out = self.run_logs("recent-logs", "--minutes", "60")
+        self.assertEqual((code, out), (0, "sentry-recent-logs: no log lines in the last 60 minutes\n"))
+
+    def test_logs_arrived_waits_out_sentrys_ingestion_delay(self):
+        # Readable only from the third read, as a line is about a minute after it was accepted.
+        self.fake.add_log_line("server test log line st-1", readable_from=2)
+        self.fake.add_log_line("rig test log line st-1", readable_from=2)
+        self.fake.add_log_line("rig test log line st-0")  # an earlier test's
+        code, out = self.run_logs("logs-arrived", "--mark", "st-1", "--expect", "2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.slept, [ss.LOG_POLL_S] * 2)
+        self.assertEqual(out.splitlines()[-1], "sentry-logs-arrived: 2 of 2 log lines marked st-1 arrived")
+        self.assertIn("server test log line st-1", out)
+        self.assertNotIn("st-0", out)
+        self.assertEqual(self.fake.stats_queries[0]["query"], ["message:*st-1*"])
+
+    def test_logs_arrived_fails_naming_how_many_arrived(self):
+        self.fake.add_log_line("server test log line st-2")
+        code, out = self.run_logs("logs-arrived", "--mark", "st-2", "--expect", "2")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.slept), ss.LOG_WAIT_S // ss.LOG_POLL_S)
+        self.assertEqual(out.splitlines()[-1],
+                         f"sentry-logs-arrived: only 1 of 2 log lines marked st-2 arrived in {ss.LOG_WAIT_S} s")
 
 
 if __name__ == "__main__":

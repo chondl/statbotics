@@ -4,6 +4,8 @@
   sentry_setup.py setup [--failure-check-url URL]   make sentry-setup
   sentry_setup.py usage                             make sentry-usage
   sentry_setup.py recent [--minutes N]              make sentry-recent
+  sentry_setup.py recent-logs [--minutes N]         make sentry-recent-logs
+  sentry_setup.py logs-arrived --mark M --expect N  (inside make sentry-test)
 
 `setup` creates what is absent and corrects what differs, and changes nothing else:
 
@@ -26,6 +28,10 @@ it only changes what still differs.
 
 `usage` prints the billing month's accepted errors per project, of the free plan's 5,000.
 `recent` prints the issues seen in the last N minutes: last seen, project, release, title.
+`recent-logs` prints the log lines of the last N minutes, of every project: time, project,
+level, source, message. `logs-arrived` reads until N log lines whose message holds M are
+readable (Sentry makes a line readable about a minute after accepting it), up to 5 minutes,
+and exits 1 when fewer arrived.
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -38,6 +44,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -432,12 +439,71 @@ def recent(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
     return 0
 
 
+LOG_FIELDS = ["timestamp", "project", "severity", "message", "source"]
+
+
+def _log_rows(api: Sentry, org: str, minutes: int, query: str | None = None):
+    q = {"dataset": "logs", "field": LOG_FIELDS, "statsPeriod": f"{minutes}m", "project": "-1",
+         "sort": "-timestamp", "per_page": "100"}
+    if query is not None:
+        q["query"] = query
+    return api.call("GET", f"organizations/{org}/events/", query=q)
+
+
+def _log_text(row: dict) -> str:
+    return f"{pacific(row['timestamp'])}  {row['project']}  {row['severity']}  {row['source'] or '-'}  {row['message']}"
+
+
+def recent_logs(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
+    status, body = _log_rows(api, settings["SENTRY_ORG"], minutes)
+    if status != 200:
+        report.say(f"sentry-recent-logs: Sentry answered {detail(status, body)}")
+        return 1
+    if not body["data"]:
+        report.say(f"sentry-recent-logs: no log lines in the last {minutes} minutes")
+        return 0
+    for row in body["data"]:
+        report.say(_log_text(row))
+    return 0
+
+
+def logs_arrived(api: Sentry, settings: dict, report: Report, mark: str, expect: int, sleep) -> int:
+    """Read Sentry until `expect` log lines whose message holds `mark` are readable, for up to
+    LOG_WAIT_S: a line becomes readable about a minute after Sentry accepted it (seen Tue 12-15)."""
+    rows: list = []
+    for attempt in range(LOG_WAIT_S // LOG_POLL_S + 1):
+        if attempt:
+            sleep(LOG_POLL_S)
+        status, body = _log_rows(api, settings["SENTRY_ORG"], 60, query=f"message:*{mark}*")
+        if status != 200:
+            report.say(f"sentry-logs-arrived: Sentry answered {detail(status, body)}")
+            return 1
+        rows = body["data"]
+        if len(rows) >= expect:
+            break
+    for row in rows:
+        report.say(_log_text(row))
+    if len(rows) < expect:
+        report.say(f"sentry-logs-arrived: only {len(rows)} of {expect} log lines marked {mark} arrived"
+                   f" in {LOG_WAIT_S} s")
+        return 1
+    report.say(f"sentry-logs-arrived: {len(rows)} of {expect} log lines marked {mark} arrived")
+    return 0
+
+
+# How long `logs-arrived` reads, and how often.
+LOG_WAIT_S = 300
+LOG_POLL_S = 15
+
+
 def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout,
-         now=lambda: datetime.now(timezone.utc)) -> int:
+         now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("command", choices=("setup", "usage", "recent"))
+    ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
+    ap.add_argument("--mark")
+    ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if "SENTRY_AUTH_TOKEN" not in environ or not environ["SENTRY_AUTH_TOKEN"]:
@@ -450,6 +516,12 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return usage(api, settings, report, now())
     if args.command == "recent":
         return recent(api, settings, report, args.minutes)
+    if args.command == "recent-logs":
+        return recent_logs(api, settings, report, args.minutes)
+    if args.command == "logs-arrived":
+        if not args.mark:
+            sys.exit("sentry-logs-arrived: --mark is needed")
+        return logs_arrived(api, settings, report, args.mark, args.expect, sleep)
     Setup(api, settings, args.settings, report, opener).run(args.failure_check_url)
     if report.refused:
         report.say(f"sentry-setup: refused: {', '.join(report.refused)}")

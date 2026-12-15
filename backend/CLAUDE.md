@@ -556,9 +556,16 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
   and top frame per process (the text is left out, so a varying text cannot
   make every call new). Every event loses its request (but
-  the path), its user, the values of `TBA_AUTH_KEY` and the R2 keys, and any
-  R2 storage host; frame variables are never collected. A send that fails is
-  printed `sentry: not sent: …` and never fails a run.
+  the path and query string, which carry no personal data and no secret), its
+  user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear, and
+  any R2 storage address's host and query string; frame variables are never
+  collected. An error or log line the SDK loses (a failed send, a 429, a rate
+  limit it holds back for, a full queue) is printed `sentry: not sent: …`,
+  counted in `DROPS` and never fails a run. Log lines are only for standing
+  failures, notes and errors past a cap, so a healthy day sends none; a line
+  is readable in Sentry about a minute after it was accepted. `make
+  sentry-test` sends and reads back a log line; `make sentry-recent-logs`
+  prints recent ones.
 - **Tests** assert on `failures_seen` (every start, fail, note and clear)
   and `sentry_sent` (every event), both fixtures in `tests/conftest.py`,
   which also makes the record's waits 0. Only `test_failures.py` and its
