@@ -1,0 +1,157 @@
+// The Events order (design section 3, R3.1): within each event group of the current
+// season, events a followed team is registered at, then followed events, then by distance
+// from the reader's place; a past season keeps the base order (groups.ts). Import-free,
+// erasable TypeScript, tested by tests/eventsOrder.test.mjs. The two tests it shares with
+// the home page (distance, registration) are homeLogic.ts's, one definition each.
+import type { BeingPlayedRule, GroupName, GroupedEvent } from "./groups";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { GROUP_NAMES, groupEvents } from "./groups.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { followedTeamAt, kmFromPlace } from "../../home/homeLogic.ts";
+
+// Upcoming and Completed move this many nearest events up; Ongoing orders every event by
+// distance, and its first this many carry "Near you".
+export const NEAR_COUNT = 8;
+
+export type CardLabel = "Following" | "Near you";
+
+export type OrderInputs = {
+  followTeams: number[];
+  followEvents: string[];
+  // Each current-season team's events (`team_to_events`); null when the page did not read
+  // it (no followed team) or could not (the design's degradation "team-events list
+  // unreadable": the order goes without the followed-teams step).
+  teamEvents: { [team: string]: string[] } | null;
+  // The reader's place; null when not known when the page ordered (no "Near you").
+  place: { lat: number; lon: number } | null;
+};
+
+export type OrderedEvent = GroupedEvent & { lat?: number | null; lng?: number | null };
+
+export type OrderedGroups<T> = {
+  groups: { [name in GroupName]: T[] };
+  labels: { [key: string]: CardLabel };
+};
+
+// The teams registered at each event, from each team's events.
+function teamsByEvent(teamEvents: { [team: string]: string[] }): { [key: string]: number[] } {
+  const out: { [key: string]: number[] } = {};
+  for (const team of Object.keys(teamEvents)) {
+    for (const key of teamEvents[team]) {
+      if (!out[key]) out[key] = [];
+      out[key].push(Number(team));
+    }
+  }
+  return out;
+}
+
+function orderGroup<T extends OrderedEvent>(
+  name: GroupName,
+  base: T[],
+  inputs: OrderInputs,
+  teamsAt: { [key: string]: number[] },
+  labels: { [key: string]: CardLabel }
+): T[] {
+  const placed = new Set<string>();
+  const take = (list: T[], label: CardLabel) => {
+    list.forEach((e) => {
+      placed.add(e.key);
+      labels[e.key] = label;
+    });
+    return list;
+  };
+  const step1 = take(
+    base.filter((e) => followedTeamAt(teamsAt[e.key] ?? [], inputs.followTeams)),
+    "Following"
+  );
+  const step2 = take(
+    base.filter((e) => !placed.has(e.key) && inputs.followEvents.includes(e.key)),
+    "Following"
+  );
+  const rest = base.filter((e) => !placed.has(e.key));
+  if (!inputs.place) return [...step1, ...step2, ...rest];
+
+  // Nearest first; equal distances keep the base order (the sort is stable).
+  const km = new Map<string, number>();
+  rest.forEach((e) => {
+    const d = kmFromPlace(inputs.place, e);
+    if (d !== null) km.set(e.key, d);
+  });
+  const byDistance = rest
+    .filter((e) => km.has(e.key))
+    .sort((a, b) => (km.get(a.key) as number) - (km.get(b.key) as number));
+  if (name === "Ongoing") {
+    take(byDistance.slice(0, NEAR_COUNT), "Near you");
+    return [...step1, ...step2, ...byDistance, ...rest.filter((e) => !km.has(e.key))];
+  }
+  const nearest = take(byDistance.slice(0, NEAR_COUNT), "Near you");
+  return [...step1, ...step2, ...nearest, ...rest.filter((e) => !placed.has(e.key))];
+}
+
+// The three event groups in the Events order, with each moved card's label. `events` are
+// the events left after the filters. A season other than the current one, or no inputs,
+// gives the base order with no labels.
+export function orderEvents<T extends OrderedEvent>(
+  events: T[],
+  inputs: OrderInputs | null,
+  season: { year: number; currYear: number; now: Date; rule: BeingPlayedRule }
+): OrderedGroups<T> {
+  const base = groupEvents(events, season.now, season.rule);
+  const labels: { [key: string]: CardLabel } = {};
+  if (!inputs || season.year !== season.currYear) return { groups: base, labels };
+  const teamsAt = inputs.teamEvents ? teamsByEvent(inputs.teamEvents) : {};
+  const groups = {} as { [name in GroupName]: T[] };
+  for (const name of GROUP_NAMES) {
+    groups[name] = orderGroup(name, base[name], inputs, teamsAt, labels);
+  }
+  return { groups, labels };
+}
+
+// R3.3: the moment the page orders, once per load, and the inputs it fixes then. Null
+// while the follows are not read yet, the current season's events file has not been read
+// or failed, or (for a reader with a followed team) `team_to_events` has not answered. The
+// place is the one known at that moment; one that arrives later is not used. A failed
+// `team_to_events` read gives the order without the followed-teams step.
+export function orderInputsWhenReady(s: {
+  followReady: boolean;
+  followTeams: number[];
+  followEvents: string[];
+  eventsAnswered: boolean;
+  teamEvents: { status: "ok"; data: { teams: { [team: string]: string[] } } } | { status: string } | null;
+  place: { lat: number; lon: number } | null;
+}): OrderInputs | null {
+  if (!s.followReady || !s.eventsAnswered) return null;
+  const wantsTeamEvents = s.followTeams.length > 0;
+  if (wantsTeamEvents && s.teamEvents === null) return null;
+  const teamEvents =
+    wantsTeamEvents && s.teamEvents !== null && s.teamEvents.status === "ok"
+      ? (s.teamEvents as { data: { teams: { [team: string]: string[] } } }).data.teams
+      : null;
+  return {
+    followTeams: s.followTeams,
+    followEvents: s.followEvents,
+    teamEvents,
+    place: s.place,
+  };
+}
+
+// Leftover 5.2 on the page: whether one of the index's `trailing_windows` (each a
+// trailing-season event's [from, until) in ms) holds now. Only then does the page read
+// the trailing season's events.
+export function trailingWindowOpen(
+  windows: { [key: string]: [number, number] } | null | undefined,
+  now: number
+): boolean {
+  if (!windows) return false;
+  return Object.keys(windows).some((k) => windows[k][0] <= now && now < windows[k][1]);
+}
+
+// The trailing season's events being played: they join the current season's Ongoing
+// group, ordered with its events.
+export function trailingOngoing<T extends GroupedEvent>(
+  events: T[],
+  now: Date,
+  rule: BeingPlayedRule
+): T[] {
+  return events.filter((e) => rule.isBeingPlayed(e, now));
+}

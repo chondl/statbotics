@@ -10,7 +10,7 @@
     { "path": "events/all", "resolve": { "yearless": "manifest" },
       "pages": ["any"] },
     { "path": "team_to_events", "resolve": { "yearless": "manifest" },
-      "pages": ["older_builds"] },
+      "pages": ["events"] },
     { "path": "upcoming_matches.limit=20.metric=predicted_time", "resolve": { "yearless": "manifest" },
       "pages": ["matches"] },
     { "path": "upcoming_matches.limit=20.metric=max_epa", "resolve": { "yearless": "manifest" },

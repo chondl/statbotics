@@ -72,7 +72,7 @@ export function NothingListed({
             "Strength",
             `${ordinal(strength.rank)} of the ${thousands(strength.of)} events with teams listed, by Top 8 EPA`,
           ]);
-        const week = weekFact(e, listing.preseason?.weeks);
+        const week = weekFact(e, listing.weeks);
         if (week) facts.push(week);
         if (!liveFailed) facts.push(["Schedule", lv && lv.upcoming.length ? "Posted" : "Not posted yet"]);
         return (

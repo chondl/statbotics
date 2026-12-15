@@ -7,11 +7,13 @@ import HelpButton from "../../components/Help/HelpButton";
 import TitleLine from "../../components/Help/TitleLine";
 import { filterData } from "../../components/filter";
 import { FilterBar } from "../../components/filterBar";
+import { CURR_YEAR } from "../../constants";
 import { isBeingPlayed, localDate } from "../../dates/beingPlayed";
 import { HelpPanelKey } from "../../help/panels";
 import { APIEvent } from "../../types/api";
 import { EventsData } from "../../types/data";
-import { GROUP_NAMES, GroupName, groupEvents, jumpList } from "./groups";
+import { GROUP_NAMES, GroupName, jumpList } from "./groups";
+import { CardLabel, OrderInputs, orderEvents } from "./order";
 
 const defaultFilters = {
   week: "",
@@ -50,14 +52,23 @@ const EventsLayout = ({
   SectionComponent,
   showJumpList = false,
   panel,
+  order = null,
 }: {
   data: EventsData;
   filters: { [key: string]: any };
   setFilters: (filters: { [key: string]: any }) => void;
   // The first group shown carries the tab's help button at the end of its heading.
-  SectionComponent: FC<{ name: string; data: EventsData; help?: React.ReactNode }>;
+  SectionComponent: FC<{
+    name: string;
+    data: EventsData;
+    help?: React.ReactNode;
+    labels?: { [key: string]: CardLabel };
+  }>;
   showJumpList?: boolean;
   panel: HelpPanelKey;
+  // The Events order's inputs, fixed once per page load (the Summary tab); null gives the
+  // base order (the Table tab sorts by its own columns).
+  order?: OrderInputs | null;
 }) => {
   const actualFilters = Object.keys(defaultFilters).reduce(
     (acc, key) => ({ ...acc, [key]: filters[key] || defaultFilters[key] }),
@@ -75,8 +86,13 @@ const EventsLayout = ({
   const N = filteredData.length;
 
   // Ongoing: being played, by the event's dates in its own time zone (contract 5.3),
-  // the same rule as the home page.
-  const groups = groupEvents(filteredData, new Date(), { isBeingPlayed, localDate });
+  // the same rule as the home page. The filters apply before the Events order.
+  const { groups, labels } = orderEvents(filteredData, order, {
+    year: data?.year?.year,
+    currYear: CURR_YEAR,
+    now: new Date(),
+    rule: { isBeingPlayed, localDate },
+  });
   const counts = {
     Ongoing: groups.Ongoing.length,
     Upcoming: groups.Upcoming.length,
@@ -105,6 +121,7 @@ const EventsLayout = ({
             name={name}
             data={{ year: data.year, events: groups[name] }}
             help={name === firstGroup ? <HelpButton panel={panel} /> : undefined}
+            labels={labels}
           />
         );
       })}

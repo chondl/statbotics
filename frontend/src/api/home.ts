@@ -1,8 +1,10 @@
 // The home page's data (contract 5.6, amendment A5): two fixed files re-read with
 // `cache: "no-cache"`, and the visitor's place from Cloudflare's trace address. Nothing
 // here reaches the mirror's server.
+import { makePlaceLookup } from "../home/place";
 import { parseTraceColo, visitorPlaceFrom } from "../home/trace";
 import { HomeListing, HomeLive } from "../types/home";
+import { sessionStorageOrNull } from "../utils/safeStorage";
 import { Fetched } from "./core/fetched";
 import { OWN_WINDOWS } from "./core/store";
 import { readFixed, readFreshOrSettled } from "./storage";
@@ -31,7 +33,19 @@ export function getHomeLive(): Promise<
 }
 
 // The visitor's place (visitorPlaceFrom in home/trace.ts), read from the site's own
-// address. Used in the browser only, never stored or sent.
+// address on the first page of a visit that needs it, then kept in the browser's session
+// storage for the rest of the visit (home/place.ts) and used by the home page and the
+// Events page. Never sent anywhere.
+const place = makePlaceLookup(
+  () => visitorPlaceFrom((url) => fetch(url)),
+  () => sessionStorageOrNull()
+);
+
 export function visitorPlace(): Promise<{ lat: number; lon: number } | null> {
-  return visitorPlaceFrom((url) => fetch(url));
+  return place.lookup();
+}
+
+// The place kept earlier in the visit, or null; asks nothing.
+export function keptVisitorPlace(): { lat: number; lon: number } | null {
+  return place.known();
 }
