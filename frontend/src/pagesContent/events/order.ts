@@ -107,6 +107,34 @@ export function orderEvents<T extends OrderedEvent>(
   return { groups, labels };
 }
 
+// R3.3: the moment the page orders, once per load, and the inputs it fixes then. Null
+// while the follows are not read yet, the current season's events file has not been read
+// or failed, or (for a reader with a followed team) `team_to_events` has not answered. The
+// place is the one known at that moment; one that arrives later is not used. A failed
+// `team_to_events` read gives the order without the followed-teams step.
+export function orderInputsWhenReady(s: {
+  followReady: boolean;
+  followTeams: number[];
+  followEvents: string[];
+  eventsAnswered: boolean;
+  teamEvents: { status: "ok"; data: { teams: { [team: string]: string[] } } } | { status: string } | null;
+  place: { lat: number; lon: number } | null;
+}): OrderInputs | null {
+  if (!s.followReady || !s.eventsAnswered) return null;
+  const wantsTeamEvents = s.followTeams.length > 0;
+  if (wantsTeamEvents && s.teamEvents === null) return null;
+  const teamEvents =
+    wantsTeamEvents && s.teamEvents !== null && s.teamEvents.status === "ok"
+      ? (s.teamEvents as { data: { teams: { [team: string]: string[] } } }).data.teams
+      : null;
+  return {
+    followTeams: s.followTeams,
+    followEvents: s.followEvents,
+    teamEvents,
+    place: s.place,
+  };
+}
+
 // Leftover 5.2 on the page: whether one of the index's `trailing_windows` (each a
 // trailing-season event's [from, until) in ms) holds now. Only then does the page read
 // the trailing season's events.

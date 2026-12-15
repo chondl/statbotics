@@ -10,6 +10,7 @@ import { groupEvents } from "../src/pagesContent/events/groups.ts";
 import {
   NEAR_COUNT,
   orderEvents,
+  orderInputsWhenReady,
   trailingOngoing,
   trailingWindowOpen,
 } from "../src/pagesContent/events/order.ts";
@@ -221,6 +222,37 @@ test("the shared tests: distance needs a place and both coordinates; registratio
   assert.equal(followedTeamAt([254, 1678], [1678]), true);
   assert.equal(followedTeamAt([254], [1678]), false);
   assert.equal(followedTeamAt([], [1678]), false);
+});
+
+test("R3.3: the page orders once the follows, the events file and (for a followed team) team_to_events have answered", () => {
+  const base = {
+    followReady: true,
+    followTeams: [],
+    followEvents: ["2027upsj"],
+    eventsAnswered: true,
+    teamEvents: null,
+    place: null,
+  };
+  // No followed team: team_to_events is not waited for; the place is not waited for.
+  assert.deepEqual(orderInputsWhenReady(base), {
+    followTeams: [],
+    followEvents: ["2027upsj"],
+    teamEvents: null,
+    place: null,
+  });
+  assert.equal(orderInputsWhenReady({ ...base, followReady: false }), null);
+  assert.equal(orderInputsWhenReady({ ...base, eventsAnswered: false }), null);
+  // A followed team: waits for team_to_events, read or failed.
+  const follower = { ...base, followTeams: [254] };
+  assert.equal(orderInputsWhenReady(follower), null);
+  const ok = { status: "ok", data: { teams: { 254: ["2027upsea"] }, unsettled: [] } };
+  assert.deepEqual(orderInputsWhenReady({ ...follower, teamEvents: ok }).teamEvents, {
+    254: ["2027upsea"],
+  });
+  const failed = { status: "missing", path: "team_to_events", httpStatus: 503 };
+  assert.equal(orderInputsWhenReady({ ...follower, teamEvents: failed }).teamEvents, null);
+  // The place known at that moment is used.
+  assert.deepEqual(orderInputsWhenReady({ ...base, place: SJC }).place, SJC);
 });
 
 // Leftover 5.2 on the page: the trailing season's events being played join Ongoing, read

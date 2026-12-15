@@ -1,16 +1,22 @@
 "use client";
 
-import React, { useCallback, useContext, useEffect, useState } from "react";
+import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
 
 import { useRouter } from "next/router";
 
 import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
-import { getYearEvents } from "../../api/events";
+import { TeamEventsFile } from "../../api/core/teamEvents";
+import { reportStatusLine } from "../../api/errorReports";
+import { getTeamEvents, getYearEvents } from "../../api/events";
+import { keptVisitorPlace, visitorPlace } from "../../api/home";
 import DataStatus from "../../components/DataStatus";
 import { validateFilters } from "../../components/filter";
+import { CURR_YEAR } from "../../constants";
+import { useFollow } from "../../home/useFollow";
 import SiteLayout from "../../layouts/siteLayout";
 import { AppContext } from "../../pagesContent/context";
+import { OrderInputs, orderInputsWhenReady } from "../../pagesContent/events/order";
 import Tabs from "../../pagesContent/events/tabs";
 import PageLayout from "../../pagesContent/shared/layout";
 import { EventsData } from "../../types/data";
@@ -81,12 +87,74 @@ const InnerPage = () => {
     getDataForYear(year);
   }, [yearKnown, eventDataDict, setEventDataDict, year, missingByYear]);
 
+  // The Events order (design section 3): the current season only, worked out once per page
+  // load and never again when the place arrives later; a filter change re-applies the same
+  // inputs.
+  const { follow, ready: followReady } = useFollow();
+  const wantsTeamEvents = followReady && follow.teams.length > 0 && year === CURR_YEAR;
+  const [teamEvents, setTeamEvents] = useState<Fetched<TeamEventsFile> | null>(null);
+  useEffect(() => {
+    if (!wantsTeamEvents) return;
+    let alive = true;
+    getTeamEvents().then((result) => {
+      if (!alive) return;
+      // The design's degradation "team-events list unreadable": the page orders without
+      // the followed-teams step, and the failure is reported as any failed read is.
+      if (result.status === "missing") reportStatusLine(result.path, result.httpStatus ?? null);
+      setTeamEvents(result);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [wantsTeamEvents]);
+
+  // The reader's place: kept earlier in the visit, or looked up now (the first page of a
+  // visit); used only if known when the page orders. The first draw never waits for it.
+  const place = useRef<{ lat: number; lon: number } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    place.current = keptVisitorPlace();
+    if (place.current === null) {
+      visitorPlace().then((p) => {
+        if (alive) place.current = p;
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const [order, setOrder] = useState<OrderInputs | null>(null);
+  const currAnswered = !!eventDataDict[CURR_YEAR] || !!missingByYear[CURR_YEAR];
+  useEffect(() => {
+    if (order !== null || year !== CURR_YEAR) return;
+    const inputs = orderInputsWhenReady({
+      followReady,
+      followTeams: follow.teams,
+      followEvents: follow.events,
+      eventsAnswered: currAnswered,
+      teamEvents,
+      place: place.current,
+    });
+    if (inputs !== null) setOrder(inputs);
+  }, [order, year, followReady, follow, currAnswered, teamEvents]);
+
+  // The current season's cards are drawn once the order is known, so nothing moves after
+  // the first draw.
+  const shown = year === CURR_YEAR && order === null ? undefined : data;
+
   return (
     <PageLayout title="Events" year={year} setYear={setYear}>
       {missing ? (
         <DataStatus result={missing} />
       ) : (
-        <Tabs data={data} error={false} filters={filters} setFilters={setFilters} />
+        <Tabs
+          data={shown}
+          error={false}
+          filters={filters}
+          setFilters={setFilters}
+          order={year === CURR_YEAR ? order : null}
+        />
       )}
     </PageLayout>
   );

@@ -186,6 +186,9 @@ export type APIEvent = {
   webcasts?: EventWebcast[];
   city?: string | null;
   ca_half?: CAHalf | null;
+  // The current season's events file only: the event's coordinates, null when not known.
+  lat?: number | null;
+  lng?: number | null;
   num_teams: number;
   current_match: number;
   qual_matches: number;
