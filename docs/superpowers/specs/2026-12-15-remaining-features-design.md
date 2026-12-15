@@ -243,9 +243,12 @@ exceptions that ask the mirror's server stays at two; the exception is renamed f
 page. Measured Tue 12-15 with the server idle, a filtered answer took about 2
 seconds. In the middle of a refresh, measured on Mon 12-07 and Tue 12-08, the same answer
 took 30 to 75 seconds, and the board shows "Loading…" for that long. Refreshes run most
-often while events are being played, so that is when a reader is most likely to meet it;
-see
-[Risks and unknowns](#risks-and-unknowns).
+often while events are being played, so that is when a reader is most likely to meet it.
+This slowness belongs to the mirror's server, which answers requests and runs the refresh
+in one process. It is outside this work: this design adds nothing to work around it and
+does nothing to make it worse, since the filtered match boards make the same request the
+filtered Noteworthy tab makes. It is expected to change when the server side is reworked,
+which is separate, later work.
 
 **The Noteworthy tab is removed; Records is the only place for records.** The six
 Noteworthy boards are the first six Match records. As built the Matches page has an
@@ -471,7 +474,9 @@ in the Records edge table, and "Team 11234 has not played a match yet."
   are being played.** The mirror's server
   shares one process with the refresh; on Mon 12-07 and Tue 12-08 it answered in 30 to 75
   seconds in the middle of a refresh. How often readers filter a match board by week is
-  not measured; a reader who does so during a refresh meets this.
+  not measured; a reader who does so during a refresh meets this. The cause is in the
+  server side, which is not part of this work and is expected to be reworked later; the
+  filtered match boards get faster when it is, with no change to the Records page.
 - **Predictions are recomputed, not stored at match time.** Biggest upsets and Win rate
   against expectation use the chance the mirror computes now for each match. It is
   believed equal to what the site showed live, except where a later correction to an

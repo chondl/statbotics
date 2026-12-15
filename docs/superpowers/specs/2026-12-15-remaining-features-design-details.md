@@ -183,6 +183,10 @@ Requirements:
 - **R4.3** No existing prepared file changes shape. `noteworthy_matches/{year}` is written
   as built until the deploy that removes its last reader has been live for 7 days; it is then removed from the pipeline, the declared list and storage in one
   change.
+- **R4.4a** The time the mirror's server takes to answer a filtered match board is
+  outside this work (the owner, Tue 12-15: a matter for the server-side infrastructure,
+  expected to change later). The build does not add a cache, a second address, a
+  time limit or a prepared file per filter to work around it.
 - **R4.4** The server's filtered answer gains the three new boards as added keys; the keys
   and fields an earlier build's Noteworthy tab reads are unchanged.
 - **R4.5** Rollout is the design's three steps. Step 1's deploy writes the record files of
