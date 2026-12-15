@@ -365,6 +365,35 @@ def test_chain_is_its_own_request(monkeypatch):
     ]
 
 
+def test_a_chain_call_that_times_out_reading_is_let_go_and_any_other_error_is_printed(
+    monkeypatch, capsys
+):
+    """D13: the short read timeout only frees the calling thread; the server
+    runs the chained request on, and chain_pending stays in the index until
+    it publishes. Any other failure of the call is printed."""
+
+    class Inline:
+        def __init__(self, target, name, daemon):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    def answer(error):
+        def get(url, timeout=None):
+            raise error
+
+        return get
+
+    monkeypatch.setattr(data_main.threading, "Thread", Inline)
+    monkeypatch.setattr(data_main.requests, "get", answer(data_main.requests.exceptions.ReadTimeout()))
+    data_main._schedule_reset_curr_year()
+    assert capsys.readouterr().err == ""
+    monkeypatch.setattr(data_main.requests, "get", answer(data_main.requests.exceptions.ConnectionError()))
+    data_main._schedule_reset_curr_year()
+    assert "ConnectionError" in capsys.readouterr().err
+
+
 def test_chain_runs_after_lock_released(pipe, monkeypatch, trailing_open):
     seen = []
     monkeypatch.setattr(

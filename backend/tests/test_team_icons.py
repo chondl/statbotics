@@ -113,6 +113,15 @@ def test_validation_refuses_wrong_size_oversized_and_non_png():
     assert avatars.make_icon(_encoded(Image.new("RGBA", (40, 40), "red"))) is not None
 
 
+def test_an_avatar_whose_header_is_good_but_whose_picture_cannot_be_decoded_is_refused():
+    """D5: the header checks pass (PNG, IHDR, 40 x 40), so only decoding
+    finds the truncated picture data."""
+    whole = base64.b64decode(_encoded(Image.effect_noise((40, 40), 64).convert("RGBA")))
+    truncated = whole[: len(whole) // 2]
+    assert truncated[:8] == avatars.PNG_SIGNATURE and truncated[12:16] == b"IHDR"
+    assert avatars.make_icon(base64.b64encode(truncated).decode()) is None
+
+
 # ---------------------------------------------------------- icon files
 
 
