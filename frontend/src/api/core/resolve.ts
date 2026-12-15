@@ -32,7 +32,7 @@ export type Resolved =
   | { kind: "missing" };
 
 // Paths whose URL is the path itself ("fixed" in the declared list).
-const FIXED_PREFIXES = ["home/", "icons/", "icon_sheets/"];
+const FIXED_PREFIXES = ["home/", "icons/", "icon_sheets/", "records/"];
 
 export function isFixedPath(path: string): boolean {
   return FIXED_PREFIXES.some((p) => path.startsWith(p));
