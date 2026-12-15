@@ -143,7 +143,10 @@ class FakeBucket:
         self.generations[name] = g
         self.history[(name, g)] = data
         self.metadata[name] = dict(metadata)
-        self.created.setdefault(name, datetime.now(timezone.utc))
+        # Each generation has its own creation time, as Google gives it: seen
+        # with `gsutil stat` on Tue 12-15, an overwritten sheet index showed
+        # the overwrite's time as its creation time.
+        self.created[name] = datetime.now(timezone.utc)
         return g
 
     # ------------------------------------------------- google API surface

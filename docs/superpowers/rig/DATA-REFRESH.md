@@ -468,7 +468,9 @@ address `icon_sheets/{year}/{start}.{hash}.webp` (immutable, both stores),
 then its sheet index at the fixed `icon_sheets/{year}/{start}`
 (`max-age=86400`) mapping each team to `[slot, white]`. The icon job also
 builds the sheets of any season that has icon files and no sheets, and
-deletes sheet images no index names once they are 48 hours old. The
+deletes a sheet image no index names once the index that replaced it has been
+in place 48 hours (the index's `max-age` twice: Cloudflare's copy, then a
+browser's) and the image is that old too. The
 data-URI icon files `icons/{year}/{start}` (R2 only) keep being written for
 pages of earlier builds; a failed read or write of one is recorded with its
 path and fails the run.

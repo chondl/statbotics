@@ -172,19 +172,77 @@ def test_a_season_holding_only_some_of_its_sheet_indexes_is_repaired(bucket, mir
     assert icons.sheets_for_seasons_without(bucket) == []
 
 
-def test_a_sheet_no_index_names_is_deleted_once_48_hours_old_not_before(bucket, mirror):
+def replaced_long_after_written(bucket, written_at, replaced_at):
+    """A sheet (and its index) written at ``written_at``, replaced by a new
+    sheet and index at ``replaced_at``. Returns (old sheet, new sheet)."""
     icons.write_sheets(2027, {4414: RED}, bucket)
     old_sheet = index_of(bucket, 2027, 4000)["sheet"] + ".webp"
+    for start in TEAM_PART_STARTS:
+        bucket.created[icons.sheet_index_key(2027, start)] = written_at
+    for name in [n for n in bucket.objects if n.endswith(".webp")]:
+        bucket.created[name] = written_at
     icons.write_sheets(2027, {4414: BLUE}, bucket)
     new_sheet = index_of(bucket, 2027, 4000)["sheet"] + ".webp"
     assert old_sheet != new_sheet
-    written_at = datetime(2027, 3, 1, tzinfo=timezone.utc)
-    for name in (old_sheet, new_sheet):
-        bucket.created[name] = written_at
+    bucket.created[new_sheet] = replaced_at
+    bucket.created[icons.sheet_index_key(2027, 4000)] = replaced_at
+    return old_sheet, new_sheet
 
-    assert icons.gc_sheets(bucket, now=written_at + timedelta(hours=47)) == []
+
+def test_a_sheet_written_long_ago_and_replaced_now_stays_for_the_grace_after_the_replacement(
+    bucket, mirror
+):
+    """Tue 12-15: a sheet three days old was deleted on the run that replaced
+    its index, while Cloudflare still served the old index naming it. The
+    grace counts from when the index stopped naming the sheet."""
+    written_at = datetime(2027, 3, 1, tzinfo=timezone.utc)
+    replaced_at = written_at + timedelta(days=30)
+    old_sheet, new_sheet = replaced_long_after_written(bucket, written_at, replaced_at)
+
+    assert icons.gc_sheets(bucket, now=replaced_at) == []
+    assert icons.gc_sheets(bucket, now=replaced_at + icons.SHEET_GRACE - timedelta(seconds=1)) == []
     assert old_sheet in bucket.objects and old_sheet in mirror.objects
 
-    assert icons.gc_sheets(bucket, now=written_at + timedelta(hours=48)) == [old_sheet]
+    assert icons.gc_sheets(bucket, now=replaced_at + icons.SHEET_GRACE) == [old_sheet]
     assert old_sheet not in bucket.objects and old_sheet not in mirror.objects
     assert new_sheet in bucket.objects and new_sheet in mirror.objects
+
+
+def test_a_sheet_its_index_names_is_never_deleted(bucket, mirror):
+    written_at = datetime(2027, 3, 1, tzinfo=timezone.utc)
+    replaced_at = written_at + timedelta(days=30)
+    old_sheet, new_sheet = replaced_long_after_written(bucket, written_at, replaced_at)
+    assert icons.gc_sheets(bucket, now=replaced_at + timedelta(days=1000)) == [old_sheet]
+    assert new_sheet in bucket.objects and new_sheet in mirror.objects
+    assert icons.gc_sheets(bucket, now=replaced_at + timedelta(days=2000)) == []
+
+
+def test_a_new_sheet_not_yet_named_is_not_deleted_under_an_old_index(bucket, mirror):
+    """A run that wrote its image and has not yet written its index: the
+    image is younger than the grace, so the collection leaves it."""
+    written_at = datetime(2027, 3, 1, tzinfo=timezone.utc)
+    icons.write_sheets(2027, {4414: RED}, bucket)
+    named = index_of(bucket, 2027, 4000)["sheet"] + ".webp"
+    for name in list(bucket.objects):
+        bucket.created[name] = written_at
+    data, index = icons.build_sheet(2027, 4000, {4414: BLUE})
+    pending = index["sheet"] + ".webp"
+    site_store.put_image(pending, data, bucket)
+    now = written_at + timedelta(days=30)
+    bucket.created[pending] = now
+    assert icons.gc_sheets(bucket, now=now + icons.SHEET_GRACE - timedelta(seconds=1)) == []
+    assert pending in bucket.objects and named in bucket.objects
+
+
+def test_the_grace_covers_cloudflares_and_a_browsers_copy_of_the_index(bucket, mirror):
+    """The grace is the index's cache lifetime twice over (Cloudflare's copy,
+    then a browser's), read from the header the index is written with, so
+    the two cannot drift apart."""
+    icons.write_sheets(2027, {4414: RED}, bucket)
+    key = icons.sheet_index_key(2027, 4000)
+    for header in (
+        bucket.metadata[key]["cache_control"],
+        mirror.metadata[key + ".bin"]["cache_control"],
+    ):
+        max_age = int(header.split("max-age=")[1].split(",")[0])
+        assert icons.SHEET_GRACE >= timedelta(seconds=2 * max_age)

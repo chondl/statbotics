@@ -116,14 +116,22 @@ def write_icon_files(year: int, entries: Dict[int, Dict[str, Any]]) -> List[str]
 # named by the hash of its bytes, outside every epoch, so a browser keeps it a
 # year; the sheet index at the fixed name icon_sheets/{year}/{start} maps each
 # team to [slot, white] and names the image. The image is written before its
-# index, so an index never names an image that is not there. An image no
-# index names is deleted once SHEET_GRACE old, so a browser holding a
-# day-old index still finds its image.
+# index, so an index never names an image that is not there.
+#
+# An image its index no longer names is deleted only once the index that
+# replaced it has been in place for SHEET_GRACE, and the image itself is that
+# old: until then Cloudflare (for up to the index's max-age) and then a
+# browser (for up to max-age again) can still hold the index that named it.
+# The index's own creation time in Google's storage (each write is a new
+# generation) is when the old image stopped being named, or later; counting
+# from the image's creation instead deleted a three-day-old image on the run
+# that replaced its index (Tue 12-15).
 
 SHEET_SIZE = 40
 SHEET_COLS = 32
-SHEET_INDEX_CACHE = "public, max-age=86400"
-SHEET_GRACE = timedelta(hours=48)
+SHEET_INDEX_MAX_AGE_S = 86400
+SHEET_INDEX_CACHE = f"public, max-age={SHEET_INDEX_MAX_AGE_S}"
+SHEET_GRACE = timedelta(seconds=2 * SHEET_INDEX_MAX_AGE_S)
 SHEET_PREFIX = "icon_sheets/"
 SHEET_SUFFIX = ".webp"
 
@@ -242,10 +250,11 @@ def sheets_for_seasons_without(bucket: Any = None) -> List[int]:
 
 
 def gc_sheets(bucket: Any = None, now: Optional[datetime] = None) -> List[str]:
-    """Delete icon sheet images that no sheet index names and that are at
-    least SHEET_GRACE old, from R2 and then Google. Only a part with more
-    than one image is checked: its index is read to find the one it names.
-    Returns the deleted keys."""
+    """Delete icon sheet images that no sheet index names, from R2 and then
+    Google, once both the image and the index that replaced it are at least
+    SHEET_GRACE old (see "icon sheets" above). Only a part with more than one
+    image is checked: its index is read to find the one it names. Returns
+    the deleted keys."""
     bucket = bucket if bucket is not None else _bucket()
     now = now or datetime.now(timezone.utc)
     by_part: Dict[str, List[Any]] = defaultdict(list)
@@ -258,6 +267,9 @@ def gc_sheets(bucket: Any = None, now: Optional[datetime] = None) -> List[str]:
             continue
         stored = bucket.get_blob(index_key)
         if stored is None:
+            continue
+        replaced = stored.time_created
+        if replaced is None or now - replaced < SHEET_GRACE:
             continue
         named = orjson.loads(zlib.decompress(stored.download_as_bytes()))["sheet"] + SHEET_SUFFIX
         for blob in images:

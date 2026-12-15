@@ -495,8 +495,12 @@ index `icon_sheets/{year}/{start}` (`max-age=86400`):
 An empty part still gets a one-row transparent sheet, so every index names
 an image. The daily job also builds sheets for any season with icon files
 that lacks any part's sheet index (`sheets_for_seasons_without`, no TBA) and
-deletes images no
-index names once 48 hours old (`gc_sheets`). The data-URI icon files stay
+deletes an image no index names once the index that replaced it, and the image,
+are 48 hours old (`gc_sheets`; `SHEET_GRACE` is twice the index's `max-age`:
+Cloudflare's copy, then a browser's). The grace counts from the index's
+creation time in Google's storage, which each write renews; counted from the
+image's own creation, it deleted a three-day-old image on the run that
+replaced its index while Cloudflare still served the old index (Tue 12-15). The data-URI icon files stay
 written for pages of earlier builds. The blob collection deletes nothing under
 `icons/`; a lost icon file is rebuilt by `make update-icons` (live seasons) or
 `make reprocess-year` (a past one).
