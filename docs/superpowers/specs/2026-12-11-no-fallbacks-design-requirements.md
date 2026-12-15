@@ -461,8 +461,10 @@ requirements below are shaped by that.
   find a problem particular to one kind of data, and the mirror's addresses carry no
   personal data and no secret: the public API takes no key or token in a query string, and
   the TBA key travels only in a header of the server's own requests to TBA. A secret value
-  is removed wherever it appears, a query string included, and so is a storage address's
-  host and query string (which could only be a request signature). The proxy Worker's log
+  is removed wherever it appears, a query string included, and so is an R2 storage address's
+  host and query string (which could only be a request signature) and a Google storage
+  address's query string (a resumable upload's `upload_id` or a signature, each standing for
+  authorisation to that object). The proxy Worker's log
   lines, which Cloudflare's own export sends (F13.8), also carry the visitor's user agent,
   the `accept`, `accept-encoding` and `accept-language` request headers, and the city,
   region, country and time zone Cloudflare places the visitor in, with its data centre: none

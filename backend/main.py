@@ -166,7 +166,13 @@ async def report_route_error(request: Request, exc: Exception) -> JSONResponse:
     # The title and subject name the path alone, so one route is one issue whatever its
     # query; the event's request keeps the query string (F13.3).
     path = request.url.path
-    sentry.route_error(exc, title=f"API request failed: {path}", part="server", subject=path)
+    sentry.route_error(
+        exc,
+        title=f"API request failed: {path}",
+        part="server",
+        subject=path,
+        request_url=str(request.url),
+    )
     return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
 
 

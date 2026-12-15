@@ -125,6 +125,9 @@ def test_no_request_header_cookie_user_or_secret_reaches_the_sender(client, sent
     # its query string (F13.3).
     assert sentry_sent[0]["tags"]["subject"] == "/boom"
     assert sentry_sent[0]["message"] == "API request failed: /boom"
+    # The route error's event carries the request's path and query string, the
+    # secret value in it removed, and nothing else of the request.
+    assert sentry_sent[0]["request"] == {"url": "/boom?year=2026&key=[removed]"}
     event = sentry.before_send(
         {
             "level": "error",
@@ -165,6 +168,23 @@ def test_a_storage_address_loses_its_host_and_query_string_and_others_keep_their
     assert out == (
         "GET https://[removed]/statbotics-private/x failed; "
         "then http://127.0.0.1:8000/v3/data/update_curr_year?year=2026#top answered 500"
+    )
+
+
+def test_a_google_storage_address_loses_its_query_string():
+    """Google's storage client puts the request's address in its error text. A
+    resumable upload's address carries ``upload_id``, which stands for
+    authorisation to write that object for up to a week, and a signed address
+    carries ``X-Goog-Signature``: the query string of every address at
+    storage.googleapis.com goes, by host, its path stays."""
+    text = (
+        "PUT https://storage.googleapis.com/upload/storage/v1/b/statbotics-staging-site/o"
+        "?uploadType=resumable&upload_id=ADPycdt-SECRET 503; "
+        "GET https://statbotics-staging-site.storage.googleapis.com/x?X-Goog-Signature=abc#f failed"
+    )
+    assert sentry.scrub(text, ()) == (
+        "PUT https://storage.googleapis.com/upload/storage/v1/b/statbotics-staging-site/o 503; "
+        "GET https://statbotics-staging-site.storage.googleapis.com/x failed"
     )
 
 

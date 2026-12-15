@@ -612,10 +612,13 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   run's end one error saying how many were held back. An error no route catches goes through
   `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
   and top frame per process (the text is left out, so a varying text cannot
-  make every call new). Every event loses its request (but
-  the path and query string, which carry no personal data and no secret), its
-  user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear, and
-  any R2 storage address's host and query string; frame variables are never
+  make every call new). A route error's event carries its request's path and
+  query string (`main.report_route_error` passes the address to `route_error`);
+  every event loses the rest of its request, its
+  user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear,
+  any R2 storage address's host and query string, and any Google storage
+  address's query string (`STORAGE_QUERY`: a resumable upload's `upload_id`
+  stands for authorisation to the object); frame variables are never
   collected. An error or log line the SDK loses (a failed send, a 429, a rate
   limit it holds back for, a full queue) is printed `sentry: not sent: …`,
   counted in `DROPS` and never fails a run. Besides the run lines (below),
