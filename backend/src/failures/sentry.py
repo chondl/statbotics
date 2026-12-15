@@ -80,11 +80,22 @@ class _PrintingTransport(HttpTransport):
     """The SDK's transport, printing every send it drops."""
 
     def _handle_request_error(self, envelope: Any, loss_reason: str = "network", record_reason: str = "network_error") -> None:
+        _dropped()
         print(f"sentry: not sent: {loss_reason}")
         super()._handle_request_error(envelope, loss_reason, record_reason)
 
     def on_dropped_event(self, reason: str) -> None:
+        _dropped()
         print(f"sentry: not sent: {reason}")
+
+
+# Sends this process dropped (the transport's count): `--test` fails on one.
+DROPS = 0
+
+
+def _dropped() -> None:
+    global DROPS
+    DROPS += 1
 
 
 def _sdk_send(event: Dict[str, Any]) -> None:
@@ -102,6 +113,7 @@ def _send(event: Dict[str, Any]) -> None:
     try:
         SENDER(event)
     except Exception as e:
+        _dropped()
         print(f"sentry: not sent: {type(e).__name__}")
 
 
@@ -234,10 +246,12 @@ def route_error(
 
 def main(argv: Tuple[str, ...]) -> int:
     if argv == ("--test",):
+        # The test's job is to prove delivery: a send dropped or refused fails it.
         init()
+        before = DROPS
         error(None, "server test error")
         sentry_sdk.flush()
-        return 0
+        return 0 if DROPS == before else 1
     print("usage: python -m src.failures.sentry --test")
     return 2
 

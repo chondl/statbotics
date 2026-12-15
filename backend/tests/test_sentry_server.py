@@ -184,3 +184,18 @@ def test_the_test_entry_sends_one_error_titled_server_test_error(sentry_sent, mo
     [event] = sentry_sent
     assert event["level"] == "error" and event["message"] == "server test error"
     assert sentry.main(()) == 2
+
+
+def test_the_test_entry_fails_when_its_error_is_not_sent(monkeypatch, capsys):
+    """Seeing-ship review, finding 16: it answered 0 with nothing delivered."""
+
+    def refuse(event):
+        raise ConnectionRefusedError("refused")
+
+    monkeypatch.setattr(sentry, "_initialized", True)
+    monkeypatch.setattr(sentry, "SENDER", refuse)
+    assert sentry.main(("--test",)) == 1
+    assert "sentry: not sent: ConnectionRefusedError" in capsys.readouterr().out
+    # The SDK's transport dropping it counts too.
+    monkeypatch.setattr(sentry, "SENDER", lambda event: sentry._PrintingTransport.on_dropped_event(None, "status_429"))
+    assert sentry.main(("--test",)) == 1

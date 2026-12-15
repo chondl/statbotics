@@ -10,8 +10,9 @@
 sends one Sentry error titled `ship step failed: NAME` with the last 50 lines, the values of
 the secret variables in SECRET_VARS replaced by `[removed]`, and exits with the command's
 code. A send that Sentry refuses, that fails or that times out prints `sentry: not sent: …`
-and never changes an exit code (F13.4: Sentry being down must not stop the mirror). An empty
-DSN fails, naming the setting that holds it.
+and never changes an exit code (F13.4: Sentry being down must not stop the mirror), except
+in `test`, whose job is to prove delivery: it exits 1 when its error is not accepted. An
+empty DSN fails, naming the setting that holds it.
 """
 import argparse
 import collections
@@ -182,7 +183,9 @@ def main(argv=None, opener=urllib.request.urlopen):
                 lines = redact("\n".join(f.read().splitlines()[-LAST_LINES:]))
         send_event(event(a.title, a.release, _tags(a.tag), lines), dsn, opener)
     elif a.cmd == "test":
-        send_event(event("rig test error", a.release, {"test": "rig"}), dsn, opener)
+        # The test's job is to prove delivery: a send not accepted fails it.
+        if not send_event(event("rig test error", a.release, {"test": "rig"}), dsn, opener):
+            return 1
     else:
         url = f"{dsn.base}/api/{dsn.project}/cron/{a.monitor}/{dsn.public_key}/?status={a.status}"
         send(url, None, opener=opener, method="GET")

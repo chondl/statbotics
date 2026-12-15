@@ -76,9 +76,20 @@ class Refusals(unittest.TestCase):
     def test_a_send_that_times_out_is_printed(self):
         def hangs(req, timeout=None):
             raise socket.timeout("timed out")
-        rc, out = quiet(sr.main, ["test", "--dsn", DSN, "--release", COMMIT], opener=hangs)
+        rc, out = quiet(sr.main, ["error", "--dsn", DSN, "--release", COMMIT, "--title", "t"], opener=hangs)
         self.assertEqual(rc, 0)
         self.assertIn("sentry: not sent: timeout", out)
+
+    def test_the_test_mode_fails_when_its_error_is_not_accepted(self):
+        """Seeing-ship review, finding 16: `make sentry-test` proves delivery, so its send
+        not being accepted fails it (a ship step's report never changes an exit code)."""
+        model = fakes.SentryModel()
+        rc, _ = quiet(sr.main, ["test", "--dsn", DSN, "--release", COMMIT], opener=fakes.opener(model))
+        self.assertEqual(rc, 0)
+        model.refuse = 429
+        rc, out = quiet(sr.main, ["test", "--dsn", DSN, "--release", COMMIT], opener=fakes.opener(model))
+        self.assertEqual(rc, 1)
+        self.assertIn("sentry: not sent: HTTP 429", out)
 
     def test_a_refused_send_is_printed_and_changes_no_exit_code(self):
         model = fakes.SentryModel()
