@@ -1,0 +1,16 @@
+{
+ "2027": [
+  {"key": "2027brba", "lat": -12.9777, "lng": -38.5016, "place": "Salvador, Bahia, Brazil (city centre)", "why": "FIRST answers lat 0, lon 0 for the event and for every team and event in Salvador. The venue, Centro de Convenções Salvador (TBA's /events/2027), is in the city; its own point is not recorded."},
+  {"key": "2027brmt", "lat": -15.601, "lng": -56.0974, "place": "Cuiabá, Mato Grosso, Brazil (city centre)", "why": "FIRST answers lat 0, lon 0 for the event and for every event in Cuiabá. The venue, Centro de Eventos do Pantanal (TBA's /events/2027), is in the city; its own point is not recorded."},
+  {"key": "2027brsp", "lat": -23.0882, "lng": -47.2234, "place": "Indaiatuba, São Paulo, Brazil (city centre)", "why": "FIRST answers lat 0, lon 0 for the event and for every team and event in Indaiatuba. The venue, Escola SESI Indaiatuba (TBA's /events/2027), is in the city; its own point is not recorded."},
+  {"key": "2027cngu1", "lat": 22.8017, "lng": 113.525, "place": "Nansha District, Guangzhou, China (district centre)", "why": "FIRST answers lat 0, lon 0 for the event and for every team and event in Guangzhou. The venue, Nansha International Convention and Exhibition Center (TBA's /events/2027), is in Nansha District, about 45 km south of the city centre; its own point is not recorded."},
+  {"key": "2027cngu2", "lat": 22.8017, "lng": 113.525, "place": "Nansha District, Guangzhou, China (district centre)", "why": "As 2027cngu1: the same venue."},
+  {"key": "2027cttc", "lat": 25.033, "lng": 121.5654, "place": "Taipei City (city centre)", "why": "FIRST answers lat 0, lon 0 for the event and for every team and event in Taipei City. The venue, Taipei Heping Basketball Gymnasium (TBA's /events/2027), is in the city; its own point is not recorded."},
+  {"key": "2027iscmp", "lat": 31.7683, "lng": 35.2137, "place": "Jerusalem, Israel (city centre)", "why": "FIRST answers lat 0, lon 0 for the event and for every team and event in Jerusalem. The venue, Pais Arena (TBA's /events/2027), is in the city; its own point is not recorded."},
+  {"key": "2027isde1", "lat": 32.0853, "lng": 34.7818, "place": "Tel Aviv-Yafo, Israel (city centre)", "why": "FIRST answers lat 0, lon 0 for the event and for every event in Tel Aviv-Yafo. The venue, Shlomo Group Arena (TBA's /events/2027), is in the city; its own point is not recorded."},
+  {"key": "2027isde2", "lat": 32.0853, "lng": 34.7818, "place": "Tel Aviv-Yafo, Israel (city centre)", "why": "As 2027isde1: the same venue."},
+  {"key": "2027isde3", "lat": 32.0853, "lng": 34.7818, "place": "Tel Aviv-Yafo, Israel (city centre)", "why": "As 2027isde1: the same venue."},
+  {"key": "2027isde4", "lat": 32.434, "lng": 34.9196, "place": "Hadera, Israel (city centre)", "why": "FIRST answers lat 0, lon 0 for the event and for every team and event in Hadera. The venue, Enerbox (TBA's /events/2027), is in the city; its own point is not recorded."},
+  {"key": "2027isde5", "lat": 32.434, "lng": 34.9196, "place": "Hadera, Israel (city centre)", "why": "As 2027isde4: the same venue."}
+ ]
+}

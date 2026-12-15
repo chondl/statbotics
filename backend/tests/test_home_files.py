@@ -142,6 +142,25 @@ def test_listing_in_season():
     assert listing["preseason"] is None
 
 
+def test_the_week_counts_are_in_the_listing_all_season():
+    """Leftover 5.4: the nothing-listed card's "events that week" line reads
+    the week counts, which the listing carries in and out of the preseason."""
+    objs, teams = fixture()
+    for today in (date(2027, 2, 1), TODAY, date(2027, 4, 10)):
+        listing = home.build_listing(objs, teams, today, place, no_prev)
+        assert [w["week"] for w in listing["weeks"]] == [3, 8]
+        assert listing["weeks"][0] == {
+            "week": 3,
+            "first_start": "2027-03-12",
+            "last_start": "2027-03-26",
+            "events": 5,
+            "types": {"regional": 5},
+            "countries": ["USA"],
+        }
+    pre = home.build_listing(objs, teams, date(2027, 2, 1), place, no_prev)
+    assert pre["preseason"]["weeks"] == pre["weeks"]
+
+
 def test_listed_event_takes_its_coordinates_from_the_location_table():
     """No place stub: the listing reads the committed 2027 location table
     through src/data/locations.py (contract 2.1, 3.5)."""

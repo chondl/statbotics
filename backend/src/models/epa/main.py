@@ -14,7 +14,7 @@ from src.models.epa.constants import (
     MEAN_REVERSION,
     SANDBOX_SEED_COUNT,
 )
-from src.models.epa.init import get_init_epa
+from src.models.epa.init import earlier_team_years, get_init_epa
 from src.models.epa.math import EPARating
 from src.models.template import Model
 from src.models.types import AlliancePred, Attribution, MatchPred
@@ -107,14 +107,9 @@ class EPA(Model):
         for team_year in team_years.values():
             num = team_year.team
 
-            past_team_years: List[TeamYear] = []
-            for past_year in range(self.year_num - 1, self.year_num - 5, -1):
-                past_team_year = all_team_years.get(past_year, {}).get(num, None)
-                if past_team_year is not None:
-                    past_team_years.append(past_team_year)
-
-            past_team_year_1 = past_team_years[0] if len(past_team_years) > 0 else None
-            past_team_year_2 = past_team_years[1] if len(past_team_years) > 1 else None
+            past_team_year_1, past_team_year_2 = earlier_team_years(
+                num, self.year_num, all_team_years
+            )
 
             # did not compete in events before champs
             mean_reversion = MEAN_REVERSION

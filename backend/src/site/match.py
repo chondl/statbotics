@@ -1,6 +1,7 @@
 """The routes of the filtered Upcoming Matches tab and the filtered Noteworthy tab
-(the tenet's two exceptions, F3.2), and the builders of the matching prepared
-files (src/google/storage.py, src/site/noteworthy.py).
+(the tenet's two exceptions, F3.2; the filtered match boards of the Records
+page read the second), and the builders of the matching prepared files
+(src/google/storage.py, src/site/noteworthy.py, src/site/records.py).
 
 No route serves the match page's shape: pages read the prepared files (F3.1).
 """
@@ -11,7 +12,13 @@ from fastapi import APIRouter
 from fastapi.responses import Response
 
 from src.db.models import Match
-from src.site.backend import get_noteworthy_matches, get_upcoming_matches
+from src.site.backend import (
+    get_completed_matches,
+    get_events,
+    get_matches_by_key,
+    get_upcoming_matches,
+)
+from src.site.records import RULE_FIELDS, Scope, filtered_answer
 from src.utils.decorators import (
     async_fail_gracefully_plural,
     async_fail_gracefully_singular,
@@ -52,12 +59,6 @@ async def read_upcoming_matches(
     return _read_upcoming_matches(upcoming_matches)
 
 
-def _read_noteworthy_matches(
-    noteworthy_matches: Dict[str, List[Match]],
-) -> Dict[str, Any]:
-    return {k: [x.to_dict() for x in v] for k, v in noteworthy_matches.items()}
-
-
 @router.get("/noteworthy_matches/{year}")
 @async_fail_gracefully_singular
 async def read_noteworthy_matches(
@@ -70,13 +71,18 @@ async def read_noteworthy_matches(
     week: Optional[int] = None,
     no_cache: bool = False,
 ) -> Any:
-    noteworthy_matches = get_noteworthy_matches(
-        year=year,
+    # The match boards' one definition (R4.1) over the season's completed
+    # matches, read with the fields the rules use; the ranked ones whole.
+    # No cache and no time limit (R4.4a).
+    scope = Scope(
+        week=week,
         country=country,
         state=state,
         district=district,
         elim={None: None, "qual": False, "elim": True}[elim],
-        week=week,
     )
-
-    return _read_noteworthy_matches(noteworthy_matches)
+    events = {e.key: e for e in get_events(year=year)}
+    matches = get_completed_matches(year, RULE_FIELDS)
+    return filtered_answer(
+        year, scope, matches, events, lambda keys: get_matches_by_key(year, keys)
+    )

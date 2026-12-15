@@ -370,6 +370,7 @@ Deploying code does **not** re-ingest data. Choose the smallest rebuild:
 | New/changed **current-year** events (e.g. offseason events on TBA) | `make reprocess-curr-year` | Full current-year recompute, fresh TBA fetch (no etag gating). ~4–6 min. |
 | One **past** year changed (e.g. re-ingest 2025 with offseason support) | `make reprocess-year YEAR=2025` | Cloud Run job running `reprocess_year()`: `process_year(partial=False)` + Parquet + `publish_past_year` + chained current-year re-render. Any changed page moves the year to a new **year epoch**, so the pages update with no `HIST_EPOCH` bump. Targeted; avoids a full rebuild. |
 | The **trailing year** (`CURR_YEAR − 1`) while the trailing window is open (until Dec 28 00:00 PT) | Nothing — the gate runs trailing cycles and window close | The five-minute tick refreshes it like the current year ([DATA-REFRESH.md §3](../DATA-REFRESH.md#c-the-trailing-year--trailing-cycles)). `make reprocess-year` of it runs a full trailing cycle instead of the past-year path. `make verify-trailing YEAR= EVENT=` checks one event's file at the data address against the API. |
+| Past seasons' **record files** absent (once, after the deploy that first writes them) | `make fill-records YEAR=2019`, then `make fill-records YEAR=all` | Cloud Run job writing the record files from the stored Parquet, recomputing nothing ("Filling the record files" below). |
 | Full history from scratch | [historical-backfill.md](../../deliverables/historical-backfill.md) | Db-less `reset_all_years`: one pass emits every year's Parquet + site blobs under its year epoch + the current-year publish. No DB build/reseed. |
 
 The hourly cron **does** pick up genuinely new TBA events on its own (the
@@ -417,6 +418,27 @@ settings, and `TBA_AUTH_KEY` and the R2 key pair from Secret Manager; and, like
 `make sentry-test`, `RELEASE_COMMIT` (the checkout's commit), which every Sentry
 report from the job carries. It asks the server nothing, so it starts while the
 server is busy with a rebuild.
+
+**Filling the record files.** `make fill-records YEAR=<season>` runs a one-off Cloud Run
+job (`statbotics-fill-records-<season>`, the same image, settings, `RELEASE_COMMIT` and
+one-hour limit as a reprocess job) that writes one past season's five record files
+(`records/<season>/{holders,matches,teams,teams_full,regions}`) and its summary
+(`state/records/<season>`) from the tables already stored as Parquet, recomputing nothing.
+`make fill-records YEAR=all` does the same for every season but the current one, then
+writes the marker `state/records_all_time_started` and the All time pair
+(`records/all/{teams,teams_full}`), which every later publish keeps. Run it once after the
+deploy that first writes record files: wait until the current season has published once
+since that deploy (its own cycles write its record files and the summary the All time pair
+needs), run one season, then `YEAR=all`. Do not run it while events are being played:
+the trailing season's cycles then write its record files from newer data than the stored
+tables the fill reads. It pauses no scheduled job: it takes no pipeline lock and writes
+neither index nor any year epoch, only fixed-address files and its own state objects. It
+runs in its own container, so the API is not slowed while it runs. The make command
+returns when the job has ended and fails when the job failed; the job's log ends with
+`FILL_RECORDS_<YEAR>_COMPLETE`, after, for `YEAR=all`, a line `RECORDS <season> filled`
+per season and `RECORDS all/teams filled`. It runs as the source `job-reprocess`: `make runs`
+shows its finish line, and a file it could not build is recorded `render-failed` with its
+path and keeps its last copy (`make sentry-recent`).
 
 **After a rebuild, `make check-prepared`.** It makes read-only requests at the data
 address and exits 0 only when every file this build's pages read is there: the

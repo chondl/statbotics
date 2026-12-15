@@ -283,12 +283,16 @@ def test_dbless_historical_process_year_emits_parquet_and_hist_blobs(monkeypatch
     monkeypatch.setattr(data_main, "write_parquet", fake_write_parquet)
     monkeypatch.setattr(data_main, "render_site_blobs", fake_render)
     monkeypatch.setattr(data_main, "publish_past_year", fake_publish)
+    # The record files (tested in test_records_files.py) follow, outside the epoch.
+    monkeypatch.setattr(
+        data_main, "publish_records", lambda *a, **kw: order.append("records")
+    )
     teams = [Team(team=254, name="The Cheesy Poofs", rookie_year=1999)]
     teams, objs = data_main.process_year(
         YEAR, False, False, True, teams, create_objs(YEAR), {}
     )
 
-    assert order == ["parquet", "render", "publish"]
+    assert order == ["parquet", "render", "publish", "records"]
     assert parquet_calls[0][0] == YEAR and render_calls[0][0] == YEAR
     # Both emissions see the same post-EPA pipeline objects and teams.
     assert render_calls[0][1] is parquet_calls[0][1] is objs
@@ -316,13 +320,16 @@ def test_process_year_publishes_no_hist_blobs_for_live_trailing_year(
         data_main, "trailing_publish", lambda *a: live.append("trailing") or False
     )
     monkeypatch.setattr(data_main, "write_snapshot", lambda *a: live.append("snapshot"))
+    monkeypatch.setattr(
+        data_main, "publish_records", lambda *a, **kw: live.append("records")
+    )
     assert data_main.trailing.is_live_year(year)
 
     teams = [Team(team=254, name="The Cheesy Poofs", rookie_year=1999)]
     data_main.process_year(year, False, False, True, teams, create_objs(year), {})
 
     assert calls == []
-    assert live == ["trailing", "snapshot"]
+    assert live == ["trailing", "records", "snapshot"]
 
 
 def test_dbless_prior_year_seeding_reads_backend(monkeypatch):

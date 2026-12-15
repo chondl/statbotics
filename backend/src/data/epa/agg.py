@@ -2,6 +2,7 @@ import statistics
 from collections import defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
+from src.breakdown import derived_breakdown, key_to_name
 from src.data.utils import objs_type, season_teams
 from src.db.models import Match, TeamEvent, TeamYear
 from src.models.epa.unitless import epa_to_unitless_epa, get_epa_to_norm_epa_func
@@ -214,6 +215,22 @@ def process_year(objs: objs_type) -> objs_type:
             setattr(year, f"{key}_epa_90p", p90)
             setattr(year, f"{key}_epa_75p", p75)
             setattr(year, f"{key}_epa_25p", p25)
+
+        # The derived breakdown columns (Total Fuel, ...): each team's value as
+        # its team year's breakdown sums it, over the same population.
+        key_of = {name: key for key, name in key_to_name[year.year].items()}
+        derived = derived_breakdown.get(year.year, {})
+        year.derived_percentiles = None
+        if derived:
+            year.derived_percentiles = {}
+            for name, sources in derived.items():
+                values = [
+                    sum(getattr(ty, f"{key_of[s]}_epa") or 0 for s in sources)
+                    for ty in objs[1].values()
+                    if ty.team in population
+                ]
+                p99, p90, p75, p25 = get_percentiles(values)
+                year.derived_percentiles[name] = {"p99": p99, "p90": p90, "p75": p75, "p25": p25}
 
     # TEAM EVENTS
     for te in sorted(objs[3].values(), key=lambda te: te.week):

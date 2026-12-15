@@ -32,6 +32,7 @@ from src.data.locations import event_place, load_locations
 from src.data.utils import objs_type
 from src.db.models import Event, Match, Team, TeamEvent
 from src.google import site_store
+from src.site.event import PlaceLookup, coordinates
 from src.site.freshness import season_windows
 from src.types.enums import CompLevel, EventType, MatchStatus
 
@@ -48,8 +49,6 @@ TOP_PROJECTED = 10
 LAST_TOP = 5
 RECENT = 3
 UPCOMING = 3
-
-PlaceLookup = Callable[[str], Optional[Tuple[float, float, Optional[str]]]]
 
 
 def _now(now: Optional[datetime]) -> datetime:
@@ -117,7 +116,6 @@ def _places(year: int) -> PlaceLookup:
 def _event_entry(
     e: Event, teams: List[List[Any]], place: PlaceLookup
 ) -> Dict[str, Any]:
-    where = place(e.key)
     return {
         "name": e.name,
         "city": getattr(e, "city", None),
@@ -129,8 +127,7 @@ def _event_entry(
         "timezone": getattr(e, "timezone", None),
         "type": _enum(e.type),
         "week": e.week,
-        "lat": where[0] if where else None,
-        "lng": where[1] if where else None,
+        **coordinates(place, e.key),
         "video": e.video,
         "teams": teams,
     }
@@ -210,6 +207,27 @@ def prev_season(year: int) -> Dict[str, Any]:
     return read_tables(LISTING, read)
 
 
+def season_weeks(events: List[Event]) -> List[Dict[str, Any]]:
+    """Each week of the season: its first and last start dates, how many
+    events and of which types, and its countries. The listing carries it all
+    season (``weeks``, leftover 5.4: the nothing-listed card's "events that
+    week" line) and in the preseason summary."""
+    weeks: Dict[int, List[Event]] = defaultdict(list)
+    for e in events:
+        weeks[e.week].append(e)
+    return [
+        {
+            "week": w,
+            "first_start": min(e.start_date for e in weeks[w]),
+            "last_start": max(e.start_date for e in weeks[w]),
+            "events": len(weeks[w]),
+            "types": dict(_count(_enum(e.type) for e in weeks[w])),
+            "countries": countries_by_count(e.country for e in weeks[w]),
+        }
+        for w in sorted(weeks)
+    ]
+
+
 def _preseason(
     year: int,
     events: List[Event],
@@ -222,9 +240,6 @@ def _preseason(
     if first is not None and _iso(today) >= first:
         return None
     by_start = sorted(events, key=lambda e: (e.start_date, e.key))
-    weeks: Dict[int, List[Event]] = defaultdict(list)
-    for e in events:
-        weeks[e.week].append(e)
     by_type: Dict[str, int] = defaultdict(int)
     for e in events:
         by_type[_enum(e.type)] += 1
@@ -245,17 +260,7 @@ def _preseason(
             "rookies": sum(1 for ty in team_years if ty.rookie_year == year),
             "countries": len(by_country),
         },
-        "weeks": [
-            {
-                "week": w,
-                "first_start": min(e.start_date for e in weeks[w]),
-                "last_start": max(e.start_date for e in weeks[w]),
-                "events": len(weeks[w]),
-                "types": dict(_count(_enum(e.type) for e in weeks[w])),
-                "countries": countries_by_count(e.country for e in weeks[w]),
-            }
-            for w in sorted(weeks)
-        ],
+        "weeks": season_weeks(events),
         "events_by_type": dict(sorted(by_type.items())),
         "teams_by_country": dict(sorted(by_country.items(), key=lambda kv: (-kv[1], kv[0]))),
         "championship": (
@@ -333,6 +338,7 @@ def build_listing(
             _short_event(e, "start_date", "week", "state", "country") for e in later[:NEXT_FIVE]
         ],
         "strength": _strength(events, next_keys),
+        "weeks": season_weeks(events),
         "preseason": _preseason(year, events, list(objs[1].values()), names, today, prev),
         "unsettled": season_windows(events),
     }
