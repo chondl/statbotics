@@ -94,6 +94,22 @@ The build recommends one Sentry error when a note first stands.
 - **The proxy Worker's logs:** exported to Sentry since Tue 12-15 07:31 PT; the fields they
   carry (user agent, `accept` headers, city and region) are allowed, and F13.3 says so.
 
+## Fixed in the second feedback release
+
+The second feedback release (branch `release/feedback-2`) changes these:
+
+- **The trailing season's files read as settled:** pages judge every season's season files
+  by the windows the file carries, and the ship's check fails on a live season's file
+  without them.
+- **The error collector could load before the Teams table was drawn.** It started at idle
+  moments after the page's first reads, and the Teams page starts its read one draw after
+  the router is ready: with the machine's CPU overloaded on purpose, Sentry's library was
+  asked for about 100 ms before the table appeared, in every one of five runs. The
+  collector now starts two animation frames after the part of the page that shows its
+  content (its data, its status line or a known "not found") is in the document, or 10 s
+  after the load event on a page whose content never draws. A page test holds the Teams
+  table's file and fails on the old start on a quiet machine too.
+
 ## Faults found that are not fixed
 
 - **A job that outlasts Cloud Scheduler's limit still records nothing wrong in the failure
@@ -103,15 +119,6 @@ The build recommends one Sentry error when a note first stands.
 - **A tick took 579 to 1,045 seconds** on the evenings of Fri 12-11 to Sun 12-14, around
   20:30 PT, beside a blob collection whose requests ended 503 after 834 to 1,013 seconds. Not
   investigated.
-- **On a heavily loaded machine the Teams page loads the error collector before its table
-  is drawn.** The collector starts two idle moments after the page's first reads finish,
-  which is meant to come after the content they bring is drawn. With the test machine's CPU
-  overloaded on purpose (about six times its share), the page test "no request for the
-  collector's script starts before content is drawn" failed on `/teams` in 4 of 5 runs, and
-  the page itself recorded Sentry's library requested about 100 ms before the table appeared.
-  It passed in all three runs on a quiet machine. It is the failure seen while the build's
-  agents overloaded the machine on Tue 12-15. Fixing it means choosing what tells the
-  collector the content is drawn.
 - **A health check that itself crashes during a full current-season update stops that update
   and does not clear by itself.** Unchanged by this work.
 - **The first deploy took 450 seconds to go live,** over the ship's own five-minute mark. The

@@ -105,9 +105,19 @@ status line (the home page's `Contain`) goes through `reportCaughtError`, under 
 limits.
 Before content is drawn only the keeper runs: an inline script of at most 400 bytes in every
 page's head (`_document.tsx`) that pushes uncaught errors to `window.__statbotics_errors`.
-`_app.tsx` starts the collector after the load event, once the page's first reads are done
-(`afterFirstReads` in `storage.tsx`), at an idle moment; only then is Sentry's library loaded,
-as a chunk of the site. Limits: a browser reports when its draw (kept in localStorage) is
+`_app.tsx` starts the collector after the load event, once the page's content is drawn and
+painted: the part of a page that shows its content renders `<ContentDrawn />`
+(`src/components/ContentDrawn.tsx`), whose effect marks the content in the document, and the
+start runs two animation frames later (`src/api/core/contentDrawn.ts`). The content is the
+page's data (`TabsSection` once not loading, unless `contentInTabs`, where each tab marks its
+own; the home page's body; the match page), its status line (`DataStatus`), a known "not
+found", or a page of text (`blogLayout`, the blog index, the docs pages, 404). A new page or
+a new kind of content renders `<ContentDrawn />` where its content appears. A page whose
+content never draws starts the collector `CONTENT_DRAWN_LIMIT_MS` (10 s) after the load
+event (also the team page's own "Team not found", which the page cannot tell from loading).
+Only then is Sentry's library loaded, as a chunk of the site. A count of the page's reads
+does not tell when content is drawn: the Teams page starts its read one draw after the router
+is ready, and the event page reads in two stages. Limits: a browser reports when its draw (kept in localStorage) is
 below `SENTRY_REPORT_SHARE`; one report per distinct error per UTC day; at most 5 per page
 load. No visitor, cookie or header is sent; the page goes by its path and query string (the
 site's query strings name the data shown and carry nothing personal), never its fragment.

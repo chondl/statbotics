@@ -2,6 +2,8 @@ import React from "react";
 
 import Link from "next/link";
 
+import ContentDrawn from "../../components/ContentDrawn";
+
 export const metadata = {
   title: "Blog - Statbotics",
 };
@@ -42,6 +44,7 @@ const Page = () => {
 
   return (
     <div className="w-full flex-grow">
+      <ContentDrawn />
       <div className="w-full h-full p-4 md:pt-8">
         <div className="w-full text-center text-3xl">Statbotics Blog</div>
         <div className="grid lg:grid-cols-2 p-8">

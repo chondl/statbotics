@@ -8,6 +8,7 @@ import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { UpcomingSort, getUpcomingMatches } from "../../api/matches";
 import { getFilteredUpcomingMatches } from "../../api/serverExceptions";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import MatchTable from "../../components/MatchTable";
 import { FilterBar } from "../../components/filterBar";
@@ -137,6 +138,7 @@ const UpcomingMatches = ({
     <div className="flex flex-col">
       <FilterBar defaultFilters={defaultFilters} filters={actualFilters} setFilters={setFilters} />
       <div className="mt-8 flex flex-col gap-8">
+        {!loading && <ContentDrawn />}
         {data && data?.length > 0 && !loading ? (
           data.map((match) => <UpcomingMatch key={match.match.key} match={match} />)
         ) : (

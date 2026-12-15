@@ -519,6 +519,42 @@ test("no request for the collector's script starts before content is drawn, and 
   }
 });
 
+test("the collector waits for the content however long its data takes: the Teams table held", async () => {
+  // The Teams page starts its read one draw after the router is ready, so no count of the
+  // page's reads tells when its table is drawn. The table's file is held while the page
+  // passes idle moments and frames: the order of the collector's request and the table
+  // then does not depend on the machine's speed.
+  S.data.use("A");
+  const pg = await S.open();
+  const held = `live/${TOP}.bin`;
+  const release = S.data.hold(held);
+  const collectorAt = [];
+  pg.page.on("request", (r) => {
+    if (isCollector(r.url().slice(SITE_ORIGIN.length))) collectorAt.push(r.url());
+  });
+  let loaded = null;
+  try {
+    const asked = S.data.received((p) => p === held, LIMIT_MS);
+    loaded = pg.load("/teams", { clock: T0 });
+    await asked;
+    await pg.page.waitForFunction(() => window.next?.router?.isReady === true);
+    for (let i = 0; i < 4; i += 1) {
+      await pg.page.evaluate(
+        () =>
+          new Promise((r) => requestIdleCallback(() => requestAnimationFrame(() => requestIdleCallback(() => r()))))
+      );
+    }
+    assert.deepEqual(collectorAt, [], "Sentry's library asked for while the Teams table's file is held");
+    release();
+    const c = await loaded;
+    assert.deepEqual(c.siteBefore.filter(isCollector), [], "asked before content drawn");
+  } finally {
+    release();
+    await loaded?.catch(() => {});
+    await pg.close();
+  }
+});
+
 test("a missing file's status line reaches the fake Sentry with its path", async () => {
   // The fixture lists the team and holds no team/{n}: the page shows the status line.
   S.data.use("A");
