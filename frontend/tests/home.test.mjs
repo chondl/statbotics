@@ -11,6 +11,7 @@ import {
   dateRange,
   duration,
   homeLive,
+  liveStatusLine,
   isRowOpen,
   latestResult,
   listedKeys,
@@ -334,6 +335,22 @@ test("the Updated line's three states", () => {
     updatedLine({ ...base, checkedAt: "2026-03-21T10:00:00+00:00", changedAt: "2026-03-21T09:00:00+00:00", due: true, active: false }),
     { tone: "green", text: "Updated 2:00 AM, 8 h 30 min ago" }
   );
+});
+
+test("the live parts' status line is reported with the live file's path and the answer's status", () => {
+  // Seeing-ship review, finding 5: the home page's status lines were not reported at all.
+  assert.equal(liveStatusLine({ status: "ok" }, false), null);
+  assert.equal(liveStatusLine(null, true), null);
+  assert.deepEqual(liveStatusLine({ status: "missing", path: "home/live", httpStatus: 503 }, true), {
+    path: "home/live",
+    httpStatus: 503,
+  });
+  assert.deepEqual(liveStatusLine({ status: "missing", path: "home/live" }, true), {
+    path: "home/live",
+    httpStatus: null,
+  });
+  // Read, but another season's file.
+  assert.deepEqual(liveStatusLine({ status: "ok" }, true), { path: "home/live", httpStatus: 200 });
 });
 
 test("the live file unreadable: the listing still shows, the live parts and the Updated line do not", () => {

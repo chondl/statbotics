@@ -73,8 +73,14 @@ export function scrubEvent<E extends { user?: unknown; request?: { url?: string 
   return event;
 }
 
+// An object is described by its tag, never by String(): an object with no prototype, or
+// one whose toString throws, would throw here and lose every report after it.
 const describe = (error: unknown) =>
-  error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  error instanceof Error
+    ? `${error.name}: ${error.message}`
+    : typeof error === "object" && error !== null
+      ? Object.prototype.toString.call(error)
+      : String(error);
 
 function fingerprintOf(r: Report): string[] {
   return "path" in r ? ["status-line", r.path, r.status] : ["error", describe(r.error)];
@@ -211,6 +217,11 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     reportStatusLine(path: string, httpStatus: number | null): void {
       offer({ path, status: httpStatus === null ? "network" : String(httpStatus) });
     },
+    // An error the page's code caught where it shows a status line in place of a part it
+    // could not draw (the home page's Contain): sent like an uncaught one, under the limits.
+    reportCaughtError(error: unknown): void {
+      offer({ error });
+    },
     start,
   };
 }
@@ -237,6 +248,12 @@ function collector() {
 // A status line a page shows: kept until reports start, then sent (DataStatus calls it).
 export function reportStatusLine(path: string, httpStatus: number | null): void {
   collector().reportStatusLine(path, httpStatus);
+}
+
+// An error a part of a page caught and replaced with its status line: kept until reports
+// start, then sent (the home page's Contain calls it).
+export function reportCaughtError(error: unknown): void {
+  collector().reportCaughtError(error);
 }
 
 // Called by _app.tsx once the page's content is drawn: loads Sentry's library and sends what

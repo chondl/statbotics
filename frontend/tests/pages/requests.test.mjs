@@ -541,6 +541,35 @@ test("a missing file's status line reaches the fake Sentry with its path", async
   }
 });
 
+test("the Matches tabs' status lines reach the fake Sentry with the file's path and status", async () => {
+  // Seeing-ship review, finding 5: these status lines were reported under a path of their
+  // own with no status. The fixture holds no Upcoming or Noteworthy file (404). (The home
+  // page's live status line is not drawn at the fixtures' clock, which is before the
+  // season: its file and status are tested in home.test.mjs, liveStatusLine.)
+  S.data.use("A");
+  const cases = [
+    { url: "/matches", path: "upcoming_matches.limit=20.metric=predicted_time", status: "404" },
+    { url: "/matches?year=2024", path: "noteworthy_matches/2024", status: "404" },
+  ];
+  for (const c of cases) {
+    const pg = await S.open();
+    try {
+      const mark = S.sentry.mark();
+      const report = S.sentry.received((e) => e.tags?.path === c.path, LIMIT_MS + 15000);
+      await pg.setClock(T0);
+      await pg.page.goto(`${SITE_ORIGIN}${c.url}`, { waitUntil: "commit" });
+      const { event } = await report.catch((e) => {
+        const got = S.sentry.since(mark).map((r) => r.event.tags ?? r.event.message);
+        throw new Error(`${c.url}: ${e.message}; received ${JSON.stringify(got)}`);
+      });
+      assert.deepEqual(event.tags, { path: c.path, status: c.status }, c.url);
+      assert.match(await pg.page.innerText("body"), /Could not load/, `${c.url}: no status line`);
+    } finally {
+      await pg.close();
+    }
+  }
+});
+
 test("a robot photo The Blue Alliance does not answer leaves the team page drawn, with no photo and no report", async () => {
   // The robot photo helper (src/utils.tsx) asks The Blue Alliance, which no name resolves to
   // in this browser: the catch in getMediaUrl keeps the page as it is, with no photo, and
@@ -568,7 +597,9 @@ test("a robot photo The Blue Alliance does not answer leaves the team page drawn
       .since(mark)
       .filter((r) => !JSON.stringify(r.event.exception ?? "").includes("sentinel"));
     assert.deepEqual(others.map((r) => r.event.message ?? r.event.exception), [], "reports");
-    assert.deepEqual(pageErrors, []);
+    // The sentinel is itself an unhandled rejection; the browser may report it as a page
+    // error before or after this line, so it is left out here.
+    assert.deepEqual(pageErrors.filter((e) => !e.includes("sentinel")), []);
     assert.equal(await pg.page.locator('img[src*="imgur"]').count(), 0, "a photo is shown");
     assert.match(await pg.page.innerText("body"), /Worldwide/, "the team page is drawn");
   } finally {

@@ -159,7 +159,8 @@ const NoteworthyMatches = ({
   }, [key, year, actualFilters]);
 
   if (error) {
-    return <DataStatus result={{ status: "missing", path: `noteworthy_matches/${year}` }} />;
+    // The read's own result: its file's path and the answer's status are reported.
+    return <DataStatus result={result} />;
   }
 
   return (

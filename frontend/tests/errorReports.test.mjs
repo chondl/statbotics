@@ -212,6 +212,32 @@ test("with storage blocked, reports are capped per page load and nothing throws"
   assert.equal((await next.events()).length, 1);
 });
 
+test("an error a part of the page caught is reported once a day, kept until the start", async () => {
+  // Seeing-ship review, finding 5: the home page's Contain caught render errors and only
+  // wrote them to the console.
+  const p = pageLoad();
+  p.reports.reportCaughtError(new TypeError("a card could not be drawn"));
+  await p.reports.start();
+  p.reports.reportCaughtError(new TypeError("a card could not be drawn"));
+  const events = await p.events();
+  assert.deepEqual(
+    events.map((e) => e.exception.values[0].value),
+    ["a card could not be drawn"]
+  );
+});
+
+test("an error with no prototype kept before the start loses none of the reports after it", async () => {
+  // Seeing-ship review, finding 15: String() of such an object threw inside the start's loop.
+  const p = pageLoad();
+  p.global.__statbotics_errors = [Object.create(null), new RangeError("the one after")];
+  p.reports.reportStatusLine("team/254", 404);
+  await p.reports.start();
+  const events = await p.events();
+  const messages = events.map((e) => e.message ?? e.exception?.values?.[0]?.value);
+  assert.ok(messages.includes("the one after"), JSON.stringify(messages));
+  assert.ok(messages.includes("status line: team/254"), JSON.stringify(messages));
+});
+
 test("the keeper script is at most 400 bytes", () => {
   const script = keeperScript();
   assert.ok(Buffer.byteLength(script) <= KEEPER_MAX_BYTES, `${Buffer.byteLength(script)} bytes`);
