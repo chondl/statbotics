@@ -237,6 +237,12 @@ just shipped. Anything more involved is fixed and shipped as a new release.
   The ship reads and writes the archive with the Cloudflare token it already holds, several
   files at a time, and F12.4's printed time shows what the move costs.
 
+  Each archive holds `builds.json`, its list of builds, from its start. An archive without it,
+  or whose list cannot be read, is an error in every read of the list, Google's archive as
+  the private bucket's: the ship stops before the roll, with nothing built or written, and
+  the error names the archive and what to check. Only a new archive starts with no list, by
+  one deliberate step that writes an empty one (decided Tue 12-15).
+
 **Measured time.** `make ship` took 3 min 21 s, 3 min 24 s and 3 min 34 s to live on Fri 12-11
 (the page-load work's ship records); the image build was 1 min 37 s to 1 min 51 s of that, from
 scratch each time. Building both halves before the roll moves no time, only order. The ship
