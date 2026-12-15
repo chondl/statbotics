@@ -4,6 +4,7 @@ code left (item 2)."""
 from pathlib import Path
 
 import main
+from src import failures
 
 
 OLD_FLAGS = (
@@ -22,6 +23,24 @@ def test_info_has_none_of_the_old_flags(monkeypatch):
     monkeypatch.setattr(main, "_read_hist_epochs", lambda: {})
     info = main.get_info()
     assert not set(OLD_FLAGS) & set(info)
+    from src.data import invariants
+
+    assert not hasattr(invariants, "last_results")
+
+
+def test_info_shows_release_commit_and_failures(monkeypatch):
+    monkeypatch.setattr(main, "_read_hist_epochs", lambda: {})
+    monkeypatch.setenv("RELEASE_COMMIT", "c" * 40)
+    with failures.run("tick") as run:
+        failures.change_seen(2027)
+        run.fail("live-copy-behind", "event/2027casf")
+    info = main.get_info()
+    assert info["RELEASE_COMMIT"] == "c" * 40
+    tick = info["FAILURES"]["tick"]
+    assert "change_seen" not in tick
+    assert [(f["kind"], f["subject"]) for f in tick["failures"]] == [
+        ("live-copy-behind", "event/2027casf")
+    ]
 
 
 def test_api_text_says_no_key_and_key_code_is_gone():

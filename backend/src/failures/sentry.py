@@ -1,29 +1,143 @@
 """Reporting to Sentry from the server and its jobs (interfaces 5.1).
 
-Step 0 stub: every function does nothing. U1 implements them with
-``sentry-sdk``: ``init`` with the release and no personal data, the
-``before_send`` scrubbing, the daily cap on route errors, and
-``python -m src.failures.sentry --test``.
+``error`` is one Sentry error (with the traceback of the exception it is
+given), ``log`` one Sentry log line. Both build the event here, remove what
+must not leave the server (``scrub``), and hand it to ``SENDER``, which tests
+replace (fixture ``sentry_sent``). ``route_error`` caps an uncaught error at
+``SENTRY_ERRORS_PER_DAY`` errors a day for each distinct error in this
+process; past the cap it is a log line.
+
+``init`` starts ``sentry-sdk`` with the release's commit, no personal data and
+no frame variables; with ``SENTRY_DSN`` empty (local runs, tests) it starts
+nothing and the SDK sends nothing. Sentry being down never fails a run: a
+send that fails or times out is printed and dropped (F13.4).
 """
 
+import re
 import sys
-from typing import Callable, Dict, List, Optional, Tuple
+import threading
+import traceback
+from typing import Any, Callable, Dict, Optional, Tuple
+from urllib.parse import urlsplit
 
-# Every event the server would send. Tests replace it (fixture ``sentry_sent``);
-# the default keeps what it is given in a list no test reads.
-_KEPT: List[dict] = []
-SENDER: Callable[[dict], None] = _KEPT.append
+import sentry_sdk
+from sentry_sdk.client import _get_options
+from sentry_sdk.transport import HttpTransport
+from sentry_sdk.utils import event_from_exception
 
-# The route-error cap's counts: (type, message, top frame, UTC day) -> errors sent.
-_ROUTE_COUNTS: Dict[Tuple[str, str, str, str], int] = {}
+from src import settings
+
+# Settings whose values never leave the server.
+SECRET_SETTINGS = ("TBA_AUTH_KEY", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
+REMOVED = "[removed]"
+R2_HOST = re.compile(r"([A-Za-z0-9-]+\.)*r2\.cloudflarestorage\.com")
+
+# The client options events are built with: no frame variables.
+_OPTIONS = _get_options(include_local_variables=False)
 
 
-def reset_route_cap() -> None:
-    _ROUTE_COUNTS.clear()
+def _scrub_text(text: str, secrets: Tuple[str, ...]) -> str:
+    for secret in secrets:
+        text = text.replace(secret, REMOVED)
+    return R2_HOST.sub(REMOVED, text)
+
+
+def _secrets() -> Tuple[str, ...]:
+    return tuple(v for v in (settings.required(n) for n in SECRET_SETTINGS) if v)
+
+
+def scrub(value: Any, secrets: Optional[Tuple[str, ...]] = None) -> Any:
+    """Every string in ``value`` with each secret setting's value and every
+    Cloudflare R2 storage host replaced by ``[removed]``."""
+    secrets = _secrets() if secrets is None else secrets
+    if isinstance(value, str):
+        return _scrub_text(value, secrets)
+    if isinstance(value, dict):
+        return {scrub(k, secrets): scrub(v, secrets) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [scrub(v, secrets) for v in value]
+    return value
+
+
+def before_send(event: Dict[str, Any], hint: Any = None) -> Dict[str, Any]:
+    """No request but its path, no user, no secret (F13.3)."""
+    event = dict(event)
+    event.pop("user", None)
+    request = event.pop("request", None)
+    if isinstance(request, dict) and isinstance(request.get("url"), str):
+        event["request"] = {"url": urlsplit(request["url"]).path}
+    return scrub(event)
+
+
+def _before_send_log(log: Dict[str, Any], hint: Any = None) -> Dict[str, Any]:
+    return scrub(log)
+
+
+class _PrintingTransport(HttpTransport):
+    """The SDK's transport, printing every send it drops."""
+
+    def _handle_request_error(self, envelope: Any, loss_reason: str = "network", record_reason: str = "network_error") -> None:
+        print(f"sentry: not sent: {loss_reason}")
+        super()._handle_request_error(envelope, loss_reason, record_reason)
+
+    def on_dropped_event(self, reason: str) -> None:
+        print(f"sentry: not sent: {reason}")
+
+
+def _sdk_send(event: Dict[str, Any]) -> None:
+    if event.get("type") == "log":
+        sentry_sdk.logger.warning(event["body"], attributes=event["attributes"])
+    else:
+        sentry_sdk.capture_event(event)
+
+
+# Every event goes through this; tests replace it (fixture ``sentry_sent``).
+SENDER: Callable[[dict], None] = _sdk_send
+
+
+def _send(event: Dict[str, Any]) -> None:
+    try:
+        SENDER(event)
+    except Exception as e:
+        print(f"sentry: not sent: {type(e).__name__}")
+
+
+_init_lock = threading.Lock()
+_initialized = False
 
 
 def init() -> None:
     """Idempotent; a no-op when ``SENTRY_DSN`` is empty."""
+    global _initialized
+    with _init_lock:
+        if _initialized:
+            return
+        _initialized = True
+        dsn = settings.required("SENTRY_DSN")
+        if dsn == "":
+            return
+        from sentry_sdk.integrations.atexit import AtexitIntegration
+
+        sentry_sdk.init(
+            dsn=dsn,
+            release=settings.required("RELEASE_COMMIT"),
+            send_default_pii=False,
+            include_local_variables=False,
+            before_send=before_send,
+            before_send_log=_before_send_log,
+            enable_logs=True,
+            # Uncaught route errors reach Sentry only through route_error (its
+            # cap); no integration captures anything by itself.
+            default_integrations=False,
+            auto_enabling_integrations=False,
+            integrations=[AtexitIntegration()],
+            transport=_PrintingTransport,
+        )
+
+
+def _tags(source: Optional[str], kind: Optional[str], subject: Optional[str]) -> Dict[str, str]:
+    given = {"source": source, "kind": kind, "subject": subject}
+    return {k: v for k, v in given.items() if v is not None}
 
 
 def error(
@@ -35,6 +149,14 @@ def error(
     subject: Optional[str] = None,
 ) -> None:
     """One Sentry error with the traceback of ``exc`` when given."""
+    if exc is not None:
+        event, _ = event_from_exception(exc, _OPTIONS)
+    else:
+        event = {"level": "error"}
+    event["message"] = message
+    event["release"] = settings.required("RELEASE_COMMIT")
+    event["tags"] = _tags(source, kind, subject)
+    _send(before_send(event))
 
 
 def log(
@@ -45,16 +167,68 @@ def log(
     subject: Optional[str] = None,
 ) -> None:
     """One Sentry log line."""
+    attributes: Dict[str, str] = _tags(source, kind, subject)
+    attributes["release"] = settings.required("RELEASE_COMMIT")
+    _send(scrub({"type": "log", "level": "warn", "body": message, "attributes": attributes}))
 
 
-def route_error(exc: BaseException) -> None:
-    """An uncaught route error: an error up to the day's cap, then a log line."""
+# The route-error cap's counts: (type, message, top frame, UTC day) -> errors.
+_ROUTE_COUNTS: Dict[Tuple[str, str, str, str], int] = {}
+_route_lock = threading.Lock()
+_REPORTED = "_statbotics_reported"
+
+
+def reset_route_cap() -> None:
+    with _route_lock:
+        _ROUTE_COUNTS.clear()
+
+
+def _top_frame(exc: BaseException) -> str:
+    frames = traceback.extract_tb(exc.__traceback__)
+    if not frames:
+        return ""
+    f = frames[-1]
+    return f"{f.filename}:{f.name}:{f.lineno}"
+
+
+def route_error(
+    exc: BaseException,
+    *,
+    source: Optional[str] = None,
+    kind: Optional[str] = None,
+    subject: Optional[str] = None,
+) -> None:
+    """An error no code caught: a Sentry error up to SENTRY_ERRORS_PER_DAY a
+    day for each distinct (type, message, top frame) in this process, then a
+    log line. An exception already reported (a run's, re-raised through its
+    route) is not reported again."""
+    if getattr(exc, _REPORTED, False):
+        return
+    setattr(exc, _REPORTED, True)
+    from src import failures
+
+    day = failures.now().strftime("%Y-%m-%d")
+    name = type(exc).__name__
+    key = (name, str(exc), _top_frame(exc), day)
+    with _route_lock:
+        n = _ROUTE_COUNTS.get(key, 0) + 1
+        _ROUTE_COUNTS[key] = n
+    message = f"{name}: {exc}"
+    if n <= int(settings.tunable("SENTRY_ERRORS_PER_DAY")):
+        error(exc, message, source=source, kind=kind, subject=subject)
+    else:
+        log(message, source=source, kind=kind, subject=subject)
+
+
+def main(argv: Tuple[str, ...]) -> int:
+    if argv == ("--test",):
+        init()
+        error(None, "server test error")
+        sentry_sdk.flush()
+        return 0
+    print("usage: python -m src.failures.sentry --test")
+    return 2
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--test"]:
-        init()
-        error(None, "server test error")
-        sys.exit(0)
-    print("usage: python -m src.failures.sentry --test")
-    sys.exit(2)
+    sys.exit(main(tuple(sys.argv[1:])))

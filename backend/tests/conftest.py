@@ -20,9 +20,13 @@ def private():
 
 
 @pytest.fixture(autouse=True)
-def failures_seen():
+def failures_seen(monkeypatch):
     """The failure record's test hook (interfaces 3.3), emptied per test:
-    ``(source, "start" | "fail" | "note" | "clear", kind, subject)``."""
+    ``(source, "start" | "fail" | "note" | "clear", kind, subject)``.
+    The record's waits (between tries, between two writes of one object) are
+    0, so no test waits out a production interval."""
+    monkeypatch.setattr(failures, "RETRY_WAIT_S", 0)
+    monkeypatch.setattr(failures, "MIN_WRITE_GAP_S", 0)
     failures.OBSERVED.clear()
     failures.reset_for_tests()
     return failures.OBSERVED
