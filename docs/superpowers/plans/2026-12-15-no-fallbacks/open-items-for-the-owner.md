@@ -79,8 +79,8 @@ changes.
   with its figures so far, so a run stopped at its limit leaves what it had done.
 - **Off-season events never affect a season's statistics** (requirements F16), and the root
   `CLAUDE.md` says how to check that the mirror runs well.
-- **Matches ordered by their scheduled time:** within an event every match of a later round
-  is placed after the latest match of an earlier round. The ten events and the seasons to
+- **Matches ordered by their schedule:** within an event the order is the schedule's, never
+  The Blue Alliance's typed times; the rule, its one serious case and the seasons to
   republish are in [Matches ordered by their scheduled time](#matches-ordered-by-their-scheduled-time).
 - **API latency in Sentry:** a slow-request line for every request of 1 s or more, a summary
   line per route family every five minutes with a histogram, a loop-stall line with the
@@ -88,7 +88,11 @@ changes.
   five settings are set by the ship from `ship.env`
   ([the API latency lines design](../../specs/2026-12-15-api-latency-lines-design.md)).
   Expected cost, from 30 days of Cloud Run's request log: about 1.8 MB a day, 1.1% of the
-  month's 5 GB of logs.
+  month's 5 GB of logs. What the lines can and cannot measure is in
+  [What the API latency lines measure](#what-the-api-latency-lines-measure).
+- **Progress lines have a daily ceiling of their own** (1,500, the setting
+  `RUN_PROGRESS_LINES_PER_DAY`), so a run stuck all day can no longer silence the start and
+  finish lines (3,000); together at most 4,500 run lines a day, about 5 MB.
 - **The reprocess job's finish line said `matches 0`:** it carried the events and matches of
   the current season it re-renders at its end (224 events of 2027, no match yet). It now
   carries its own season's.
@@ -105,12 +109,55 @@ City Regional (`2025alhu`). The cause is older than the feedback releases: match
 in order by the time The Blue Alliance scheduled them, and at ten in-season events that time
 puts some qualification matches after playoff matches, so a team's EPA before the playoffs
 included playoff matches. The ten events: `2025alhu`, `2024micmp2`, `2019isde3`, `2018isde3`,
-`2018rismi`, `2017mishe`, `2016waamv`, `2015ctwat`, `2015pahat`, `2006nh`. 2026 has none. The
-scan covered the boundary between qualification and playoff matches only, not the order
-between playoff rounds.
+`2018rismi`, `2017mishe`, `2016waamv`, `2015ctwat`, `2015pahat`, `2006nh`. 2026 has none.
 
-The second feedback release fixes the order. The published data of the seasons holding the
-ten events stays as computed until each season is republished: the decision is
+**The one serious case is `2006nh`.** Its 21 playoff matches are timed 1 January 1900 at The
+Blue Alliance, so under the code in production they are rated before every match of 2006,
+and the EPA of the teams that played there entered their playoffs from their 2005 ratings. No
+other match of any season leaves its event's dates, and no team's matches at an event are
+split by another event; at the other events whole rounds were misplaced within the event.
+
+**The rule** (owner, Tue 12-15; second feedback release). Within an event the order is the
+schedule's: qualification matches by match number, then each playoff round by match then set
+up to 2022 (best of three), by set then match from 2023 (double elimination). A match keeps The
+Blue Alliance's scheduled time when it lies inside the event's frame (its dates widened by three
+days, inside its season's year) and after the match before it; a match with no time keeps the
+time the mirror has always given it on the same terms; any other match is placed one second
+after the match before it. So an event whose order the rule leaves alone keeps its times
+exactly. The health check `match_order` fails for a match outside its frame or out of its
+schedule's order, and the note `match-times-placed` names an event some of whose times were not
+used.
+
+**What republishing changes**, counted over every event in the pipeline's copy of The Blue
+Alliance's answers (2,716 events with matches) by placing each event's matches under the old
+rule and the new: an event changes only where its order changes. The check against the
+pipeline's stored matches of 2006, 2010 and 2012 gave the same counts, and no event anywhere
+whose times change while its order stays.
+
+| Seasons | Events reordered | Events unchanged | Why the order changes |
+|---|---|---|---|
+| 2002 to 2013 | 541 | 14 | The Blue Alliance gives these seasons no times; the mirror's own times put a best-of-three round set by set (quarterfinal 1's matches, then quarterfinal 2's); the schedule plays it match by match. `2006nh` is among them, and is the case above |
+| 2014 | 0 | 103 | |
+| 2015 | 4 | 114 | Blocks of wrong times (`2015ctwat`, `2015pahat` and two more) |
+| 2016 | 2 | 133 | |
+| 2017 | 15 | 149 | `2017mishe`, and times out of the schedule's order at fourteen more |
+| 2018 | 3 | 175 | `2018isde3`, `2018rismi` |
+| 2019 | 8 | 185 | `2019isde3`'s qualifications twelve hours late, and others |
+| 2020 | 0 | 52 | |
+| 2022 to 2024 | 4 | 553 | `2024micmp2`'s playoffs timed a day early |
+| 2025 | 5 | 318 | `2025alhu` |
+| 2026 | 3 | 335 | |
+
+A season with no reordered event publishes the same bytes when reprocessed, and its year
+epoch stays. A season with one advances its epoch: every file of the season is republished,
+and the changed ones are the reordered events' matches (their `time`, in the API and the
+files) and, where the order moved a team's matches, ratings. In 2002 to 2013 the reorder is
+within one playoff round, whose sets are played by different alliances, so no team's matches
+change order and no rating is expected to move there except at `2006nh` (argued, not
+measured); the times and the API's `time` change at nearly every event. 2026 is still the
+trailing season (until Mon 12-28): its full cycles take the rule by themselves.
+
+The decision is
 [Which seasons to republish for the match order](#2-which-seasons-to-republish-for-the-match-order).
 
 ### Two republishes in a row tripped "tick late"
@@ -135,6 +182,39 @@ doubleclick.net and googleapis.com in the visitor's browser. The tenet's wording
 reaches only Sentry and The Blue Alliance: see
 [The match page's YouTube video and the tenet's wording](#3-the-match-pages-youtube-video-and-the-tenets-wording).
 
+## What the API latency lines measure
+
+The lines are meant to give the median and 90th percentile from Sentry alone and to name the
+slow requests. What they can say:
+
+- **The server's own time for each request,** from when its HTTP protocol first saw the
+  request's bytes to the answer's last byte. The wait behind other requests in the event loop
+  (a burst of 24 pages) and a new instance's table load on its first request are inside it.
+- **A stall's wait, as an upper bound.** While the event loop is held, requests wait unread in
+  the kernel and the process cannot see for how long. A request read right after a stall (or
+  within 0.1 s of its end) carries the whole stall as its wait (`waited_s`), inside its
+  duration, and its line says `took up to …`. Its true wait lies between nothing and that
+  figure, so in an interval with a stall the percentiles are at or above what the client saw
+  from those requests. The interval's summary line states how long the loop stalled and how
+  many requests were read after it, so a reader sees which figures hold upper bounds.
+- **The requests in flight,** counted from the protocol's read, so a request queued behind
+  others names them.
+
+What they cannot say:
+
+- **Time before a request reaches the process**: Cloud Run's front end, the network, an
+  instance not yet listening. Cloud Run's request log remains the measure of what the client
+  saw.
+- **Requests never answered**, such as the queue of a worker killed by gunicorn's timeout; the
+  stall start line, flushed when it is sent, still says the thread was held and where.
+- **The exact wait of each request read after a stall**: only its bound.
+
+The `api-slow` note keeps its threshold (a five-minute 90th percentile over 5 s with at least
+10 requests): with stalls counted, the server's figure covers the three causes behind the 172
+slow intervals of the 30 days measured, and the upper bound can only make the note stand more
+often in a stalled interval. Comparing a few weeks of notes with Cloud Run's count of slow
+intervals would show whether to move it.
+
 ## Decisions that wait for the owner
 
 ### 1. Four fallbacks neither the audit nor the design decided
@@ -147,9 +227,13 @@ visitor meets any of them today.
 
 ### 2. Which seasons to republish for the match order
 
-**What it is.** The ten events above are in eight seasons: 2025, 2024, 2019, 2018, 2017, 2016,
-2015 and 2006. After the second feedback release, a season's published EPA follows the new
-order only once that season is republished (`make reprocess-year YEAR=…`).
+**What it is.** Under the rule, events are reordered in every season but 2014 and 2020 (the
+table in [Matches ordered by their scheduled time](#matches-ordered-by-their-scheduled-time)):
+the ten events whose qualification and playoff matches were mixed, in eight seasons (2025,
+2024, 2019, 2018, 2017, 2016, 2015 and 2006), about 35 more since 2015 whose matches were out
+of the schedule's order (44 reordered events from 2015 on, the nine of the ten among them), and 541 events of 2002 to 2013 whose best-of-three rounds were placed set by set. After
+the second feedback release, a season's published data follows the rule only once that season
+is republished (`make reprocess-year YEAR=…`).
 
 **What the code does today.** Production still orders by scheduled time. The 2025 republish
 of Tue 12-15 recorded the failed health check; 2025's failure is in the reprocess job's
@@ -161,21 +245,27 @@ season can take the new order at a moment nobody chose.
 
 **The options.**
 
-- **All eight seasons.** Every season is computed by one rule. Each republish is one job
-  (2025's took 506 seconds) that pauses the scheduled jobs; one tick between jobs keeps the
-  failure check from answering `tick late`. A visitor sees changed EPA at the ten events and
-  in the later matches of that season for the teams that played there, and changed ranks
-  where those moved. A later season's start ratings do not change unless that later season is
-  republished too.
-- **2025 only.** Clears the season whose check failed. The other seven keep the old order until
+- **The eight seasons of the ten events.** Every misordered qualification and playoff block is
+  fixed. Each republish is one job (2025's took 506 seconds) that pauses the scheduled jobs; one
+  tick between jobs keeps the failure check from answering `tick late`. A visitor sees changed
+  EPA at the ten events and in the later matches of that season for the teams that played
+  there, and changed ranks where those moved. A later season's start ratings do not change
+  unless that later season is republished too.
+- **Every season with a reordered event** (all but 2014 and 2020: 22 seasons). The whole history
+  follows one rule. The twelve seasons 2002 to 2013 republish every file under a new year epoch
+  for a change that, outside `2006nh`, moves match times within playoff rounds and is expected
+  to move no rating; visitors' browsers read those seasons' files again once.
+- **2025 only.** Clears the season whose check failed. The others keep the old order until
   the sweep or a later decision republishes them.
-- **None now.** Each season takes the new order when the sweep next republishes it.
+- **None now.** Each season takes the new order when the sweep next republishes it, which it
+  does by itself when The Blue Alliance changes anything in that season.
 
-**Recommendation:** all eight seasons, one at a time with a tick between, so the history is
-computed by one rule at a moment chosen for it.
+**Recommendation:** the eight seasons of the ten events, one at a time with a tick between;
+2002 to 2013 when the sweep next touches each, or together later if one rule everywhere is
+wanted sooner.
 
-**Not known.** How far EPA moves at each event (not measured); whether any event has playoff
-rounds out of order among themselves (not scanned).
+**Not known.** How far EPA moves at each event (not measured); whether reordering within a
+playoff round in 2002 to 2013 moves any figure besides the times (argued not to, not measured).
 
 ### 3. The match page's YouTube video and the tenet's wording
 
@@ -226,6 +316,18 @@ The owner kept these out of the feedback releases on Tue 12-15; each is an optio
 - **The first deploy took 450 seconds to go live,** over the ship's own five-minute mark. The
   next two took 231 and 237 seconds; the first feedback release 1,240 seconds, on a busy
   machine.
+- **A large publish can collide with its own retry.** On Tue 12-15 12:59 PT a full update of
+  2026 stopped with `write-failed event/2026ncpem`: R2 refused a write with "Reduce your
+  concurrent request rate for the same object". Only one instance was running and the upload
+  plan holds each file once. The R2 client retries a write up to five times after a 20-second
+  read timeout (`backend/src/google/site_store.py`), so the likeliest cause is a retry arriving
+  while R2 was still finishing the first attempt; this is not reproduced. The update was
+  retried whole at the next run and published. Any publish of thousands of files is exposed,
+  and the exposure is older than this work. Options: treat that refusal as retryable after a
+  pause, or make the write safe to repeat.
+- **After the deploy of Tue 12-15 the server rebuilt 2027 in full twice.** The tick refused a
+  snapshot with the old fingerprint four minutes after the first full rebuild had written one
+  with the new fingerprint. Not yet explained; being looked into.
 
 ## Things to know
 
