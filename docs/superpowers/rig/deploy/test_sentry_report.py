@@ -77,6 +77,8 @@ class LogLine(unittest.TestCase):
         self.assertEqual(line["attributes"]["kind"], {"value": "test", "type": "string"})
         self.assertEqual(line["attributes"]["sentry.release"], {"value": COMMIT, "type": "string"})
         self.assertEqual(line["attributes"]["sentry.severity_number"], {"value": 13, "type": "integer"})
+        # Sentry answers 200 to a line without one and then discards it (seen Tue 12-15).
+        self.assertRegex(line["trace_id"], r"^[0-9a-f]{32}$")
 
     def test_the_test_mode_sends_one_error_and_one_log_line_with_its_mark(self):
         model, log = fakes.SentryModel(), []
@@ -85,6 +87,7 @@ class LogLine(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual([e["logentry"]["formatted"] for e in model.events()], ["rig test error st-1"])
         self.assertEqual([l["body"] for l in model.logs()], ["rig test log line st-1"])
+        self.assertEqual(model.discarded, [])
         self.assertEqual({u for _, u, *_ in log}, {"https://o42.ingest.us.sentry.io/api/7/envelope/"})
 
     def test_the_test_mode_fails_when_its_log_line_is_not_accepted(self):

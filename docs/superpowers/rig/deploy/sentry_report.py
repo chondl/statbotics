@@ -88,13 +88,14 @@ def envelope(ev, dsn):
 
 
 def log_line(body, release, attributes=None):
-    """One Sentry log line at level warn, its attributes typed as the SDK types them."""
+    """One Sentry log line at level warn, its attributes typed as the SDK types them. It needs
+    a trace id: Sentry answers 200 to a line without one and then discards it (seen Tue 12-15)."""
     attrs = {k: {"value": v, "type": "string"} for k, v in dict(attributes or {}).items()}
     attrs["sentry.release"] = {"value": release, "type": "string"}
     attrs["sentry.severity_text"] = {"value": "warn", "type": "string"}
     attrs["sentry.severity_number"] = {"value": 13, "type": "integer"}
     return {"timestamp": datetime.now(timezone.utc).timestamp(), "level": "warn", "body": body,
-            "attributes": attrs}
+            "attributes": attrs, "trace_id": uuid.uuid4().hex}
 
 
 def log_envelope(line):
