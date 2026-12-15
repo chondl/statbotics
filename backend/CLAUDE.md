@@ -718,7 +718,22 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   printed and counted (`api_lines._safely`, on the allowed-fallbacks list). The
   settings are tunables the roll sets from `ship.env`. `make api-latency` prints
   the table from Sentry. Tests read the lines from the `api_lines` fixture and
-  set the clocks `api_lines._mono` and `_wall`.
+  set the clocks `api_lines._mono` and `_wall`; `tests/test_startup.py` runs the
+  Dockerfile's `CMD` with the real gunicorn and `src.serving.Worker` on the real
+  app (lines at a fake Sentry, SIGTERM, a client gone, the worker timeout, a
+  worker class that cannot load).
+- **What the run lines and the API latency lines share**: the SDK's log sender
+  (separate test hooks, `RUN_LINE_SENDER` and `API_LINE_SENDER`), the drop count
+  `sentry.DROPS` (under a lock: four threads count into it) and the flush
+  `flush_run_lines`. The SDK's flush holds its worker's lock for all of its wait,
+  so `flush_run_lines` lets one flush run at a time and counts the wait for it
+  toward the caller's `RUN_FLUSH_S`: against a hung Sentry no caller waits more
+  than 2 s, and each sender keeps a fixed number of threads (one progress line in
+  flight per process, one sender and one watchdog thread). The ceilings are
+  separate: `RUN_LINES_PER_DAY` (3,000) counts run lines only; `API_LINES_PER_DAY`
+  (5,000) slow-request lines only; `API_STALLS_PER_DAY` (100) stall pairs only;
+  summary lines have no ceiling of their own, being at most one per route family
+  and state per `API_SUMMARY_S`.
 - **Adding a work figure to a source**: declare it in `FIGURES`
   (`src/failures/figures.py`, a count or a gauge, with a line of help); add
   it to the source's `SOURCE_FIGURES` when the source's finish line should
