@@ -202,13 +202,20 @@ the phone menu, with 18 boards:
 - **Filters.** Week, region (Country, State or District) and Comp Level, as on the
   Noteworthy tab; a filter that does not apply to the open board is hidden. On match and
   event boards a region is where the event was held; on team boards it is the team's home.
-  Offseason matches count only when Week is set to Offseason.
+- **Offseason events never affect a record unless the reader asks for them.** Every board,
+  the All records view and All time count official events only. A reader sees offseason
+  records only by setting Week to Offseason, and then sees offseason events alone, as on
+  the Noteworthy tab as built. Boards built on EPA have no Offseason choice, because
+  offseason events do not change a team's season EPA.
 - **Left out of the boards.** A match with a disqualified team is left out of Biggest
   upsets, Biggest blowouts and Closest playoff finishes: a disqualified alliance scores
   nothing, and its loss says nothing about the prediction. The placeholder teams 9970 to
-  9999, which stand in for unnamed teams at offseason events, are left out of every team
-  board, and their matches out of the same three match boards. In 2026 team 9999 is
-  entered at 37 events and would otherwise lead Most matches played.
+  9999 stand in for unnamed teams, almost always at offseason events, so they matter
+  mainly to a reader who has set Week to Offseason: there, team 9999 was entered at 37
+  events in 2026 and would lead Most matches played. They are left out of every team
+  board, and their matches out of the same three match boards. The 2026 data also shows
+  16 entries of placeholder teams at district events, which the same rule covers; what
+  those entries are has not been looked into.
 - **Minimum.** A team is on a team board only after 12 matches in the season.
 
 **What a reader meets at the edges.**

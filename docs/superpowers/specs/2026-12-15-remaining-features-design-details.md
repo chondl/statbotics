@@ -172,6 +172,10 @@ Requirements:
   SQL in `backend/src/db_duckdb/main.py` (the current season's file and the filtered
   answer) and Python in `backend/src/site/noteworthy.py` (past and trailing seasons). The
   build leaves one.
+- **R4.0** No offseason match, event or team-event enters any board, the record holders
+  file, or `records/all/teams` except in the views a reader reaches by setting Week to
+  Offseason, which hold offseason events only. One test over made-up data with both kinds
+  of event shows it for one board of each board group and for All time.
 - **R4.2** A board's rule is tested on small made-up data at the lowest level: ties and
   their order, the disqualification rule, placeholder teams, the 12-match and top-quarter
   limits, a streak across events and (for All time) across seasons, a season before 2016,
@@ -349,7 +353,7 @@ mirror and its failure modes, found no blocker and 20 points to fix. What change
 | What a follower sees when that file cannot be read was undecided | The design's second degradation |
 | All six 2027 events in Israel, and six more, have no coordinates; the report's "eleven" was out of date | Leftover 5.4 rewritten; corrections in the generator's input (R5.5) |
 | The pipeline already downloads the media lists that hold photo addresses; the browser's request is an unnamed exception to the static-files rule | Choice 3. The no-fallbacks work has since named the request in the rule, so no wording is added |
-| Placeholder teams would lead Most matches played | Left out (corrections to the note) |
+| Placeholder teams would lead Most matches played when Week is set to Offseason | Left out (corrections to the note) |
 | "Cannot be reproduced, so drop" would drop 5.2 and 5.3 after the season closes on Mon 12-28 | R5.1 |
 | The new data check duplicated an existing one that failed to catch the events | R5.4 |
 | The photo box wraps under the text at 1024 px for a team with five rank cards; a broken picture shows a broken-image mark; on a phone the photo could itself jump | R1.1, R1.5, R1.2 |
