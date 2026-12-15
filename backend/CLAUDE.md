@@ -106,8 +106,11 @@ Never add a `/v3/site` route for a page to read.
   team's own events (offseason EPA is sandboxed per event, so a team that plays
   no more events is settled while others still play); each live season's
   `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
-  from, every event but offseason ones. A page reads a live season's file without
-  them as missing, and `check_prepared.py` fails on one. A file published by
+  from, every event but offseason ones. Pages and `check_prepared.py` do not
+  yet require them outside the current season: a page still judges the
+  trailing season's files as settled, and requiring the windows there waits
+  until every live season's files carry them in production (they read a live
+  season's file without them as missing only then). A file published by
   code older than its windows gets them at the next publish of its season: `make
   reprocess-year YEAR=<trailing year>` (a full trailing cycle) or `make
   reprocess-curr-year`. The frontend checks the window rule against
