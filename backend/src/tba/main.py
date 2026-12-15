@@ -21,7 +21,7 @@ can wait.
 import json
 import os
 import re
-from typing import Any, Callable, Dict, Optional, Tuple, TypeVar, Union
+from typing import Any, Callable, Optional, Tuple, TypeVar, Union
 
 import requests
 from requests import Session

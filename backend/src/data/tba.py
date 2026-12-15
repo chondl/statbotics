@@ -136,7 +136,7 @@ def check_year_partial(
     etags_dict = {etag.path: etag for etag in etags}
     default_etag = ETag(year_num, "NA", "NA")
 
-    def changed(read: Callable[[], Tuple[object, OS]], prev: str) -> bool:
+    def changed(read: Callable[[], Tuple[object, OS]], prev: OS) -> bool:
         """Whether a probe's etag moved. TBA answering nothing readable is no
         change: the gate keeps its decision until TBA answers (F2.1)."""
         got = tba_main.answered(read)
@@ -299,6 +299,8 @@ def process_year(
             return get_districts_tba(year_num, etag=etag, cache=cache)
 
         districts, _ = call_tba(get_districts_tba_year, str(year_num) + "/districts")
+        # A full cycle raises on a fault instead of answering UNANSWERED.
+        assert not isinstance(districts, tba_main.Unanswered)
 
         for district_key, district_abbrev in districts:
             district_teams, _ = tba_main.recorded(

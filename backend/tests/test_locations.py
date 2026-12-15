@@ -1,8 +1,14 @@
 """Halves and places read from the location tables (src/data/locations.py):
 `ca_half` on Team, TeamYear and Event; half rank; the two health checks.
-Nothing before 2026 (choice 7)."""
+Nothing before 2026 (choice 7). And the table builder's placing of a team
+FIRST has no address for (scripts/make_location_tables.py, F11.1)."""
 
+import copy
+import importlib.util
 from datetime import date
+from pathlib import Path
+
+import pytest
 
 from src.data import locations
 from src.data.epa.agg import set_ca_half_ranks
@@ -212,3 +218,106 @@ def test_the_pipeline_sets_halves_once_per_year_before_epa(monkeypatch):
 
     assert calls == [2026]
     assert seen_by_epa == [("norcal", "norcal")]
+
+
+# ------------------------------------------------- the table builder (F11.1)
+
+_spec = importlib.util.spec_from_file_location(
+    "make_location_tables",
+    Path(__file__).resolve().parents[1] / "scripts" / "make_location_tables.py",
+)
+assert _spec is not None and _spec.loader is not None
+mlt = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(mlt)
+
+YEAR = 2027
+
+
+@pytest.fixture(scope="module")
+def zcta():
+    return mlt.load_zcta()
+
+
+def _search(docs):
+    hits = [{"_source": d} for d in docs]
+    return {"hits": {"total": {"value": len(hits)}, "hits": hits}}
+
+
+def _builder_inputs():
+    """Synthesised answers in the shapes the builder checks: FIRST lists 254
+    with its address; TBA's California district lists 254 and 12476 (whom
+    FIRST does not list) and an event in Clovis FIRST does not list."""
+    first_teams = _search(
+        [
+            {
+                "team_number_yearly": 254,
+                "team_postalcode": "95120",
+                "team_stateprov": "CA",
+                "profile_year": YEAR,
+                "team_type": "FRC",
+                "location": [{"lat": 37.21, "lon": -121.85}],
+            }
+        ]
+    )
+    first_events = _search(
+        [
+            {
+                "event_code": "CASJ",
+                "event_season": YEAR,
+                "event_type": "FRC",
+                "event_subtype": "District",
+                "event_city": "San Jose",
+                "event_stateprov": "CA",
+                "event_country": "USA",
+                "event_postalcode": "95112",
+                "location": [{"lat": 37.33, "lon": -121.89}],
+            }
+        ]
+    )
+    tba_event = {f: None for f in mlt.TBA_FIELDS}
+    tba_events = [
+        dict(tba_event, key="2027casj", event_code="casj", event_type=1, district="ca",
+             city="San Jose", state_prov="CA", country="USA"),
+        dict(tba_event, key="2027caclo", event_code="caclo", event_type=99, district="ca",
+             city="Clovis", state_prov="CA", country="USA"),
+    ]
+    tba_teams = [
+        {"key": "frc254", "team_number": 254, "city": "San Jose",
+         "state_prov": "California", "country": "USA"},
+        {"key": "frc12476", "team_number": 12476, "city": "Clovis",
+         "state_prov": "California", "country": "USA"},
+    ]
+    clovis = mlt.city_queries(YEAR, "Clovis", "USA")["teams"]
+    city_answers = {
+        clovis: _search(
+            [
+                {"team_city": "Clovis", "team_stateprov": "CA", "team_country": "USA",
+                 "location": [{"lat": 36.82, "lon": -119.70}]},
+                {"team_city": "Clovis", "team_stateprov": "NM", "team_country": "USA",
+                 "location": [{"lat": 34.40, "lon": -103.20}]},
+                {"team_city": "Clovis", "team_stateprov": "CA", "team_country": "USA",
+                 "location": [{"lat": 36.81, "lon": -119.71}]},
+            ]
+        )
+    }
+    return first_teams, first_events, tba_events, city_answers, tba_teams
+
+
+def test_a_team_first_has_no_address_for_is_placed_by_tba_s_city_as_an_event_s_city_is(zcta):
+    first_teams, first_events, tba_events, cities, tba_teams = _builder_inputs()
+    table = mlt.build_table(YEAR, first_teams, first_events, tba_events, cities, zcta, tba_teams)
+    assert table["teams"]["254"] == "norcal"  # FIRST's address
+    assert table["teams"]["12476"] == "norcal"  # TBA's city: Clovis, Fresno County
+    assert table["teams"]["12476"] == table["events"]["2027caclo"]["ca_half"]
+
+
+def test_a_team_neither_places_fails_the_builder_naming_it(zcta):
+    first_teams, first_events, tba_events, cities, tba_teams = _builder_inputs()
+    lost = copy.deepcopy(tba_teams)
+    lost[1]["city"] = "Nowhere"
+    lost.append({"key": "frc7335", "team_number": 7335, "city": None,
+                 "state_prov": "California", "country": "USA"})
+    with pytest.raises(mlt.Unplaced) as caught:
+        mlt.build_table(YEAR, first_teams, first_events, tba_events, cities, zcta, lost)
+    assert "12476" in str(caught.value) and "7335" in str(caught.value)
+    assert "254" not in str(caught.value).split(":")[-1].split(",")
