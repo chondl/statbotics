@@ -53,6 +53,7 @@ from src.google.trailing_publish import (
 from src.google.year_epoch import publish_past_year
 from src.google.year_path import year_from_path
 from src.site.home import publish_home
+from src.site.records_publish import publish_records
 from src.tba import cache as tba_cache
 from src.tba.clean_data import clean_district
 
@@ -190,6 +191,9 @@ def process_year(
         publish_home(objs, teams, run=failures.current())
         timer.print(str(year_num) + " Write Home Files")
 
+        publish_records(objs, teams, live=True)
+        timer.print(str(year_num) + " Write Record Files")
+
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
@@ -214,6 +218,10 @@ def process_year(
         trailing_publish(year_num, objs, teams)
         timer.print(str(year_num) + " Trailing Publish")
 
+        # The record files sit at fixed addresses, outside the index (R4.7).
+        publish_records(objs, None, live=True)
+        timer.print(str(year_num) + " Write Record Files")
+
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
@@ -223,6 +231,11 @@ def process_year(
 
         publish_past_year(year_num, render_site_blobs(year_num, objs, teams))
         timer.print(str(year_num) + " Write Hist Blobs")
+
+        # Outside the year epoch: they move no epoch and rewrite no other file
+        # of the season (R4.6, R4.7).
+        publish_records(objs, None, live=False)
+        timer.print(str(year_num) + " Write Record Files")
 
     # Re-pack + upload only dirty TBA cache archives now that the year's
     # outputs (snapshot / storage / parquet) are written. Never raises.
@@ -309,6 +322,9 @@ def publish_curr_year(objs: objs_type, teams: List[Team]) -> List[Team]:
 
     publish_home(objs, teams, run=failures.current())
     timer.print(str(constants.CURR_YEAR) + " Write Home Files")
+
+    publish_records(objs, teams, live=True)
+    timer.print(str(constants.CURR_YEAR) + " Write Record Files")
 
     write_snapshot(constants.CURR_YEAR, objs, teams)
     timer.print(str(constants.CURR_YEAR) + " Write Snapshot")

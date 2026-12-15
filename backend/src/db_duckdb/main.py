@@ -13,7 +13,7 @@ from src.constants import CURR_YEAR
 from src.db.models.main import Model, ModelORM
 from src.db.models.match import Match
 from src.db_duckdb.schema import PARQUET_PREFIX, SPECS, columns, from_row
-from src.types.enums import EventType, MatchStatus
+from src.types.enums import MatchStatus
 
 SYNC_TTL = float(settings.tunable("DUCKDB_SYNC_TTL"))
 
@@ -529,93 +529,30 @@ def _event_filters(
     return where, params
 
 
-def _joined_matches(
-    base: str, year: int, where: List[str], params: List[Any], order: str, limit: int
-) -> List[Model]:
+def get_completed_matches(year: int, fields: Tuple[str, ...]) -> List[Model]:
+    """A season's completed matches holding only ``fields`` (every other
+    field None): the filtered match boards rank on the fields their rules
+    read (``src.site.records.RULE_FIELDS``), then read whole rows of the
+    ranked matches with ``get_matches_by_key``. No board rule is written
+    here (R4.1)."""
     model, orm = SPECS["matches"]
-    cols = columns(orm)
-    sql = (
-        f"SELECT m.* FROM {_source(base, 'matches', year)} AS m "
-        f"JOIN {_source(base, 'events', year)} AS e ON m.event = e.key "
-        f"WHERE {' AND '.join(where)} ORDER BY {order} LIMIT {int(limit)}"
-    )
+    cols = [c for c in columns(orm) if c[0] in fields]
+    picked = ", ".join(f'"{c[0]}"' for c in cols)
+    sql = f'SELECT {picked} FROM {_source(_sync(), "matches", year)} WHERE "status" = ?'
     cursor = _connection().cursor()
-    if not _execute_read(cursor, sql, params):
+    if not _execute_read(cursor, sql, [MatchStatus.COMPLETED.value]):
         return []
     names = [d[0] for d in cursor.description]
     return [from_row(model, cols, dict(zip(names, row))) for row in cursor.fetchall()]
 
 
-# Offseason events are ingested at week 9 (read_tba.py); the site's week filter
-# labels it "Offseason".
-OFFSEASON_WEEK = 9
-
-
-def _noteworthy_filters(
-    year: int,
-    country: Optional[str],
-    state: Optional[str],
-    district: Optional[str],
-    elim: Optional[bool],
-    week: Optional[int],
-) -> Tuple[List[str], List[Any]]:
-    """WHERE clauses for the noteworthy-match leaderboards.
-
-    Offseason games often run modified rules, so their scores stay off the
-    season leaderboards ("All" and weeks 1-8). They appear only when the
-    Offseason week is requested, on a leaderboard of their own.
-    """
-    where = ["m.year = ?", "m.status = ?"]
-    params: List[Any] = [year, MatchStatus.COMPLETED.value]
-    if week != OFFSEASON_WEEK:
-        where.append("e.type != ?")
-        params.append(EventType.OFFSEASON.value)
-    e_where, e_params = _event_filters(country, state, district)
-    where += e_where
-    params += e_params
-    if elim is not None:
-        where.append("m.elim = ?")
-        params.append(elim)
-    if week is not None:
-        where.append("e.week = ?")
-        params.append(week)
-    return where, params
-
-
-def get_noteworthy_matches(
-    year: int,
-    country: Optional[str],
-    state: Optional[str],
-    district: Optional[str],
-    elim: Optional[bool],
-    week: Optional[int],
-) -> Dict[str, List[Match]]:
-    where, params = _noteworthy_filters(year, country, state, district, elim, week)
-
-    red = "m.red_score" if year < 2016 else "m.red_no_foul"
-    blue = "m.blue_score" if year < 2016 else "m.blue_no_foul"
-
-    base = _sync()
-
-    def top(order: str) -> List[Match]:
-        return _joined_matches(base, year, where, params, order, 30)  # type: ignore
-
-    out: Dict[str, List[Match]] = {
-        "high_score": top(f"greatest({red}, {blue}) DESC, m.time ASC"),
-        "combined_score": top(f"({red} + {blue}) DESC, m.time ASC"),
-        "losing_score": top("least(m.red_score, m.blue_score) DESC, m.time ASC"),
-    }
-    if year >= 2016:
-        out["high_auto_score"] = top(
-            "greatest(m.red_auto, m.blue_auto) DESC, m.time ASC"
-        )
-        out["high_teleop_score"] = top(
-            "greatest(m.red_teleop, m.blue_teleop) DESC, m.time ASC"
-        )
-        out["high_endgame_score"] = top(
-            "greatest(m.red_endgame, m.blue_endgame) DESC, m.time ASC"
-        )
-    return out
+def get_matches_by_key(year: int, keys: List[str]) -> List[Model]:
+    """Whole rows of one season's matches named by ``keys``."""
+    if not keys:
+        return []
+    model, orm = SPECS["matches"]
+    where = [f'"key" IN ({", ".join("?" for _ in keys)})']
+    return _query(model, orm, _source(_sync(), "matches", year), where, list(keys))
 
 
 def get_upcoming_matches(

@@ -102,6 +102,8 @@ def season_source(y: int):
             red_1=254, red_2=1678, blue_1=6238, blue_2=118, red_dq="",
             red_surrogate="", blue_dq="", blue_surrogate="", red_score=100,
             blue_score=90, red_no_foul=95, blue_no_foul=85, time=events[ev].time + 10,
+            # The EPA replay predicts every match (stubbed here, so given).
+            epa_win_prob=0.6, epa_winner=MatchWinner.RED,
         )
         for ev in events
     }
