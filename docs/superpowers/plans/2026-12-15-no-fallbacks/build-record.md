@@ -54,3 +54,22 @@ ship log in the primary checkout's `docs/superpowers/rig/deploy/ship-logs/`.
   `"domains": []`). The bucket is private: no r2.dev address, no custom domain.
 - Fake corrected: `CloudflareModel` answers a PUT with the size as a string and the etag, a
   DELETE with `{key}`; the writes moved from BELIEVED to SEEN. D: 164 tests OK.
+
+### Step 10: the archive copied (F12.5)
+
+- Tue 12-15 01:25 PT, `make archive-copy`: `site_static: copied 194 file(s); builds.json
+  written (4 build(s))`.
+- Tue 12-15 01:26 PT, `make archive-compare`: `archive-compare: both archives hold the same 4
+  build(s)`, exit 0.
+
+### Step 11: the location tables remade (F11.1)
+
+- Tue 12-15 01:26 PT, `python3 backend/scripts/make_location_tables.py --live` with
+  `TBA_AUTH_KEY` set: `2026: 341 California teams, 340 of 362 events placed`; `2027: 350
+  California teams, 216 of 228 events placed`.
+- The 2027 table gained two teams placed by the city TBA gives: 12476 (Clovis) `norcal`, 7335
+  (Sunnyvale) `norcal`. The 2026 table is unchanged; the evidence files were refreshed and
+  gained `tba-teams.json` for each season.
+- B: `1 failed, 756 passed`; the one failure is `test_counts_equal_their_pins` (counts
+  `kept` 12, `baseline` 55 against the pins 6 and 68), which waits for the coordinator to set
+  the pins.
