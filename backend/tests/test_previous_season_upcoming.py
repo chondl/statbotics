@@ -166,6 +166,89 @@ def test_once_the_window_has_closed_the_previous_season_is_not_read(bucket, monk
     assert keys(bucket, PATHS[0]) == []
 
 
+def _site_reads(bucket):
+    """Objects read besides the index, in order."""
+    return [name for name, _ in bucket.downloads if name != MANIFEST_OBJECT]
+
+
+@pytest.mark.parametrize("first", ["current", "trailing"])
+def test_on_a_fresh_bucket_either_season_publishes_first(bucket, trailing_open, first):
+    """No ordering rule: a season whose events list is not published yet has
+    published no match, so the other season's publish reads nothing of it and
+    goes on. Neither waits on the other."""
+    curr = lambda: storage.write_objs(curr_objs(), None, deepcopy(TEAMS))  # noqa: E731
+    prev = lambda: tp.trailing_publish(PREV, prev_objs(), deepcopy(TEAMS))  # noqa: E731
+    steps = [curr, prev] if first == "current" else [prev, curr]
+    steps[0]()
+    if first == "current":
+        assert keys(bucket, PATHS[0]) == []  # 2026 has no events list yet
+    steps[1]()
+    assert keys(bucket, PATHS[0]) == [f"{PREV}isios_qm1", f"{PREV}isios_qm2"]
+
+
+def test_a_stopped_publish_leaves_the_other_season_free_and_succeeds_when_run_again(
+    bucket, trailing_open
+):
+    tp.trailing_publish(PREV, prev_objs(), deepcopy(TEAMS))
+    storage.write_objs(curr_objs(), None, deepcopy(TEAMS))
+    bad = manifest(bucket).blobs[f"event/{PREV}isios"]
+    down = [True]
+
+    def refuse(blob):
+        if down[0] and blob.name == bad:
+            raise RuntimeError("store down")
+
+    bucket.before_download.append(refuse)
+    with pytest.raises(RuntimeError):
+        with failures.run("cycle-current"):
+            storage.write_objs(curr_objs(), None, deepcopy(TEAMS))
+    # The trailing season reads only the current season's files: it publishes.
+    changed = prev_objs()
+    changed[4][f"{PREV}isios_qm2"].epa_red_score_pred = 99.0
+    tp.trailing_publish(PREV, changed, deepcopy(TEAMS))
+    assert keys(bucket, PATHS[1])[0] == f"{PREV}isios_qm2"
+    # The next run of the current season, with the store back, publishes.
+    down[0] = False
+    storage.write_objs(curr_objs(), None, deepcopy(TEAMS))
+    assert keys(bucket, PATHS[0]) == [f"{PREV}isios_qm1", f"{PREV}isios_qm2"]
+
+
+def test_the_window_opening_adds_the_previous_season_to_the_current_publish(
+    bucket, monkeypatch
+):
+    monkeypatch.setattr(trailing, "trailing_window_open", lambda now=None: False)
+    storage.write_objs(curr_objs(), None, deepcopy(TEAMS))
+    assert keys(bucket, PATHS[0]) == []
+    monkeypatch.setattr(trailing, "trailing_window_open", lambda now=None: True)
+    tp.trailing_publish(PREV, prev_objs(), deepcopy(TEAMS))
+    storage.write_objs(curr_objs(), None, deepcopy(TEAMS))
+    assert keys(bucket, PATHS[0]) == [f"{PREV}isios_qm1", f"{PREV}isios_qm2"]
+
+
+def test_the_merge_adds_one_read_and_one_per_previous_season_event_in_play(
+    bucket, trailing_open
+):
+    """Point 5: with the window open, a current-season publish reads the
+    previous season's events list and the event file of each of its events
+    that can have upcoming matches; here one, so two reads. The trailing
+    publish reads the current season's events list and, outside its season,
+    no event file."""
+    tp.trailing_publish(PREV, prev_objs(), deepcopy(TEAMS))
+    storage.write_objs(curr_objs(), None, deepcopy(TEAMS))
+    m = manifest(bucket)
+    bucket.downloads.clear()
+    storage.write_objs(curr_objs(), None, deepcopy(TEAMS))
+    merge = [m.blobs[f"events/{PREV}"], m.blobs[f"event/{PREV}isios"]]
+    # After the index write, the live copies' sync reads both live seasons'
+    # events lists, as it did before the merge (site_store._live_events).
+    live_copies = [m.blobs[f"events/{CURR}"], m.blobs[f"events/{PREV}"]]
+    assert _site_reads(bucket) == merge + live_copies
+    bucket.downloads.clear()
+    # Unchanged: no index write, so no live-copy sync; the merge's one read.
+    tp.trailing_publish(PREV, prev_objs(), deepcopy(TEAMS))
+    assert _site_reads(bucket) == [m.blobs[f"events/{CURR}"]]
+
+
 def test_the_index_names_the_previous_season_s_events_not_yet_settled(bucket, trailing_open):
     """The Events page's hint (leftover 5.2): the index every page reads names
     the previous season's events whose window has not ended, with their

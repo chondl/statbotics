@@ -149,6 +149,48 @@ def test_the_derived_breakdown_columns_have_percentiles_over_the_season_teams(mo
         }
 
 
+def _empty_season(year):
+    from src.db.models import Year as YearModel
+
+    return (YearModel(year=year), {}, {}, {}, {}, {})
+
+
+def test_a_season_with_no_season_team_has_derived_percentiles_as_its_others(monkeypatch):
+    """With no season team yet, every season figure is None (agg.py). The
+    derived columns' percentiles are the same all-None objects the other
+    columns' are, under the same keys' rule; nothing partial."""
+    from src.breakdown import derived_breakdown
+
+    # The season's score means from the rehearsal (the EPA start divides by
+    # them); its only event an offseason one, so no season team.
+    monkeypatch.setattr(constants, "CURR_YEAR", Y + 1)
+    full = rehearsal_season()
+    means = process_year_avg(deepcopy(full[0]), list(full[4].values()))
+    only = with_offseason_event((means, {}, {}, {}, {}, {}), [254, 1678], [118, 148])
+    objs = process_year_epa(process_year_wins(only), {})
+    year = objs[0]
+    assert year.epa_99p is None
+    percentiles = year.to_dict()["percentiles"]
+    nothing = {"p99": None, "p90": None, "p75": None, "p25": None}
+    assert percentiles["auto_points"] == nothing
+    for name in derived_breakdown[Y]:
+        assert percentiles[name] == nothing
+
+
+def test_the_current_season_before_its_first_event_reads_as_today(monkeypatch):
+    """2027 has no derived columns: ``Year.to_dict()``, what the year route
+    and the Teams list read, has exactly the keys it had before the column."""
+    objs = processed(_empty_season(Y + 1), monkeypatch, curr=Y + 1)
+    year = objs[0]
+    assert year.derived_percentiles is None
+    as_built = year.to_dict()
+    year.derived_percentiles = {}
+    assert year.to_dict() == as_built
+    assert set(as_built["percentiles"]) == {
+        "total_points", "auto_points", "teleop_points", "endgame_points", "rp_1", "rp_2", "rp_3",
+    }
+
+
 def test_the_current_season_s_list_changes_only_by_the_offseason_teams_rows(monkeypatch):
     import src.site.team_year as site_team_year
 

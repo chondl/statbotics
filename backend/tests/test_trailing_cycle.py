@@ -578,6 +578,9 @@ def assert_retired(bucket, rendered_paths) -> Manifest:
     m = stored(bucket)
     assert m.trailing_year is None
     assert m.trailing_windows == {}
+    for path in storage.UPCOMING_PATHS.values():
+        if path in m.blobs:
+            assert decode(bucket.objects[m.blobs[path]]) == []
     assert [
         k for k in m.blobs
         if tp.year_from_path(k) == Y and not k.startswith("parquet/")
@@ -595,8 +598,17 @@ def test_close_retires_year(pipe, bucket, monkeypatch, capsys):
     # Stale hist blobs from before the trailing window (the incident).
     bucket.put(historical_key(HIST_EPOCH, f"events/{Y}"), b"stale")
     bootstrap_open(monkeypatch)
-    # An event still unsettled at the last trailing publish (leftover 5.2).
+    # An event still unsettled at the last trailing publish, and its match
+    # still in the Upcoming files (leftover 5.2): window close removes both.
     storage.update_manifest(lambda m: setattr(m, "trailing_windows", {f"{Y}cc": [1, 2]}))
+    stale = [{"match": {"key": f"{Y}cc_qm9", "year": Y}, "event_name": "Chezy Champs"}]
+    storage._publish(
+        tp.plan_uploads(
+            {p: storage.compress(stale) for p in storage.UPCOMING_PATHS.values()},
+            stored(bucket),
+            "",
+        )
+    )
     pipe.source = make_source(casj_score=150)
     pipe.tba_calls.clear()
     pipe.load_teams_calls.clear()

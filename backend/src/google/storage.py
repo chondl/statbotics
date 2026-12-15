@@ -282,7 +282,21 @@ def _publish(
     error raised: the cycle stops before the index (F1.1). Only versioned
     objects are written: no unversioned copy of a logical path."""
     bucket = _bucket()
+    upload_plan(plan, bucket)
 
+    # manifest is written last so readers always resolve a complete blob set
+    def apply(manifest: Manifest) -> None:
+        plan.apply(manifest)
+        if mutate is not None:
+            mutate(manifest)
+
+    return update_manifest(apply, bucket)
+
+
+def upload_plan(plan: UploadPlan, bucket: Any = None) -> None:
+    """The plan's objects, before any manifest write names them; an object
+    that cannot be written is recorded ``write-failed`` and its error raised."""
+    bucket = bucket or _bucket()
     jobs: List[Any] = [(versioned, data, IMMUTABLE_CACHE) for versioned, data in plan.uploads.items()]
     if jobs:
         with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as executor:
@@ -293,14 +307,6 @@ def _publish(
                 raise e.error
         failures.count("files_written", len(jobs))
         failures.count("bytes_written", sum(len(data) for _, data, _ in jobs))
-
-    # manifest is written last so readers always resolve a complete blob set
-    def apply(manifest: Manifest) -> None:
-        plan.apply(manifest)
-        if mutate is not None:
-            mutate(manifest)
-
-    return update_manifest(apply, bucket)
 
 
 def _fold_parquet(
@@ -520,6 +526,19 @@ def upcoming_files(
     others = other_season_upcoming(prev, other_year, now_s)
     return list(UPCOMING_PATHS.values()), lambda: {
         UPCOMING_PATHS[m]: rows for m, rows in render_upcoming(objs, now_s, others).items()
+    }
+
+
+def current_season_upcoming(prev: Optional[Manifest]) -> Dict[str, bytes]:
+    """The four Upcoming files with the current season's matches alone, read
+    from its published files: window close writes them, so no match of the
+    retired season stays in them until the current season's next publish."""
+    now_s = time.time()
+    others = other_season_upcoming(prev, constants.CURR_YEAR, now_s)
+    no_own = (None, {}, {}, {}, {}, {})
+    return {
+        UPCOMING_PATHS[m]: compress(rows)
+        for m, rows in render_upcoming(no_own, now_s, others).items()
     }
 
 
