@@ -192,6 +192,7 @@ ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_
 ROLL_CMD = $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
   --update-env-vars "$(ROLL_ENV)"
 ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
+ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
 UPLOAD_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
   && cd $(FRONTEND_DIR) && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
@@ -222,7 +223,9 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # Sentry and keeps its exit code (a report Sentry refuses is printed only).
 #
 # First part, which stops at the first failed step: settings-check (the live
-# service holds every setting it must; read-only), build-api, export-site,
+# service holds every setting it must; read-only), archive-check (each build
+# archive's builds.json reads; an archive without its list stops the ship
+# before anything is built or written), build-api, export-site,
 # upload-tool (fetches wrangler), roll, upload. Both halves are built before
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
@@ -249,6 +252,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n -- "$$@" || failed="$$failed $$n"; }; \
 	  first() { [ -z "$$failed" ] && step "$$@"; }; \
 	  first settings-check $(SETTINGS_CHECK); \
+	  first archive-check $(ARCHIVE_CHECK_CMD); \
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
@@ -607,8 +611,13 @@ private-bucket-check: ## Test that the server's R2 key can write the private buc
 
 # ------------------------------ BUILD ARCHIVE ---------------------------------
 # F12.5: the coordinator copies SITE_ARCHIVE to SITE_ARCHIVE_ALSO once before
-# the seeing ship; archive-compare shows both hold the same builds.
-.PHONY: archive-copy archive-compare
+# the seeing ship; archive-compare shows both hold the same builds. Every target
+# that reads an archive's builds.json fails when it is absent; archive-init is
+# the one step that starts a list, in a new archive (DEPLOY.md §10).
+.PHONY: archive-init archive-copy archive-compare
+archive-init: ## Start a new, empty build archive at SITE_ARCHIVE (an empty builds.json); refuses an archive holding a list or any build file
+	$(SITE_STATIC) init --archive $(SITE_ARCHIVE)
+
 archive-copy: ## Copy every build file and builds.json from SITE_ARCHIVE to SITE_ARCHIVE_ALSO (safe to rerun)
 	@test -n "$(SITE_ARCHIVE_ALSO)" || { echo "ERROR: SITE_ARCHIVE_ALSO is empty in ship.env; there is no second archive" >&2; exit 1; }
 	$(SITE_STATIC) copy --from $(SITE_ARCHIVE) --to $(SITE_ARCHIVE_ALSO)

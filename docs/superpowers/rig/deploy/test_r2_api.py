@@ -60,6 +60,15 @@ class RecordedCalls(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError):
             api("b", op).get("k")
 
+    def test_a_404_other_than_an_absent_key_raises(self):
+        # Only code 10007 means "no such object"; an absent bucket (10006) is a wrong address.
+        line = "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/b/objects/k"
+        for body in (b'{"success": false, "errors": [{"code": 10006, "message": "The specified bucket does not exist."}]}',
+                     b"<html>not found</html>"):
+            op = RecordedOpener(extra={line: (404, {}, body)})
+            with self.assertRaises(r2_api.R2Error):
+                api("b", op).get("k")
+
     def test_bucket_exists_reads_the_bucket_s_answer(self):
         op = RecordedOpener("bucket-site.json", "bucket-private-absent.json")
         self.assertTrue(api("statbotics-site", op).bucket_exists())

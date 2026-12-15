@@ -31,6 +31,8 @@ SEEN, from the real systems:
 - The data address refuses Python's default user agent (Sat 12-12).
 
 BELIEVED, from documentation, not yet seen here:
+- An object's GET in an absent bucket answers 404 with code 10006, as the bucket's own GET
+  does (seen); r2_api.get reads only code 10007 as an absent object.
 - A bucket POST answers 200 with the new bucket (Cloudflare's v4 reference; the real POST
   succeeded Tue 12-15, its body was not kept).
 - Sentry's envelope endpoint answers 200 with `{"id": …}` and 429 when it refuses;
