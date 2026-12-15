@@ -478,7 +478,9 @@ the others the service keeps from before (`--list service`, read by the ship's
 sets them: `DUCKDB_SYNC_TTL` (30 s), `TBA_CACHE_DIR` (`/tmp/tba-cache`),
 `REFRESH_TBA` (empty; `1` bypasses the TBA cache manifest, as `make
 reprocess-year REFRESH_TBA=1` does), `SENTRY_ERRORS_PER_DAY` (10, the route-error
-cap) and `PUBLISH_READ_RETRY_S` (`5,10,20`).
+cap), `SENTRY_ERRORS_PER_RUN` (20, the most Sentry errors one run of the failure
+record sends; past it, log lines and one error saying how many were held) and
+`PUBLISH_READ_RETRY_S` (`5,10,20`).
 
 First-time stand-up order (`deploy.sh all`): `apis → bucket → secrets → images →
 backend → seed → scheduler → dns-pp → dns-legacy`. The `sql` step no longer

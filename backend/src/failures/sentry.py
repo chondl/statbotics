@@ -5,7 +5,8 @@ given), ``log`` one Sentry log line. Both build the event here, remove what
 must not leave the server (``scrub``), and hand it to ``SENDER``, which tests
 replace (fixture ``sentry_sent``). ``route_error`` caps an uncaught error at
 ``SENTRY_ERRORS_PER_DAY`` errors a day for each distinct error in this
-process; past the cap it is a log line.
+process; past the cap it is a log line. A run of the failure record sends at
+most ``SENTRY_ERRORS_PER_RUN`` errors (``src/failures``, ``Run``).
 
 ``init`` starts ``sentry-sdk`` with the release's commit, no personal data and
 no frame variables; with ``SENTRY_DSN`` empty (local runs, tests) it starts
@@ -164,14 +165,18 @@ def error(
     source: Optional[str] = None,
     kind: Optional[str] = None,
     subject: Optional[str] = None,
+    extra: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """One Sentry error with the traceback of ``exc`` when given."""
+    """One Sentry error with the traceback of ``exc`` when given; ``extra``
+    (counts, subjects, never error text) goes with it."""
     event: Dict[str, Any] = {"level": "error"}
     if exc is not None:
         event = dict(event_from_exception(exc, _OPTIONS)[0])
     event["message"] = message
     event["release"] = settings.required("RELEASE_COMMIT")
     event["tags"] = _tags(source, kind, subject)
+    if extra is not None:
+        event["extra"] = extra
     _send(before_send(event))
 
 
@@ -207,6 +212,16 @@ def _top_frame(exc: BaseException) -> str:
         return ""
     f = frames[-1]
     return f"{f.filename}:{f.name}:{f.lineno}"
+
+
+def fault_of(exc: Optional[BaseException]) -> str:
+    """One fault's name: the error's type and the function and line it was
+    raised at, never its text. Empty without an error."""
+    if exc is None:
+        return ""
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = "" if not frames else f" at {frames[-1].name}:{frames[-1].lineno}"
+    return f"{type(exc).__name__}{where}"
 
 
 def mark_reported(exc: BaseException) -> None:

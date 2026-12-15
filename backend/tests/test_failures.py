@@ -690,6 +690,78 @@ def test_an_escaping_exception_is_one_sentry_error(private, clock, sentry_sent):
     assert event["exception"]["values"][-1]["type"] == "ValueError"
 
 
+def _render_every_team(teams, broken):
+    """A publish's renders through ``storage.Rendered``: the builder raises
+    for each team in ``broken`` (one fault, the same line)."""
+    from src.google.storage import Rendered
+
+    def build(n):
+        if n in broken:
+            raise KeyError("team_years")
+        return {"team": n}
+
+    rendered = Rendered(None)
+    for n in teams:
+        rendered.one(f"team/{n}", lambda n=n: build(n))
+    return rendered
+
+
+def test_one_renderer_fault_met_by_every_team_is_one_sentry_error_with_its_count_and_a_sample(
+    private, clock, sentry_sent, failures_seen
+):
+    """Failing-ship review, finding 2: each file stays recorded (so each is
+    built again and visible), but the fault is one Sentry error a cycle; each
+    file is a log line."""
+    teams = list(range(1, 3001))
+    with failures.run("cycle-current", long=True):
+        rendered = _render_every_team(teams, set(teams))
+    assert len(rendered.failed) == 3000
+    assert sum(1 for s, w, k, _ in failures_seen if w == "fail" and k == "render-failed") == 3000
+    assert len(stored(private, "cycle-current")["failures"]) == 3000
+    errors = [e for e in sentry_sent if e.get("type") != "log"]
+    [error] = errors
+    assert error["tags"] == {"source": "cycle-current", "kind": "render-failed"}
+    assert error["extra"] == {"count": 3000, "sample": [f"team/{n}" for n in range(1, 6)]}
+    assert "x3000 (KeyError at build:" in error["message"]
+    assert error["exception"]["values"][-1]["type"] == "KeyError"
+    assert len(sentry_sent) - 1 == 3000  # one log line per file
+
+    # The next cycle meets the same fault: every file is standing, log lines only.
+    sentry_sent.clear()
+    clock.move(minutes=5)
+    with failures.run("cycle-current", long=True):
+        _render_every_team(teams, set(teams))
+    assert all(e.get("type") == "log" for e in sentry_sent)
+
+
+def test_one_file_that_cannot_be_built_is_one_sentry_error_naming_it(private, clock, sentry_sent):
+    with failures.run("cycle-current", long=True):
+        _render_every_team([1, 2], {2})
+    [error] = [e for e in sentry_sent if e.get("type") != "log"]
+    assert error["tags"] == {"source": "cycle-current", "kind": "render-failed", "subject": "team/2"}
+    assert error["message"] == "cycle-current: render-failed team/2"
+
+
+def test_a_run_sends_at_most_sentry_errors_per_run_errors_then_one_saying_how_many_were_held(
+    private, clock, sentry_sent, monkeypatch
+):
+    monkeypatch.setenv("SENTRY_ERRORS_PER_RUN", "3")
+    with pytest.raises(ValueError):
+        with failures.run("cycle-current", long=True) as run:
+            for n in range(6):
+                run.fail("write-failed", f"event/2027ca{n}")
+            raise ValueError("stopped")
+    errors = [e for e in sentry_sent if e.get("type") != "log"]
+    assert [e["tags"].get("subject") for e in errors] == [
+        "event/2027ca0", "event/2027ca1", "event/2027ca2", None
+    ]
+    assert errors[-1]["message"] == (
+        "cycle-current: 4 more errors not sent (SENTRY_ERRORS_PER_RUN); see the log lines"
+    )
+    # The three held write failures and the run's own error are log lines.
+    assert len([e for e in sentry_sent if e.get("type") == "log"]) == 4
+
+
 def test_a_source_found_newly_late_is_one_sentry_error_and_none_the_next_time_it_is_asked(
     private, clock, sentry_sent
 ):

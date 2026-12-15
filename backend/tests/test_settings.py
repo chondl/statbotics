@@ -137,6 +137,7 @@ def test_tunables_take_their_listed_defaults(monkeypatch):
         "REFRESH_TBA": "",
         "PUBLISH_READ_RETRY_S": "5,10,20",
         "SENTRY_ERRORS_PER_DAY": "10",
+        "SENTRY_ERRORS_PER_RUN": "20",
     }
     for prod in ("True", "False"):
         monkeypatch.setenv("PROD", prod)

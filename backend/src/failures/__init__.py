@@ -78,6 +78,14 @@ RETAIN = timedelta(days=7)
 # An ``_alerted.json`` entry still failing has its time moved at most this
 # often, so the failure check does not write the object at every call.
 ALERT_REFRESH = timedelta(days=1)
+# Failures of these kinds first recorded in one run are one Sentry error per
+# fault (error type and the line it was raised at), carrying their count and
+# a sample of their subjects, sent at the run's end; each is also a log line.
+# One renderer fault met by every team's file is then one error, not one per
+# file (F13.2).
+GROUPED_KINDS = ("render-failed",)
+# Subjects a grouped error names.
+GROUP_SAMPLE = 5
 
 _sleep: Callable[[float], None] = time.sleep
 _monotonic: Callable[[], float] = time.monotonic
@@ -404,6 +412,11 @@ class Run:
         self.change_seen: Dict[str, str] = {}
         self._stored: Optional[Set[Tuple[str, Optional[str]]]] = None
         self._sent: Set[Tuple[str, Optional[str]]] = set()
+        # (kind, fault) -> the first error, the count and a sample of subjects.
+        self._groups: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        # Sentry errors this run sent, and those held back past its limit.
+        self._errors_sent = 0
+        self._errors_held = 0
 
     def _add(self, entries: Dict[Tuple[str, Optional[str]], Dict[str, Any]], kind: str, subject: Optional[str]) -> None:
         at = iso(now())
@@ -444,7 +457,60 @@ class Run:
         if self._repeat(kind, subject):
             sentry.log(message, source=self.source, kind=kind, subject=subject)
             return
-        sentry.error(exc, message, source=self.source, kind=kind, subject=subject)
+        if kind in GROUPED_KINDS:
+            sentry.log(message, source=self.source, kind=kind, subject=subject)
+            group = self._groups.setdefault(
+                (kind, sentry.fault_of(exc)), {"exc": exc, "count": 0, "sample": []}
+            )
+            group["count"] += 1
+            if len(group["sample"]) < GROUP_SAMPLE:
+                group["sample"].append(subject)
+            return
+        self._error(exc, message, kind, subject)
+
+    def _limit(self) -> bool:
+        """Whether this run has sent its SENTRY_ERRORS_PER_RUN errors; one
+        more is then counted as held back."""
+        from src import settings
+
+        if self._errors_sent < int(settings.tunable("SENTRY_ERRORS_PER_RUN")):
+            self._errors_sent += 1
+            return False
+        self._errors_held += 1
+        return True
+
+    def _error(
+        self,
+        exc: Optional[BaseException],
+        message: str,
+        kind: str,
+        subject: Optional[str],
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """A Sentry error, or past the run's limit a log line."""
+        if self._limit():
+            sentry.log(message, source=self.source, kind=kind, subject=subject)
+            return
+        sentry.error(exc, message, source=self.source, kind=kind, subject=subject, extra=extra)
+
+    def _send_held(self) -> None:
+        """At the run's end: one error per group of failures, then, when the
+        run's limit held errors back, one error saying how many."""
+        groups, self._groups = self._groups, {}
+        for (kind, fault), group in groups.items():
+            count, sample = group["count"], group["sample"]
+            subject = sample[0] if count == 1 else None
+            message = f"{self.source}: {kind} " + (
+                str(sample[0]) if count == 1 else f"x{count} ({fault}): {', '.join(map(str, sample))}"
+            )
+            self._error(group["exc"], message, kind, subject, extra={"count": count, "sample": sample})
+        if self._errors_held:
+            held, self._errors_held = self._errors_held, 0
+            sentry.error(
+                None,
+                f"{self.source}: {held} more errors not sent (SENTRY_ERRORS_PER_RUN); see the log lines",
+                source=self.source,
+            )
 
     def fail(self, kind: str, subject: Optional[str] = None) -> None:
         _check(kind, KINDS_FAILURE, subject)
@@ -480,7 +546,7 @@ class Run:
         _observe(self.source, "fail", "run-failed", subject)
         self._add(self.failures, "run-failed", subject)
         self.failed = True
-        if self._repeat("run-failed", subject):
+        if self._repeat("run-failed", subject) or self._limit():
             sentry.mark_reported(exc)
             message = f"{self.source}: run-failed" + ("" if subject is None else f" {subject}")
             sentry.log(f"{message}: {type(exc).__name__}", source=self.source, kind="run-failed", subject=subject)
@@ -556,6 +622,7 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         _local.run = None
         try:
             r._escaped(exc)
+            r._send_held()
             r._write_end(normal=False)
         except Exception as record_error:
             # The record could not be read or written. The run's own error
@@ -563,10 +630,12 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
             # already reported; the record's error is in the log and chained
             # to it.
             traceback.print_exc()
+            r._send_held()
             sentry.route_error(exc, source=source, kind="run-failed", subject=r._escaped_subject())
             raise exc from record_error
         raise
     _local.run = None
+    r._send_held()
     _unwritable_on_error(lambda: r._write_end(normal=True))
 
 

@@ -543,7 +543,12 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   entry of `_alerted.json`, is kept for `RETAIN` (7 days) after it was last
   seen, beyond its visibility, so a fault met only at the hourly probe or
   once a cycle is still one Sentry error; the failure check and `/info`
-  judge by visibility alone. An error no route catches goes through
+  judge by visibility alone. `render-failed` stays recorded per file, but the
+  new ones of one run are one Sentry error per fault (error type and the line
+  it was raised at), sent at the run's end with their count and five sample
+  paths; each file is a log line. One run sends at most
+  `SENTRY_ERRORS_PER_RUN` (20) Sentry errors; past it, log lines, and at the
+  run's end one error saying how many were held back. An error no route catches goes through
   `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
   and top frame per process (the text is left out, so a varying text cannot
   make every call new). Every event loses its request (but
