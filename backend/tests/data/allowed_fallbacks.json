@@ -52,6 +52,14 @@
 {"status": "baseline", "file": "backend/src/utils/alru_cache.py", "function": "alru_cache.decorator.update_cache_and_return", "snippet": "except KeyError:", "kind": "handler"},
 {"status": "baseline", "file": "backend/src/utils/decorators.py", "function": "async_fail_gracefully_plural.wrapper", "snippet": "except Exception as e:", "kind": "handler"},
 {"status": "baseline", "file": "backend/src/utils/decorators.py", "function": "async_fail_gracefully_singular.wrapper", "snippet": "except Exception as e:", "kind": "handler"},
+<<<<<<< HEAD
+=======
+{"status": "baseline", "file": "docs/superpowers/rig/deploy/check_prepared.py", "function": "event_window", "snippet": "except (TypeError, ValueError):", "kind": "handler"},
+{"status": "baseline", "file": "docs/superpowers/rig/deploy/check_prepared.py", "function": "http_get", "snippet": "except (urllib.error.URLError, TimeoutError) as e:", "kind": "handler"},
+{"status": "kept", "file": "docs/superpowers/rig/deploy/sentry_report.py", "function": "send", "snippet": "except (urllib.error.URLError, OSError, ValueError) as e:", "kind": "handler", "condition": "F13.4: Sentry refuses, fails or times out on a report from the rig, a ship step or a workflow", "visible": "the line `sentry: not sent: <reason>` in the ship log or the run's output; the step's own exit code and the ship's last line are unchanged", "test": "docs/superpowers/rig/deploy/test_sentry_report.py::test_a_send_that_times_out_is_printed", "decided_in": "docs/superpowers/specs/2026-12-11-no-fallbacks-design-requirements.md#f13-errors-go-to-sentry"},
+{"status": "baseline", "file": "docs/superpowers/rig/deploy/ship_check.py", "function": "evaluate", "snippet": "except Exception:", "kind": "handler"},
+{"status": "baseline", "file": "docs/superpowers/rig/deploy/ship_check.py", "function": "http_get_bytes", "snippet": "except (urllib.error.URLError, TimeoutError):", "kind": "handler"},
+>>>>>>> build/nf-u6a
 {"status": "baseline", "file": "docs/superpowers/rig/deploy/site_route.py", "function": "<module>", "snippet": "ZONE_NAME = os.environ.get(\"CF_ZONE_NAME\", \"popcornpenguins.com\")", "kind": "env"},
 {"status": "baseline", "file": "docs/superpowers/rig/deploy/site_route.py", "function": "call", "snippet": "except Exception:", "kind": "handler"},
 {"status": "baseline", "file": "docs/superpowers/rig/deploy/site_route.py", "function": "call", "snippet": "except urllib.error.HTTPError as e:", "kind": "handler"},
