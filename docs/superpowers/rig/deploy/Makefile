@@ -179,7 +179,15 @@ require-ship:
 BUILD_API_CMD = $(GC) builds submit --tag $(IMAGE_API) --timeout=1200 $(BACKEND_DIR)
 SETTINGS_CHECK = python3 $(RIG_DIR)/settings_check.py --service $(API_SERVICE) --region $(REGION) \
   --project $(PROJECT_ID) --backend-dir $(BACKEND_DIR)
-EXPORT_CMD = cd $(FRONTEND_DIR) && BACKEND_URL=https://$(API_DOMAIN)/v3/site \
+# The export step first installs the site's packages from the lockfile: yarn
+# compares node_modules/.yarn-integrity with yarn.lock and installs only when
+# they differ (an up-to-date checkout costs a tenth of a second and no
+# request), so a checkout pulled after a package was added ships without a
+# hand-run `yarn install`. Its cache folder is its own, not yarn's shared
+# default (DEPLOY.md §1).
+SHIP_YARN_CACHE ?= $(HOME)/.cache/statbotics-ship-yarn
+EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interactive \
+  --cache-folder $(SHIP_YARN_CACHE) && BACKEND_URL=https://$(API_DOMAIN)/v3/site \
   BUCKET_URL=https://$(DATA_DOMAIN) PROD=True RELEASE_COMMIT=$(RELEASE) \
   SENTRY_DSN=$(SENTRY_DSN_PAGES) SENTRY_REPORT_SHARE=$(SENTRY_REPORT_SHARE) \
   NODE_OPTIONS=--max_old_space_size=3072 yarn export

@@ -159,12 +159,20 @@ If you find yourself reasoning toward a shortcut — because the change is small
 because a build seems redundant, because you already know which service is
 affected — that is precisely the situation this rule exists for. Run `make ship`.
 
-Prereqs: `gcloud` auth (chondl@gmail.com), ADC present, `node` and `yarn`
-with `frontend/node_modules` installed (`yarn install`), and
+Prereqs: `gcloud` auth (chondl@gmail.com), ADC present, `node` and `yarn`, and
 `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` and
 `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` in the environment (§9) for the
 upload, the build archive and the private bucket; the ship check inside
 `make ship` also needs `playwright-cli`.
+
+The ship's export step installs the site's packages itself: it runs
+`yarn install --frozen-lockfile` in `frontend/` before `yarn export`, which
+installs only when `frontend/node_modules` does not match `frontend/yarn.lock`
+and stops the ship (before the roll) when the lockfile is out of date. That
+install uses its own cache folder, the Makefile variable `SHIP_YARN_CACHE`
+(default `~/.cache/statbotics-ship-yarn`), not yarn's shared cache, which can
+be corrupt on a machine shared with other work. Set it on the command line
+(`make ship SHIP_YARN_CACHE=/some/folder`) to put the cache elsewhere.
 
 ## 2. MANDATORY pre-deploy checklist
 

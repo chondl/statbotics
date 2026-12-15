@@ -190,6 +190,38 @@ class Ship(MakeCase):
         self.assertTrue([r for r in self.services.mirror.requests if r[0] == "/v3/data/failures" and "since" in r[1]])
         self.assertIn("failures/_started.json", self.services.cloudflare.buckets["statbotics-private"])
 
+    def test_the_export_step_installs_the_site_s_packages_from_the_lockfile_first(self):
+        """Seeing-ship review, finding 1: the ship ran `yarn export` only, so a
+        checkout whose node_modules predated a new package stopped at the
+        export. The install is yarn's own check against the lockfile, a no-op
+        when node_modules matches it, with a cache folder of its own."""
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        install = self.index("yarn", "install")
+        export = self.index("yarn", "export")
+        self.assertLess(install, export)
+        args = self.calls("yarn")[0]["args"]
+        self.assertEqual(args[0], "install")
+        for flag in ("--frozen-lockfile", "--non-interactive"):
+            self.assertIn(flag, args)
+        cache = args[args.index("--cache-folder") + 1]
+        self.assertTrue(os.path.isabs(cache), cache)
+        self.assertNotIn(cache.rstrip("/"), (os.path.expanduser("~/.cache/yarn"), "/usr/local/share/.cache/yarn"))
+
+    def test_the_install_s_cache_folder_is_a_setting(self):
+        rc, out, err = self.make("ship", f"SHIP_YARN_CACHE={self.tmp}/yarn-cache")
+        self.assertEqual(rc, 0, out + err)
+        args = self.calls("yarn")[0]["args"]
+        self.assertEqual(args[args.index("--cache-folder") + 1], f"{self.tmp}/yarn-cache")
+
+    def test_an_install_that_fails_stops_the_ship_at_the_export_before_the_roll(self):
+        self.answer("yarn", ["install"], "error Your lockfile needs to be updated\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (export-site)")
+        self.assertFalse([c for c in self.calls("yarn") if "export" in c["args"]])
+        self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
+
     def test_the_roll_s_update_env_vars_names_equal_list_roll_and_keep_every_other_setting(self):
         rc, out, err = self.passing_ship()
         self.assertEqual(rc, 0, out + err)
