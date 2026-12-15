@@ -276,7 +276,8 @@ one process.
 
 **Test hook** (step 0, kept working by U1): `failures.OBSERVED: list[tuple[str, str, str | None, str | None]]`
 receives `(source, "start", None, None)` at every run's entry (joined runs included) and
-`(source, "fail" | "note" | "clear", kind, subject)` on every call; the conftest fixture
+`(source, "fail" | "note" | "clear", kind, subject)` on every call (an exception escaping a run
+appears as `(source, "fail", "run-failed", str(season) or None)`); the conftest fixture
 `failures_seen` returns it emptied per test. Units other than U1 assert on this list and never
 on the stored objects.
 
