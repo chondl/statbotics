@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""The rig's client for Cloudflare R2, through Cloudflare's object interface (interfaces 2).
+
+It authenticates with the Cloudflare token the ship already holds
+(`POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`, account `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID`);
+each missing variable fails naming it. Standard library only.
+
+    python3 r2_api.py --probe BUCKET          # put, read, list and delete calibration/probe.json,
+                                              # printing each answer's status and headers
+    python3 r2_api.py --ensure-bucket BUCKET  # create the bucket if absent; prints exists or created
+
+Calls (Cloudflare's v4 interface, seen in testdata/r2/ on Mon 12-14):
+GET/PUT/DELETE  /accounts/{a}/r2/buckets/{b}/objects/{key, percent-encoded}
+GET             /accounts/{a}/r2/buckets/{b}/objects?prefix=…&per_page=…&cursor=…
+GET, POST       /accounts/{a}/r2/buckets/{b}, /accounts/{a}/r2/buckets
+"""
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+
+API = "https://api.cloudflare.com/client/v4"
+TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"
+ACCOUNT_VAR = "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
+USER_AGENT = "statbotics-rig/1 (r2_api)"
+PER_PAGE = 1000
+PROBE_KEY = "calibration/probe.json"
+
+
+class R2Error(Exception):
+    """Cloudflare answered something other than success."""
+
+
+def need(name):
+    """The value of a required environment variable; exits naming it when unset or empty."""
+    if name not in os.environ or not os.environ[name]:
+        sys.exit(f"r2_api: {name} is not set")
+    return os.environ[name]
+
+
+def from_environment(bucket, api=API):
+    return R2Api(bucket, need(TOKEN_VAR), need(ACCOUNT_VAR), api=api)
+
+
+class R2Api:
+    def __init__(self, bucket, token, account, opener=urllib.request.urlopen, timeout_s=30, api=API):
+        self.bucket = bucket
+        self.token = token
+        self.account = account
+        self.opener = opener
+        self.timeout_s = timeout_s
+        self.api = api.rstrip("/")
+        self.per_page = PER_PAGE
+
+    # ------------------------------------------------------------------ plumbing
+    def _url(self, path, query=None):
+        url = f"{self.api}/accounts/{self.account}/r2/buckets{path}"
+        return url + ("?" + urllib.parse.urlencode(query) if query else "")
+
+    def _object_url(self, key):
+        return self._url(f"/{self.bucket}/objects/" + urllib.parse.quote(key, safe=""))
+
+    def call(self, method, url, data=None, content_type=None):
+        """(status, headers, body) of one request; raises urllib.error.HTTPError on 4xx/5xx."""
+        req = urllib.request.Request(url, data=data, method=method)
+        req.add_header("Authorization", f"Bearer {self.token}")
+        req.add_header("User-Agent", USER_AGENT)
+        if content_type:
+            req.add_header("Content-Type", content_type)
+        with self.opener(req, timeout=self.timeout_s) as resp:
+            return resp.status, dict(resp.headers.items()), resp.read()
+
+    @staticmethod
+    def _result(body, what):
+        answer = json.loads(body)
+        if not answer.get("success"):
+            raise R2Error(f"{what}: Cloudflare answered {answer.get('errors')}")
+        return answer
+
+    # ------------------------------------------------------------------ objects
+    def get(self, key):
+        """The object's bytes, or None when it does not exist."""
+        try:
+            return self.call("GET", self._object_url(key))[2]
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+
+    def put(self, key, data, content_type="application/json"):
+        self._result(self.call("PUT", self._object_url(key), data, content_type)[2], f"put {key}")
+
+    def delete(self, key):
+        self._result(self.call("DELETE", self._object_url(key))[2], f"delete {key}")
+
+    def list(self, prefix):
+        keys, cursor = [], None
+        while True:
+            query = {"prefix": prefix, "per_page": self.per_page}
+            if cursor:
+                query["cursor"] = cursor
+            answer = self._result(self.call("GET", self._url(f"/{self.bucket}/objects", query))[2],
+                                  f"list {prefix}")
+            keys += [o["key"] for o in answer["result"]]
+            info = answer.get("result_info") or {}
+            if not info.get("is_truncated"):
+                return keys
+            cursor = info["cursor"]
+
+    def put_many(self, items, workers=8):
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for _ in pool.map(lambda kv: self.put(kv[0], kv[1], "application/octet-stream"), items):
+                pass
+
+    # ------------------------------------------------------------------ the bucket
+    def bucket_exists(self):
+        try:
+            self._result(self.call("GET", self._url(f"/{self.bucket}"))[2], f"bucket {self.bucket}")
+            return True
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return False
+            raise
+
+    def create_bucket(self):
+        """Create the bucket: no public address and no domain (neither is set at creation)."""
+        body = json.dumps({"name": self.bucket}).encode()
+        self._result(self.call("POST", self._url(""), body, "application/json")[2], f"create {self.bucket}")
+
+
+def probe(api, out=print):
+    """Put, read, list and delete PROBE_KEY; print each answer's status and headers only."""
+    steps = [
+        ("PUT", api._object_url(PROBE_KEY), json.dumps({"probe": 1}).encode(), "application/json"),
+        ("GET", api._object_url(PROBE_KEY), None, None),
+        ("GET", api._url(f"/{api.bucket}/objects", {"prefix": "calibration/"}), None, None),
+        ("DELETE", api._object_url(PROBE_KEY), None, None),
+    ]
+    for method, url, data, ctype in steps:
+        status, headers, _ = api.call(method, url, data, ctype)
+        out(f"{method} {url.split('/r2/buckets', 1)[1]} -> {status}")
+        for k in sorted(headers):
+            out(f"  {k.lower()}: {headers[k]}")
+
+
+def ensure_bucket(api, out=print):
+    if api.bucket_exists():
+        out(f"private-bucket: {api.bucket} exists")
+    else:
+        api.create_bucket()
+        out(f"private-bucket: {api.bucket} created")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    group = ap.add_mutually_exclusive_group(required=True)
+    group.add_argument("--probe", metavar="BUCKET")
+    group.add_argument("--ensure-bucket", metavar="BUCKET")
+    ap.add_argument("--api", default=API, help=argparse.SUPPRESS)  # tests point it at a local fake
+    a = ap.parse_args(argv)
+    if a.probe:
+        probe(from_environment(a.probe, a.api))
+    else:
+        ensure_bucket(from_environment(a.ensure_bucket, a.api))
+
+
+if __name__ == "__main__":
+    main()
