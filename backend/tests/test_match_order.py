@@ -9,8 +9,11 @@ The rule, as invariants:
    then match number from 2023, double elimination).
 2. A match's place in the season's order (``Match.time``) is TBA's scheduled
    ``time`` where that time lies inside the event's frame and after the
-   match before it in that order; any other match is placed one second after
-   the match before it. So no match leaves its event's frame or its season.
+   match before it in that order (time, then key); a match TBA gives no
+   time keeps the time the mirror has always given it on the same terms;
+   any other match is placed one second after the match before it. So no
+   match leaves its event's frame or its season, and an event whose order
+   is unchanged keeps its times.
 3. The frame: the event's dates widened by three days, inside its season's
    year (TBA's dates themselves are wrong by up to 2.3 days at 2019nyli2).
 4. The season's order is total: time, then match key.
@@ -31,6 +34,7 @@ number at all but four events, by one mistyped match each):
 
 import calendar
 import copy
+import json
 from datetime import datetime
 
 import pytest
@@ -44,7 +48,7 @@ from src.data.epa.main import process_year as process_year_epa
 from src.data.utils import create_objs
 from src.db.models import Event, Match
 from src.types.enums import CompLevel
-from tests.fake_tba import FakeTBA, load
+from tests.fake_tba import DATA, FakeTBA, load
 
 ALHU = "2025alhu"
 
@@ -55,6 +59,7 @@ def day(s: str) -> int:
 
 START = day("2025-03-12")
 END = day("2025-03-15")
+S10, E10 = day("2010-03-11"), day("2010-03-13")
 
 
 def m(key, level, set_number, match_number, time):
@@ -115,13 +120,95 @@ def test_a_time_outside_the_frame_or_the_season_is_not_used():
     assert p.overridden() == {"outside the dates": 2, "untimed": 1}
 
 
-def test_an_event_without_times_is_placed_from_its_start_and_noted_by_nothing():
-    """Seasons before 2014: TBA has no times. The matches are placed from
-    the event's first day in schedule order; nothing was overridden."""
-    ms = [m("qf1m1", "qf", 1, 1, None), m("qm2", "qm", 1, 2, None), m("qm1", "qm", 1, 1, None)]
-    p = read_tba.match_times(ms, 2025, START, END)
-    assert p.times == {"qm1": START, "qm2": START + 1, "qf1m1": START + 2}
+def test_an_event_without_times_keeps_the_times_it_always_had_and_is_noted_by_nothing():
+    """Seasons before 2014: TBA has no times. The matches keep the times the
+    mirror has always given them (the event's first day plus the round's
+    offset, set and match), as those are in schedule order; nothing was
+    overridden."""
+    ms = [m("qf1m1", "qf", 1, 1, None), m("qm2", "qm", 1, 2, None), m("qm1", "qm", 1, 1, None),
+          m("f1m2", "f", 1, 2, None), m("f1m1", "f", 1, 1, None)]
+    p = read_tba.match_times(ms, 2010, S10, E10)
+    assert p.times == {"qm1": S10 + 1, "qm2": S10 + 2, "qf1m1": S10 + 311,
+                       "f1m1": S10 + 501, "f1m2": S10 + 502}
+    assert p.times == legacy_times(ms, S10)
     assert p.overridden() == {}
+
+
+def test_a_best_of_three_round_without_times_is_reordered_match_then_set():
+    """The times the mirror always gave a best-of-three round TBA did not
+    time put it set by set (qf1m2 before qf2m1); the schedule plays it match
+    by match. Those matches are reordered, so their times change: the cost of
+    the rule at nearly every event before 2014."""
+    ms = [m("qm1", "qm", 1, 1, None), m("qf1m1", "qf", 1, 1, None), m("qf1m2", "qf", 1, 2, None),
+          m("qf2m1", "qf", 2, 1, None), m("qf2m2", "qf", 2, 2, None)]
+    p = read_tba.match_times(ms, 2010, S10, E10)
+    assert order(p.times) == ["qm1", "qf1m1", "qf2m1", "qf1m2", "qf2m2"]
+    assert (p.times["qm1"], p.times["qf1m1"], p.times["qf2m1"]) == (S10 + 1, S10 + 311, S10 + 321)
+    assert p.times["qf1m2"] == S10 + 322 and p.overridden() == {}
+
+
+def test_an_equal_time_with_a_later_key_is_after_the_match_before_it():
+    """2017flwp's sf1m4 and sf1m5 carry sf1m3's time: in the season's order
+    (time, then key) each is after the one before it, so the times stay."""
+    ms = [m("sf1m3", "sf", 1, 3, START + 100), m("sf1m4", "sf", 1, 4, START + 100),
+          m("sf1m5", "sf", 1, 5, START + 100)]
+    assert read_tba.match_times(ms, 2025, START, END).times == {k: START + 100 for k in ("sf1m3", "sf1m4", "sf1m5")}
+
+
+# Production's placement before the schedule rule (cph-staging 016b9624), the
+# times the pipeline's stored matches hold: TBA's time, or, for a match without
+# one, its round's base (the latest TBA time of an earlier round, else the
+# event's start) plus the round's offset, set and match.
+def legacy_times(ms, event_time):
+    rounds = {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}
+    latest = [event_time] * 5
+    for x in ms:
+        if isinstance(x.get("time"), int):
+            latest[rounds[x["comp_level"]]] = max(latest[rounds[x["comp_level"]]], x["time"])
+    base = {lv: max(latest[:r] or [event_time]) for lv, r in rounds.items()}
+    offset = {"qm": lambda s, n: n, "ef": lambda s, n: 200 + 10 * s + n, "qf": lambda s, n: 300 + 10 * s + n,
+              "sf": lambda s, n: 400 + 10 * s + n, "f": lambda s, n: 500 + n}
+    return {x["key"]: x["time"] or base[x["comp_level"]] + offset[x["comp_level"]](x["set_number"], x["match_number"])
+            for x in ms}
+
+
+def _recorded_events():
+    """Every recorded matches answer in tests/data/tba with its event's dates."""
+    dates = {"2006nh": ("2006-03-02", "2006-03-04"), "2019isde3": ("2019-03-11", "2019-03-12"),
+             "2024micmp2": ("2024-04-04", "2024-04-06"), "2024lake": ("2024-04-03", "2024-04-06")}
+    root = DATA / "event"
+    for listing in sorted((DATA / "events").glob("*.json")):
+        for e in json.loads(listing.read_text()):
+            dates.setdefault(e["key"], (e["start_date"], e["end_date"]))
+    for detail in sorted(root.glob("*.json")):
+        e = json.loads(detail.read_text())
+        dates.setdefault(e["key"], (e["start_date"], e["end_date"]))
+    for key in sorted(p.name for p in root.iterdir() if p.is_dir()):
+        for path in (f"event/{key}/matches", f"event/{key}/matches/simple"):
+            if (DATA / f"{path}.json").exists():
+                yield key, dates[key], load(path)
+                break
+
+
+def test_an_event_whose_order_is_unchanged_keeps_its_times():
+    """Over every recorded event: the rule changes an event's times only where
+    it changes the event's order (time, then key) from the times the mirror
+    gave before it. So reprocessing a season whose order is unchanged
+    publishes the same bytes and does not advance its year epoch. The same
+    count over the pipeline's whole TBA cache (2,716 events) and its stored
+    matches of 2006, 2010 and 2012 was zero (open items, "Match order")."""
+    seen = changed = 0
+    for key, (start, end), ms in _recorded_events():
+        ms = [x for x in ms if x.get("comp_level") in read_tba._ROUND_ORDER]
+        if not ms:
+            continue
+        year, s, e = int(key[:4]), day(start), day(end)
+        old, new = legacy_times(ms, s), read_tba.match_times(ms, year, s, e).times
+        seen += 1
+        if old != new:
+            changed += 1
+            assert order(old) != order(new), key
+    assert seen >= 30 and changed >= 4  # 2006nh, 2019isde3, 2024micmp2, 2025alhu are reordered
 
 
 def test_the_frame_is_the_dates_widened_by_three_days_inside_the_year():
@@ -163,6 +250,20 @@ def test_real_events_keep_the_schedule_s_order_inside_their_frame(monkeypatch, t
         # The replayed qm13 is rated in its slot, between qm12 and qm14.
         keys = [d["key"] for d in by_time]
         assert keys.index("2024lake_qm12") < keys.index("2024lake_qm13") < keys.index("2024lake_qm14")
+
+
+def test_a_match_of_a_shape_the_reader_cannot_read_does_not_stop_its_event(monkeypatch, tmp_path, failures_seen):
+    """A match with no alliances and no key, set or match number is left out
+    and named (``tba-unreadable``); the event's other matches are read."""
+    from src import failures
+
+    good = [x for x in load(f"event/{ALHU}/matches") if x["key"] == f"{ALHU}_qm81"]
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    fake.answer(f"event/{ALHU}/matches", good + [{"comp_level": "qm"}, {"comp_level": "qm", "alliances": None}])
+    with failures.run("tick"):
+        dicts, _ = read_tba.get_event_matches(2025, ALHU, START, cache=False, end_time=END)
+    assert [d["key"] for d in dicts] == [f"{ALHU}_qm81"]
+    assert ("tick", "fail", "tba-unreadable", ALHU) in [s[:4] for s in failures_seen]
 
 
 # --------------------------------------------- 2025alhu through the pipeline

@@ -218,8 +218,13 @@ def test_the_root_claude_md_says_how_to_check_that_the_mirror_runs_well():
     m = re.search(r"^### Checking that the mirror runs well\s*$(.*?)(?=^#|\Z)", operating, re.M | re.S)
     assert m, "no paragraph 'Checking that the mirror runs well' under 'Deploying & operating'"
     paragraph = _flat(m.group(1))
-    for note in run_lines.TRENDS + failures.API_TRENDS:
+    for note in run_lines.TRENDS + failures.API_TRENDS + ("match-times-placed", "health-check-noted"):
         assert f"`{note}`" in paragraph, note
+    from src.data.invariants_event import INVARIANTS
+
+    assert "match_order" in [check.__name__ for check in INVARIANTS]
+    for named in ("`health-check-failed`", "`match_order`", "`MATCH TIMES PLACED`"):
+        assert named in paragraph, named
     for command in ("make failure-check", "make info", "make sentry-recent", "make runs",
                     "make sentry-recent-logs", "make api-latency"):
         assert f"`{command}" in paragraph, command

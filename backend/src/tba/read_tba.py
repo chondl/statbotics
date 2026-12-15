@@ -476,6 +476,39 @@ def schedule_key(
     return (_ROUND_ORDER[comp_level],) + inner + (key,)
 
 
+# The seconds the mirror has always added, per round, to place a match TBA
+# gives no time: qualification matches by number, then each playoff round
+# after a gap, by set then match. Kept so that a season whose order the
+# schedule rule leaves alone keeps its times (and its published bytes).
+_GIVEN_OFFSET = {"qm": 0, "ef": 200, "qf": 300, "sf": 400, "f": 500}
+
+
+def _untimed_bases(members: List[Dict[str, Any]], event_time: int) -> Dict[str, int]:
+    """Per round, what a match TBA gives no time has always been placed after:
+    the event's latest TBA time of an earlier round, or the event's start."""
+    latest = [event_time] * len(_ROUND_ORDER)
+    for m in members:
+        t = m.get("time")
+        if isinstance(t, int) and not isinstance(t, bool):
+            rank = _ROUND_ORDER[m["comp_level"]]
+            latest[rank] = max(latest[rank], t)
+    return {level: max(latest[:rank] or [event_time]) for level, rank in _ROUND_ORDER.items()}
+
+
+def _given_time(m: Dict[str, Any], bases: Dict[str, int]) -> Optional[int]:
+    """The time the mirror has always given a match TBA gives no time (``None``
+    for a match TBA times): its round's base plus the round's offset, the set
+    and the match (finals: the match alone)."""
+    if m.get("time"):
+        return None
+    level = m["comp_level"]
+    if level == "qm":
+        return bases[level] + m["match_number"]
+    if level == "f":
+        return bases[level] + _GIVEN_OFFSET[level] + m["match_number"]
+    return bases[level] + _GIVEN_OFFSET[level] + 10 * m["set_number"] + m["match_number"]
+
+
 @attr.s(auto_attribs=True, frozen=True)
 class Placement:
     """Each match's time in the season's order, by key, and how many of TBA's
@@ -504,10 +537,14 @@ def match_times(
     the season's order, which the EPA replay rates in and every reader lists
     by. The order within the event is the schedule's (``schedule_key``),
     whatever the times say. A match keeps TBA's scheduled ``time`` when it
-    lies in the frame (``match_frame``) and after the match before it;
-    any other match is placed one second after the match before it, the
-    first from the event's first day. So no match leaves its event's frame
-    or its season. TBA's times go wrong in blocks: 2025alhu's qualification
+    lies in the frame (``match_frame``) and after the match before it in the
+    season's order (time, then key: an equal time with a later key is
+    after); a match TBA gives no time keeps the time the mirror has always
+    given it (``_given_time``) on the same terms; any other match is placed
+    one second after the match before it. So no match leaves its event's
+    frame or its season, and an event whose order the rule leaves as it was
+    keeps its times, so a season reprocessed with the same order publishes
+    the same bytes. TBA's times go wrong in blocks: 2025alhu's qualification
     matches 59 to 81 keep Saturday times though played Friday evening,
     2024micmp2's playoffs carry Friday times, 2019isde3's qualification
     matches are twelve hours late, 2006nh's playoffs are timed in 1900,
@@ -527,12 +564,22 @@ def match_times(
 
     timed = [m["time"] for m in members if usable(m.get("time"))]
     prev = min([min(max(event_time, first), last)] + timed) - 1
+    prev_key = ""
+    bases = _untimed_bases(members, event_time)
     times: Dict[str, int] = {}
     untimed = outside = out_of_order = 0
+
+    def after(t: int, key: str) -> bool:
+        return t > prev or (t == prev and key > prev_key)
+
     for m in members:
         t = m.get("time")
-        if usable(t) and t > prev:
+        given = _given_time(m, bases)
+        if usable(t) and after(t, m["key"]):
             prev = t
+        elif given is not None and given <= last and after(given, m["key"]):
+            prev = given
+            untimed += 1
         else:
             prev += 1
             if usable(t):
@@ -541,6 +588,7 @@ def match_times(
                 outside += 1
             else:
                 untimed += 1
+        prev_key = m["key"]
         times[m["key"]] = prev
     # An event TBA gives no time at all (every season before 2014) is placed,
     # not overridden.
@@ -581,7 +629,10 @@ def get_event_matches(
 
     now_ts = int(datetime.now().timestamp())
     unreadable = False
-    placement = match_times(matches, year, event_time, end_time)
+    # A match of a shape this code cannot read is left out here as below (a
+    # failure naming the event), so it cannot stop the event's read.
+    readable = [match for match in matches if _match_teams(match) is not None]
+    placement = match_times(readable, year, event_time, end_time)
     _note_placement(event, placement)
     times = placement.times
 

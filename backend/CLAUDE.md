@@ -910,9 +910,15 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   2022 (best of three), by set then match number from 2023 (double
   elimination; `sf9m2` replays `sf9m1`). A match keeps TBA's scheduled `time`
   when it lies in the event's frame (`match_frame`: its dates widened by three
-  days, inside its season's year) and after the match before it; any other
-  is placed a second after the match before it, the first from the event's
-  first day. TBA's `time` is typed by people and goes wrong in blocks
+  days, inside its season's year) and after the match before it in the
+  season's order (an equal time with a later key is after); a match TBA
+  gives no time keeps, on the same terms, the time the mirror has always
+  given it (`_given_time`: its round's base plus 200-500 by round, ten per
+  set, one per match); any other is placed a second after the match before
+  it. So an event whose order is unchanged keeps its times and a reprocess
+  of its season publishes the same bytes; best-of-three rounds TBA did not
+  time (nearly every event before 2014) were placed set by set and are
+  reordered match by match, so their times change. TBA's `time` is typed by people and goes wrong in blocks
   (2025alhu's qm59-81 keep Saturday times though played Friday evening,
   2024micmp2's playoffs carry Friday times, 2019isde3's qualifications are 12
   hours late, 2006nh's playoffs are timed in 1900, which put them before every
