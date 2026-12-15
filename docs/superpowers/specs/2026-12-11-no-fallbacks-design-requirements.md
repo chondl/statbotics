@@ -162,7 +162,8 @@ The pipeline and its runs:
   trailing cycle and the sweep skip.
 - A **snapshot** is a cycle's saved objects, which the next partial cycle starts from.
   **Windows** are the date ranges, in a season-wide file, during which its events are
-  **unsettled** (from start until 48 hours after the end). A past season's files sit under an
+  **unsettled** (from start until 48 hours after the end); after its window an event is
+  **settled** ([F14](#f14-settled-events)). A past season's files sit under an
   **epoch**, named in the index by `hist_epoch`.
 - A cycle writes prepared files and the index, then the **follow-on files** (the two home
   files, the live copies, the icon files), then the snapshot.
@@ -690,6 +691,32 @@ at one moment on Fri 12-11. `make schedule` corrects them and `make resume-cron`
 them, both before the seeing
 ship, and the coordinator runs the ship check and check-prepared read-only before it, fixing
 what they report; the blob collection's fix ships in the seeing ship.
+
+### F14. Settled events
+
+A designed degradation, decided by the owner on Tue 2026-12-15. Off-season events are
+entered at TBA by their own volunteers: playoffs may never be entered, a robot that played in
+another's place may be on no alliance, a match may have no time. The mirror records the best
+data it can, and once an event is settled goes with that data, and shows it without an error.
+
+- **F14.1** A settled event that played is Completed, whatever its playoff results; an event
+  that played no match keeps its status. Before it settles nothing changes. The rule is
+  applied at the end of every cycle's ingest (`settle` in `backend/src/data/tba.py`), so every
+  reader of the status agrees, and a partial cycle that passes an event over completes it too.
+  A visitor sees the event as Completed: no "Ongoing" line in the event lists, no Win Event,
+  and the tabs its matches call for.
+- **F14.2** The mirror computes what the same data allows. A robot that played a playoff match
+  in another's place, which the alliance list does not name, is on the alliance of the side it
+  played on. A match TBA gives no time is placed after the event's latest timed match of an
+  earlier round, so the EPA replay rates the playoffs after the qualifications.
+- **F14.3** What cannot be known is a note, not a failure: a team in a playoff match on no
+  alliance at a settled off-season event (a placeholder robot, or an alliance missing from
+  TBA's list) is the note `health-check-noted` naming the event, in the failure record and
+  Sentry's logs, never counted. At an in-season event, and before an off-season event settles,
+  it fails the health check as before.
+- **F14.4** An event still Ongoing once it has settled fails `live_event_past_end_not_completed`
+  (the mirror's own mistake). An in-season event still Ongoing a day after its end fails it as
+  before; an off-season one is judged once it settles.
 
 ## Part 2: stopping new ones
 

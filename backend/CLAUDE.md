@@ -609,9 +609,31 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   `invalid_time_zone` (a zone that is set and is not an IANA zone; an event
   with no zone uses the UTC date by design). A failing check logs
   `HEALTH FAIL invariant …` and records `health-check-failed` with the season
-  in its cycle's run; a check that raises fails the run. `make
+  in its cycle's run; a check that raises fails the run. A check may also
+  note events (`InvariantResult.noted`): `HEALTH NOTE invariant …` and the
+  note `health-check-noted` per event, never counted. `make
   health-check-live` (`scripts/check_health.py`) runs every check read-only
   over the live seasons' snapshots in production.
+- **Settled events** (owner decision Tue 2026-12-15, requirements F14). Once an
+  event is settled (`freshness.is_settled`: its unsettled window has ended), an
+  Ongoing event is Completed, whatever its playoffs; an event that played no
+  match keeps its status. `settle_events` in `src/data/tba.py` applies it at
+  the end of every `process_year` ingest, to the event and its team events, so
+  a partial cycle that passes an event over completes it too. Off-season
+  events need it: TBA may never get their playoffs (2026catstd and six others
+  had none; 2026kylou, 2026rsr and 2026wvrox have matches never filled in).
+  The checks follow it: `live_event_past_end_not_completed` fails for any
+  event still Ongoing once settled, and for an in-season one a day after its
+  end; `playoff_team_without_alliance` notes, not fails, a settled off-season
+  event whose playoff team no alliance can be found for.
+- **A robot TBA's alliance list does not name** that played a playoff match in
+  another's place (no `backup` at 2026isios and 2026sunshow) is on the alliance
+  of the side it played on (`apply_to_team_events`); a placeholder robot
+  (9970-9999) is on none.
+- **A match TBA gives no time** is placed after the event's latest timed match
+  of an earlier round (`read_tba.untimed_bases`), not from the event's start:
+  2026miwyo's finals, untimed, otherwise came before its qualifications, so the
+  EPA replay rated them first and `epa_pre_elim_mismatch` failed.
 
 ## Gotchas met while shipping community round 1 (Fri 2026-12-11)
 
