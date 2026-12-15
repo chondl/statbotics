@@ -2,8 +2,8 @@
 #
 # Codifies the deterministic steps to build, deploy, and rebuild data on the
 # staging mirror (PRIMARY domain statbotics.popcornpenguins.com; the legacy
-# statbotics.iterativerefinement.com 301s there, while its api-/blobs-
-# hostnames stay up for legacy clients) so they don't have to be remembered
+# statbotics.iterativerefinement.com 301s there, while its api- hostname
+# stays up for legacy clients) so they don't have to be remembered
 # or re-derived. Wraps deploy.sh for build/deploy and adds targeted
 # data-rebuild + operational targets.
 #
@@ -20,7 +20,7 @@
 #  THERE IS EXACTLY ONE WAY TO DEPLOY:  make ship
 # ============================================================================
 #  Do not hand-roll `gcloud builds submit` / `gcloud run deploy`. Do not build
-#  or deploy one service "because only the backend changed". Do not reach for
+#  or deploy one half "because only the backend changed". Do not reach for
 #  build-api/deploy-api/ship-site directly — they are GUARDED and refuse to
 #  run without ALLOW_PARTIAL=1 (see require-ship below).
 #
@@ -44,7 +44,7 @@
 #   make failure-check             # is every scheduled source running and not failing?
 #   make reprocess-curr-year       # re-ingest current year (picks up new offseason events)
 #   make reprocess-year YEAR=2025  # re-ingest one past year (process+parquet+site blobs under its year epoch)
-#   make verify-trailing YEAR=2026 EVENT=2026mmr  # trailing state + one event's page vs API (read-only)
+#   make verify-trailing YEAR=2026 EVENT=2026mmr  # trailing state + one event's file vs API (read-only)
 #   make verify-event EVENT=2026iri
 #   make smoke
 
@@ -62,15 +62,11 @@ PROJECT_ID   ?= statbotics-staging
 REGION       ?= us-central1
 AR_REPO      ?= statbotics
 API_SERVICE  ?= statbotics-api
-# The frontend service keeps its historical `-pp` suffix (born as the
-# popcornpenguins mirror; the old `statbotics-web` was deleted 2026-08-29).
-WEB_SERVICE  ?= statbotics-web-pp
 BUCKET_NAME  ?= statbotics-staging-site
 # PRIMARY domains (zone popcornpenguins.com); the LEGACY_* hostnames on
-# iterativerefinement.com stay up for legacy clients (api/blobs proxy, and
-# the frontend hostname 301s to the primary).
+# iterativerefinement.com stay up for legacy clients (the API proxy, and the
+# site's hostname 301s to the primary).
 API_DOMAIN   ?= api-statbotics.popcornpenguins.com
-BLOB_DOMAIN  ?= blobs-statbotics.popcornpenguins.com
 FRONTEND_DOMAIN ?= statbotics.popcornpenguins.com
 LEGACY_API_DOMAIN      ?= api-statbotics.iterativerefinement.com
 LEGACY_FRONTEND_DOMAIN ?= statbotics.iterativerefinement.com
@@ -110,7 +106,6 @@ FRONTEND_DIR ?= $(DEPLOY_DIR)/frontend
 SMOKE        ?= $(MAIN_DIR)/docs/superpowers/rig/smoke/smoke.py
 
 IMAGE_API    := $(REGION)-docker.pkg.dev/$(PROJECT_ID)/$(AR_REPO)/$(API_SERVICE):latest
-IMAGE_WEB    := $(REGION)-docker.pkg.dev/$(PROJECT_ID)/$(AR_REPO)/$(WEB_SERVICE):latest
 GC           := gcloud --project $(PROJECT_ID)
 API_URL      := https://$(API_DOMAIN)
 
@@ -164,8 +159,8 @@ require-ship:
 	@test -n "$(ALLOW_PARTIAL)" || { \
 	  echo "ERROR: '$(MAKECMDGOALS)' is a PARTIAL deploy step — use 'make ship'."; \
 	  echo ""; \
-	  echo "  make ship   builds ALL images and rolls ALL services (backend +"; \
-	  echo "              frontend), which is the"; \
+	  echo "  make ship   builds the backend image and the site's export, rolls the"; \
+	  echo "              backend and uploads the site, which is the"; \
 	  echo "              only sanctioned way to deploy this mirror. Partial and"; \
 	  echo "              hand-rolled deploys are how production drifts from branch"; \
 	  echo "              history. See DEPLOY.md section 1."; \
@@ -208,33 +203,18 @@ CHECK_PREPARED_CMD = python3 $(RIG_DIR)/check_prepared.py --data-url https://$(D
 SENTRY_RUN = $(SENTRY_REPORT) run --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
 SHIP_LOG_DIR ?= $(RIG_DIR)/ship-logs
 
-.PHONY: build-api build-web
+.PHONY: build-api
 build-api: require-ship check-deploy-src ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Build the backend image
 	$(BUILD_API_CMD)
-
-# BACKEND_URL/BUCKET_URL are inlined into the JS bundle at `next build` time,
-# so the frontend image is domain-specific by construction.
-# RETIRED with community round 1: the site is a static export (`ship-site`), and
-# the frontend in this branch no longer builds as a `next start` server. The old
-# frontend service keeps its last image as the way back (`make site-route-back`).
-build-web: require-ship check-deploy-src ## (retired) Build the old frontend server image
-	@echo "ERROR: build-web is retired; the site ships with 'make ship' as a static export."; exit 1
-	cfg=$$(mktemp).yaml; \
-	printf 'steps:\n  - name: gcr.io/cloud-builders/docker\n    args: [build, --build-arg=BACKEND_URL=https://$(API_DOMAIN)/v3/site, --build-arg=BUCKET_URL=https://$(BLOB_DOMAIN), --build-arg=PROD=True, -t, $(IMAGE_WEB), .]\nimages: [$(IMAGE_WEB)]\noptions: {machineType: E2_HIGHCPU_8}\n' > $$cfg; \
-	cd $(FRONTEND_DIR) && $(GC) builds submit --config=$$cfg --timeout=1800 .; \
-	rm -f $$cfg
 
 # --------------------------------- DEPLOY ------------------------------------
 # Image-only updates: preserve the service's existing env/secrets/resources.
 # NEVER hand-roll `gcloud run deploy` instead of these — a typed-out deploy
 # re-specifies the container and silently drops env vars and secrets that this
 # image-only `services update` preserves.
-.PHONY: deploy-api deploy-web
+.PHONY: deploy-api
 deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Roll the backend service to the latest image, with the release's settings
 	$(ROLL_CMD)
-
-deploy-web: require-ship ## (internal — use `make ship`) Roll the frontend service to the latest image
-	$(GC) run services update $(WEB_SERVICE) --region $(REGION) --image $(IMAGE_WEB)
 
 # THE deploy path (interfaces 7.2, DEPLOY.md §1). One recipe; its whole output
 # goes to a new ship log, ship-logs/<UTC time>-<commit 12>.log. Each step runs
@@ -426,11 +406,10 @@ resume-cron: ## Resume the five scheduled jobs and delete the pause window
 # follow a season rollover without edits.
 CURR_YEAR := $(shell sed -n 's/^CURR_YEAR = //p' $(MAIN_DIR)/backend/src/constants.py)
 
-smoke: ## Run the smoke suite against the mirror
-	python3 $(SMOKE) --base-url $(API_URL) --data-url $(API_URL) \
-	  --gcs https://storage.googleapis.com --bucket $(BUCKET_NAME) --year $${YEAR:-$(CURR_YEAR)}
+smoke: ## Run the smoke suite against the mirror: the server, the public API, and the prepared files through the index
+	python3 $(SMOKE) --base-url $(API_URL) --data-url https://$(DATA_DOMAIN) --year $${YEAR:-$(CURR_YEAR)}
 
-verify-web: ## Primary frontend/API + legacy API expect 200; legacy frontend expects a 301 to the primary
+verify-web: ## Primary site/API + legacy API expect 200; legacy site expects a 301 to the primary
 	@for u in https://$(FRONTEND_DOMAIN)/ https://$(API_DOMAIN)/v3/year/$(CURR_YEAR) https://$(LEGACY_API_DOMAIN)/v3/year/$(CURR_YEAR); do \
 	  code=$$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$$u"); \
 	  echo "  $$u -> $$code (want 200)"; \
@@ -453,12 +432,13 @@ pipeline-logs: ## Pipeline stdout (e.g. '2027 Write Snapshot', WARNING lines) fr
 	  --freshness=$${MIN:-20}m --limit $${N:-200} --format='value(timestamp,textPayload)' | sort
 
 # Trailing-year refresh (DATA-REFRESH.md §3, §5). verify-trailing is
-# read-only: the manifest and site blobs from the blob domain, the event and
-# its matches from the API; it exits non-zero when the event page and the API
+# read-only: the index and the prepared files from the data address, the event
+# and its matches from the API; it exits non-zero when a file is missing at the
+# data address (there is no second address), the event file and the API
 # disagree, the event is missing from events/YEAR, or an EXPECT_* differs.
 .PHONY: verify-trailing pipeline-errors manifest-backup
-verify-trailing: ## Trailing state + one event's page vs API. Usage: make verify-trailing YEAR=2026 EVENT=2026mmr [EXPECT_TEAMS=32 EXPECT_MATCHES=40]
-	python3 $(MAIN_DIR)/docs/superpowers/rig/verify/trailing.py --bucket-url https://$(BLOB_DOMAIN) --api-url $(API_URL) --year $${YEAR:-2026} --event $${EVENT:-2026mmr} $(if $(EXPECT_TEAMS),--expect-teams $(EXPECT_TEAMS)) $(if $(EXPECT_MATCHES),--expect-matches $(EXPECT_MATCHES))
+verify-trailing: ## Trailing state + one event's file vs API. Usage: make verify-trailing YEAR=2026 EVENT=2026mmr [EXPECT_TEAMS=32 EXPECT_MATCHES=40]
+	python3 $(MAIN_DIR)/docs/superpowers/rig/verify/trailing.py --data-url https://$(DATA_DOMAIN) --api-url $(API_URL) --year $${YEAR:-2026} --event $${EVENT:-2026mmr} $(if $(EXPECT_TEAMS),--expect-teams $(EXPECT_TEAMS)) $(if $(EXPECT_MATCHES),--expect-matches $(EXPECT_MATCHES))
 
 pipeline-errors: ## Backend stderr Tracebacks and gunicorn WORKER TIMEOUTs from the last MIN (default 20) minutes
 	$(GC) logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="$(API_SERVICE)" AND logName:"stderr" AND (Traceback OR "WORKER TIMEOUT")' --freshness=$${MIN:-20}m --limit $${N:-200} --format='value(timestamp,textPayload)' | sort
@@ -501,7 +481,7 @@ bill-services: ## Gross spend per service over the window. Usage: make bill-serv
 	@$(BQ) 'SELECT service.description AS service, ROUND(SUM(cost),2) AS gross, ROUND(SUM(cost)/COUNT(DISTINCT DATE(usage_start_time)),3) AS per_day FROM `$(BILLING_TABLE)` $(BILL_WINDOW) GROUP BY service HAVING gross > 0 ORDER BY gross DESC'
 
 # ------------------------- ARTIFACT REGISTRY CLEANUP -------------------------
-# Every `make ship` pushes a new statbotics-api + statbotics-web-pp image and moves
+# Every `make ship` pushes a new statbotics-api image and moves
 # the `:latest` tag off the previous one, so the repo accumulates untagged
 # versions forever. By 2026-07-30 that was 59 versions / 34.9 GB and $0.11/day
 # — the only cost line that grows monotonically, and the largest recurring one
@@ -509,8 +489,10 @@ bill-services: ## Gross spend per service over the window. Usage: make bill-serv
 #
 # The policy in artifact-cleanup-policy.json deletes untagged versions older
 # than 7 days, with two Keep rules in front of it. Keep beats Delete in
-# Artifact Registry regardless of rule order, so the 5 newest versions of each
-# package and whatever currently carries `:latest` are never eligible.
+# Artifact Registry regardless of rule order, so the 5 newest versions of
+# statbotics-api and whatever currently carries `:latest` are never eligible.
+# The rule no longer keeps versions of the old frontend's package; its images
+# go with the decommissioning. It is live after `make cleanup-policy`.
 #
 # Why that is safe: Cloud Run pins each revision to a DIGEST, and the digest
 # serving traffic is always the one `:latest` resolved to at deploy time — so
@@ -532,6 +514,15 @@ cleanup-policy-dry-run: ## Apply the cleanup policy in dry-run mode (logs what i
 cleanup-policy-show: ## Show the live cleanup policy, dry-run flag, and current repo size
 	@$(AR_CMD) describe $(AR_REPO) --location $(REGION) --format="yaml(cleanupPolicies,cleanupPolicyDryRun,sizeBytes)"
 
+# ------------------------------ DECOMMISSIONING -------------------------------
+# Decommissioning step 9 (DEPLOY.md, "The decommissioning"; requirements F3.8):
+# the unversioned copies in Google's storage, deleted by the list of paths in
+# manifest.json, never by a pattern. DRY_RUN=1 prints the counts and deletes
+# nothing. Run once, by hand, after the blob addresses are retired.
+.PHONY: unversioned-delete
+unversioned-delete: ## Delete the unversioned copies manifest.json lists from Google's storage (decommissioning step 9) [DRY_RUN=1]
+	python3 $(RIG_DIR)/unversioned_delete.py --project $(PROJECT_ID) --bucket $(BUCKET_NAME) $(if $(DRY_RUN),--dry-run)
+
 # --------------------------------- GUARDS / HELP -----------------------------
 .PHONY: require-YEAR require-EVENT help
 require-YEAR:
@@ -541,14 +532,11 @@ require-YEAR:
 # ($(SITE_WORKER): no script, so a request for a file runs and bills no Worker).
 # `make ship` builds the export from DEPLOY_DIR and uploads it; every address
 # whose route points at $(SITE_WORKER) serves the new files at once.
-# `site-route` points an address's Worker route at a Worker: the cutover from
-# the reverse-proxy Worker to the static site, and the way back, are each one
-# run of it. See DEPLOY.md, "Static site".
+# `site-route-show` prints where the site's address points. See DEPLOY.md §10.
 DATA_DOMAIN   ?= data-statbotics.popcornpenguins.com
 PREVIEW_DOMAIN ?= preview-statbotics.popcornpenguins.com
 SITE_DOMAIN   ?= $(FRONTEND_DOMAIN)
 SITE_WORKER   ?= statbotics-site
-PROXY_WORKER  ?= statbotics-proxy
 WRANGLER      ?= npx --yes wrangler@4
 SITE_ROUTE    := python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/site_route.py
 # Carried build files (site_static.py): each ship archives its own `_next/static/`
@@ -559,7 +547,7 @@ SITE_ROUTE    := python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/site_route.py
 # (ship.env; F12.5's three ships move the archive to the private bucket).
 SITE_STATIC   := python3 $(RIG_DIR)/site_static.py
 
-.PHONY: export-site ship-site ship-check site-route site-route-show site-route-back
+.PHONY: export-site ship-site ship-check site-route-show
 export-site: check-deploy-src ## Build the static export of the site into frontend/out, stamped with the release
 	$(EXPORT_CMD)
 
@@ -672,7 +660,9 @@ sentry-test: ## Send one test error from the server (a one-off job) and one from
 # private uv cache.
 TEST_BACKEND  = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/ -q
 TEST_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/*.mjs && yarn -s tsc --noEmit && NEXT_TELEMETRY_DISABLED=1 yarn -s lint
-TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/deploy -p "test_*.py"
+TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/deploy -p "test_*.py" \
+  && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/smoke -p "test_*.py" \
+  && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/verify -p "test_*.py"
 TEST_PAGES    = cd $(MAIN_DIR)/frontend && yarn -s test:pages
 # $(call timed,name,command): run the command in a subshell, print its time, keep its status.
 timed = _s=$$(date +%s); ( $(2) ); _rc=$$?; echo "$(1): $$(( $$(date +%s) - _s )) s$$( [ $$_rc = 0 ] || echo ' (FAILED)' )"; [ $$_rc = 0 ]
@@ -698,14 +688,8 @@ test: ## All four suites; prints each one's time and the total
 	$(call timed,test-pages,$(TEST_PAGES)) || fail=1; \
 	echo "test: $$(( $$(date +%s) - t0 )) s in all$$( [ $$fail = 0 ] || echo ', FAILED' )"; exit $$fail
 
-site-route-show: ## Show which Worker serves the site's address
+site-route-show: ## Show which Worker serves the site's address (read-only; decommissioning step 1)
 	$(SITE_ROUTE) show $(FRONTEND_DOMAIN)
-
-site-route: ## Serve the site's address from the static site (the cutover). Undo with `make site-route-back`
-	$(SITE_ROUTE) point $(FRONTEND_DOMAIN) $(SITE_WORKER)
-
-site-route-back: ## Serve the site's address from the reverse-proxy Worker and the old frontend service again
-	$(SITE_ROUTE) point $(FRONTEND_DOMAIN) $(PROXY_WORKER)
 
 require-EVENT:
 	@test -n "$(EVENT)" || { echo "ERROR: set EVENT=<key>, e.g. make $(MAKECMDGOALS) EVENT=2026iri"; exit 1; }

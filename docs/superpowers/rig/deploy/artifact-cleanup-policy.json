@@ -3,7 +3,7 @@
     "name": "keep-minimum-versions",
     "action": {"type": "Keep"},
     "mostRecentVersions": {
-      "packageNamePrefixes": ["statbotics-api", "statbotics-web"],
+      "packageNamePrefixes": ["statbotics-api"],
       "keepCount": 5
     }
   },

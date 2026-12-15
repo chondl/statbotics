@@ -2,25 +2,27 @@
 #
 # Reproducible staging deploy for statbotics on Google Cloud.
 #
-# Deploys the whole stack: GCS bucket + backend Cloud Run service + seed Cloud
-# Run job + frontend Cloud Run services + Cloud Scheduler + Cloudflare DNS/Worker.
+# Sets up the server's side of the stack: GCS bucket + backend Cloud Run
+# service + seed Cloud Run job + Cloud Scheduler + Cloudflare records and the
+# API's proxy Worker. The site itself is a static export that `make ship`
+# uploads to the assets-only Worker `statbotics-site` (DEPLOY.md §10).
 # Idempotent-ish: safe to re-run; most `create` steps are guarded and fall back
-# to `update`.
+# to `update`, and the Cloudflare steps create only what is absent.
 #
-# ONE FRONTEND, ONE BACKEND, ONE LEGACY REDIRECT. Since 2026-08-29 the
-# PRIMARY (and only) user-facing domain is statbotics.popcornpenguins.com
-# (Cloud Run `statbotics-web-pp`, Cloudflare account "Popcorn Penguins" /
-# zone popcornpenguins.com). The former mirror domain on zone
-# iterativerefinement.com (Cloudflare account #1) is LEGACY:
-#   - statbotics.iterativerefinement.com       -> 301 to the primary frontend
-#     (path+query preserved; the Cloud Run `statbotics-web` service that used
-#     to serve it is deleted)
+# ONE SITE, ONE BACKEND, ONE LEGACY REDIRECT. The user-facing domain is
+# statbotics.popcornpenguins.com (Cloudflare account "Popcorn Penguins" / zone
+# popcornpenguins.com), whose Worker route points at `statbotics-site`. The
+# former domain on zone iterativerefinement.com (Cloudflare account #1) is
+# LEGACY:
+#   - statbotics.iterativerefinement.com       -> 301 to the site
+#     (path+query preserved)
 #   - api-statbotics.iterativerefinement.com   -> still proxies the backend
 #     (kept alive for external API clients that may not follow redirects)
-#   - blobs-statbotics.iterativerefinement.com -> still proxies the bucket
-#     (kept alive for old open tabs / external blob readers)
 # The backend Cloud Run service, GCS bucket, seed job, and schedulers are
-# shared; both zones' api-/blobs- hostnames proxy the same origins.
+# shared; both zones' api- hostnames proxy the same origin.
+#
+# Every call to Cloudflare's interface goes through cf_call, which checks the
+# answer: a refused call stops the step with a non-zero exit.
 #
 # NO DATABASE. DB retirement Phase 4 completed 2026-07-27: the Cloud SQL
 # instance, the `db-password` secret, the `cloudsql.client` IAM grant, and the
@@ -41,10 +43,10 @@
 #                                          S3 key, stored as Secret Manager
 #                                          entries r2-access-key-id and
 #                                          r2-secret-access-key)
-#   POPCORNPENGUINS_CLOUDFLARE_API_TOKEN  (step: dns-pp — PRIMARY zone popcornpenguins.com)
-#   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (step: dns-pp)
-#   CLOUDFLARE_API_TOKEN                  (step: dns-legacy — legacy zone iterativerefinement.com)
-#   CLOUDFLARE_ACCOUNT_ID                 (step: dns-legacy)
+#   POPCORNPENGUINS_CLOUDFLARE_API_TOKEN  (steps: dns-pp, proxy, blobs-retire — PRIMARY zone popcornpenguins.com)
+#   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (steps: dns-pp, proxy, blobs-retire)
+#   CLOUDFLARE_API_TOKEN                  (steps: dns-legacy, blobs-retire — legacy zone iterativerefinement.com)
+#   CLOUDFLARE_ACCOUNT_ID                 (steps: dns-legacy, blobs-retire)
 #
 # Prereqs on the operator machine:
 #   - gcloud authenticated (gcloud auth login) with rights to the target project
@@ -57,17 +59,21 @@
 #     ./deploy.sh apis         # enable APIs
 #     ./deploy.sh bucket       # create public GCS bucket + CORS
 #     ./deploy.sh secrets      # create Secret Manager entries + IAM
-#     ./deploy.sh images       # build backend + frontend images
+#     ./deploy.sh images       # build the backend image
 #     ./deploy.sh backend      # deploy backend Cloud Run service
 #     ./deploy.sh seed         # create + run the schema/seed job
-#     ./deploy.sh frontend     # deploy the frontend Cloud Run service
 #     ./deploy.sh scheduler    # the five scheduled jobs from sources.json (create or update)
-#     ./deploy.sh dns-pp       # PRIMARY zone popcornpenguins.com: records + proxy workers
-#     ./deploy.sh dns-legacy   # legacy zone iterativerefinement.com: frontend 301 + api/blob proxies
+#     ./deploy.sh dns-pp       # PRIMARY zone popcornpenguins.com: the API's record, route and proxy Worker
+#     ./deploy.sh dns-legacy   # legacy zone iterativerefinement.com: site 301 + API proxy
 #                              #   (REDIRECT_STATUS=302 ./deploy.sh dns-legacy for a temporary redirect)
-#     ./deploy.sh all          # everything, in order
+#     ./deploy.sh all          # everything above, in order
+#   Decommissioning steps (DEPLOY.md, "The decommissioning"), run once each, never in `all`:
+#     ./deploy.sh proxy        # upload the proxy Worker's script alone, its map naming only the API's address
+#     ./deploy.sh blobs-retire # delete both zones' blob Workers, their routes and their DNS records
 #
 set -euo pipefail
+# A failed call inside $(…) stops the step too (cf_call is used that way).
+shopt -s inherit_errexit
 
 # ------------------------------- CONFIG --------------------------------------
 PROJECT_ID="${PROJECT_ID:-statbotics-staging}"
@@ -79,30 +85,24 @@ BUCKET_NAME="${BUCKET_NAME:-statbotics-staging-site}"
 # Artifact Registry
 AR_REPO="${AR_REPO:-statbotics}"
 
-# Cloud Run. The frontend service keeps its historical `-pp` suffix: it was
-# born as the popcornpenguins mirror while `statbotics-web` (deleted
-# 2026-08-29) served the old iterativerefinement domain. Renaming a live
-# Cloud Run service is not worth the churn.
+# Cloud Run.
 API_SERVICE="${API_SERVICE:-statbotics-api}"
-WEB_SERVICE="${WEB_SERVICE:-statbotics-web-pp}"
 SEED_JOB="${SEED_JOB:-statbotics-seed}"
 API_MEMORY="${API_MEMORY:-8Gi}"            # full-stack cycle in the serving container: EPA replay + cycle-start deepcopy + snapshot(24MB) + Parquet serialization + DuckDB cache. Measured peaks: 2Gi OOM @2055MiB, 4Gi OOM @4166MiB. 8Gi (needs >=2 CPU) clears it.
 API_CPU="${API_CPU:-2}"                     # 8Gi memory on Cloud Run requires >=2 vCPU
-WEB_MEMORY="${WEB_MEMORY:-1Gi}"
-WEB_CPU="${WEB_CPU:-1}"
 SEED_MEMORY="${SEED_MEMORY:-4Gi}"
 MAX_INSTANCES="${MAX_INSTANCES:-2}"
 
 # PRIMARY domains (zone popcornpenguins.com, Cloudflare acct "Popcorn Penguins").
 FRONTEND_DOMAIN="${FRONTEND_DOMAIN:-statbotics.popcornpenguins.com}"
 API_DOMAIN="${API_DOMAIN:-api-statbotics.popcornpenguins.com}"
-# Cloudflare-proxied hostname for the public blob bucket (edge-cached, so the
-# frontend reads blobs through the CDN instead of straight from GCS).
+# The blob address that proxied the public GCS bucket; only `blobs-retire`
+# names it, to delete it (requirements F3.7).
 BLOB_DOMAIN="${BLOB_DOMAIN:-blobs-statbotics.popcornpenguins.com}"
 
 # LEGACY domains (zone iterativerefinement.com, Cloudflare acct #1). The
-# frontend hostname 301s to the primary; api-/blobs- still proxy the shared
-# backend/bucket for legacy clients. See the header comment.
+# site's hostname 301s to the primary; api- still proxies the shared backend
+# for legacy clients. See the header comment.
 LEGACY_FRONTEND_DOMAIN="${LEGACY_FRONTEND_DOMAIN:-statbotics.iterativerefinement.com}"
 LEGACY_API_DOMAIN="${LEGACY_API_DOMAIN:-api-statbotics.iterativerefinement.com}"
 LEGACY_BLOB_DOMAIN="${LEGACY_BLOB_DOMAIN:-blobs-statbotics.iterativerefinement.com}"
@@ -113,10 +113,10 @@ REDIRECT_STATUS="${REDIRECT_STATUS:-301}"
 # Source tree (the merged `staging` branch checkout)
 REPO_DIR="${REPO_DIR:-$(cd "$(dirname "$0")/../../../.." && pwd)}"
 BACKEND_DIR="${BACKEND_DIR:-$REPO_DIR/backend}"
-FRONTEND_DIR="${FRONTEND_DIR:-$REPO_DIR/frontend}"
 
-# Cloudflare zones. Worker script names are per-account, so both accounts can
-# use the same names.
+# Cloudflare's interface and zones. Worker script names are per-account, so
+# both accounts can use the same names.
+CF_API="${CF_API:-https://api.cloudflare.com/client/v4}"
 CF_ZONE_NAME="${CF_ZONE_NAME:-popcornpenguins.com}"
 LEGACY_CF_ZONE_NAME="${LEGACY_CF_ZONE_NAME:-iterativerefinement.com}"
 WORKER_NAME="${WORKER_NAME:-statbotics-proxy}"
@@ -131,9 +131,96 @@ R2_KEY_ID_SECRET="${R2_KEY_ID_SECRET:-r2-access-key-id}"
 R2_SECRET_SECRET="${R2_SECRET_SECRET:-r2-secret-access-key}"
 
 IMAGE_API="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$API_SERVICE:latest"
-IMAGE_WEB="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$WEB_SERVICE:latest"
 
 gc() { gcloud --project="$PROJECT_ID" "$@"; }
+
+# cf_call TOKEN METHOD PATH [BODY] — one call to Cloudflare's interface; prints
+# the answer's `result` as JSON. BODY is JSON text, or @FILE for a file's bytes
+# (a Worker script). A call that fails, or an answer that is not 2xx with
+# "success": true, prints Cloudflare's errors and returns 1, which stops the
+# step (set -e).
+cf_call() {
+  local token="$1" method="$2" path="$3" body="${4:-}" out code
+  out="$(mktemp)"
+  local args=(-s -X "$method" -H "Authorization: Bearer $token" -o "$out" -w '%{http_code}')
+  case "$body" in
+    "") ;;
+    @*) args+=(-H "Content-Type: application/javascript" --data-binary "$body") ;;
+    *) args+=(-H "Content-Type: application/json" --data "$body") ;;
+  esac
+  if ! code="$(curl "${args[@]}" "$CF_API$path")"; then
+    rm -f "$out"
+    echo "ERROR: Cloudflare $method $path: no answer" >&2
+    return 1
+  fi
+  if ! python3 -c 'import json, sys
+code, path = sys.argv[1], sys.argv[2]
+try:
+    answer = json.load(open(path))
+except ValueError:
+    answer = {}
+if not (code.startswith("2") and answer.get("success") is True):
+    sys.stderr.write("HTTP %s: %s\n" % (code, json.dumps(answer.get("errors"))))
+    sys.exit(1)
+print(json.dumps(answer.get("result")))' "$code" "$out"; then
+    rm -f "$out"
+    echo "ERROR: Cloudflare refused $method $path" >&2
+    return 1
+  fi
+  rm -f "$out"
+}
+
+# cf_zone TOKEN ZONE_NAME — the zone's id; no zone of that name for the token fails.
+cf_zone() {
+  local found
+  found="$(cf_call "$1" GET "/zones?name=$2")"
+  python3 -c 'import json, sys
+zones = json.loads(sys.argv[1]) or []
+if not zones:
+    sys.exit("ERROR: no zone %s for this token" % sys.argv[2])
+print(zones[0]["id"])' "$found" "$2"
+}
+
+# cf_ids JSON KEY VALUE — the ids of the result's items whose KEY equals VALUE.
+cf_ids() {
+  python3 -c 'import json, sys
+for item in json.loads(sys.argv[1]) or []:
+    if item.get(sys.argv[2]) == sys.argv[3]:
+        print(item["id"])' "$1" "$2" "$3"
+}
+
+# cf_ensure_record TOKEN ZONE NAME — a proxied placeholder AAAA record for NAME
+# (a full host name), created only when the zone has none of that name.
+cf_ensure_record() {
+  local token="$1" zone="$2" name="$3" found
+  found="$(cf_call "$token" GET "/zones/$zone/dns_records?name=$name")"
+  if [ -z "$(cf_ids "$found" name "$name")" ]; then
+    cf_call "$token" POST "/zones/$zone/dns_records" \
+      "{\"type\":\"AAAA\",\"name\":\"$name\",\"content\":\"100::\",\"proxied\":true}" >/dev/null
+  fi
+}
+
+# cf_ensure_route TOKEN ZONE HOST SCRIPT — the Worker route HOST/* to SCRIPT,
+# created only when the zone has no route of that pattern.
+cf_ensure_route() {
+  local token="$1" zone="$2" host="$3" script="$4" found
+  found="$(cf_call "$token" GET "/zones/$zone/workers/routes")"
+  if [ -z "$(cf_ids "$found" pattern "$host/*")" ]; then
+    cf_call "$token" POST "/zones/$zone/workers/routes" \
+      "{\"pattern\":\"$host/*\",\"script\":\"$script\"}" >/dev/null
+  fi
+}
+
+# api_host — the API service's run.app host name.
+api_host() {
+  local url
+  url="$(gc run services describe "$API_SERVICE" --region="$REGION" --format='value(status.url)')"
+  if [ -z "$url" ]; then
+    echo "ERROR: no run.app address read for $API_SERVICE" >&2
+    return 1
+  fi
+  printf '%s' "${url#https://}"
+}
 
 # require_env VAR — print the secret from the environment variable VAR, or
 # fail fast naming the VARIABLE. Secrets come exclusively from the operator's
@@ -203,42 +290,18 @@ step_secrets() {
     --member="serviceAccount:$sa" --role=roles/storage.objectAdmin
 }
 
-# build_web_image IMAGE API_DOMAIN BLOB_DOMAIN — BACKEND_URL/BUCKET_URL are
-# inlined into the JS bundle at `next build` time, so the frontend image is
-# domain-specific by construction.
-build_web_image() {
-  local image="$1" api_domain="$2" blob_domain="$3"
-  local cfg; cfg="$(mktemp).yaml"
-  cat > "$cfg" <<EOF
-steps:
-  - name: gcr.io/cloud-builders/docker
-    args: [build,
-      --build-arg=BACKEND_URL=https://$api_domain/v3/site,
-      --build-arg=BUCKET_URL=https://$blob_domain,
-      --build-arg=PROD=True, -t, $image, .]
-images: [$image]
-options: {machineType: E2_HIGHCPU_8}
-EOF
-  ( cd "$FRONTEND_DIR" && gc builds submit --config="$cfg" --timeout=1800 . )
-  rm -f "$cfg"
-}
-
 step_images() {
   ( cd "$BACKEND_DIR" && gc builds submit --tag "$IMAGE_API" --timeout=1200 . )
-  build_web_image "$IMAGE_WEB" "$API_DOMAIN" "$BLOB_DOMAIN"
 }
 
 # Serve /v3 from DuckDB-over-Parquet (API_BACKEND=duckdb). There is no
 # database and no flag to disable one — that is simply how the backend works
 # (DB retirement completed 2026-07-27).
 #
-# BACKEND_URL is MANDATORY and easy to miss. The ETL self-trigger (the ping
-# probe and update_curr_year_background) HTTP-calls it to reach the data
-# router, which on this single-container mirror is the SAME service. If it is
-# unset, src/constants.py falls back to https://api.statbotics.io — UPSTREAM's
-# API — and the mirror's ingestion silently stops running while every health
-# check still passes. It was missing from this step until 2026-07-27; the live
-# service had it only because it was set by hand.
+# BACKEND_URL is a required setting (src/settings.py). The pipeline's
+# self-calls (update_curr_year_background and the chained re-render) reach the
+# data router through it, which on this single-container mirror is the SAME
+# service.
 API_BACKEND="${API_BACKEND:-duckdb}"
 
 # The R2 settings every server process holds (the service and its jobs): the
@@ -292,14 +355,6 @@ step_seed() {
   gc run jobs execute "$SEED_JOB" --region="$REGION" --wait
 }
 
-step_frontend() {
-  gc run deploy "$WEB_SERVICE" \
-    --image="$IMAGE_WEB" --region="$REGION" --platform=managed \
-    --allow-unauthenticated \
-    --min-instances=0 --max-instances="$MAX_INSTANCES" \
-    --cpu="$WEB_CPU" --memory="$WEB_MEMORY" --timeout=300
-}
-
 # The five scheduled jobs, from the sources table (backend/src/failures/sources.json,
 # the only place sources and schedules are defined): each source with a `job` gets a
 # Cloud Scheduler job of that name calling its `route` on the server's run.app address
@@ -332,32 +387,15 @@ for s in json.load(open(sys.argv[1]))["sources"]:
   done <<< "$rows"
 }
 
-# deploy_cf_target TOKEN ACCOUNT ZONE_NAME FRONTEND_DOMAIN API_DOMAIN BLOB_DOMAIN WEB_SERVICE
-# The PRIMARY zone's edge config: proxied AAAA records + the reverse-proxy
-# Worker (frontend + api) + the blob-proxy Worker. (The legacy zone gets a
-# redirect variant instead — see step_dns_legacy.)
-deploy_cf_target() {
-  local token="$1" account="$2" zone_name="$3"
-  local frontend_domain="$4" api_domain="$5" blob_domain="$6" web_service="$7"
-  local zone api_host web_host
-  zone="$(curl -s -H "Authorization: Bearer $token" \
-    "https://api.cloudflare.com/client/v4/zones?name=$zone_name" \
-    | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"][0]["id"])')"
-  api_host="$(gc run services describe "$API_SERVICE" --region="$REGION" --format='value(status.url)' | sed 's#https://##')"
-  web_host="$(gc run services describe "$web_service" --region="$REGION" --format='value(status.url)' | sed 's#https://##')"
-
-  # Proxied (orange-cloud) placeholder AAAA records so the Worker route intercepts.
-  for name in "${frontend_domain%%.*}" "${api_domain%%.*}"; do
-    curl -s -X POST "https://api.cloudflare.com/client/v4/zones/$zone/dns_records" \
-      -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-      --data "{\"type\":\"AAAA\",\"name\":\"$name\",\"content\":\"100::\",\"proxied\":true}" >/dev/null
-  done
-
-  # Reverse-proxy Worker: rewrite Host to the run.app origin (Cloud Run routes by host).
+# put_proxy_script TOKEN ACCOUNT API_DOMAIN API_HOST — upload the PRIMARY
+# zone's reverse-proxy Worker, whose map names only the API's address: it
+# rewrites Host to the run.app origin (Cloud Run routes by host). The site's
+# address is served by the assets-only Worker `statbotics-site`, never by it.
+put_proxy_script() {
+  local token="$1" account="$2" api_domain="$3" api_host="$4"
   local worker; worker="$(mktemp).js"
   cat > "$worker" <<EOF
 const MAP = {
-  "$frontend_domain": "$web_host",
   "$api_domain": "$api_host",
 };
 addEventListener("fetch", (e) => e.respondWith(handle(e.request)));
@@ -369,91 +407,85 @@ async function handle(request) {
   return fetch(url.toString(), request);
 }
 EOF
-  curl -s -X PUT "https://api.cloudflare.com/client/v4/accounts/$account/workers/scripts/$WORKER_NAME" \
-    -H "Authorization: Bearer $token" -H "Content-Type: application/javascript" \
-    --data-binary @"$worker" >/dev/null
+  if ! cf_call "$token" PUT "/accounts/$account/workers/scripts/$WORKER_NAME" "@$worker" >/dev/null; then
+    rm -f "$worker"
+    return 1
+  fi
   rm -f "$worker"
-  for name in "$frontend_domain" "$api_domain"; do
-    curl -s -X POST "https://api.cloudflare.com/client/v4/zones/$zone/workers/routes" \
-      -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-      --data "{\"pattern\":\"$name/*\",\"script\":\"$WORKER_NAME\"}" >/dev/null
-  done
-
-  put_blob_target "$token" "$account" "$zone" "$blob_domain"
 }
 
-# put_blob_target TOKEN ACCOUNT ZONE_ID BLOB_DOMAIN
-# Blob proxy: a Worker that reverse-proxies the public GCS bucket behind
-# the blob domain so blob reads are edge-cached. It forwards the path to
-# storage.googleapis.com/$BUCKET_NAME/... and lets Cloudflare cache per the
-# origin Cache-Control (immutable v2/{hash} blobs cache ~1y at the edge). The
-# short-lived manifest.json is ALSO edge-cached (cacheEverything honors its
-# origin max-age=60), but the Worker rewrites the client-facing Cache-Control
-# back to max-age=60 so the zone's Browser Cache TTL floor cannot stretch it —
-# the Worker's own response header wins over the floor, verified live. This
-# lets co-located event visitors share one edge-cached manifest per PoP
-# instead of each paying an origin RTT.
-put_blob_target() {
-  local token="$1" account="$2" zone="$3" blob_domain="$4"
-  curl -s -X POST "https://api.cloudflare.com/client/v4/zones/$zone/dns_records" \
-    -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-    --data "{\"type\":\"AAAA\",\"name\":\"${blob_domain%%.*}\",\"content\":\"100::\",\"proxied\":true}" >/dev/null
-  local blobworker; blobworker="$(mktemp).js"
-  cat > "$blobworker" <<EOF
-const BUCKET = "$BUCKET_NAME";
-const ORIGIN = "https://storage.googleapis.com";
-addEventListener("fetch", (event) => { event.respondWith(handle(event.request)); });
-async function handle(request) {
-  const url = new URL(request.url);
-  const originUrl = ORIGIN + "/" + BUCKET + url.pathname + url.search;
-  const originReq = new Request(originUrl, request);
-  const isManifest = url.pathname === "/manifest.json";
-  const res = await fetch(originReq, { cf: { cacheEverything: true } });
-  if (isManifest) {
-    const out = new Response(res.body, res);
-    out.headers.set("Cache-Control", "public, max-age=60");
-    return out;
-  }
-  return res;
-}
-EOF
-  curl -s -X PUT "https://api.cloudflare.com/client/v4/accounts/$account/workers/scripts/$BLOB_WORKER_NAME" \
-    -H "Authorization: Bearer $token" -H "Content-Type: application/javascript" \
-    --data-binary @"$blobworker" >/dev/null
-  rm -f "$blobworker"
-  curl -s -X POST "https://api.cloudflare.com/client/v4/zones/$zone/workers/routes" \
-    -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-    --data "{\"pattern\":\"$blob_domain/*\",\"script\":\"$BLOB_WORKER_NAME\"}" >/dev/null
-}
-
+# The PRIMARY zone's edge config for the API: its proxied placeholder AAAA
+# record (so the Worker route intercepts), the proxy Worker and its route, each
+# created only when absent. The site's record and route belong to the static
+# site (DEPLOY.md §10) and are left as they are.
 step_dns_pp() {
+  local token account zone host
+  token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
+  account="$(require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)"
+  zone="$(cf_zone "$token" "$CF_ZONE_NAME")"
+  host="$(api_host)"
+  cf_ensure_record "$token" "$zone" "$API_DOMAIN"
+  put_proxy_script "$token" "$account" "$API_DOMAIN" "$host"
+  cf_ensure_route "$token" "$zone" "$API_DOMAIN" "$WORKER_NAME"
+}
+
+# Decommissioning step 2: one checked upload of the proxy Worker's script,
+# its map naming only the API's address, and nothing else.
+step_proxy() {
+  local token account host
+  token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
+  account="$(require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)"
+  host="$(api_host)"
+  put_proxy_script "$token" "$account" "$API_DOMAIN" "$host"
+}
+
+# retire_blob_address TOKEN ACCOUNT ZONE_NAME BLOB_DOMAIN — delete the blob
+# address's Worker routes, its DNS records and the Worker
+# `statbotics-blob-proxy` of the account, in that order. Each answer is checked;
+# a refused call stops the step and nothing after it runs.
+retire_blob_address() {
+  local token="$1" account="$2" zone_name="$3" blob_domain="$4" zone found id
+  zone="$(cf_zone "$token" "$zone_name")"
+  found="$(cf_call "$token" GET "/zones/$zone/workers/routes")"
+  for id in $(cf_ids "$found" pattern "$blob_domain/*"); do
+    cf_call "$token" DELETE "/zones/$zone/workers/routes/$id" >/dev/null
+    echo "blobs-retire: route $blob_domain/* deleted"
+  done
+  found="$(cf_call "$token" GET "/zones/$zone/dns_records?name=$blob_domain")"
+  for id in $(cf_ids "$found" name "$blob_domain"); do
+    cf_call "$token" DELETE "/zones/$zone/dns_records/$id" >/dev/null
+    echo "blobs-retire: record $blob_domain deleted"
+  done
+  cf_call "$token" DELETE "/accounts/$account/workers/scripts/$BLOB_WORKER_NAME" >/dev/null
+  echo "blobs-retire: Worker $BLOB_WORKER_NAME deleted in $zone_name's account"
+}
+
+# Decommissioning step 8 (requirements F3.7): both zones' blob addresses go.
+step_blobs_retire() {
   local token account
   token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
   account="$(require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)"
-  deploy_cf_target "$token" "$account" "$CF_ZONE_NAME" \
-    "$FRONTEND_DOMAIN" "$API_DOMAIN" "$BLOB_DOMAIN" "$WEB_SERVICE"
+  retire_blob_address "$token" "$account" "$CF_ZONE_NAME" "$BLOB_DOMAIN"
+  token="$(require_env CLOUDFLARE_API_TOKEN)"
+  account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
+  retire_blob_address "$token" "$account" "$LEGACY_CF_ZONE_NAME" "$LEGACY_BLOB_DOMAIN"
 }
 
 # Legacy zone (iterativerefinement.com) edge config, cut over 2026-08-29:
 #   - $LEGACY_FRONTEND_DOMAIN  -> redirect ($REDIRECT_STATUS, default 301) to
 #     https://$FRONTEND_DOMAIN preserving path + query
 #   - $LEGACY_API_DOMAIN       -> proxies the backend (legacy API clients)
-#   - $LEGACY_BLOB_DOMAIN      -> proxies the bucket (old tabs, blob readers)
-# Create-only for DNS records/routes; the only overwrite is the PUT of the two
-# statbotics-* Worker scripts in acct #1. Nothing else in the zone is touched.
+# Create-only for DNS records/routes; the only overwrite is the PUT of the
+# statbotics-proxy Worker script in acct #1. Nothing else in the zone is touched.
 step_dns_legacy() {
-  local token account zone api_host
+  local token account zone api_host name
   token="$(require_env CLOUDFLARE_API_TOKEN)"
   account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
-  zone="$(curl -s -H "Authorization: Bearer $token" \
-    "https://api.cloudflare.com/client/v4/zones?name=$LEGACY_CF_ZONE_NAME" \
-    | python3 -c 'import json,sys;print(json.load(sys.stdin)["result"][0]["id"])')"
-  api_host="$(gc run services describe "$API_SERVICE" --region="$REGION" --format='value(status.url)' | sed 's#https://##')"
+  zone="$(cf_zone "$token" "$LEGACY_CF_ZONE_NAME")"
+  api_host="$(api_host)"
 
-  for name in "${LEGACY_FRONTEND_DOMAIN%%.*}" "${LEGACY_API_DOMAIN%%.*}"; do
-    curl -s -X POST "https://api.cloudflare.com/client/v4/zones/$zone/dns_records" \
-      -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-      --data "{\"type\":\"AAAA\",\"name\":\"$name\",\"content\":\"100::\",\"proxied\":true}" >/dev/null
+  for name in "$LEGACY_FRONTEND_DOMAIN" "$LEGACY_API_DOMAIN"; do
+    cf_ensure_record "$token" "$zone" "$name"
   done
 
   local worker; worker="$(mktemp).js"
@@ -476,17 +508,14 @@ async function handle(request) {
   return fetch(url.toString(), request);
 }
 EOF
-  curl -s -X PUT "https://api.cloudflare.com/client/v4/accounts/$account/workers/scripts/$WORKER_NAME" \
-    -H "Authorization: Bearer $token" -H "Content-Type: application/javascript" \
-    --data-binary @"$worker" >/dev/null
+  if ! cf_call "$token" PUT "/accounts/$account/workers/scripts/$WORKER_NAME" "@$worker" >/dev/null; then
+    rm -f "$worker"
+    return 1
+  fi
   rm -f "$worker"
   for name in "$LEGACY_FRONTEND_DOMAIN" "$LEGACY_API_DOMAIN"; do
-    curl -s -X POST "https://api.cloudflare.com/client/v4/zones/$zone/workers/routes" \
-      -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-      --data "{\"pattern\":\"$name/*\",\"script\":\"$WORKER_NAME\"}" >/dev/null
+    cf_ensure_route "$token" "$zone" "$name" "$WORKER_NAME"
   done
-
-  put_blob_target "$token" "$account" "$zone" "$LEGACY_BLOB_DOMAIN"
 }
 
 case "${1:-all}" in
@@ -496,13 +525,14 @@ case "${1:-all}" in
   images) step_images ;;
   backend) step_backend ;;
   seed) step_seed ;;
-  frontend) step_frontend ;;
   scheduler) step_scheduler ;;
   dns-pp) step_dns_pp ;;
   dns-legacy) step_dns_legacy ;;
+  proxy) step_proxy ;;
+  blobs-retire) step_blobs_retire ;;
   all)
     step_apis; step_bucket; step_secrets; step_images
-    step_backend; step_seed; step_frontend; step_scheduler; step_dns_pp; step_dns_legacy ;;
+    step_backend; step_seed; step_scheduler; step_dns_pp; step_dns_legacy ;;
   *) echo "unknown step: $1" >&2; exit 1 ;;
 esac
 echo "OK: ${1:-all}"

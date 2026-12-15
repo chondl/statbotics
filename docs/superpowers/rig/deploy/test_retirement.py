@@ -29,6 +29,7 @@ import base64
 import gzip
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -351,12 +352,6 @@ def cloudflare():
     }
 
 
-# deploy.sh is not U8's to change until the coordinator rebases U8 onto the failing
-# ship's branch (interfaces 11); its second task adds the two steps and removes this.
-PENDING = "deploy.sh proxy and blobs-retire are added in U8's second task, after the rebase"
-
-
-@unittest.skip(PENDING)
 class DeployStepsTest(FakeCommands):
     def deploy(self, step):
         return self.run_cmd(["bash", str(DEPLOY_SH), step], extra_env=CF_ENV)
@@ -416,6 +411,51 @@ class DeployStepsTest(FakeCommands):
         res = self.deploy("proxy")
         self.assertNotEqual(res.returncode, 0)
         self.assertNotIn("OK: proxy", res.stdout)
+
+
+class OldServiceGoneTest(unittest.TestCase):
+    """The text of the Makefile, deploy.sh and site_route.py (requirements F3.1, the
+    way-back table's rows for the Makefile and deploy.sh). The two decommissioning
+    steps' answers are checked by DeployStepsTest against the fake interface."""
+
+    OLD = ("statbotics-web", "WEB_SERVICE", "IMAGE_WEB", "WEB_MEMORY", "WEB_CPU", "build_web_image",
+           "step_frontend", "build-web", "deploy-web", "site-route-back", "put_blob_target")
+
+    def read(self, name):
+        return (HERE / name).read_text()
+
+    def test_no_target_or_deploy_sh_step_names_the_old_service_and_every_cloudflare_call_checks_its_answer(self):
+        makefile, deploy, route = self.read("Makefile"), self.read("deploy.sh"), self.read("site_route.py")
+        for text, name in ((makefile, "Makefile"), (deploy, "deploy.sh")):
+            for word in self.OLD:
+                self.assertNotIn(word, text, f"{name} names {word}")
+        # The route-switching target goes; the read-only `site-route-show` stays until the
+        # decommissioning has run, and site_route.py keeps only `show`.
+        self.assertIsNone(re.search(r"^site-route:", makefile, re.M))
+        self.assertRegex(makefile, r"(?m)^site-route-show:")
+        self.assertNotIn('"point"', route)
+        self.assertNotIn("POST", route)
+        self.assertNotIn("PUT", route)
+        # deploy.sh calls curl in one place, cf_call, which checks every answer.
+        curl_lines = [l for l in deploy.splitlines() if re.search(r"\bcurl\s", l) and not l.lstrip().startswith("#")]
+        self.assertEqual(len(curl_lines), 1, curl_lines)
+        body = deploy[deploy.index("cf_call() {"):]
+        body = body[: body.index("\n}\n")]
+        self.assertIn('answer.get("success") is True', body)
+        self.assertIn("return 1", body)
+        self.assertNotIn("api.cloudflare.com/client/v4/", deploy.replace('CF_API="${CF_API:-https://api.cloudflare.com/client/v4}"', ""))
+        self.assertNotIn("api.cloudflare.com", makefile.replace("CF_API       ?= https://api.cloudflare.com/client/v4", ""))
+        # The decommissioning steps are named in deploy.sh's step list, and never in `all`.
+        for step in ("proxy", "blobs-retire"):
+            self.assertRegex(deploy, rf"(?m)^  {step}\) step_")
+        all_line = re.search(r"(?ms)^  all\)\n(.*?);;", deploy).group(1)
+        self.assertNotIn("proxy", all_line.replace("step_dns", ""))
+        self.assertNotIn("blobs", all_line)
+
+    def test_the_cleanup_policy_keeps_only_the_server_s_images(self):
+        policy = json.loads(self.read("artifact-cleanup-policy.json"))
+        prefixes = [p for rule in policy for p in rule.get("mostRecentVersions", {}).get("packageNamePrefixes", [])]
+        self.assertEqual(prefixes, ["statbotics-api"])
 
 
 if __name__ == "__main__":
