@@ -122,8 +122,12 @@ the next tick probes a settled baseline.
 
 The current-year branch is unchanged: on a TBA change it backgrounds
 `update_curr_year(partial=True, tba_partial=True)`, a full-season EPA replay
-plus the GCS/Parquet publish. The response's `status` is `skipped`,
-`backgrounded`, or `skipped` with `reason: snapshot-unreadable`. The
+plus the GCS/Parquet publish. The response's `status` is `skipped` or
+`backgrounded`. A current-season snapshot that is absent or refused (format,
+schema or model fingerprint) is noted (`snapshot-absent`,
+`snapshot-refused`) and the gate starts a full cycle of the season instead;
+one whose download fails fails the tick, which answers 5xx and is recorded,
+and the next tick tries again (§9). The
 trailing branch adds a `trailing` field to every gate response — `"full"`,
 `"partial"`, `"close"` or `null` — and is described under
 [(C) The trailing year](#c-the-trailing-year--trailing-cycles). Every
@@ -212,7 +216,7 @@ yields `trailing: null`; a trailing probe failure never 500s the gate. The actio
 
 | `trailing` | When | Background self-call |
 |---|---|---|
-| `"full"` | Window open and the manifest's `trailing_year` is not the trailing year (the **bootstrap**, the first full trailing cycle of a rollover), or the trailing snapshot is unreadable | `GET /v3/data/update_trailing_year?full=1` |
+| `"full"` | Window open and the manifest's `trailing_year` is not the trailing year (the **bootstrap**, the first full trailing cycle of a rollover), or the trailing snapshot is absent or refused (one whose download fails fails the tick) | `GET /v3/data/update_trailing_year?full=1` |
 | `"partial"` | Window open, marker set, and `check_year_partial(trailing year, …)` sees new TBA data (same checks as the shared gate) | `GET /v3/data/update_trailing_year?full=0` |
 | `"close"` | Window closed and `close_would_act` holds: the manifest still sets `trailing_year` or holds a non-Parquet year key of the trailing year | `GET /v3/data/close_trailing_year` |
 | `null` | Otherwise (nothing new, or window closed and window close is done), or the probe failed | none |
@@ -227,7 +231,9 @@ A **trailing cycle** (`update_trailing_year` in
 semantics: an event with no matches is Upcoming, one with matches but not
 finished is Ongoing, and both stay in `events/Y`. A full trailing cycle
 fetches TBA fresh (`cache=False`); a partial one resumes from the trailing
-snapshot (and escalates to full if it is unreadable). The cycle then:
+snapshot: an absent or refused one is noted and the cycle escalates to full;
+an unreadable one fails the run (`snapshot-unreadable`) and the next tick
+tries again. The cycle then:
 
 1. runs the **trailing publish**: site blobs and Parquet as versioned `v2/`
    objects in one manifest write; unchanged paths upload nothing. The
@@ -345,13 +351,15 @@ automatic:
 | `make reprocess-curr-year` | `/v3/data/reset_curr_year` | Full current-year recompute, fresh TBA fetch, **no etag gate**. Picks up events already on TBA; clears `chain_pending`. ~4–6 min. Answers `{"status": "busy"}` (nothing ran) when the pipeline lock is held, as do `/v3/data/update_curr_year` and `/v3/data/refresh_teams`. |
 | `make reprocess-year YEAR=` | Cloud Run job | One past year via `reprocess_year()`: `process_year(partial=False)` + Parquet + `publish_past_year` (year epoch) + chained current-year re-render. For the trailing year while the trailing window is open it runs a full trailing cycle instead, chain inline. |
 | `make update-curr-year` | `/v3/site/update_curr_year?force=1` | Same cheap gated path as the five-minute tick (manual poke), probing even when idle. The JSON response carries `trailing`. |
-| `make schedule` | `deploy.sh scheduler` | Creates the scheduler jobs, or moves `statbotics-update` to its `*/5 * * * *` tick. |
-| `make mirror-copy`, then `make mirror-env` | `backend/scripts/copy_gcs_to_r2.py`; `deploy.sh backend-r2` | One-time R2 setup, in this order: copy what exists (proves the storage client against the real R2 while the service's mirror is off); only then give the live backend the mirror's settings (§8). |
+| `make schedule` | `deploy.sh scheduler` | Creates or updates the five scheduled jobs from `backend/src/failures/sources.json`, each on the server's `run.app` address with a deadline of 1800 s and no retries. |
+| `make pause-cron [HOURS=6]`, `make resume-cron` | Cloud Scheduler | Pauses the five jobs and writes the pause window (§9); resumes them and deletes it. `make reprocess-year` writes a one-hour window and resumes the jobs on every exit. |
 | curl (no make target) | `/v3/data/update_trailing_year?full=1` | One trailing cycle by hand (`full=0` resumes from the snapshot). Answers `{"status": "busy"}` without waiting when the pipeline lock is held, `skipped` when the window is closed. Normally the gate does this. |
 | curl (no make target) | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
 | `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` through `manifest.json` at the old prepared-file address (Google's storage, not the R2 copy the static site reads) and compares with the API. Non-zero exit on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
 | `make update-icons` | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
-| `make info` | `/info` | `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use; `null` when the manifest is unreadable), `MANIFEST_CONFLICTS`. |
+| `make info` | `/info` | `RELEASE_COMMIT`, `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use), `MANIFEST_CONFLICTS`, `FAILURES` (the failure record's public part, §9). An unreadable manifest makes it answer 500. |
+| `make failure-check` | `/v3/data/failures` | The failure check (§9): `failure-check: ok`, or each failing source with its reason and a non-zero exit. |
+| `make health-check-live` | none: reads the snapshots | Every health check over the live seasons' snapshots in Google's storage, read-only (`backend/scripts/check_health.py`): `health: ok` or one `HEALTH FAIL` line per failing check. |
 | full history | `reset_all_years` | Rebuild 2002→present. See [historical-backfill.md](../deliverables/historical-backfill.md). |
 
 ## 6. Caveats and interactions
@@ -441,9 +449,8 @@ every `manifest.bin` write and at the start of every gate tick (skipped while
 a pipeline holds the lock), so an event gets its live copy when it enters its
 window and loses it when it settles with no publish. With nothing to change a
 sync reads the record and the live years' event lists and writes nothing. A
-failed copy is logged `LIVE COPIES FAILED`, shown in `/info`
-`LIVE_COPIES_ERROR`, keeps its old record entry and is repeated by the next
-tick; it does not fail the cycle. An event outside the live set answers 404 at
+failed copy is logged `LIVE COPIES FAILED`, recorded in the failure record
+(§9), keeps its old record entry and is repeated by the next tick. An event outside the live set answers 404 at
 its live address; the page then reads it through the index.
 
 **Season windows.** The current season's `team_years/{CURR_YEAR}`, its
@@ -468,20 +475,9 @@ deletes sheet images no index names once they are 48 hours old. The
 data-URI icon files `icons/{year}/{start}` keep being written for pages of
 earlier builds.
 
-The mirror is on when the backend has `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
-`R2_SECRET_ACCESS_KEY` and `R2_BUCKET`; `/info` `R2_MIRROR` says `r2`.
-Without them production runs with the mirror `off`, exactly as before.
-Turning it on: `make mirror-copy` first, while the service's mirror is still
-off. It copies what exists (resumable, safe to rerun) with the same library,
-key pair and put call as the service, so it proves the storage client
-against the real R2 without being able to fail a cycle. Only when it reports
-objects copied and `manifest.bin` written, `make mirror-env`; then
-`make mirror-copy` again after the last reprocess job. A reprocess job runs
-with the mirror as the service has it: `make reprocess-year` refuses, before
-pausing the schedulers, when the service has it on and the job would not,
-and the job checks again at start (`SERVICE_R2_MIRROR`), naming the missing
-variable. The static site needs the mirror on: with it off, the prepared
-files at the data address stop moving. Google's `manifest.json` keeps
+Production always mirrors: the service and every reprocess job hold
+`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`,
+which are required settings (`backend/src/settings.py`). Google's `manifest.json` keeps
 schema 1 and its full `blobs` map, so the site's server (the way back) and
 any old open tab, reading through the old prepared-file address
 `blobs-statbotics.popcornpenguins.com`, work unchanged.
@@ -493,15 +489,59 @@ events when none; rewritten only when its content changes) and `home/live`
 (stage, recent and upcoming matches, ranking, champion; rewritten every
 cycle). A gate probe that finds nothing new rewrites only the live file's
 `checked_at`, while a listed event is within its dates. A failure is logged
-`HOME FILES FAILED` and shown in `/info` `HOME_FILES_ERROR`; it does not fail
-the cycle.
+`HOME FILES FAILED` and recorded in the failure record (§9).
 
 **Noteworthy per season.** Past and trailing years render
 `noteworthy_matches/{year}` from their own in-memory objects
 (`backend/src/site/noteworthy.py`); the current year keeps the DuckDB render.
 
-**Health checks.** Every `process_year` ends with the invariants
+**Health checks.** Every `process_year` ends with the health checks
 (`backend/src/data/invariants.py`); each failing one logs
-`HEALTH FAIL invariant {name} year={year} count={count} examples=…` and
-shows in `/info` `INVARIANTS`. No alert is wired to the line (owner choice
-17 is open).
+`HEALTH FAIL invariant {name} year={year} count={count} examples=…`, and the
+cycle's run records `health-check-failed` with the season (§9), so the
+failure check shows it and Sentry is told. Among them: an unknown district,
+an event without valid dates, and an event whose time zone is set and is not
+a known zone (corrected by an entry in the event correction table). A check
+that raises fails the cycle's run. `make health-check-live` runs every check
+read-only over production's live seasons.
+
+## 9. How failures are seen
+
+Each piece of recurring work is a **source** (`backend/src/failures/sources.json`):
+the tick, the current and trailing cycles, the four daily jobs (blob
+collection, TBA sweep, team refresh, icon update) and the reprocess job.
+Every pipeline entry point runs inside its source's run. A run records what
+went wrong as a **failure** or a **note** (a kind and a subject: a season,
+an event key or a prepared file's path, never error text) in its source's
+object, `failures/{source}.json`, in the private R2 bucket
+`statbotics-private`: once at its end and, for cycles and jobs, once at its
+start. An exception that leaves a run is the failure `run-failed`.
+
+The **failure check**, `GET /v3/data/failures`, judges every source:
+
+- `late`: the tick has not finished for 15 minutes; a daily job for 26
+  hours; a cycle has not finished within 20 minutes of a change the tick
+  saw. A source with no object yet counts from `failures/_started.json`,
+  which the ship writes once.
+- `failed`: a failure recorded within its source's window (15 minutes for
+  the tick, 1 hour for the cycles, 26 hours for the jobs), even if a later
+  run succeeded; a file that failed to render until it builds; a season the
+  sweep failed until that season next reprocesses successfully.
+- `not-finished`: a start with no finish within the source's time (a killed
+  or stalled run).
+- `record-unreadable`: an object it cannot read.
+
+It answers 200 when nothing fails, else 503 with each item. `?since=<ISO>`
+(the ship passes its start time) reports what was already failing or late
+before it as `standing`, which does not make it 503. While a pause window
+(`failures/pause.json`, written by `make pause-cron` and `make
+reprocess-year`) lasts, no source is late. Sentry's uptime monitor calls the
+failure check every five minutes and mails after two failed calls.
+
+**Sentry** holds the detail. A failure first recorded is one Sentry error
+with its traceback, the release's commit, source, kind and subject; while it
+stands, each repeat is a log line; a note is always a log line. A source
+the failure check finds newly failing is one Sentry error. An error no route
+catches is a Sentry error up to 10 a day per distinct error per process,
+then a log line. No key, request header, query string or storage host is
+sent. Sentry being down never fails a run.

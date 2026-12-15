@@ -1,19 +1,21 @@
-import os
+from src import settings
 
 # GLOBAL
 
-PROD = os.getenv("PROD", "False") == "True"
+# PROD must be exactly "True" or "False"; anything else refuses (F5.1).
+PROD = settings.mode() == "production"
 
-# 8001 emulates the data server
+# Required on the server, not in a reprocess job (settings.REQUIRED_JOB): read
+# at call time, so a job imports this module without it. In production a
+# missing one raises naming it; 8001 emulates the data server locally.
 # The ETL self-trigger (update_curr_year_background, the freshness ping probe)
 # HTTP-calls BACKEND_URL to reach the data router. In the original multi-service
 # layout the data router was a separate service; on the single-container mirror
 # it is the SAME service, so BACKEND_URL must point at the mirror's own backend
 # (set the env var to the run.app URL), not upstream api.statbotics.io — else the
 # self-trigger hits the wrong host and ingestion never runs.
-BACKEND_URL = os.getenv("BACKEND_URL") or (
-    "https://api.statbotics.io" if PROD else "http://localhost:8001"
-)
+def backend_url() -> str:
+    return settings.required("BACKEND_URL")
 
 # CONFIG
 
@@ -30,10 +32,10 @@ DISABLE_GCS = False
 # longer needs a bump: year_epoch.publish_past_year moves just that year to a
 # new year epoch. Bump this only for a renderer change across all years, and
 # then to at least /info HIST_EPOCH_NEXT_MIN (above max(hist_epochs)), or the
-# years already advanced keep their older render. Years not yet re-exported into a new
-# global epoch fall back to the site API, which serves the same data from
-# Parquet; the daily TBA sweep does NOT refill them (it reprocesses a year
-# only on a TBA 200).
+# years already advanced keep their older render. A bump leaves every past
+# season without files under the new epoch: its pages show the status line
+# until that season is reprocessed (make reprocess-year YEAR=<year>). The daily
+# TBA sweep does NOT refill them (it reprocesses a year only on a TBA 200).
 # Bumped to 2 on 2026-07-30: the 2025 hist blobs still held pre-offseason
 # renders, then immutable within an epoch.
 HIST_EPOCH = 2

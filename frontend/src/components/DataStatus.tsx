@@ -1,11 +1,19 @@
-import React from "react";
+import React, { useEffect } from "react";
 
 import { Fetched, MISSING_DATA_TEXT } from "../api/core/fetched";
+import { reportStatusLine } from "../api/errorReports";
 
 // The status line a page shows where its main data would be when a prepared
-// file could not be read. Renders nothing for ok, not_found or null.
+// file could not be read. Renders nothing for ok, not_found or null. Each status line
+// shown is reported, with the file's path and the answer's status (requirements F13.6).
 export default function DataStatus({ result }: { result: Fetched<unknown> | null }) {
-  if (!result || result.status !== "missing") return null;
+  const missing = result?.status === "missing" ? result : null;
+  const path = missing?.path;
+  const httpStatus = missing ? missing.httpStatus ?? null : undefined;
+  useEffect(() => {
+    if (path !== undefined) reportStatusLine(path, httpStatus);
+  }, [path, httpStatus]);
+  if (!missing) return null;
   return (
     <div className="w-full flex justify-center my-8 text-gray-600" role="status">
       {MISSING_DATA_TEXT}

@@ -1,0 +1,305 @@
+"""Fakes of the outside systems the rig's scripts and make targets call (interfaces 10).
+
+No test lives here; the test files import these.
+
+- `CloudflareModel`: Cloudflare's R2 object and bucket interface over a dictionary.
+- `SentryModel`: Sentry's envelope and cron check-in addresses, recording what arrives,
+  with a refusal switch.
+- `MirrorModel`: the mirror's `/v3/data/failures` and `/info`, answering what a test sets.
+- `opener(model)`: an `urllib.request.urlopen` stand-in over a model, for scripts that take
+  an opener; `FakeServices`: the three models behind one local HTTP server, for make targets
+  run in a subprocess.
+- `fake_bin(dir, name)`: a command (`gcloud`, `wrangler`, `git`, `yarn`, …) that logs its
+  arguments and answers from a table.
+
+SEEN, from the real systems:
+- Cloudflare R2, testdata/r2/*.json (read-only calibration, Mon 12-14): a bucket's GET answers
+  200 with `result.name`, an absent bucket 404 with error code 10006; an object's GET answers
+  its bytes with its own content type, an absent object 404 with code 10007 in a JSON body;
+  a listing answers `result` as a list of objects with `key` and `result_info` with
+  `cursor`, `is_truncated` and `per_page`; every JSON answer carries `success`.
+- Cloudflare R2 writes, testdata/r2/ (the second calibration, Tue 12-15, after
+  `make private-bucket` created `statbotics-private`): an object PUT answers 200 with
+  `result` `{key, size (a string), etag, version, uploaded, storage_class}` (object-put.json);
+  a DELETE answers 200 with `result` `{key}` (object-delete.json), and a DELETE of an absent
+  key answers 200 too, with `success: false` and error code 10007
+  (object-delete-absent.json; found by `make resume-cron` with no pause window); a listing made without
+  `per_page` carries no `result_info` (object-list-private.json); the new bucket has its r2.dev
+  address disabled and no custom domain (private-domains-*.json). `r2_api.py --probe` saw the
+  same statuses, and the server's own client (`make private-bucket-check`, with the server's
+  R2 key) put, read and deleted in the bucket.
+- The data address refuses Python's default user agent (Sat 12-12).
+
+BELIEVED, from documentation, not yet seen here:
+- A bucket POST answers 200 with the new bucket (Cloudflare's v4 reference; the real POST
+  succeeded Tue 12-15, its body was not kept).
+- Sentry's envelope endpoint answers 200 with `{"id": …}` and 429 when it refuses;
+  its cron check-in answers 202 (Sentry's documentation, read Mon 12-14).
+"""
+import http.server
+import io
+import json
+import os
+import stat
+import sys
+import threading
+import urllib.error
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TESTDATA_R2 = os.path.join(HERE, "testdata", "r2")
+
+
+def _json(status, body):
+    return status, {"content-type": "application/json; charset=UTF-8"}, json.dumps(body).encode()
+
+
+def _ok(result, **extra):
+    return _json(200, {"errors": [], "messages": [], "result": result, "success": True, **extra})
+
+
+def _err(status, code, message):
+    return _json(status, {"errors": [{"code": code, "message": message}], "messages": [], "result": None,
+                          "success": False})
+
+
+class CloudflareModel:
+    """R2 buckets and objects under /client/v4/accounts/{account}/r2/buckets."""
+
+    def __init__(self, buckets=None, per_page_cap=None):
+        self.buckets = {b: {} for b in (buckets or [])}  # bucket -> key -> (bytes, content type)
+        self.requests = []  # (method, path, query, body, headers)
+        self.per_page_cap = per_page_cap
+        self.fail = {}  # (method, path prefix) -> status, to make a call fail
+
+    def handle(self, method, path, query, body, headers):
+        self.requests.append((method, path, query, body, headers))
+        for (m, prefix), status in self.fail.items():
+            if m == method and path.startswith(prefix):
+                return _err(status, 10000, "made to fail by the test")
+        parts = path.split("/")
+        # ['', 'client', 'v4', 'accounts', A, 'r2', 'buckets', B?, 'objects'?, KEY?]
+        if parts[1:3] != ["client", "v4"] or parts[3] != "accounts" or parts[5:7] != ["r2", "buckets"]:
+            return _err(404, 7003, "Could not route")
+        rest = parts[7:]
+        if not rest:
+            if method == "POST":
+                name = json.loads(body)["name"]
+                self.buckets.setdefault(name, {})
+                return _ok({"name": name, "location": "WNAM"})
+            return _ok({"buckets": [{"name": b} for b in sorted(self.buckets)]})
+        bucket = rest[0]
+        if bucket not in self.buckets:
+            return _err(404, 10006, "The specified bucket does not exist.")
+        objects = self.buckets[bucket]
+        if len(rest) == 1:
+            return _ok({"name": bucket})
+        if rest[1] == "objects" and len(rest) == 2:
+            prefix = query.get("prefix", "")
+            keys = sorted(k for k in objects if k.startswith(prefix))
+            per_page = int(query.get("per_page", 1000))
+            if self.per_page_cap:
+                per_page = min(per_page, self.per_page_cap)
+            start = int(query["cursor"]) if "cursor" in query else 0
+            page = keys[start:start + per_page]
+            more = start + per_page < len(keys)
+            info = {"is_truncated": more, "per_page": per_page}
+            if more:
+                info["cursor"] = str(start + per_page)
+            return _ok([{"key": k, "size": len(objects[k][0])} for k in page], result_info=info)
+        key = urllib.parse.unquote("/".join(rest[2:]))
+        if method == "GET":
+            if key not in objects:
+                return _err(404, 10007, "The specified key does not exist.")
+            data, ctype = objects[key]
+            return 200, {"content-type": ctype, "etag": '"x"'}, data
+        if method == "PUT":  # as object-put.json: the size is a string
+            objects[key] = (body, headers.get("content-type", "application/octet-stream"))
+            return _ok({"key": key, "size": str(len(body)), "etag": "e50c056e1c55bd82ca1d53ab41901171",
+                        "storage_class": "Standard"})
+        if method == "DELETE":  # as object-delete.json; an absent key as object-delete-absent.json
+            if key not in objects:
+                return _json(200, {"errors": [{"code": 10007, "message": "The specified key does not exist."}],
+                                   "messages": [], "result": None, "success": False})
+            objects.pop(key)
+            return _ok({"key": key})
+        return _err(405, 10000, "method")
+
+
+class SentryModel:
+    """Envelopes posted to /api/{project}/envelope/ and check-ins at /api/{project}/cron/…"""
+
+    def __init__(self):
+        self.envelopes = []  # (project, [header, item header, event])
+        self.checkins = []  # (project, slug, key, status)
+        self.refuse = None  # an HTTP status to answer instead of accepting
+
+    def handle(self, method, path, query, body, headers):
+        if self.refuse:
+            return _json(self.refuse, {"detail": "refused by the test"})
+        parts = path.strip("/").split("/")
+        if parts[0] == "api" and parts[2] == "envelope":
+            lines = [json.loads(line) for line in body.decode().split("\n") if line.strip()]
+            self.envelopes.append((parts[1], lines))
+            return _json(200, {"id": lines[0].get("event_id")})
+        if parts[0] == "api" and parts[2] == "cron":
+            self.checkins.append((parts[1], parts[3], parts[4], query.get("status")))
+            return 202, {}, b""
+        return _json(404, {"detail": "no such address"})
+
+    def events(self):
+        return [lines[2] for _, lines in self.envelopes]
+
+
+class MirrorModel:
+    """The mirror's failure check and /info."""
+
+    def __init__(self):
+        self.failures = (200, {"ok": True, "failing": [], "standing": []})
+        self.info = {"FAILURES": {}}
+        self.down_for = 0  # answer 502 to this many calls first
+        self.requests = []
+
+    def handle(self, method, path, query, body, headers):
+        self.requests.append((path, query, headers))
+        if self.down_for:
+            self.down_for -= 1
+            return _json(502, {"detail": "down"})
+        if path == "/v3/data/failures":
+            status, answer = self.failures
+            return _json(status, answer)
+        if path == "/info":
+            return _json(200, self.info)
+        return _json(404, {"detail": "Not Found"})
+
+
+# ------------------------------------------------------------------- transports
+class _Resp(io.BytesIO):
+    def __init__(self, status, headers, body):
+        super().__init__(body)
+        self.status = status
+        self.headers = _Headers(headers)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        self.close()
+
+
+class _Headers(dict):
+    def get_all(self, k, default=None):
+        return [self[k]] if k in self else default
+
+
+def opener(model, log=None):
+    """An urlopen stand-in that hands every request to `model.handle`."""
+    def open_(req, timeout=None):
+        url = urllib.parse.urlsplit(req.full_url)
+        query = dict(urllib.parse.parse_qsl(url.query))
+        headers = {k.lower(): v for k, v in req.header_items()}
+        if log is not None:
+            log.append((req.get_method(), req.full_url, headers, req.data, timeout))
+        status, rh, body = model.handle(req.get_method(), url.path, query, req.data or b"", headers)
+        if status >= 400:
+            raise urllib.error.HTTPError(req.full_url, status, "fake", rh, io.BytesIO(body))
+        return _Resp(status, rh, body)
+    return open_
+
+
+class FakeServices:
+    """Cloudflare at {url}/client/v4, Sentry at {url}/api/…, the mirror at {url}/v3 and /info."""
+
+    def __init__(self):
+        self.cloudflare = CloudflareModel()
+        self.sentry = SentryModel()
+        self.mirror = MirrorModel()
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _serve(self):
+                url = urllib.parse.urlsplit(self.path)
+                query = dict(urllib.parse.parse_qsl(url.query))
+                body = self.rfile.read(int(self.headers.get("content-length") or 0))
+                headers = {k.lower(): v for k, v in self.headers.items()}
+                if url.path.startswith("/client/v4/"):
+                    model = outer.cloudflare
+                elif url.path.startswith("/api/"):
+                    model = outer.sentry
+                else:
+                    model = outer.mirror
+                status, rh, out = model.handle(self.command, url.path, query, body, headers)
+                self.send_response(status)
+                for k, v in rh.items():
+                    self.send_header(k, v)
+                self.send_header("content-length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            do_GET = do_PUT = do_POST = do_DELETE = _serve
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def cf_api(self):
+        return self.url + "/client/v4"
+
+    def dsn(self, project="1"):
+        return f"http://publickey@127.0.0.1:{self.server.server_address[1]}/{project}"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+# ------------------------------------------------------------------- commands
+FAKE_BIN = r'''#!/usr/bin/env python3
+import hashlib, json, os, sys
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+env = {n: hashlib.sha256(os.environ[n].encode()).hexdigest()
+       for n in os.environ.get("FAKE_ENV", "").split(",") if n and n in os.environ}
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write(json.dumps({"cmd": name, "args": args, "env": env}) + "\n")
+with open(os.environ["FAKE_ANSWERS"]) as f:
+    answers = json.load(f)
+def has(seq, sub):
+    return any(seq[i:i + len(sub)] == sub for i in range(len(seq) - len(sub) + 1))
+for cmd, pattern, out, code in answers:
+    if cmd == name and has(args, pattern):
+        sys.stdout.write(out)
+        sys.exit(code)
+'''
+
+
+def fake_bin(directory, name):
+    path = os.path.join(directory, name)
+    with open(path, "w") as f:
+        f.write(FAKE_BIN.replace("#!/usr/bin/env python3", "#!" + sys.executable, 1))
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+def read_log(path):
+    if not os.path.exists(path):
+        return []
+    with open(path) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def recorded(name):
+    """One calibration answer of testdata/r2/: (request line, status, headers, body)."""
+    with open(os.path.join(TESTDATA_R2, name)) as f:
+        rec = json.load(f)
+    body = rec["body"]
+    if isinstance(body, dict) and "_body_bytes" in body:
+        data = b"\0" * body["_body_bytes"]
+    else:
+        data = json.dumps(body).encode()
+    return rec["request"], rec["status"], rec["headers"], data

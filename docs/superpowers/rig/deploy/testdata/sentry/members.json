@@ -1,0 +1,59 @@
+{
+ "body": [
+  {
+   "dateCreated": "2026-12-14T23:09:34.119623Z",
+   "email": "person@example.com",
+   "expired": false,
+   "flags": {
+    "idp:provisioned": false,
+    "idp:role-restricted": false,
+    "member-limit:restricted": false,
+    "partnership:restricted": false,
+    "sso:invalid": false,
+    "sso:linked": false
+   },
+   "id": "100001",
+   "inviteStatus": "approved",
+   "inviterName": null,
+   "name": "Person Name",
+   "orgRole": "owner",
+   "pending": false,
+   "role": "owner",
+   "roleName": "Owner",
+   "user": {
+    "avatar": {
+     "avatarType": "letter_avatar",
+     "avatarUrl": null,
+     "avatarUuid": null
+    },
+    "avatarUrl": "https://example.com/avatar",
+    "dateJoined": "2026-01-01T00:00:00.000000Z",
+    "email": "person@example.com",
+    "emails": [],
+    "experiments": {},
+    "has2fa": false,
+    "hasPasswordAuth": true,
+    "id": "100002",
+    "isActive": true,
+    "isManaged": false,
+    "isStaff": false,
+    "isSuperuser": false,
+    "isSuspended": false,
+    "lastActive": "2026-01-01T00:00:00.000000Z",
+    "lastLogin": "2026-01-01T00:00:00.000000Z",
+    "name": "Person Name",
+    "username": "person@example.com"
+   }
+  }
+ ],
+ "headers": {
+  "content-length": "983",
+  "content-type": "application/json",
+  "link": "<https://us.sentry.io/api/0/organizations/christopher-hondl/members/?&cursor=100:-1:1>; rel=\"previous\"; results=\"false\"; cursor=\"100:-1:1\", <https://us.sentry.io/api/0/organizations/christopher-hondl/members/?&cursor=100:1:0>; rel=\"next\"; results=\"false\"; cursor=\"100:1:0\"",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "39"
+ },
+ "request": "GET /api/0/organizations/christopher-hondl/members/",
+ "status": 200
+}

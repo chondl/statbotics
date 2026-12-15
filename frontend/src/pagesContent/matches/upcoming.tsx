@@ -129,7 +129,8 @@ const UpcomingMatches = ({
   }, [key, actualFilters]);
 
   if (error) {
-    return <DataStatus result={{ status: "missing", path: "upcoming_matches" }} />;
+    // The read's own result: its file's path and the answer's status are reported.
+    return <DataStatus result={result} />;
   }
 
   return (

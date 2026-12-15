@@ -1,5 +1,4 @@
 import gzip
-import os
 import zlib
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -11,7 +10,8 @@ import orjson
 import src.constants as constants
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import storage
-from src.constants import HIST_EPOCH, PROD
+from src import settings
+from src.constants import HIST_EPOCH
 from src.data.backend import get_events as get_events_db
 from src.data.backend import get_team_years as get_team_years_db
 from src.data.backend import get_teams as get_teams_db
@@ -37,9 +37,9 @@ from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
 
 # GCS bucket names are globally unique, so staging cannot reuse site_v1 /
-# site_dev_v1. GCS_BUCKET overrides the name for staging (e.g.
-# statbotics-staging-site); prod/local fall back to the historical defaults.
-BUCKET_NAME = os.getenv("GCS_BUCKET") or ("site_v1" if PROD else "site_dev_v1")
+# site_dev_v1. The service and its jobs hold GCS_BUCKET
+# (statbotics-staging-site); local runs default to site_dev_v1.
+BUCKET_NAME = settings.required("GCS_BUCKET")
 
 # Uploads are network-bound: each object goes to Google's storage and to the R2
 # mirror, so the default pool (CPU count + 4) leaves a publish waiting on the wire.
@@ -579,16 +579,30 @@ def publish_team_artifacts(
 def gc_versioned_blobs(
     grace_hours: int = GC_GRACE_HOURS, dry_run: bool = False
 ) -> Dict[str, Any]:
+    """The nightly blob collection, inside its run (job-blob-collection):
+    the TBA evidence of closed seasons in the private bucket (F2.5), then
+    the versioned objects and team part files no index names. Without a
+    readable manifest nothing is provably unreferenced: it deletes nothing
+    there and fails, recorded."""
+    from src import failures
+    from src.data import trailing
+
+    live = {constants.CURR_YEAR}
+    if trailing.trailing_window_open():
+        live.add(trailing.trailing_year())
+    evidence = site_store.gc_evidence(live, dry_run)
+    print(f"GC evidence: scanned {evidence['scanned']}, deleted {evidence['deleted']}")
+
     bucket = _bucket()
-    # Fail closed: without a readable manifest nothing is provably
-    # unreferenced, so delete nothing.
     try:
         manifest = read_manifest(bucket)
     except ManifestReadError as e:
         print(f"GC {VERSION_PREFIX}/: refused, {e}")
-        return {"status": "refused", "reason": str(e)}
+        failures.current().fail("read-failed")
+        return {"status": "refused", "reason": "manifest unreadable"}
     if manifest is None:
         print(f"GC {VERSION_PREFIX}/: refused, no manifest")
+        failures.current().fail("run-failed")
         return {"status": "refused", "reason": "no manifest"}
     referenced = set(manifest.blobs.values())
     cutoff = datetime.now(timezone.utc) - timedelta(hours=grace_hours)
@@ -631,6 +645,7 @@ def gc_versioned_blobs(
         "bytes_freed": freed,
         "dry_run": dry_run,
         "team_parts_deleted": part_gc["deleted"],
+        "evidence_deleted": evidence["deleted"],
     }
 
 
@@ -647,7 +662,7 @@ def _top_100(season_list: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def render_site_blobs(
-    year: int, objs: objs_type, teams: List[Team]
+    year: int, objs: objs_type, teams: List[Team], live: bool = False
 ) -> Dict[str, bytes]:
     """Render one past year's site blobs from in-memory pipeline objects:
     logical path -> compressed payload. Render only, no GCS access;
@@ -666,6 +681,11 @@ def render_site_blobs(
                                                known team row)
         noteworthy_matches/{year}  render_noteworthy (unfiltered, from these
                                                objects, not DuckDB)
+
+    ``live`` (the trailing publish, while the trailing season is a live
+    season): the season list and its top-100 file carry the season windows
+    as ``unsettled`` (F6.3), as the current season's do. A past season's
+    files carry none, so their bytes, and its year epoch, do not move.
     """
     # Input lists in the objs dicts' natural order, never sorted here:
     # renderers that need a specific order sort internally
@@ -695,9 +715,14 @@ def render_site_blobs(
         team_events_by_team[te.team].append(te)
 
     season_list = _read_team_years(year, year_obj, team_years)
+    top_100 = _top_100(season_list)
+    if live:
+        windows = season_windows(events)
+        season_list = {**season_list, "unsettled": windows}
+        top_100 = {**top_100, "unsettled": windows}
     payloads: List[Any] = [
         (f"team_years/{year}", season_list),
-        (f"team_years/{year}.limit=100.metric=epa", _top_100(season_list)),
+        (f"team_years/{year}.limit=100.metric=epa", top_100),
         (f"events/{year}", _read_events(year_obj, events)),
         (f"noteworthy_matches/{year}", render_noteworthy(objs)),
     ]

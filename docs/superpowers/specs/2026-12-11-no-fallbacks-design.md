@@ -91,10 +91,11 @@ errors to Sentry, does nothing before a page's content is drawn except keep an e
 The page-load measurements must show the time to content unchanged.
 
 **Privacy.** A report carries no cookie and nothing that identifies the visitor. Sentry sees
-the visitor's network address, as any server does, and is set not to store it. This is the
-first request a page makes to an outside service, so it needs an exception to the
-static-files rule, your rule that pages read only static files; the exception is under
-[Wording to approve](#wording-to-approve).
+the visitor's network address, as any server does, and is set not to store it. Besides a
+team's robot photo, which the team and match pages fetch from The Blue Alliance and the image
+host it names, this is the only request a page makes to an outside service. Both need an
+exception to the static-files rule, your rule that pages read only static files; the
+exception is under [Wording to approve](#wording-to-approve).
 
 **What is public.** The failure check is public, like the server's other status addresses.
 It shows which job failed, the kind of failure, which file, event or season, and when. Error
@@ -292,11 +293,13 @@ The three below go into the project's instruction file, where every agent reads 
 
 **The exception to the static-files rule:**
 
-> **A page may send error reports to Sentry. It sends nothing else to any outside
+> **A page may send error reports to Sentry, and may fetch a team's robot photo from The
+> Blue Alliance and the image host it names. It sends nothing else to any outside
 > service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
-> does; it reads no data from Sentry, and before the page's content is drawn it does nothing
-> but keep an error for later. A frontend test (`frontend/tests/guards.test.mjs`) keeps it
-> the only one.
+> sends error reports; it reads no data from Sentry, and before the page's content is drawn
+> it does nothing but keep an error for later. The robot photo helper (`frontend/src/utils.tsx`)
+> is the only code that reads from The Blue Alliance. A frontend test
+> (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
 **The review question, for every build's review:**
 

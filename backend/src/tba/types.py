@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional, TypedDict, Union
+from typing import Dict, List, NotRequired, Optional, TypedDict, Union
 
 from src.types.enums import CompLevel, EventType, MatchStatus, MatchWinner
 
@@ -31,6 +31,10 @@ class EventDict(TypedDict):
     first_event_code: Optional[str]
     webcasts: List[Dict[str, Optional[str]]]
     city: Optional[str]
+    # True for an offseason event whose quality filters TBA did not answer
+    # readably this time: the caller keeps it only if it was included before
+    # (requirements F2.1).
+    unjudged: NotRequired[bool]
 
 
 class AllianceDict(TypedDict):

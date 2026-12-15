@@ -361,8 +361,37 @@ def test_chain_is_its_own_request(monkeypatch):
     data_main._schedule_reset_curr_year()
     assert done.wait(5)
     assert calls == [
-        (f"{data_main.BACKEND_URL}/v3/data/reset_curr_year", (5, 5), True)
+        (f"{data_main.constants.backend_url()}/v3/data/reset_curr_year", (5, 5), True)
     ]
+
+
+def test_a_chain_call_that_times_out_reading_is_let_go_and_any_other_error_is_printed(
+    monkeypatch, capsys
+):
+    """D13: the short read timeout only frees the calling thread; the server
+    runs the chained request on, and chain_pending stays in the index until
+    it publishes. Any other failure of the call is printed."""
+
+    class Inline:
+        def __init__(self, target, name, daemon):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    def answer(error):
+        def get(url, timeout=None):
+            raise error
+
+        return get
+
+    monkeypatch.setattr(data_main.threading, "Thread", Inline)
+    monkeypatch.setattr(data_main.requests, "get", answer(data_main.requests.exceptions.ReadTimeout()))
+    data_main._schedule_reset_curr_year()
+    assert capsys.readouterr().err == ""
+    monkeypatch.setattr(data_main.requests, "get", answer(data_main.requests.exceptions.ConnectionError()))
+    data_main._schedule_reset_curr_year()
+    assert "ConnectionError" in capsys.readouterr().err
 
 
 def test_chain_runs_after_lock_released(pipe, monkeypatch, trailing_open):
@@ -391,7 +420,8 @@ def test_publish_after_close_aborts(pipe, bucket, monkeypatch, trailing_open):
     assert MANIFEST_OBJECT not in bucket.uploads
     assert snapshot.snapshot_key(Y) not in bucket.objects
     status = json.loads(bucket.objects[tp.TRAILING_STATUS_OBJECT])
-    assert status["state"] == "error" and "TrailingClosed" in status["error"]
+    # Only the error's type: its text can name a storage host (F4.3).
+    assert status["state"] == "error" and status["error"] == "TrailingClosed"
     assert pipe.chains == 0
 
 
@@ -465,7 +495,7 @@ def test_sweep_reprocess_chain_runs_under_its_own_lock(monkeypatch):
     )
     monkeypatch.setattr(data_main, "_refresh_teams_held", lambda: ran.append("teams") or {})
 
-    def held():
+    def held(year, run):
         data_main.update_curr_year(partial=False, tba_partial=False)
         data_main.refresh_teams()
         return {"status": "success"}
@@ -663,7 +693,8 @@ def test_close_rerun_after_crash_at_each_step(pipe, bucket, monkeypatch, crash):
     else:
         assert stored(bucket).hist_epochs == {}
     status = json.loads(bucket.objects[tp.TRAILING_STATUS_OBJECT])
-    assert status["state"] == "error"
+    # Only the error's type: its text can name a storage host (F4.3).
+    assert status["state"] == "error" and status["error"] == "RuntimeError"
 
     assert data_main.close_trailing_year()["status"] == "closed"
     rendered = storage.render_site_blobs(Y, make_source(casj_score=150), TEAMS)
@@ -820,8 +851,11 @@ def test_crash_before_chain_then_gate_still_chains(pipe, bucket, monkeypatch, tr
     assert sent == [1]
 
     # The gate, with no trailing action, schedules the chain from the flag.
+    from src import failures
+
     tasks = BackgroundTasks()
-    assert dr._schedule_chain(tasks, None) is True
+    with failures.run("tick"):
+        assert dr._schedule_chain(tasks, None) is True
     assert [t.func for t in tasks.tasks] == [dr.reset_curr_year_background]
 
 

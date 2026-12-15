@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 
+import { Fetched } from "../../api/core/fetched";
 import { getTeam } from "../../api/team";
 import DataStatus from "../../components/DataStatus";
 import { APITeam } from "../../types/api";
@@ -12,9 +13,10 @@ import { SummaryRow } from "./types";
 const SummaryTabs = ({ team }: { team: number }) => {
   const [teamData, setTeamData] = useState<APITeam | undefined>();
   const [teamYearsData, setTeamYearsData] = useState<SummaryRow[] | undefined>();
-  // The team whose read failed: a failure belongs to the team it was read for.
-  const [failedTeam, setFailedTeam] = useState<number | null>(null);
-  const error = failedTeam === team;
+  // The failed read and its team: a failure belongs to the team it was read for, and its
+  // status line is reported with the read's own path and status.
+  const [failed, setFailed] = useState<{ team: number; result: Fetched<unknown> } | null>(null);
+  const error = failed !== null && failed.team === team;
 
   useEffect(() => {
     const _getTeamDataForYear = async (team: number) => {
@@ -30,7 +32,7 @@ const SummaryTabs = ({ team }: { team: number }) => {
 
       const result = await getTeam(team);
       if (result.status !== "ok") {
-        setFailedTeam(team);
+        setFailed({ team, result });
         return;
       }
       setTeamData(result.data.team);
@@ -47,8 +49,8 @@ const SummaryTabs = ({ team }: { team: number }) => {
 
   const tabs = [{ title: "Overview", content: MemoizedSummaryOverviewSection }];
 
-  if (error) {
-    return <DataStatus result={{ status: "missing", path: `team/${team}` }} />;
+  if (error && failed) {
+    return <DataStatus result={failed.result} />;
   }
 
   return (

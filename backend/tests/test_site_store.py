@@ -78,6 +78,34 @@ def test_off_mode_is_a_no_op(monkeypatch, mirror):
     assert mirror.objects == {} and mirror.puts == []
 
 
+def test_the_private_bucket_is_the_private_fake_in_tests(private, mirror):
+    assert site_store.private() is private is site_store.PRIVATE_FAKE
+    assert private is not mirror
+    private.put("failures/tick.json", b"{}", site_store.PRIVATE_CACHE, "application/json",
+                if_none_match=True)
+    with pytest.raises(site_store.RecordConflict):
+        private.put("failures/tick.json", b"{}", site_store.PRIVATE_CACHE, if_none_match=True)
+    assert private.metadata["failures/tick.json"]["cache_control"] == "private, max-age=0"
+    assert mirror.objects == {}
+
+
+def test_the_private_fake_is_empty_at_every_test(private):
+    assert private.objects == {}
+
+
+def test_the_private_bucket_in_production_is_r2_on_its_own_bucket(monkeypatch):
+    import boto3
+
+    set_r2_env(monkeypatch)
+    monkeypatch.setenv("PROD", "True")
+    monkeypatch.setenv("R2_PRIVATE_BUCKET", "statbotics-private")
+    monkeypatch.setattr(boto3, "client", lambda service, **kw: StubS3())
+    monkeypatch.setattr(site_store, "_private_r2", None)
+    client = site_store.private()
+    assert isinstance(client, site_store.R2Mirror)
+    assert client.bucket == "statbotics-private"
+
+
 def test_put_appends_bin_and_records_headers(mirror):
     site_store.mirror_put("v2/event/2026casj.3f9a0c1b2d4e", b"abc", site_store.IMMUTABLE_CACHE)
     key = "v2/event/2026casj.3f9a0c1b2d4e.bin"

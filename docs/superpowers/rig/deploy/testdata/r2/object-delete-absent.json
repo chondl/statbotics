@@ -1,0 +1,19 @@
+{
+ "body": {
+  "errors": [
+   {
+    "code": 10007,
+    "message": "The specified key does not exist."
+   }
+  ],
+  "messages": [],
+  "result": null,
+  "success": false
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "DELETE /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects/calibration%2Fabsent.json",
+ "status": 200
+}

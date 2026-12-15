@@ -356,6 +356,25 @@ export function homeLive(
   return { data: null, failed: true };
 }
 
+// The file the live parts' status line stands for, as it is reported (requirements F13.6):
+// the failed read's path and the answer's status (null when none arrived), or, when the file
+// was read but holds another season, its path with the answer's 200. Null when no status
+// line shows.
+export function liveStatusLine(
+  live:
+    | { status: "ok" }
+    | { status: "missing"; path: string; httpStatus?: number | null }
+    | { status: "not_found" }
+    | null,
+  failed: boolean
+): { path: string; httpStatus: number | null } | null {
+  if (!failed || !live) return null;
+  if (live.status === "missing") return { path: live.path, httpStatus: live.httpStatus ?? null };
+  return { path: HOME_LIVE_PATH, httpStatus: 200 };
+}
+
+export const HOME_LIVE_PATH = "home/live";
+
 // The stamps of the Updated line. The states drawn from the live file (the list, and the
 // card of the next event) take them from the live file only, so a page without its results
 // shows no Updated line; preseason and the season's end show the listing file's.

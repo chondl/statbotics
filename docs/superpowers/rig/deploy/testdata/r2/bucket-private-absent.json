@@ -1,0 +1,19 @@
+{
+ "body": {
+  "errors": [
+   {
+    "code": 10006,
+    "message": "The specified bucket does not exist."
+   }
+  ],
+  "messages": [],
+  "result": null,
+  "success": false
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private",
+ "status": 404
+}

@@ -1,0 +1,22 @@
+{"sources": [
+  {"name": "tick", "job": "statbotics-update", "schedule": "*/5 * * * *",
+   "route": "/v3/site/update_curr_year", "deadline_s": 1800,
+   "late": {"rule": "no-finish", "minutes": 15}, "visible": {"minutes": 15}},
+  {"name": "cycle-current", "job": null,
+   "late": {"rule": "change-seen", "minutes": 20}, "visible": {"minutes": 60}},
+  {"name": "cycle-trailing", "job": null,
+   "late": {"rule": "change-seen", "minutes": 20}, "visible": {"minutes": 60}},
+  {"name": "job-blob-collection", "job": "statbotics-gc", "schedule": "30 4 * * *",
+   "route": "/v3/data/gc_blobs", "deadline_s": 1800,
+   "late": {"rule": "no-finish", "minutes": 1560}, "visible": {"minutes": 1560}},
+  {"name": "job-tba-sweep", "job": "statbotics-tba-sweep", "schedule": "30 5 * * *",
+   "route": "/v3/data/revalidate_tba", "deadline_s": 1800,
+   "late": {"rule": "no-finish", "minutes": 1560}, "visible": {"until": "season-reprocessed"}},
+  {"name": "job-team-refresh", "job": "statbotics-refresh-teams", "schedule": "30 6 * * *",
+   "route": "/v3/data/refresh_teams", "deadline_s": 1800,
+   "late": {"rule": "no-finish", "minutes": 1560}, "visible": {"minutes": 1560}},
+  {"name": "job-icon-update", "job": "statbotics-update-icons", "schedule": "30 7 * * *",
+   "route": "/v3/data/update_icons", "deadline_s": 1800,
+   "late": {"rule": "no-finish", "minutes": 1560}, "visible": {"minutes": 1560}},
+  {"name": "job-reprocess", "job": null, "late": {"rule": "never"}, "visible": {"counted": false}}
+]}

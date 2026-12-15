@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 
 import { launchBrowser } from "./browser.mjs";
 import { DATA_ORIGIN, startFakeData } from "./fakeData.mjs";
-import { SITE_ORIGIN, startFakeSite } from "./fakeSite.mjs";
+import { SENTRY_ORIGIN, startFakeSentry } from "./fakeSentry.mjs";
+import { SITE_ORIGIN, SITE_RELEASE, startFakeSite } from "./fakeSite.mjs";
 import { makeFixtures } from "./makeFixtures.mjs";
 
 export const OUT_DIR = fileURLToPath(new URL("../../out", import.meta.url));
@@ -47,15 +48,21 @@ export function suite() {
 async function start() {
   checkExport();
   const fx = await makeFixtures();
-  const data = await startFakeData(fx.states);
-  const site = await startFakeSite(OUT_DIR);
-  const browser = await launchBrowser();
+  // What started is closed after the run, also when a later start fails (a port in use):
+  // an open server would keep the run's process alive.
+  const started = [];
   after(async () => {
-    await browser.close();
-    await data.close();
-    await site.close();
+    for (const s of started.reverse()) await s.close();
   });
-  return { fx, data, site, browser, open: (opts) => openPage({ data, site, browser }, opts) };
+  const data = await startFakeData(fx.states);
+  started.push(data);
+  const site = await startFakeSite(OUT_DIR);
+  started.push(site);
+  const sentry = await startFakeSentry();
+  started.push(sentry);
+  const browser = await launchBrowser();
+  started.push(browser);
+  return { fx, data, site, sentry, browser, open: (opts) => openPage({ data, site, browser }, opts) };
 }
 
 // A phone: a narrow touch screen.
@@ -72,9 +79,13 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
   const outside = [];
   let pageRequests = [];
   let drawnAt = null;
+  // Requests to the site address (paths), and how many came before content drawn.
+  let siteRequests = [];
+  let siteDrawnAt = null;
   let drawnWaiter = null;
   await context.exposeBinding("__psDrawn", () => {
     drawnAt = pageRequests.length;
+    siteDrawnAt = siteRequests.length;
     if (drawnWaiter) drawnWaiter();
   });
   await context.addInitScript(PROBE);
@@ -83,7 +94,9 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
     const url = req.url();
     if (ANALYTICS.test(url)) analyticsSeen.push(url);
     if (url.startsWith(DATA_ORIGIN + "/")) pageRequests.push(url.slice(DATA_ORIGIN.length + 1));
-    else if (
+    else if (url.startsWith(SITE_ORIGIN + "/")) siteRequests.push(url.slice(SITE_ORIGIN.length));
+    if (
+      !url.startsWith(DATA_ORIGIN + "/") &&
       !url.startsWith(SITE_ORIGIN + "/") &&
       !url.startsWith("data:") &&
       !url.startsWith("blob:")
@@ -131,6 +144,8 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
     const siteMark = site.mark();
     pageRequests = [];
     drawnAt = null;
+    siteRequests = [];
+    siteDrawnAt = null;
     const drawn = new Promise((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error(`content was not drawn on ${path} within ${DRAWN_LIMIT_MS} ms`)),
@@ -188,7 +203,15 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
         before.push(item);
       } else afterList.push(item);
     }
-    return { before, after: afterList, site: site.since(siteMark) };
+    const siteSplit = siteDrawnAt ?? siteRequests.length;
+    return {
+      before,
+      after: afterList,
+      site: site.since(siteMark),
+      // Paths the page asked of the site address before content drawn, and after it.
+      siteBefore: siteRequests.slice(0, siteSplit),
+      siteAfter: siteRequests.slice(siteSplit),
+    };
   }
 
   const probe = () => page.evaluate(() => window.__ps);
@@ -221,4 +244,4 @@ export function listed(items, exclude = () => false) {
     .sort();
 }
 
-export { DATA_ORIGIN, SITE_ORIGIN };
+export { DATA_ORIGIN, SENTRY_ORIGIN, SITE_ORIGIN, SITE_RELEASE };

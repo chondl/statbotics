@@ -39,7 +39,8 @@ import src.data.main as data_main
 import src.google.parquet as parquet
 import src.google.snapshot as snapshot
 import src.google.storage as storage
-from src.data import avatars, invariants, trailing
+from src import failures
+from src.data import avatars, trailing
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
 from src.google import site_store, team_parts
 from src.google.publish import MANIFEST_OBJECT, Manifest
@@ -167,7 +168,13 @@ def rig(monkeypatch):
     monkeypatch.setattr(data_main, "process_year_wins", lambda objs: objs)
     monkeypatch.setattr(data_main, "process_year_epa", lambda objs, aty: objs)
     monkeypatch.setattr(data_main, "post_process", lambda teams, aty: teams)
-    monkeypatch.setattr(data_main, "get_team_years_db", lambda **kw: [])
+    # The prior seasons' team years an EPA seed reads (every season of the
+    # fixture has them).
+    monkeypatch.setattr(
+        data_main,
+        "get_team_years_db",
+        lambda year=None, **kw: list(season_source(year)[1].values()) if year else [],
+    )
     # The inactive team played in a season before the rehearsal's.
     monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [INACTIVE.team])
     monkeypatch.setattr(
@@ -199,7 +206,9 @@ def at(monkeypatch, when: datetime, curr_year: int) -> None:
 
 
 def run_current_cycle() -> None:
-    assert data_main.update_curr_year(partial=False, tba_partial=False) is None
+    """A full current-season cycle in its run, as `GET /v3/data/reset_curr_year`."""
+    with failures.run("cycle-current", long=True):
+        assert data_main.update_curr_year(partial=False, tba_partial=False) is None
 
 
 def run_past_reprocess(year: int) -> None:
@@ -210,7 +219,8 @@ def run_past_reprocess(year: int) -> None:
 
 def run_icon_job() -> None:
     """The daily `GET /v3/data/update_icons` for the live seasons."""
-    avatars.update_live_icons()
+    with failures.run("job-icon-update", long=True):
+        avatars.update_live_icons()
 
 
 # ------------------------------------------------------------- resolution
@@ -343,7 +353,12 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
 # ------------------------------------------------------------------ dates
 
 
-def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
+def recorded_failures(seen: List[Any]) -> List[Any]:
+    """What the failure record's test hook saw fail: health checks included."""
+    return [entry for entry in seen if entry[1] == "fail"]
+
+
+def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch, failures_seen):
     bucket = rig
 
     # Date 1, in season: Sat 2026-03-21. 2025's trailing window closed on
@@ -354,7 +369,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     run_current_cycle()
     run_icon_job()
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2024, 2025]}) == []
-    assert invariants.last_results == {}
+    assert recorded_failures(failures_seen) == []
     # The week 1 regional is being played: its live copy exists; the
     # October offseason event has none.
     assert "live/event/2026casj.bin" in mirror.objects
@@ -370,7 +385,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     assert check_declared(
         bucket, mirror, {"current": [2027], "trailing": [2026], "past": [2024, 2025]}
     ) == []
-    assert invariants.last_results == {}
+    assert recorded_failures(failures_seen) == []
 
     # Date 3, after window close: Tue 2027-01-05. 2026 is a past year.
     at(monkeypatch, datetime(2027, 1, 5, 18, 0, tzinfo=timezone.utc), 2027)
@@ -379,9 +394,51 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     assert check_declared(
         bucket, mirror, {"current": [2027], "past": [2024, 2025, 2026]}
     ) == []
-    assert invariants.last_results == {}
+    assert recorded_failures(failures_seen) == []
     m = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
     assert m.trailing_year is None
+
+
+def season_wide_file(bucket: FakeBucket, path: str) -> Dict[str, Any]:
+    """A season-wide file as the index names it, or a fixed home file."""
+    manifest = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    key = path if path.startswith("home/") else manifest.blobs[path]
+    return json.loads(zlib.decompress(bucket.objects[key]))
+
+
+def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch):
+    """F6.3: while a season is live, its season list, its top-100 file, its
+    season parts (current season) and the home files carry the season
+    windows as ``unsettled``, so a page can tell fresh from settled; a past
+    season's files carry none (their bytes, and the year epoch, stay put)."""
+    bucket = rig
+    # Sun 2026-11-01: 2027 is current, 2026 the trailing season, 2025 past.
+    at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    run_past_reprocess(2025)
+    run_current_cycle()
+    assert data_main.update_trailing_year(full=True)["status"] == "success"
+    run_current_cycle()
+
+    def windows_of(year: int) -> List[List[int]]:
+        events = season_source(year)[2].values()
+        return [list(w) for w in sorted(event_window(e.start_date, e.end_date) for e in events)]
+
+    live = [f"team_years/{y}" for y in (2027, 2026)]
+    live += [f"team_years/{y}.limit=100.metric=epa" for y in (2027, 2026)]
+    live += [f"team_years/2027.part={s}" for s in DECLARED["team_part_starts"]]
+    for path in live:
+        year = int(path[len("team_years/") :][:4])
+        assert season_wide_file(bucket, path).get("unsettled") == windows_of(year), path
+    for path in ("home/listing", "home/live"):
+        assert season_wide_file(bucket, path)["unsettled"] == windows_of(2027), path
+    past = json.loads(
+        zlib.decompress(
+            bucket.objects[
+                f"hist/{effective_hist_epoch(Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT])), 2025)}/team_years/2025"
+            ]
+        )
+    )
+    assert "unsettled" not in past
 
 
 def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):

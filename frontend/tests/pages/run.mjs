@@ -5,6 +5,20 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { DATA_ORIGIN } from "./fakeData.mjs";
+import { SENTRY_DSN } from "./fakeSentry.mjs";
+import { SITE_RELEASE } from "./fakeSite.mjs";
+
+// The export's six settings (next.config.js refuses without them): the data address and the
+// address for error reports are the fakes'; the server address resolves nowhere (no page
+// test opens a filtered tab); every browser reports.
+const SETTINGS = {
+  PROD: "False",
+  BACKEND_URL: "http://127.0.0.1:9/v3/site",
+  BUCKET_URL: DATA_ORIGIN,
+  RELEASE_COMMIT: SITE_RELEASE,
+  SENTRY_DSN,
+  SENTRY_REPORT_SHARE: "1",
+};
 
 const FRONTEND = fileURLToPath(new URL("../..", import.meta.url));
 const started = Date.now();
@@ -13,7 +27,7 @@ if (!process.env.PAGES_SKIP_EXPORT) {
   const t = Date.now();
   const exp = spawnSync("yarn", ["export"], {
     cwd: FRONTEND,
-    env: { ...process.env, BUCKET_URL: DATA_ORIGIN },
+    env: { ...process.env, ...SETTINGS },
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
   });

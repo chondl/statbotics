@@ -1,0 +1,153 @@
+"""Tests of sentry_report.py, the rig's and the workflows' sender (interfaces 5.2). Sentry is
+stood in for by an opener over SentryModel, with refusal and timeout switches."""
+import contextlib
+import io
+import json
+import os
+import socket
+import subprocess
+import sys
+import unittest
+import urllib.error
+from unittest import mock
+
+import sentry_report as sr
+import test_fakes as fakes
+
+DSN = "https://abc123@o42.ingest.us.sentry.io/7"
+COMMIT = "a" * 40
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def quiet(fn, *a, **kw):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = fn(*a, **kw)
+    return rc, out.getvalue()
+
+
+class Dsn(unittest.TestCase):
+    def test_parse_dsn(self):
+        d = sr.parse_dsn(DSN)
+        self.assertEqual((d.scheme, d.public_key, d.host, d.project), ("https", "abc123", "o42.ingest.us.sentry.io", "7"))
+        self.assertEqual(sr.parse_dsn("http://k@127.0.0.1:9000/3").host, "127.0.0.1:9000")
+
+    def test_an_empty_dsn_fails_naming_the_setting(self):
+        with self.assertRaises(SystemExit) as cm:
+            sr.parse_dsn("")
+        self.assertIn("SENTRY_DSN_SERVER", str(cm.exception))
+
+
+class Envelope(unittest.TestCase):
+    def test_an_envelope_carries_the_release_and_tags(self):
+        event = sr.event("ship step failed: build-api", COMMIT, {"step": "build-api"}, "line 1\nline 2")
+        header, item, body = [json.loads(x) for x in sr.envelope(event, sr.parse_dsn(DSN)).decode().splitlines()]
+        self.assertEqual(header["dsn"], DSN)
+        self.assertEqual(header["event_id"], body["event_id"])
+        self.assertEqual(item["type"], "event")
+        self.assertEqual(body["release"], COMMIT)
+        self.assertEqual(body["tags"], {"step": "build-api"})
+        self.assertEqual(body["level"], "error")
+        self.assertEqual(body["logentry"]["formatted"], "ship step failed: build-api")
+        self.assertEqual(body["extra"]["lines"], "line 1\nline 2")
+
+    def test_error_posts_to_the_project_s_envelope_address(self):
+        model, log = fakes.SentryModel(), []
+        rc, _ = quiet(sr.main, ["error", "--dsn", DSN, "--release", COMMIT, "--title", "workflow failed: x",
+                                "--tag", "job=build", "--tag", "run=https://github.com/o/r/actions/runs/1"],
+                      opener=fakes.opener(model, log))
+        self.assertEqual(rc, 0)
+        self.assertEqual(log[0][1], "https://o42.ingest.us.sentry.io/api/7/envelope/")
+        self.assertIn("sentry_key=abc123", log[0][2]["x-sentry-auth"])
+        self.assertEqual(model.events()[0]["tags"], {"job": "build", "run": "https://github.com/o/r/actions/runs/1"})
+
+
+class Checkin(unittest.TestCase):
+    def test_checkin_calls_the_cron_address(self):
+        model, log = fakes.SentryModel(), []
+        rc, _ = quiet(sr.main, ["checkin", "--dsn", DSN, "--monitor", "location-tables", "--status", "in_progress"],
+                      opener=fakes.opener(model, log))
+        self.assertEqual(rc, 0)
+        self.assertEqual(log[0][1], "https://o42.ingest.us.sentry.io/api/7/cron/location-tables/abc123/?status=in_progress")
+        self.assertEqual(model.checkins, [("7", "location-tables", "abc123", "in_progress")])
+
+
+class Refusals(unittest.TestCase):
+    def test_a_send_that_times_out_is_printed(self):
+        def hangs(req, timeout=None):
+            raise socket.timeout("timed out")
+        rc, out = quiet(sr.main, ["error", "--dsn", DSN, "--release", COMMIT, "--title", "t"], opener=hangs)
+        self.assertEqual(rc, 0)
+        self.assertIn("sentry: not sent: timeout", out)
+
+    def test_the_test_mode_fails_when_its_error_is_not_accepted(self):
+        """Seeing-ship review, finding 16: `make sentry-test` proves delivery, so its send
+        not being accepted fails it (a ship step's report never changes an exit code)."""
+        model = fakes.SentryModel()
+        rc, _ = quiet(sr.main, ["test", "--dsn", DSN, "--release", COMMIT], opener=fakes.opener(model))
+        self.assertEqual(rc, 0)
+        model.refuse = 429
+        rc, out = quiet(sr.main, ["test", "--dsn", DSN, "--release", COMMIT], opener=fakes.opener(model))
+        self.assertEqual(rc, 1)
+        self.assertIn("sentry: not sent: HTTP 429", out)
+
+    def test_a_refused_send_is_printed_and_changes_no_exit_code(self):
+        model = fakes.SentryModel()
+        model.refuse = 429
+        rc, out = quiet(sr.main, ["error", "--dsn", DSN, "--release", COMMIT, "--title", "t"], opener=fakes.opener(model))
+        self.assertEqual(rc, 0)
+        self.assertIn("sentry: not sent: HTTP 429", out)
+
+    def test_an_unreachable_sentry_is_printed(self):
+        def refused(req, timeout=None):
+            raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        rc, out = quiet(sr.main, ["checkin", "--dsn", DSN, "--monitor", "m", "--status", "ok"], opener=refused)
+        self.assertEqual(rc, 0)
+        self.assertIn("sentry: not sent:", out)
+
+    def test_send_is_given_its_timeout(self):
+        seen = []
+        sr.send("https://x/api/1/envelope/", b"", opener=lambda req, timeout=None: seen.append(timeout) or fakes._Resp(200, {}, b"{}"),
+                timeout_s=0.5)
+        self.assertEqual(seen, [0.5])
+
+
+class Run(unittest.TestCase):
+    def test_a_failing_command_sends_its_last_lines_with_secrets_removed_and_keeps_its_code(self):
+        model = fakes.SentryModel()
+        script = "import sys\nfor i in range(80): print('line', i)\nprint('key tba-secret-xyz and token cf-secret-abc')\nsys.exit(3)\n"
+        env = {"TBA_AUTH_KEY": "tba-secret-xyz", "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN": "cf-secret-abc"}
+        with mock.patch.dict(os.environ, env):
+            rc, out = quiet(sr.main, ["run", "--dsn", DSN, "--release", COMMIT, "--step", "upload", "--",
+                                      sys.executable, "-c", script], opener=fakes.opener(model))
+        self.assertEqual(rc, 3)
+        self.assertIn("line 79", out)  # the output passes through
+        ev = model.events()[0]
+        self.assertEqual(ev["logentry"]["formatted"], "ship step failed: upload")
+        self.assertEqual(ev["tags"]["step"], "upload")
+        lines = ev["extra"]["lines"].splitlines()
+        self.assertEqual(len(lines), 50)
+        self.assertEqual(lines[-1], "key [removed] and token [removed]")
+        self.assertNotIn("tba-secret-xyz", json.dumps(model.envelopes))
+
+    def test_a_passing_command_sends_nothing(self):
+        model = fakes.SentryModel()
+        rc, _ = quiet(sr.main, ["run", "--dsn", DSN, "--release", COMMIT, "--step", "s", "--", sys.executable, "-c", "print(1)"],
+                      opener=fakes.opener(model))
+        self.assertEqual((rc, model.envelopes), (0, []))
+
+    def test_run_from_the_command_line_against_a_refusing_sentry_keeps_the_command_s_code(self):
+        services = fakes.FakeServices()
+        services.sentry.refuse = 503
+        try:
+            p = subprocess.run([sys.executable, os.path.join(HERE, "sentry_report.py"), "run", "--dsn", services.dsn(),
+                                "--release", COMMIT, "--step", "s", "--", sys.executable, "-c", "import sys; sys.exit(4)"],
+                               capture_output=True, text=True, timeout=30)
+        finally:
+            services.close()
+        self.assertEqual(p.returncode, 4)
+        self.assertIn("sentry: not sent: HTTP 503", p.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

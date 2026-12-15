@@ -306,7 +306,7 @@ What F3.5 rests on, as listed and checked on Sat 12-12.
 | M4 Noteworthy or Upcoming read fails | Fixed: built from the cycle's objects | F1.8 |
 | M5 `GCS_BUCKET` defaults to upstream's bucket | Fixed: required; `PROD` has no default | F5.1 |
 | M6 `BACKEND_URL` defaults to upstream's API | Fixed: required on the server | F5.1 |
-| M7 TBA key written in the source | Fixed: required; the key leaves the source, treated as public | F5.1, F5.5 |
+| M7 TBA key written in the source | Fixed: required; the key leaves the backend's source, treated as public | F5.1, F5.5 |
 | M8 R2 settings missing turn the mirror off | Fixed: required; the "off" mode's parts go | F5.1, F5.6 |
 | M9 live-copy sync failure only in `/info` | Fixed: stops the cycle; repaired at the next tick; a failure after 15 min | F1.1, F1.5 |
 | M10 season part or top-100 live copy read through the index | Fixed: one address | F7.1 |
@@ -520,7 +520,7 @@ tests.
 | F5.1, F5.2 | `test_settings.py` "`PROD` unset or not exactly True or False refuses"; "each required setting, missing in production, raises naming it"; `test_startup.py` "the start command exits before gunicorn starts" | backend |
 | F5.3 | `test_ship_target.py` "the roll is refused when the live service lacks a setting it must hold"; "the reprocess job is given every required setting" | rig |
 | F5.4 | `guards.test.mjs` "the export refuses to build without its six settings; `constants.tsx` has no production default" | frontend |
-| F5.5, F5.6 | `test_settings.py` "no TBA key in the source"; `test_site_store.py` "production has no mirror-off mode"; `test_ship_target.py` "no target reads `R2_MIRROR`" | backend, rig |
+| F5.5, F5.6 | `test_settings.py` "no TBA key in the backend's source"; `test_site_store.py` "production has no mirror-off mode"; `test_ship_target.py` "no target reads `R2_MIRROR`" | backend, rig |
 | F6.1 | `fetchers.test.mjs` "search, Compare and charts get missing, never `[]`"; `requests.test.mjs` "a missing `teams/all` shows the status line in search" | frontend, pages |
 | F6.2 | `resolve.test.mjs` "an index without `hist_epoch` is missing"; `test_manifest_integrity.py` "every index carries `hist_epoch`" | frontend, backend |
 | F6.3 | `test_rollover_rehearsal.py` "the live seasons' season-wide files carry their windows"; `store.test.mjs` "such a file without windows is missing"; "an event without valid dates is read fresh" | backend, frontend |
@@ -542,7 +542,7 @@ tests.
 | F13.4 | `test_ship_target.py` "a failed step or check is reported with the commit and the failing lines"; "a report Sentry refuses is printed and the ship's exit code is unchanged" (fake sender) | rig |
 | F13.5, F13.10 | `test_ship_target.py` "`sentry-setup` creates what is absent, corrects what differs and changes nothing else"; "it fails naming what Sentry refuses"; "the token appears in no output or file" (fake Sentry); the coordinator reads the uptime monitor's and the cron monitor's first results back, recorded in the build record | rig |
 | F13.9 | `test_workflows.py` "every file under `.github/workflows/` ends with the step that reports a failed run"; "the location workflow reports in at its start and its end"; "no workflow names a Sentry secret"; the coordinator starts the location workflow by hand once and reads its report back, and reads back one made to fail on a branch; recorded in the build record | rig |
-| F13.6 | `errorReports.test.mjs` "an uncaught error and a status line each make one report, with the path and status"; "a second identical error the same day sends nothing; a sixth report in one page load sends nothing"; "a browser outside the share sends nothing"; "a report carries no cookie"; `guards.test.mjs` "only `errorReports.ts` names Sentry's address"; `requests.test.mjs` "no request for the collector's script starts before content is drawn, and the script comes from the site"; the page-load harness's time to content before and after, recorded in the build record | frontend, pages |
+| F13.6 | `errorReports.test.mjs` "an uncaught error and a status line each make one report, with the path and status"; "a second identical error the same day sends nothing; a sixth report in one page load sends nothing"; "a browser outside the share sends nothing"; "a report carries no cookie"; `guards.test.mjs` "only `errorReports.ts` names Sentry's address; only `utils.tsx` reads from The Blue Alliance"; `requests.test.mjs` "no request for the collector's script starts before content is drawn, and the script comes from the site"; the page-load harness's time to content before and after, recorded in the build record | frontend, pages |
 | F13.7, F13.8 | read back by the coordinator after the seeing ship: one test error from the server, the rig, a page and the proxy Worker, each found through Sentry's interface; recorded in the build record | — |
 | G1, G3 | `test_allowed_fallbacks.py`, `fallbacks.test.mjs` "no unlisted fallback"; "no stale entry"; "each kept entry's test and deciding section exist"; "counts equal their pins" | backend, frontend |
 | G2 | `test_declared_list.py` "every `for_each` file exists for every listed entity of the rehearsal" | backend |
@@ -576,7 +576,10 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
   `write_past_icons`' silent return; the seed read's partial keep; the prune's skip; Noteworthy
   and Upcoming read from the tables.
 - Sentry: nothing reports to an outside service today. The server, the rig and the pages gain
-  reporting to Sentry, and the pages gain their one request that is not for a static file.
+  reporting to Sentry, and the pages gain a request to Sentry beside the robot photo they
+  already fetch from The Blue Alliance and its image host. The tenet's text gains the exception
+  for both, and `guards.test.mjs` keeps `errorReports.ts` the only code naming Sentry's
+  address, as it keeps `utils.tsx` the only code reading from The Blue Alliance.
 - Seeing: a killed cycle, a lost call from the gate or a stalled instance records nothing today,
   and caught failures live in module flags of one process (`SEED_INCOMPLETE`, `PUBLISH_SKIPPED`,
   `PARTIAL_SKIPPED`, `HOME_FILES_ERROR`, `LIVE_COPIES_ERROR`, `R2_MIRROR`,

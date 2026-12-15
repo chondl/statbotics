@@ -239,12 +239,18 @@ def test_global_epoch_never_regresses(bucket):
 
 
 def test_gc_refuses_without_manifest(bucket):
+    from src import failures
+
     bucket.put("v2/old.abc", b"x")
-    assert storage.gc_versioned_blobs(grace_hours=0)["status"] == "refused"
+    with failures.run("job-blob-collection", long=True) as run:
+        assert storage.gc_versioned_blobs(grace_hours=0)["status"] == "refused"
+    assert run.failed
     assert "v2/old.abc" in bucket.objects
 
 
 def test_gc_refuses_on_read_error(bucket):
+    from src import failures
+
     seed(bucket, Manifest(hist_epoch=HIST_EPOCH))
     bucket.put("v2/old.abc", b"x")
 
@@ -252,7 +258,9 @@ def test_gc_refuses_on_read_error(bucket):
         raise ServiceUnavailable("transient")
 
     bucket.before_download.append(boom)
-    assert storage.gc_versioned_blobs(grace_hours=0)["status"] == "refused"
+    with failures.run("job-blob-collection", long=True) as run:
+        assert storage.gc_versioned_blobs(grace_hours=0)["status"] == "refused"
+    assert run.failed
     assert "v2/old.abc" in bucket.objects
 
 

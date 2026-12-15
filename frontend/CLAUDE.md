@@ -45,6 +45,7 @@ Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (c
   - `intentReads.ts` — intent reads: the document's listeners for links the visitor is about to follow (see "Intent reads").
   - `teams.tsx`, `events.tsx`, `matches.tsx`, `team.tsx`, `event.tsx`, `match.tsx`, `header.tsx` — Entity-specific fetchers.
   - `serverExceptions.ts` — the only two reads that reach the server (see the tenet).
+  - `errorReports.ts` — the page collector, the only code that sends error reports (see "Error reports").
 
 - **`src/layouts/`** — `siteLayout.tsx` (main nav/footer wrapper), `blogLayout.tsx`.
 
@@ -85,6 +86,32 @@ at run time and handed to an allowed reader or a JSX `src`, a property name buil
 parts, requests inside a library. The check at the end of a ship sees those. `tests/fetchers.test.mjs`
 reads every file in the declared list `backend/tests/data/prepared_files.json` from a fake
 bucket that throws on any other origin; a page reading a new file adds it to that list.
+
+## Error reports
+
+Outside the static files, a page may send error reports to Sentry and fetch a team's robot
+photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`); it sends nothing
+else to any outside service. `tests/guards.test.mjs` keeps `src/api/errorReports.ts` the
+only file naming Sentry's address or library and `src/utils.tsx` the only one naming The
+Blue Alliance's API.
+
+The page collector (`src/api/errorReports.ts`) reports an error the page's code did not
+catch and every status line a page shows (`DataStatus` calls `reportStatusLine` with the
+file's path and the answer's status, `httpStatus` on `missing`, which the reader sets).
+A status line drawn elsewhere reports the same way: pass the read's own result to
+`DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file
+and status from `liveStatusLine`). An error a part of a page catches and replaces with its
+status line (the home page's `Contain`) goes through `reportCaughtError`, under the same
+limits.
+Before content is drawn only the keeper runs: an inline script of at most 400 bytes in every
+page's head (`_document.tsx`) that pushes uncaught errors to `window.__statbotics_errors`.
+`_app.tsx` starts the collector after the load event, once the page's first reads are done
+(`afterFirstReads` in `storage.tsx`), at an idle moment; only then is Sentry's library loaded,
+as a chunk of the site. Limits: a browser reports when its draw (kept in localStorage) is
+below `SENTRY_REPORT_SHARE`; one report per distinct error per UTC day; at most 5 per page
+load. No visitor, cookie, header or query string is sent. With `SENTRY_DSN` empty (a local
+build) nothing is loaded or sent. The page suite's fake Sentry (`tests/pages/fakeSentry.mjs`,
+port 6245) receives the test export's reports.
 
 ## Data Flow
 
@@ -254,9 +281,16 @@ work with `output: "export"`.
 
 ## Environment
 
-- `BUCKET_URL` (build setting) is the prepared files' address, by default
-  `https://data-statbotics.popcornpenguins.com`. `BACKEND_URL` is the mirror's server,
-  used only by the two exceptions and the API reference page.
+- The export refuses to build, naming each missing or invalid one, without its six build
+  settings (`next.config.js`): `PROD` (`True` or `False`), `BACKEND_URL`, `BUCKET_URL`,
+  `RELEASE_COMMIT` (40 hex), `SENTRY_DSN` (the pages project's address) and
+  `SENTRY_REPORT_SHARE` (0 to 1). `make ship` gives all six; `src/constants.tsx` exports
+  them with no default. Outside the export (`yarn dev`, lint) `next.config.js` gives local
+  values: the real data address, the server at `127.0.0.1:8000`, no error reports.
+- `BUCKET_URL` is the prepared files' address. `BACKEND_URL` is the mirror's server, used
+  only by the two exceptions and the API reference page.
+- Every page's footer ends with `Release` and the commit's first 12 characters, and its
+  HTML carries `<meta name="statbotics-release">` with the whole commit.
 - The repository's address is `REPO_URL` in `src/constants.tsx`, used by the source and
   issues links.
 

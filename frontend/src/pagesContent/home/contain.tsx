@@ -2,6 +2,7 @@
 
 import React from "react";
 
+import { reportCaughtError } from "../../api/errorReports";
 import { MissingLine } from "./parts";
 
 // Keeps a part of the home page that cannot be drawn from its data (a value of a shape the
@@ -22,6 +23,8 @@ export class Contain extends React.Component<Props, State> {
     this.setState({ failedKey: this.props.resetKey });
     // eslint-disable-next-line no-console
     console.error(error);
+    // The keeper never sees an error React caught: it is reported here (F13.6).
+    reportCaughtError(error);
   }
 
   render() {

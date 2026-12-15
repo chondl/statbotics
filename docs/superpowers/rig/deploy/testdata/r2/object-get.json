@@ -1,0 +1,17 @@
+{
+ "body": {
+  "_body_bytes": 390167
+ },
+ "headers": {
+  "cache-control": "public, max-age=86400",
+  "cf-r2-storage-class": "Standard",
+  "content-disposition": "attachment; filename=\"0.bin\"",
+  "content-length": "390167",
+  "content-type": "application/octet-stream",
+  "etag": "\"b2382248b2f91dca6658caa62ec49b6b\"",
+  "last-modified": "Fri, 11 Dec 2026 11:40:33 GMT",
+  "x-content-type-options": "nosniff"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-site/objects/icons%2F2027%2F0.bin",
+ "status": 200
+}

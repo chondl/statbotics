@@ -8,13 +8,14 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Type
 
 import duckdb
 
+from src import settings
 from src.constants import CURR_YEAR
 from src.db.models.main import Model, ModelORM
 from src.db.models.match import Match
 from src.db_duckdb.schema import PARQUET_PREFIX, SPECS, columns, from_row
 from src.types.enums import EventType, MatchStatus
 
-SYNC_TTL = float(os.environ.get("DUCKDB_SYNC_TTL", "30"))
+SYNC_TTL = float(settings.tunable("DUCKDB_SYNC_TTL"))
 
 _con: Optional[duckdb.DuckDBPyConnection] = None
 _cache_root: Optional[str] = None

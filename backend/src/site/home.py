@@ -50,9 +50,6 @@ LAST_TOP = 5
 RECENT = 3
 UPCOMING = 3
 
-# Set when the last home publish failed (surfaced in /info as HOME_FILES).
-last_error: Optional[str] = None
-
 PlaceLookup = Callable[[str], Optional[Tuple[float, float, Optional[str]]]]
 
 
@@ -542,16 +539,22 @@ def publish_home(
 
 
 def publish_home_best_effort(objs: objs_type, teams: List[Team]) -> None:
-    """publish_home for the cycle: a failure is logged and shown in /info,
-    never raised (the cycle's data is already published)."""
-    global last_error
+    """publish_home for the cycle: a failure is logged and recorded in the
+    cycle's run of the failure record (subject ``home``), and not raised:
+    the cycle's data is already published. A failed write to a store is
+    ``write-failed``; anything else failed to build the files,
+    ``render-failed``."""
+    from google.api_core.exceptions import GoogleAPICallError
+
+    from src import failures
+
     try:
         publish_home(objs, teams)
-        last_error = None
     except Exception as e:
         traceback.print_exc()
-        last_error = f"{type(e).__name__}: {e}"
-        print(f"HOME FILES FAILED: {last_error}")
+        print(f"HOME FILES FAILED: {type(e).__name__}")
+        store = isinstance(e, (site_store.MirrorWriteError, GoogleAPICallError))
+        failures.current().fail("write-failed" if store else "render-failed", "home")
 
 
 def stamp_checked(now: Optional[datetime] = None) -> bool:

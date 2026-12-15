@@ -1,8 +1,15 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
+import pytest
+
+import src.data.tba as data_tba
 import src.tba.cache as tba_cache
 import src.tba.read_tba as rt
-from src.types.enums import EventType
+from src import failures
+from src.data.utils import create_objs
+from src.db.models import Event
+from src.types.enums import EventStatus, EventType
+from tests.fake_tba import FakeTBA
 
 YEAR = 2026
 FUTURE = (datetime.now() + timedelta(days=30)).strftime("%Y-%m-%d")
@@ -294,3 +301,141 @@ def test_full_cycle_revalidates_every_probe(monkeypatch):
     flags = _probe_flags(monkeypatch, key, tier_probes=False)
     assert flags[f"event/{key}/teams/simple"] is False
     assert flags[f"event/{key}/matches"] is False
+
+
+"""
+TBA's answers read for what they say (requirements F2.1 to F2.3), and the
+event correction table (F6.4). These run the production reader of every
+answer through tests/fake_tba.py.
+"""
+
+
+@pytest.fixture
+def fake(monkeypatch, tmp_path):
+    return FakeTBA.install(monkeypatch, tmp_path)
+
+
+def _stored_event(key):
+    return Event(
+        key=key,
+        year=YEAR,
+        name=f"Event {key}",
+        time=0,
+        country="USA",
+        state="IN",
+        district=None,
+        start_date=PAST,
+        end_date=PAST,
+        type=EventType.OFFSEASON,
+        week=9,
+        status=EventStatus.COMPLETED,
+    )
+
+
+def _partial_cycle(objs):
+    with failures.run("cycle-current", long=True) as run:
+        _, objs = data_tba.process_year(YEAR, [], objs, partial=True, cache=False)
+    return objs, run
+
+
+@pytest.mark.parametrize(
+    "outage, kind",
+    [(503, "tba-unavailable"), ("timeout", "tba-unavailable"), (429, "tba-limited")],
+)
+def test_an_outage_or_a_429_keeps_the_previous_inclusion_and_is_a_note(
+    fake, failures_seen, outage, kind
+):
+    fake.answer(f"events/{YEAR}", [mk_event("2026keep", 99), mk_event("2026new", 99)])
+    for key in ("2026keep", "2026new"):
+        path = f"event/{key}/teams/simple"
+        if outage == "timeout":
+            fake.timeout(path)
+        else:
+            fake.status(path, outage)
+    objs = create_objs(YEAR)
+    objs[2]["2026keep"] = _stored_event("2026keep")
+
+    objs, run = _partial_cycle(objs)
+
+    assert "2026keep" in objs[2]  # included before: stays included
+    assert "2026new" not in objs[2]  # met for the first time: stays out
+    assert ("cycle-current", "note", kind, "2026keep") in failures_seen
+    assert ("cycle-current", "note", kind, "2026new") in failures_seen
+    assert run.failed is False
+
+
+def test_a_404_or_an_empty_list_is_not_viable(fake):
+    fake.answer(
+        f"events/{YEAR}",
+        [mk_event("2026noteams", 99), mk_event("2026empty", 99), mk_event("2026nomatches", 99)],
+    )
+    # 2026noteams: no recording, so TBA answers 404 for its team list.
+    fake.answer("event/2026empty/teams/simple", [])
+    fake.answer("event/2026nomatches/teams/simple", mk_teams(range(1, 40)))
+    # 2026nomatches/matches: 404, and the event has ended.
+    out, _ = rt.get_events(YEAR)
+    assert out == []
+
+
+def test_an_unparseable_match_is_not_counted_and_is_a_failure(fake, failures_seen, private):
+    fake.answer(f"events/{YEAR}", [mk_event("2026bad", 99), mk_event("2026allbad", 99)])
+    good, bad = mk_match([1, 2, 3], [4, 5, 6]), mk_match([1, 2, "??"], [4, 5, 6])
+    for key in ("2026bad", "2026allbad"):
+        fake.answer(f"event/{key}/teams/simple", mk_teams(range(1, 40)))
+    fake.answer("event/2026bad/matches", [good, bad])
+    fake.answer("event/2026allbad/matches", [bad])
+
+    with failures.run("cycle-current", long=True) as run:
+        out, _ = rt.get_events(YEAR, cache=False)
+
+    keys = {e["key"] for e in out}
+    assert "2026bad" in keys  # one readable match counts
+    assert "2026allbad" not in keys  # no readable match, and the event has ended
+    assert ("cycle-current", "fail", "tba-unreadable", "2026bad") in failures_seen
+    assert ("cycle-current", "fail", "tba-unreadable", "2026allbad") in failures_seen
+    assert run.failed is True
+    assert any("/event/2026bad/matches." in k for k, _ in private.list("evidence/tba/"))
+
+
+def test_the_failure_clears_with_a_readable_answer_or_48_hours_after_the_event(
+    fake, failures_seen, monkeypatch
+):
+    fake.answer(f"events/{YEAR}", [mk_event("2026bad", 99)])
+    fake.answer("event/2026bad/teams/simple", mk_teams(range(1, 40)))
+    fake.answer("event/2026bad/matches", [mk_match([1, 2, 3], [4, 5, 6])])
+    with failures.run("cycle-current", long=True):
+        rt.get_events(YEAR, cache=False)
+    assert ("cycle-current", "clear", "tba-unreadable", "2026bad") in failures_seen
+
+    # 48 hours after its end an event not read again clears too: the daily
+    # tier passes over it in a partial cycle.
+    failures_seen.clear()
+    end = datetime(2026, 12, 1)
+    stored = _stored_event("2026late")
+    stored.start_date = stored.end_date = end.strftime("%Y-%m-%d")
+    fake.answer(f"events/{YEAR}", [])
+    objs = create_objs(YEAR)
+    objs[2]["2026late"] = stored
+
+    def at(when):
+        monkeypatch.setattr(failures, "now", lambda: when.replace(tzinfo=timezone.utc))
+        failures_seen.clear()
+        _partial_cycle(objs)
+        return ("cycle-current", "clear", "tba-unreadable", "2026late") in failures_seen
+
+    assert at(end + timedelta(hours=24 + 12 + 47)) is False  # still unsettled
+    assert at(end + timedelta(hours=24 + 12 + 49)) is True
+
+
+def test_an_event_correction_table_entry_replaces_tba_s_time_zone(fake, monkeypatch):
+    event = mk_event("2026tz", 0, week=1)
+    event["timezone"] = "America/Not_A_Zone"
+    other = mk_event("2026ok", 0, week=1)
+    other["timezone"] = "America/Chicago"
+    fake.answer(f"events/{YEAR}", [event, other])
+    monkeypatch.setitem(
+        rt.EVENT_CORRECTIONS, "2026tz", {"timezone": "America/Indiana/Indianapolis"}
+    )
+    out = {e["key"]: e for e in rt.get_events(YEAR)[0]}
+    assert out["2026tz"]["timezone"] == "America/Indiana/Indianapolis"
+    assert out["2026ok"]["timezone"] == "America/Chicago"

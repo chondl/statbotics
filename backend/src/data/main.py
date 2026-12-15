@@ -10,7 +10,9 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 import requests
 
 import src.constants as constants
-from src.constants import BACKEND_URL, DISABLE_GCS
+from src import failures
+from src.constants import DISABLE_GCS
+from src.failures import sentry
 from src.data import trailing
 from src.data.pipeline_lock import try_hold
 from src.data.avatars import write_past_icons
@@ -32,7 +34,7 @@ from src.data.wins import winrate
 from src.db.models import Team, TeamYear
 from src.google import site_store
 from src.google.parquet import build_parquet_uploads, write_parquet
-from src.google.snapshot import read_snapshot, write_snapshot
+from src.google.snapshot import Absent, Loaded, Unreadable, read_snapshot, write_snapshot
 from src.google.storage import publish_team_artifacts, render_site_blobs
 from src.google.storage import read_manifest, update_manifest
 from src.google.storage import write_objs as write_objs_storage
@@ -48,21 +50,9 @@ from src.site.home import publish_home_best_effort
 from src.tba import cache as tba_cache
 from src.tba.clean_data import clean_district
 
-# Set true when a db-less cross-season EPA seed found no prior-year data (a
-# partial/forgotten Parquet backfill); surfaced via /info so it is not silent.
-seed_incomplete = False
-
-# Set true when a db-less full cycle skipped publish_curr_year because its
-# teams never went through post_process (the all-years team_years read
-# failed); cleared when a later full cycle publishes successfully. Surfaced
-# via /info so it is not silent.
-publish_skipped = False
-
-# Set true when a db-less partial cycle found no readable snapshot (e.g. a
-# transient GCS failure) and was skipped entirely — see the guard in
-# _update_curr_year. Cleared by the next partial cycle that reads the
-# snapshot successfully. Surfaced via /info so it is not silent.
-partial_skipped = False
+# What goes wrong in a cycle is recorded in the run of the failure record
+# its entry point entered (src/failures; interfaces 3.3), never in a module
+# global: the failure check and /info FAILURES read the record.
 
 # update_curr_year's return value when PIPELINE_LOCK is held by another
 # pipeline and the cycle was skipped; the endpoints answer {"status": "busy"}.
@@ -125,8 +115,7 @@ def process_year(
         except Exception:
             traceback.print_exc()
         if year_num > 2002 and not all_team_years:
-            global seed_incomplete
-            seed_incomplete = True
+            failures.current().fail("read-failed", str(year_num))
             print(
                 "WARNING: db-less mode found no prior-year team_years for "
                 f"{year_num}; every team will regress to the rookie mean. Back-fill "
@@ -215,8 +204,9 @@ def process_year(
     # outputs (snapshot / storage / parquet) are written. Never raises.
     tba_cache.persist()
 
-    # Health checks over the year's in-memory objects (item 17). Never
-    # raises; failures log HEALTH FAIL and show in /info INVARIANTS.
+    # Health checks over the year's in-memory objects (item 17): a failing
+    # check logs HEALTH FAIL and records health-check-failed with the season
+    # in this run; a check that raises fails the run.
     run_invariants(objs, year_num)
 
     return teams, objs
@@ -373,42 +363,34 @@ def _update_curr_year_held(partial: bool, tba_partial: bool):
     objs: Optional[objs_type] = None
     teams: Optional[List[Team]] = None
     snapshot_loaded = False
-    if partial and not DISABLE_GCS:
-        loaded = read_snapshot(year)
-        if loaded is not None:
-            objs, teams = loaded
-            snapshot_loaded = True
-            timer.print("Read Snapshot")
-
-    global partial_skipped
-    if objs is None or teams is None:
-        if partial:
-            # INVARIANT (db-less): a partial cycle may only run from the
-            # snapshot. There is no other source of prior pipeline state —
-            # the fallback objs below are EMPTY (create_objs), and the TBA
-            # tier logic skips out-of-window completed events whose manifest
-            # validation is fresh, so a partial cycle seeded from empty objs
-            # would publish near-empty artifacts over the good
-            # snapshot/blobs/current-year Parquet. Skip the cycle entirely:
-            # process nothing, publish nothing. The next successful snapshot
-            # read (or an operator full reset) resumes normal operation.
-            partial_skipped = True
-            print(
-                "ERROR: db-less partial cycle SKIPPED — snapshot "
-                "unreadable, and running from empty objs would publish "
-                "near-empty artifacts over good ones. Surfaced via /info "
-                "PARTIAL_SKIPPED."
-            )
+    if partial:
+        # INVARIANT: a partial cycle runs only from the snapshot. There is
+        # no other source of prior pipeline state, and a partial cycle seeded
+        # from empty objs would publish near-empty files over good ones. By
+        # the snapshot's state (F4.6): absent or refused, it does not run
+        # (the gate starts the full cycle that replaces it); unreadable, it
+        # fails, recorded, and the next cycle tries again.
+        if DISABLE_GCS:
+            print("PARTIAL CYCLE: DISABLE_GCS set, no snapshot; not run")
             return
+        state = read_snapshot(year)
+        if isinstance(state, Unreadable):
+            failures.current().fail("snapshot-unreadable", str(year))
+            print(f"PARTIAL CYCLE {year}: snapshot unreadable; not run")
+            return
+        if not isinstance(state, Loaded):
+            kind = "snapshot-absent" if isinstance(state, Absent) else "snapshot-refused"
+            failures.current().note(kind, str(year))
+            print(f"PARTIAL CYCLE {year}: {kind}; not run, the gate starts a full cycle")
+            return
+        objs, teams = state.objs, state.teams
+        snapshot_loaded = True
+        timer.print("Read Snapshot")
+    else:
         teams = load_teams_tba(cache=True)
         objs = create_objs(year)
         timer.print("Load Teams (TBA)")
-    elif partial:
-        # Snapshot readable again: normal partial operation resumes.
-        partial_skipped = False
 
-    # On the snapshot-fallback path (partial but snapshot_loaded False), the
-    # team-row baseline is invalid — see process_year for the reasoning.
     teams, objs = process_year(
         year,
         partial,
@@ -445,26 +427,22 @@ def _update_curr_year_held(partial: bool, tba_partial: bool):
             all_team_years[year] = {ty.team: ty for ty in objs[1].values()}
             teams = post_process(teams, all_team_years)
 
-        global publish_skipped
         if prior_tys is None:
             # INVARIANT (DB retirement Phase 1): a full cycle may only publish
             # teams that went through post_process. Here the teams list is
             # fresh from load_teams_tba — career records, norm_epa, active,
             # last_active_year, district all empty — and publishing it would
             # clobber good published blobs, the teams Parquet, AND the
-            # snapshot partial cycles resume from. Skip the publish; the next
-            # successful full cycle republishes everything.
-            publish_skipped = True
+            # snapshot partial cycles resume from. Skip the publish, recorded
+            # as the failed read; the next successful full cycle republishes
+            # everything.
+            failures.current().fail("read-failed", str(year))
             print(
-                "ERROR: db-less full cycle SKIPPING publish_curr_year — teams "
-                "never went through post_process (all-years team_years read "
-                "failed), so publishing would clobber good artifacts with "
-                "empty career fields. Surfaced via /info "
-                "PUBLISH_SKIPPED."
+                "ERROR: full cycle SKIPPING publish_curr_year — teams never "
+                "went through post_process (all-years team_years read failed)"
             )
         else:
             publish_curr_year(objs, teams)
-            publish_skipped = False
 
 
 def reprocess_year(year_num: int) -> None:
@@ -491,10 +469,21 @@ def reprocess_year(year_num: int) -> None:
 
     A live trailing year is not a past year: it delegates to a full
     trailing cycle (update_trailing_year), which publishes through the
-    manifest and chains the current-year re-render itself when needed."""
-    # A job started with the R2 mirror off while the service has it on would
-    # write Google's storage only; fail before any work (no-op in the service).
-    site_store.require_service_mirror_mode()
+    manifest and chains the current-year re-render itself when needed.
+
+    Runs as job-reprocess with its season (joining the sweep's run when the
+    sweep calls it). In a Cloud Run job this is the entry point, so it
+    starts the Sentry reporting first."""
+    sentry.init()
+    with failures.run("job-reprocess", long=True, season=year_num):
+        # A job started with the R2 mirror off while the service has it on
+        # would write Google's storage only; fail before any work (no-op in
+        # the service).
+        site_store.require_service_mirror_mode()
+        _reprocess_year(year_num)
+
+
+def _reprocess_year(year_num: int) -> None:
     if year_num != constants.CURR_YEAR and trailing.is_live_year(year_num):
         # Inline chain: a job driver's process exits when this returns, so
         # an HTTP self-call from a daemon thread would die with it.
@@ -548,18 +537,32 @@ def _refresh_teams_held() -> Dict[str, Any]:
     # authoritative pipeline state the publish was rendered from. Current-year
     # TeamYears come from the same snapshot for the same reason; prior years
     # from Parquet (immutable between full cycles).
-    snapshot_state = None
-    if not DISABLE_GCS:
-        snapshot_state = read_snapshot(constants.CURR_YEAR)
-    if snapshot_state is not None:
-        snap_objs, snap_teams = snapshot_state
-        db_teams = snap_teams
-        all_team_years_list = [
-            ty for ty in get_team_years_db() if ty.year != constants.CURR_YEAR
-        ] + list(snap_objs[1].values())
-    else:
+    #
+    # Without a loaded snapshot the refresh does not run: absent, unreadable
+    # or refused, it fails, recorded, and the next day's run repeats it
+    # (F4.6). Without Google's storage (DISABLE_GCS, local only) the backend
+    # reads are the basis.
+    snapshot_state: Optional[Loaded] = None
+    if DISABLE_GCS:
         db_teams = get_teams_db()
         all_team_years_list = get_team_years_db()
+    else:
+        year = constants.CURR_YEAR
+        state = read_snapshot(year)
+        if not isinstance(state, Loaded):
+            if isinstance(state, Unreadable):
+                failures.current().fail("snapshot-unreadable", str(year))
+            else:
+                kind = "snapshot-absent" if isinstance(state, Absent) else "snapshot-refused"
+                failures.current().note(kind, str(year))
+                failures.current().fail("run-failed", str(year))
+            print(f"REFRESH TEAMS: the {year} snapshot is not loaded; not run")
+            return {"teams_updated": 0}
+        snapshot_state = state
+        db_teams = state.teams
+        all_team_years_list = [
+            ty for ty in get_team_years_db() if ty.year != year
+        ] + list(state.objs[1].values())
     timer.print("Fetch Teams + TeamYears")
 
     # Compute true last_active_year per team
@@ -642,7 +645,7 @@ def _refresh_teams_held() -> Dict[str, Any]:
         # list (when a snapshot exists), so rewriting it brings the gate
         # baseline in step with the blobs just published.
         if snapshot_state is not None:
-            write_snapshot(constants.CURR_YEAR, snapshot_state[0], db_teams)
+            write_snapshot(constants.CURR_YEAR, snapshot_state.objs, db_teams)
             timer.print("Write Snapshot")
     timer.print(f"Publish Teams ({len(teams_to_update)} rows)")
     return {"teams_updated": len(teams_to_update)}
@@ -669,7 +672,7 @@ def _schedule_reset_curr_year() -> None:
 
     def call() -> None:
         try:
-            requests.get(f"{BACKEND_URL}/v3/data/reset_curr_year", timeout=(5, 5))
+            requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", timeout=(5, 5))
         except requests.exceptions.ReadTimeout:
             pass
         except Exception:
@@ -698,9 +701,14 @@ def _run_with_chain(
         if not held:
             print(f"PIPELINE BUSY: skipped {name}")
             return {"status": "busy"}
-        result = work()
-        if result.get("chain") and chain == CHAIN_INLINE:
-            _chain_inline()
+        # The run is entered after the lock (a busy skip writes nothing) and
+        # left before the HTTP chain: the chained request is its own run.
+        with failures.run("cycle-trailing", long=True) as run:
+            result = work()
+            if result.get("chain") and chain == CHAIN_INLINE:
+                _chain_inline()
+        if run.failed:
+            result["failed"] = True
     # The HTTP chain is scheduled after the lock is released, or the chained
     # request would skip as busy.
     if result.get("chain") and chain == CHAIN_HTTP:
@@ -739,12 +747,21 @@ def _update_trailing_year_held(full: bool) -> Dict[str, Any]:
     objs: Optional[objs_type] = None
     teams: Optional[List[Team]] = None
     if not full:
-        loaded = read_snapshot(year)
-        if loaded is None:
-            print(f"TRAILING {year}: snapshot unreadable; escalating to full")
-            full = True
+        # By the snapshot's state (F4.6): absent or refused escalates to a
+        # full trailing cycle [D8]; unreadable fails, recorded, and the next
+        # tick tries again.
+        state = read_snapshot(year)
+        if isinstance(state, Unreadable):
+            failures.current().fail("snapshot-unreadable", str(year))
+            print(f"TRAILING {year}: snapshot unreadable; not run")
+            return {"status": "error", "reason": "snapshot-unreadable", "year": year}
+        if isinstance(state, Loaded):
+            objs, teams = state.objs, state.teams
         else:
-            objs, teams = loaded
+            kind = "snapshot-absent" if isinstance(state, Absent) else "snapshot-refused"
+            failures.current().note(kind, str(year))
+            print(f"TRAILING {year}: {kind}; escalating to full")
+            full = True
 
     status: Dict[str, Any] = {
         "year": year,
@@ -766,7 +783,7 @@ def _update_trailing_year_held(full: bool) -> Dict[str, Any]:
         if full:
             stamp_trailing_bootstrap(year)
     except Exception as e:
-        status.update(state="error", finished=_now_iso(), error=f"{type(e).__name__}: {e}")
+        status.update(state="error", finished=_now_iso(), error=type(e).__name__)
         write_trailing_status(status)
         raise
 
@@ -850,7 +867,7 @@ def _close_trailing_year_held() -> Dict[str, Any]:
 
         chain = update_manifest(clear).chain_pending
     except Exception as e:
-        status.update(state="error", finished=_now_iso(), error=f"{type(e).__name__}: {e}")
+        status.update(state="error", finished=_now_iso(), error=type(e).__name__)
         write_trailing_status(status)
         print(f"TRAILING {year} CLOSE error secs={_secs(start)}")
         raise

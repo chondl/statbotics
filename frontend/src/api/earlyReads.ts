@@ -76,7 +76,9 @@ export function makeEarlyHandover<R>(
   idle: (fn: () => void) => void
 ) {
   let inFlight = 0;
+  let tracked = 0;
   let dropped = false;
+  const afterReads: (() => void)[] = [];
 
   function dropWhenQuiet() {
     idle(() => {
@@ -84,16 +86,27 @@ export function makeEarlyHandover<R>(
       dropped = true;
       const table = early();
       if (table) for (const url of Object.keys(table)) delete table[url];
+      for (const fn of afterReads.splice(0)) idle(fn);
     });
   }
 
   return {
+    // Runs `fn` at an idle moment after the page's first reads are done (the page collector
+    // starts then, after the content they bring is drawn); on a page that has read nothing
+    // by the next idle moment, at the one after.
+    afterFirstReads(fn: () => void): void {
+      idle(() => {
+        if (dropped || tracked === 0) idle(fn);
+        else afterReads.push(fn);
+      });
+    },
     take(url: string, init: { cache?: "no-cache" } | undefined): Promise<R> | undefined {
       return dropped ? undefined : takeEarly(url, init, early());
     },
     track<P>(read: Promise<P>): Promise<P> {
       if (dropped) return read;
       inFlight += 1;
+      tracked += 1;
       return read.finally(() => {
         inFlight -= 1;
         if (inFlight === 0) dropWhenQuiet();

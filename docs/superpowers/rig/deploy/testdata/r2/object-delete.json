@@ -1,0 +1,16 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": {
+   "key": "calibration/probe.json"
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "DELETE /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects/calibration%2Fprobe.json",
+ "status": 200
+}

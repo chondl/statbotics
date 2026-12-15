@@ -1,0 +1,857 @@
+"""The failure record (interfaces 3) and the failure check's verdict (4).
+
+The record lives in the private bucket (the ``private`` fixture, a fresh
+``FakeMirror`` per test); the clock is ``failures.now``, which each test sets;
+``RETRY_WAIT_S`` and ``MIN_WRITE_GAP_S`` are 0 (conftest)."""
+
+import json
+import os
+import secrets
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from src import failures
+from src.google import site_store
+
+SOURCES_FILE = Path(failures.__file__).with_name("sources.json")
+T0 = datetime(2026, 12, 16, 3, 0, tzinfo=timezone.utc)
+R2_HOST = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+
+
+class Clock:
+    def __init__(self, at: datetime) -> None:
+        self.at = at
+
+    def __call__(self) -> datetime:
+        return self.at
+
+    def move(self, **kw) -> datetime:
+        self.at = self.at + timedelta(**kw)
+        return self.at
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    c = Clock(T0)
+    monkeypatch.setattr(failures, "now", c)
+    return c
+
+
+def iso(t: datetime) -> str:
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def stored(private, source: str) -> dict:
+    return json.loads(private.objects[f"failures/{source}.json"])
+
+
+def put(private, key: str, obj) -> None:
+    raw = obj if isinstance(obj, bytes) else json.dumps(obj).encode()
+    private.put(key, raw, site_store.PRIVATE_CACHE, "application/json")
+
+
+def started(private, at: datetime) -> None:
+    put(private, "failures/_started.json", {"schema": 1, "started": iso(at)})
+
+
+def finish_all(clock) -> None:
+    """Every source with a lateness rule finishes now (a quiet record)."""
+    for name, src in failures.SOURCES.items():
+        if src.late.get("rule") == "no-finish":
+            with failures.run(name, long=name != "tick"):
+                pass
+
+
+def reasons(items) -> list:
+    return [(i.source, i.reason, i.kind, i.subject) for i in items]
+
+
+# --- the shapes every unit relies on (step 0) --------------------------------
+
+
+def test_the_sources_table_is_loaded_from_sources_json():
+    table = json.loads(SOURCES_FILE.read_text())["sources"]
+    assert list(failures.SOURCES) == [s["name"] for s in table]
+    assert list(failures.SOURCES) == [
+        "tick",
+        "cycle-current",
+        "cycle-trailing",
+        "job-blob-collection",
+        "job-tba-sweep",
+        "job-team-refresh",
+        "job-icon-update",
+        "job-reprocess",
+    ]
+    tick = failures.SOURCES["tick"]
+    assert tick == failures.Source(
+        name="tick",
+        job="statbotics-update",
+        schedule="*/5 * * * *",
+        route="/v3/site/update_curr_year",
+        deadline_s=1800,
+        late={"rule": "no-finish", "minutes": 15},
+        visible={"minutes": 15},
+    )
+    assert failures.SOURCES["cycle-current"].job is None
+    assert failures.SOURCES["job-reprocess"].late == {"rule": "never"}
+    jobs = [s for s in failures.SOURCES.values() if s.job]
+    assert len(jobs) == 5 and all(s.deadline_s == 1800 for s in jobs)
+
+
+def test_a_run_feeds_the_test_hook(failures_seen):
+    with failures.run("job-team-refresh", long=True) as run:
+        run.fail("write-failed", "team/254")
+        run.note("tba-limited", "2027casf")
+        run.clear("tba-unreadable", "2027casf")
+        assert run.failed
+    assert failures_seen == [
+        ("job-team-refresh", "start", None, None),
+        ("job-team-refresh", "fail", "write-failed", "team/254"),
+        ("job-team-refresh", "note", "tba-limited", "2027casf"),
+        ("job-team-refresh", "clear", "tba-unreadable", "2027casf"),
+    ]
+
+
+def test_notes_never_fail_a_run():
+    with failures.run("tick") as run:
+        run.note("tba-unavailable", None)
+        assert not run.failed
+
+
+def test_a_nested_run_joins_the_outer_one(failures_seen, private, clock):
+    with failures.run("job-tba-sweep", long=True, season=2025) as outer:
+        with failures.run("job-reprocess", long=True, season=2024) as inner:
+            assert failures.current() is outer
+            inner.fail("read-failed", "2024")
+        assert outer.failed
+    assert failures_seen == [
+        ("job-tba-sweep", "start", None, None),
+        ("job-reprocess", "start", None, None),
+        ("job-tba-sweep", "fail", "read-failed", "2024"),
+    ]
+    # The joined run wrote nothing of its own; the outer one holds its failure.
+    assert "failures/job-reprocess.json" not in private.objects
+    sweep = stored(private, "job-tba-sweep")
+    assert [(f["kind"], f["subject"]) for f in sweep["failures"]] == [("read-failed", "2024")]
+    # The outer run failed, so its season is not marked ok; the inner season is ignored.
+    assert sweep.get("last_ok_by_season", {}) == {}
+
+
+def test_current_is_the_thread_s_run_and_raises_outside_one():
+    with pytest.raises(Exception):
+        failures.current()
+    with failures.run("cycle-current", long=True) as run:
+        assert failures.current() is run
+        failures.current().fail("render-failed", "event/2027casf")
+        assert run.failed
+    with pytest.raises(Exception):
+        failures.current()
+
+
+def test_an_escaping_exception_is_re_raised_as_a_run_failure(failures_seen):
+    with pytest.raises(KeyError):
+        with failures.run("job-reprocess", long=True, season=2024):
+            raise KeyError("boom")
+    assert ("job-reprocess", "fail", "run-failed", "2024") in failures_seen
+    with pytest.raises(Exception):
+        failures.current()
+
+
+def test_kinds_and_subjects_are_checked():
+    with failures.run("tick") as run:
+        with pytest.raises(ValueError):
+            run.fail("tba-limited")  # a note kind
+        with pytest.raises(ValueError):
+            run.note("write-failed")  # a failure kind
+        with pytest.raises(ValueError):
+            run.fail("write-failed", "Not A Subject!")
+        run.fail("write-failed", "2027")
+        run.fail("write-failed", "2027casf")
+        run.fail("write-failed", "team_years/2027.part=0")
+
+
+def test_the_kinds_lists_are_the_interface_ones():
+    assert failures.REASONS == ("late", "failed", "not-finished", "record-unreadable")
+    assert "run-failed" in failures.KINDS_FAILURE
+    assert "evidence-refused" in failures.KINDS_NOTE
+    assert not set(failures.KINDS_FAILURE) & set(failures.KINDS_NOTE)
+
+
+# --- what a run writes -------------------------------------------------------
+
+
+def test_a_run_writes_its_start_and_its_end(private, clock):
+    with failures.run("job-team-refresh", long=True):
+        assert stored(private, "job-team-refresh")["last_started"] == iso(T0)
+        assert stored(private, "job-team-refresh")["last_finished"] is None
+        clock.move(seconds=40)
+    obj = stored(private, "job-team-refresh")
+    assert obj["schema"] == 1 and obj["source"] == "job-team-refresh"
+    assert obj["last_finished"] == iso(T0 + timedelta(seconds=40))
+    assert obj["failures"] == [] and obj["notes"] == []
+    assert private.metadata["failures/job-team-refresh.json"]["cache_control"] == (
+        site_store.PRIVATE_CACHE
+    )
+
+
+def test_a_short_run_writes_only_its_end(private, clock):
+    writes = []
+    private.before_put.append(writes.append)
+    with failures.run("tick"):
+        assert writes == []
+    assert writes == ["failures/tick.json"]
+
+
+def test_a_season_run_marks_its_season_ok_only_without_failures(private, clock):
+    with failures.run("job-reprocess", long=True, season=2024):
+        pass
+    assert stored(private, "job-reprocess")["last_ok_by_season"] == {"2024": iso(T0)}
+    clock.move(minutes=1)
+    with failures.run("job-reprocess", long=True, season=2025) as run:
+        run.fail("write-failed", "2025")
+    assert stored(private, "job-reprocess")["last_ok_by_season"] == {"2024": iso(T0)}
+
+
+def test_a_run_that_raises_writes_its_failures_run_failed_and_no_finish(private, clock):
+    with pytest.raises(RuntimeError):
+        with failures.run("job-icon-update", long=True) as run:
+            run.fail("write-failed", "icons/2027/0")
+            run.note("tba-limited", "2027casf")
+            raise RuntimeError("the icon job broke")
+    obj = stored(private, "job-icon-update")
+    assert obj["last_started"] == iso(T0) and obj["last_finished"] is None
+    assert [(f["kind"], f["subject"]) for f in obj["failures"]] == [
+        ("write-failed", "icons/2027/0"),
+        ("run-failed", None),
+    ]
+    assert [(n["kind"], n["subject"]) for n in obj["notes"]] == [("tba-limited", "2027casf")]
+
+
+def test_a_failure_repeated_keeps_its_first_time_and_counts(private, clock):
+    for _ in range(3):
+        with failures.run("tick") as run:
+            run.fail("live-copy-behind", "event/2027casf")
+        clock.move(minutes=5)
+    [entry] = stored(private, "tick")["failures"]
+    assert entry == {
+        "kind": "live-copy-behind",
+        "subject": "event/2027casf",
+        "first": iso(T0),
+        "last": iso(T0 + timedelta(minutes=10)),
+        "count": 3,
+    }
+
+
+def test_a_readable_answer_clears_its_failure(private, clock):
+    with failures.run("cycle-current", long=True) as run:
+        run.fail("tba-unreadable", "2027casf")
+    clock.move(minutes=5)
+    with failures.run("cycle-current", long=True) as run:
+        run.clear("tba-unreadable", "2027casf")
+    assert stored(private, "cycle-current")["failures"] == []
+
+
+def test_change_seen_is_written_with_the_tick_s_end(private, clock):
+    with failures.run("tick"):
+        failures.change_seen(2027)
+        clock.move(seconds=3)
+    assert stored(private, "tick")["change_seen"] == {"2027": iso(T0)}
+    with pytest.raises(ValueError):
+        with failures.run("cycle-current", long=True):
+            failures.change_seen(2027)
+
+
+def test_a_record_write_that_fails_fails_the_run(private, clock):
+    def refuse(key):
+        raise ConnectionError("R2 is down")
+
+    # A normal exit whose write fails raises RecordUnwritable, so the route
+    # answers 5xx and the source turns late.
+    with pytest.raises(failures.RecordUnwritable):
+        with failures.run("job-team-refresh", long=True):
+            private.before_put.append(refuse)
+    private.before_put.clear()
+    # A long run whose start cannot be written does not start.
+    private.before_put.append(refuse)
+    ran = []
+    with pytest.raises(failures.RecordUnwritable):
+        with failures.run("job-team-refresh", long=True):
+            ran.append(True)
+    assert ran == []
+
+
+def test_when_the_record_write_fails_after_an_error_the_run_s_error_stays(private, clock):
+    def refuse(key):
+        raise ConnectionError("R2 is down")
+
+    with pytest.raises(KeyError):
+        with failures.run("tick"):
+            private.before_put.append(refuse)
+            raise KeyError("the tick's own error")
+
+
+def test_a_lost_race_re_applies_the_run_s_own_change_then_fails(private, clock):
+    other = {"n": 0}
+
+    def another_writer(key):
+        # Another instance writes the object between this run's read and put,
+        # once: this run re-reads and re-applies only its own change.
+        if other["n"]:
+            return
+        other["n"] += 1
+        obj = stored(private, "job-blob-collection")
+        obj["failures"].append(
+            {"kind": "write-failed", "subject": "hist/1", "first": iso(T0),
+             "last": iso(T0), "count": 1}
+        )
+        private.objects["failures/job-blob-collection.json"] = json.dumps(obj).encode()
+
+    with failures.run("job-blob-collection", long=True) as run:
+        private.before_put.append(another_writer)
+        run.fail("read-failed", "teams/all")
+    obj = stored(private, "job-blob-collection")
+    assert {(f["kind"], f["subject"]) for f in obj["failures"]} == {
+        ("write-failed", "hist/1"),
+        ("read-failed", "teams/all"),
+    }
+    assert obj["last_finished"] == iso(T0)
+
+    # A writer that loses every one of its five tries fails.
+    private.before_put.clear()
+    tries = []
+
+    def always_another(key):
+        tries.append(key)
+        private.objects[key] = private.objects[key] + b" "
+
+    with pytest.raises(failures.RecordUnwritable):
+        with failures.run("job-blob-collection", long=True):
+            private.before_put.append(always_another)
+    assert len(tries) == failures.TRIES == 5
+
+
+def test_two_instances_writing_one_source_keep_both_changes(private, clock):
+    """Review focus 1: two instances finish one source's run in the same second."""
+    with failures.run("tick"):
+        pass
+    entered = threading.Event()
+    release = threading.Event()
+    errors = []
+
+    def first_put_waits(key):
+        # The first instance has read the object and is about to put; the
+        # second instance finishes its whole run meanwhile.
+        if threading.current_thread().name == "a" and not entered.is_set():
+            entered.set()
+            release.wait(5)
+
+    def instance(name: str, kind: str, subject: str) -> None:
+        try:
+            with failures.run("tick") as run:
+                run.fail(kind, subject)
+        except Exception as e:  # noqa: BLE001 - the test reports it below
+            errors.append(e)
+
+    private.before_put.append(first_put_waits)
+    a = threading.Thread(target=instance, name="a", args=("a", "live-copy-behind", "event/2027casf"))
+    b = threading.Thread(target=instance, name="b", args=("b", "write-failed", "team/254"))
+    a.start()
+    assert entered.wait(5)
+    b.start()
+    b.join(5)
+    release.set()
+    a.join(5)
+    assert errors == []
+    obj = stored(private, "tick")
+    assert {(f["kind"], f["subject"]) for f in obj["failures"]} == {
+        ("live-copy-behind", "event/2027casf"),
+        ("write-failed", "team/254"),
+    }
+
+
+def test_no_object_is_written_twice_in_one_second_by_one_process(private, clock, monkeypatch):
+    waits = []
+    ticks = iter([100.0, 100.2])
+    monkeypatch.setattr(failures, "MIN_WRITE_GAP_S", 1.0)
+    monkeypatch.setattr(failures, "_monotonic", lambda: next(ticks))
+    monkeypatch.setattr(failures, "_sleep", waits.append)
+    with failures.run("job-team-refresh", long=True):  # start write at 100.0
+        pass  # end write at 100.2: waits 0.8 s
+    assert waits == [pytest.approx(0.8)]
+
+
+# --- the verdict -------------------------------------------------------------
+
+
+def test_a_quiet_record_is_ok(private, clock):
+    started(private, T0)
+    finish_all(clock)
+    v = failures.verdict(clock.move(minutes=1))
+    assert v.ok and v.failing == () and v.standing == ()
+    assert v.checked == iso(T0 + timedelta(minutes=1)) and v.paused_until is None
+
+
+def test_a_killed_run_reads_as_not_finished(private, clock):
+    started(private, T0)
+    finish_all(clock)
+    clock.move(minutes=1)
+    # A cycle on another thread writes its start and never ends (a killed or
+    # stalled instance): no code catches anything.
+    entered, release = threading.Event(), threading.Event()
+
+    def stalled():
+        with failures.run("cycle-current", long=True):
+            entered.set()
+            release.wait(5)
+
+    t = threading.Thread(target=stalled, daemon=True)
+    t.start()
+    assert entered.wait(5)
+    try:
+        clock.at = T0 + timedelta(minutes=20)
+        finish_all(clock)  # the tick and the jobs keep finishing
+        assert failures.verdict(T0 + timedelta(minutes=21)).ok
+        v = failures.verdict(T0 + timedelta(minutes=21, seconds=1))
+        assert reasons(v.failing) == [("cycle-current", "not-finished", None, None)]
+        assert v.failing[0].at == iso(T0 + timedelta(minutes=21))
+    finally:
+        release.set()
+        t.join(5)
+
+
+def test_a_change_seen_with_no_finished_cycle_is_late(private, clock):
+    started(private, T0)
+    finish_all(clock)
+    with failures.run("tick"):
+        failures.change_seen(2027)
+        failures.change_seen(2026)
+    clock.move(minutes=21)
+    finish_all(clock)  # the tick keeps ticking; no cycle ran
+    v = failures.verdict(failures.now())
+    assert reasons(v.failing) == [
+        ("cycle-current", "late", None, None),
+        ("cycle-trailing", "late", None, None),
+    ]
+    assert v.failing[0].at == iso(T0 + timedelta(minutes=20))
+    with failures.run("cycle-current", long=True):
+        pass
+    assert reasons(failures.verdict(failures.now()).failing) == [
+        ("cycle-trailing", "late", None, None)
+    ]
+
+
+def test_an_unreadable_record_or_an_absent_started_is_failing(private, clock, capsys):
+    finish_all(clock)
+    v = failures.verdict(failures.now())
+    assert reasons(v.failing) == [("_started", "record-unreadable", None, None)]
+    started(private, T0)
+    put(private, "failures/tick.json", b"{not json")
+    put(private, "failures/job-icon-update.json", {"schema": 2, "source": "job-icon-update"})
+    v = failures.verdict(failures.now())
+    assert reasons(v.failing) == [
+        ("tick", "record-unreadable", None, None),
+        ("job-icon-update", "record-unreadable", None, None),
+    ]
+    put(private, "failures/_started.json", b"[]")
+    assert ("_started", "record-unreadable", None, None) in reasons(
+        failures.verdict(failures.now()).failing
+    )
+
+
+def test_an_unreadable_bucket_is_failing_and_the_verdict_never_raises(private, clock, monkeypatch):
+    class Down:
+        def get_tagged(self, key):
+            raise ConnectionError(f"https://{R2_HOST}/statbotics-private")
+
+    monkeypatch.setattr(site_store, "private", lambda: Down())
+    v = failures.verdict(failures.now())
+    assert not v.ok
+    assert {i.reason for i in v.failing} == {"record-unreadable"}
+    assert R2_HOST not in json.dumps([i.__dict__ for i in v.failing])
+
+
+def test_a_source_with_no_object_is_late_by_its_rule_from_started(private, clock):
+    started(private, T0)
+    with failures.run("tick"):
+        pass
+    assert failures.verdict(clock.move(minutes=14)).ok
+    # The daily jobs have no object yet: late 26 h after _started.json.
+    v = failures.verdict(T0 + timedelta(hours=25))
+    assert "job-blob-collection" not in {i.source for i in v.failing}
+    v = failures.verdict(T0 + timedelta(hours=26, seconds=1))
+    late = {i.source for i in v.failing if i.reason == "late"}
+    assert {"job-blob-collection", "job-tba-sweep", "job-team-refresh", "job-icon-update"} <= late
+    assert "job-reprocess" not in {i.source for i in v.failing}
+
+
+def test_the_tick_is_late_after_fifteen_minutes(private, clock):
+    started(private, T0)
+    finish_all(clock)
+    assert failures.verdict(T0 + timedelta(minutes=15)).ok
+    v = failures.verdict(T0 + timedelta(minutes=15, seconds=1))
+    assert reasons(v.failing) == [("tick", "late", None, None)]
+    assert v.failing[0].at == iso(T0 + timedelta(minutes=15))
+
+
+def test_a_failure_stays_visible_for_its_window_after_a_success(private, clock):
+    started(private, T0)
+    finish_all(clock)
+    with failures.run("job-team-refresh", long=True) as run:
+        run.fail("write-failed", "team/254")
+    clock.move(hours=1)
+    finish_all(clock)  # a later run succeeds
+    v = failures.verdict(failures.now())
+    assert reasons(v.failing) == [("job-team-refresh", "failed", "write-failed", "team/254")]
+    assert v.failing[0].at == iso(T0)
+    v = failures.verdict(T0 + timedelta(minutes=1560, seconds=1))
+    assert "failed" not in {i.reason for i in v.failing}
+
+
+def test_a_render_failure_stays_until_its_file_builds(private, clock):
+    started(private, T0)
+    with failures.run("cycle-current", long=True) as run:
+        run.fail("render-failed", "event/2027casf")
+    clock.move(hours=30)
+    finish_all(clock)
+    with failures.run("cycle-current", long=True):
+        pass
+    v = failures.verdict(failures.now())
+    assert reasons(v.failing) == [("cycle-current", "failed", "render-failed", "event/2027casf")]
+    with failures.run("cycle-current", long=True) as run:
+        run.clear("render-failed", "event/2027casf")
+    assert failures.verdict(failures.now()).ok
+
+
+def test_a_swept_season_stays_failing_until_a_reprocess_of_that_season_succeeds(private, clock):
+    started(private, T0)
+    with failures.run("job-tba-sweep", long=True, season=2024) as run:
+        run.fail("read-failed", "2024")
+    clock.move(hours=48)
+    finish_all(clock)
+    with failures.run("job-reprocess", long=True, season=2023):
+        pass
+    v = failures.verdict(failures.now())
+    assert reasons(v.failing) == [("job-tba-sweep", "failed", "read-failed", "2024")]
+    clock.move(minutes=1)
+    with failures.run("job-reprocess", long=True, season=2024):
+        pass
+    assert failures.verdict(failures.now()).ok
+
+
+def test_a_failure_or_lateness_before_since_is_standing(private, clock):
+    """Review focus 5: the first ship after a long stay back."""
+    started(private, T0)
+    finish_all(clock)
+    with failures.run("job-icon-update", long=True) as run:
+        run.fail("write-failed", "icons/2027/0")
+    ship = T0 + timedelta(hours=30)
+    clock.at = ship
+    with failures.run("tick"):
+        pass
+    v = failures.verdict(ship + timedelta(minutes=1), since=ship)
+    assert v.ok and v.failing == ()
+    standing = reasons(v.standing)
+    assert ("job-blob-collection", "late", None, None) in standing
+    assert ("job-icon-update", "late", None, None) in standing
+    # Without since nothing is standing.
+    v = failures.verdict(ship + timedelta(minutes=1))
+    assert v.standing == () and not v.ok
+    # A failure first recorded after since fails.
+    clock.move(minutes=2)
+    with failures.run("job-team-refresh", long=True) as run:
+        run.fail("write-failed", "team/254")
+    v = failures.verdict(failures.now(), since=ship)
+    assert reasons(v.failing) == [("job-team-refresh", "failed", "write-failed", "team/254")]
+
+
+def test_a_pause_window_holds_lateness_until_its_end_and_an_expired_one_is_ignored(private, clock):
+    started(private, T0)
+    finish_all(clock)
+    until = T0 + timedelta(hours=6)
+    put(private, "failures/pause.json",
+        {"schema": 1, "until": iso(until), "by": "pause-cron", "written": iso(T0)})
+    v = failures.verdict(T0 + timedelta(hours=1))
+    assert v.ok and v.paused_until == iso(until)
+    v = failures.verdict(until + timedelta(seconds=1))
+    assert v.paused_until is None
+    assert ("tick", "late", None, None) in reasons(v.failing)
+    put(private, "failures/pause.json", b"nope")
+    assert ("pause", "record-unreadable", None, None) in reasons(
+        failures.verdict(T0 + timedelta(minutes=1)).failing
+    )
+
+
+def test_a_trailing_cycle_s_health_check_results_leave_the_current_season_s_in_place(private, clock):
+    """F4.2: health check results are kept per season."""
+    from src.data import invariants
+    from src.data.invariants import InvariantResult
+
+    def bad(objs, year):
+        return [InvariantResult("event_without_valid_dates", 1, [f"{year}casf"])]
+
+    def good(objs, year):
+        return []
+
+    objs = (None, {}, {}, {}, {}, {})
+    started(private, T0)
+    finish_all(clock)
+    with failures.run("cycle-current", long=True):
+        invariants.run_invariants(objs, 2027, [bad])
+    clock.move(minutes=2)
+    with failures.run("cycle-trailing", long=True):
+        invariants.run_invariants(objs, 2026, [good])
+    v = failures.verdict(failures.now())
+    assert reasons(v.failing) == [("cycle-current", "failed", "health-check-failed", "2027")]
+    assert stored(private, "cycle-trailing")["failures"] == []
+
+
+def test_the_failure_check_answers_with_the_interface_shape(private, clock):
+    from src.failures import route
+
+    started(private, T0)
+    finish_all(clock)
+    answer = route.failure_check(since="2026-12-16T02:58:00Z")
+    body = json.loads(answer.body)
+    assert answer.status_code == 200
+    assert set(body) == {
+        "ok", "checked", "since", "release", "paused_until", "failing", "standing"
+    }
+    assert body["since"] == "2026-12-16T02:58:00Z" and len(body["release"]) == 40
+
+
+def test_the_public_record_is_each_source_s_record_without_change_seen(private, clock):
+    with failures.run("tick") as run:
+        failures.change_seen(2027)
+        run.note("tba-limited", "2027casf")
+    with failures.run("job-reprocess", long=True, season=2024):
+        pass
+    put(private, "failures/job-icon-update.json", b"garbage")
+    record = failures.public_record()
+    assert set(record) == {"tick", "job-reprocess", "job-icon-update"}
+    assert set(record["tick"]) == {"last_started", "last_finished", "failures", "notes"}
+    assert record["job-reprocess"]["last_ok_by_season"] == {"2024": iso(T0)}
+    assert record["job-icon-update"] == {"unreadable": True}
+
+
+# --- Sentry (F13.1 to F13.3) -------------------------------------------------
+
+
+def test_a_failure_first_recorded_is_one_sentry_error_with_its_traceback_release_source_kind_and_subject(
+    private, clock, sentry_sent
+):
+    def upload():
+        raise OSError("upload refused")
+
+    with failures.run("cycle-current", long=True) as run:
+        try:
+            upload()
+        except OSError:
+            run.fail("write-failed", "event/2027casf")
+    [event] = sentry_sent
+    assert event["level"] == "error"
+    assert event["release"] == "0" * 40
+    assert event["tags"] == {
+        "source": "cycle-current", "kind": "write-failed", "subject": "event/2027casf"
+    }
+    [exc] = event["exception"]["values"]
+    assert exc["type"] == "OSError"
+    assert [f["function"] for f in exc["stacktrace"]["frames"]][-1] == "upload"
+
+
+def test_the_same_failure_at_the_next_run_is_a_sentry_log_line(private, clock, sentry_sent):
+    for _ in range(2):
+        with failures.run("tick") as run:
+            run.fail("live-copy-behind", "event/2027casf")
+            run.fail("live-copy-behind", "event/2027casf")
+        clock.move(minutes=5)
+    assert [e.get("type", "error") for e in sentry_sent] == ["error", "log", "log", "log"]
+    log = sentry_sent[1]
+    assert log["attributes"]["source"] == "tick"
+    assert log["attributes"]["kind"] == "live-copy-behind"
+
+
+def test_a_note_is_a_sentry_log_line(private, clock, sentry_sent):
+    with failures.run("tick") as run:
+        run.note("tba-unavailable")
+    [event] = sentry_sent
+    assert event["type"] == "log" and event["attributes"]["kind"] == "tba-unavailable"
+
+
+def test_an_escaping_exception_is_one_sentry_error(private, clock, sentry_sent):
+    with pytest.raises(ValueError):
+        with failures.run("job-reprocess", long=True, season=2024):
+            raise ValueError("bad season")
+    [event] = sentry_sent
+    assert event["level"] == "error"
+    assert event["tags"] == {"source": "job-reprocess", "kind": "run-failed", "subject": "2024"}
+    assert event["exception"]["values"][-1]["type"] == "ValueError"
+
+
+def test_a_source_found_newly_late_is_one_sentry_error_and_none_the_next_time_it_is_asked(
+    private, clock, sentry_sent
+):
+    from src.failures import route
+
+    started(private, T0)
+    finish_all(clock)
+    sentry_sent.clear()
+    clock.move(minutes=16)
+    assert route.failure_check().status_code == 503
+    [event] = sentry_sent
+    assert event["level"] == "error"
+    assert event["tags"]["source"] == "tick"
+    assert route.failure_check().status_code == 503
+    assert len(sentry_sent) == 1
+    alerted = json.loads(private.objects["failures/_alerted.json"])
+    assert alerted == {"schema": 1, "alerted": {"tick:late": iso(T0 + timedelta(minutes=16))}}
+    # The item leaves failing; its entry stays for RETAIN after it was last seen
+    # failing, so a lateness that comes back within that time is no new error.
+    with failures.run("tick"):
+        pass
+    assert route.failure_check().status_code == 200
+    assert "tick:late" in json.loads(private.objects["failures/_alerted.json"])["alerted"]
+    clock.move(minutes=16)
+    assert route.failure_check().status_code == 503
+    assert len(sentry_sent) == 1
+    # Past RETAIN with the item out of failing, the entry leaves, and a new
+    # lateness is new again.
+    with failures.run("tick"):
+        pass
+    clock.move(minutes=1)
+    route.failure_check()
+    clock.move(days=7, minutes=1)
+    finish_all(clock)
+    assert route.failure_check().status_code == 200
+    assert json.loads(private.objects["failures/_alerted.json"])["alerted"] == {}
+    clock.move(minutes=16)
+    route.failure_check()
+    assert len(sentry_sent) == 2
+
+
+def test_a_failing_fake_whose_error_holds_an_r2_host_and_the_tba_key_sends_neither(
+    private, clock, sentry_sent, monkeypatch
+):
+    """F4.3 and F13.3 (review focus 4): the key in the message and in a frame's
+    local variable reaches neither Sentry, the failure check nor /info."""
+    import main
+    from src.failures import route
+
+    key = secrets.token_hex(32)  # built at run time: no source line holds it
+    monkeypatch.setenv("TBA_AUTH_KEY", key)
+    monkeypatch.setattr(main, "_read_hist_epochs", lambda: {})
+    started(private, T0)
+
+    def fetch(path):
+        tba_key = os.environ["TBA_AUTH_KEY"]  # noqa: F841 - a frame variable
+        raise ConnectionError(f"https://{R2_HOST}/statbotics-private/{path}?key={tba_key}")
+
+    with failures.run("job-team-refresh", long=True) as run:
+        try:
+            fetch("x")
+        except ConnectionError:
+            run.fail("read-failed", "teams/all")
+    with pytest.raises(ConnectionError):
+        with failures.run("cycle-current", long=True):
+            fetch("y")
+    answers = json.dumps(sentry_sent) + route.failure_check().body.decode()
+    answers += json.dumps(main.get_info(), default=str)
+    assert sentry_sent and "[removed]" in json.dumps(sentry_sent)
+    assert key not in answers
+    assert "r2.cloudflarestorage.com" not in answers
+
+
+# --- what a recurring failure costs in Sentry (F13.2) --------------------------
+
+
+def errors(sent) -> list:
+    return [e["message"] for e in sent if e.get("type") != "log"]
+
+
+def test_a_failure_met_only_at_the_hourly_probe_for_a_day_is_one_sentry_error(private, clock, sentry_sent):
+    """Seeing-ship review, finding 2: the tick is visible for 15 minutes, but
+    outside event dates it probes once an hour; a fault met at every probe is
+    still one Sentry error, and the failure check still judges by visibility."""
+    started(private, T0)
+    for _ in range(24):
+        with failures.run("tick") as run:
+            run.fail("snapshot-unreadable", "2027")
+        clock.move(minutes=20)
+        assert "failed" not in {i.reason for i in failures.verdict(failures.now()).failing}
+        clock.move(minutes=40)
+    assert errors(sentry_sent) == ["tick: snapshot-unreadable 2027"]
+    assert len(sentry_sent) == 24
+
+
+def test_a_trailing_health_check_failing_every_two_hours_with_the_check_asked_every_five_minutes_is_two_errors(
+    private, clock, sentry_sent
+):
+    """One for the failure, one for the failure check's alert, for the whole day."""
+    from src.failures import route
+
+    started(private, T0)
+    for hour in range(24):
+        if hour % 2 == 0:
+            with failures.run("cycle-trailing", long=True) as run:
+                run.fail("health-check-failed", "2026")
+        for _ in range(12):
+            with failures.run("tick"):
+                pass
+            route.failure_check()
+            clock.move(minutes=5)
+    assert sorted(errors(sentry_sent)) == [
+        "cycle-trailing: health-check-failed 2026",
+        "failure check: cycle-trailing failed",
+    ]
+
+
+def test_an_exception_escaping_at_every_hourly_probe_is_one_sentry_error(private, clock, sentry_sent):
+    for _ in range(24):
+        with pytest.raises(RuntimeError):
+            with failures.run("tick"):
+                raise RuntimeError("the probe broke")
+        clock.move(hours=1)
+    assert len(errors(sentry_sent)) == 1
+    assert len(sentry_sent) == 24
+
+
+def test_a_failure_not_met_for_seven_days_is_forgotten_and_new_again(private, clock, sentry_sent):
+    with failures.run("job-icon-update", long=True) as run:
+        run.fail("write-failed", "icons/2027/0")
+    clock.move(days=6, hours=23)
+    with failures.run("job-icon-update", long=True) as run:
+        run.fail("write-failed", "icons/2027/0")
+    assert len(errors(sentry_sent)) == 1
+    clock.move(days=7, minutes=1)
+    with failures.run("job-icon-update", long=True):
+        pass
+    assert stored(private, "job-icon-update")["failures"] == []
+    with failures.run("job-icon-update", long=True) as run:
+        run.fail("write-failed", "icons/2027/0")
+    assert len(errors(sentry_sent)) == 2
+
+
+def test_the_public_record_shows_only_failures_still_visible(private, clock):
+    with failures.run("tick") as run:
+        run.fail("live-copy-behind", "event/2027casf")
+    assert len(failures.public_record()["tick"]["failures"]) == 1
+    clock.move(minutes=16)
+    with failures.run("tick"):
+        pass
+    assert failures.public_record()["tick"]["failures"] == []
+    assert len(stored(private, "tick")["failures"]) == 1  # kept, to judge a repeat
+
+
+def test_outside_tests_the_hook_is_off_and_a_run_keeps_nothing_in_memory(private, clock, monkeypatch):
+    """Seeing-ship review, finding 6: the hook grew for as long as the server ran."""
+    monkeypatch.setattr(failures, "OBSERVED", None)
+    with failures.run("cycle-current", long=True) as run:
+        run.fail("write-failed", "event/2027casf")
+        run.note("tba-limited", "2027casf")
+        run.clear("tba-unreadable", "2027casf")
+    with pytest.raises(KeyError):
+        with failures.run("tick"):
+            raise KeyError("boom")
+    assert failures.OBSERVED is None

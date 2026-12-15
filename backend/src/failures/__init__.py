@@ -1,0 +1,759 @@
+"""The failure record (interfaces 3).
+
+Every pipeline entry point runs inside ``run(source)``; what goes wrong in it
+is recorded with ``Run.fail`` (a failure) or ``Run.note`` (a note). Each source
+has one object, ``failures/{source}.json``, in the private bucket
+(``site_store.private()``), written once at a run's end and, for long runs,
+once at its start, each write conditional on the ETag read. The failure check
+(``verdict``) reads the objects and judges each source by the rules of
+``sources.json``: ``late``, ``failed``, ``not-finished`` or
+``record-unreadable``.
+
+A failure first recorded is one Sentry error; a repeat while it stands, and
+every note, a Sentry log line (F13.2). A failure or note carries only a kind
+and a subject that matches ``SUBJECT_PATTERNS``, never error text, so nothing
+the failure check or ``/info`` shows can hold a key or a host (F13.3).
+"""
+
+import copy
+import json
+import re
+import sys
+import threading
+import time
+import traceback
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
+
+from src.failures import sentry
+
+KINDS_FAILURE = (
+    "read-failed",
+    "write-failed",
+    "render-failed",
+    "snapshot-unreadable",
+    "live-copy-behind",
+    "health-check-failed",
+    "tba-rejected",
+    "tba-unreadable",
+    "run-failed",
+)
+KINDS_NOTE = (
+    "snapshot-absent",
+    "snapshot-refused",
+    "tba-unavailable",
+    "tba-limited",
+    "evidence-refused",
+)
+REASONS = ("late", "failed", "not-finished", "record-unreadable")
+SUBJECT_PATTERNS = (r"\d{4}", r"\d{4}[a-z0-9]+", r"[a-z_]+(/[A-Za-z0-9_.=\-]+)*")
+
+SCHEMA = 1
+PREFIX = "failures/"
+STARTED_KEY = "failures/_started.json"
+PAUSE_KEY = "failures/pause.json"
+ALERTED_KEY = "failures/_alerted.json"
+CONTENT_TYPE = "application/json"
+
+# Tries of a conditional write that loses to another writer.
+TRIES = 5
+# Seconds between those tries; tests set 0.
+RETRY_WAIT_S: float = 1.0
+# Seconds between two writes of one object by this process (R2's documented
+# limit is one write a second per object, believed); tests set 0.
+MIN_WRITE_GAP_S: float = 1.0
+# Notes dropped this long after they last occurred.
+NOTE_DROP = {"tba-unavailable": timedelta(days=7), "tba-limited": timedelta(days=7)}
+# A failure that stays until it is cleared, whatever its source's window.
+UNTIL_CLEARED = ("render-failed",)
+# How long a stored failure, and an entry of ``_alerted.json``, is kept after
+# it was last seen, beyond its visibility: longer than any gap between two
+# runs of a source (daily jobs, hourly probes, cycles hours apart), so a
+# fault that keeps recurring is reported once (F13.2). The failure check
+# judges by visibility alone.
+RETAIN = timedelta(days=7)
+# An ``_alerted.json`` entry still failing has its time moved at most this
+# often, so the failure check does not write the object at every call.
+ALERT_REFRESH = timedelta(days=1)
+
+_sleep: Callable[[float], None] = time.sleep
+_monotonic: Callable[[], float] = time.monotonic
+
+# Test hook, off (None) outside tests: (source, "start", None, None) at every
+# run's entry, joined runs included, and (source, "fail" | "note" | "clear",
+# kind, subject) on every call. The conftest fixture ``failures_seen`` sets
+# it to a new list per test.
+OBSERVED: Optional[List[Tuple[str, str, Optional[str], Optional[str]]]] = None
+
+
+def _observe(source: str, call: str, kind: Optional[str], subject: Optional[str]) -> None:
+    if OBSERVED is not None:
+        OBSERVED.append((source, call, kind, subject))
+
+
+@dataclass(frozen=True)
+class Source:
+    name: str
+    job: Optional[str]
+    schedule: Optional[str]
+    route: Optional[str]
+    deadline_s: Optional[int]
+    late: dict
+    visible: dict
+
+
+def _load_sources() -> Dict[str, Source]:
+    table = json.loads(Path(__file__).with_name("sources.json").read_text())
+    return {
+        s["name"]: Source(
+            name=s["name"],
+            job=s.get("job"),
+            schedule=s.get("schedule"),
+            route=s.get("route"),
+            deadline_s=s.get("deadline_s"),
+            late=s["late"],
+            visible=s["visible"],
+        )
+        for s in table["sources"]
+    }
+
+
+SOURCES: Dict[str, Source] = _load_sources()
+
+
+@dataclass(frozen=True)
+class Item:
+    source: str
+    reason: str
+    kind: Optional[str]
+    subject: Optional[str]
+    at: Optional[str]
+
+
+@dataclass(frozen=True)
+class Verdict:
+    ok: bool
+    failing: Tuple[Item, ...]
+    standing: Tuple[Item, ...]
+    paused_until: Optional[str]
+    checked: str
+
+
+class RecordUnwritable(Exception):
+    """The record could not be written after its tries."""
+
+
+class RecordUnreadable(RecordUnwritable):
+    """A stored object is not a record this code reads; nothing is written
+    over it."""
+
+
+def now() -> datetime:
+    """The clock; tests replace it."""
+    return datetime.now(timezone.utc)
+
+
+def iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_iso(text: str) -> datetime:
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def _key(source: str) -> str:
+    return f"{PREFIX}{source}.json"
+
+
+_SUBJECTS = tuple(re.compile(p) for p in SUBJECT_PATTERNS)
+
+
+def _check(kind: str, kinds: Tuple[str, ...], subject: Optional[str]) -> None:
+    if kind not in kinds:
+        raise ValueError(f"unknown kind here: {kind}")
+    if subject is not None and not any(p.fullmatch(subject) for p in _SUBJECTS):
+        raise ValueError(f"subject matches no pattern: {subject!r}")
+
+
+# --- the stored objects --------------------------------------------------------
+
+
+def _private() -> Any:
+    from src.google import site_store
+
+    return site_store.private()
+
+
+def _json(raw: bytes, key: str) -> Any:
+    try:
+        return json.loads(raw)
+    except ValueError as e:
+        raise RecordUnreadable(f"{key}: not JSON") from e
+
+
+def _is_iso(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", value) is not None
+
+
+def _entries_ok(entries: Any) -> bool:
+    return isinstance(entries, list) and all(
+        isinstance(e, dict)
+        and isinstance(e.get("kind"), str)
+        and (e.get("subject") is None or isinstance(e.get("subject"), str))
+        and _is_iso(e.get("first"))
+        and _is_iso(e.get("last"))
+        and isinstance(e.get("count"), int)
+        for e in entries
+    )
+
+
+def _parse_record(raw: bytes, source: str) -> Dict[str, Any]:
+    """A source's object (interfaces 3.2); unknown keys are kept and ignored."""
+    obj = _json(raw, _key(source))
+    if not (
+        isinstance(obj, dict)
+        and obj.get("schema") == SCHEMA
+        and obj.get("source") == source
+        and all(k in obj for k in ("last_started", "last_finished", "failures", "notes"))
+        and all(obj[k] is None or _is_iso(obj[k]) for k in ("last_started", "last_finished"))
+        and _entries_ok(obj["failures"])
+        and _entries_ok(obj["notes"])
+        and all(
+            isinstance(obj.get(k, {}), dict)
+            and all(_is_iso(v) for v in obj.get(k, {}).values())
+            for k in ("last_ok_by_season", "change_seen")
+        )
+    ):
+        raise RecordUnreadable(f"{_key(source)}: not a schema {SCHEMA} record")
+    return obj
+
+
+def _parse_started(raw: bytes) -> Dict[str, Any]:
+    obj = _json(raw, STARTED_KEY)
+    if not (isinstance(obj, dict) and obj.get("schema") == SCHEMA and _is_iso(obj.get("started"))):
+        raise RecordUnreadable(f"{STARTED_KEY}: not a schema {SCHEMA} object")
+    return obj
+
+
+def _parse_pause(raw: bytes) -> Dict[str, Any]:
+    obj = _json(raw, PAUSE_KEY)
+    if not (isinstance(obj, dict) and obj.get("schema") == SCHEMA and _is_iso(obj.get("until"))):
+        raise RecordUnreadable(f"{PAUSE_KEY}: not a schema {SCHEMA} object")
+    return obj
+
+
+def _parse_alerted(raw: bytes) -> Dict[str, Any]:
+    obj = _json(raw, ALERTED_KEY)
+    if not (
+        isinstance(obj, dict)
+        and obj.get("schema") == SCHEMA
+        and isinstance(obj.get("alerted"), dict)
+        and all(_is_iso(v) for v in obj["alerted"].values())
+    ):
+        raise RecordUnreadable(f"{ALERTED_KEY}: not a schema {SCHEMA} object")
+    return obj
+
+
+def _state(key: str, parse: Callable[[bytes], Dict[str, Any]]) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """``("absent" | "ok" | "unreadable", object)`` for the failure check and
+    ``/info``, which never raise: an object that cannot be read, or a private
+    bucket that does not answer, is ``record-unreadable`` in their answer, and
+    the full error goes to the server's log."""
+    try:
+        got = _private().get_tagged(key)
+        if got is None:
+            return "absent", None
+        return "ok", parse(got[0])
+    except Exception:
+        traceback.print_exc()
+        return "unreadable", None
+
+
+_pace_lock = threading.Lock()
+_last_put: Dict[str, float] = {}
+
+
+def _pace(key: str) -> None:
+    """No object is written twice within MIN_WRITE_GAP_S by this process."""
+    with _pace_lock:
+        t = _monotonic()
+        last = _last_put.get(key)
+        if last is not None and t - last < MIN_WRITE_GAP_S:
+            _sleep(MIN_WRITE_GAP_S - (t - last))
+            t = last + MIN_WRITE_GAP_S
+        _last_put[key] = t
+
+
+def _write(
+    key: str,
+    parse: Callable[[bytes], Dict[str, Any]],
+    apply: Callable[[Optional[Dict[str, Any]]], Optional[Dict[str, Any]]],
+) -> bool:
+    """Read the object, apply this writer's own change, and put it on the
+    condition that nobody wrote it meanwhile; on a lost condition re-read and
+    re-apply, up to TRIES times RETRY_WAIT_S apart. ``apply`` returns None
+    when there is nothing to write. True when this call wrote."""
+    from src.google.site_store import PRIVATE_CACHE, RecordConflict
+
+    store = _private()
+    for attempt in range(TRIES):
+        if attempt:
+            _sleep(RETRY_WAIT_S)
+        got = store.get_tagged(key)
+        current = None if got is None else parse(got[0])
+        new = apply(copy.deepcopy(current))
+        if new is None:
+            return False
+        _pace(key)
+        try:
+            store.put(
+                key,
+                json.dumps(new, sort_keys=True).encode(),
+                PRIVATE_CACHE,
+                CONTENT_TYPE,
+                if_match=None if got is None else got[1],
+                if_none_match=got is None,
+            )
+            return True
+        except RecordConflict:
+            continue
+    raise RecordUnwritable(f"{key}: lost {TRIES} conditional writes in a row")
+
+
+# --- the visibility rules ------------------------------------------------------
+
+
+def _visible(
+    source: Source, entry: Dict[str, Any], at: datetime, ok_by_season: Dict[str, str]
+) -> bool:
+    """Whether a stored failure still counts at ``at`` (sources.json's
+    ``visible``; ``render-failed`` until cleared; a swept season until that
+    season next reprocesses successfully)."""
+    if source.visible.get("counted") is False:
+        return False
+    if entry["kind"] in UNTIL_CLEARED:
+        return True
+    last = parse_iso(entry["last"])
+    if source.visible.get("until") == "season-reprocessed":
+        subject = entry["subject"]
+        if subject is not None and re.fullmatch(r"\d{4}", subject):
+            ok = ok_by_season.get(subject)
+            return ok is None or parse_iso(ok) <= last
+        return at <= last + timedelta(minutes=source.late["minutes"])
+    return at <= last + timedelta(minutes=source.visible["minutes"])
+
+
+def _retained(
+    source: Source, entry: Dict[str, Any], at: datetime, ok_by_season: Dict[str, str]
+) -> bool:
+    """Whether a stored failure is kept in its object: while it is visible,
+    and for RETAIN after it last occurred. A kept failure that occurs again
+    is a repeat (a Sentry log line), not a new failure."""
+    return _visible(source, entry, at, ok_by_season) or at <= parse_iso(entry["last"]) + RETAIN
+
+
+def _note_kept(entry: Dict[str, Any], at: datetime) -> bool:
+    drop = NOTE_DROP.get(entry["kind"])
+    return drop is None or at <= parse_iso(entry["last"]) + drop
+
+
+def _merge(entries: List[Dict[str, Any]], mine: Dict[str, Any]) -> None:
+    for e in entries:
+        if e["kind"] == mine["kind"] and e["subject"] == mine["subject"]:
+            e["first"] = min(e["first"], mine["first"])
+            e["last"] = max(e["last"], mine["last"])
+            e["count"] += mine["count"]
+            return
+    entries.append(dict(mine))
+
+
+def _blank(source: str) -> Dict[str, Any]:
+    obj: Dict[str, Any] = {
+        "schema": SCHEMA,
+        "source": source,
+        "last_started": None,
+        "last_finished": None,
+        "failures": [],
+        "notes": [],
+    }
+    return obj
+
+
+def _later(a: Optional[str], b: str) -> str:
+    return b if a is None or b > a else a
+
+
+# --- a run ---------------------------------------------------------------------
+
+
+class Run:
+    """One run of a source. Its calls are written to its source's object."""
+
+    def __init__(self, source: str, long: bool, season: Optional[int]) -> None:
+        self.source = source
+        self.long = long
+        self.season = season
+        self.failed = False
+        self.started = iso(now())
+        self.failures: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+        self.notes: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
+        self.cleared: Set[Tuple[str, Optional[str]]] = set()
+        self.change_seen: Dict[str, str] = {}
+        self._stored: Optional[Set[Tuple[str, Optional[str]]]] = None
+        self._sent: Set[Tuple[str, Optional[str]]] = set()
+
+    def _add(self, entries: Dict[Tuple[str, Optional[str]], Dict[str, Any]], kind: str, subject: Optional[str]) -> None:
+        at = iso(now())
+        e = entries.get((kind, subject))
+        if e is None:
+            entries[(kind, subject)] = {"kind": kind, "subject": subject, "first": at, "last": at, "count": 1}
+        else:
+            e["last"] = at
+            e["count"] += 1
+
+    def _standing(self) -> Set[Tuple[str, Optional[str]]]:
+        """The failures the stored object already holds (visible, or kept for
+        RETAIN after they last occurred): a repeat of one is a log line."""
+        if self._stored is None:
+            got = _private().get_tagged(_key(self.source))
+            self._stored = set()
+            if got is not None:
+                obj = _parse_record(got[0], self.source)
+                src = SOURCES[self.source]
+                at = now()
+                ok = dict(obj.get("last_ok_by_season", {}))
+                self._stored = {
+                    (e["kind"], e["subject"]) for e in obj["failures"] if _retained(src, e, at, ok)
+                }
+        return self._stored
+
+    def _repeat(self, kind: str, subject: Optional[str]) -> bool:
+        """Whether this failure was already reported, in this run or stored;
+        the first call that is not marks it reported."""
+        key = (kind, subject)
+        if key in self._sent or key in self._standing():
+            return True
+        self._sent.add(key)
+        return False
+
+    def _report(self, kind: str, subject: Optional[str], exc: Optional[BaseException]) -> None:
+        message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
+        if self._repeat(kind, subject):
+            sentry.log(message, source=self.source, kind=kind, subject=subject)
+            return
+        sentry.error(exc, message, source=self.source, kind=kind, subject=subject)
+
+    def fail(self, kind: str, subject: Optional[str] = None) -> None:
+        _check(kind, KINDS_FAILURE, subject)
+        _observe(self.source, "fail", kind, subject)
+        self._add(self.failures, kind, subject)
+        self.cleared.discard((kind, subject))
+        self.failed = True
+        self._report(kind, subject, sys.exc_info()[1])
+
+    def note(self, kind: str, subject: Optional[str] = None) -> None:
+        _check(kind, KINDS_NOTE, subject)
+        _observe(self.source, "note", kind, subject)
+        self._add(self.notes, kind, subject)
+        message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
+        sentry.log(message, source=self.source, kind=kind, subject=subject)
+
+    def clear(self, kind: str, subject: Optional[str] = None) -> None:
+        _check(kind, KINDS_FAILURE + KINDS_NOTE, subject)
+        _observe(self.source, "clear", kind, subject)
+        self.failures.pop((kind, subject), None)
+        self.notes.pop((kind, subject), None)
+        self.cleared.add((kind, subject))
+
+    def _escaped_subject(self) -> Optional[str]:
+        return None if self.season is None else str(self.season)
+
+    def _escaped(self, exc: BaseException) -> None:
+        """An exception leaves the run: ``run-failed``, one Sentry error under
+        the route cap when first recorded, a log line while it stands, like
+        any failure (interfaces 3.3, F13.2). Reading the stored object can
+        raise; the caller then reports the exception under the route cap."""
+        subject = self._escaped_subject()
+        _observe(self.source, "fail", "run-failed", subject)
+        self._add(self.failures, "run-failed", subject)
+        self.failed = True
+        if self._repeat("run-failed", subject):
+            sentry.mark_reported(exc)
+            message = f"{self.source}: run-failed" + ("" if subject is None else f" {subject}")
+            sentry.log(f"{message}: {type(exc).__name__}", source=self.source, kind="run-failed", subject=subject)
+            return
+        sentry.route_error(exc, source=self.source, kind="run-failed", subject=subject)
+
+    def _apply_start(self, current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        obj = current or _blank(self.source)
+        obj["last_started"] = _later(obj["last_started"], self.started)
+        return obj
+
+    def _apply_end(self, current: Optional[Dict[str, Any]], normal: bool, at: datetime) -> Dict[str, Any]:
+        obj = current or _blank(self.source)
+        t = iso(at)
+        src = SOURCES[self.source]
+        obj["failures"] = [e for e in obj["failures"] if (e["kind"], e["subject"]) not in self.cleared]
+        obj["notes"] = [e for e in obj["notes"] if (e["kind"], e["subject"]) not in self.cleared]
+        for e in self.failures.values():
+            _merge(obj["failures"], e)
+        for e in self.notes.values():
+            _merge(obj["notes"], e)
+        if self.change_seen:
+            seen = obj.setdefault("change_seen", {})
+            for season, when in self.change_seen.items():
+                seen[season] = _later(seen.get(season), when)
+        if normal:
+            obj["last_finished"] = _later(obj["last_finished"], t)
+            if self.season is not None and not self.failed:
+                obj.setdefault("last_ok_by_season", {})[str(self.season)] = t
+        ok = dict(obj.get("last_ok_by_season", {}))
+        obj["failures"] = [e for e in obj["failures"] if _retained(src, e, at, ok)]
+        obj["notes"] = [e for e in obj["notes"] if _note_kept(e, at)]
+        return obj
+
+    def _write_start(self) -> None:
+        _write(_key(self.source), self._parse, self._apply_start)
+
+    def _write_end(self, normal: bool) -> None:
+        at = now()
+        _write(_key(self.source), self._parse, lambda cur: self._apply_end(cur, normal, at))
+
+    def _parse(self, raw: bytes) -> Dict[str, Any]:
+        return _parse_record(raw, self.source)
+
+
+_local = threading.local()
+
+
+def reset_for_tests() -> None:
+    with _pace_lock:
+        _last_put.clear()
+
+
+@contextmanager
+def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Iterator[Run]:
+    """One run of ``source``; a run entered while this thread is in one joins
+    it (its calls go to the outer run, it writes nothing, its season is
+    ignored)."""
+    if source not in SOURCES:
+        raise KeyError(f"unknown source: {source}")
+    _observe(source, "start", None, None)
+    outer: Optional[Run] = getattr(_local, "run", None)
+    if outer is not None:
+        yield outer
+        return
+    r = Run(source, long, season)
+    if long:
+        _unwritable_on_error(r._write_start)
+    _local.run = r
+    try:
+        yield r
+    except BaseException as exc:
+        _local.run = None
+        try:
+            r._escaped(exc)
+            r._write_end(normal=False)
+        except Exception as record_error:
+            # The record could not be read or written. The run's own error
+            # stays the one raised, reported under the route cap unless
+            # already reported; the record's error is in the log and chained
+            # to it.
+            traceback.print_exc()
+            sentry.route_error(exc, source=source, kind="run-failed", subject=r._escaped_subject())
+            raise exc from record_error
+        raise
+    _local.run = None
+    _unwritable_on_error(lambda: r._write_end(normal=True))
+
+
+def _unwritable_on_error(write: Callable[[], None]) -> None:
+    try:
+        write()
+    except RecordUnwritable:
+        raise
+    except Exception as e:
+        raise RecordUnwritable(f"the failure record could not be written: {type(e).__name__}") from e
+
+
+def current() -> Run:
+    """The run open on this thread; raises outside a run."""
+    r: Optional[Run] = getattr(_local, "run", None)
+    if r is None:
+        raise RuntimeError("no failure-record run is open on this thread")
+    return r
+
+
+def in_run() -> bool:
+    """Whether this thread is in a run."""
+    return getattr(_local, "run", None) is not None
+
+
+def change_seen(season: int) -> None:
+    """Inside the tick's run: a change at TBA for this season was seen;
+    written into ``tick.json`` with the tick's end write."""
+    r = current()
+    if r.source != "tick":
+        raise ValueError(f"change_seen belongs to the tick's run, not {r.source}")
+    r.change_seen[str(season)] = iso(now())
+
+
+# --- the failure check -----------------------------------------------------------
+
+
+def _curr_year() -> int:
+    from src import constants
+
+    return constants.CURR_YEAR
+
+
+def verdict(now: datetime, since: Optional[datetime] = None) -> Verdict:
+    """The failure check's answer; never raises (an object it cannot read is
+    ``record-unreadable``)."""
+    failing: List[Item] = []
+    standing: List[Item] = []
+
+    def add(item: Item, first: Optional[str]) -> None:
+        if since is not None and first is not None and parse_iso(first) < since:
+            standing.append(item)
+        else:
+            failing.append(item)
+
+    st_state, st = _state(STARTED_KEY, _parse_started)
+    if st_state != "ok":
+        failing.append(Item("_started", "record-unreadable", None, None, None))
+    base = None if st is None else parse_iso(st["started"])
+
+    p_state, pause = _state(PAUSE_KEY, _parse_pause)
+    paused_until: Optional[str] = None
+    if p_state == "unreadable":
+        failing.append(Item("pause", "record-unreadable", None, None, None))
+    elif pause is not None and parse_iso(pause["until"]) > now:
+        paused_until = pause["until"]
+
+    records: Dict[str, Optional[Dict[str, Any]]] = {}
+    for name in SOURCES:
+        state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
+        if state == "unreadable":
+            failing.append(Item(name, "record-unreadable", None, None, None))
+            continue
+        records[name] = obj
+
+    ok_by_season: Dict[str, str] = {}
+    for name in ("job-tba-sweep", "job-reprocess"):
+        for season, t in ((records.get(name) or {}).get("last_ok_by_season") or {}).items():
+            ok_by_season[season] = _later(ok_by_season.get(season), t)
+
+    tick_seen: Dict[str, str] = dict((records.get("tick") or {}).get("change_seen") or {})
+    curr = str(_curr_year())
+
+    for name, src in SOURCES.items():
+        if name not in records or src.visible.get("counted") is False:
+            continue
+        obj = records[name]
+        finished = None if obj is None else obj["last_finished"]
+        start = None if obj is None else obj["last_started"]
+        rule = src.late["rule"]
+
+        for e in [] if obj is None else obj["failures"]:
+            if _visible(src, e, now, ok_by_season):
+                add(Item(name, "failed", e["kind"], e["subject"], e["last"]), e["first"])
+
+        if rule != "never" and start is not None and (finished is None or finished < start):
+            at = parse_iso(start) + timedelta(minutes=src.late["minutes"])
+            if now > at:
+                add(Item(name, "not-finished", None, None, iso(at)), iso(at))
+
+        if paused_until is not None:
+            continue
+        late_at: Optional[datetime] = None
+        if rule == "no-finish":
+            since_t = parse_iso(finished) if finished is not None else base
+            if since_t is not None:
+                late_at = since_t + timedelta(minutes=src.late["minutes"])
+        elif rule == "change-seen":
+            seasons = [curr] if name == "cycle-current" else [s for s in tick_seen if s != curr]
+            pending = [
+                parse_iso(tick_seen[s])
+                for s in seasons
+                if s in tick_seen and (finished is None or finished < tick_seen[s])
+            ]
+            if pending:
+                late_at = min(pending) + timedelta(minutes=src.late["minutes"])
+        if late_at is not None and now > late_at:
+            add(Item(name, "late", None, None, iso(late_at)), iso(late_at))
+
+    return Verdict(
+        ok=not failing,
+        failing=tuple(failing),
+        standing=tuple(standing),
+        paused_until=paused_until,
+        checked=iso(now),
+    )
+
+
+def alert(v: Verdict) -> None:
+    """One Sentry error per ``{source}:{reason}`` newly in ``failing``,
+    remembered in ``failures/_alerted.json`` with the time it was last seen
+    failing (moved at most every ALERT_REFRESH); an entry leaves RETAIN after
+    that, so an item that leaves ``failing`` and comes back meanwhile is no
+    new error, however often the check is asked. Only the writer that wins
+    the conditional write sends."""
+    items = {f"{i.source}:{i.reason}": i for i in v.failing}
+    new: List[str] = []
+    checked = parse_iso(v.checked)
+
+    def apply(current: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        stored = {} if current is None else current["alerted"]
+        kept: Dict[str, str] = {}
+        for k, t in stored.items():
+            seen = parse_iso(t)
+            if k in items:
+                kept[k] = t if checked < seen + ALERT_REFRESH else v.checked
+            elif checked <= seen + RETAIN:
+                kept[k] = t
+        new[:] = [k for k in items if k not in stored]
+        for k in new:
+            kept[k] = v.checked
+        if current is not None and kept == stored:
+            return None
+        if current is None and not kept:
+            return None
+        return {"schema": SCHEMA, "alerted": kept}
+
+    if not _write(ALERTED_KEY, _parse_alerted, apply):
+        return
+    for k in new:
+        i = items[k]
+        sentry.error(
+            None,
+            f"failure check: {i.source} {i.reason}",
+            source=i.source,
+            kind=i.kind,
+            subject=i.subject,
+        )
+
+
+def public_record() -> dict:
+    """``/info`` FAILURES: each source's record without ``change_seen`` and
+    with only the failures still visible (a failure kept past its visibility
+    only to judge a repeat is left out); ``{"unreadable": true}`` for an
+    object that cannot be read; never raises."""
+    out: Dict[str, Any] = {}
+    at = now()
+    for name, src in SOURCES.items():
+        state, obj = _state(_key(name), lambda raw, n=name: _parse_record(raw, n))
+        if state == "unreadable":
+            out[name] = {"unreadable": True}
+        elif obj is not None:
+            ok = dict(obj.get("last_ok_by_season", {}))
+            shown = dict(obj, failures=[e for e in obj["failures"] if _visible(src, e, at, ok)])
+            out[name] = {
+                k: shown[k]
+                for k in ("last_started", "last_finished", "last_ok_by_season", "failures", "notes")
+                if k in shown
+            }
+    return out

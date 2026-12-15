@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta
 from typing import Callable, Dict, List, Optional, Set, Tuple, TypeVar, Union
 
+import src.tba.main as tba_main
+from src import failures
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import ETag, Event, Team, TeamEvent, TeamYear, match_dict_to_objs
@@ -18,6 +20,7 @@ from src.tba.read_tba import get_events as get_events_tba
 from src.tba.read_tba import get_raw_offseason_events as get_raw_offseason_events_tba
 from src.tba.read_tba import get_teams as get_teams_tba
 from src.tba.read_tba import probe_offseason_event as probe_offseason_event_tba
+from src.site.freshness import event_window
 from src.types.enums import CompLevel, EventStatus, MatchStatus, MatchWinner
 from src.utils.utils import get_team_event_key, get_team_year_key
 
@@ -51,6 +54,22 @@ def in_event_window(start_date: str, end_date: str, today: str) -> bool:
         datetime.strptime(end_date, "%Y-%m-%d") + timedelta(days=EVENT_END_GRACE_DAYS)
     ).strftime("%Y-%m-%d")
     return start <= today <= end
+
+
+# An event's tba-unreadable failure clears 48 hours after its end (F2.3): the
+# end of its unsettled window. A partial cycle that passes over an event
+# clears it during this many days after that, then stops asking.
+SETTLED_CLEAR_DAYS = 7
+
+
+def _clear_settled(event_obj: Event) -> None:
+    """Clear the event's ``tba-unreadable`` failure once it has settled."""
+    window = event_window(event_obj.start_date, event_obj.end_date)
+    if window is None:
+        return
+    now_ms = int(failures.now().timestamp() * 1000)
+    if window[1] <= now_ms < window[1] + SETTLED_CLEAR_DAYS * 86_400_000:
+        tba_main.clear_unreadable(event_obj.key)
 
 
 def load_teams(cache: bool = True) -> List[Team]:
@@ -117,9 +136,18 @@ def check_year_partial(
     etags_dict = {etag.path: etag for etag in etags}
     default_etag = ETag(year_num, "NA", "NA")
 
+    def changed(read: Callable[[], Tuple[object, OS]], prev: OS) -> bool:
+        """Whether a probe's etag moved. TBA answering nothing readable is no
+        change: the gate keeps its decision until TBA answers (F2.1)."""
+        got = tba_main.answered(read)
+        if isinstance(got, tba_main.Unanswered):
+            return False
+        new = got[1]
+        return new != prev and new is not None
+
     prev_etag = etags_dict.get(str(year_num) + "/events", default_etag).etag
-    _, new_etag = get_events_tba(year_num, etag=prev_etag, cache=False)
-    if new_etag != prev_etag:
+    got = tba_main.answered(lambda: get_events_tba(year_num, etag=prev_etag, cache=False))
+    if not isinstance(got, tba_main.Unanswered) and got[1] != prev_etag:
         return True  # If any new events
 
     for event_obj in event_objs:
@@ -134,24 +162,22 @@ def check_year_partial(
         if end_date + timedelta(days=EVENT_END_GRACE_DAYS) < datetime.now():
             continue
 
-        prev_etag = etags_dict.get(event_obj.key + "/matches", default_etag).etag
-        _, new_etag = get_event_matches_tba(
-            year_num,
-            event_obj.key,
-            event_obj.time,
+        key, event_time = event_obj.key, event_obj.time
+        prev_etag = etags_dict.get(key + "/matches", default_etag).etag
+        if changed(
+            lambda: get_event_matches_tba(year_num, key, event_time, prev_etag, cache=False),
             prev_etag,
-            cache=False,
-        )
-        if new_etag != prev_etag and new_etag is not None:
+        ):
             return True  # If any event has new matches, return True
 
         qual_matches = event_obj.qual_matches or 0
         current_match = event_obj.current_match or 0
 
         if event_obj.status != EventStatus.UPCOMING:
-            prev_etag = etags_dict.get(event_obj.key + "/rankings", default_etag).etag
-            _, new_etag = get_event_rankings_tba(event_obj.key, prev_etag, cache=False)
-            if new_etag != prev_etag and new_etag is not None:
+            prev_etag = etags_dict.get(key + "/rankings", default_etag).etag
+            if changed(
+                lambda: get_event_rankings_tba(key, prev_etag, cache=False), prev_etag
+            ):
                 return True  # If any event has new rankings, return True
 
         # Alliances: after the last qualification match, and at any event in
@@ -163,9 +189,10 @@ def check_year_partial(
         if not quals_over and qual_matches > 0:
             continue
 
-        prev_etag = etags_dict.get(event_obj.key + "/alliances", default_etag).etag
-        _, new_etag = get_event_alliances_tba(event_obj.key, prev_etag, cache=False)
-        if new_etag != prev_etag and new_etag is not None:
+        prev_etag = etags_dict.get(key + "/alliances", default_etag).etag
+        if changed(
+            lambda: get_event_alliances_tba(key, prev_etag, cache=False), prev_etag
+        ):
             return True  # If any event has new alliances, return True
 
     # Offseason events dropped by the quality filters are invisible to every
@@ -183,7 +210,10 @@ def check_year_partial(
             continue
         if not in_event_window(raw_event["start_date"], raw_event["end_date"], today):
             continue
-        teams, num_matches = probe_offseason_event_tba(key)
+        probe = probe_offseason_event_tba(key)
+        if probe is None:
+            continue  # unjudged: TBA did not answer readably (F2.1, F2.3)
+        teams, num_matches = probe
         if len(teams) < 6:
             continue
         # Mirror get_events' matchless-past drop: escalating for an event the
@@ -222,10 +252,13 @@ def process_year(
         path: str,
         revalidate: bool = False,
         trust: bool = False,
-    ) -> Tuple[T, bool]:
+    ) -> Tuple[Union[T, tba_main.Unanswered], bool]:
+        """One TBA read. A partial cycle keeps what it has when TBA does not
+        answer readably (UNANSWERED, F2.1); a full cycle builds from TBA and
+        has nothing to keep, so it stops (the fault is recorded first)."""
         prev_etag = etags_dict.get(path, default_etag).etag
         if partial and not revalidate:
-            out, new_etag = func(prev_etag, False)
+            got = tba_main.answered(lambda: func(prev_etag, False))
         elif partial:
             # Daily tier (design §2.3): manifest-backed conditional GET
             # (etag=None + cache=False makes get_tba send the stored etag).
@@ -233,13 +266,16 @@ def process_year(
             # 200 returns fresh data; either way the event flows through the
             # normal processing path below, so revalidation can never refresh
             # the manifest while dropping the data.
-            out, new_etag = func(None, False)
+            got = tba_main.answered(lambda: func(None, False))
         else:
             # Full mode. trust=True (current-year event outside the active
             # window, validated within 24h) serves the pickle with zero TBA
             # requests; otherwise get_tba's manifest-backed conditional GET
             # revalidates — never more requests than the pre-tier refetch.
-            out, new_etag = func(None, cache or trust)
+            got = tba_main.recorded(lambda: func(None, cache or trust))
+        if isinstance(got, tba_main.Unanswered):
+            return got, False
+        out, new_etag = got
         if partial and new_etag is not None:
             new_etag_obj = ETag(year_num, path, new_etag)
             new_etags_dict[new_etag_obj.pk()] = new_etag_obj
@@ -263,9 +299,13 @@ def process_year(
             return get_districts_tba(year_num, etag=etag, cache=cache)
 
         districts, _ = call_tba(get_districts_tba_year, str(year_num) + "/districts")
+        # A full cycle raises on a fault instead of answering UNANSWERED.
+        assert not isinstance(districts, tba_main.Unanswered)
 
         for district_key, district_abbrev in districts:
-            district_teams, _ = get_district_teams_tba(district_key, cache=cache)
+            district_teams, _ = tba_main.recorded(
+                lambda: get_district_teams_tba(district_key, cache=cache)
+            )
             for team in district_teams:
                 team_to_district[team] = DISTRICT_MAPPING.get(
                     district_abbrev, district_abbrev
@@ -286,12 +326,18 @@ def process_year(
     # never re-enter, no matter how many cycles ran (2026mirr, July 2026).
     # revalidate=True serves the cached list on a 304, so the filters re-run;
     # read_tba tiers the per-event probes so this stays cheap.
-    events, _ = call_tba(
+    events_read, _ = call_tba(
         get_events_tba_year, str(year_num) + "/events", revalidate=True
     )
+    # UNANSWERED (partial only): every stored event stays as it is.
+    events = [] if isinstance(events_read, tba_main.Unanswered) else events_read
 
     for event in events:
         key = event["key"]
+        if event.get("unjudged") is True and key not in event_objs_dict:
+            # An offseason event TBA did not answer for, met for the first
+            # time, stays out until TBA answers (F2.1).
+            continue
         curr_obj = event_objs_dict.get(key, None)
         curr_status = EventStatus.UPCOMING if curr_obj is None else curr_obj.status
         event_objs_dict[key] = Event(
@@ -343,6 +389,7 @@ def process_year(
                 for suffix in _EVENT_TIER_SUFFIXES
             )
             if not revalidate_event:
+                _clear_settled(event_obj)
                 continue
 
         def trust_path(suffix: str) -> bool:
@@ -390,7 +437,8 @@ def process_year(
                 revalidate=revalidate_event,
                 trust=trust_path("/rankings"),
             )
-            # A 304 (bool) leaves the stored ranks as they are.
+            # A 304 (bool) or no readable answer (UNANSWERED) leaves the
+            # stored ranks as they are.
             return raw_rankings if isinstance(raw_rankings, dict) else {}
 
         def read_alliances() -> None:
@@ -400,8 +448,11 @@ def process_year(
                 revalidate=revalidate_event,
                 trust=trust_path("/alliances"),
             )
-            # True: a 304 or an unreadable answer; keep the stored list.
-            if raw_alliances is not True:
+            # True: a 304 or an unreadable answer; UNANSWERED: no readable
+            # answer. Either way keep the stored list.
+            if raw_alliances is not True and not isinstance(
+                raw_alliances, tba_main.Unanswered
+            ):
                 event_obj.alliances = raw_alliances
 
         def add_team_event(team: int):
@@ -429,17 +480,25 @@ def process_year(
         # rankings often move a cycle after the match that changed them;
         # skipping on matches alone left both a step behind (item 1; choice
         # 16, the ranks at 2026isios).
+        def keep_team_events() -> None:
+            for te in team_event_objs_dict.values():
+                if te.event == event_key:
+                    add_team_event(te.team)
+                    te.rank = rankings.get(te.team, te.rank)
+
         side_read = False
         if partial and not revalidate_event:
             rankings = read_rankings()
             read_alliances()
             side_read = True
             if not matches_changed:
-                for te in team_event_objs_dict.values():
-                    if te.event == event_key:
-                        add_team_event(te.team)
-                        te.rank = rankings.get(te.team, te.rank)
+                keep_team_events()
                 continue
+
+        if isinstance(matches, tba_main.Unanswered):
+            # TBA did not answer readably: the event keeps what it has (F2.1).
+            keep_team_events()
+            continue
 
         event_status = get_event_status(matches, year_num)
         event_obj.status = event_status
@@ -459,8 +518,11 @@ def process_year(
                 trust=trust_path("/teams/simple"),
             )
 
-            for team in temp_event_teams:
-                add_team_event(team)
+            if isinstance(temp_event_teams, tba_main.Unanswered):
+                keep_team_events()  # the stored roster stays (F2.1)
+            else:
+                for team in temp_event_teams:
+                    add_team_event(team)
 
             # Division-alliance events (Einstein, district championship
             # finals) have no qualification matches: their alliances are

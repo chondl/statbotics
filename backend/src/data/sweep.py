@@ -15,8 +15,9 @@ Revalidation can therefore never update the stored cache while leaving
 published data (Parquet / DB / blobs) stale.
 
 Failure honesty: per-path errors and a failed reprocess are collected into
-the response (status "error") but never raise, and archives are only
-persisted through tba_cache.persist()'s never-raise path.
+the response (status "error"); a failed reprocess is also recorded as a
+failure of the season in the sweep's run (job-tba-sweep), so the route
+answers 500. Archives are only persisted through tba_cache.persist().
 """
 
 import os
@@ -25,6 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import src.data.main as data_main
 import src.tba.main as tba_main
+from src import failures
 from src.constants import CURR_YEAR
 from src.data import trailing
 from src.data.pipeline_lock import try_hold
@@ -57,17 +59,33 @@ def next_sweep_year(year: int) -> int:
 
 def revalidate_tba() -> Dict[str, Any]:
     """Sweep one historical year; reprocess it if anything changed. Skips
-    (cursor untouched) while another pipeline holds PIPELINE_LOCK."""
+    (cursor untouched, nothing recorded) while another pipeline holds
+    PIPELINE_LOCK. Runs as job-tba-sweep with the season it revalidates; a
+    run that recorded a failure says so with "failed": True (the route
+    answers 500)."""
     with try_hold() as held:
         if not held:
             print("PIPELINE BUSY: skipped revalidate_tba")
             return {"status": "busy"}
-        return _revalidate_tba_held()
+        try:
+            year = _sweep_year()
+        except Exception:
+            # The season is not known: the run records the failure without it.
+            with failures.run("job-tba-sweep", long=True):
+                raise
+        with failures.run("job-tba-sweep", long=True, season=year) as run:
+            result = _revalidate_tba_held(year, run)
+        if run.failed:
+            result["failed"] = True
+        return result
 
 
-def _revalidate_tba_held() -> Dict[str, Any]:
+def _sweep_year() -> int:
     tba_cache.hydrate()  # global archive: the cursor (+ teams etag state)
-    year = normalize_cursor(tba_cache.sweep_cursor())
+    return normalize_cursor(tba_cache.sweep_cursor())
+
+
+def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
     tba_cache.hydrate(year)
 
     result: Dict[str, Any] = {"status": "success", "year": year, "reprocessed": False}
@@ -107,10 +125,28 @@ def _revalidate_tba_held() -> Dict[str, Any]:
         result["changed_paths"] = [url for url, _ in changed]
         if changed:
             print(f"TBA sweep: {year} changed ({len(changed)} paths); reprocessing")
+            # The reprocess joins this run: a failure it records, or an
+            # exception it raises, fails the sweep for the season, and the
+            # season stays failing until it reprocesses successfully. Its
+            # etags stay unrecorded, so the next visit retries. A health
+            # check failure is the exception: it is recorded after the
+            # publish (invariants.run_invariants), so the reprocess did its
+            # work and its etags are recorded; the season stays failing, and
+            # reprocessing it again at every visit would change nothing.
+            counts_before = {k: e["count"] for k, e in run.failures.items()}
+            raised = False
             try:
                 data_main.reprocess_year(year)
             except Exception:
                 traceback.print_exc()
+                run.fail("run-failed", str(year))
+                raised = True
+            work_failed = raised or any(
+                e["count"] > counts_before.get(k, 0)
+                for k, e in run.failures.items()
+                if k[0] != "health-check-failed"
+            )
+            if work_failed:
                 errors.append(f"reprocess:{year}")
             else:
                 for url, new_etag in changed:

@@ -1,0 +1,457 @@
+{
+ "body": {
+  "addOns": {
+   "seer": {
+    "apiName": "seer",
+    "dataCategories": [
+     "seerUsers"
+    ],
+    "enabled": false,
+    "isAvailable": true,
+    "name": "seer",
+    "order": 2,
+    "productName": "Seer"
+   }
+  },
+  "billingInterval": "monthly",
+  "billingPeriodEnd": "2027-01-13",
+  "billingPeriodStart": "2026-12-14",
+  "canCancel": false,
+  "canSelfServe": true,
+  "canTrial": true,
+  "cancelAtPeriodEnd": false,
+  "categories": {
+   "attachments": {
+    "category": "attachments",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 11,
+    "prepaid": 1.0,
+    "reserved": 1.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "errors": {
+    "category": "errors",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 1,
+    "prepaid": 5000.0,
+    "reserved": 5000.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "logBytes": {
+    "category": "logBytes",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 2,
+    "prepaid": 5.0,
+    "reserved": 5.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "monitorSeats": {
+    "category": "monitorSeats",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 9,
+    "prepaid": 1.0,
+    "reserved": 1.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "profileDuration": {
+    "category": "profileDuration",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 12,
+    "prepaid": 0.0,
+    "reserved": 0.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "profileDurationUI": {
+    "category": "profileDurationUI",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 13,
+    "prepaid": 0.0,
+    "reserved": 0.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "replays": {
+    "category": "replays",
+    "free": 5000.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 6,
+    "prepaid": 5050.0,
+    "reserved": 50.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "sizeAnalyses": {
+    "category": "sizeAnalyses",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 19,
+    "prepaid": 100.0,
+    "reserved": 100.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "spans": {
+    "category": "spans",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 7,
+    "prepaid": 5000000.0,
+    "reserved": 5000000.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "traceMetricBytes": {
+    "category": "traceMetricBytes",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 3,
+    "prepaid": 5.0,
+    "reserved": 5.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   },
+   "uptime": {
+    "category": "uptime",
+    "free": 0.0,
+    "onDemandBudget": 0,
+    "onDemandQuantity": 0,
+    "onDemandSpendUsed": 0,
+    "order": 10,
+    "prepaid": 1.0,
+    "reserved": 1.0,
+    "retention": {
+     "downsampled": null,
+     "standard": null
+    },
+    "softCapType": null,
+    "tags": [],
+    "usage": 0,
+    "usageExceeded": false
+   }
+  },
+  "dateJoined": "2026-01-01T00:00:00.000000Z",
+  "effectiveRetentions": {
+   "log": {
+    "downsampled": 30,
+    "standard": 30
+   },
+   "span": {
+    "downsampled": 30,
+    "standard": 30
+   },
+   "traceMetric": {
+    "downsampled": 30,
+    "standard": 30
+   }
+  },
+  "hadCustomDynamicSampling": false,
+  "hasDismissedTrialEndingNotice": false,
+  "hasMigratedToBillingPlatform": true,
+  "isEnterpriseTrial": false,
+  "isFree": true,
+  "isManaged": false,
+  "isPastDue": false,
+  "isSelfServePartner": false,
+  "isSponsored": false,
+  "isSuspended": false,
+  "lastTrialEnd": null,
+  "membersDeactivatedFromLimit": 0,
+  "name": "Example Organisation",
+  "onDemandDisabled": false,
+  "onDemandInvoiced": false,
+  "onDemandInvoicedManual": false,
+  "onDemandMaxSpend": null,
+  "onDemandPeriodEnd": "2027-01-13",
+  "onDemandPeriodStart": "2026-12-14",
+  "onDemandSpendUsed": 0,
+  "onTrialPlan": false,
+  "orgRetention": {
+   "downsampled": null,
+   "standard": null
+  },
+  "partner": null,
+  "plan": "0e0c2621-0187-469d-a2b4-001afc55782b-1",
+  "planDetails": {
+   "addOnCategories": {},
+   "allowOnDemand": false,
+   "availableReservedBudgetTypes": {},
+   "basePrice": 0,
+   "billingInterval": "monthly",
+   "budgetTerm": "pay-as-you-go",
+   "categories": [
+    "errors",
+    "logBytes",
+    "traceMetricBytes",
+    "replays",
+    "spans",
+    "monitorSeats",
+    "uptime",
+    "attachments",
+    "profileDuration",
+    "profileDurationUI",
+    "sizeAnalyses"
+   ],
+   "categoryDisplayNames": {
+    "attachments": {
+     "plural": "attachments",
+     "singular": "attachment"
+    },
+    "errors": {
+     "plural": "errors",
+     "singular": "error"
+    },
+    "logBytes": {
+     "plural": "logs",
+     "singular": "log"
+    },
+    "monitorSeats": {
+     "plural": "cron monitors",
+     "singular": "cron monitor"
+    },
+    "profileDuration": {
+     "plural": "continuous profile hours",
+     "singular": "continuous profile hour"
+    },
+    "profileDurationUI": {
+     "plural": "UI profile hours",
+     "singular": "UI profile hour"
+    },
+    "replays": {
+     "plural": "replays",
+     "singular": "replay"
+    },
+    "sizeAnalyses": {
+     "plural": "size analysis builds",
+     "singular": "size analysis build"
+    },
+    "spans": {
+     "plural": "spans",
+     "singular": "span"
+    },
+    "traceMetricBytes": {
+     "plural": "application metrics",
+     "singular": "application metric"
+    },
+    "uptime": {
+     "plural": "uptime monitors",
+     "singular": "uptime monitor"
+    }
+   },
+   "dashboardLimit": 10,
+   "hasOnDemandModes": false,
+   "id": "0e0c2621-0187-469d-a2b4-001afc55782b-1",
+   "isEnterprise": false,
+   "maxMembers": 1,
+   "metricDetectorLimit": 20,
+   "name": "Developer",
+   "onDemandCategories": [],
+   "planCategories": {
+    "attachments": [
+     {
+      "events": 1,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "errors": [
+     {
+      "events": 5000,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "logBytes": [
+     {
+      "events": 5,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "monitorSeats": [
+     {
+      "events": 1,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "profileDuration": [
+     {
+      "events": 0,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "profileDurationUI": [
+     {
+      "events": 0,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "replays": [
+     {
+      "events": 50,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "sizeAnalyses": [
+     {
+      "events": 100,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "spans": [
+     {
+      "events": 5000000,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "traceMetricBytes": [
+     {
+      "events": 5,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ],
+    "uptime": [
+     {
+      "events": 1,
+      "onDemandPrice": 0.0,
+      "price": 0,
+      "unitPrice": 0.0
+     }
+    ]
+   },
+   "price": 0,
+   "retentionDays": 30,
+   "totalPrice": 0,
+   "trialPlan": "6a8b2931-adb4-47c5-952d-2090e84eff34",
+   "userSelectable": true
+  },
+  "renewalDate": "2027-01-14",
+  "reservedBudgets": [],
+  "slug": "christopher-hondl",
+  "sponsoredType": null,
+  "supportsOnDemand": true,
+  "suspensionReason": null,
+  "totalLicenses": 1,
+  "totalMembers": 1,
+  "trialEnd": null,
+  "trialPlan": null,
+  "type": "credit card",
+  "usedLicenses": 1
+ },
+ "headers": {
+  "content-length": "6594",
+  "content-type": "application/json",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "37"
+ },
+ "request": "GET /api/0/customers/christopher-hondl/",
+ "status": 200
+}
