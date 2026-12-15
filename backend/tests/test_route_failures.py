@@ -222,6 +222,27 @@ def test_a_failed_icon_update_answers_5xx(client, monkeypatch, failures_seen):
     assert fails(failures_seen, "job-icon-update") == [("run-failed", None)]
 
 
+def test_an_icon_job_whose_avatar_state_cannot_be_read_answers_5xx_and_is_run_failed(
+    client, monkeypatch, failures_seen
+):
+    """Stop / carry-on A19: the icon job's own store calls (here the avatar
+    state read) have no path of their own in the record: the job stops,
+    run-failed, and the path is in the log only."""
+    from tests.fake_gcs import FakeBucket
+
+    bucket = FakeBucket()
+    bucket.put(avatars.LAST_FULL_KEY, b"anything")
+
+    def unreadable(blob):
+        raise ConnectionError("storage did not answer")
+
+    bucket.before_download.append(unreadable)
+    monkeypatch.setattr(avatars, "_bucket", lambda: bucket)
+    monkeypatch.setattr(avatars, "update_icons", lambda *a, **k: pytest.fail("ran past the read"))
+    assert client.get("/v3/data/update_icons").status_code == 500
+    assert fails(failures_seen, "job-icon-update") == [("run-failed", None)]
+
+
 # ------------------------------------------------- every entry point's run
 
 

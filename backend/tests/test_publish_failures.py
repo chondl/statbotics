@@ -79,6 +79,77 @@ def test_a_publish_without_the_teams_list_is_an_error(monkeypatch):
     assert published == []
 
 
+@pytest.mark.parametrize(
+    "code, entry", [(500, ("note", "tba-unavailable")), (401, ("fail", "tba-rejected"))]
+)
+def test_a_tba_fault_in_a_full_cycle_is_recorded_and_stops_it_before_anything_is_written(
+    monkeypatch, tmp_path, failures_seen, code, entry
+):
+    """Stop / carry-on A12: a full cycle builds from TBA and has nothing to
+    keep, so a read TBA does not answer is recorded (a note for an outage, a
+    failure for a refusal) and raised; no table, file or snapshot is
+    written, and the next probe finds the snapshot still absent."""
+    from src.tba.main import TBAFault
+    from tests.fake_tba import FakeTBA
+
+    year = constants.CURR_YEAR
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    fake.status(f"districts/{year}", code)
+    written = []
+    monkeypatch.setattr(data_main, "DISABLE_GCS", False)
+    monkeypatch.setattr(data_main, "load_teams_tba", lambda cache=True: [Team(team=254, name="x")])
+    monkeypatch.setattr(data_main.tba_cache, "hydrate", lambda year=None: None)
+    # The EPA seed is read before TBA: one prior row per season.
+    monkeypatch.setattr(
+        data_main, "get_team_years_db", lambda year=None, **kw: [SimpleNamespace(team=254, year=year)]
+    )
+    monkeypatch.setattr(storage, "_publish", lambda plan, mutate=None: written.append("index"))
+    monkeypatch.setattr(data_main, "write_parquet", lambda *a, **k: written.append("tables"))
+    monkeypatch.setattr(data_main, "write_snapshot", lambda *a, **k: written.append("snapshot"))
+    with pytest.raises(TBAFault):
+        with failures.run("cycle-current", long=True):
+            data_main.update_curr_year(partial=False, tba_partial=False)
+    assert written == []
+    seen = [(w, k) for s, w, k, _ in failures_seen if w in ("fail", "note")]
+    assert seen == [entry, ("fail", "run-failed")]
+
+
+def test_a_health_check_that_raises_in_a_full_current_cycle_publishes_nothing(
+    monkeypatch, failures_seen
+):
+    """Stop / carry-on A15: the checks run at the end of process_year, which a
+    full current cycle runs before publish_curr_year. A check that cannot
+    judge (it raises) fails the run there: nothing is published, at every
+    retry, until the check is fixed. (A check that fails only records.)"""
+    from src.data import invariants
+
+    class CannotJudge(Exception):
+        pass
+
+    def broken(objs, year):
+        raise CannotJudge()
+
+    published = []
+    monkeypatch.setattr(data_main, "DISABLE_GCS", False)
+    monkeypatch.setattr(data_main, "load_teams_tba", lambda cache=True: [Team(team=254, name="x")])
+    monkeypatch.setattr(data_main.tba_cache, "hydrate", lambda year=None: None)
+    monkeypatch.setattr(data_main.tba_cache, "persist", lambda: None)
+    monkeypatch.setattr(
+        data_main, "get_team_years_db", lambda year=None, **kw: [SimpleNamespace(team=254, year=year)]
+    )
+    monkeypatch.setattr(data_main, "process_year_tba", lambda *a: ([], a[2]))
+    monkeypatch.setattr(data_main, "process_year_avg", lambda year_obj, m: year_obj)
+    monkeypatch.setattr(data_main, "process_year_wins", lambda objs: objs)
+    monkeypatch.setattr(data_main, "process_year_epa", lambda objs, aty: objs)
+    monkeypatch.setattr(data_main, "publish_curr_year", lambda objs, teams: published.append(1))
+    monkeypatch.setattr(invariants, "all_invariants", lambda: [broken])
+    with pytest.raises(CannotJudge):
+        with failures.run("cycle-current", long=True):
+            data_main.update_curr_year(partial=False, tba_partial=False)
+    assert published == []
+    assert ("cycle-current", "fail", "run-failed", None) in failures_seen
+
+
 def test_a_partial_seed_read_fails_the_cycle(monkeypatch, failures_seen):
     """F1.7: one prior season's team years that cannot be read stop the
     cycle before EPA runs; the seasons read before it are not used."""

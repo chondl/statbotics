@@ -762,6 +762,30 @@ def test_a_run_sends_at_most_sentry_errors_per_run_errors_then_one_saying_how_ma
     assert len([e for e in sentry_sent if e.get("type") == "log"]) == 4
 
 
+def test_a_record_unreadable_when_a_file_cannot_be_built_stops_the_cycle_before_its_publish(
+    private, clock, monkeypatch, sentry_sent
+):
+    """Stop / carry-on A16: the first render-failed of a run reads the stored
+    record to tell a new failure from a standing one. When the private
+    bucket cannot be read, that read raises out of Rendered.many, so the
+    cycle stops before its publish (a store failed) and is retried whole."""
+    from src.google.storage import Rendered
+
+    def unreadable(key):
+        raise ConnectionError("private bucket did not answer")
+
+    rendered = Rendered(None)
+    with pytest.raises(ConnectionError):
+        with failures.run("cycle-current", long=True):
+            monkeypatch.setattr(private, "get_tagged", unreadable)
+            rendered.one("team/1", lambda: {"team": 1})
+            rendered.one("team/2", lambda: {}[2])
+            raise AssertionError("the publish after the renders is reached")
+    assert set(rendered.files) == {"team/1"}
+    errors = [e for e in sentry_sent if e.get("type") != "log"]
+    assert [e["exception"]["values"][-1]["type"] for e in errors] == ["ConnectionError"]
+
+
 def test_a_source_found_newly_late_is_one_sentry_error_and_none_the_next_time_it_is_asked(
     private, clock, sentry_sent
 ):

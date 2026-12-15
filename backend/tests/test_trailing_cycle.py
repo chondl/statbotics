@@ -516,6 +516,33 @@ def test_sweep_reprocess_chain_runs_under_its_own_lock(monkeypatch):
     assert not PIPELINE_LOCK.locked()
 
 
+def test_a_failed_index_read_after_the_trailing_publish_stops_the_cycle_without_the_chain(
+    pipe, bucket, monkeypatch, failures_seen, trailing_open
+):
+    """Stop / carry-on A11: chain_pending_now's index read fails after the
+    trailing publish and its snapshot. It is recorded (read-failed, the
+    index) and raised; the publish and the snapshot stay, the chain is not
+    scheduled, and chain_pending stays in the index for the gate."""
+    seed(bucket, Manifest(hist_epoch=HIST_EPOCH, chain_pending=True))
+    real_stamp = data_main.stamp_trailing_bootstrap
+
+    def stamp_then_index_unreadable(year):
+        real_stamp(year)
+
+        def unreadable(bucket=None):
+            raise storage.ManifestReadError("boom")
+
+        monkeypatch.setattr(storage, "read_manifest", unreadable)
+
+    monkeypatch.setattr(data_main, "stamp_trailing_bootstrap", stamp_then_index_unreadable)
+    with pytest.raises(storage.ManifestReadError):
+        data_main.update_trailing_year(full=True)
+    assert ("cycle-trailing", "fail", "read-failed", "manifest") in failures_seen
+    assert pipe.chains == 0
+    assert snapshot.snapshot_key(Y) in bucket.objects
+    assert stored(bucket).trailing_year == Y and stored(bucket).chain_pending
+
+
 # ----------------------------------------------------------- window close
 
 

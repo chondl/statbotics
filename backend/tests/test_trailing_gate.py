@@ -357,11 +357,13 @@ TICK_S = 300.0
 
 @pytest.mark.cadence
 def test_a_stopped_tick_is_tried_again_at_the_next_five_minute_tick(
-    rig, monkeypatch, clock, trailing_open
+    rig, monkeypatch, clock, trailing_open, failures_seen
 ):
     """Design, "How the mirror behaves when something fails": a stopped
     update tries again whole at the next five-minute run, not at the next
-    hourly probe. An ordinary tick keeps the hourly cadence."""
+    hourly probe. An ordinary tick keeps the hourly cadence. The stop here is
+    stop / carry-on A22: the home live file's stamp fails, the tick answers
+    5xx, recorded, with nothing scheduled."""
     rig.manifest = Manifest(trailing_year=None)  # the trailing half answers "full"
 
     def unwritable():
@@ -371,6 +373,7 @@ def test_a_stopped_tick_is_tried_again_at_the_next_five_minute_tick(
     with pytest.raises(RuntimeError):
         rig.client.get("/v3/site/update_curr_year")
     assert rig.calls == []
+    assert ("tick", "fail", "run-failed", str(CURR_YEAR)) in failures_seen
 
     # Five minutes later the fault is gone: the tick probes and the trailing
     # half runs.

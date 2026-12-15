@@ -340,6 +340,34 @@ def test_a_failed_icon_file_read_is_recorded_and_raises(mirror, failures_seen, m
     assert ("job-icon-update", "fail", "read-failed", "icons/2025/0") in failures_seen
 
 
+def test_a_season_with_some_icon_files_missing_records_the_first_missing_and_raises(
+    mirror, failures_seen
+):
+    """Stop / carry-on A17: every write writes all 11 icon files, so a season
+    holding some and not others lost one. That is read-failed naming the
+    first missing file, and the icon job stops; with none at all the season
+    has no icon files (None)."""
+    import json
+    import zlib
+
+    from src import failures
+    from src.google import site_store
+    from src.google.team_parts import TEAM_PART_STARTS
+
+    assert icons.read_icon_files(2025) is None
+    for start in TEAM_PART_STARTS:
+        body = zlib.compress(json.dumps({"teams": {str(start + 1): {"icon": "x"}}}).encode())
+        site_store.mirror_put(icons.icon_key(2025, start), body, site_store.IMMUTABLE_CACHE)
+    assert len(icons.read_icon_files(2025)) == len(TEAM_PART_STARTS)
+    gone = [icons.icon_key(2025, s) for s in TEAM_PART_STARTS[3:5]]
+    for key in gone:
+        del mirror.objects[f"{key}.bin"]
+    with pytest.raises(LookupError, match="icon files missing"):
+        with failures.run("job-icon-update", long=True):
+            icons.read_icon_files(2025)
+    assert ("job-icon-update", "fail", "read-failed", gone[0]) in failures_seen
+
+
 def test_an_avatar_with_a_team_key_that_is_not_a_team_number_raises():
     media = [{"type": "avatar", "team_keys": ["frcabc"], "details": {"base64Image": "AA=="}}]
     with pytest.raises(ValueError):
