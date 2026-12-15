@@ -37,7 +37,7 @@ figures marked **believed** were not.
 
 | Principle | Conforms or amends |
 |---|---|
-| Pages read only static files (root `CLAUDE.md`) | Amends, in the same change. Under Choice 1's Move the first exception is renamed to "a filtered match board on the Records page". The photo request is already allowed by name (the rule's sentence on outside services, added by no-fallbacks); under Choice 3's second option that allowance narrows to the image host, and the guard entry for The Blue Alliance is removed, in the same change. The sweep covers root, `frontend/` and `backend/` `CLAUDE.md`, `frontend/src/api/serverExceptions.ts` (the export `getFilteredNoteworthyMatches`), the assertion on that name in `frontend/tests/guards.test.mjs`, and the help panel `matches.noteworthy`. The count of server exceptions (those that ask the mirror's server) stays two; the photo request is not one of them |
+| Pages read only static files (root `CLAUDE.md`) | Amends, in the same change. The first exception is renamed to "a filtered match board on the Records page". The photo request is already allowed by name (the rule's sentence on outside services, added by no-fallbacks); under Choice 2's second option that allowance narrows to the image host, and the guard entry for The Blue Alliance is removed, in the same change. The sweep covers root, `frontend/` and `backend/` `CLAUDE.md`, `frontend/src/api/serverExceptions.ts` (the export `getFilteredNoteworthyMatches`), the assertion on that name in `frontend/tests/guards.test.mjs`, and the help panel `matches.noteworthy`. The count of server exceptions (those that ask the mirror's server) stays two; the photo request is not one of them |
 | The fallback rule (added by no-fallbacks) | Conforms. Four degradations, each decided by the owner in the design |
 | The release rule: a release can live with what the next release wrote; pages of an earlier build work for 7 days | Conforms. No existing file changes shape: the Noteworthy file is left as it is and new files are added (R4.3) |
 | Tests are fast, each behaviour once at the lowest level | Conforms. Ordering, board rules and layout choices are pure functions tested without a browser |
@@ -182,7 +182,7 @@ Requirements:
   a season without a breakdown.
 - **R4.3** No existing prepared file changes shape. `noteworthy_matches/{year}` is written
   as built until the deploy that removes its last reader has been live for 7 days; it is then removed from the pipeline, the declared list and storage in one
-  change. Under Choice 1's Keep both it stays.
+  change.
 - **R4.4** The server's filtered answer gains the three new boards as added keys; the keys
   and fields an earlier build's Noteworthy tab reads are unchanged.
 - **R4.5** Rollout is the design's three steps. Step 1's deploy writes the record files of
@@ -201,8 +201,11 @@ Requirements:
 - **R4.7** A past season's record files are rewritten whenever that season is recomputed
   (the daily sweep's correction of an old result, a `reprocess-year`), and
   `records/all/teams` with them, from the seasons' team records the pipeline holds.
-- **R4.8** Old addresses under Choice 1's Move: `/matches#noteworthy` and `/matches` for a
-  past year open `/records/highest-scores` with the same year and filters. The site is a
+- **R4.8** Old addresses redirect, with no end date: `/matches#noteworthy` with any year
+  and filters, and `/matches` for a past year, open `/records/highest-scores` with the
+  same year and filters; the redirect replaces the history entry, so Back does not
+  return to it. Tests cover each row of the design's redirect table, with and without
+  filters. The site is a
   static export and the hash never reaches a server, so the page does this itself.
   `/records/{board}` is exported as `/event/{event}` is (a shell entry and a line in
   `frontend/public/_redirects`).
@@ -306,9 +309,9 @@ or a season's epoch.
 | Match boards of a season: nine boards, 30 rows each, only the fields a row shows | `records/{year}/matches` | the pipeline | match boards | the same |
 | Team boards of a season | `records/{year}/teams` | the pipeline | team boards | the same |
 | Event and region boards of a season | `records/{year}/regions` | the pipeline | event and region boards | the same |
-| Team boards across seasons (Choice 2) | `records/all/teams` | the pipeline, from the seasons' team records | the three All time boards | as the current season's |
+| Team boards across seasons (Choice 1) | `records/all/teams` | the pipeline, from the seasons' team records | the three All time boards | as the current season's |
 | A board's address | `/records/{board}`; `/records` is the All records view | the site | readers, shared links | n/a |
-| A board address's parameters | `year` (a number, or `all` under Choice 2), `week`, `country`, `state`, `district`, `playoff`, `side` (`above`, `below`), `part` (`auto`, `teleop`, `endgame`, `rp_1` to `rp_3`) | the site | the Records page | n/a |
+| A board address's parameters | `year` (a number, or `all` under Choice 1), `week`, `country`, `state`, `district`, `playoff`, `side` (`above`, `below`), `part` (`auto`, `teleop`, `endgame`, `rp_1` to `rp_3`) | the site | the Records page | n/a |
 | Coordinates of an event | fields `lat`, `lng` on each event of the current season's `events/{year}`, null when not known, named as the home listing names them | the pipeline, from the location tables | the Events page | as the file |
 
 `{board}` is one of: `highest-scores`, `highest-combined-scores`, `highest-losing-scores`,
@@ -352,7 +355,7 @@ mirror and its failure modes, found no blocker and 20 points to fix. What change
 | A new per-season file would repeat `team_to_events` | The existing file is read; no new file |
 | What a follower sees when that file cannot be read was undecided | The design's second degradation |
 | All six 2027 events in Israel, and six more, have no coordinates; the report's "eleven" was out of date | Leftover 5.4 rewritten; corrections in the generator's input (R5.5) |
-| The pipeline already downloads the media lists that hold photo addresses; the browser's request is an unnamed exception to the static-files rule | Choice 3. The no-fallbacks work has since named the request in the rule, so no wording is added |
+| The pipeline already downloads the media lists that hold photo addresses; the browser's request is an unnamed exception to the static-files rule | Choice 2. The no-fallbacks work has since named the request in the rule, so no wording is added |
 | Placeholder teams would lead Most matches played when Week is set to Offseason | Left out (corrections to the note) |
 | "Cannot be reproduced, so drop" would drop 5.2 and 5.3 after the season closes on Mon 12-28 | R5.1 |
 | The new data check duplicated an existing one that failed to catch the events | R5.4 |

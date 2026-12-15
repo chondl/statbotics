@@ -44,7 +44,7 @@ service: error reports to Sentry, and a team's robot photo from The Blue Allianc
 
 ## What you need to do
 
-1. **Approve this design.** Approval takes the recommended option of each of the three
+1. **Approve this design.** Approval takes the recommended option of each of the two
    open choices under [Choices for you](#choices-for-you) unless you name another, and
    keeps the four degradations under
    [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep).
@@ -86,7 +86,7 @@ box appears under the rank boxes and pushes the offseason lines and the match li
 
 **What it costs.** On a wide screen every team's text column is 332 pixels narrower than
 the full width (the 300-pixel box and its 32-pixel margin), whether or not the team has a photo. The share of teams with a photo is
-not known. Choice 3 below is a way to avoid this cost.
+not known. Choice 2 below is a way to avoid this cost.
 
 ## 2. Teams rows
 
@@ -232,23 +232,33 @@ the phone menu, with 18 boards:
 
 **Where the data comes from.** Every board in its default view, the All records view, and
 team, event and region boards narrowed by region read the record files: four for each
-season (one for the All records view and one per board group), and, if you include All time on three boards (Choice 2 below), one more for All time. The match boards' file holds only what a row shows: about 15 KB for
+season (one for the All records view and one per board group), and, if you include All time on three boards (Choice 1 below), one more for All time. The match boards' file holds only what a row shows: about 15 KB for
 2026 by estimate, against the Noteworthy file's 166 KB. The Noteworthy file itself is not
-changed, so a page a reader loaded before the deploy keeps working; if you choose to move the
-Noteworthy tab's boards to the Records page and take the tab away (Choice 1 below, the
-option named Move), it is deleted 7 days after the deploy that removes the tab, when
-those pages have aged out.
+changed, so a page a reader loaded before the deploy keeps working; it is deleted 7 days after
+the deploy that removes the Noteworthy tab, when those pages have aged out.
 
 **A match board with a week, region or Comp Level chosen asks the mirror's server,** as
 the filtered Noteworthy tab does. It uses the same request, so the static-files rule's list of
-exceptions that ask the mirror's server stays at two under either option of Choice 1:
-under Move the exception is renamed for the Records page; under Keep both the one
-exception serves both the Noteworthy tab and the Records page. Measured Tue 12-15 with the server idle, a filtered answer took about 2
+exceptions that ask the mirror's server stays at two; the exception is renamed for the Records
+page. Measured Tue 12-15 with the server idle, a filtered answer took about 2
 seconds. In the middle of a refresh, measured on Mon 12-07 and Tue 12-08, the same answer
 took 30 to 75 seconds, and the board shows "Loading…" for that long. Refreshes run most
 often while events are being played, so that is when a reader is most likely to meet it;
 see
 [Risks and unknowns](#risks-and-unknowns).
+
+**The Noteworthy tab is removed; Records is the only place for records.** The six
+Noteworthy boards are the first six Match records. As built the Matches page has an
+Upcoming tab, for the current season only, and the Noteworthy tab, which is the only tab
+of a past season. Every old address keeps working by a redirect:
+
+| Old address | Opens |
+|---|---|
+| The Noteworthy tab, with any year and filters (`/matches?year=2026&week=3#noteworthy`) | The Highest scores board with the same year and filters (`/records/highest-scores?year=2026&week=3`) |
+| The Matches page for a past season (`/matches?year=2025`), which has no tab left | The Highest scores board for that year |
+
+The Matches page keeps its Upcoming tab for the current season. The redirects have no end
+date. How many outside links point at the Noteworthy tab is not known.
 
 **How it rolls out.** Three steps, all run by the build agent:
 
@@ -256,39 +266,15 @@ see
 2. The record files of past seasons, the 24 seasons from 2002 to 2026 (2021 had none),
    are filled, and checked for every season. This is not run while events are being
    played.
-3. A deploy that adds the Records link and, under Choice 1's Move, takes the Noteworthy
-   tab away.
+3. A deploy that adds the Records link, takes the Noteworthy tab away and puts the
+   redirects above in place.
 
 The record files sit at their own addresses, outside each past season's set of files, so
 filling them does not rewrite the rest of a past season.
 
 ## Choices for you
 
-### Choice 1: What happens to the Noteworthy tab
-
-**What it is.** The six Noteworthy boards become the first six Match records either way.
-The choice is whether the tab also stays on the Matches page.
-
-**As built.** The Matches page has an Upcoming tab, for the current season only, and the
-Noteworthy tab. For a past season Noteworthy is its only tab. On a phone each Noteworthy
-table is wider than the screen and scrolls sideways.
-
-**Options.**
-
-- **Move** (recommended). The Noteworthy tab leaves the Matches page. An old link to it
-  opens the Highest scores board with the same year and filters. The Matches page for a
-  past season, which would have no tab left, opens the Highest scores board for that year. A reader
-  finds every record in one place with one look.
-- **Keep both.** Nothing existing moves. The same six boards then live in two places with
-  two looks, the Noteworthy tab keeps scrolling sideways on a phone, the Noteworthy file
-  is kept for good, and one exception to the static-files rule serves two pages.
-
-**Recommendation.** Move.
-
-**Not known.** How many outside links point at the Noteworthy tab. Under Move they still
-work.
-
-### Choice 2: All time on three boards
+### Choice 1: All time on three boards
 
 **What it is.** An All time entry at the top of the year list on Best records, Win streaks
 and Most matches played, ranking whole team histories since 2002; a win streak may run
@@ -311,7 +297,7 @@ and the mirror holds the data.
 **Not known.** The file's size and the time to compute it are estimates; neither has been
 measured.
 
-### Choice 3: Where the robot photo's address comes from
+### Choice 2: Where the robot photo's address comes from
 
 **What it is.** Section 1 follows what you chose on Tue 12-15: the box is always kept on
 a wide screen, and the browser asks The Blue Alliance for the photo. The reviews found a
@@ -513,9 +499,9 @@ in the Records edge table, and "Team 11234 has not played a match yet."
 | The list of each team's events | Written; read by no page; due to be deleted by the no-fallbacks work | Kept; read by the Events page for a reader who follows a team |
 | The reader's place | Looked up on every home page load; never kept | Kept in the browser until the tab is closed |
 | Prepared files | No record files | The record files in [the details](2026-12-15-remaining-features-design-details.md#new-entities-and-identifiers) |
-| Noteworthy file | Read by the Noteworthy tab | Under Move: read by no page, and deleted once pages from before the deploy have aged out |
+| Noteworthy file | Read by the Noteworthy tab | Read by no page, and deleted once pages from before the deploy have aged out |
 | Header and phone menu | No Records link | Records, between Matches and Misc |
-| Matches page | Upcoming and Noteworthy tabs | Under Choice 1's Move: Upcoming only |
-| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Under Move: names "a filtered match board on the Records page". Under Choice 3's second option: allows only the picture from the image host, not the request to The Blue Alliance |
+| Matches page | Upcoming and Noteworthy tabs | Upcoming only; old Noteworthy addresses redirect to Records |
+| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Names "a filtered match board on the Records page". Under Choice 2's second option: allows only the picture from the image host, not the request to The Blue Alliance |
 | Head starts | For team, event and match links only | Also the idle set after the first page of a visit, and the header's links |
 | Location tables | Twelve events of 2027 without coordinates | Coordinates for each, from corrections kept in the input of the program that makes the tables |
