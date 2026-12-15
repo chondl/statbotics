@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 
+import { CONTENT_DRAWN_LIMIT_MS } from "../../src/api/core/contentDrawn.ts";
 import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
 import {
   DATA_ORIGIN,
@@ -518,6 +519,62 @@ test("no request for the collector's script starts before content is drawn, and 
     } finally {
       await pg.close();
     }
+  }
+});
+
+// The page's clock is paused through each load below, so the bound (10 s of the page's own
+// time) cannot pass however slow the machine; the test then lets the page's time run in
+// steps of STEP_MS, the frames that follow a mark, and reads which of the two started the
+// collector (data-collector-start, recorded by _app.tsx). Never more than MAX_STEPS steps:
+// 5 s of the page's time, half the bound.
+const STEP_MS = 100;
+const MAX_STEPS = 50;
+const collectorStart = (pg) => pg.page.evaluate(() => document.documentElement.dataset.collectorStart ?? null);
+
+async function runUntilStarted(pg) {
+  await pg.page.waitForFunction(() => document.readyState === "complete");
+  for (let i = 0; i < MAX_STEPS; i += 1) {
+    const start = await collectorStart(pg);
+    if (start !== null) return start;
+    await pg.context.clock.runFor(STEP_MS);
+  }
+  return collectorStart(pg);
+}
+
+test("the collector starts because the page marked its content drawn, on every kind of page the suite covers", async () => {
+  // Review finding 5: the waits of the tests above outlast the bound, so they pass on a
+  // page that never marks. Here the page's time never reaches the bound: "drawn" can only
+  // come from the page's <ContentDrawn />.
+  S.data.use("A");
+  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa", "/match/2027aaa_qm1"]) {
+    const pg = await S.open();
+    try {
+      await pg.setClock(T0);
+      await pg.context.clock.pauseAt(T0 + 1000);
+      await pg.load(path, { settle: false });
+      assert.equal(await runUntilStarted(pg), "drawn", path);
+    } finally {
+      await pg.close();
+    }
+  }
+});
+
+test("a page whose content never draws starts the collector at the bound, and says so", async () => {
+  // The Teams table's file held: the page shows no content, so nothing marks; at the bound
+  // of the page's time the collector starts, recorded as "bound".
+  S.data.use("A");
+  const pg = await S.open();
+  const release = S.data.hold(`live/${TOP}.bin`);
+  try {
+    await pg.setClock(T0);
+    await pg.context.clock.pauseAt(T0 + 1000);
+    await pg.page.goto(`${SITE_ORIGIN}/teams`, { waitUntil: "load" });
+    assert.equal(await runUntilStarted(pg), null, "started before the bound with no content drawn");
+    await pg.context.clock.runFor(CONTENT_DRAWN_LIMIT_MS);
+    assert.equal(await collectorStart(pg), "bound");
+  } finally {
+    release();
+    await pg.close();
   }
 });
 

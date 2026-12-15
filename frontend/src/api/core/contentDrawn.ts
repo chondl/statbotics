@@ -9,8 +9,12 @@
 //
 // The bound, for a page whose content never draws (a page that throws before it draws, a
 // part that marks nothing): the start runs CONTENT_DRAWN_LIMIT_MS after it was asked for.
+// The start is told which of the two ran it: "drawn" or "bound" (_app.tsx records it on the
+// page, where the page suite reads it).
 
 export const CONTENT_DRAWN_LIMIT_MS = 10_000;
+
+export type ContentStart = "drawn" | "bound";
 
 export function makeContentDrawn(deps: {
   frame: (fn: () => void) => void;
@@ -18,12 +22,12 @@ export function makeContentDrawn(deps: {
 }) {
   let marked = false;
   let painted = false;
-  let waiting: (() => void) | null = null;
+  let waiting: ((start: ContentStart) => void) | null = null;
 
-  function run() {
+  function run(start: ContentStart) {
     const fn = waiting;
     waiting = null;
-    if (fn) fn();
+    if (fn) fn(start);
   }
 
   return {
@@ -34,18 +38,18 @@ export function makeContentDrawn(deps: {
       deps.frame(() =>
         deps.frame(() => {
           painted = true;
-          run();
+          run("drawn");
         })
       );
     },
     // Runs `fn` once: when the content has been drawn and painted, or at the bound.
-    whenDrawn(fn: () => void): void {
+    whenDrawn(fn: (start: ContentStart) => void): void {
       if (painted) {
-        fn();
+        fn("drawn");
         return;
       }
       waiting = fn;
-      deps.timer(run, CONTENT_DRAWN_LIMIT_MS);
+      deps.timer(() => run("bound"), CONTENT_DRAWN_LIMIT_MS);
     },
   };
 }

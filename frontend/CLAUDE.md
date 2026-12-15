@@ -111,10 +111,15 @@ painted: the part of a page that shows its content renders `<ContentDrawn />`
 start runs two animation frames later (`src/api/core/contentDrawn.ts`). The content is the
 page's data (`TabsSection` once not loading, unless `contentInTabs`, where each tab marks its
 own; the home page's body; the match page), its status line (`DataStatus`), a known "not
-found", or a page of text (`blogLayout`, the blog index, the docs pages, 404). A new page or
-a new kind of content renders `<ContentDrawn />` where its content appears. A page whose
-content never draws starts the collector `CONTENT_DRAWN_LIMIT_MS` (10 s) after the load
-event (also the team page's own "Team not found", which the page cannot tell from loading).
+found" (the team page's once `team/{n}` was read and names no other season; an Upcoming or
+team Overview read answering `not_found`), or a page of text (`blogLayout`, the blog index,
+the docs pages, 404). A new page or a new kind of content renders `<ContentDrawn />` where
+its content appears; `tests/contentDrawn.test.mjs` fails on a page file under `src/pages`
+whose imports reach no `<ContentDrawn />`. A page whose content never draws starts the
+collector `CONTENT_DRAWN_LIMIT_MS` (10 s) after the load event (the home page while its
+listing waits for the visitor's place). Which of the two started it is on the root element,
+`data-collector-start` (`drawn` or `bound`); the page suite pauses the page's clock and
+asserts `drawn` on each kind of page it covers (`requests.test.mjs`).
 Only then is Sentry's library loaded, as a chunk of the site. A count of the page's reads
 does not tell when content is drawn: the Teams page starts its read one draw after the router
 is ready, and the event page reads in two stages. Limits: a browser reports when its draw (kept in localStorage) is

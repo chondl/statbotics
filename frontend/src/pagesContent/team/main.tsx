@@ -7,6 +7,7 @@ import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { lastSeasonOf, teamPageReadable } from "../../api/core/pageReads";
 import { getTeam, getTeamYear } from "../../api/team";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { FollowButton } from "../../components/FollowButton";
 import { QuickLinks, teamLinks } from "../../components/QuickLinks";
@@ -40,6 +41,9 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   );
   const shownTeam = useRef(team);
   shownTeam.current = team;
+  // A team known to have no season to show (its team/{n} read and naming no other season):
+  // its "Team not found" is the page's content, no longer told from loading.
+  const [knownNotFound, setKnownNotFound] = useState<number | null>(null);
 
   useEffect(() => {
     const _getTeamYearDataForYear = async (team: number, year: number) => {
@@ -77,6 +81,8 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         const nextYear = lastSeasonOf(teamResult, year);
         if (shownTeam.current === team && nextYear) {
           setYear(nextYear);
+        } else if (shownTeam.current === team) {
+          setKnownNotFound(team);
         }
         return;
       }
@@ -94,7 +100,13 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   const missing = resultAt(missingByKey, keyOf(year))?.result ?? null;
 
   if (!missing && !teamYearData && !fallbackTeamYearData) {
-    return <NotFound type="Team" />;
+    // Shown while the team is read too; only a known answer is the page's content.
+    return (
+      <>
+        {knownNotFound === team && <ContentDrawn />}
+        <NotFound type="Team" />
+      </>
+    );
   }
 
   const effectiveData = teamYearData ?? fallbackTeamYearData;
