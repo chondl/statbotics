@@ -1,0 +1,67 @@
+{
+ "request": "GET /api/0/organizations/christopher-hondl/detectors/ (the uptime_domain_failure entry, after POST organizations/christopher-hondl/projects/statbotics-server/detectors/)",
+ "status": 200,
+ "body": {
+  "id": "11280040",
+  "projectId": "4512604901081088",
+  "name": "statbotics failure check",
+  "description": null,
+  "type": "uptime_domain_failure",
+  "workflowIds": [
+   "6514966"
+  ],
+  "owner": null,
+  "createdBy": "100002",
+  "dateCreated": "2026-12-15T10:37:15.204296Z",
+  "dateUpdated": "2026-12-15T10:37:15.838905Z",
+  "dataSources": [
+   {
+    "id": "1230156",
+    "organizationId": "4512602502463488",
+    "type": "uptime_subscription",
+    "sourceId": "565935",
+    "queryObj": {
+     "url": "https://statbotics-api-risyqbtj6q-uc.a.run.app/v3/data/failures",
+     "method": "GET",
+     "body": null,
+     "headers": [],
+     "intervalSeconds": 300,
+     "timeoutMs": 30000,
+     "traceSampling": false,
+     "responseCaptureEnabled": true,
+     "assertion": null
+    }
+   }
+  ],
+  "conditionGroup": {
+   "id": "17012310",
+   "organizationId": "4512602502463488",
+   "logicType": "any",
+   "conditions": [
+    {
+     "id": "24182534",
+     "type": "eq",
+     "comparison": "failure",
+     "conditionResult": 75
+    },
+    {
+     "id": "24182535",
+     "type": "eq",
+     "comparison": "success",
+     "conditionResult": 0
+    }
+   ],
+   "actions": []
+  },
+  "config": {
+   "mode": 1,
+   "environment": null,
+   "downtimeThreshold": 2,
+   "recoveryThreshold": 1
+  },
+  "enabled": true,
+  "alertRuleId": null,
+  "ruleId": null,
+  "latestGroup": null
+ }
+}
