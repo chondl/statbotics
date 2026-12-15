@@ -14,7 +14,6 @@ Classification of every CURR_YEAR use in backend/src
 Live-year (must use is_live_year, not `== CURR_YEAR`):
   - src/data/tba.py:92    (get_event_status: Upcoming/Ongoing only when live)
   - src/data/tba.py:303   (full_curr_year in the TBA fetch)
-  - src/data/router.py:136 (event-key pattern accepted by the event ping)
 
 Current-year-only (stay as they are):
   - src/breakdown.py:3,224
