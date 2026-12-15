@@ -631,7 +631,8 @@ def test_the_public_record_is_each_source_s_record_without_change_seen(private, 
     put(private, "failures/job-icon-update.json", b"garbage")
     record = failures.public_record()
     assert set(record) == {"tick", "job-reprocess", "job-icon-update"}
-    assert set(record["tick"]) == {"last_started", "last_finished", "failures", "notes"}
+    assert set(record["tick"]) == {"last_started", "last_finished", "last_run", "failures", "notes"}
+    assert record["tick"]["last_run"]["outcome"] == "ok"
     assert record["job-reprocess"]["last_ok_by_season"] == {"2024": iso(T0)}
     assert record["job-icon-update"] == {"unreadable": True}
 

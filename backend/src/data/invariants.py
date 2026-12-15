@@ -107,8 +107,10 @@ def check(
     failing: Dict[str, Dict[str, Any]] = {}
     for fn in invariants if invariants is not None else all_invariants():
         for result in fn(objs, year):
+            failures.count("health_checks")
             if result.count <= 0:
                 continue
+            failures.count("health_checks_failed")
             print(health_line(year, result))
             failing[result.name] = {
                 "year": year,

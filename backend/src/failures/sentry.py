@@ -8,6 +8,11 @@ replace (fixture ``sentry_sent``). ``route_error`` caps an uncaught error at
 process; past the cap it is a log line. A run of the failure record sends at
 most ``SENTRY_ERRORS_PER_RUN`` errors (``src/failures``, ``Run``).
 
+``run_line`` is one run line (``src/failures/run_lines.py``): level info,
+structured attributes, sent through ``RUN_LINE_SENDER`` under
+``RUN_LINES_PER_DAY``; ``flush_run_lines`` sends what the SDK holds before a
+run returns.
+
 ``init`` starts ``sentry-sdk`` with the release's commit, no personal data and
 no frame variables; with ``SENTRY_DSN`` empty (local runs, tests) it starts
 nothing and the SDK sends nothing. Sentry being down never fails a run: a
@@ -129,21 +134,82 @@ def _dropped() -> None:
 
 def _sdk_send(event: Dict[str, Any]) -> None:
     if event.get("type") == "log":
-        sentry_logger.warning(event["body"], attributes=event["attributes"])
+        if event.get("level") == "info":
+            sentry_logger.info(event["body"], attributes=event["attributes"])
+        else:
+            sentry_logger.warning(event["body"], attributes=event["attributes"])
     else:
         sentry_sdk.capture_event(cast(Any, event))
 
 
 # Every event goes through this; tests replace it (fixture ``sentry_sent``).
 SENDER: Callable[[dict], None] = _sdk_send
+# Every run line goes through this; tests replace it (fixture ``run_lines``).
+RUN_LINE_SENDER: Callable[[dict], None] = _sdk_send
 
 
-def _send(event: Dict[str, Any]) -> None:
+def _send(event: Dict[str, Any], sender: Optional[Callable[[dict], None]] = None) -> None:
     try:
-        SENDER(event)
+        (sender or SENDER)(event)
     except Exception as e:
         _dropped()
         print(f"sentry: not sent: {type(e).__name__}")
+
+
+# Run lines this process sends in one UTC day at most: a normal day sends
+# about 600, an event day under 2,000; a loop that starts runs without end is
+# cut here (3,000 lines a day of about 1.1 KB billed is about 2% of the free
+# plan's 5 GB a month). Past it a line is printed, not sent, and counted in
+# RUN_LINES_HELD.
+RUN_LINES_PER_DAY = 3000
+RUN_LINES_HELD = 0
+_run_line_day: Dict[str, int] = {}
+_run_line_lock = threading.Lock()
+# A run's last line waits this long at most for the SDK to send what it
+# holds, so the line leaves the process while Cloud Run still gives it CPU
+# (inside the request); Sentry down costs a run no more than this.
+RUN_FLUSH_S = 2.0
+
+
+def reset_run_lines() -> None:
+    global RUN_LINES_HELD
+    with _run_line_lock:
+        _run_line_day.clear()
+        RUN_LINES_HELD = 0
+
+
+def run_line(message: str, attributes: Dict[str, Any]) -> bool:
+    """One run line: a Sentry log line at level info with structured
+    attributes, scrubbed like every report, under RUN_LINES_PER_DAY. False
+    when held back by the ceiling."""
+    global RUN_LINES_HELD
+    from src import failures
+
+    day = failures.now().strftime("%Y-%m-%d")
+    with _run_line_lock:
+        n = _run_line_day.get(day, 0) + 1
+        _run_line_day.clear()
+        _run_line_day[day] = n
+        held = n > RUN_LINES_PER_DAY
+        if held:
+            RUN_LINES_HELD += 1
+    if held:
+        if n == RUN_LINES_PER_DAY + 1:
+            print(f"sentry: run lines past RUN_LINES_PER_DAY ({RUN_LINES_PER_DAY}) on {day}; held back")
+        return False
+    attrs = dict(attributes)
+    attrs["release"] = settings.required("RELEASE_COMMIT")
+    _send(scrub({"type": "log", "level": "info", "body": message, "attributes": attrs}), RUN_LINE_SENDER)
+    return True
+
+
+def flush_run_lines() -> None:
+    """Hand what the SDK holds to Sentry, waiting RUN_FLUSH_S at most. The
+    SDK's log batcher sends by itself only every five seconds, from a thread
+    Cloud Run stops giving CPU once the request has answered; a flush inside
+    the request is what makes a run's last line leave the process. A no-op
+    when the SDK is not started (SENTRY_DSN empty)."""
+    sentry_sdk.flush(timeout=RUN_FLUSH_S)
 
 
 _init_lock = threading.Lock()

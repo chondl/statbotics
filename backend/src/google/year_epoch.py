@@ -15,6 +15,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 
+from src import failures
 from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.google import site_store, storage
@@ -121,8 +122,13 @@ def publish_past_year(year: int, rendered: Dict[str, bytes], bucket: Any = None)
     else:
         outcome, epoch = UNCHANGED, e
 
+    failures.count("files_built", len(rendered))
     if outcome != UNCHANGED:
         _upload_all(bucket, epoch, rendered)
+        failures.count("files_written", len(rendered))
+        failures.count("bytes_written", sum(len(d) for d in rendered.values()))
+    else:
+        failures.count("files_unchanged", len(rendered))
 
     # Uploads first, manifest last: the switch to e + 1 is only ever
     # published over a complete upload set.

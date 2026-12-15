@@ -43,6 +43,7 @@ import orjson
 from PIL import Image
 
 import src.constants as constants
+from src import failures
 from src.data import trailing
 from src.data.utils import objs_type
 from src.google import icons
@@ -220,6 +221,8 @@ def update_icons(
         }
         written = icons.write_icon_files(year, entries)
         sheets = icons.write_sheets(year, entries, bucket)
+        failures.count("icon_files_written", len(written))
+        failures.count("icon_sheets_written", len(sheets))
         print(
             f"ICONS {year} from={FIRST_AVATAR_YEAR} teams={len(entries)} "
             f"written={len(written)} sheets={len(sheets)}"
@@ -273,6 +276,10 @@ def update_icons(
     written = icons.write_icon_files(year, entries)
     sheets = icons.write_sheets(year, entries, bucket)
     _write_json(bucket, _state_key(year), {"paths": new_paths})
+    failures.count("avatars_read", len(found))
+    failures.count("avatar_paths_failed", failed)
+    failures.count("icon_files_written", len(written))
+    failures.count("icon_sheets_written", len(sheets))
     print(
         f"ICONS {year} full={full} avatars={len(found)} teams={len(entries)} "
         f"written={len(written)} sheets={len(sheets)} failed={failed}"
@@ -332,6 +339,7 @@ def update_live_icons(
             _write_json(bucket, LAST_FULL_KEY, last_full)
     built = icons.sheets_for_seasons_without(bucket)
     deleted = icons.gc_sheets(bucket, now)
+    failures.count("icon_sheets_deleted", len(deleted))
     if built or deleted:
         print(f"ICON SHEETS built for {built}, deleted {len(deleted)} unnamed")
     return {"years": results, "sheets_built": built, "sheets_deleted": len(deleted)}
