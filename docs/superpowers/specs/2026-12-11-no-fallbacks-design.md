@@ -44,7 +44,7 @@ in the Cloudflare storage the mirror already uses, whose size has not been coste
 
 1. **Approve this design.** Approval covers three things you might otherwise not notice you
    are deciding: the deletions under [What is retired](#what-is-retired); the
-   [wording](#wording-to-approve) of the rules, the notice and what a visitor reads; and the
+   [wording](#wording-to-approve) of the rules and what a visitor reads; and the
    [degradations kept on purpose](#degradations-you-are-deciding-to-keep).
 2. **Create a Sentry account on the free plan, make one personal token, and put it in the
    Keychain** as `SENTRY_AUTH_TOKEN`. The agent cannot write to your Keychain, so this is the
@@ -85,7 +85,6 @@ something is wrong.
 | The mirror's storage is failing | Some pages move and others silently do not | Pages hold at the last good update until storage answers |
 | One event or one team page has bad data | It can stall quietly | That one page stays at its last copy; every other page keeps updating |
 | Any page | — | The footer ends with the release in small text: "Release 97927ba1c2d3" |
-| The API page | — | A notice, at the top of its list of changes, that the old data addresses are going away. It comes down when they are deleted |
 
 **Page speed is protected.** The page collector, the small program that reports a page's
 errors to Sentry, does nothing before a page's content is drawn except keep an error for later.
@@ -112,8 +111,8 @@ The API is the part of the mirror that outside programs use.
   removed.** In the three days to Mon 12-14 they took about 65 calls, from a few browsers on
   old copies of the site and from the old frontend itself. No outside program called them.
 - **The old data addresses stop updating at the second deploy and are deleted after the
-  third.** The notice may stand for only days before the deletion; with requests down to 18
-  and then 2 a day, that is the accepted cost.
+  third, with no notice posted.** Requests to them were down to 18 and then 2 a day by
+  Mon 12-14, from old open tabs, not from any program.
 
 ## What you will hear, and where to look
 
@@ -252,7 +251,7 @@ Before the first deploy the agent puts right what is wrong in production today:
 Then three deploys, each a normal deploy:
 
 1. **Seeing.** Errors go to Sentry, the failure record starts, and releases record their
-   commit. A visitor sees only the footer's release and the notice on the API page.
+   commit. A visitor sees only the footer's release.
 2. **Failing,** once the failure record has seen every scheduled job run once. Updates stop
    on a storage failure instead of skipping quietly. The old frontend's code is removed.
    Pages show the status line instead of an empty list. The old data addresses stop updating.
@@ -278,12 +277,6 @@ Then three deploys, each a normal deploy:
 **What a visitor reads** is in the table under [What a visitor sees](#what-a-visitor-sees):
 the status line where lists used to be empty, the line under a saved copy, and the footer's
 release.
-
-**The notice on the API page:**
-
-> The addresses blobs-statbotics.popcornpenguins.com and
-> blobs-statbotics.iterativerefinement.com are being retired. The files there will stop
-> updating, and then both addresses will be removed. Use the API on this page instead.
 
 The three below go into the project's instruction file, where every agent reads them.
 

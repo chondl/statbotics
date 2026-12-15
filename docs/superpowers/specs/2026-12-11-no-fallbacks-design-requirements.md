@@ -313,11 +313,8 @@ only for it go. The full table, piece by piece and reader by reader, is in the
   while the site's pages still read through it; after the page-load work's ships of Thu 12-10
   and Fri 12-11 that fell to 106, 18 and 2 on the three days to Mon 12-14 14:35 PT
   (Cloudflare's count of the Worker's requests). A program that polled it would leave a
-  steady floor, and there is none: what remains is old open tabs running out. The
-  seeing ship puts a notice in the API page's list of changes: the blob addresses stop
-  updating with the failing ship and are removed after the one-address ship, in the words
-  [the design](2026-12-11-no-fallbacks-design.md#wording-to-approve) gives. The notice sits at
-  the top of that list and comes down when the blob addresses are deleted. The failing ship
+  steady floor, and there is none: what remains is old open tabs running out. No
+  notice is posted. The failing ship
   stops writing the unversioned copies. The decommissioning deletes the two Workers, their
   routes and their DNS records.
 - **F3.8** **The unversioned copies are deleted**, at the decommissioning. With the blob
@@ -770,8 +767,7 @@ Each ship is a plain `make ship` with the checklist of `DEPLOY.md` §2.
 2. The seeing ship turns on the seeing: failures are recorded, sent to Sentry and checked
    at the end of the ship, the workflows report to Sentry, and nothing yet behaves
    differently for a visitor. It carries F2, F4 (F4.6 included), F5 except F5.6's backend parts, F6.3's writers,
-   F9, F11.2, F12, F13, round 1 of G1's classification, G2 except its rehearsal cases, G3 to G5, and the
-   API page's notice (F3.7). Then the coordinator creates the uptime monitor (F13.10) and
+   F9, F11.2, F12, F13, round 1 of G1's classification, G2 except its rehearsal cases, and G3 to G5. Then the coordinator creates the uptime monitor (F13.10) and
    sends one test error from the server, the rig, a page and the proxy Worker and reads each
    back from Sentry.
 3. The failing ship, once the record has seen one run of each scheduled source, makes a
