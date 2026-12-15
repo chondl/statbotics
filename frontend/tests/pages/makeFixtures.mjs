@@ -245,6 +245,13 @@ function filesAt(v) {
   casjTeamYear.team_matches = clone(casj.team_matches.filter((tm) => tm.team === CASJ_TEAM));
   files[`team/${CASJ_TEAM}/2024`] = casjTeamYear;
 
+  // The current season's event list (the Events page): its two events, with no
+  // coordinates known.
+  files[`events/${CURR}`] = {
+    year: { year: CURR },
+    events: currEvents.map((k) => ({ ...events[k].event, lat: null, lng: null })),
+  };
+
   files["teams/all"] = [
     ...recorded("teams-all").map((t) =>
       t.team === 254 ? { ...t, name: `${t.name} ${MARK[v]}` } : t
@@ -265,8 +272,27 @@ function filesAt(v) {
   live.checked_at = `2026-12-12T19:5${v === "A" ? 0 : 5}:00+00:00`;
   live.unsettled = windows;
   files["home/live"] = live;
+
+  // The record files (the Records page), made-up data from tests/fixtures/records/, the
+  // same in every version.
+  for (const [path, name] of Object.entries(RECORD_FILES)) {
+    files[path] = JSON.parse(
+      readFileSync(new URL(`../fixtures/records/${name}.json`, import.meta.url), "utf8")
+    );
+  }
   return files;
 }
+
+export const RECORD_FILES = {
+  "records/2026/holders": "records-2026-holders",
+  "records/2026/matches": "records-2026-matches",
+  "records/2026/teams": "records-2026-teams",
+  "records/2026/teams_full": "records-2026-teams_full",
+  "records/2026/regions": "records-2026-regions",
+  "records/all/teams": "records-all-teams",
+  "records/all/teams_full": "records-all-teams_full",
+  "records/2027/holders": "records-2027-holders",
+};
 
 // --- icons: the recorded data-URI file, and a 2-cell sheet made from its two icons ---
 
@@ -328,7 +354,7 @@ function stateObjects(v, { closed = false, at = null } = {}) {
   const partBlobs = {};
   for (const [path, data] of Object.entries(files)) {
     const body = zip(data);
-    if (path.startsWith("home/")) {
+    if (path.startsWith("home/") || path.startsWith("records/")) {
       objects[`${path}.bin`] = { body, kind: "fixed" };
       continue;
     }

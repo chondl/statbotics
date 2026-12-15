@@ -65,6 +65,8 @@
     if (p.startsWith("/event/"))
       return has("tbody tr") && /Team Insights|Match Predictions|Insights/.test(t);
     if (p.startsWith("/match/")) return has("tbody tr") && /Win Probability/.test(t);
+    if (p === "/events") return has('a[href^="/event/"]');
+    if (p === "/records" || p.startsWith("/records/")) return has("[data-records-drawn]");
     return false;
   }
 

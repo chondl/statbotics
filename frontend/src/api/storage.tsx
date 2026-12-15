@@ -8,7 +8,7 @@ import { Fetched } from "./core/fetched";
 import type { Gate } from "./core/intent";
 import { Destination, readPageFirst } from "./core/pageReads";
 import { Reader, makeReader } from "./core/reader";
-import { resolvePath } from "./core/resolve";
+import { ManifestJson, resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
 import { earlyScript, makeEarlyHandover } from "./earlyReads";
 import { noteStoredCopy } from "./storedCopies";
@@ -91,6 +91,12 @@ function getStore(): Store {
 // while the backend's trailing window is open (manifest.trailing_year).
 export function isLiveYear(year: number): Promise<boolean> {
   return handover.track(getReader().isLiveYear(year));
+}
+
+// The index as the reader holds it (read again once older than INDEX_TTL_MS), as a read's
+// result: the Events page reads its `trailing_windows` (leftover 5.2).
+export function readIndex(): Promise<Fetched<ManifestJson>> {
+  return handover.track(getReader().index());
 }
 
 // Reads a prepared file by the fresh-or-settled rule (contract 2.3, 4.4): the memo, then

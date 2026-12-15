@@ -53,6 +53,9 @@ export type Reader = {
   // nothing is inflated or parsed.
   prefetch(path: string): Promise<void>;
   manifest(): Promise<ManifestJson | null>;
+  // The index as a read's result: missing (path `manifest`, the answer's status) when it
+  // cannot be read, so a page shows and reports its status line.
+  index(): Promise<Fetched<ManifestJson>>;
   isLiveYear(y: number): Promise<boolean>;
 };
 
@@ -260,6 +263,9 @@ export function makeReader(deps: ReaderDeps): Reader {
       );
     },
     manifest,
+    async index() {
+      return fetched(INDEX_KEY, await indexAnswer());
+    },
     async isLiveYear(y: number) {
       if (y === deps.currYear) return true;
       const m = await manifest();

@@ -503,7 +503,7 @@ test("no request for the collector's script starts before content is drawn, and 
   // of the site, and that the real page asks for it only after its content is drawn.
   assert.ok(COLLECTOR_CHUNKS.length >= 1, "the export has no chunk with Sentry's library");
   S.data.use("A");
-  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa"]) {
+  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa", "/events", "/records?year=2026"]) {
     const pg = await S.open();
     try {
       const asked = pg.page.waitForRequest((r) => isCollector(r.url().slice(SITE_ORIGIN.length)), {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
 import { useRouter } from "next/router";
 
@@ -8,15 +8,23 @@ import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { TeamEventsFile } from "../../api/core/teamEvents";
 import { reportStatusLine } from "../../api/errorReports";
+import { isLiveYearAt } from "../../api/core/freshness";
 import { getTeamEvents, getYearEvents } from "../../api/events";
 import { keptVisitorPlace, visitorPlace } from "../../api/home";
+import { readIndex } from "../../api/storage";
 import DataStatus from "../../components/DataStatus";
 import { validateFilters } from "../../components/filter";
 import { CURR_YEAR } from "../../constants";
 import { useFollow } from "../../home/useFollow";
 import SiteLayout from "../../layouts/siteLayout";
 import { AppContext } from "../../pagesContent/context";
-import { OrderInputs, orderInputsWhenReady } from "../../pagesContent/events/order";
+import { isBeingPlayed, localDate } from "../../dates/beingPlayed";
+import {
+  OrderInputs,
+  orderInputsWhenReady,
+  trailingOngoing,
+  trailingWindowOpen,
+} from "../../pagesContent/events/order";
 import Tabs from "../../pagesContent/events/tabs";
 import PageLayout from "../../pagesContent/shared/layout";
 import { EventsData } from "../../types/data";
@@ -124,6 +132,38 @@ const InnerPage = () => {
     };
   }, []);
 
+  // Leftover 5.2: the trailing season's events being played join the current season's
+  // Ongoing group. Before the trailing close instant the page reads the index; only while
+  // one of its `trailing_windows` holds now does it read the trailing season's event list
+  // (R5.3: no other request in any other week). The current season's cards wait for it.
+  // A read that fails is the page's status line, reported; there is no reduced view.
+  const [trailing, setTrailing] = useState<Fetched<EventsData> | "none" | null>(null);
+  const wantsTrailing = year === CURR_YEAR && trailing === null;
+  useEffect(() => {
+    if (!wantsTrailing) return;
+    if (!isLiveYearAt(CURR_YEAR - 1, CURR_YEAR, Date.now())) {
+      setTrailing("none");
+      return;
+    }
+    let alive = true;
+    readIndex().then((index) => {
+      if (!alive) return;
+      if (index.status === "missing" || index.status === "not_found") {
+        setTrailing(index);
+      } else if (!trailingWindowOpen(index.data.trailing_windows, Date.now())) {
+        setTrailing("none");
+      } else {
+        getYearEvents(CURR_YEAR - 1).then((result) => {
+          if (alive) setTrailing(result);
+        });
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [wantsTrailing]);
+  const trailingFailed = trailing !== null && trailing !== "none" && trailing.status !== "ok" ? trailing : null;
+
   const [order, setOrder] = useState<OrderInputs | null>(null);
   const currAnswered = !!eventDataDict[CURR_YEAR] || !!missingByYear[CURR_YEAR];
   useEffect(() => {
@@ -141,12 +181,29 @@ const InnerPage = () => {
 
   // The current season's cards are drawn once the order is known, so nothing moves after
   // the first draw.
-  const shown = year === CURR_YEAR && order === null ? undefined : data;
+  // The trailing season's events being played join them, by the same order.
+  const trailingEvents = useMemo(
+    () =>
+      trailing !== null && trailing !== "none" && trailing.status === "ok"
+        ? trailingOngoing(trailing.data.events, new Date(), { isBeingPlayed, localDate })
+        : [],
+    [trailing]
+  );
+  const ready = year !== CURR_YEAR || (order !== null && trailing !== null);
+  const shown = useMemo(
+    () =>
+      !ready || data === undefined || year !== CURR_YEAR || trailingEvents.length === 0
+        ? ready
+          ? data
+          : undefined
+        : { ...data, events: [...data.events, ...trailingEvents] },
+    [ready, data, year, trailingEvents]
+  );
 
   return (
     <PageLayout title="Events" year={year} setYear={setYear}>
-      {missing ? (
-        <DataStatus result={missing} />
+      {missing || (year === CURR_YEAR && trailingFailed) ? (
+        <DataStatus result={missing ?? trailingFailed} />
       ) : (
         <Tabs
           data={shown}

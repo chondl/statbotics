@@ -74,14 +74,54 @@ function withEvents() {
 }
 S.fx.states.events = withEvents();
 
+// Leftover 5.2: one trailing-season event being played at T0 (Sat 2026-12-12) and one
+// finished, with the index's trailing window of the first open. `withFile`: the trailing
+// season's event list is in the bucket (else the index names none: a failed read).
+function withTrailing({ withFile }) {
+  const { objects, index } = withEvents();
+  const event = (key, start, end, status) => ({
+    ...EVENTS_FILE.events[0],
+    key,
+    year: 2026,
+    name: `Event ${key.slice(4).toUpperCase()}`,
+    country: "Israel",
+    state: null,
+    start_date: start,
+    end_date: end,
+    week: 9,
+    status,
+    status_str: status,
+    timezone: "Asia/Jerusalem",
+    lat: null,
+    lng: null,
+  });
+  if (withFile) {
+    const key = "v2/events/2026.e0e0e0";
+    const file = {
+      year: { year: 2026 },
+      events: [
+        event("2026isr", "2026-12-11", "2026-12-13", "Ongoing"),
+        event("2026old", "2026-11-01", "2026-11-02", "Completed"),
+      ],
+    };
+    objects.set(`${key}.bin`, { body: zip(file), kind: "versioned" });
+    index.blobs["events/2026"] = key;
+  }
+  index.trailing_windows = { "2026isr": [T0 - 2 * 24 * 3600 * 1000, T0 + 2 * 24 * 3600 * 1000] };
+  objects.set("manifest.bin", { body: zip(index), kind: "index" });
+  return { objects, index };
+}
+S.fx.states.trailing = withTrailing({ withFile: true });
+S.fx.states.trailingMissing = withTrailing({ withFile: false });
+
 const TRACE_SJC = "h=127.0.0.1\nloc=US\ncolo=SJC\n";
 const CARD = 'a[href^="/event/2027"] > div';
 
 // Opens a page with the clock at T0; the trace answers SJC (the fake site's own trace names
 // a data center the table does not hold). `holdTrace`: the trace is answered only when the
 // returned release is called.
-async function openEvents({ viewport, init, holdTrace = false } = {}) {
-  S.data.use("events");
+async function openEvents({ viewport, init, holdTrace = false, state = "events" } = {}) {
+  S.data.use(state);
   const pg = await S.open({ context: viewport ? { viewport } : undefined });
   if (init) await pg.context.addInitScript(init);
   let release = () => {};
@@ -119,7 +159,7 @@ const isPlaceRequest = (path) => PLACE_REQUESTS.includes(path);
 test("no follows: the events file and nothing more; the first draw does not wait for the place", async () => {
   const { pg, data, site, release } = await openEvents({ holdTrace: true });
   try {
-    await pg.page.goto(`${SITE_ORIGIN}/events`, { waitUntil: "commit" });
+    await pg.load("/events", { settle: false });
     // The trace is held: the cards are drawn without it, in the base order, with no label.
     const cards = await cardsDrawn(pg.page);
     assert.deepEqual(
@@ -135,7 +175,8 @@ test("no follows: the events file and nothing more; the first draw does not wait
       timeout: DRAWN_LIMIT_MS,
     });
     await pg.waitQuiet();
-    // The data address: the index and the events file, as built; never team_to_events.
+    // The data address: the index and the events file, as built; never team_to_events, and
+    // no trailing season's event list, since the index holds no open trailing window (R5.3).
     const files = [...new Set(data.filter((p) => !/^(icons|icon_sheets)\//.test(p)))].sort();
     assert.deepEqual(files, ["manifest.bin", "v2/events/2027.e0e0e0.bin"]);
     // The site address: the two place requests, once each, on this first page of the visit.
@@ -149,7 +190,7 @@ test("no follows: the events file and nothing more; the first draw does not wait
     // The next page of the visit: the place is kept, so it is not looked up, and the order
     // has its Near you cards from the first draw.
     const mark = site.length;
-    await pg.page.reload({ waitUntil: "commit" });
+    await pg.load("/events", { how: "reload", settle: false });
     const again = await cardsDrawn(pg.page);
     assert.deepEqual(
       again.slice(0, 2).map((c) => [c.key, c.label]),
@@ -178,7 +219,7 @@ for (const width of [768, 1280]) {
   test(`a card's label does not change its height at ${width} px`, async () => {
     const { pg, data } = await openEvents({ viewport: { width, height: 900 }, init: FOLLOWER });
     try {
-      await pg.page.goto(`${SITE_ORIGIN}/events`, { waitUntil: "commit" });
+      await pg.load("/events", { settle: false });
       const cards = await cardsDrawn(pg.page);
       assert.deepEqual(
         cards.map((c) => [c.key, c.label]),
@@ -204,3 +245,32 @@ for (const width of [768, 1280]) {
     }
   });
 }
+
+// Leftover 5.2: while a trailing window holds now, the trailing season's events being played
+// are in the Ongoing group; a finished one is not.
+test("an open trailing window: the trailing season's event being played is Ongoing", async () => {
+  const { pg, data } = await openEvents({ state: "trailing" });
+  try {
+    await pg.load("/events", { settle: false });
+    await pg.page.waitForSelector('a[href="/event/2026isr"]', { timeout: DRAWN_LIMIT_MS });
+    const ongoing = await pg.page.$eval("#events-group-ongoing", (h) => h.textContent);
+    assert.match(ongoing, /Ongoing Events \(1\)/);
+    assert.equal(await pg.page.$('a[href="/event/2026old"]'), null, "a finished trailing event is shown");
+    assert.ok(data.includes("v2/events/2026.e0e0e0.bin"), "the trailing season's event list is read");
+  } finally {
+    await pg.close();
+  }
+});
+
+test("an open trailing window whose event list cannot be read: the status line", async () => {
+  const { pg } = await openEvents({ state: "trailingMissing" });
+  try {
+    // The page probe takes content drawn from the cards, which this page never draws.
+    await pg.page.goto(`${SITE_ORIGIN}/events`, { waitUntil: "commit" });
+    await pg.page.waitForSelector('[role="status"]', { timeout: DRAWN_LIMIT_MS });
+    assert.match(await pg.page.innerText("body"), /Could not load this page's data/);
+    assert.equal(await pg.page.$('a[href^="/event/2027"]'), null, "a reduced view is drawn");
+  } finally {
+    await pg.close();
+  }
+});

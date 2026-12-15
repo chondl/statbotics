@@ -119,13 +119,15 @@ test("no tab repeats its name as a heading", () => {
   }
 });
 
-// The event page's team tables open at 50 rows; the same tables elsewhere keep 10.
-test("the event page's team tables set their rows per page; others do not", () => {
+// The event page's team tables open at 50 rows, and so do the Teams page's (their own
+// setting, tested in firstView.test.mjs); the Events page's table and the team page's
+// summary keep the default of 10.
+test("the event page's team tables set their rows per page; the Events page's table and the team summary do not", () => {
   for (const f of ["insightsTable", "sos", "simulation", "tabs"]) {
     const text = readFileSync(join(SRC, "pagesContent/event/[event_id]", `${f}.tsx`), "utf8");
     assert.ok(text.includes("rowsPerPage={EVENT_ROWS_PER_PAGE}"), `${f}.tsx opens at the default`);
   }
-  for (const f of ["pagesContent/teams/insightsTable.tsx", "pagesContent/events/insightsTable.tsx", "pagesContent/team/summaryOverview.tsx"]) {
+  for (const f of ["pagesContent/events/insightsTable.tsx", "pagesContent/team/summaryOverview.tsx"]) {
     assert.ok(!readFileSync(join(SRC, f), "utf8").includes("rowsPerPage"), `${f} changes its rows per page`);
   }
 });

@@ -7,6 +7,7 @@ import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { lastSeasonOf, teamPageReadable } from "../../api/core/pageReads";
 import { getTeam, getTeamYear } from "../../api/team";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { FollowButton } from "../../components/FollowButton";
 import { QuickLinks, teamLinks } from "../../components/QuickLinks";
@@ -115,6 +116,7 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
             <div>{homeLine(listed)}</div>
             <div className="mt-4">{neverPlayedLine(formatTeamNumber(team))}</div>
           </div>
+          <ContentDrawn />
         </PageLayout>
       );
     }

@@ -303,6 +303,18 @@ test("a failed index read is not kept", async () => {
   assert.equal((await w.reader.read("events/2027")).status, "ok");
 });
 
+test("the index as a read's result: the held index, or missing with its path and status", async () => {
+  const w = fakeWorld();
+  await w.reader.read("events/2027");
+  const held = await w.reader.index();
+  assert.equal(held.status, "ok");
+  assert.equal(held.data.schema, 2);
+  assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1, "the held index is not asked again");
+  const fresh = fakeWorld();
+  fresh.objects.delete("manifest.bin");
+  assert.deepEqual(await fresh.reader.index(), { status: "missing", path: "manifest", httpStatus: 404 });
+});
+
 test("a team part is read once for every team path it holds", async () => {
   const w = fakeWorld();
   await w.reader.read("team/1678");

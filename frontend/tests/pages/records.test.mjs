@@ -4,41 +4,23 @@
 // page reads its file at the fixed address the reader gives it, and the laid-out page fits
 // the phone's width.
 //
-// The record files are not yet in the declared list (they join it with the change that
-// links the page), so the fixture states do not hold them: this file adds the made-up
-// files of tests/fixtures/records/ to state A at the fixed addresses.
+// The fixture states hold the made-up record files of tests/fixtures/records/ at their
+// fixed addresses (makeFixtures.mjs, RECORD_FILES).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { deflateSync } from "node:zlib";
 
 import { BOARDS } from "../../src/pagesContent/records/boards.ts";
-import { PHONE, SITE_ORIGIN, suite } from "./suite.mjs";
+import { PHONE, suite } from "./suite.mjs";
 
 const S = await suite();
 const LIMIT_MS = 15000;
 
-const FILES = {
-  "records/2026/holders": "records-2026-holders",
-  "records/2026/matches": "records-2026-matches",
-  "records/2026/teams": "records-2026-teams",
-  "records/2026/teams_full": "records-2026-teams_full",
-  "records/2026/regions": "records-2026-regions",
-  "records/all/teams": "records-all-teams",
-  "records/all/teams_full": "records-all-teams_full",
-  "records/2027/holders": "records-2027-holders",
-};
-for (const [path, name] of Object.entries(FILES)) {
-  const json = readFileSync(new URL(`../fixtures/records/${name}.json`, import.meta.url));
-  S.fx.states.A.objects.set(`${path}.bin`, { body: deflateSync(json), kind: "fixed" });
-}
-
-// Opens an address and waits until the view's data is on screen (the page's content-drawn
-// attribute). Returns the record files the data address was asked for meanwhile.
+// Opens an address and waits until the view's data is on screen (the page probe's content
+// drawn, the page's content-drawn attribute) and the page has gone quiet. Returns the
+// record files the data address was asked for meanwhile.
 async function open(pg, path) {
   const mark = S.data.mark();
-  await pg.page.goto(SITE_ORIGIN + path, { waitUntil: "commit" });
-  await pg.page.waitForSelector("[data-records-drawn]", { timeout: LIMIT_MS });
+  await pg.load(path);
   return recordReads(mark);
 }
 

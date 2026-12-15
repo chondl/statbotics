@@ -16,6 +16,7 @@ import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { recordsSource, sourceKey } from "../../api/core/records";
 import { readRecords } from "../../api/records";
 import CaHalfNote from "../../components/CaHalfNote";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import {
   canadaOptions,
@@ -257,7 +258,8 @@ const RecordsPage = ({ slug }: { slug: string | null }) => {
 
   const go = useCallback((href: string) => router.push(href, undefined, { scroll: false }), [router]);
 
-  if (slug !== null && !board) return <NotFound type="Board" />;
+  // An address naming no board is known at once: its "not found" is the page's content.
+  if (slug !== null && !board) return <NotFound type="Board" drawn />;
 
   const year = params?.year;
   const breakdown = typeof year === "number" ? known ?? breakdownByYear(year) : true;
@@ -303,7 +305,12 @@ const RecordsPage = ({ slug }: { slug: string | null }) => {
             {result === null ? (
               <div className="w-full text-center text-gray-700 my-8">Loading…</div>
             ) : (
-              content && <div {...{ [DRAWN_ATTR]: "" }}>{content}</div>
+              content && (
+                <div {...{ [DRAWN_ATTR]: "" }}>
+                  {content}
+                  <ContentDrawn />
+                </div>
+              )
             )}
             {typeof year === "number" && board && <CaHalfNote district={params.district} year={year} />}
           </div>
