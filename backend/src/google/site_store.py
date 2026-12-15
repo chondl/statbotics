@@ -95,6 +95,7 @@ class FakeMirror:
         self.deletes: List[str] = []
         self.before_put: List[Any] = []
         self.written_parts: Set[str] = set()
+        self.named_parts: Set[str] = set()
         self._lock = threading.Lock()
 
     def put(
@@ -186,6 +187,8 @@ class R2Mirror:
             ),
         )
         self.written_parts: Set[str] = set()
+        # The team parts the last index this process wrote names.
+        self.named_parts: Set[str] = set()
         # Every call, its time and its retries are counted in the run lines.
         from src.failures import figures
 
@@ -378,7 +381,11 @@ def publish_index(manifest: Any, bucket: Any = None) -> None:
     backend = _backend()
     index, parts = build_r2_index(manifest)
     for key, data in parts.items():
-        if key in backend.written_parts:
+        # A part this process wrote is skipped only while every index since
+        # named it. One the last index left unnamed may have been seen
+        # unnamed by the blob collection; written again, its grace starts
+        # again (``storage.unnamed_since``).
+        if key in backend.written_parts and key in backend.named_parts:
             continue
         try:
             mirror_put(key, data, IMMUTABLE_CACHE)
@@ -391,6 +398,7 @@ def publish_index(manifest: Any, bucket: Any = None) -> None:
     except MirrorWriteError:
         record("write-failed", INDEX_KEY)
         raise
+    backend.named_parts = set(parts)
     try:
         result = sync_live_copies(manifest, bucket=bucket)
     except MirrorWriteError as e:

@@ -43,7 +43,10 @@ Never add a `/v3/site` route for a page to read.
   written in R2 only (`src/google/icons.py`, below).
 - `publish_index` writes the R2 index after `manifest.json`: team part files
   (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
-  then `manifest.bin` (schema 2), then the live copies.
+  then `manifest.bin` (schema 2), then the live copies. A part is written
+  unless this process wrote it and its previous index named it too: a part
+  named again after an index that left it out is written again, so the blob
+  collection's grace for it starts again.
 - **A cycle stops when a store fails** (requirements F1). A store call that
   still fails after its retries is recorded with the file's path
   (`read-failed`, `write-failed`; `src/google/store_calls.py`) and raised;
