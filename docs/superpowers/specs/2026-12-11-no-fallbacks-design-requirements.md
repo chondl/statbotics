@@ -511,10 +511,16 @@ requirements below are shaped by that.
   corrects when they exist: the two projects (one for the server, the rig and the workflows,
   one for the pages), each set not to store visitors' network addresses; the uptime monitor
   with F13.5's values; the cron monitor with the location workflow's schedule; and mail to
-  the owner on a new issue and on either monitor. The command prints what it found and what
+  the owner on a new issue and on either monitor; Sentry's spike protection switched on for
+  both projects; and Sentry's filters for web crawlers, browser extensions and old browsers
+  switched on for the pages project. The command prints what it found and what
   it changed, and fails naming anything Sentry's interface would not let it set, which the
   coordinator then reports to the owner. That Sentry's interface can create an uptime
   monitor is seen in Sentry's own tooling, not in its published reference.
+  Sentry's spike protection is a backstop only: on this plan it starts discarding at roughly
+  500 errors an hour for a project, so ten such hours would spend the month. Sentry's limit
+  per reporting key is sold only on its Business plan. The limits that protect the 5,000 are
+  the mirror's own, in F13.2 and F13.6 (Sentry's documentation, read Mon 12-14).
 
 The mirror keeps its own lateness rules and its small failure record. Sentry's paid plan
 would replace them with a cron monitor per job; the free plan has one, so the mirror's failure

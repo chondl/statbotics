@@ -152,6 +152,11 @@ cost:
 - The agent reads the month's use at every deploy and turns down the share of browsers that
   report if it is running high.
 
+These limits are in the mirror's own code. Sentry's burst protection is switched on as well,
+but on this plan it only starts discarding at roughly 500 errors an hour, so it is a
+backstop. Nothing puts one ceiling on the total: many different faults at once could still
+spend the month.
+
 **What Sentry will not see.** Many ad blockers block Sentry, so page errors arrive from some
 visitors, not all. One report is enough to show a broken page.
 
