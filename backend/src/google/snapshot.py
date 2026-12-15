@@ -9,11 +9,10 @@ from uuid import uuid4
 
 import attr
 import zstandard
-from google.api_core.exceptions import NotFound
-
 from src import failures
 from src.data.utils import objs_type
 from src.db.models import ETag, Event, Match, Team, TeamEvent, TeamYear, Year
+from src.google import state_objects
 from src.google.storage import _bucket
 from src.google.store_calls import record
 
@@ -71,14 +70,17 @@ def _deserialize_pickle(raw: bytes) -> Tuple[objs_type, List[Team]]:
 
 def write_snapshot(year: int, objs: objs_type, teams: List[Team]) -> None:
     """The cycle's last write (F1.4). A write that fails is recorded
-    (``write-failed``) and raised."""
+    (``write-failed``) and raised. Written ``no-store``
+    (``state_objects``): the copy sends no metadata, so the snapshot keeps
+    the temporary object's."""
     bucket = _bucket()
     key = snapshot_key(year)
     tmp_key = f"{key}.{os.getpid()}.{uuid4().hex}.tmp"
     data = serialize(objs, teams)
     try:
-        bucket.blob(tmp_key).upload_from_string(data, "application/octet-stream")
-        bucket.copy_blob(bucket.blob(tmp_key), bucket, key)
+        state_objects.upload(bucket, tmp_key, data, "application/octet-stream")
+        copied = bucket.copy_blob(bucket.blob(tmp_key), bucket, key)
+        state_objects.wrote(key, copied.generation)
         bucket.blob(tmp_key).delete()
     except Exception:
         record("write-failed", key)
@@ -118,14 +120,18 @@ SnapshotState = Union[Absent, Unreadable, Refused, Loaded]
 def read_snapshot(year: int) -> SnapshotState:
     """The season's snapshot in one of its three states, or loaded (F4.6).
     Each caller acts on the state; none of them reads an absent, unreadable
-    or refused snapshot as no data."""
+    or refused snapshot as no data. Read by generation (``state_objects``):
+    a read that would get an older copy than the live one is recorded
+    ``read-failed`` naming the object, and unreadable."""
+    key = snapshot_key(year)
     try:
-        raw: Optional[bytes] = _bucket().blob(snapshot_key(year)).download_as_bytes()
-    except NotFound:
-        raw = None
+        pinned = state_objects.read(_bucket(), key)
+        raw: Optional[bytes] = None if pinned is None else pinned[0]
     except Exception as download_error:
         traceback.print_exc()
         print(f"SNAPSHOT {year} unreadable: the download failed ({type(download_error).__name__})")
+        if isinstance(download_error, state_objects.StaleRead):
+            record("read-failed", key)
         return Unreadable(type(download_error).__name__)
     if raw is None:
         print(f"SNAPSHOT {year} absent")

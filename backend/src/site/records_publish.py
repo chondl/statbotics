@@ -42,7 +42,7 @@ from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
 from src.failures import sentry
-from src.google import site_store
+from src.google import site_store, state_objects
 from src.google.store_calls import read_tables, record, subject_of
 from src.site.records_files import (
     ALL_TIME_PATHS,
@@ -97,7 +97,7 @@ def _put_summary(year: int, data: bytes) -> None:
         live = bucket.get_blob(key)
         if live is not None and live.md5_hash == base64.b64encode(hashlib.md5(data).digest()).decode():
             return
-        bucket.blob(key).upload_from_string(data, "application/octet-stream")
+        state_objects.upload(bucket, key, data, "application/octet-stream")
     except Exception:
         record("write-failed", key)
         raise
@@ -121,12 +121,16 @@ def _summaries() -> Dict[int, Dict[str, Any]]:
     for blob in listed:
         year = int(blob.name[len(SUMMARY_PREFIX) :])
         held = _read.get(year)
+        # The listing names each live generation (strongly consistent); the
+        # download names it too, never a cached older copy (state_objects).
+        try:
+            state_objects.check_generation(blob.name, blob.generation)
+            if held is None or held[0] != blob.generation:
+                raw = state_objects.download_generation(bucket, blob.name, blob.generation)
+        except Exception:
+            record("read-failed", blob.name)
+            raise
         if held is None or held[0] != blob.generation:
-            try:
-                raw = bucket.blob(blob.name, generation=blob.generation).download_as_bytes()
-            except Exception:
-                record("read-failed", blob.name)
-                raise
             held = (blob.generation, orjson.loads(zlib.decompress(raw)))
             _read[year] = held
         out[year] = held[1]
@@ -146,7 +150,7 @@ def all_time_started() -> bool:
 def _start_all_time() -> None:
     body = orjson.dumps({"started": datetime.now(timezone.utc).isoformat()})
     try:
-        _storage()._bucket().blob(ALL_TIME_STARTED).upload_from_string(body, "application/json")
+        state_objects.upload(_storage()._bucket(), ALL_TIME_STARTED, body, "application/json")
     except Exception:
         record("write-failed", ALL_TIME_STARTED)
         raise

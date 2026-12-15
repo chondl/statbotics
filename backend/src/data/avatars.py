@@ -46,7 +46,8 @@ import src.constants as constants
 from src import failures
 from src.data import trailing
 from src.data.utils import objs_type
-from src.google import icons
+from src.google import icons, state_objects
+from src.google.store_calls import record
 from src.tba.clean_data import is_synthetic_team
 
 FIRST_AVATAR_YEAR = 2018
@@ -152,15 +153,18 @@ def make_icon(b64: str) -> Optional[Entry]:
 
 
 def _read_json(bucket: Any, key: str) -> Optional[Any]:
-    blob = bucket.get_blob(key)
-    if blob is None:
-        return None
-    return orjson.loads(zlib.decompress(blob.download_as_bytes()))
+    """Read by generation (``state_objects``); a read that would get an
+    older copy is recorded ``read-failed`` naming the object and raised."""
+    try:
+        pinned = state_objects.read(bucket, key)
+    except state_objects.StaleRead:
+        record("read-failed", key)
+        raise
+    return None if pinned is None else orjson.loads(zlib.decompress(pinned[0]))
 
 
 def _write_json(bucket: Any, key: str, data: Any) -> None:
-    blob = bucket.blob(key)
-    blob.upload_from_string(zlib.compress(orjson.dumps(data)), "application/octet-stream")
+    state_objects.upload(bucket, key, zlib.compress(orjson.dumps(data)), "application/octet-stream")
 
 
 def _state_key(year: int) -> str:

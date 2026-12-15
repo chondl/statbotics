@@ -13,13 +13,11 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
-from google.api_core.exceptions import NotFound
-
 import src.constants as constants
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
-from src.google import storage
+from src.google import state_objects, storage
 from src.google.store_calls import record
 from src.google.parquet import build_parquet_uploads, parquet_logical
 from src.google.publish import Manifest, plan_uploads
@@ -141,23 +139,22 @@ def write_trailing_status(status: Dict[str, Any]) -> None:
     """``trailing/status.json`` (no-store), read by /info. A write that
     fails is recorded (``write-failed``) and raised: it stops the trailing
     cycle like any other store call (F1.1)."""
-    blob = storage._bucket().blob(TRAILING_STATUS_OBJECT)
-    blob.cache_control = "no-store"
     try:
-        blob.upload_from_string(json.dumps(status), "application/json")
+        state_objects.upload(storage._bucket(), TRAILING_STATUS_OBJECT, json.dumps(status), "application/json")
     except Exception:
         record("write-failed", TRAILING_STATUS_OBJECT)
         raise
 
 
 def read_trailing_status() -> Optional[Dict[str, Any]]:
-    """``trailing/status.json`` for /info; None when it does not exist. A
-    read that fails, or a status that is not an object, raises."""
-    try:
-        raw = storage._bucket().blob(TRAILING_STATUS_OBJECT).download_as_bytes()
-    except NotFound:
+    """``trailing/status.json`` for /info, read by generation
+    (``state_objects``); None when it does not exist. A read that fails (a
+    read that would get an older copy included: ``StaleRead``), or a status
+    that is not an object, raises."""
+    pinned = state_objects.read(storage._bucket(), TRAILING_STATUS_OBJECT)
+    if pinned is None:
         return None
-    status = json.loads(raw)
+    status = json.loads(pinned[0])
     if not isinstance(status, dict):
         raise ValueError(f"{TRAILING_STATUS_OBJECT} is not an object")
     return status
