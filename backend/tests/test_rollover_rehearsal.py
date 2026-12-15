@@ -22,11 +22,9 @@ list says they read, at each point of the season's turn.
 """
 
 import base64
-import calendar
 import gzip
 import io
 import json
-import time
 import zlib
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -103,9 +101,7 @@ def season_source(y: int):
             status=MatchStatus.COMPLETED, winner=MatchWinner.RED,
             red_1=254, red_2=1678, blue_1=6238, blue_2=118, red_dq="",
             red_surrogate="", blue_dq="", blue_surrogate="", red_score=100,
-            blue_score=90, red_no_foul=95, blue_no_foul=85,
-            # On the event's first day (the health check match_order).
-            time=calendar.timegm(time.strptime(events[ev].start_date, "%Y-%m-%d")) + 36000,
+            blue_score=90, red_no_foul=95, blue_no_foul=85, time=events[ev].time + 10,
         )
         for ev in events
     }
