@@ -19,7 +19,7 @@ from src.data.tba import check_year_partial as check_year_partial_tba
 from src.google.snapshot import Absent, Loaded, Refused, Unreadable, read_snapshot
 from src.google import site_store
 from src.google import storage as gcs_storage
-from src.google.storage import GC_GRACE_HOURS, gc_versioned_blobs
+from src.google.storage import gc_versioned_blobs
 from src.site import home
 
 data_router = APIRouter()
@@ -150,9 +150,11 @@ def update_icons_endpoint(full: Optional[bool] = None):
 
 
 @data_router.get("/gc_blobs")
-def gc_blobs_endpoint(grace_hours: int = GC_GRACE_HOURS, dry_run: bool = False):
+def gc_blobs_endpoint(dry_run: bool = False):
+    """The grace is the collection's own (storage.BLOB_GRACE), counted from
+    when the index stopped naming a file; no request shortens it."""
     with failures.run("job-blob-collection", long=True) as run:
-        result = {"status": "success", **gc_versioned_blobs(grace_hours=grace_hours, dry_run=dry_run)}
+        result = {"status": "success", **gc_versioned_blobs(dry_run=dry_run)}
     return _answer(result, run.failed)
 
 

@@ -260,9 +260,9 @@ def no_work(monkeypatch, quiet_gate):
     monkeypatch.setattr(sweep, "_revalidate_tba_held", lambda year, run: {"status": "success"})
     monkeypatch.setattr(avatars, "update_live_icons", lambda full=None: {})
     monkeypatch.setattr(
-        storage, "gc_versioned_blobs", lambda grace_hours=0, dry_run=False: {}
+        storage, "gc_versioned_blobs", lambda dry_run=False: {}
     )
-    monkeypatch.setattr(dr, "gc_versioned_blobs", lambda grace_hours=0, dry_run=False: {})
+    monkeypatch.setattr(dr, "gc_versioned_blobs", lambda dry_run=False: {})
 
 
 ENTRY_POINTS = [

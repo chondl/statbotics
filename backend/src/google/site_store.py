@@ -721,26 +721,20 @@ def delete_images(keys: List[str]) -> None:
         raise MirrorWriteError(f"R2 delete failed: {type(e).__name__}: {e}") from e
 
 
-def gc_team_parts(referenced: Set[str], cutoff: datetime, dry_run: bool) -> Dict[str, int]:
-    """Delete team part files (R2 only) that ``referenced`` (Google-storage
-    style keys, without ``.bin``) does not name and that are older than
-    ``cutoff``. Returns counts."""
-    backend = _backend()
-    listed = backend.list("v2/manifest/teams/")
-    keep = {r2_key(k) for k in referenced}
-    stale = [
-        k for k, created in listed
-        if k not in keep and (created is None or created <= cutoff)
-    ]
-    if stale and not dry_run:
-        try:
-            backend.delete(stale)
-        except MirrorWriteError:
-            raise
-        except Exception as e:
-            raise MirrorWriteError(f"R2 delete failed: {type(e).__name__}: {e}") from e
-        backend.written_parts.difference_update(k[: -len(SUFFIX)] for k in stale)
-    return {"scanned": len(listed), "deleted": len(stale)}
+TEAM_PART_PREFIX = "v2/manifest/teams/"
+
+
+def list_team_parts() -> List[Tuple[str, Optional[datetime]]]:
+    """The team part files in R2 (they live only there): (key without
+    ``.bin``, the time of its last put)."""
+    return [(k[: -len(SUFFIX)], created) for k, created in _backend().list(TEAM_PART_PREFIX)]
+
+
+def delete_team_parts(keys: List[str]) -> None:
+    """Delete team part files (keys without ``.bin``) from R2; this process
+    writes them again when an index names them again."""
+    mirror_delete(keys)
+    _backend().written_parts.difference_update(keys)
 
 
 # TBA evidence (interfaces 2, F2.5) in the private bucket:

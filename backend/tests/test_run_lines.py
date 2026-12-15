@@ -398,7 +398,16 @@ def test_the_blob_collection_counts_what_it_listed_deleted_and_left(
     )
     for name in ("v2/event/2027aaa.new", "v2/event/2027aaa.old", "v2/event/2027bbb.old"):
         bucket.put(name, b"xy")
-    assert client.get("/v3/data/gc_blobs?grace_hours=0").status_code == 200
+    t0 = datetime(2027, 3, 1, tzinfo=timezone.utc)
+    monkeypatch.setattr(storage, "_now", lambda: t0)
+    # The first run sees the two unnamed objects for the first time: both in their grace.
+    assert client.get("/v3/data/gc_blobs").status_code == 200
+    a = run_lines[-1]["attributes"]
+    assert (a["objects_listed"], a["objects_referenced"], a["objects_in_grace"]) == (3, 1, 2)
+    assert (a["objects_stale"], a["objects_deleted"], a["backlog_left"]) == (0, 0, 0)
+    # A run once the grace has passed since then deletes them.
+    monkeypatch.setattr(storage, "_now", lambda: t0 + storage.BLOB_GRACE)
+    assert client.get("/v3/data/gc_blobs").status_code == 200
     a = run_lines[-1]["attributes"]
     assert (a["objects_listed"], a["objects_referenced"], a["objects_in_grace"]) == (3, 1, 0)
     assert (a["objects_stale"], a["objects_deleted"], a["backlog_left"], a["bytes_freed"]) == (2, 2, 0, 4)

@@ -65,7 +65,7 @@ FIGURES: Dict[str, Figure] = {
     # The blob collection (src/google/storage.py gc_versioned_blobs).
     "objects_listed": Figure(GAUGE, "versioned objects listed"),
     "objects_referenced": Figure(GAUGE, "listed objects the index names"),
-    "objects_in_grace": Figure(GAUGE, "listed objects no index names, kept because they are younger than the grace"),
+    "objects_in_grace": Figure(GAUGE, "listed objects no index names, kept because the index stopped naming them less than the grace ago"),
     "objects_stale": Figure(GAUGE, "listed objects to delete"),
     "objects_deleted": Figure(COUNT, "objects deleted"),
     "backlog_left": Figure(GAUGE, "objects to delete that are not yet deleted"),

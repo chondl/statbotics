@@ -49,8 +49,30 @@ UPLOAD_WORKERS = 32
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 MANIFEST_CACHE = "public, max-age=60"
 
-GC_GRACE_HOURS = 48
-GC_BATCH_SIZE = 100
+# The blob collection (gc_versioned_blobs) deletes a versioned file, or an R2
+# team part file, only once BLOB_GRACE has passed since the index stopped
+# naming it. A page resolves a file through an index it read at most a minute
+# before (the reader's INDEX_TTL_MS, frontend/src/api/core/reader.ts), asked
+# with "no-cache" past a browser's copy, which Cloudflare's edge may serve up
+# to the max-age manifest.bin is written with (site_store.INDEX_CACHE, 60 s):
+# about two minutes in all. A browser keeps its own copy of the index for the
+# zone's Browser Cache TTL, which rewrites that max-age to 4 hours (seen Fri
+# 12-11); no page resolves a live season's file from that copy today, and the
+# grace covers it anyway, Cloudflare's minute added, twice over (8 h 2 min).
+# A test checks it against the header, the zone's TTL as the pages' fake data
+# address serves it, and the reader's TTL.
+INDEX_EDGE_S = int(site_store.INDEX_CACHE.split("max-age=")[1])
+INDEX_BROWSER_S = 14400
+BLOB_GRACE = timedelta(seconds=2 * (INDEX_EDGE_S + INDEX_BROWSER_S))
+# The collection's record, in the pipeline's store: the first run that saw
+# each file unnamed (epoch seconds). Counted from the file's creation instead,
+# the grace let a run delete a file the index had named for days and had
+# replaced minutes before (Tue 12-15).
+COLLECTION_RECORD = "state/blob_collection"
+COLLECTION_RECORD_SCHEMA = 1
+GC_BATCH_SIZE = 1000
+# Google deletes one object per request: parallel, as uploads are.
+GC_DELETE_WORKERS = 32
 
 
 def compress(data: Any) -> bytes:
@@ -653,16 +675,111 @@ def publish_team_artifacts(
     _publish(plan)
 
 
-def gc_versioned_blobs(
-    grace_hours: int = GC_GRACE_HOURS, dry_run: bool = False
-) -> Dict[str, Any]:
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _read_collection_record(bucket: Any, dry_run: bool) -> Tuple[Dict[str, int], int]:
+    """(the collection record's entries, its generation); ({}, 0) when it
+    does not exist, so every unnamed file's grace starts at this run. A read
+    that fails is recorded ``read-failed`` and raised: the run deletes
+    nothing. A record that cannot be parsed is the same failure, and is
+    replaced first by an empty one (not in a dry run), so the next run
+    starts every clock again (it never reads as "delete everything")."""
+    try:
+        live = bucket.get_blob(COLLECTION_RECORD)
+        raw = None if live is None else bucket.blob(COLLECTION_RECORD, generation=live.generation).download_as_bytes()
+    except Exception:
+        record("read-failed", COLLECTION_RECORD)
+        raise
+    if live is None or raw is None:
+        print(f"GC {VERSION_PREFIX}/: no collection record; every unnamed file's grace starts now")
+        return {}, 0
+    try:
+        body = orjson.loads(zlib.decompress(raw))
+        if body["schema"] != COLLECTION_RECORD_SCHEMA:
+            raise ValueError(f"collection record schema {body['schema']}")
+        entries = {str(k): int(v) for k, v in body["unnamed"].items()}
+    except Exception:
+        record("read-failed", COLLECTION_RECORD)
+        if not dry_run:
+            _write_collection_record(bucket, {}, live.generation)
+        raise
+    return entries, live.generation
+
+
+def _write_collection_record(bucket: Any, entries: Dict[str, int], generation: int) -> None:
+    """Write the record only if it is still the generation this run read (0:
+    absent). Another collection running at once wins or loses here, before
+    either deletes anything: the loser's write fails, recorded
+    ``write-failed``, and it deletes nothing."""
+    body = {"schema": COLLECTION_RECORD_SCHEMA, "unnamed": dict(sorted(entries.items()))}
+    blob = bucket.blob(COLLECTION_RECORD)
+    try:
+        blob.upload_from_string(
+            zlib.compress(orjson.dumps(body)),
+            "application/octet-stream",
+            if_generation_match=generation,
+        )
+    except Exception:
+        record("write-failed", COLLECTION_RECORD)
+        raise
+
+
+def unnamed_since(
+    listed: List[Tuple[str, Optional[datetime]]],
+    named: Set[str],
+    stored: Dict[str, int],
+    now: datetime,
+) -> Tuple[Dict[str, int], List[str]]:
+    """The collection rule. ``listed``: every file it may delete, with its
+    creation time; ``named``: what the index names; ``stored``: the record,
+    the first run that saw each file unnamed. Returns (the new record, the
+    files due for deletion).
+
+    A file the index names is never due and leaves the record. An unnamed
+    file is first seen now unless the record already holds it from a run
+    after its creation (a file written again since, because a publish named
+    it again, starts again). It is due once it was first seen BLOB_GRACE
+    ago; until then it stays in the record."""
+    record_out: Dict[str, int] = {}
+    due: List[str] = []
+    now_s = int(now.timestamp())
+    for key, created in listed:
+        if key in named:
+            continue
+        first = stored.get(key)
+        if first is None or created is None or created.timestamp() > first:
+            first = now_s
+        if now_s - first >= BLOB_GRACE.total_seconds():
+            due.append(key)
+        else:
+            record_out[key] = first
+    return record_out, due
+
+
+def _delete_listed(bucket: Any, name: str, generation: Optional[int]) -> Optional[str]:
+    """Delete the generation of ``name`` the collection listed; None when it
+    is gone, or was written again since (a publish named it again: the new
+    generation stays)."""
+    try:
+        bucket.blob(name, generation=generation).delete()
+    except NotFound:
+        return None
+    return name
+
+
+def gc_versioned_blobs(dry_run: bool = False, now: Optional[datetime] = None) -> Dict[str, Any]:
     """The nightly blob collection, inside its run (job-blob-collection):
     the TBA evidence of closed seasons in the private bucket (F2.5), then
-    the versioned objects and team part files no index names. Without a
-    readable manifest nothing is provably unreferenced: it deletes nothing
-    there and fails, recorded. It deletes only under ``v2/`` in Google's
-    storage, their R2 copies and R2's team part files: never ``icons/``,
-    ``hist/`` or a fixed-name file."""
+    the versioned objects and team part files the index has not named for
+    BLOB_GRACE (``unnamed_since``, its record ``COLLECTION_RECORD``).
+    Without a readable manifest nothing is provably unreferenced, and
+    without a readable record nothing is provably past its grace: it deletes
+    nothing there and fails, recorded. It deletes only under ``v2/`` in
+    Google's storage, their R2 copies and R2's team part files: never
+    ``icons/``, ``hist/`` or a fixed-name file. ``now``: the clock (tests)."""
+    now = now or _now()
     from src.data import trailing
 
     live = {constants.CURR_YEAR}
@@ -683,61 +800,68 @@ def gc_versioned_blobs(
         print(f"GC {VERSION_PREFIX}/: refused, no manifest")
         failures.current().fail("run-failed")
         return {"status": "refused", "reason": "no manifest"}
-    referenced = set(manifest.blobs.values())
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=grace_hours)
+    stored, generation = _read_collection_record(bucket, dry_run)
 
-    scanned = 0
-    kept = 0
-    named = 0
-    freed = 0
-    stale: List[Any] = []
-    for blob in bucket.list_blobs(prefix=f"{VERSION_PREFIX}/"):
-        scanned += 1
-        created = blob.time_created
-        if blob.name in referenced:
-            named += 1
-        if blob.name in referenced or (created is not None and created > cutoff):
-            kept += 1
-            continue
-        stale.append(blob)
-        freed += blob.size or 0
-    # The run line's figures; the backlog left falls as each batch goes, so
-    # a run stopped part way says how much it left.
-    failures.gauge("objects_listed", scanned)
-    failures.gauge("objects_referenced", named)
-    failures.gauge("objects_in_grace", kept - named)
-    failures.gauge("objects_stale", len(stale))
-    failures.gauge("bytes_freed", freed)
-    failures.gauge("backlog_left", len(stale))
-
-    if not dry_run:
-        for i in range(0, len(stale), GC_BATCH_SIZE):
-            batch = stale[i : i + GC_BATCH_SIZE]
-            bucket.delete_blobs(batch)
-            # The R2 copies go with them.
-            site_store.mirror_delete(
-                [b.name for b in batch if is_site_object(b.name)]
-            )
-            failures.count("objects_deleted", len(batch))
-            failures.gauge("backlog_left", len(stale) - i - len(batch))
-
-    # Team part files live only in R2: keep the ones the current index names.
+    # Named: every file the index names, and the team part files (R2 only)
+    # its manifest.bin names.
     _, parts = build_r2_index(manifest)
-    part_gc = site_store.gc_team_parts(set(parts), cutoff, dry_run)
-    failures.count("team_parts_deleted", 0 if dry_run else part_gc["deleted"])
+    named = set(manifest.blobs.values()) | set(parts)
+    listed = {b.name: b for b in bucket.list_blobs(prefix=f"{VERSION_PREFIX}/")}
+    part_files = site_store.list_team_parts()
+    entries, due = unnamed_since(
+        [(n, b.time_created) for n, b in listed.items()] + part_files, named, stored, now
+    )
+    due_blobs = [listed[k] for k in due if k in listed]
+    due_parts = [k for k in due if k not in listed]
+    freed = sum(b.size or 0 for b in due_blobs)
+    # The run line's figures, of the versioned objects (the team part files
+    # are team_parts_deleted): listed, named by the index, unnamed and still
+    # in their grace (in the record), due for deletion. The backlog left
+    # falls as each batch goes, so a run stopped part way says how much it
+    # left.
+    failures.gauge("objects_listed", len(listed))
+    failures.gauge("objects_referenced", sum(1 for n in listed if n in named))
+    failures.gauge("objects_in_grace", sum(1 for n in entries if n in listed))
+    failures.gauge("objects_stale", len(due_blobs))
+    failures.gauge("bytes_freed", freed)
+    failures.gauge("backlog_left", len(due_blobs))
+
+    deleted: List[str] = []
+    if dry_run:
+        deleted = [b.name for b in due_blobs]
+    else:
+        # The record first: a collection running at once loses here and
+        # deletes nothing; a run that stops while deleting leaves files the
+        # record no longer holds, whose grace the next run starts again.
+        _write_collection_record(bucket, entries, generation)
+        with ThreadPoolExecutor(max_workers=GC_DELETE_WORKERS) as executor:
+            for i in range(0, len(due_blobs), GC_BATCH_SIZE):
+                batch = due_blobs[i : i + GC_BATCH_SIZE]
+                gone = [
+                    n
+                    for n in executor.map(lambda b: _delete_listed(bucket, b.name, b.generation), batch)
+                    if n is not None
+                ]
+                # The R2 copies of what Google deleted go with them.
+                site_store.mirror_delete([n for n in gone if is_site_object(n)])
+                deleted.extend(gone)
+                failures.count("objects_deleted", len(gone))
+                failures.gauge("backlog_left", len(due_blobs) - i - len(batch))
+        site_store.delete_team_parts(due_parts)
+        failures.count("team_parts_deleted", len(due_parts))
 
     print(
-        f"GC {VERSION_PREFIX}/: scanned {scanned}, kept {kept}, "
-        f"deleted {len(stale)}{' (dry run)' if dry_run else ''}, freed {freed} bytes; "
-        f"R2 team parts scanned {part_gc['scanned']}, deleted {part_gc['deleted']}"
+        f"GC {VERSION_PREFIX}/: scanned {len(listed)}, unnamed within the grace {len(entries)}, "
+        f"deleted {len(deleted)}{' (dry run)' if dry_run else ''}, freed {freed} bytes; "
+        f"R2 team parts scanned {len(part_files)}, deleted {len(due_parts)}"
     )
     return {
-        "scanned": scanned,
-        "kept": kept,
-        "deleted": len(stale),
+        "scanned": len(listed),
+        "kept": len(listed) - len(deleted),
+        "deleted": len(deleted),
         "bytes_freed": freed,
         "dry_run": dry_run,
-        "team_parts_deleted": part_gc["deleted"],
+        "team_parts_deleted": len(due_parts),
         "evidence_deleted": evidence["deleted"],
     }
 

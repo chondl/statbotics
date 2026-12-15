@@ -400,9 +400,18 @@ the point it is written there (`backend/src/google/site_store.py`):
   number; R2 only), then `manifest.bin` (schema 2, `max-age=60`), then the
   live copies it changes (below);
 - only versioned objects are written: no unversioned copy of a logical path;
-- garbage collection deletes the R2 copies of what it deletes in Google's
-  storage, and R2 team parts no longer named and older than 48 hours; it
-  deletes nothing under `icons/`.
+- the nightly blob collection (`/v3/data/gc_blobs`) deletes a `v2/` file in
+  Google's storage with its R2 copy, and an R2 team part file, only once the
+  index has not named it for 8 hours 2 minutes (`BLOB_GRACE`), counted from
+  the first run that saw it unnamed, which its record `state/blob_collection`
+  keeps. A page resolves a file through an index at most about two minutes
+  old (Cloudflare's minute, then the page's); the grace also covers a
+  browser's own 4-hour copy of the index, twice over. A file written again
+  (a publish named it again) starts its grace again, and a generation
+  written during the run is not deleted. Without a readable record the run
+  deletes nothing and fails (`read-failed`), and the next run starts every
+  file's grace again; without any record (the first run) every grace starts
+  then. It deletes nothing under `icons/` or `hist/`.
 
 **A cycle stops when a store fails** (requirements F1). A store call that
 still fails after its retries (the R2 client makes five tries; a read of the
