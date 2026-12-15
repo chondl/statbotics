@@ -790,7 +790,7 @@ list in order.
 - **The owner, once, before the seeing ship:** create a Sentry organisation on the free plan
   and one token for it, and put the token in the Keychain as `SENTRY_AUTH_TOKEN`. The
   container cannot write to the Keychain, so this is the one command the owner runs:
-  `make secret-set SCOPE=statbotics NAME=SENTRY_AUTH_TOKEN` in `~/agents/control`.
+  `make secret-set SCOPE=popcornpenguins NAME=SENTRY_AUTH_TOKEN` in `~/agents/control`.
 - **The coordinator, before the seeing ship:**
   - runs `make sentry-setup` (F13.10) and checks the two addresses for reports into the rig's
     settings;

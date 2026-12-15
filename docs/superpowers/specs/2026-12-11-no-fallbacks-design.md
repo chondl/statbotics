@@ -48,7 +48,7 @@ in the Cloudflare storage the mirror already uses, whose size has not been coste
    [degradations kept on purpose](#degradations-you-are-deciding-to-keep).
 2. **Create a Sentry account on the free plan, make one personal token, and put it in the
    Keychain** as `SENTRY_AUTH_TOKEN`. The agent cannot write to your Keychain, so this is the
-   one command you run: `make secret-set SCOPE=statbotics NAME=SENTRY_AUTH_TOKEN` in
+   one command you run: `make secret-set SCOPE=popcornpenguins NAME=SENTRY_AUTH_TOKEN` in
    `~/agents/control`. Then start a new agent session, because a session reads its secrets
    when it starts. The agent tells you which rights the token lacks, if any.
 
