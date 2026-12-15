@@ -485,6 +485,27 @@ the real files (R4.11).
 | `records/2026/regions` | about 9 KB | none |
 | `records/all/teams` | 150–365 KB | about 150 KB |
 
+## The team boards' files are split in two (binding; overrides sections 2, 3 and 6)
+
+Measured on real 2026 data, the team boards' file holding every qualifying team weighs
+402 KB, and All time's about 434 KB. A team board's default view must not read that. So
+each is two files of the same shape:
+
+| File | Holds | Read when |
+|---|---|---|
+| `records/{year}/teams` | the first 30 team numbers of every `orders[board][variant]`, and in `teams` only the TeamRows those lists name | a team board with no `country`, `state` or `district` set |
+| `records/{year}/teams_full` | every qualifying team, as section 2 describes `records/{year}/teams` | a team board with `country`, `state` or `district` set |
+| `records/all/teams` | the same cut of the All time boards | `year=all`, no region set |
+| `records/all/teams_full` | every qualifying team of the All time boards | `year=all`, a region set |
+
+- Both files of a pair carry `counts`: `{board: {variant: n}}`, the number of qualifying
+  teams of each variant, so the page writes "Showing 30 of 2,909" from either file.
+- Everything else (`year`, `breakdown`, `played`, `unsettled`, `percentiles`,
+  `event_names` cut to the rows held) is as section 2. The `_full` files take the same
+  freshness, address rule and year-from-path rule; `records/all/teams_full` has no year.
+- The declared list gains both `_full` paths beside the five of section 2.
+- A view never reads both files of a pair.
+
 ## Choices made here
 
 - Keys for the 13 new boards as in section 1 (`upsets`, `blowouts`, `closest_playoff` from the implementer note).
