@@ -2,11 +2,6 @@ from typing import Dict, List, Set
 
 from src.types.enums import EventType
 
-# DEV SETUP
-
-AUTH_KEY = "XeUIxlvO4CPc44NlLE3ncevDg7bAhp6CRy6zC9M2aQb2zGfys0M30eKwavFJSEJr"
-
-
 # GEOGRAPHY
 
 USA_MAPPING: Dict[str, str] = {
@@ -145,3 +140,8 @@ EVENT_TYPE_OVERRIDES: Dict[str, EventType] = {
     "2026isde2": EventType.OFFSEASON,
     "2026iscmp": EventType.OFFSEASON,
 }
+
+# The event correction table: corrections to TBA's event data, by event key.
+# "timezone" replaces TBA's time zone (an IANA name) at the next cycle, for an
+# event whose zone fails the health check (requirements F6.4).
+EVENT_CORRECTIONS: Dict[str, Dict[str, str]] = {}

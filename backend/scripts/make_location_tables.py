@@ -22,6 +22,11 @@ Sources (no FIRST key; The Blue Alliance needs TBA_AUTH_KEY in the environment):
   FIRST's team search (teams registered in that city) and, failing that, in
   FIRST's event search (any program's events in that city). A championship or
   district championship division takes its parent event's place.
+- The Blue Alliance's /district/{year}ca/teams: the California district's
+  teams. A team FIRST has no address for is placed by the city TBA gives for
+  it, by the rule that places an event's city: the half of FIRST's teams
+  registered in that city. A team neither places raises Unplaced, naming it,
+  and nothing is written.
 - The Census Bureau's 2020 ZCTA-to-county table, California rows, checked in
   at backend/scripts/data/ca_zcta_2020.csv (see make_ca_zcta_table.py).
 
@@ -114,12 +119,19 @@ TBA_FIELDS = [
     "parent_event_key",
 ]
 
+TBA_TEAM_FIELDS = ["key", "team_number", "city", "state_prov", "country"]
+
 SEARCH_SIZE = 5000
 CITY_SEARCH_SIZE = 200
 
 
 class ShapeError(Exception):
     """An answer is not shaped as this script knows. Nothing is written."""
+
+
+class Unplaced(Exception):
+    """A California team neither FIRST's address nor TBA's city places.
+    Nothing is written."""
 
 
 # ---------------------------------------------------------------- shapes
@@ -208,6 +220,23 @@ def check_tba_events(answer: Any) -> List[Dict[str, Any]]:
         _check_type(f"tba[{i}].key", e["key"], (str,))
         _check_type(f"tba[{i}].event_type", e["event_type"], (int,))
     return answer
+
+
+def check_tba_teams(answer: Any) -> List[Dict[str, Any]]:
+    _check_type("tba teams", answer, (list,))
+    if not answer:
+        raise ShapeError("tba teams: no team")
+    for i, t in enumerate(answer):
+        _check_type(f"tba teams[{i}]", t, (dict,))
+        missing = [f for f in TBA_TEAM_FIELDS if f not in t]
+        if missing:
+            raise ShapeError(f"tba teams[{i}]: missing {missing}")
+        _check_type(f"tba teams[{i}].team_number", t["team_number"], (int,))
+    return answer
+
+
+def trim_tba_team(t: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: t.get(k) for k in TBA_TEAM_FIELDS}
 
 
 def trim_tba_event(e: Dict[str, Any]) -> Dict[str, Any]:
@@ -371,6 +400,32 @@ def place_city(
     return None
 
 
+def _team_state(t: Dict[str, Any]) -> Optional[str]:
+    """TBA spells a state out ("California"); FIRST's search abbreviates it."""
+    state = t.get("state_prov")
+    return "CA" if state in ("California", "CA") else state
+
+
+def place_team_city(
+    answers: Dict[str, Any], t: Dict[str, Any], year: int, zcta: Zcta
+) -> Optional[str]:
+    """The half of the FIRST teams (then events) registered in the city TBA
+    gives for a team, as an event's city is placed; None when unknown."""
+    if not clean_city(t.get("city")):
+        return None
+    point = place_city(answers, t["city"], _team_state(t), t.get("country"), year)
+    return place_half(zcta, None, point)
+
+
+def first_addressed(teams_answer: Any, year: int) -> Dict[int, bool]:
+    """FIRST's California teams, each with whether FIRST gives an address
+    (a postal code or a point)."""
+    return {
+        d["team_number_yearly"]: bool(d["team_postalcode"]) or first_point(d) is not None
+        for d in check_teams(teams_answer, year)
+    }
+
+
 def needs_city(e: Dict[str, Any], first_codes: Dict[str, Dict[str, Any]]) -> bool:
     """FIRST does not list the event, or lists it without a point."""
     doc = _first_match(e, first_codes)
@@ -397,22 +452,35 @@ def build_table(
     tba_events: Any,
     city_answers: Dict[str, Any],
     zcta: Zcta,
+    tba_teams: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
+    """The season's table. ``tba_teams`` is TBA's California district team
+    list; it is None only for an evidence set recorded before the builder
+    read it (see read_evidence)."""
     teams = check_teams(teams_answer, year)
     first_events = check_events(events_answer, year)
     events = [trim_tba_event(e) for e in check_tba_events(tba_events)]
     first_codes = {d["event_code"].lower(): d for d in first_events}
 
-    team_halves: Dict[str, str] = {}
-    unplaced: List[str] = []
-    for d in sorted(teams, key=lambda d: d["team_number_yearly"]):
-        half = place_half(zcta, d["team_postalcode"], first_point(d))
-        if half is None:
-            unplaced.append(str(d["team_number_yearly"]))
-        else:
-            team_halves[str(d["team_number_yearly"])] = half
+    halves: Dict[int, Optional[str]] = {}
+    for d in teams:
+        halves[d["team_number_yearly"]] = place_half(
+            zcta, d["team_postalcode"], first_point(d)
+        )
+    # A team FIRST has no address for is placed by the city TBA gives for it,
+    # by the rule that places an event's city (F11.1).
+    for t in check_tba_teams(tba_teams) if tba_teams is not None else []:
+        if halves.get(t["team_number"]) is None:
+            halves[t["team_number"]] = place_team_city(city_answers, t, year, zcta)
+    unplaced = sorted(n for n, half in halves.items() if half is None)
     if unplaced:
-        print(f"WARNING: {year} California teams not placed: {','.join(unplaced)}")
+        raise Unplaced(
+            f"{year} California teams placed neither by FIRST's address nor by "
+            f"TBA's city: {','.join(str(n) for n in unplaced)}"
+        )
+    team_halves: Dict[str, str] = {
+        str(n): half for n, half in sorted(halves.items()) if half is not None
+    }
 
     by_key = {e["key"]: e for e in events}
     places: Dict[str, Dict[str, Any]] = {}
@@ -487,18 +555,29 @@ def first_search(index: str, query: str, size: int, fields: List[str]) -> Any:
     return _get_json(f"{FIRST_SEARCH.format(index=index)}?{params}", {})
 
 
-def tba_events(year: int) -> Any:
-    key = os.environ.get("TBA_AUTH_KEY")
-    if not key:
+def _tba_get(path: str) -> Any:
+    if "TBA_AUTH_KEY" not in os.environ or not os.environ["TBA_AUTH_KEY"]:
         raise SystemExit("TBA_AUTH_KEY is not set in the environment")
-    return _get_json(f"{TBA_API}events/{year}", {"X-TBA-Auth-Key": key})
+    return _get_json(f"{TBA_API}{path}", {"X-TBA-Auth-Key": os.environ["TBA_AUTH_KEY"]})
+
+
+def tba_events(year: int) -> Any:
+    return _tba_get(f"events/{year}")
+
+
+def tba_ca_teams(year: int) -> Any:
+    """TBA's California district teams of the season."""
+    return _tba_get(f"district/{year}ca/teams")
 
 
 Fetch = Callable[[str, str, int, List[str]], Any]
 
 
 def fetch_evidence(
-    year: int, search: Fetch = first_search, tba: Callable[[int], Any] = tba_events
+    year: int,
+    search: Fetch = first_search,
+    tba: Callable[[int], Any] = tba_events,
+    tba_teams: Callable[[int], Any] = tba_ca_teams,
 ) -> Dict[str, Any]:
     """Fetch every answer the table needs, as the evidence files hold them."""
     teams_q = f"profile_year:{year} AND team_type:FRC AND team_stateprov:CA"
@@ -537,16 +616,40 @@ def fetch_evidence(
             answers[queries["events"]] = search(
                 "events", queries["events"], CITY_SEARCH_SIZE, CITY_EVENT_FIELDS
             )
+
+    team_answer = [trim_tba_team(t) for t in check_tba_teams(tba_teams(year))]
+    team_doc = {
+        "fetched_at": _now(),
+        "request": f"/district/{year}ca/teams (fields kept: {', '.join(TBA_TEAM_FIELDS)})",
+        "answer": team_answer,
+    }
+    addressed = first_addressed(teams["answer"], year)
+    for t in team_answer:
+        if addressed.get(t["team_number"]) or not clean_city(t.get("city")):
+            continue
+        queries = city_queries(year, t["city"], t.get("country"))
+        if queries["teams"] not in answers:
+            answers[queries["teams"]] = search(
+                "teams", queries["teams"], CITY_SEARCH_SIZE, CITY_TEAM_FIELDS
+            )
+        found = place_city(answers, t["city"], _team_state(t), t.get("country"), year)
+        if found is None and queries["events"] not in answers:
+            answers[queries["events"]] = search(
+                "events", queries["events"], CITY_SEARCH_SIZE, CITY_EVENT_FIELDS
+            )
+
     cities = {"fetched_at": _now(), "answers": answers}
     return {
         "teams-search.json": teams,
         "events-search.json": events,
         "tba-events.json": tba_doc,
         "cities-search.json": cities,
+        TBA_TEAMS_FILE: team_doc,
     }
 
 
 def table_from_evidence(year: int, evidence: Dict[str, Any], zcta: Zcta) -> Dict[str, Any]:
+    team_doc = evidence[TBA_TEAMS_FILE] if TBA_TEAMS_FILE in evidence else None
     return build_table(
         year,
         evidence["teams-search.json"]["answer"],
@@ -554,6 +657,7 @@ def table_from_evidence(year: int, evidence: Dict[str, Any], zcta: Zcta) -> Dict
         evidence["tba-events.json"]["answer"],
         evidence["cities-search.json"]["answers"],
         zcta,
+        None if team_doc is None else team_doc["answer"],
     )
 
 
@@ -561,14 +665,18 @@ def evidence_dir(tables_dir: Path, year: int) -> Path:
     return tables_dir / "evidence" / str(year)
 
 
+# TBA's California district team list, read since F11.1. An evidence set
+# recorded before then lacks it, and its remake places FIRST's teams only, as
+# the builder that recorded it did; every fetch writes it.
+TBA_TEAMS_FILE = "tba-teams.json"
+
+
 def read_evidence(tables_dir: Path, year: int) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
-    for name in (
-        "teams-search.json",
-        "events-search.json",
-        "tba-events.json",
-        "cities-search.json",
-    ):
+    names = ["teams-search.json", "events-search.json", "tba-events.json", "cities-search.json"]
+    if (evidence_dir(tables_dir, year) / TBA_TEAMS_FILE).exists():
+        names.append(TBA_TEAMS_FILE)
+    for name in names:
         with open(evidence_dir(tables_dir, year) / name, encoding="utf-8") as f:
             out[name] = json.load(f)
     return out

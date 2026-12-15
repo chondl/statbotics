@@ -1,11 +1,34 @@
-import os
-from typing import Any, Optional, Tuple, Union
+"""The one place the server reaches The Blue Alliance, and how its answers
+are read (requirements F2).
 
+Every answer is read for what it says. ``read_answer`` turns one HTTP answer
+into data, a 304 (``True``), "no such thing" (``False``: a 404) or one of the
+``TBAFault`` kinds below, raised:
+
+| Answer | Fault | Recorded as |
+|---|---|---|
+| 5xx, a timeout, no answer | ``TBAUnavailable`` | note ``tba-unavailable`` |
+| 429 | ``TBALimited`` | note ``tba-limited`` |
+| 401, 403 | ``TBARejected`` | failure ``tba-rejected`` |
+| anything else it cannot read | ``TBAUnreadable`` | failure ``tba-unreadable``, kept as evidence |
+
+The caller decides what an unanswered read means for its decision (F2.1: the
+decision stays as it was); ``record`` writes the fault to the failure record
+of the run in progress, and ``answered`` does both for a read whose decision
+can wait.
+"""
+
+import json
+import os
+import re
+from typing import Any, Callable, Optional, Tuple, TypeVar, Union
+
+import requests
 from requests import Session
 
-from src import settings
+from src import failures, settings
 from src.tba import cache as tba_cache
-from src.tba.constants import AUTH_KEY
+from src.tba import evidence
 from src.tba.utils import dump_cache, load_cache
 
 read_prefix = "https://www.thebluealliance.com/api/v3/"
@@ -13,12 +36,101 @@ read_prefix = "https://www.thebluealliance.com/api/v3/"
 # Local pickle-cache root. Resolved once at import; override via TBA_CACHE_DIR.
 TBA_CACHE_DIR = settings.tunable("TBA_CACHE_DIR")
 
-# TBA_AUTH_KEY (from Secret Manager on staging) overrides the hardcoded public
-# key, keeping the real key out of source. Falls back to AUTH_KEY when unset.
+# Seconds a request waits for TBA's answer; past it the read is an outage.
+TIMEOUT_S = 30.0
+
+# The key is the setting TBA_AUTH_KEY only; no key is written in the source.
 session = Session()
 session.headers.update(
-    {"X-TBA-Auth-Key": settings.required("TBA_AUTH_KEY") or AUTH_KEY, "X-TBA-Auth-Id": ""}
+    {"X-TBA-Auth-Key": settings.required("TBA_AUTH_KEY"), "X-TBA-Auth-Id": ""}
 )
+
+_SUBJECT_EVENT = re.compile(r"\d{4}[a-z0-9]+")
+_SUBJECT_YEAR = re.compile(r"\d{4}")
+
+
+def subject_of(path: str) -> Optional[str]:
+    """The failure record's subject for a TBA path: its first event key
+    (``event/2026casf/matches`` -> ``2026casf``), else its first season
+    (``events/2027`` -> ``2027``), else None."""
+    segments = path.strip("/").split("/")
+    for segment in segments:
+        if _SUBJECT_EVENT.fullmatch(segment) and not segment.isdigit():
+            return segment
+    for segment in segments:
+        if _SUBJECT_YEAR.fullmatch(segment):
+            return segment
+    return None
+
+
+class TBAFault(Exception):
+    """TBA's answer to one path when it is neither data, a 304 nor "no such
+    thing". ``kind`` is the failure record's kind."""
+
+    kind = ""
+
+    def __init__(
+        self,
+        path: str,
+        status: Optional[int],
+        raw: bytes = b"",
+        headers: Optional[Any] = None,
+    ) -> None:
+        super().__init__(f"TBA answered {status or 'nothing'} for {path}")
+        self.path = path
+        self.status = status
+        self.raw = raw
+        self.headers = evidence.answer_headers(headers)
+
+    @property
+    def subject(self) -> Optional[str]:
+        return subject_of(self.path)
+
+
+class TBAUnavailable(TBAFault):
+    kind = "tba-unavailable"
+
+
+class TBALimited(TBAFault):
+    kind = "tba-limited"
+
+
+class TBARejected(TBAFault):
+    kind = "tba-rejected"
+
+    @property
+    def subject(self) -> Optional[str]:
+        return None  # the key is refused, not one event
+
+
+class TBAUnreadable(TBAFault):
+    kind = "tba-unreadable"
+
+
+def read_answer(
+    url: str, response: Any, etag: Optional[str] = None
+) -> Tuple[Union[Any, bool], Optional[str]]:
+    """One HTTP answer, read for what it says: ``(data, etag)``, ``(True,
+    etag)`` for a 304 to a conditional request, ``(False, None)`` for a 404;
+    any other answer raises its ``TBAFault``."""
+    status = response.status_code
+    if status == 304 and etag is not None:
+        return True, etag
+    if status == 200:
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise TBAUnreadable(url, status, response.content, response.headers) from e
+        return data, response.headers.get("ETag")
+    if status == 404:
+        return False, None
+    if status in (401, 403):
+        raise TBARejected(url, status)
+    if status == 429:
+        raise TBALimited(url, status)
+    if status >= 500:
+        raise TBAUnavailable(url, status)
+    raise TBAUnreadable(url, status, response.content, response.headers)
 
 
 def _get_tba(
@@ -28,12 +140,90 @@ def _get_tba(
     # session headers for this call only, so the shared session is never
     # left carrying a stale If-None-Match.
     headers = {} if etag is None else {"If-None-Match": etag}
-    response = session.get(read_prefix + url, headers=headers)
-    if etag is not None and response.status_code == 304:
-        return True, etag
-    if response.status_code == 200:
-        return response.json(), response.headers.get("ETag")
-    return False, None
+    try:
+        response = session.get(read_prefix + url, headers=headers, timeout=TIMEOUT_S)
+    except requests.RequestException as e:
+        raise TBAUnavailable(url, None) from e
+    return read_answer(url, response, etag)
+
+
+def record(fault: TBAFault) -> None:
+    """Write a fault to the failure record of the run in progress: a note
+    for an outage or a 429, a failure otherwise; an unreadable answer is
+    also kept as evidence (F2.5)."""
+    run = failures.current()
+    if fault.kind in failures.KINDS_NOTE:
+        run.note(fault.kind, fault.subject)
+        return
+    run.fail(fault.kind, fault.subject)
+    if isinstance(fault, TBAUnreadable):
+        evidence.keep(fault.path, fault.status, fault.raw, fault.headers, fault.subject)
+
+
+def unreadable(path: str, data: Any) -> None:
+    """A part of a readable answer that the code cannot read (a match or a
+    ranking row, F2.3): a failure naming the event, and the answer kept as
+    evidence. The caller leaves that part out."""
+    subject = subject_of(path)
+    failures.current().fail("tba-unreadable", subject)
+    raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    evidence.keep(path, 200, raw, None, subject)
+
+
+def open_run() -> Optional[failures.Run]:
+    """The run in progress, or None outside one: a script, or a test of a
+    reader alone, records nothing, so it has nothing to clear."""
+    try:
+        return failures.current()
+    except RuntimeError:
+        return None
+
+
+def readable(path: str) -> None:
+    """A whole answer for an event was read: its ``tba-unreadable`` failure
+    clears (F2.3)."""
+    clear_unreadable(subject_of(path))
+
+
+def clear_unreadable(subject: Optional[str]) -> None:
+    """Clear an event's ``tba-unreadable`` failure in the run in progress."""
+    run = open_run()
+    if run is not None:
+        run.clear("tba-unreadable", subject)
+
+
+class Unanswered:
+    """What ``answered`` gives when TBA did not answer readably. Test with
+    ``isinstance(x, tba_main.Unanswered)``, read from the module at the call."""
+
+    def __repr__(self) -> str:
+        return "UNANSWERED"
+
+
+UNANSWERED = Unanswered()
+
+T = TypeVar("T")
+
+
+def answered(read: Callable[[], T]) -> Union[T, Unanswered]:
+    """``read()``, or ``UNANSWERED`` when TBA did not answer it readably; the
+    fault is recorded in the run in progress. The caller keeps the decision
+    the read would have informed as it was (F2.1)."""
+    try:
+        return read()
+    except TBAFault as fault:
+        record(fault)
+        return UNANSWERED
+
+
+def recorded(read: Callable[[], T]) -> T:
+    """``read()``; a fault is recorded in the run in progress, then raised:
+    for a read with nothing stored to keep (a full cycle builds from TBA)."""
+    try:
+        return read()
+    except TBAFault as fault:
+        record(fault)
+        raise
 
 
 def get_tba(
@@ -62,9 +252,10 @@ def get_tba(
         send_etag = tba_cache.stored_etag(url)
         from_manifest = send_etag is not None
 
+    # A fault raises here, leaving the pickle and the manifest as they were.
     data, new_etag = _get_tba(url, send_etag)
 
-    # Either Etag (304) or Invalid
+    # Either Etag (304) or no such thing (404)
     if type(data) is bool:
         if data is True:
             tba_cache.record_not_modified(url, new_etag)
