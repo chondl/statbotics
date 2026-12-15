@@ -76,6 +76,7 @@ FIGURES: Dict[str, Figure] = {
     "paths_checked": Figure(COUNT, "TBA paths of the season revalidated"),
     "paths_changed": Figure(COUNT, "paths TBA answered with new data"),
     "paths_unanswered": Figure(COUNT, "paths TBA did not answer readably"),
+    "paths_gone": Figure(COUNT, "paths the mirror holds that TBA answered 404 for (tba-gone)"),
     # The team refresh (src/data/main.py).
     "teams_read": Figure(GAUGE, "teams TBA listed"),
     "teams_changed": Figure(GAUGE, "teams with a changed field, republished"),
@@ -101,7 +102,7 @@ SOURCE_FIGURES: Dict[str, Tuple[str, ...]] = {
         "objects_listed", "objects_referenced", "objects_in_grace", "objects_stale",
         "objects_deleted", "backlog_left", "bytes_freed", "team_parts_deleted", "evidence_deleted",
     ),
-    "job-tba-sweep": ("paths_checked", "paths_changed", "paths_unanswered", *_TBA),
+    "job-tba-sweep": ("paths_checked", "paths_changed", "paths_unanswered", "paths_gone", *_TBA),
     "job-team-refresh": ("teams_read", "teams_changed", *_TBA, "files_written", "bytes_written"),
     "job-icon-update": (
         "avatars_read", "avatar_paths_failed", "icon_files_written", "icon_sheets_written",

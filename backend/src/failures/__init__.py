@@ -47,6 +47,7 @@ KINDS_FAILURE = (
     "health-check-failed",
     "tba-rejected",
     "tba-unreadable",
+    "tba-gone",
     "run-failed",
 )
 KINDS_NOTE = (
@@ -80,6 +81,11 @@ TITLES = {
     "health-check-failed": ("Health check failed", "{}", "a check failed"),
     "tba-rejected": ("TBA refused the mirror's key", "reading {}", "reading TBA"),
     "tba-unreadable": ("TBA answer not readable", "{}", "an answer"),
+    "tba-gone": (
+        "TBA no longer has it",
+        "404 for {}; the stored answer stays",
+        "404 for a path the mirror holds; the stored answer stays",
+    ),
     "run-failed": ("Update stopped", "an error no code caught, {}", "an error no code caught"),
 }
 # The first thing to do, where it is known: the report's second line.
@@ -195,7 +201,12 @@ def trigger_of(headers: Dict[str, str]) -> str:
 
 
 # A failure that stays until it is cleared, whatever its source's window.
-UNTIL_CLEARED = ("render-failed",)
+UNTIL_CLEARED = ("render-failed", "tba-gone")
+# A failure that names a path and clears by its own rule, not with its
+# season: it does not stop the run's season counting as successful, so it
+# holds no season-named failure of its source standing with it. ``tba-gone``
+# recurs at every visit of its season until it clears.
+NOT_THE_SEASON = ("tba-gone",)
 # How long a stored failure, and an entry of ``_alerted.json``, is kept after
 # it was last seen, beyond its visibility: longer than any gap between two
 # runs of a source (daily jobs, hourly probes, cycles hours apart), so a
@@ -534,6 +545,8 @@ class Run:
         self.long = long
         self.season = season
         self.failed = False
+        # Whether the run's season failed: any failure but NOT_THE_SEASON's.
+        self.season_failed = False
         self.started = iso(now())
         self.failures: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
         self.notes: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
@@ -684,6 +697,8 @@ class Run:
         self._add(self.failures, kind, subject)
         self.cleared.discard((kind, subject))
         self.failed = True
+        if kind not in NOT_THE_SEASON:
+            self.season_failed = True
         self._report(kind, subject, sys.exc_info()[1])
 
     def note(self, kind: str, subject: Optional[str] = None) -> None:
@@ -807,6 +822,7 @@ class Run:
         _observe(self.source, "fail", "run-failed", subject)
         self._add(self.failures, "run-failed", subject)
         self.failed = True
+        self.season_failed = True
         if self._repeat("run-failed", subject) or self._limit():
             sentry.mark_reported(exc)
             message = f"{self.source}: run-failed" + ("" if subject is None else f" {subject}")
@@ -848,7 +864,7 @@ class Run:
                 seen[season] = _later(seen.get(season), when)
         if normal:
             obj["last_finished"] = _later(obj["last_finished"], t)
-            if self.season is not None and not self.failed:
+            if self.season is not None and not self.season_failed:
                 obj.setdefault("last_ok_by_season", {})[str(self.season)] = t
         if self.outcome is not None:
             last = obj.get("last_run")

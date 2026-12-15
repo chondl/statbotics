@@ -383,7 +383,7 @@ def test_the_sweep_counts_the_paths_it_revalidated(client, gcs, run_lines, clock
     assert client.get("/v3/data/revalidate_tba").status_code == 200
     a = run_lines[-1]["attributes"]
     assert a["season"] == 2019
-    assert (a["paths_changed"], a["paths_unanswered"]) == (1, 0)
+    assert (a["paths_changed"], a["paths_unanswered"], a["paths_gone"]) == (1, 0, 0)
     assert a["paths_checked"] == len(tba_cache.manifest_paths("2019"))
     assert run_lines[-1]["body"].startswith("job-tba-sweep finished in 0 s: season 2019: ")
 

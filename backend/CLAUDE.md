@@ -307,6 +307,8 @@ and does not advance a year epoch.
 ## TBA API (`src/tba/`)
 
 - `main.py` — `get_tba()` wraps TBA HTTP calls with etag support and a local pickle cache (`cache/` dir). Every answer is read for what it says (`read_answer`): data, a 304, "no such thing" (a 404), or a fault raised — `TBAUnavailable` (5xx, a timeout, no answer: note `tba-unavailable`), `TBALimited` (429: note `tba-limited`), `TBARejected` (401, 403: failure `tba-rejected`), `TBAUnreadable` (anything else: failure `tba-unreadable`). A read that is not answered leaves its decision as it was (the previous inclusion, the stored rankings or alliances); `record` writes the fault to the run in progress and `answered` does both. A readable answer clears its event's `tba-unreadable`.
+- **No error answer from TBA removes stored or published data** (owner, Tue 2026-12-15). A 404 for a path the mirror holds (its pickle exists) is not "no such thing": `get_tba` serves the stored answer as unchanged and `gone` records the failure `tba-gone` naming the path, which stands (one Sentry error, then log lines) until TBA answers the path again (`answered_again`, at that source's next read) or a person adds it to `src/tba/settled_paths.json` (path, date decided, why) and ships; a settled path's 404 is no failure and the sweep no longer asks it. A first 404 for a path never held stays "no such thing". `tba-gone` does not make its run's season fail (`failures.NOT_THE_SEASON`). Steps for the owner: [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
+- **The daily sweep** (`src/data/sweep.py`) reads every answer through these types: an outage or a 429 is a note naming the season, a 401 or 403 is `tba-rejected` naming the season and ends the visit, an unreadable answer is recorded by `record` (evidence kept), a 404 for a held path is `tba-gone`; in each case the path's pickle and etag stay, so the next visit of the season asks again. A run that recorded a failure answers 500; notes alone answer 200 (`unanswered` and `gone` list the paths).
 - `evidence.py` — an unreadable answer is kept in the private bucket as `evidence/tba/{day}/{path}.{sha256 first 12}.json` (status, body, four headers, never the request's); a body that is not JSON or is over 1 MB is not kept (note `evidence-refused`). The blob collection deletes evidence of a closed season.
 - `read_tba.py` — higher-level functions that call `get_tba()` and return typed objects.
 - `breakdown.py` — game-specific score breakdown parsing (see above).
@@ -568,7 +570,8 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   entry of `_alerted.json`, is kept for `RETAIN` (7 days) after it was last
   seen, beyond its visibility, so a fault met only at the hourly probe or
   once a cycle is still one Sentry error; the failure check and `/info`
-  judge by visibility alone. `render-failed` stays recorded per file, but the
+  judge by visibility alone. `render-failed` and `tba-gone` stand until
+  cleared, whatever the source's window. `render-failed` stays recorded per file, but the
   new ones of one run are one Sentry error per fault (error type and the line
   it was raised at), sent at the run's end with their count and five sample
   paths; each file is a log line. One run sends at most
@@ -651,7 +654,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   | `tick` | `probes`, `probes_changed`, `scheduled`, `idle`, `live_copied`, `live_deleted` |
   | cycles | `full`, `events`, `matches`, `files_built`, `files_unchanged`, `files_written`, `bytes_written`, `index_entries`, `snapshot_bytes`, `health_checks`, `health_checks_failed`, `live_copied`, `live_deleted` |
   | `job-blob-collection` | `objects_listed`, `objects_referenced`, `objects_in_grace`, `objects_stale`, `objects_deleted`, `backlog_left`, `bytes_freed`, `team_parts_deleted`, `evidence_deleted` |
-  | `job-tba-sweep` | `paths_checked`, `paths_changed`, `paths_unanswered` |
+  | `job-tba-sweep` | `paths_checked`, `paths_changed`, `paths_unanswered`, `paths_gone` |
   | `job-team-refresh` | `teams_read`, `teams_changed`, `files_written`, `bytes_written` |
   | `job-icon-update` | `avatars_read`, `avatar_paths_failed`, `icon_files_written`, `icon_sheets_written`, `icon_sheets_deleted` |
   | `job-reprocess` | `events`, `matches`, `files_built`, `files_written`, `bytes_written`, `health_checks`, `health_checks_failed` |

@@ -73,8 +73,8 @@ carried too: a sweep that reprocesses a season carries the reprocess's files.
 |---|---|
 | `tick` | `probes`, `probes_changed` (seasons probed at TBA, and those with new data), `scheduled` (cycles and chains it started), `idle` (1 when nothing was due), TBA answers, `live_copied`, `live_deleted` |
 | `cycle-current`, `cycle-trailing` | `full` (1 full, 0 partial), `events`, `matches`, TBA answers, `files_built`, `files_unchanged`, `files_written`, `bytes_written`, `index_entries`, `live_copied`, `live_deleted`, `health_checks`, `health_checks_failed`, `snapshot_bytes` |
-| `job-blob-collection` | `objects_listed`, `objects_referenced`, `objects_in_grace`, `objects_stale` (to delete), `objects_deleted`, `backlog_left`, `bytes_freed`, `team_parts_deleted`, `evidence_deleted` |
-| `job-tba-sweep` | `season`, `paths_checked`, `paths_changed`, `paths_unanswered`, TBA answers |
+| `job-blob-collection` | `objects_listed`, `objects_referenced`, `objects_in_grace` (unnamed, the index stopped naming them less than the grace ago), `objects_stale` (to delete), `objects_deleted`, `backlog_left`, `bytes_freed`, `team_parts_deleted`, `evidence_deleted` |
+| `job-tba-sweep` | `season`, `paths_checked`, `paths_changed`, `paths_unanswered`, `paths_gone` (paths the mirror holds that TBA answered 404 for), TBA answers |
 | `job-team-refresh` | `teams_read`, `teams_changed`, TBA answers, `files_written`, `bytes_written` |
 | `job-icon-update` | `avatars_read`, `avatar_paths_failed`, `icon_files_written`, `icon_sheets_written`, `icon_sheets_deleted`, TBA answers |
 | `job-reprocess` | `season`, `events`, `matches`, TBA answers, `files_built`, `files_written`, `bytes_written`, `health_checks`, `health_checks_failed` |

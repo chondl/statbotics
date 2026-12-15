@@ -21,7 +21,7 @@ from src.google import site_store, storage
 from src.google.publish import Manifest
 from src.google.snapshot import Loaded, Unreadable
 from tests.fake_gcs import FakeBucket
-from tests.test_tba_sweep import FakeTBA, _seed_year, gcs  # noqa: F401 (fixture)
+from tests.test_tba_sweep import FakeTBA, _seed_year, gcs, held  # noqa: F401 (fixtures)
 import src.tba.cache as tba_cache
 
 YEAR = str(CURR_YEAR)
@@ -172,6 +172,16 @@ def test_a_reprocess_that_records_a_failure_fails_the_sweep(
     assert resp.status_code == 500
     assert resp.json()["errors"] == ["reprocess:2019"]
     assert tba_cache.stored_etag("event/2019aaa/matches") == 'W/"event/2019aaa/matches"'
+
+
+@pytest.mark.parametrize("code, status", [(404, 500), (401, 500), (418, 500), (503, 200), (429, 200)])
+def test_a_sweep_that_recorded_a_failure_answers_500_and_one_with_only_notes_200(
+    client, held, failures_seen, code, status  # noqa: F811
+):
+    held.status("event/2019aaa/matches", code, b'{"x": 1}')
+    resp = client.get("/v3/data/revalidate_tba")
+    assert resp.status_code == status
+    assert resp.json()["status"] == ("error" if status == 500 else "success")
 
 
 def test_a_sweep_that_fails_before_its_season_is_known_is_recorded(

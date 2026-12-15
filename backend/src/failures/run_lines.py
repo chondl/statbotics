@@ -102,6 +102,7 @@ _PHRASES = {
     "health-check-failed": "health checks failed for {s}",
     "tba-rejected": "TBA refused the key",
     "tba-unreadable": "could not read TBA's answer for {s}",
+    "tba-gone": "TBA no longer has {s}",
     "run-failed": "run failed{for_s}",
 }
 

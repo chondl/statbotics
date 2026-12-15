@@ -404,7 +404,8 @@ else creates. A record the failure check cannot read, `_started.json` included, 
 
 **What clears a failure.** A failure stays visible after it last occurred for the time its
 source's row in the sources table gives, even if a later run succeeds. A season whose sweep failed stays failing until that
-season next reprocesses successfully.
+season next reprocesses successfully. A failure naming a path TBA no longer has stands until TBA
+answers that path again or a person settles it ([F2](#f2-tbas-answers-are-read-for-what-they-say-p7)).
 
 **Pausing for a reprocess.** `make pause-cron` pauses the five Cloud Scheduler jobs and writes a
 pause window ending after six hours (`HOURS=n` to change it); `make resume-cron` resumes them and
@@ -606,7 +607,13 @@ Covers M14 to M17, from the code and the answers recorded in `backend/tests/data
   have informed stays as it was: an offseason event keeps its inclusion (one met for the first
   time stays out until TBA answers), the viability probe has no result, an event keeps its
   stored rankings.
-- **F2.2** A 404 or an empty list is read as "no such thing".
+- **F2.2** A 404 or an empty list is read as "no such thing", for a path the mirror has never
+  held. No error answer from TBA removes or blanks data that was stored or published (owner,
+  Tue 12-15: "if TBA has a hiccup it would break our site"). A 404 for a path the mirror holds
+  means TBA no longer has what it had: the stored answer and everything published from it stay,
+  and a failure naming the path (`tba-gone`) stands until TBA answers that path again or a
+  person settles it in the list of settled paths. Every reader, the daily sweep included, reads
+  TBA's answers by this rule and F2.1 and F2.3.
 - **F2.3** A 401 or 403 is a failure (`tba-rejected`). Any other answer the code cannot read is a
   failure naming the event: an unparseable match is not counted, an unreadable viability answer
   leaves the event unjudged, an unidentifiable ranking row is dropped from the ranks. It clears

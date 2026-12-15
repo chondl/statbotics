@@ -546,7 +546,8 @@ The **failure check**, `GET /v3/data/failures`, judges every source:
 - `failed`: a failure recorded within its source's window (15 minutes for
   the tick, 1 hour for the cycles, 26 hours for the jobs), even if a later
   run succeeded; a file that failed to render until it builds; a season the
-  sweep failed until that season next reprocesses successfully.
+  sweep failed until that season next reprocesses successfully; a
+  `tba-gone` failure until it clears (below).
 - `not-finished`: a start with no finish within the source's time (a killed
   or stalled run).
 - `record-unreadable`: an object it cannot read.
@@ -557,6 +558,35 @@ before it as `standing`, which does not make it 503. While a pause window
 (`failures/pause.json`, written by `make pause-cron` and `make
 reprocess-year`) lasts, no source is late. Sentry's uptime monitor calls the
 failure check every five minutes and mails after two failed calls.
+
+**What TBA no longer has.** No error answer from TBA removes or blanks data
+the mirror stored or published (the owner's decision, Tue 2026-12-15: a
+hiccup at TBA must not break the site). Every reader, the daily sweep
+included, reads TBA's answers through `backend/src/tba/main.py`: an outage
+or a 429 is a note, a 401 or 403 the failure `tba-rejected`, an answer it
+cannot read `tba-unreadable`, and in each case what is stored stays and the
+path is asked again at its next read. A 404 for a path the mirror holds (its
+stored answer exists: TBA deleted or renamed an event, say) keeps the stored
+answer and everything published from it, and is the failure `tba-gone`
+naming the path, in the record of the source that met it (the sweep for a
+past season, a cycle or the team refresh for a live one). It is one Sentry
+error, then a log line at every later read, and the failure check answers
+503 (`failed`, with `tba-gone` and the path) for as long as it stands; it
+does not make its season fail, so the sweep's other failures for that
+season clear as usual. It clears in one of two ways:
+
+- TBA answers the path again (data or a 304) at that source's next read of
+  it: the sweep's next visit of the season, a cycle's next read.
+- A person settles it: add `{"path": …, "decided": "YYYY-MM-DD", "why": …}`
+  to `backend/src/tba/settled_paths.json` in a pull request and ship it.
+  From then on the sweep no longer asks the path, a 404 for it is no
+  failure, and its stored answer stays published; the sweep's next run (any
+  season) clears it from the sweep's record, and a cycle's next read of the
+  path clears it from the cycle's record. Removing the event from the site
+  instead is a separate change, not made by settling.
+
+A first 404 for something never held (an event with no alliances yet) is an
+ordinary "no such thing".
 
 **Sentry** holds the detail. A failure first recorded is one Sentry error
 with its traceback, the release's commit, source, kind and subject; while it
