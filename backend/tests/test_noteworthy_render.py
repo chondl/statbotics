@@ -1,5 +1,6 @@
 """The unfiltered Noteworthy file rendered from in-memory objects (contract
-3.6) follows the DuckDB board rules of db_duckdb.get_noteworthy_matches."""
+3.6) keeps its shape and its six boards' rules (R4.3), now the Records
+page's match boards (src/site/records.py)."""
 
 from src.db.models import Event, Match, Year
 from src.site.noteworthy import TOP, noteworthy_matches, render_noteworthy
@@ -117,7 +118,7 @@ def test_the_current_season_s_noteworthy_and_upcoming_files_come_from_the_cycle_
     monkeypatch.setattr(storage, "_publish", keep)
     import src.db_duckdb.main as duck
 
-    monkeypatch.setattr(duck, "get_noteworthy_matches", no_read)
+    monkeypatch.setattr(duck, "get_completed_matches", no_read)
     monkeypatch.setattr(duck, "get_upcoming_matches", no_read)
     storage.write_objs(objs, None, [Team(team=1, name="one")])
 

@@ -23,13 +23,16 @@ _YEAR_PATTERNS = [
     re.compile(r"^icons/(\d{4})/\d+$"),
     # icon_sheets/Y/{start}: fixed sheet indexes, one per season and team part.
     re.compile(r"^icon_sheets/(\d{4})/\d+$"),
+    # records/Y/{name}: a season's fixed record files (records/all/teams and
+    # records/all/teams_full have no year).
+    re.compile(r"^records/(\d{4})/[a-z_]+$"),
 ]
 
 
 def year_from_path(path: str) -> Optional[int]:
     """The season a logical blob path belongs to, or None for paths with no
     year (team/{num}, teams/all, events/all, upcoming_matches…, home/listing,
-    home/live, manifest/teams/{start}, …)."""
+    home/live, manifest/teams/{start}, records/all/teams, …)."""
     for pattern in _YEAR_PATTERNS:
         match = pattern.match(path)
         if match:
