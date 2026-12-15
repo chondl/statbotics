@@ -4,11 +4,20 @@
 // the real export, the head script, the store, the browser's own cache and the data
 // address together send these requests and no others.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 
 import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
-import { DATA_ORIGIN, OUT_DIR, SITE_ORIGIN, analyticsSeen, listed, suite } from "./suite.mjs";
+import {
+  DATA_ORIGIN,
+  OUT_DIR,
+  SENTRY_ORIGIN,
+  SITE_ORIGIN,
+  SITE_RELEASE,
+  analyticsSeen,
+  listed,
+  suite,
+} from "./suite.mjs";
 
 const S = await suite();
 const k = (path, state = "A") => S.fx.keyOf(state, path);
@@ -440,7 +449,9 @@ test("a semi-warm load within 4 hours sends no document request", async () => {
 // from The Blue Alliance (the photo helper in src/utils.tsx), a match's video, and the
 // match schedules the Simulation tab reads. None of them reaches anything in the suite:
 // no host name but 127.0.0.1 resolves in its browser. The site has no analytics script.
+// Error reports go to the fake Sentry (requirements F13.6).
 const NOT_DATA = [
+  new RegExp(`^${SENTRY_ORIGIN.replace(/\./g, "\\.")}/api/\\d+/envelope/`),
   /^https:\/\/www\.thebluealliance\.com\/api\/v3\/team\/frc\w+\/media\/\d{4}$/,
   /^https:\/\/www\.youtube\.com\/embed\//,
   /^https:\/\/raw\.githubusercontent\.com\/Team254\/cheesy-arena\/main\/schedules\//,
@@ -466,6 +477,117 @@ test("no request leaves the two fake addresses", async () => {
     } finally {
       await pg.close();
     }
+  }
+});
+
+// The page collector (requirements F13.6). Its script is the chunk of Sentry's library in the
+// export, found by the name the library gives itself.
+function chunkFiles(dir) {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const p = `${dir}/${name}`;
+    if (statSync(p).isDirectory()) out.push(...chunkFiles(p));
+    else if (name.endsWith(".js")) out.push(p);
+  }
+  return out;
+}
+const COLLECTOR_CHUNKS = chunkFiles(`${OUT_DIR}/_next/static/chunks`)
+  .filter((p) => readFileSync(p, "utf8").includes("sentry.javascript.browser"))
+  .map((p) => p.slice(OUT_DIR.length));
+const isCollector = (path) => COLLECTOR_CHUNKS.includes(path.split("?")[0]);
+
+test("no request for the collector's script starts before content is drawn, and the script comes from the site", async () => {
+  // What no unit test can show: that the export splits Sentry's library into its own file
+  // of the site, and that the real page asks for it only after its content is drawn.
+  assert.ok(COLLECTOR_CHUNKS.length >= 1, "the export has no chunk with Sentry's library");
+  S.data.use("A");
+  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa"]) {
+    const pg = await S.open();
+    try {
+      const asked = pg.page.waitForRequest((r) => isCollector(r.url().slice(SITE_ORIGIN.length)), {
+        timeout: LIMIT_MS + 15000,
+      });
+      const c = await pg.load(path, { clock: T0 });
+      const req = await asked;
+      assert.ok(req.url().startsWith(`${SITE_ORIGIN}/_next/static/`), `${path}: ${req.url()}`);
+      assert.deepEqual(c.siteBefore.filter(isCollector), [], `${path}: asked before content drawn`);
+      const scripts = pg.outside.filter((u) => !u.startsWith(`${SENTRY_ORIGIN}/api/`) && /sentry/i.test(u));
+      assert.deepEqual(scripts, [], `${path}: Sentry's script from elsewhere`);
+    } finally {
+      await pg.close();
+    }
+  }
+});
+
+test("a missing file's status line reaches the fake Sentry with its path", async () => {
+  // The fixture lists the team and holds no team/{n}: the page shows the status line.
+  S.data.use("A");
+  const pg = await S.open();
+  const path = `team/${GONE_TEAM}`;
+  try {
+    const report = S.sentry.received((e) => e.tags?.path === path, LIMIT_MS + 15000);
+    await pg.setClock(T0);
+    await pg.page.goto(`${SITE_ORIGIN}/${path}`, { waitUntil: "commit" });
+    const { event, cookie } = await report;
+    assert.equal(event.message, `status line: ${path}`);
+    assert.equal(event.level, "error");
+    assert.deepEqual(event.tags, { path, status: "404" });
+    assert.deepEqual(event.fingerprint, ["status-line", path, "404"]);
+    assert.equal(event.release, SITE_RELEASE);
+    assert.equal(cookie, null);
+    assert.equal(event.user, undefined);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a robot photo The Blue Alliance does not answer leaves the team page drawn, with no photo and no report", async () => {
+  // The robot photo helper (src/utils.tsx) asks The Blue Alliance, which no name resolves to
+  // in this browser: the catch in getMediaUrl keeps the page as it is, with no photo, and
+  // nothing becomes an uncaught error for the collector.
+  S.data.use("A");
+  const pg = await S.open();
+  const pageErrors = [];
+  pg.page.on("pageerror", (e) => pageErrors.push(String(e)));
+  try {
+    const started = pg.page.waitForRequest((r) => isCollector(r.url().slice(SITE_ORIGIN.length)), {
+      timeout: LIMIT_MS + 15000,
+    });
+    const mark = S.sentry.mark();
+    await pg.load("/team/254", { clock: T0 });
+    await started;
+    assert.ok(
+      pg.outside.some((u) => /thebluealliance\.com\/api\/v3\/team\/frc254\/media\//.test(u)),
+      "the photo was not asked for"
+    );
+    // A sentinel error after the collector started: what the page kept before it is sent
+    // first, so once the sentinel arrives every earlier report has arrived too.
+    await pg.page.evaluate(() => setTimeout(() => Promise.reject(new Error("sentinel"))));
+    await S.sentry.received((e) => JSON.stringify(e.exception ?? "").includes("sentinel"), LIMIT_MS);
+    const others = S.sentry
+      .since(mark)
+      .filter((r) => !JSON.stringify(r.event.exception ?? "").includes("sentinel"));
+    assert.deepEqual(others.map((r) => r.event.message ?? r.event.exception), [], "reports");
+    assert.deepEqual(pageErrors, []);
+    assert.equal(await pg.page.locator('img[src*="imgur"]').count(), 0, "a photo is shown");
+    assert.match(await pg.page.innerText("body"), /Worldwide/, "the team page is drawn");
+  } finally {
+    await pg.close();
+  }
+});
+
+test("every page's HTML names its release and holds the keeper before Next's scripts", () => {
+  for (const file of HTML_FILES) {
+    const html = readFileSync(`${OUT_DIR}/${file}`, "utf8");
+    assert.ok(html.includes(`<meta name="statbotics-release" content="${SITE_RELEASE}"/>`), `${file}: meta`);
+    assert.ok(
+      html.includes(`<span class="text-xs">Release <!-- -->${SITE_RELEASE.slice(0, 12)}</span>`) ||
+        html.includes(`<span class="text-xs">Release ${SITE_RELEASE.slice(0, 12)}</span>`),
+      `${file}: the footer's release`
+    );
+    const firstNextScript = html.search(/<script[^>]+src="\/_next\//);
+    const keeper = html.indexOf("__statbotics_errors");
+    assert.ok(keeper >= 0 && keeper < firstNextScript, `${file}: the keeper before Next's scripts`);
   }
 });
 

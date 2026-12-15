@@ -1,19 +1,24 @@
+// Build settings, inlined at build time through next.config.js, which refuses to export
+// without any of them (requirements F5.4). None has a default here.
 export const PROD = process.env.PROD === "True";
 
-// undici bug requires 127.0.0.1 instead of localhost
-// BACKEND_URL / BUCKET_URL, if provided via env (inlined at build time through
-// next.config.js), override the PROD/local defaults. Used for staging, which
-// points at its own Cloud Run backend and its own GCS bucket.
 // BACKEND_URL is the mirror's server. Pages never read data from it: only the two
 // server exceptions (src/api/serverExceptions.ts) and the API reference page
 // (src/pages/docs/rest.tsx) use it, held there by tests/guards.test.mjs.
-export const BACKEND_URL =
-  process.env.BACKEND_URL ||
-  (PROD ? "https://api.statbotics.io/v3/site" : "http://127.0.0.1:8000/v3/site");
+export const BACKEND_URL = process.env.BACKEND_URL;
 
 // The prepared files, in Cloudflare's storage. A file's URL is
 // `${BUCKET_URL}/${key}.bin` (src/api/core/resolve.ts).
-export const BUCKET_URL = process.env.BUCKET_URL || "https://data-statbotics.popcornpenguins.com";
+export const BUCKET_URL = process.env.BUCKET_URL;
+
+// The commit this build was made from (`make ship` reads it once): every page's footer and
+// its `statbotics-release` meta carry it, and error reports name it as their release.
+export const RELEASE_COMMIT = process.env.RELEASE_COMMIT;
+
+// Where the page collector (src/api/errorReports.ts) sends error reports, and the share of
+// browsers that send them (requirements F13.6). An empty address (a local build) sends none.
+export const SENTRY_DSN = process.env.SENTRY_DSN;
+export const SENTRY_REPORT_SHARE = Number(process.env.SENTRY_REPORT_SHARE);
 
 // The public API's base address, as shown on the API page.
 export const PUBLIC_API_URL = "https://api-statbotics.popcornpenguins.com/v3";

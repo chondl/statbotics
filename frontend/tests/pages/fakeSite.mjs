@@ -14,6 +14,8 @@ import { headersFor } from "../cloudflareHeaders.mjs";
 
 export const SITE_PORT = 6248;
 export const SITE_ORIGIN = `http://127.0.0.1:${SITE_PORT}`;
+// The commit the test export is built with (RELEASE_COMMIT).
+export const SITE_RELEASE = "5ca1ab1e0123456789abcdef0123456789abcdef";
 
 const TYPES = {
   ".html": "text/html",

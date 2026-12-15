@@ -1,6 +1,7 @@
 // The server paths of the two server exceptions (src/api/serverExceptions.ts), or null
 // when no filter is set: an unfiltered read goes to the prepared files, never the server.
 // Import-free, erasable TypeScript.
+import type { Fetched } from "./fetched";
 
 type Filters = { [key: string]: string | number | null | undefined };
 
@@ -38,4 +39,25 @@ export function upcomingPath(
   });
   if (!params.length) return null;
   return `/upcoming_matches?limit=20&metric=${encodeURIComponent(sort)}&${params.join("&")}`;
+}
+
+type ServerAnswer = { ok: boolean; status: number; json(): Promise<unknown> };
+
+// The server's answer to a filtered tab. D9: when the server cannot be reached, answers an
+// error or answers unreadably, the tab is missing and shows the status line (with the
+// answer's status, null when none arrived), never an empty list.
+export async function readServerAnswer<T>(
+  get: (url: string) => Promise<ServerAnswer>,
+  url: string,
+  path: string
+): Promise<Fetched<T>> {
+  let httpStatus: number | null = null;
+  try {
+    const res = await get(url);
+    httpStatus = res.status;
+    if (res.ok) return { status: "ok", data: (await res.json()) as T };
+  } catch (e) {
+    // The status line shows (D9).
+  }
+  return { status: "missing", path, httpStatus };
 }
