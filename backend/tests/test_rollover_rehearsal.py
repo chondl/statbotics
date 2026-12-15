@@ -332,7 +332,9 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
             years = [None] if season_kind == "yearless" else seasons.get(season_kind, [])
             for year in years:
                 for path in instances(entry, year, listed):
-                    if gcs_resolve(bucket, manifest, path, kind) is None:
+                    # The icon files are held in R2 only (F3.5).
+                    in_google = not entry["path"].startswith("icons/")
+                    if in_google and gcs_resolve(bucket, manifest, path, kind) is None:
                         missing.append(f"google {season_kind} {path}")
                     key = r2_resolve(mirror, index, path, kind, curr)
                     if key is None:

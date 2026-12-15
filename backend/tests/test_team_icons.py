@@ -146,17 +146,13 @@ class FakeTBA:
         return self.answers[path], self.etags[path]
 
 
-@pytest.fixture
-def mirror(monkeypatch):
-    puts = []
-    monkeypatch.setattr(
-        site_store, "mirror_put", lambda key, data, cc: puts.append((key, data, cc))
-    )
-    return puts
+def _part(year, start):
+    """One icon file as R2 holds it (the conftest's fake mirror)."""
+    return json.loads(zlib.decompress(site_store.FAKE.objects[f"icons/{year}/{start}.bin"]))
 
 
-def _part(bucket, year, start):
-    return json.loads(zlib.decompress(bucket.objects[f"icons/{year}/{start}"]))
+def _icon_objects():
+    return {k: v for k, v in site_store.FAKE.objects.items() if k.startswith("icons/")}
 
 
 B_4414 = (1 << 16) | 4414  # 4414B
@@ -185,60 +181,94 @@ def _tba():
 
 
 def test_icon_files_split_by_team_number(mirror):
-    bucket = FakeBucket()
-    _run(bucket, _tba())
-    names = sorted(n for n in bucket.objects if n.startswith("icons/"))
-    assert names == sorted(f"icons/2026/{s}" for s in TEAM_PART_STARTS)
-    part = _part(bucket, 2026, 4000)
+    _run(FakeBucket(), _tba())
+    names = sorted(_icon_objects())
+    assert names == sorted(f"icons/2026/{s}.bin" for s in TEAM_PART_STARTS)
+    part = _part(2026, 4000)
     assert part["year"] == 2026 and part["start"] == 4000
     assert part["teams"]["4414"]["white"] is True
-    assert bucket.metadata["icons/2026/4000"]["cache_control"] == "public, max-age=86400"
-    icon_puts = [(k, cc) for k, _, cc in mirror if k.startswith("icons/")]
-    assert {k for k, _ in icon_puts} == {f"icons/2026/{s}" for s in TEAM_PART_STARTS}
-    assert all(cc == "public, max-age=86400" for _, cc in icon_puts)
+    assert all(
+        mirror.metadata[k]["cache_control"] == "public, max-age=86400" for k in names
+    )
+
+
+def test_icon_files_are_read_and_written_in_r2_only_an_earlier_seasons_are_read_for_a_team_without_an_avatar(
+    mirror,
+):
+    """F3.5: the icon files' one home is the site bucket. Google's storage
+    holds an older, different 2025 file; the run reads R2's, and writes
+    nothing under icons/ to Google."""
+    bucket = FakeBucket()
+    in_r2 = avatars.make_icon(_png(MEDIA_6814, 6814))
+    icons.write_icon_files(2025, {2659: in_r2})
+    stale = {"year": 2025, "start": 2000, "teams": {"2659": {"icon": "x", "white": False}}}
+    bucket.put("icons/2025/2000", zlib.compress(json.dumps(stale).encode()))
+    uploads = len(bucket.uploads)
+
+    _run(bucket, _tba())
+
+    assert _part(2026, 2000)["teams"]["2659"] == in_r2
+    assert [n for n in bucket.uploads[uploads:] if n.startswith("icons/")] == []
+    assert icons.read_icon_files(2025) == {"2659": in_r2}
+    assert icons.read_icon_files(2024) is None
+
+
+def test_a_refused_avatar_keeps_the_latest_earlier_icon_and_is_logged(mirror, capsys):
+    """F10.2 (D5, kept): an avatar TBA sends that make_icon refuses leaves
+    the team its latest earlier icon, and the refusal is logged."""
+    earlier = avatars.make_icon(_png(MEDIA_6814, 6814))
+    icons.write_icon_files(2025, {4414: earlier})
+    refused = json.loads(json.dumps(CASCMP))
+    for m in refused:
+        if m["type"] == "avatar" and m["team_keys"] == ["frc4414"]:
+            m["details"]["base64Image"] = _encoded(Image.new("RGBA", (41, 40), "blue"))
+    tba = FakeTBA({"event/2026cascmp/team_media": refused, "team/frc254/media/2026": MEDIA_2659})
+
+    _run(FakeBucket(), tba)
+
+    assert _part(2026, 4000)["teams"]["4414"] == earlier
+    assert "ICONS 2026 refused avatar of team 4414" in capsys.readouterr().out
 
 
 def test_b_team_shows_its_team_icon_and_no_avatar_means_no_key(mirror):
-    bucket = FakeBucket()
-    _run(bucket, _tba())
-    part = _part(bucket, 2026, 4000)
+    _run(FakeBucket(), _tba())
+    part = _part(2026, 4000)
     assert part["teams"][str(B_4414)] == part["teams"]["4414"]
-    assert "2659" not in _part(bucket, 2026, 2000)["teams"]
-    assert "254" not in _part(bucket, 2026, 0)["teams"]
+    assert "2659" not in _part(2026, 2000)["teams"]
+    assert "254" not in _part(2026, 0)["teams"]
 
 
 def test_team_at_no_event_is_fetched_by_team(mirror):
     tba = _tba()
-    _run(bucket := FakeBucket(), tba)
+    _run(FakeBucket(), tba)
     paths = [p for p, _ in tba.calls]
     assert paths == ["event/2026cascmp/team_media", "team/frc254/media/2026"]
-    assert bucket.objects
+    assert _icon_objects()
 
 
 def test_unchanged_avatars_rewrite_nothing_and_send_etags(mirror):
     bucket, tba = FakeBucket(), _tba()
     _run(bucket, tba)
-    uploads, puts = len(bucket.uploads), len(mirror)
+    puts = len(mirror.puts)
     tba.calls.clear()
     result = _run(bucket, tba)
     assert all(etag is not None for _, etag in tba.calls)
-    assert [n for n in bucket.uploads[uploads:] if n.startswith("icons/")] == []
-    assert len(mirror) == puts
+    assert [k for k in mirror.puts[puts:] if k.startswith("icons/")] == []
     assert result["written"] == []
 
 
 def test_a_changed_avatar_rewrites_only_its_file(mirror):
     bucket, tba = FakeBucket(), _tba()
     _run(bucket, tba)
-    before = {n: bucket.objects[n] for n in bucket.objects if n.startswith("icons/")}
+    before = _icon_objects()
     changed = json.loads(json.dumps(CASCMP))
     for m in changed:
         if m["type"] == "avatar" and m["team_keys"] == ["frc4414"]:
             m["details"]["base64Image"] = _encoded(Image.new("RGBA", (40, 40), "blue"))
     tba.change("event/2026cascmp/team_media", changed)
     result = _run(bucket, tba)
-    after = {n: bucket.objects[n] for n in bucket.objects if n.startswith("icons/")}
-    assert [n for n in after if after[n] != before[n]] == ["icons/2026/4000"]
+    after = _icon_objects()
+    assert [n for n in after if after[n] != before[n]] == ["icons/2026/4000.bin"]
     assert result["written"] == ["icons/2026/4000"]
 
 
@@ -251,17 +281,15 @@ def test_full_fetch_sends_no_etag(mirror):
 
 
 def test_a_season_without_an_avatar_uses_the_latest_earlier_one(mirror):
-    bucket = FakeBucket()
     entry = avatars.make_icon(_png(MEDIA_6814, 6814))
-    icons.write_icon_files(2025, {2659: entry}, bucket=bucket)
-    _run(bucket, _tba())
-    assert _part(bucket, 2026, 2000)["teams"]["2659"] == entry
+    icons.write_icon_files(2025, {2659: entry})
+    _run(FakeBucket(), _tba())
+    assert _part(2026, 2000)["teams"]["2659"] == entry
 
 
 def test_seasons_before_2018_use_2018_icons_without_fetching(mirror):
-    bucket = FakeBucket()
     entry = avatars.make_icon(_png(MEDIA_4414, 4414))
-    icons.write_icon_files(2018, {4414: entry}, bucket=bucket)
+    icons.write_icon_files(2018, {4414: entry})
     tba = _tba()
     avatars.update_icons(
         2012,
@@ -270,23 +298,52 @@ def test_seasons_before_2018_use_2018_icons_without_fetching(mirror):
         all_teams={4414, 254},
         full=True,
         fetch=tba,
-        bucket=bucket,
+        bucket=FakeBucket(),
     )
     assert tba.calls == []
-    assert _part(bucket, 2012, 4000)["teams"] == {"4414": entry}
-    assert _part(bucket, 2012, 0)["teams"] == {}
+    assert _part(2012, 4000)["teams"] == {"4414": entry}
+    assert _part(2012, 0)["teams"] == {}
 
 
-def test_past_season_icons_never_fail_the_reprocess(mirror, capsys):
-    def broken(path, etag):
-        raise ConnectionError("TBA down")
-
+def test_a_past_seasons_icon_write_failure_is_recorded_and_fails_the_reprocess(
+    mirror, failures_seen
+):
+    """M29 (F1.1): a store write that fails at a past season's reprocess is
+    recorded with the file's path and stops the reprocess."""
+    from src import failures
     from src.data.utils import create_objs
 
-    objs = create_objs(2025)
-    objs[2]["2025casj"] = object()
-    assert avatars.write_past_icons(2025, objs, fetch=broken, bucket=FakeBucket()) is None
-    assert "ICONS FAIL 2025" in capsys.readouterr().out
+    def refuse(key):
+        if key.startswith("icons/2018/"):
+            raise OSError("R2 down")
+
+    mirror.before_put.append(refuse)
+    objs = create_objs(2018)
+    tba = FakeTBA({})
+    with pytest.raises(site_store.MirrorWriteError):
+        with failures.run("job-reprocess", long=True, season=2018):
+            avatars.write_past_icons(2018, objs, fetch=tba, bucket=FakeBucket())
+    assert ("job-reprocess", "fail", "write-failed", "icons/2018/0") in failures_seen
+    assert ("job-reprocess", "fail", "run-failed", "2018") in failures_seen
+
+
+def test_a_failed_icon_file_read_is_recorded_and_raises(mirror, failures_seen, monkeypatch):
+    from src import failures
+
+    def broken(key):
+        raise OSError("R2 down")
+
+    monkeypatch.setattr(mirror, "get", broken)
+    with pytest.raises(OSError):
+        with failures.run("job-icon-update", long=True):
+            icons.read_icon_files(2025)
+    assert ("job-icon-update", "fail", "read-failed", "icons/2025/0") in failures_seen
+
+
+def test_an_avatar_with_a_team_key_that_is_not_a_team_number_raises():
+    media = [{"type": "avatar", "team_keys": ["frcabc"], "details": {"base64Image": "AA=="}}]
+    with pytest.raises(ValueError):
+        avatars.extract_avatars(media)
 
 
 def test_daily_job_route(monkeypatch):
