@@ -12,6 +12,7 @@ The frontend's ``src/api/core/freshness.ts`` holds the same rule; both
 suites check ``tests/data/freshness_vectors.json``.
 """
 
+import calendar
 import re
 from datetime import datetime, timezone
 from typing import Any, List, Optional, Tuple
@@ -24,13 +25,17 @@ _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 def _midnight_ms(value: Any) -> Optional[int]:
+    """00:00 UTC of a ``YYYY-MM-DD`` calendar date, in ms; None for anything
+    else (an event without valid dates fails a health check, F6.3)."""
     if not isinstance(value, str) or not _DATE.match(value):
         return None
-    try:
-        day = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-    except ValueError:
+    year, month, day = (int(part) for part in value.split("-"))
+    if not (datetime.min.year <= year and 1 <= month <= 12):
         return None
-    return int(day.timestamp()) * 1000
+    if not 1 <= day <= calendar.monthrange(year, month)[1]:
+        return None
+    midnight = datetime(year, month, day, tzinfo=timezone.utc)
+    return int(midnight.timestamp()) * 1000
 
 
 def event_window(start_date: Any, end_date: Any) -> Optional[Tuple[int, int]]:

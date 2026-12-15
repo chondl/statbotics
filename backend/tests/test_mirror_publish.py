@@ -14,6 +14,7 @@ import src.google.parquet as parquet
 import src.google.snapshot as snapshot
 import src.google.storage as storage
 import src.google.trailing_publish as tp
+from src import failures
 from src.google import site_store, year_epoch
 from src.google.publish import MANIFEST_OBJECT, Manifest
 from tests.fake_gcs import FakeBucket
@@ -77,9 +78,12 @@ def test_failed_mirror_write_writes_neither_index(bucket, mirror, trailing_open)
 
     mirror.before_put.append(boom)
     with pytest.raises(site_store.MirrorWriteError):
-        tp.trailing_publish(Y, make_source(), deepcopy(TEAMS))
+        with failures.run("cycle-trailing", long=True):
+            tp.trailing_publish(Y, make_source(), deepcopy(TEAMS))
     assert MANIFEST_OBJECT not in bucket.objects
     assert "manifest.bin" not in mirror.objects
+    # Recorded with the file's path (F1.1).
+    assert ("cycle-trailing", "fail", "write-failed", f"event/{Y}casj") in failures.OBSERVED
 
 
 def test_past_year_publish_mirrors_hist_objects(bucket, mirror):

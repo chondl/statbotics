@@ -1,7 +1,7 @@
 """district=norcal|socal (item 7): district == "ca" AND ca_half == value, in
 the public API's reads (DuckDB over Parquet written by the pipeline's own
-serializer) and in the site's Matches filter. A season whose Parquet predates
-the ca_half column answers no rows rather than an error."""
+serializer) and in the site's Matches filter. A season whose Parquet lacks
+the ca_half column is an error."""
 
 import io
 import os
@@ -132,23 +132,22 @@ def test_matches_join_through_the_event(parquet):
     assert len(duck.get_matches(year=2026)) == 3
 
 
-def test_a_season_written_before_the_column_answers_no_rows(tmp_path, monkeypatch):
+def test_a_season_written_before_the_column_is_an_error(tmp_path, monkeypatch):
+    """The no-rows answer for tables before ``ca_half`` is gone (C14, F8.3):
+    every season's tables carry the column (check_shims.py), so one without
+    it is an error, never an empty answer."""
+    import duckdb
+
     base = str(tmp_path)
     _write(base, 2025, "team_years", TEAM_YEARS, TeamYearORM, drop="ca_half")
     _write(base, 2025, "events", EVENTS, EventORM, drop="ca_half")
     _write(base, 2025, "matches", MATCHES, MatchORM)
     monkeypatch.setattr(duck, "_sync", lambda: base)
     monkeypatch.setattr(duck, "_con", None)
-    assert duck.get_team_years(year=2025, district="norcal") == []
-    assert duck.get_events(year=2025, district="socal") == []
-    assert duck.get_matches(year=2025, district="socal") == []
-    # The fixture rows say 2026; read the 2025 folder through the glob.
-    assert len(duck.get_team_years(district="ca")) == 2
-    # The Noteworthy leaderboards join matches to events the same way.
-    noteworthy = duck.get_noteworthy_matches(2025, None, None, "norcal", None, None)
-    assert noteworthy and all(rows == [] for rows in noteworthy.values())
-    monkeypatch.setattr(duck, "CURR_YEAR", 2025)
-    assert duck.get_upcoming_matches(None, None, "socal", None, -1, 10, "time") == []
+    with pytest.raises(duckdb.BinderException, match="ca_half"):
+        duck.get_team_years(year=2025, district="norcal")
+    with pytest.raises(duckdb.BinderException, match="ca_half"):
+        duck.get_events(year=2025, district="socal")
 
 
 @pytest.mark.parametrize(

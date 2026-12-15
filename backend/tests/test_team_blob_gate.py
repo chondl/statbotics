@@ -208,9 +208,6 @@ def run_write_objs(monkeypatch, objs, orig_objs, teams, orig_teams, prev_manifes
             deepcopy(ty) for ty in objs[1].values()
         ]
 
-    def boom(**kwargs):
-        raise RuntimeError("db unavailable in tests")
-
     real_plan_uploads = storage.plan_uploads
 
     def spy_plan_uploads(rendered, prev, cycle):
@@ -225,8 +222,6 @@ def run_write_objs(monkeypatch, objs, orig_objs, teams, orig_teams, prev_manifes
 
     monkeypatch.setattr(storage, "get_team_years_db", fake_get_team_years_db)
     monkeypatch.setattr(storage, "get_events_db", lambda: list(objs[2].values()))
-    monkeypatch.setattr(storage, "get_noteworthy_matches", boom)
-    monkeypatch.setattr(storage, "get_upcoming_matches", boom)
     monkeypatch.setattr(storage, "read_manifest", lambda: prev_manifest)
     monkeypatch.setattr(storage, "plan_uploads", spy_plan_uploads)
     monkeypatch.setattr(storage, "_publish", fake_publish)
@@ -281,7 +276,6 @@ def test_quiet_partial_cycle_renders_zero_team_blobs(monkeypatch):
     assert rec.hist_ty_calls == 0
     # Nothing changed, so nothing uploads and the blob set is unchanged.
     assert rec.plan.uploads == {}
-    assert rec.plan.legacy_uploads == {}
     assert rec.plan.blob_updates == {}
     assert rec.manifest.blobs == prev.blobs
 
@@ -298,7 +292,30 @@ def test_partial_cycle_with_changed_team_year_renders_only_that_team(monkeypatch
     rec = run_write_objs(monkeypatch, objs, orig_objs, teams, deepcopy(teams), prev)
     assert team_keys(rec.rendered) == {"team/254"}
     assert rec.hist_ty_calls == 1
-    assert "team/254" in rec.plan.legacy_uploads
+    assert "team/254" in rec.plan.blob_updates
+
+
+def test_a_team_page_a_stopped_cycle_did_not_publish_is_published_by_the_next_cycle(
+    monkeypatch,
+):
+    """F1.3: a cycle that renders a changed team page and stops before its
+    index writes no snapshot, so the next cycle diffs against the same
+    baseline, sees the same change and publishes the page."""
+    objs, teams = make_cycle()
+    full = run_write_objs(monkeypatch, objs, None, teams, None, None)
+    prev = full.manifest
+    baseline_objs, baseline_teams = deepcopy(objs), deepcopy(teams)  # the snapshot
+
+    objs[1][f"254_{YEAR}"].norm_epa = 1800.0
+    stopped = run_write_objs(monkeypatch, objs, baseline_objs, teams, baseline_teams, prev)
+    assert "team/254" in stopped.plan.blob_updates
+    # Its upload failed: the index stayed `prev` and the snapshot stayed the
+    # baseline. The next cycle starts from both again.
+    rec = run_write_objs(
+        monkeypatch, objs, deepcopy(baseline_objs), teams, deepcopy(baseline_teams), prev
+    )
+    assert "team/254" in rec.plan.blob_updates
+    assert rec.manifest.blobs["team/254"] != prev.blobs["team/254"]
 
 
 def test_partial_cycle_with_removed_team_year_rerenders_blob(monkeypatch):

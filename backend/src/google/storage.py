@@ -1,9 +1,11 @@
 import gzip
+import time
+import traceback
 import zlib
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 import orjson
 
@@ -14,7 +16,6 @@ from src import settings
 from src.constants import HIST_EPOCH
 from src.data.backend import get_events as get_events_db
 from src.data.backend import get_team_years as get_team_years_db
-from src.data.backend import get_teams as get_teams_db
 from src.data.utils import nan_safe_eq, objs_type
 from src.db.models.team import Team
 from src.google.publish import (
@@ -27,12 +28,11 @@ from src.google.publish import (
     versioned_key,
 )
 from src.google import site_store
+from src.google.store_calls import read_tables, record
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
-from src.site.backend import get_noteworthy_matches, get_upcoming_matches
 from src.site.event import _read_all_events, _read_event, _read_events
 from src.site.freshness import event_window, season_windows
-from src.site.match import _read_noteworthy_matches, _read_upcoming_matches
-from src.site.noteworthy import render_noteworthy
+from src.site.noteworthy import UPCOMING_LIMIT, render_noteworthy, render_upcoming
 from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
 
@@ -85,29 +85,32 @@ def is_site_object(object_name: str) -> bool:
     ) and not object_name.startswith(f"{VERSION_PREFIX}/parquet/")
 
 
+class UploadFailed(Exception):
+    """An object of a publish could not be written to one of the stores;
+    ``path`` names it. Raised from the upload pool, recorded by ``_publish``
+    in the calling thread (the run of the failure record is per thread)."""
+
+    def __init__(self, path: str, error: BaseException) -> None:
+        super().__init__(f"{path}: {type(error).__name__}: {error}")
+        self.path = path
+        self.error = error
+
+
 def _upload_site(
     bucket: Any, object_name: str, data: bytes, cache_control: Optional[str]
 ) -> None:
     """Upload to Google's storage, then mirror a site object to R2. A failed
-    mirror write raises, before any index is written."""
-    _upload_bytes(bucket, object_name, data, cache_control)
-    if is_site_object(object_name):
-        site_store.mirror_put(object_name, data, cache_control or IMMUTABLE_CACHE)
+    write raises UploadFailed, before any index is written."""
+    try:
+        _upload_bytes(bucket, object_name, data, cache_control)
+        if is_site_object(object_name):
+            site_store.mirror_put(object_name, data, cache_control or IMMUTABLE_CACHE)
+    except Exception as e:
+        raise UploadFailed(object_name, e) from e
 
 
 def upload_file_to_gcs(data: Any, object_name: str) -> None:
     _upload_bytes(_bucket(), object_name, compress(data), None)
-
-
-T = TypeVar("T")
-
-
-def _best_effort(label: str, fn: Callable[[], T], default: T) -> T:
-    try:
-        return fn()
-    except Exception as e:
-        print(f"skipped {label}: {e}")
-        return default
 
 
 class ManifestReadError(Exception):
@@ -178,11 +181,19 @@ def update_manifest(
     on every retry), stamps cycle and the global hist_epoch, drops
     hist_epochs entries the global epoch supersedes, and writes with
     if_generation_match. Retries MANIFEST_RETRIES times on a lost race, then
-    raises ManifestConflictError."""
-    global manifest_conflicts
+    raises ManifestConflictError.
+
+    Inside a run of the failure record (every pipeline entry point), a read
+    that fails is recorded as ``read-failed`` and a write that fails or keeps
+    losing as ``write-failed`` (subject ``manifest``), and the error raised:
+    the cycle stops there (F1.1)."""
     bucket = bucket or _bucket()
     for _ in range(1 + MANIFEST_RETRIES):
-        pinned = _read_manifest_pinned(bucket)
+        try:
+            pinned = _read_manifest_pinned(bucket)
+        except ManifestReadError:
+            record("read-failed", MANIFEST_OBJECT)
+            raise
         if pinned is None:
             continue
         manifest, generation = pinned
@@ -193,7 +204,6 @@ def update_manifest(
         manifest.hist_epochs = {
             y: e for y, e in manifest.hist_epochs.items() if e > manifest.hist_epoch
         }
-
         blob = bucket.blob(MANIFEST_OBJECT)
         blob.cache_control = MANIFEST_CACHE
         blob.content_encoding = "gzip"
@@ -204,14 +214,24 @@ def update_manifest(
                 if_generation_match=generation,
             )
         except PreconditionFailed:
-            continue
+            continue  # another writer won: re-read and re-apply
+        except Exception:
+            record("write-failed", MANIFEST_OBJECT)
+            raise
         # The R2 index (manifest.bin and its team parts) follows the Google
         # index it is built from, so it never names an object R2 lacks; the
         # live copies follow manifest.bin.
         site_store.publish_index(manifest, bucket)
         return manifest
+    else:
+        raise _manifest_conflict()
+
+
+def _manifest_conflict() -> ManifestConflictError:
+    global manifest_conflicts
     manifest_conflicts += 1
-    raise ManifestConflictError(
+    record("write-failed", MANIFEST_OBJECT)
+    return ManifestConflictError(
         f"manifest write lost the generation race {1 + MANIFEST_RETRIES} times"
     )
 
@@ -219,26 +239,23 @@ def update_manifest(
 def _publish(
     plan: UploadPlan,
     mutate: Optional[Callable[[Manifest], None]] = None,
-    legacy: bool = True,
 ) -> Manifest:
     """Upload the plan's objects, then commit its manifest delta (plus any
     extra ``mutate``, applied after the delta) in one update_manifest. An
-    exception raised by ``mutate`` aborts the manifest write.
-
-    ``legacy=False`` skips the plan's unversioned logical copies: a trailing
-    publish writes only versioned ``v2/`` objects."""
+    exception raised by ``mutate`` aborts the manifest write. An object that
+    cannot be written is recorded as ``write-failed`` with its path and its
+    error raised: the cycle stops before the index (F1.1). Only versioned
+    objects are written: no unversioned copy of a logical path."""
     bucket = _bucket()
 
-    jobs: List[Any] = []
-    for versioned, data in plan.uploads.items():
-        jobs.append((versioned, data, IMMUTABLE_CACHE))
-    if legacy:
-        for logical, data in plan.legacy_uploads.items():
-            jobs.append((logical, data, None))
-
+    jobs: List[Any] = [(versioned, data, IMMUTABLE_CACHE) for versioned, data in plan.uploads.items()]
     if jobs:
         with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as executor:
-            list(executor.map(lambda job: _upload_site(bucket, *job), jobs))
+            try:
+                list(executor.map(lambda job: _upload_site(bucket, *job), jobs))
+            except UploadFailed as e:
+                record("write-failed", e.path)
+                raise e.error
 
     # manifest is written last so readers always resolve a complete blob set
     def apply(manifest: Manifest) -> None:
@@ -369,50 +386,114 @@ def season_lists(
     return out
 
 
+class Rendered:
+    """The files a publish built, by logical path, and those it could not
+    build from the data it read (F1.9).
+
+    A file whose builder raises keeps its last copy: it is left out of the
+    upload, recorded as ``render-failed`` naming it, and written into the
+    index's ``render_failed`` list, so every later cycle builds it again,
+    changed or not; a file of that list that builds is cleared. Every other
+    file publishes. The cycle carries on: one bad event or team page must
+    not freeze every other page."""
+
+    def __init__(self, prev: Optional[Manifest]) -> None:
+        self.files: Dict[str, bytes] = {}
+        self.failed: Set[str] = set()
+        self.retry: Set[str] = set(prev.render_failed) if prev else set()
+
+    def one(self, path: str, build: Callable[[], Any]) -> None:
+        self.many([path], lambda: {path: build()})
+
+    def many(self, paths: List[str], build: Callable[[], Dict[str, Any]]) -> None:
+        """``build()`` returns several files at once; when it raises, each of
+        ``paths`` fails."""
+        from src import failures
+        from src.google.store_calls import subject_of
+
+        try:
+            built = {p: compress(data) for p, data in build().items()}
+        except Exception:
+            traceback.print_exc()
+            for path in paths:
+                print(f"RENDER FAILED: {path}; its last copy stays")
+                failures.current().fail("render-failed", subject_of(path))
+                self.failed.add(path)
+            return
+        self.files.update(built)
+
+    def apply(self, manifest: Manifest) -> None:
+        """The index's ``render_failed`` after this publish: what it built
+        leaves the list, what failed joins it; other seasons' entries stay."""
+        manifest.render_failed = sorted(
+            (set(manifest.render_failed) - set(self.files)) | self.failed
+        )
+
+    def clear_built(self) -> None:
+        """A file of the list that built this time: its failure clears."""
+        from src import failures
+        from src.google.store_calls import subject_of
+
+        for path in sorted(self.retry & set(self.files)):
+            failures.current().clear("render-failed", subject_of(path))
+
+
+def _read_prev_manifest() -> Optional[Manifest]:
+    """The live manifest a publish plans from; a read that fails is
+    recorded and stops the publish: the event and team gates would
+    otherwise treat every file as unpublished."""
+    try:
+        return read_manifest()
+    except ManifestReadError:
+        record("read-failed", MANIFEST_OBJECT)
+        raise
+
+
 def write_objs(
     objs: objs_type,
-    orig_objs: Optional[objs_type] = None,
-    teams: Optional[List[Team]] = None,
+    orig_objs: Optional[objs_type],
+    teams: List[Team],
     parquet: Optional[Dict[str, bytes]] = None,
     orig_teams: Optional[List[Team]] = None,
     mutate: Optional[Callable[[Manifest], None]] = None,
 ) -> None:
-    """Current-year site publish. ``mutate`` is applied inside the same
-    manifest write (publish_curr_year clears chain_pending with it)."""
+    """Current-year site publish. ``teams`` is the cycle's teams list,
+    always given (F1.2). ``mutate`` is applied inside the same manifest
+    write (publish_curr_year clears chain_pending with it). A read or write
+    of a store that fails stops the publish, recorded (F1.1); a file that
+    cannot be built keeps its last copy (``Rendered``, F1.9)."""
+    if teams is None:
+        raise ValueError("a current-season publish is given the teams list")
     year = constants.CURR_YEAR
     year_obj = objs[0]
 
-    rendered: Dict[str, bytes] = {}
-
-    def add(object_name: str, data: Any) -> None:
-        rendered[object_name] = compress(data)
+    # A ManifestReadError stops the cycle (recorded).
+    prev = _read_prev_manifest()
+    prev_blobs = prev.blobs if prev else {}
+    out = Rendered(prev)
 
     # teams/all
-    if teams is None:
-        teams = _best_effort("teams", get_teams_db, [])
-    add("teams/all", _read_all_teams(teams))
+    out.one("teams/all", lambda: _read_all_teams(teams))
 
     # team_years/{CURR_YEAR}, its top-100 file and its 11 season parts
     team_years = list(objs[1].values())
-    for path, data in season_lists(
-        year, year_obj, team_years, list(objs[2].values()), list(objs[3].values())
-    ).items():
-        add(path, data)
+    out.many(
+        [f"team_years/{year}", f"team_years/{year}.limit=100.metric=epa"]
+        + [f"team_years/{year}.part={s}" for s in TEAM_PART_STARTS],
+        lambda: season_lists(
+            year, year_obj, team_years, list(objs[2].values()), list(objs[3].values())
+        ),
+    )
 
-    # events/all
-    all_events = _best_effort("events/all", get_events_db, None)
-    if all_events is not None:
-        add("events/all", _read_all_events(all_events))
+    # events/all, from the API's tables: retried, then the cycle stops.
+    all_events = read_tables("events/all", get_events_db)
+    out.one("events/all", lambda: _read_all_events(all_events))
 
     # events/{CURR_YEAR}
     events = list(objs[2].values())
-    add(f"events/{year}", _read_events(year_obj, events))
+    out.one(f"events/{year}", lambda: _read_events(year_obj, events))
 
     # event/{event.key}
-    # A ManifestReadError propagates and aborts the cycle: the event and team
-    # gates would otherwise treat every blob as unpublished.
-    prev = read_manifest()
-    prev_blobs = prev.blobs if prev else {}
     event_to_matches = defaultdict(list)
     event_to_team_events = defaultdict(list)
     for m in objs[4].values():
@@ -438,10 +519,10 @@ def write_objs(
                 event_to_team_events[event.key], orig_team_events[event.key]
             )
         )
-        if event_changed or logical not in prev_blobs:
-            add(
+        if event_changed or logical not in prev_blobs or logical in out.retry:
+            out.one(
                 logical,
-                _read_event(
+                lambda event=event: _read_event(
                     year_obj,
                     event,
                     event_to_matches.get(event.key, []),
@@ -453,7 +534,7 @@ def write_objs(
     team_to_events = defaultdict(list)
     for team_event in objs[3].values():
         team_to_events[team_event.team].append(team_event.event)
-    add("team_to_events", team_to_events)
+    out.one("team_to_events", lambda: team_to_events)
 
     # team/{team.team} — gated: on partial cycles only render teams whose blob
     # could have changed (current-year TeamYear or team row vs cycle start, or
@@ -466,68 +547,58 @@ def write_objs(
     orig_teams_by_num = None if orig_teams is None else {t.team: t for t in orig_teams}
     render_nums = _team_render_set(
         curr_ty, orig_ty, teams_by_num, orig_teams_by_num, prev_blobs
-    )
+    ) | {int(p[len("team/") :]) for p in out.retry if p.startswith("team/") and p.count("/") == 1}
     if render_nums:
-        # The all-years fetch exists only to feed team blobs; skip it entirely
-        # on quiet cycles where the gate renders none.
-        all_team_years = _best_effort("team pages", get_team_years_db, None)
-        if all_team_years is not None:
-            team_years_by_team: Dict[int, List[Any]] = defaultdict(list)
-            for ty in all_team_years:
-                if ty.year != year:
-                    team_years_by_team[ty.team].append(ty)
-            for ty in team_years:
+        # The all-years read exists only to feed team pages; quiet cycles
+        # where the gate renders none skip it. Retried, then the cycle stops.
+        all_team_years = read_tables("team", get_team_years_db)
+        team_years_by_team: Dict[int, List[Any]] = defaultdict(list)
+        for ty in all_team_years:
+            if ty.year != year:
                 team_years_by_team[ty.team].append(ty)
-            for num in render_nums:
-                team_obj = teams_by_num.get(num)
-                if team_obj is None:
-                    continue
-                add(
-                    f"team/{num}", _read_team(team_obj, team_years_by_team.get(num, []))
-                )
-
-    # noteworthy_matches/{year}
-    noteworthy_matches = _best_effort(
-        "noteworthy_matches",
-        lambda: get_noteworthy_matches(
-            year=year, country=None, state=None, district=None, elim=None, week=None
-        ),
-        None,
-    )
-    if noteworthy_matches is not None:
-        add(f"noteworthy_matches/{year}", _read_noteworthy_matches(noteworthy_matches))
-
-    # upcoming_matches?limit=20&metric={predicted_time | max_epa | sum_epa | diff_epa}
-    for metric in ["predicted_time", "max_epa", "sum_epa", "diff_epa"]:
-        upcoming_matches = _best_effort(
-            f"upcoming_matches.{metric}",
-            lambda metric=metric: get_upcoming_matches(
-                country=None,
-                state=None,
-                district=None,
-                elim=None,
-                minutes=-1,
-                limit=20,
-                metric=metric,
-            ),
-            None,
-        )
-        if upcoming_matches is not None:
-            add(
-                f"upcoming_matches.limit=20.metric={metric}",
-                _read_upcoming_matches(upcoming_matches),
+        for ty in team_years:
+            team_years_by_team[ty.team].append(ty)
+        for num in sorted(render_nums):
+            team_obj = teams_by_num.get(num)
+            if team_obj is None:
+                # Not in teams/all: the team has no team page to write.
+                continue
+            out.one(
+                f"team/{num}",
+                lambda team_obj=team_obj, num=num: _read_team(
+                    team_obj, team_years_by_team.get(num, [])
+                ),
             )
 
+    # noteworthy_matches/{year} and the four Upcoming files, from the
+    # cycle's own objects (F1.8): no read that can fail.
+    out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs))
+    upcoming_paths = {
+        m: f"upcoming_matches.limit={UPCOMING_LIMIT}.metric={m}"
+        for m in ("predicted_time", "max_epa", "sum_epa", "diff_epa")
+    }
+    out.many(
+        list(upcoming_paths.values()),
+        lambda: {
+            upcoming_paths[m]: rows for m, rows in render_upcoming(objs, time.time()).items()
+        },
+    )
+
     cycle = datetime.now(timezone.utc).isoformat()
-    plan = plan_uploads(rendered, prev, cycle)
+    plan = plan_uploads(out.files, prev, cycle)
     if parquet:
         # Fold parquet into the same manifest so the cycle writes it exactly once,
         # last: DuckDB and the frontend never disagree by a cycle, and a partial
         # read can never clobber the site-blob references.
         _fold_parquet(plan, prev, parquet)
-    _publish(plan, mutate=mutate)
 
-    return
+    def apply(manifest: Manifest) -> None:
+        out.apply(manifest)
+        if mutate is not None:
+            mutate(manifest)
+
+    _publish(plan, mutate=apply)
+    out.clear_built()
 
 
 def publish_team_artifacts(
@@ -556,9 +627,9 @@ def publish_team_artifacts(
             _read_team(team_obj, team_years_by_team.get(num, []))
         )
 
-    # A ManifestReadError propagates: refresh_teams aborts rather than
+    # A ManifestReadError stops refresh_teams (recorded) rather than
     # planning from an empty manifest.
-    prev = read_manifest()
+    prev = _read_prev_manifest()
     cycle = datetime.now(timezone.utc).isoformat()
     plan = plan_uploads(rendered, prev, cycle)
 
@@ -583,7 +654,9 @@ def gc_versioned_blobs(
     the TBA evidence of closed seasons in the private bucket (F2.5), then
     the versioned objects and team part files no index names. Without a
     readable manifest nothing is provably unreferenced: it deletes nothing
-    there and fails, recorded."""
+    there and fails, recorded. It deletes only under ``v2/`` in Google's
+    storage, their R2 copies and R2's team part files: never ``icons/``,
+    ``hist/`` or a fixed-name file."""
     from src import failures
     from src.data import trailing
 
@@ -596,10 +669,10 @@ def gc_versioned_blobs(
     bucket = _bucket()
     try:
         manifest = read_manifest(bucket)
-    except ManifestReadError as e:
-        print(f"GC {VERSION_PREFIX}/: refused, {e}")
-        failures.current().fail("read-failed")
-        return {"status": "refused", "reason": "manifest unreadable"}
+    except ManifestReadError:
+        print(f"GC {VERSION_PREFIX}/: refused, the manifest is unreadable")
+        record("read-failed", MANIFEST_OBJECT)
+        raise
     if manifest is None:
         print(f"GC {VERSION_PREFIX}/: refused, no manifest")
         failures.current().fail("run-failed")
@@ -662,7 +735,11 @@ def _top_100(season_list: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def render_site_blobs(
-    year: int, objs: objs_type, teams: List[Team], live: bool = False
+    year: int,
+    objs: objs_type,
+    teams: List[Team],
+    live: bool = False,
+    out: Optional[Rendered] = None,
 ) -> Dict[str, bytes]:
     """Render one past year's site blobs from in-memory pipeline objects:
     logical path -> compressed payload. Render only, no GCS access;
@@ -686,6 +763,10 @@ def render_site_blobs(
     season): the season list and its top-100 file carry the season windows
     as ``unsettled`` (F6.3), as the current season's do. A past season's
     files carry none, so their bytes, and its year epoch, do not move.
+
+    ``out`` (the trailing publish): files are built through it, so one that
+    cannot be built keeps its last copy (F1.9); without it a builder that
+    raises stops the render.
     """
     # Input lists in the objs dicts' natural order, never sorted here:
     # renderers that need a specific order sort internally
@@ -714,45 +795,65 @@ def render_site_blobs(
     for te in team_events:
         team_events_by_team[te.team].append(te)
 
-    season_list = _read_team_years(year, year_obj, team_years)
-    top_100 = _top_100(season_list)
-    if live:
-        windows = season_windows(events)
-        season_list = {**season_list, "unsettled": windows}
-        top_100 = {**top_100, "unsettled": windows}
-    payloads: List[Any] = [
-        (f"team_years/{year}", season_list),
-        (f"team_years/{year}.limit=100.metric=epa", top_100),
-        (f"events/{year}", _read_events(year_obj, events)),
-        (f"noteworthy_matches/{year}", render_noteworthy(objs)),
+    def season_files() -> Dict[str, Any]:
+        season_list = _read_team_years(year, year_obj, team_years)
+        top_100 = _top_100(season_list)
+        if live:
+            windows = season_windows(events)
+            season_list = {**season_list, "unsettled": windows}
+            top_100 = {**top_100, "unsettled": windows}
+        return {
+            f"team_years/{year}": season_list,
+            f"team_years/{year}.limit=100.metric=epa": top_100,
+        }
+
+    builds: List[Tuple[List[str], Callable[[], Dict[str, Any]]]] = [
+        ([f"team_years/{year}", f"team_years/{year}.limit=100.metric=epa"], season_files),
+        ([f"events/{year}"], lambda: {f"events/{year}": _read_events(year_obj, events)}),
+        (
+            [f"noteworthy_matches/{year}"],
+            lambda: {f"noteworthy_matches/{year}": render_noteworthy(objs)},
+        ),
     ]
     for event in events:
-        payloads.append(
+        path = f"event/{event.key}"
+        builds.append(
             (
-                f"event/{event.key}",
-                _read_event(
-                    year_obj,
-                    event,
-                    matches_by_event.get(event.key, []),
-                    team_events_by_event.get(event.key, []),
-                ),
+                [path],
+                lambda path=path, event=event: {
+                    path: _read_event(
+                        year_obj,
+                        event,
+                        matches_by_event.get(event.key, []),
+                        team_events_by_event.get(event.key, []),
+                    )
+                },
             )
         )
     for ty in team_years:
         team_obj = teams_by_num.get(ty.team)
         if team_obj is None:
             continue
-        payloads.append(
+        path = f"team/{ty.team}/{year}"
+        builds.append(
             (
-                f"team/{ty.team}/{year}",
-                _read_team_year(
-                    year_obj,
-                    team_obj,
-                    ty,
-                    team_events_by_team.get(ty.team, []),
-                    matches_by_team.get(ty.team, []),
-                ),
+                [path],
+                lambda path=path, ty=ty, team_obj=team_obj: {
+                    path: _read_team_year(
+                        year_obj,
+                        team_obj,
+                        ty,
+                        team_events_by_team.get(ty.team, []),
+                        matches_by_team.get(ty.team, []),
+                    )
+                },
             )
         )
 
-    return {path: compress(data) for path, data in payloads}
+    if out is None:
+        # A past season publishes whole under its year epoch: a file that
+        # cannot be built stops the reprocess (no epoch may lack a page).
+        return {path: compress(data) for _, build in builds for path, data in build().items()}
+    for paths, build in builds:
+        out.many(paths, build)
+    return out.files

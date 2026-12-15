@@ -120,15 +120,14 @@ def test_round_trip_preserves_enum_types():
     assert isinstance(match.winner, MatchWinner)
 
 
-def test_legacy_bytes_read_through():
+def test_a_json_snapshot_is_refused():
+    """The JSON snapshot reader is gone (C5, F8.3): such a snapshot is
+    refused like any other format this code does not read."""
     objs, teams = make_snapshot()
     raw = legacy_serialize(objs, teams)
     assert raw[:1] == b"\x78"
-    got = snap.deserialize(raw)
-    assert_snapshot_equal(got, (objs, teams))
-    # Legacy path must coerce enum strings back to enum members.
-    assert isinstance(got[0][2]["2026cc"].type, EventType)
-    assert isinstance(got[0][4]["2026cc_qm1"].winner, MatchWinner)
+    with pytest.raises(ValueError, match="unrecognized snapshot format"):
+        snap.deserialize(raw)
 
 
 def test_deserialize_rejects_unknown_magic():

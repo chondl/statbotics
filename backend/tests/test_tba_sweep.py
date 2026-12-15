@@ -227,15 +227,15 @@ def test_failed_reprocess_keeps_old_etag_for_retry(gcs, monkeypatch):
 
     monkeypatch.setattr(data_main, "reprocess_year", boom)
 
-    result = sweep.revalidate_tba()
+    # The failure goes up: the sweep's run records it for the season and the
+    # route answers 5xx (test_route_failures.py).
+    with pytest.raises(RuntimeError, match="reprocess failed"):
+        sweep.revalidate_tba()
 
-    assert result["status"] == "error"  # loud
-    assert "reprocess:2019" in result["errors"]
-    assert result["reprocessed"] is False
     assert tba_cache.stored_etag(changed_url) == 'W/"' + changed_url + '"'
     assert "2019" not in tba_cache._dirty  # stored archive keeps old etags
     # The cursor still advances: one year per day, always.
-    assert result["next_year"] == 2020
+    assert tba_cache.sweep_cursor() == 2020
 
 
 def test_tba_error_is_loud_but_never_corrupts(gcs, reprocess_calls, monkeypatch):
@@ -251,6 +251,30 @@ def test_tba_error_is_loud_but_never_corrupts(gcs, reprocess_calls, monkeypatch)
     assert tba_cache.stored_etag(bad_url) == 'W/"' + bad_url + '"'
     assert _read_pickle(bad_url) == ["cached"]
     assert reprocess_calls == []  # errors alone never trigger a reprocess
+
+
+def test_a_path_tba_does_not_answer_is_a_note_and_keeps_its_etag(
+    gcs, reprocess_calls, monkeypatch, failures_seen
+):
+    """F2.1: TBA not answering a path is a note of the sweep's run; the
+    path's etag stays, so the next visit of the season asks again."""
+    _seed_year(2019)
+    tba_cache.set_sweep_cursor(2019)
+    bad_url = "event/2019aaa/rankings"
+    fake = FakeTBA(monkeypatch)
+
+    def no_answer(url, etag=None):
+        if url == bad_url:
+            raise TimeoutError("TBA did not answer")
+        return fake(url, etag)
+
+    monkeypatch.setattr(tba_main, "_get_tba", no_answer)
+    result = sweep.revalidate_tba()
+    assert result["errors"] == [bad_url]
+    assert ("job-tba-sweep", "note", "tba-unavailable", "2019") in failures_seen
+    assert not any(what == "fail" for _, what, _, _ in failures_seen)
+    assert tba_cache.stored_etag(bad_url) == 'W/"' + bad_url + '"'
+    assert reprocess_calls == []
 
 
 """

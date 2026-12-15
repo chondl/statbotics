@@ -11,6 +11,7 @@ import threading
 import zlib
 from collections import defaultdict
 from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any, Dict, List
 
 import pytest
@@ -22,11 +23,13 @@ import src.google.parquet as parquet
 import src.google.snapshot as snapshot
 import src.google.storage as storage
 import src.google.trailing_publish as tp
+from src import failures
 from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.data.pipeline_lock import PIPELINE_LOCK
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
 from src.google.publish import MANIFEST_OBJECT, Manifest, historical_key
+from src.site import home
 from src.types.enums import (
     CompLevel,
     EventStatus,
@@ -187,7 +190,13 @@ def pipe(monkeypatch, bucket):
     monkeypatch.setattr(data_main, "process_year_avg", lambda year_obj, m: year_obj)
     monkeypatch.setattr(data_main, "process_year_wins", lambda objs: objs)
     monkeypatch.setattr(data_main, "process_year_epa", lambda objs, aty: objs)
-    monkeypatch.setattr(data_main, "get_team_years_db", lambda **kw: [])
+    # The EPA seed's prior seasons (process_year_epa is stubbed, so one row
+    # per season is enough): a seed with none stops the cycle (F1.7).
+    monkeypatch.setattr(
+        data_main,
+        "get_team_years_db",
+        lambda year=None, **kw: [SimpleNamespace(team=254, year=year)] if year else [],
+    )
     monkeypatch.setattr(data_main, "load_teams_tba", fake_load_teams)
     monkeypatch.setattr(data_main, "_schedule_reset_curr_year", chain)
     return p
@@ -836,8 +845,10 @@ def test_full_curr_year_publish_clears_chain_pending(bucket, monkeypatch):
     monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [])
     monkeypatch.setattr(storage, "get_team_years_db", lambda **kw: [])
     monkeypatch.setattr(storage, "get_events_db", lambda **kw: [])
+    monkeypatch.setattr(home, "prev_season", lambda y: {"last_champions": None, "last_top": []})
     objs = (Year(year=CURR_YEAR), {}, {}, {}, {}, {})
-    data_main.publish_curr_year(objs, [])
+    with failures.run("cycle-current", long=True):
+        data_main.publish_curr_year(objs, [])
     assert stored(bucket).chain_pending is False
 
 
@@ -866,6 +877,7 @@ def test_inline_chain_clears_chain_pending(pipe, bucket, monkeypatch, trailing_o
 
     monkeypatch.setattr(data_main, "_update_curr_year_held", fake_held)
     monkeypatch.setattr(data_main, "_refresh_teams_held", lambda: {})
+    monkeypatch.setattr(home, "prev_season", lambda y: {"last_champions": None, "last_top": []})
     monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [])
     monkeypatch.setattr(storage, "get_team_years_db", lambda **kw: [])
     monkeypatch.setattr(storage, "get_events_db", lambda **kw: [])

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import orjson
+import pytest
 
 import src.data.main as data_main
 import src.google.storage as storage
@@ -358,14 +359,15 @@ def test_dbless_prior_year_seeding_reads_backend(monkeypatch):
 
 def test_a_seed_with_no_prior_year_data_is_a_failed_read(monkeypatch, failures_seen):
     """No prior-year team_years for an EPA seed: every team would regress to
-    the rookie mean, so the cycle's run records the failed read."""
+    the rookie mean, so the cycle stops, its run recording the failed read
+    (F1.7)."""
     monkeypatch.setattr(data_main, "DISABLE_GCS", True)
     _stub_stages(monkeypatch)
     monkeypatch.setattr(data_main, "get_team_years_db", lambda year=None, **kw: [])
     teams = [Team(team=254, name="The Cheesy Poofs", rookie_year=1999)]
-    with failures.run("cycle-current", long=True) as run:
-        data_main.process_year(YEAR, False, False, True, teams, create_objs(YEAR), None)
-    assert run.failed
+    with pytest.raises(data_main.SeedMissing):
+        with failures.run("cycle-current", long=True):
+            data_main.process_year(YEAR, False, False, True, teams, create_objs(YEAR), None)
     assert ("cycle-current", "fail", "read-failed", str(YEAR)) in failures_seen
 
 
