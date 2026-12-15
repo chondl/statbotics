@@ -1,0 +1,430 @@
+"""Tests of the Makefile's targets and deploy.sh's scheduler (interfaces 7.1, 7.2).
+
+Each target runs for real under `make`, with fake `gcloud`, `wrangler`, `git` and `yarn` on
+PATH that log their arguments and answer from a table, and a local server (test_fakes.FakeServices)
+standing in for Cloudflare's R2 interface, Sentry and the mirror's failure check. The checks of
+the ship's second part that other units own (ship check, check-prepared) and the build archive's
+script are replaced by fake commands; failure_check.py, settings_check.py and sentry_report.py
+run for real. What this file shows that no faster test can: the recipes' order, their arguments
+and their exit codes as make runs them.
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import test_fakes as fakes
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
+BACKEND = os.path.join(REPO, "backend")
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+TBA_KEY = "planted-tba-key-" + "7" * 48
+CF_TOKEN = "planted-cloudflare-token-xyz"
+R2_SECRET = "planted-r2-secret-key-abc"
+RUN_APP = "https://statbotics-api-abc123-uc.a.run.app"
+SERVICE_SETTINGS = ["PROD", "GCS_BUCKET", "TBA_AUTH_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID",
+                    "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "BACKEND_URL", "API_BACKEND"]
+
+with open(os.path.join(BACKEND, "src", "failures", "sources.json")) as f:
+    SOURCES = json.load(f)["sources"]
+JOBS = [s["job"] for s in SOURCES if s["job"]]
+
+
+def settings_list(kind):
+    out = subprocess.run(["python3", "-m", "src.settings", "--list", kind], cwd=BACKEND,
+                         capture_output=True, text=True, check=True).stdout
+    return out.split()
+
+
+def service_json(names):
+    env = [{"name": n, "value": "x"} if not n.startswith(("TBA", "R2_ACCESS", "R2_SECRET"))
+           else {"name": n, "valueFrom": {"secretKeyRef": {"name": n.lower(), "key": "latest"}}} for n in names]
+    return json.dumps({"spec": {"template": {"spec": {"containers": [{"env": env}]}}}})
+
+
+def env_names(value):
+    """The names in a gcloud `--set-env-vars`/`--set-secrets` value, `^|^`-delimited or not."""
+    sep = ","
+    if value.startswith("^"):
+        sep, value = value[1], value[3:]
+    return [kv.split("=", 1)[0] for kv in value.split(sep) if kv]
+
+
+class MakeCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.services = fakes.FakeServices()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.services.close()
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "check_prepared", "probe"):
+            fakes.fake_bin(self.bin, name)
+        self.checkout = os.path.join(self.tmp, "checkout")
+        os.makedirs(os.path.join(self.checkout, "frontend", "out"))
+        self.logs = os.path.join(self.tmp, "ship-logs")
+        self.log = os.path.join(self.tmp, "calls.jsonl")
+        self.answers = [
+            ["git", ["branch", "--show-current"], "cph-staging\n", 0],
+            ["git", ["status", "--porcelain"], "", 0],
+            ["git", ["rev-parse", "HEAD"], COMMIT + "\n", 0],
+            ["gcloud", ["--format=json"], service_json(SERVICE_SETTINGS), 0],
+            ["gcloud", ["--format=value(status.url)"], RUN_APP + "\n", 0],
+            ["gcloud", ["secrets", "versions", "access", "latest", "--secret", "r2-secret-access-key"], R2_SECRET, 0],
+            ["gcloud", ["secrets", "versions", "access", "latest", "--secret", "r2-access-key-id"], "planted-key-id", 0],
+        ]
+        cf = self.services.cloudflare
+        cf.buckets.clear()
+        cf.buckets["statbotics-private"] = {}
+        cf.requests.clear()
+        cf.fail.clear()
+        self.services.sentry.envelopes.clear()
+        self.services.sentry.checkins.clear()
+        self.services.sentry.refuse = None
+        self.services.mirror.failures = (200, {"ok": True, "failing": [], "standing": []})
+        self.services.mirror.requests.clear()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp)
+
+    def answer(self, cmd, pattern, out="", code=0):
+        self.answers.insert(0, [cmd, pattern, out, code])
+
+    def make(self, target, *overrides):
+        with open(os.path.join(self.tmp, "answers.json"), "w") as f:
+            json.dump(self.answers, f)
+        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
+                   FAKE_ANSWERS=os.path.join(self.tmp, "answers.json"), FAKE_ENV="R2_SECRET_ACCESS_KEY",
+                   TBA_AUTH_KEY=TBA_KEY, POPCORNPENGUINS_CLOUDFLARE_API_TOKEN=CF_TOKEN,
+                   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID="ACCOUNT_ID")
+        args = ["make", "-s", "-C", HERE, target, f"DEPLOY_DIR={self.checkout}", f"BACKEND_DIR={BACKEND}",
+                f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
+                f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"CF_API={self.services.cf_api}",
+                f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
+                "SHIP_CHECK_CMD=ship_check", "CHECK_PREPARED_CMD=check_prepared", "PRIVATE_PROBE=probe", *overrides]
+        p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
+        return p.returncode, p.stdout, p.stderr
+
+    def calls(self, cmd=None):
+        """The logged calls, gcloud's leading `--project X` (or `--project=X`) dropped."""
+        out = []
+        for c in fakes.read_log(self.log):
+            if cmd is not None and c["cmd"] != cmd:
+                continue
+            args = c["args"]
+            if args[:1] == ["--project"]:
+                args = args[2:]
+            elif args[:1] and args[0].startswith("--project="):
+                args = args[1:]
+            out.append(dict(c, args=args))
+        return out
+
+    def index(self, cmd, *words):
+        for i, c in enumerate(self.calls()):
+            if c["cmd"] == cmd and all(w in c["args"] for w in words):
+                return i
+        self.fail(f"no call {cmd} {words}")
+
+
+class Ship(MakeCase):
+    _passing = None  # one passing ship, shared by the tests that read it
+
+    def passing_ship(self):
+        """Run one passing ship for the class and give each test its calls and ship log."""
+        cls = type(self)
+        if cls._passing is None:
+            rc, out, err = self.make("ship")
+            logs = {n: open(os.path.join(self.logs, n)).read() for n in os.listdir(self.logs)}
+            cls._passing = (rc, out, err, fakes.read_log(self.log), logs,
+                            dict(self.services.cloudflare.buckets["statbotics-private"]),
+                            list(self.services.mirror.requests))
+        rc, out, err, calls, logs, private, mirror_requests = cls._passing
+        with open(self.log, "w") as f:
+            f.writelines(json.dumps(c) + "\n" for c in calls)
+        os.makedirs(self.logs, exist_ok=True)
+        for n, text in logs.items():
+            with open(os.path.join(self.logs, n), "w") as f:
+                f.write(text)
+        self.services.cloudflare.buckets["statbotics-private"] = dict(private)
+        self.services.mirror.requests[:] = mirror_requests
+        return rc, out, err
+
+    def test_ship_builds_the_image_and_the_export_and_fetches_the_upload_tool_before_the_roll(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        build = self.index("gcloud", "builds", "submit")
+        export = self.index("yarn", "export")
+        tool = self.index("wrangler", "--version")
+        roll = self.index("gcloud", "services", "update")
+        stage = self.index("site_static", "stage")
+        upload = self.index("wrangler", "deploy")
+        shipped = self.index("site_static", "shipped")
+        self.assertLess(max(build, export, tool), roll)
+        self.assertLess(roll, stage)
+        self.assertLess(stage, upload)
+        self.assertLess(upload, shipped)
+        self.assertRegex(out, r"ship: live in \d+ s")
+        self.assertEqual(out.splitlines()[-1], "ship: ok")
+        # The commit reaches the export, and the archive's shipped step, once read.
+        self.assertIn(COMMIT, self.calls("site_static")[-1]["args"])
+        self.assertEqual(len([c for c in self.calls("git") if "rev-parse" in c["args"]]), 1)
+        # The second part ran all three checks, and _started.json was written.
+        self.assertTrue(self.calls("ship_check") and self.calls("check_prepared"))
+        self.assertIn("--commit", self.calls("ship_check")[0]["args"])
+        self.assertTrue([r for r in self.services.mirror.requests if r[0] == "/v3/data/failures" and "since" in r[1]])
+        self.assertIn("failures/_started.json", self.services.cloudflare.buckets["statbotics-private"])
+
+    def test_the_roll_s_update_env_vars_names_equal_list_roll_and_keep_every_other_setting(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        roll = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]]
+        self.assertEqual(len(roll), 1)
+        args = roll[0]
+        value = args[args.index("--update-env-vars") + 1]
+        self.assertEqual(env_names(value), settings_list("roll"))
+        self.assertIn(f"RELEASE_COMMIT={COMMIT}", value)
+        self.assertIn(f"SENTRY_DSN={self.services.dsn('1')}", value)
+        for flag in ("--set-env-vars", "--clear-env-vars", "--remove-env-vars", "--set-secrets", "--env-vars-file"):
+            self.assertNotIn(flag, args)
+        self.assertNotIn("deploy", args)
+
+    def test_the_whole_output_is_in_a_new_ship_log(self):
+        rc, out, _ = self.passing_ship()
+        logs = os.listdir(self.logs)
+        self.assertEqual(len(logs), 1)
+        self.assertRegex(logs[0], r"^\d{8}T\d{6}Z-" + COMMIT[:12] + r"\.log$")
+        with open(os.path.join(self.logs, logs[0])) as f:
+            self.assertEqual(f.read(), out)
+        self.assertEqual(rc, 0)
+
+    def test_the_roll_is_refused_when_the_live_service_lacks_a_setting_it_must_hold(self):
+        self.answer("gcloud", ["--format=json"], service_json([n for n in SERVICE_SETTINGS if n != "GCS_BUCKET"]))
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("missing setting on the service: GCS_BUCKET", out)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (settings-check)")
+        self.assertEqual([c for c in self.calls("gcloud") if c["args"][:2] in (["builds", "submit"], ["run", "services"])
+                          and "update" in c["args"]], [])
+        self.assertFalse(self.calls("wrangler"))
+
+    def test_the_second_part_runs_all_three_checks_and_fails_naming_the_failed_one(self):
+        self.answer("ship_check", [], "miss: /team/254 answered 404\n", 1)
+        self.services.mirror.failures = (503, {"ok": False, "failing": [
+            {"source": "tick", "reason": "late", "kind": None, "subject": None, "at": "2026-12-16T03:00:00Z"}],
+            "standing": []})
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertTrue(self.calls("check_prepared"))
+        self.assertEqual(out.splitlines()[-1], "ship: failed (ship-check failure-check)")
+
+    def test_a_failed_step_or_check_is_reported_with_the_commit_and_the_failing_lines(self):
+        self.answer("check_prepared", [], "check-prepared: 3 misses\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        events = self.services.sentry.events()
+        self.assertEqual(len(events), 1)
+        ev = events[0]
+        self.assertEqual(ev["logentry"]["formatted"], "ship step failed: check-prepared")
+        self.assertEqual(ev["release"], COMMIT)
+        self.assertIn("check-prepared: 3 misses", ev["extra"]["lines"])
+        self.assertEqual(self.services.sentry.envelopes[0][0], "1")  # the server project
+
+    def test_a_failing_step_s_lines_are_sent_with_the_tba_key_and_the_cloudflare_token_removed(self):
+        self.answer("gcloud", ["builds", "submit"], f"step 3 failed: key={TBA_KEY} token={CF_TOKEN}\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (build-api)")
+        lines = self.services.sentry.events()[0]["extra"]["lines"]
+        self.assertIn("key=[removed] token=[removed]", lines)
+        sent = json.dumps(self.services.sentry.envelopes)
+        self.assertNotIn(TBA_KEY, sent)
+        self.assertNotIn(CF_TOKEN, sent)
+        self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
+
+    def test_a_report_sentry_refuses_is_printed_and_the_ship_s_exit_code_is_unchanged(self):
+        self.answer("check_prepared", [], "check-prepared: 3 misses\n", 1)
+        rc_accepted, out_accepted, _ = self.make("ship")
+        self.services.sentry.refuse = 429
+        rc_refused, out_refused, _ = self.make("ship")
+        self.assertIn("sentry: not sent: HTTP 429", out_refused)
+        self.assertEqual(rc_refused, rc_accepted)
+        self.assertEqual(out_refused.splitlines()[-1], out_accepted.splitlines()[-1])
+
+    def test_an_empty_dsn_stops_the_ship_naming_it(self):
+        rc, out, err = self.make("ship", "SENTRY_DSN_PAGES=")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("SENTRY_DSN_PAGES", out + err)
+        self.assertFalse(self.calls("gcloud"))
+
+
+class Scheduler(MakeCase):
+    def test_schedule_creates_or_updates_all_five_jobs_from_the_sources_table(self):
+        self.answer("gcloud", ["scheduler", "jobs", "describe"], "", 1)
+        self.answer("gcloud", ["scheduler", "jobs", "describe", "statbotics-update"], "", 0)
+        rc, out, err = self.make("schedule")
+        self.assertEqual(rc, 0, out + err)
+        writes = [c["args"] for c in self.calls("gcloud") if c["args"][:2] == ["scheduler", "jobs"]
+                  and c["args"][2] in ("create", "update")]
+        by_job = {a[4]: a for a in writes}
+        self.assertEqual(sorted(by_job), sorted(JOBS))
+        self.assertEqual(by_job["statbotics-update"][2], "update")
+        self.assertEqual([a[2] for j, a in by_job.items() if j != "statbotics-update"], ["create"] * 4)
+        for s in SOURCES:
+            if not s["job"]:
+                continue
+            a = by_job[s["job"]]
+            self.assertIn(f"--schedule={s['schedule']}", a)
+            self.assertIn(f"--uri={RUN_APP}{s['route']}", a)
+            self.assertIn(f"--attempt-deadline={s['deadline_s']}s", a)
+            self.assertIn("--max-retry-attempts=0", a)
+            self.assertIn("--http-method=GET", a)
+
+    def test_run_job_runs_the_named_source_s_job_and_refuses_a_source_without_one(self):
+        rc, out, err = self.make("run-job", "SOURCE=job-tba-sweep")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.calls("gcloud")[-1]["args"][:4], ["scheduler", "jobs", "run", "statbotics-tba-sweep"])
+        self.assertIn("us-central1", self.calls("gcloud")[-1]["args"])
+        before = len(self.calls("gcloud"))
+        rc, out, err = self.make("run-job", "SOURCE=cycle-current")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("cycle-current", out + err)
+        self.assertEqual(len(self.calls("gcloud")), before)
+
+    def test_pause_cron_and_resume_cron_pause_and_resume_the_jobs_and_write_and_delete_the_window(self):
+        rc, out, err = self.make("pause-cron", "HOURS=2")
+        self.assertEqual(rc, 0, out + err)
+        paused = [c["args"][3] for c in self.calls("gcloud") if c["args"][:3] == ["scheduler", "jobs", "pause"]]
+        self.assertEqual(sorted(paused), sorted(JOBS))
+        data, _ = self.services.cloudflare.buckets["statbotics-private"]["failures/pause.json"]
+        window = json.loads(data)
+        self.assertEqual(window["by"], "pause-cron")
+        rc, out, err = self.make("resume-cron")
+        self.assertEqual(rc, 0, out + err)
+        resumed = [c["args"][3] for c in self.calls("gcloud") if c["args"][:3] == ["scheduler", "jobs", "resume"]]
+        self.assertEqual(sorted(resumed), sorted(JOBS))
+        self.assertNotIn("failures/pause.json", self.services.cloudflare.buckets["statbotics-private"])
+
+    def test_a_job_that_will_not_pause_fails_pause_cron(self):
+        self.answer("gcloud", ["pause", "statbotics-gc"], "", 1)
+        rc, _, _ = self.make("pause-cron")
+        self.assertNotEqual(rc, 0)
+
+    def test_reprocess_year_resumes_them_on_failure(self):
+        self.answer("gcloud", ["run", "jobs", "execute"], "task failed\n", 1)
+        rc, out, err = self.make("reprocess-year", "YEAR=2025")
+        self.assertNotEqual(rc, 0)
+        calls = self.calls("gcloud")
+        execute = self.index("gcloud", "execute")
+        resumed = [c["args"][3] for c in calls[execute:] if c["args"][:3] == ["scheduler", "jobs", "resume"]]
+        self.assertEqual(sorted(resumed), sorted(JOBS))
+        puts = [r for r in self.services.cloudflare.requests if r[0] == "PUT" and r[1].endswith("failures%2Fpause.json")]
+        self.assertEqual(len(puts), 1)
+        self.assertEqual(json.loads(puts[0][3])["by"], "reprocess-year")
+        self.assertNotIn("failures/pause.json", self.services.cloudflare.buckets["statbotics-private"])
+
+    def test_the_reprocess_job_is_given_every_required_setting(self):
+        rc, out, err = self.make("reprocess-year", "YEAR=2025")
+        self.assertEqual(rc, 0, out + err)
+        create = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]][0]
+        names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
+        self.assertEqual(sorted(names), sorted(settings_list("job")))
+        self.assertIn("statbotics-reprocess-2025", create)
+
+
+class PrivateBucket(MakeCase):
+    def test_private_bucket_creates_the_bucket_once_with_no_public_address(self):
+        self.services.cloudflare.buckets.clear()
+        rc, out, err = self.make("private-bucket")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("statbotics-private created", out)
+        rc, out, _ = self.make("private-bucket")
+        self.assertIn("statbotics-private exists", out)
+        posts = [r for r in self.services.cloudflare.requests if r[0] == "POST"]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(json.loads(posts[0][3]), {"name": "statbotics-private"})
+        # Nothing touched a custom domain or the public r2.dev address.
+        self.assertFalse([r for r in self.services.cloudflare.requests if "domains" in r[1]])
+
+    def test_private_bucket_check_never_prints_the_key(self):
+        rc, out, err = self.make("private-bucket-check")
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn(R2_SECRET, out + err)
+        probe = self.calls("probe")
+        self.assertEqual(len(probe), 1)
+        self.assertEqual(probe[0]["env"]["R2_SECRET_ACCESS_KEY"], hashlib.sha256(R2_SECRET.encode()).hexdigest())
+        with open(self.log) as f:
+            self.assertNotIn(R2_SECRET, f.read())
+
+    def test_a_secret_that_cannot_be_read_stops_the_check(self):
+        self.answer("gcloud", ["--secret", "r2-secret-access-key"], "", 1)
+        rc, _, _ = self.make("private-bucket-check")
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(self.calls("probe"))
+
+
+class SentryTest(MakeCase):
+    def test_sentry_test_creates_the_job_with_list_job_s_settings_plus_release_commit_and_sentry_dsn_and_deletes_it(self):
+        rc, out, err = self.make("sentry-test")
+        self.assertEqual(rc, 0, out + err)
+        gcloud = self.calls("gcloud")
+        create = [c["args"] for c in gcloud if c["args"][:3] == ["run", "jobs", "create"]][0]
+        names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
+        self.assertEqual(sorted(names), sorted(set(settings_list("job")) | {"RELEASE_COMMIT", "SENTRY_DSN"}))
+        self.assertIn("src.failures.sentry", create[create.index("--args") + 1])
+        self.assertIn("--test", create[create.index("--args") + 1])
+        self.assertLess(self.index("gcloud", "create"), self.index("gcloud", "execute"))
+        self.assertLess(self.index("gcloud", "execute"), self.index("gcloud", "delete"))
+        titles = [e["logentry"]["formatted"] for e in self.services.sentry.events()]
+        self.assertEqual(titles, ["rig test error"])
+
+
+class Archives(MakeCase):
+    def test_archive_compare_exits_1_on_a_difference(self):
+        self.answer("site_static", ["list", "--archive", "gs://statbotics-staging-site/site-builds"], "B1 - -\n")
+        self.answer("site_static", ["list", "--archive", "r2://statbotics-private/site-builds"], "B1 - -\n")
+        rc, out, err = self.make("archive-compare")
+        self.assertEqual(rc, 0, out + err)
+        self.answer("site_static", ["list", "--archive", "r2://statbotics-private/site-builds"], "")
+        rc, out, _ = self.make("archive-compare")
+        self.assertNotEqual(rc, 0)
+
+    def test_archive_copy_copies_from_the_read_archive_to_the_other(self):
+        rc, out, err = self.make("archive-copy")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.calls("site_static")[-1]["args"],
+                         ["copy", "--from", "gs://statbotics-staging-site/site-builds",
+                          "--to", "r2://statbotics-private/site-builds"])
+
+
+class Removed(unittest.TestCase):
+    def read(self, name):
+        with open(os.path.join(HERE, name)) as f:
+            return f.read()
+
+    def test_no_mirror_target_or_step_remains(self):
+        makefile, deploy = self.read("Makefile"), self.read("deploy.sh")
+        for name in ("mirror-env", "mirror-copy", "job-mirror-check"):
+            self.assertIsNone(re.search(rf"^{name}:", makefile, re.M), name)
+            self.assertNotIn(name, makefile)
+        for name in ("backend-r2", "r2_ready", "step_backend_r2"):
+            self.assertNotIn(name, deploy)
+        self.assertFalse(os.path.exists(os.path.join(REPO, "backend", "scripts", "copy_gcs_to_r2.py")))
+        self.assertFalse(os.path.exists(os.path.join(REPO, "backend", "tests", "test_copy_gcs_to_r2.py")))
+
+    def test_no_target_reads_r2_mirror(self):
+        self.assertNotIn("R2_MIRROR", self.read("Makefile"))
+        self.assertNotIn("R2_MIRROR", self.read("deploy.sh"))
+
+
+if __name__ == "__main__":
+    unittest.main()

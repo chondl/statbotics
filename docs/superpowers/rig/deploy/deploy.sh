@@ -37,7 +37,7 @@
 # environment variable at start (home-directory secret files are fully
 # retired). A missing secret fails fast naming the VARIABLE. Variables:
 #   TBA_AUTH_KEY                          (step: secrets)
-#   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (step: secrets — the R2 mirror's
+#   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (step: secrets — the server's R2
 #                                          S3 key, stored as Secret Manager
 #                                          entries r2-access-key-id and
 #                                          r2-secret-access-key)
@@ -59,10 +59,9 @@
 #     ./deploy.sh secrets      # create Secret Manager entries + IAM
 #     ./deploy.sh images       # build backend + frontend images
 #     ./deploy.sh backend      # deploy backend Cloud Run service
-#     ./deploy.sh backend-r2   # config-only: give the live backend the R2 mirror settings
 #     ./deploy.sh seed         # create + run the schema/seed job
 #     ./deploy.sh frontend     # deploy the frontend Cloud Run service
-#     ./deploy.sh scheduler    # five-minute update tick + daily jobs (create or update)
+#     ./deploy.sh scheduler    # the five scheduled jobs from sources.json (create or update)
 #     ./deploy.sh dns-pp       # PRIMARY zone popcornpenguins.com: records + proxy workers
 #     ./deploy.sh dns-legacy   # legacy zone iterativerefinement.com: frontend 301 + api/blob proxies
 #                              #   (REDIRECT_STATUS=302 ./deploy.sh dns-legacy for a temporary redirect)
@@ -123,10 +122,9 @@ LEGACY_CF_ZONE_NAME="${LEGACY_CF_ZONE_NAME:-iterativerefinement.com}"
 WORKER_NAME="${WORKER_NAME:-statbotics-proxy}"
 BLOB_WORKER_NAME="${BLOB_WORKER_NAME:-statbotics-blob-proxy}"
 
-# The R2 mirror of the site's prepared files (backend/src/google/site_store.py).
+# The R2 bucket of the site's prepared files (backend/src/google/site_store.py).
 # The account id and bucket name are plain settings; the S3 key pair comes
-# from Secret Manager (step: secrets). Without the secrets the backend runs
-# with the mirror off.
+# from Secret Manager (step: secrets). The server requires all of them.
 R2_ACCOUNT_ID="${R2_ACCOUNT_ID:-${POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID:-}}"
 R2_BUCKET="${R2_BUCKET:-statbotics-site}"
 R2_KEY_ID_SECRET="${R2_KEY_ID_SECRET:-r2-access-key-id}"
@@ -243,26 +241,25 @@ step_images() {
 # service had it only because it was set by hand.
 API_BACKEND="${API_BACKEND:-duckdb}"
 
-# r2_ready — true when the R2 mirror can be switched on: an account id is
-# set and both Secret Manager entries exist.
-r2_ready() {
-  [ -n "$R2_ACCOUNT_ID" ] \
-    && gc secrets describe "$R2_KEY_ID_SECRET" >/dev/null 2>&1 \
-    && gc secrets describe "$R2_SECRET_SECRET" >/dev/null 2>&1
-}
-
+# The R2 settings every server process holds (the service and its jobs): the
+# account and bucket as plain settings, the key pair from Secret Manager.
 R2_ENV_VARS="R2_ACCOUNT_ID=$R2_ACCOUNT_ID|R2_BUCKET=$R2_BUCKET"
 R2_SECRET_VARS="R2_ACCESS_KEY_ID=$R2_KEY_ID_SECRET:latest,R2_SECRET_ACCESS_KEY=$R2_SECRET_SECRET:latest"
 
-step_backend() {
-  local env="PROD=True|GCS_BUCKET=$BUCKET_NAME|API_BACKEND=$API_BACKEND|BACKEND_URL=https://$API_DOMAIN"
-  local secrets="TBA_AUTH_KEY=tba-auth-key:latest"
-  if r2_ready; then
-    env="$env|$R2_ENV_VARS"
-    secrets="$secrets,$R2_SECRET_VARS"
-  else
-    echo "NOTE: R2 mirror settings absent (R2_ACCOUNT_ID or the $R2_KEY_ID_SECRET/$R2_SECRET_SECRET secrets); the backend deploys with the mirror off." >&2
+require_r2_account() {
+  if [ -z "$R2_ACCOUNT_ID" ]; then
+    echo "ERROR: \$R2_ACCOUNT_ID (or \$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID) is not set." >&2
+    return 1
   fi
+}
+
+# First-time creation of the service. `make ship` then rolls it with
+# `services update`, which keeps these settings and sets the release's own
+# (RELEASE_COMMIT, SENTRY_DSN, R2_PRIVATE_BUCKET).
+step_backend() {
+  require_r2_account
+  local env="PROD=True|GCS_BUCKET=$BUCKET_NAME|API_BACKEND=$API_BACKEND|BACKEND_URL=https://$API_DOMAIN|$R2_ENV_VARS"
+  local secrets="TBA_AUTH_KEY=tba-auth-key:latest,$R2_SECRET_VARS"
   gc run deploy "$API_SERVICE" \
     --image="$IMAGE_API" --region="$REGION" --platform=managed \
     --allow-unauthenticated \
@@ -270,19 +267,6 @@ step_backend() {
     --set-secrets="$secrets" \
     --min-instances=0 --max-instances="$MAX_INSTANCES" \
     --cpu="$API_CPU" --memory="$API_MEMORY" --timeout=3600
-}
-
-# Config-only update of the live backend (no new image): add the R2 mirror's
-# settings. `make ship` rolls images with `services update --image`, which
-# keeps these. Fails when the mirror cannot be switched on.
-step_backend_r2() {
-  if ! r2_ready; then
-    echo "ERROR: set R2_ACCOUNT_ID (or POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID) and run './deploy.sh secrets' with R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY first." >&2
-    return 1
-  fi
-  gc run services update "$API_SERVICE" --region="$REGION" \
-    --update-env-vars="^|^$R2_ENV_VARS" \
-    --update-secrets="$R2_SECRET_VARS"
 }
 
 step_seed() {
@@ -296,11 +280,8 @@ step_seed() {
   # bucket; from a cold bucket it is bounded by TBA fetch time, hence the 2 h
   # task timeout.
   local seed='import src.db.models; from src.data.main import reset_all_years, refresh_teams, update_curr_year; reset_all_years(); refresh_teams(); update_curr_year(partial=True, tba_partial=True); print("SEED_COMPLETE")'
-  local env="PROD=True|GCS_BUCKET=$BUCKET_NAME" secrets="TBA_AUTH_KEY=tba-auth-key:latest"
-  if r2_ready; then
-    env="$env|$R2_ENV_VARS"
-    secrets="$secrets,$R2_SECRET_VARS"
-  fi
+  require_r2_account
+  local env="PROD=True|GCS_BUCKET=$BUCKET_NAME|$R2_ENV_VARS" secrets="TBA_AUTH_KEY=tba-auth-key:latest,$R2_SECRET_VARS"
   gc run jobs delete "$SEED_JOB" --region="$REGION" --quiet 2>/dev/null || true
   gc run jobs create "$SEED_JOB" \
     --image="$IMAGE_API" --region="$REGION" \
@@ -319,61 +300,36 @@ step_frontend() {
     --cpu="$WEB_CPU" --memory="$WEB_MEMORY" --timeout=300
 }
 
+# The five scheduled jobs, from the sources table (backend/src/failures/sources.json,
+# the only place sources and schedules are defined): each source with a `job` gets a
+# Cloud Scheduler job of that name calling its `route` on the server's run.app address
+# (never a Cloudflare address, so a long run is not cut off at the edge), GET, on its
+# `schedule` in UTC, with its `deadline_s` (1800 s, Cloud Scheduler's maximum) and no
+# retries. A job that exists is updated to match; an absent one is created.
 step_scheduler() {
-  local api_url
+  local api_url sources rows name job schedule route deadline
   api_url="$(gc run services describe "$API_SERVICE" --region="$REGION" --format='value(status.url)')"
-  # The refresh tick (owner choice 5, community round 1): every five minutes.
-  # The gate probes TBA on a tick only while an event of a live year is
-  # within its dates, and hourly otherwise (backend/src/data/router.py
-  # probe_due); idle ticks answer "skipped/idle" without reading anything.
-  # Created if absent, else its schedule is updated in place.
-  local update_schedule="${UPDATE_SCHEDULE:-*/5 * * * *}"
-  local update_desc="update_curr_year gate tick every 5 min (probes while events are within their dates, hourly otherwise)"
-  gc scheduler jobs create http statbotics-update \
-    --location="$REGION" --schedule="$update_schedule" \
-    --uri="$api_url/v3/site/update_curr_year" --http-method=GET \
-    --attempt-deadline=1800s \
-    --description="$update_desc" \
-    2>/dev/null \
-    || gc scheduler jobs update http statbotics-update \
-      --location="$REGION" --schedule="$update_schedule" \
-      --description="$update_desc"
-  # Daily TBA historical revalidation sweep (cache design §2.3): one
-  # round-robin year per day, serial conditional GETs; reprocesses the year
-  # in-request when anything changed. 05:30 UTC offsets it from the hourly
-  # update (on the hour) and statbotics-gc (04:30); 1800s is Cloud
-  # Scheduler's max attempt-deadline — a longer reprocess continues
-  # server-side even if the scheduler stops waiting.
-  gc scheduler jobs create http statbotics-tba-sweep \
-    --location="$REGION" --schedule="30 5 * * *" \
-    --uri="$api_url/v3/data/revalidate_tba" --http-method=GET \
-    --attempt-deadline=1800s \
-    --description="Daily TBA historical revalidation sweep (one year, serial; reprocess on change)" \
-    2>/dev/null || true
-  # Daily team-fields refresh (DB retirement Phase 1 item 4): re-syncs team
-  # names / rookie years / records from TBA (one uncached teams fetch) and
-  # persists — DB writes in DB mode, targeted artifact republish db-less.
-  # This job is the operating guarantee that no operator action is ever
-  # needed to keep team fields current. 06:30 UTC offsets it from the hourly
-  # update (on the hour), statbotics-gc (04:30), and the TBA sweep (05:30).
-  gc scheduler jobs create http statbotics-refresh-teams \
-    --location="$REGION" --schedule="30 6 * * *" \
-    --uri="$api_url/v3/data/refresh_teams" --http-method=GET \
-    --attempt-deadline=1800s \
-    --description="Daily refresh_teams (TBA team-field re-sync; republish db-less)" \
-    2>/dev/null || true
-  # Daily avatar fetch for the live seasons (community round 1, items 5, 6):
-  # rewrites the icon files icons/{year}/{start} holding a changed avatar
-  # (conditional requests; a full fetch once a week, decided by the job).
-  # Past seasons' icon files are written by their reprocess instead. 07:30 UTC
-  # offsets it from statbotics-gc (04:30), the TBA sweep (05:30) and
-  # refresh-teams (06:30).
-  gc scheduler jobs create http statbotics-update-icons \
-    --location="$REGION" --schedule="30 7 * * *" \
-    --uri="$api_url/v3/data/update_icons" --http-method=GET \
-    --attempt-deadline=1800s \
-    --description="Daily avatar fetch for the live seasons (icon files; full fetch weekly)" \
-    2>/dev/null || true
+  if [ -z "$api_url" ]; then
+    echo "ERROR: no run.app address read for $API_SERVICE" >&2
+    return 1
+  fi
+  sources="${SOURCES_JSON:-$REPO_DIR/backend/src/failures/sources.json}"
+  rows="$(python3 -c 'import json, sys
+for s in json.load(open(sys.argv[1]))["sources"]:
+    if s["job"]:
+        print("|".join([s["name"], s["job"], s["schedule"], s["route"], str(s["deadline_s"])]))' "$sources")"
+  while IFS='|' read -r name job schedule route deadline; do
+    local flags=(--location="$REGION" --schedule="$schedule" --time-zone=Etc/UTC
+      --uri="$api_url$route" --http-method=GET --attempt-deadline="${deadline}s"
+      --max-retry-attempts=0 --description="statbotics source $name: GET $route")
+    if gc scheduler jobs describe "$job" --location="$REGION" >/dev/null 2>&1; then
+      gc scheduler jobs update http "$job" "${flags[@]}"
+      echo "scheduler: $job updated ($schedule, $route)"
+    else
+      gc scheduler jobs create http "$job" "${flags[@]}"
+      echo "scheduler: $job created ($schedule, $route)"
+    fi
+  done <<< "$rows"
 }
 
 # deploy_cf_target TOKEN ACCOUNT ZONE_NAME FRONTEND_DOMAIN API_DOMAIN BLOB_DOMAIN WEB_SERVICE
@@ -539,7 +495,6 @@ case "${1:-all}" in
   secrets) step_secrets ;;
   images) step_images ;;
   backend) step_backend ;;
-  backend-r2) step_backend_r2 ;;
   seed) step_seed ;;
   frontend) step_frontend ;;
   scheduler) step_scheduler ;;

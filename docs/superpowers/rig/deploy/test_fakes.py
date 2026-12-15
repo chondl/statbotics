@@ -247,11 +247,13 @@ class FakeServices:
 
 # ------------------------------------------------------------------- commands
 FAKE_BIN = r'''#!/usr/bin/env python3
-import json, os, sys
+import hashlib, json, os, sys
 name = os.path.basename(sys.argv[0])
 args = sys.argv[1:]
+env = {n: hashlib.sha256(os.environ[n].encode()).hexdigest()
+       for n in os.environ.get("FAKE_ENV", "").split(",") if n and n in os.environ}
 with open(os.environ["FAKE_LOG"], "a") as f:
-    f.write(json.dumps({"cmd": name, "args": args}) + "\n")
+    f.write(json.dumps({"cmd": name, "args": args, "env": env}) + "\n")
 with open(os.environ["FAKE_ANSWERS"]) as f:
     answers = json.load(f)
 def has(seq, sub):
