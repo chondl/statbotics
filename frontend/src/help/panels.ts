@@ -31,7 +31,30 @@ export type HelpPanelKey =
   | "compare.this_year"
   | "compare.all_time"
   | "match"
-  | "home";
+  | "home"
+  | RecordsPanelKey;
+
+// One panel per Records board, by the board's key (pagesContent/records/boards.ts).
+export type RecordsPanelKey =
+  | "records.high_score"
+  | "records.combined_score"
+  | "records.losing_score"
+  | "records.high_auto_score"
+  | "records.high_teleop_score"
+  | "records.high_endgame_score"
+  | "records.upsets"
+  | "records.blowouts"
+  | "records.closest_playoff"
+  | "records.best_records"
+  | "records.win_rate_vs_expected"
+  | "records.win_streaks"
+  | "records.most_matches"
+  | "records.epa_leaders"
+  | "records.most_improved"
+  | "records.unpredictable_events"
+  | "records.best_team_by_region"
+  | "records.strongest_countries"
+  | "records.districts_vs_regionals";
 
 export type PanelSection = string | string[];
 
@@ -64,6 +87,25 @@ export const HELP_PANEL_KEYS: HelpPanelKey[] = [
   "compare.all_time",
   "match",
   "home",
+  "records.high_score",
+  "records.combined_score",
+  "records.losing_score",
+  "records.high_auto_score",
+  "records.high_teleop_score",
+  "records.high_endgame_score",
+  "records.upsets",
+  "records.blowouts",
+  "records.closest_playoff",
+  "records.best_records",
+  "records.win_rate_vs_expected",
+  "records.win_streaks",
+  "records.most_matches",
+  "records.epa_leaders",
+  "records.most_improved",
+  "records.unpredictable_events",
+  "records.best_team_by_region",
+  "records.strongest_countries",
+  "records.districts_vs_regionals",
 ];
 
 // Every link target a panel may use: the blog headings given an `id` for them.
@@ -130,7 +172,200 @@ function breakdown(first: string): Build {
   });
 }
 
+// ---------- Records boards (rules from the Records design note) ----------
+// Written during the build to the standard of help-content.md; not yet approved by the
+// owner.
+
+const MATCH_FILTERS =
+  "**Filters.** Week picks one week's matches. Country, State and District pick events by where they were held. Comp Level picks qualification or playoff matches.";
+const MATCH_OFFSEASON =
+  "**Offseason** matches count only when Week is set to Offseason, and then alone, because those events often change the rules.";
+const EARLIER_FIRST = "**Ties.** Equal values: the earlier match first.";
+const LEFT_OUT =
+  "**Left out.** A match with a disqualified team is left out: a disqualified alliance scores nothing, and its loss says nothing about the prediction. So is a match with a placeholder team (9970 to 9999), which stands in for an unnamed team.";
+const MINIMUM =
+  "**Minimum.** A team is listed once it has played 12 matches in the season. Placeholder teams (9970 to 9999) are never listed.";
+const TEAM_REGION = "**Region filters** pick teams by their home, as on the Teams page.";
+const TEAM_OFFSEASON =
+  "**Offseason** (in Week) ranks offseason records alone, with the 12 matches counted at offseason events. Otherwise offseason matches never count.";
+const NO_OFFSEASON =
+  "Offseason matches never change a team's season EPA or record, so the board has no Offseason choice.";
+
+const scoreBoard =
+  (title: string, ranks: (from2016: boolean) => string, extra: string[] = []): Build =>
+  ({ from2016 }) => ({
+    title,
+    sections: [ranks(from2016), ...extra, EARLIER_FIRST, MATCH_OFFSEASON, MATCH_FILTERS],
+  });
+
+const partBoard = (title: string, part: string): Build =>
+  scoreBoard(title, () => `Matches ranked by the most points one alliance scored in ${part}.`, [
+    "**Offered** only for seasons with a score breakdown: from 2016, once the season's game is known.",
+  ]);
+
+const RECORDS_PANELS: { [key in RecordsPanelKey]: Build } = {
+  "records.high_score": scoreBoard(
+    "Highest scores",
+    (from2016) =>
+      from2016
+        ? "Alliances ranked by their score without the foul points the other alliance gave them."
+        : "Alliances ranked by their full score.",
+    [
+      "**One entry per match.** Each match appears once, under its higher score, so the top of the board is really the highest winning score. The value's color shows which alliance set it.",
+    ]
+  ),
+  "records.combined_score": scoreBoard("Highest combined scores", (from2016) =>
+    from2016
+      ? "Matches ranked by both alliances' scores added together, without foul points."
+      : "Matches ranked by both alliances' full scores added together."
+  ),
+  "records.losing_score": scoreBoard(
+    "Highest losing scores",
+    () => "Matches ranked by the losing alliance's full score, fouls included.",
+    ["The value's color shows the losing alliance."]
+  ),
+  "records.high_auto_score": partBoard("Highest auto scores", "the autonomous period"),
+  "records.high_teleop_score": partBoard("Highest teleop scores", "the teleoperated period"),
+  "records.high_endgame_score": partBoard("Highest endgame scores", "the endgame"),
+  "records.upsets": () => ({
+    title: "Biggest upsets",
+    sections: [
+      "Matches won by the alliance Statbotics gave the lowest chance of winning before the match. The value is that chance, colored by the winning alliance.",
+      "A tied match is not an upset.",
+      LEFT_OUT,
+      "**Ties.** Equal chances: the earlier match first.",
+      MATCH_OFFSEASON,
+      MATCH_FILTERS,
+    ],
+  }),
+  "records.blowouts": () => ({
+    title: "Biggest blowouts",
+    sections: [
+      "Matches ranked by the winning margin, in full score with fouls included.",
+      "A tied match is not a blowout.",
+      LEFT_OUT,
+      "**Ties.** Equal margins: the earlier match first.",
+      MATCH_OFFSEASON,
+      MATCH_FILTERS,
+    ],
+  }),
+  "records.closest_playoff": () => ({
+    title: "Closest playoff finishes",
+    sections: [
+      "Playoff matches ranked by the smallest winning margin, in full score. A match level on points and decided by the tiebreaker has a margin of 0.",
+      LEFT_OUT,
+      "**Ties.** Equal margins: the higher-scoring match first.",
+      MATCH_OFFSEASON,
+      "**Filters.** Week picks one week's matches. Country, State and District pick events by where they were held. The board holds playoff matches only, so it has no Comp Level.",
+    ],
+  }),
+  "records.best_records": () => ({
+    title: "Best records",
+    sections: [
+      "Teams ranked by win rate: wins plus half of ties, divided by matches played, over the season's official events.",
+      MINIMUM,
+      "**All time** ranks whole team histories since 2002 and asks for 100 matches.",
+      "**Ties.** Equal rates: more wins first.",
+      TEAM_OFFSEASON,
+      TEAM_REGION,
+    ],
+  }),
+  "records.win_rate_vs_expected": () => ({
+    title: "Win rate against expectation",
+    sections: [
+      "Teams that won far more, or far less, often than Statbotics expected.",
+      "**Expected** is a team's expected win rate: the average, over its season matches, of the chance Statbotics gave its alliance before each match. **Gap** is the win rate minus the expected rate, in percentage points. **Extra Wins** is the wins (ties counting half) minus the wins expected.",
+      "**Who is listed.** Teams in the top quarter by EPA that have played at least 12 matches in the season. Above expectation lists those furthest above; Below expectation those furthest below. Without the top-quarter limit, both ends of the board fill with teams whose expected win rate is set almost entirely by their partners. Placeholder teams (9970 to 9999) are never listed.",
+      "**Ties.** Equal gaps: more matches first.",
+      NO_OFFSEASON,
+      TEAM_REGION,
+    ],
+  }),
+  "records.win_streaks": () => ({
+    title: "Win streaks",
+    sections: [
+      "Teams ranked by their longest run of wins in a row through the season, in the order the matches were played, across events. A loss or a tie ends a run.",
+      '**"running"** marks a run that is still going.',
+      MINIMUM,
+      "**All time** ranks whole team histories since 2002, and a run may go on from one season into the next.",
+      "**Ties.** Equal runs: the one that started earlier first.",
+      "Offseason matches never count.",
+      TEAM_REGION,
+    ],
+  }),
+  "records.most_matches": () => ({
+    title: "Most matches played",
+    sections: [
+      "Teams ranked by the number of matches they played at the season's official events.",
+      MINIMUM,
+      "**All time** counts every official match since 2002.",
+      "**Ties.** Equal counts: more wins first.",
+      TEAM_OFFSEASON,
+      TEAM_REGION,
+    ],
+  }),
+  "records.epa_leaders": ({ from2016 }) => ({
+    title: "EPA leaders",
+    sections: [
+      from2016
+        ? "Teams ranked by their current EPA in one part of the game. The switch picks the part: Auto, Teleop, Endgame or one of the season's bonus ranking points ({RP names}). Each value is the number in that column of the Teams table. A season whose game has no score breakdown yet ranks total EPA alone."
+        : "Teams ranked by their current EPA. Seasons before 2016 have no parts to choose.",
+      MINIMUM,
+      "**Ties.** Equal values: higher total EPA first.",
+      NO_OFFSEASON,
+      TEAM_REGION,
+      EPA,
+    ],
+  }),
+  "records.most_improved": () => ({
+    title: "Most improved teams",
+    sections: [
+      "Teams ranked by how far they have climbed against all other teams since the season began. It changes as results arrive; once the season ends it is that season's final ranking.",
+      "**Percentile.** A team's EPA at the start of the season (carried over from its earlier seasons) and its EPA now each place it among the field: the share of teams it is ahead of.",
+      "**Standing.** Each percentile becomes a standing: how many standard deviations from the middle of the field it sits on a bell curve (50th is 0, 84th is +1, 16th is -1). A standing above the middle counts one and a half times, so a climb into the top counts for more than an equal climb out of the bottom.",
+      "**Score.** Standing now minus standing at the start.",
+      "**The field** is the season's teams that have played 12 matches so far and had an earlier season to start from. A rookie, or a team back after a missed season, starts from the same EPA as every other such team, which says nothing about where it was, so it is left out. Placeholder teams (9970 to 9999) are never listed.",
+      "**Ties.** Equal scores: higher EPA now first.",
+      "**Region filters** narrow the rows, not the field: each team listed is still measured against all teams.",
+      NO_OFFSEASON,
+    ],
+  }),
+  "records.unpredictable_events": () => ({
+    title: "Most unpredictable events",
+    sections: [
+      "Events with at least 50 completed matches, ranked by how often Statbotics picked the winner right before each match, lowest first. A tied match counts as a wrong pick.",
+      "**Accuracy** turns red when it is below the season's median accuracy.",
+      "**Ties.** Equal accuracy: more matches first.",
+      "**Offseason** events count only when Week is set to Offseason, and then alone.",
+      "**Filters.** Week picks one week's events. Country, State and District pick events by where they were held.",
+    ],
+  }),
+  "records.best_team_by_region": () => ({
+    title: "Best team of each region",
+    sections: [
+      "Each US state, Canadian province and other country, ranked by the EPA of its highest-rated team. Teams counts the region's teams that played a season match; placeholder teams (9970 to 9999) are not counted.",
+      "**Filters.** Country and State narrow the regions listed: choosing a country lists its states or provinces.",
+      "Show More lists every region.",
+    ],
+  }),
+  "records.strongest_countries": () => ({
+    title: "Strongest countries",
+    sections: [
+      "Countries with at least 8 teams that played, ranked by the average EPA of their 8 best teams. Using the best 8 keeps a country with many teams from being pulled down by its newest ones, and a country with three strong teams from topping the list.",
+      "Each row also shows the country's median EPA and its best team.",
+    ],
+  }),
+  "records.districts_vs_regionals": () => ({
+    title: "Districts against regionals",
+    sections: [
+      'Each district, and every team not in a district as one row named "Regional teams", ranked by the median EPA of its teams that played.',
+      "Each row also shows the average EPA of its 8 best teams, its best team, and how many of the season's top 100 teams by EPA it holds.",
+    ],
+  }),
+};
+
 const PANELS: { [key in HelpPanelKey]: Build } = {
+  ...RECORDS_PANELS,
   "teams.insights": ({ current, from2016, beforeWeek1 }) => ({
     title: "Team Insights",
     sections: [

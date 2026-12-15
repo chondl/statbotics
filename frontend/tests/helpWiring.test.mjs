@@ -36,6 +36,31 @@ const WIRING = {
   "matches.noteworthy": "pagesContent/matches/noteworthy.tsx",
   "compare.this_year": "pagesContent/compare/tabs.tsx",
   "compare.all_time": "pagesContent/compare/tabs.tsx",
+  // Each Records board names its panel in the board table; the board's title line
+  // (pagesContent/records/board.tsx) places the help button of the open board.
+  ...Object.fromEntries(
+    [
+      "high_score",
+      "combined_score",
+      "losing_score",
+      "high_auto_score",
+      "high_teleop_score",
+      "high_endgame_score",
+      "upsets",
+      "blowouts",
+      "closest_playoff",
+      "best_records",
+      "win_rate_vs_expected",
+      "win_streaks",
+      "most_matches",
+      "epa_leaders",
+      "most_improved",
+      "unpredictable_events",
+      "best_team_by_region",
+      "strongest_countries",
+      "districts_vs_regionals",
+    ].map((k) => [`records.${k}`, "pagesContent/records/boards.ts"])
+  ),
 };
 
 function sourceFiles(dir) {

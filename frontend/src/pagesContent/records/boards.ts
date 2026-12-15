@@ -1,6 +1,7 @@
 // The 19 record boards (the Records interface, section 1): names, addresses, keys, board
-// groups, filters and rows shown. Import-free, erasable TypeScript, tested by
-// tests/records.test.mjs.
+// groups, filters and rows shown, and each board's help panel. Import-free, erasable
+// TypeScript, tested by tests/records.test.mjs.
+import type { RecordsPanelKey } from "../../help/panels";
 
 export type BoardGroup = "match" | "team" | "region";
 
@@ -33,151 +34,181 @@ export type Board = {
   rows: Rows;
   // The value column's header on a match board, the value's name elsewhere.
   valueHeader: string;
-  // The board's help panel (src/help/panels.ts).
-  panel: string;
+  // The board's help panel (src/help/panels.ts), placed by the board's title line.
+  panel: RecordsPanelKey;
 };
 
-const match = (
-  title: string,
-  slug: string,
-  key: string,
-  valueHeader: string,
-  panel: string,
-  opts: { needsBreakdown?: boolean; playoff?: boolean } = {}
-): Board => ({
-  title,
-  slug,
-  key,
+type Given = Pick<Board, "title" | "slug" | "key" | "valueHeader" | "panel"> & Partial<Board>;
+
+const match = (b: Given): Board => ({
   group: "match",
   rowType: "match",
   allTime: false,
   weeks: "every",
   region: "event",
-  playoff: opts.playoff ?? true,
+  playoff: true,
   switch: null,
-  needsBreakdown: opts.needsBreakdown ?? false,
+  needsBreakdown: false,
   rows: "upTo30",
-  valueHeader,
-  panel,
+  ...b,
 });
 
-const team = (
-  title: string,
-  slug: string,
-  key: string,
-  valueHeader: string,
-  panel: string,
-  opts: { allTime?: boolean; weeks?: Weeks; switch?: "side" | "part" | null } = {}
-): Board => ({
-  title,
-  slug,
-  key,
+const team = (b: Given): Board => ({
   group: "team",
   rowType: "team",
-  allTime: opts.allTime ?? false,
-  weeks: opts.weeks ?? null,
-  region: "home",
-  playoff: false,
-  switch: opts.switch ?? null,
-  needsBreakdown: false,
-  rows: "upTo30",
-  valueHeader,
-  panel,
-});
-
-const region = (
-  title: string,
-  slug: string,
-  key: string,
-  rowType: RowType,
-  valueHeader: string,
-  panel: string,
-  opts: { weeks?: Weeks; region?: Region; rows?: Rows }
-): Board => ({
-  title,
-  slug,
-  key,
-  group: "region",
-  rowType,
   allTime: false,
-  weeks: opts.weeks ?? null,
-  region: opts.region ?? null,
+  weeks: null,
+  region: "home",
   playoff: false,
   switch: null,
   needsBreakdown: false,
-  rows: opts.rows ?? "upTo30",
-  valueHeader,
-  panel,
+  rows: "upTo30",
+  ...b,
+});
+
+const region = (b: Given & Pick<Board, "rowType">): Board => ({
+  group: "region",
+  allTime: false,
+  weeks: null,
+  region: null,
+  playoff: false,
+  switch: null,
+  needsBreakdown: false,
+  rows: "upTo30",
+  ...b,
 });
 
 // The interface's table order: the order of the tabs, the board list and the All records view.
 export const BOARDS: Board[] = [
-  match("Highest scores", "highest-scores", "high_score", "Score", "records.high_score"),
-  match("Highest combined scores", "highest-combined-scores", "combined_score", "Combined", "records.combined_score"),
-  match("Highest losing scores", "highest-losing-scores", "losing_score", "Losing Score", "records.losing_score"),
-  match("Highest auto scores", "highest-auto-scores", "high_auto_score", "Auto", "records.high_auto_score", {
+  match({ title: "Highest scores", slug: "highest-scores", key: "high_score", valueHeader: "Score", panel: "records.high_score" }),
+  match({
+    title: "Highest combined scores",
+    slug: "highest-combined-scores",
+    key: "combined_score",
+    valueHeader: "Combined",
+    panel: "records.combined_score",
+  }),
+  match({
+    title: "Highest losing scores",
+    slug: "highest-losing-scores",
+    key: "losing_score",
+    valueHeader: "Losing Score",
+    panel: "records.losing_score",
+  }),
+  match({
+    title: "Highest auto scores",
+    slug: "highest-auto-scores",
+    key: "high_auto_score",
+    valueHeader: "Auto",
+    panel: "records.high_auto_score",
     needsBreakdown: true,
   }),
-  match("Highest teleop scores", "highest-teleop-scores", "high_teleop_score", "Teleop", "records.high_teleop_score", {
+  match({
+    title: "Highest teleop scores",
+    slug: "highest-teleop-scores",
+    key: "high_teleop_score",
+    valueHeader: "Teleop",
+    panel: "records.high_teleop_score",
     needsBreakdown: true,
   }),
-  match("Highest endgame scores", "highest-endgame-scores", "high_endgame_score", "Endgame", "records.high_endgame_score", {
+  match({
+    title: "Highest endgame scores",
+    slug: "highest-endgame-scores",
+    key: "high_endgame_score",
+    valueHeader: "Endgame",
+    panel: "records.high_endgame_score",
     needsBreakdown: true,
   }),
-  match("Biggest upsets", "biggest-upsets", "upsets", "Chance", "records.upsets"),
-  match("Biggest blowouts", "biggest-blowouts", "blowouts", "Margin", "records.blowouts"),
-  match("Closest playoff finishes", "closest-playoff-finishes", "closest_playoff", "Margin", "records.closest_playoff", {
+  match({ title: "Biggest upsets", slug: "biggest-upsets", key: "upsets", valueHeader: "Chance", panel: "records.upsets" }),
+  match({ title: "Biggest blowouts", slug: "biggest-blowouts", key: "blowouts", valueHeader: "Margin", panel: "records.blowouts" }),
+  match({
+    title: "Closest playoff finishes",
+    slug: "closest-playoff-finishes",
+    key: "closest_playoff",
+    valueHeader: "Margin",
+    panel: "records.closest_playoff",
     playoff: false,
   }),
-  team("Best records", "best-records", "best_records", "Win Rate", "records.best_records", {
+  team({
+    title: "Best records",
+    slug: "best-records",
+    key: "best_records",
+    valueHeader: "Win Rate",
+    panel: "records.best_records",
     allTime: true,
     weeks: "offseason",
   }),
-  team(
-    "Win rate against expectation",
-    "win-rate-against-expectation",
-    "win_rate_vs_expected",
-    "Gap",
-    "records.win_rate_vs_expected",
-    { switch: "side" }
-  ),
-  team("Win streaks", "win-streaks", "win_streaks", "Length", "records.win_streaks", { allTime: true }),
-  team("Most matches played", "most-matches-played", "most_matches", "Matches", "records.most_matches", {
+  team({
+    title: "Win rate against expectation",
+    slug: "win-rate-against-expectation",
+    key: "win_rate_vs_expected",
+    valueHeader: "Gap",
+    panel: "records.win_rate_vs_expected",
+    switch: "side",
+  }),
+  team({
+    title: "Win streaks",
+    slug: "win-streaks",
+    key: "win_streaks",
+    valueHeader: "Length",
+    panel: "records.win_streaks",
+    allTime: true,
+  }),
+  team({
+    title: "Most matches played",
+    slug: "most-matches-played",
+    key: "most_matches",
+    valueHeader: "Matches",
+    panel: "records.most_matches",
     allTime: true,
     weeks: "offseason",
   }),
-  team("EPA leaders", "epa-leaders", "epa_leaders", "EPA", "records.epa_leaders", { switch: "part" }),
-  team("Most improved teams", "most-improved-teams", "most_improved", "Score", "records.most_improved"),
-  region(
-    "Most unpredictable events",
-    "most-unpredictable-events",
-    "unpredictable_events",
-    "event",
-    "Accuracy",
-    "records.unpredictable_events",
-    { weeks: "every", region: "event" }
-  ),
-  region(
-    "Best team of each region",
-    "best-team-of-each-region",
-    "best_team_by_region",
-    "region",
-    "EPA",
-    "records.best_team_by_region",
-    { region: "listed", rows: "showAll" }
-  ),
-  region("Strongest countries", "strongest-countries", "strongest_countries", "country", "Best 8", "records.strongest_countries", {
+  team({ title: "EPA leaders", slug: "epa-leaders", key: "epa_leaders", valueHeader: "EPA", panel: "records.epa_leaders", switch: "part" }),
+  team({
+    title: "Most improved teams",
+    slug: "most-improved-teams",
+    key: "most_improved",
+    valueHeader: "Score",
+    panel: "records.most_improved",
+  }),
+  region({
+    title: "Most unpredictable events",
+    slug: "most-unpredictable-events",
+    key: "unpredictable_events",
+    rowType: "event",
+    valueHeader: "Accuracy",
+    panel: "records.unpredictable_events",
+    weeks: "every",
+    region: "event",
+  }),
+  region({
+    title: "Best team of each region",
+    slug: "best-team-of-each-region",
+    key: "best_team_by_region",
+    rowType: "region",
+    valueHeader: "EPA",
+    panel: "records.best_team_by_region",
+    region: "listed",
+    rows: "showAll",
+  }),
+  region({
+    title: "Strongest countries",
+    slug: "strongest-countries",
+    key: "strongest_countries",
+    rowType: "country",
+    valueHeader: "Best 8",
+    panel: "records.strongest_countries",
     rows: "all",
   }),
-  region(
-    "Districts against regionals",
-    "districts-against-regionals",
-    "districts_vs_regionals",
-    "district",
-    "Median EPA",
-    "records.districts_vs_regionals",
-    { rows: "all" }
-  ),
+  region({
+    title: "Districts against regionals",
+    slug: "districts-against-regionals",
+    key: "districts_vs_regionals",
+    rowType: "district",
+    valueHeader: "Median EPA",
+    panel: "records.districts_vs_regionals",
+    rows: "all",
+  }),
 ];
 
 export const GROUPS: { group: BoardGroup; label: string }[] = [
@@ -188,10 +219,6 @@ export const GROUPS: { group: BoardGroup; label: string }[] = [
 
 export function boardBySlug(slug: string): Board | null {
   return BOARDS.find((b) => b.slug === slug) ?? null;
-}
-
-export function boardByKey(key: string): Board | null {
-  return BOARDS.find((b) => b.key === key) ?? null;
 }
 
 // Whether the season offers the board: boards 4 to 6 need a score breakdown.
