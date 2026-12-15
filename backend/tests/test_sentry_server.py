@@ -63,8 +63,24 @@ def test_the_cap_counts_each_distinct_error_on_its_own(clock, sentry_sent, monke
 
     raise_(KeyError("a"))
     raise_(KeyError("a"))
-    raise_(KeyError("b"))
+    raise_(ValueError("a"))
     assert [e.get("type", "error") for e in sentry_sent] == ["error", "log", "error"]
+
+
+def test_errors_differing_only_in_their_text_share_one_cap(clock, sentry_sent):
+    """Seeing-ship review, finding 14: the cap was keyed on the error's text,
+    so 200 errors with 200 texts were 200 Sentry errors."""
+
+    def raise_(text):
+        try:
+            raise LookupError(text)
+        except LookupError as e:
+            sentry.route_error(e)
+
+    for i in range(200):
+        raise_(f"no such season {i}")
+    kinds = [e.get("type", "error") for e in sentry_sent]
+    assert kinds.count("error") == 10 and kinds.count("log") == 190
 
 
 def test_a_refused_or_timed_out_send_is_printed_and_the_run_s_outcome_is_unchanged(
@@ -123,6 +139,20 @@ def test_secrets_and_r2_hosts_are_removed_from_every_string(monkeypatch):
     }
 
 
+def test_a_query_string_in_an_address_inside_an_error_s_text_is_removed():
+    """Seeing-ship review, finding 13 (F13.3: no query string)."""
+    text = (
+        "GET https://abc.r2.cloudflarestorage.com/statbotics-private/x?X-Amz-Signature=abc&k=v "
+        "failed; then http://127.0.0.1:8000/v3/data/update_curr_year?force=1#top answered 500"
+    )
+    out = sentry.scrub(text, ())
+    assert "X-Amz-Signature" not in out and "force=1" not in out and "k=v" not in out
+    assert out == (
+        "GET https://[removed]/statbotics-private/x failed; "
+        "then http://127.0.0.1:8000/v3/data/update_curr_year answered 500"
+    )
+
+
 def test_init_is_idempotent_and_sends_nothing_with_an_empty_sentry_dsn(monkeypatch):
     calls = []
     monkeypatch.setattr(sentry_sdk, "init", lambda **kw: calls.append(kw))
@@ -144,6 +174,8 @@ def test_init_is_idempotent_and_sends_nothing_with_an_empty_sentry_dsn(monkeypat
     assert options["include_local_variables"] is False
     assert options["default_integrations"] is False
     assert options["before_send"] is sentry.before_send
+    # The machine's name is not sent (seeing-ship review, finding 13).
+    assert options["server_name"] == ""
 
 
 def test_the_test_entry_sends_one_error_titled_server_test_error(sentry_sent, monkeypatch):

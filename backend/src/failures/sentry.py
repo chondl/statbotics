@@ -32,6 +32,8 @@ from src import settings
 SECRET_SETTINGS = ("TBA_AUTH_KEY", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
 REMOVED = "[removed]"
 R2_HOST = re.compile(r"([A-Za-z0-9-]+\.)*r2\.cloudflarestorage\.com")
+# An address's query string and fragment (F13.3: no query string reaches Sentry).
+URL_QUERY = re.compile(r"(https?://[^\s?#]*)[?#][^\s]*")
 
 # The client options events are built with: no frame variables.
 _OPTIONS = _get_options(include_local_variables=False)
@@ -40,7 +42,7 @@ _OPTIONS = _get_options(include_local_variables=False)
 def _scrub_text(text: str, secrets: Tuple[str, ...]) -> str:
     for secret in secrets:
         text = text.replace(secret, REMOVED)
-    return R2_HOST.sub(REMOVED, text)
+    return URL_QUERY.sub(r"\1", R2_HOST.sub(REMOVED, text))
 
 
 def _secrets() -> Tuple[str, ...]:
@@ -124,6 +126,8 @@ def init() -> None:
             release=settings.required("RELEASE_COMMIT"),
             send_default_pii=False,
             include_local_variables=False,
+            # The machine's name says nothing an error needs.
+            server_name="",
             before_send=before_send,
             before_send_log=_before_send_log,
             enable_logs=True,
@@ -172,8 +176,10 @@ def log(
     _send(scrub({"type": "log", "level": "warn", "body": message, "attributes": attributes}))
 
 
-# The route-error cap's counts: (type, message, top frame, UTC day) -> errors.
-_ROUTE_COUNTS: Dict[Tuple[str, str, str, str], int] = {}
+# The route-error cap's counts: (type, top frame, UTC day) -> errors. The text
+# is left out of the key: a text that varies (a caller's value in it) would
+# make every call a new error.
+_ROUTE_COUNTS: Dict[Tuple[str, str, str], int] = {}
 _route_lock = threading.Lock()
 _REPORTED = "_statbotics_reported"
 
@@ -205,9 +211,9 @@ def route_error(
     subject: Optional[str] = None,
 ) -> None:
     """An error no code caught: a Sentry error up to SENTRY_ERRORS_PER_DAY a
-    day for each distinct (type, message, top frame) in this process, then a
-    log line. An exception already reported (a run's, re-raised through its
-    route) is not reported again."""
+    day for each distinct (type, top frame) in this process, then a log line.
+    An exception already reported (a run's, re-raised through its route) is
+    not reported again."""
     if getattr(exc, _REPORTED, False):
         return
     setattr(exc, _REPORTED, True)
@@ -215,7 +221,7 @@ def route_error(
 
     day = failures.now().strftime("%Y-%m-%d")
     name = type(exc).__name__
-    key = (name, str(exc), _top_frame(exc), day)
+    key = (name, _top_frame(exc), day)
     with _route_lock:
         n = _ROUTE_COUNTS.get(key, 0) + 1
         _ROUTE_COUNTS[key] = n
