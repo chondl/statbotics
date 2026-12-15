@@ -36,16 +36,15 @@ which hides a failure and adds three things every later build works under: the *
 rule** (when something expected is absent, find out why and fix what writes it; keeping on
 in a reduced way, a **degradation**, is your decision), the **allowed-fallbacks list**
 (every degradation the code keeps, its size held by a test) and the **review question**
-(does each change fix a cause or hide a symptom). It also lets a page send error reports
-to Sentry, a request of another kind: to an outside service.
+(does each change fix a cause or hide a symptom). It also names the two requests a page may make to an outside
+service: error reports to Sentry, and a team's robot photo from The Blue Alliance.
 
 ## What you need to do
 
 1. **Approve this design.** Approval takes the recommended option of each of the three
-   open choices under [Choices for you](#choices-for-you) unless you name another, keeps
-   the four degradations under
-   [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep) and
-   approves the wording under [Wording to approve](#wording-to-approve).
+   open choices under [Choices for you](#choices-for-you) unless you name another, and
+   keeps the four degradations under
+   [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep).
 
 Nothing else. No new account, secret or paid service is involved. The agent that runs the
 build does the deploys, the filling of past seasons' record files and the checks.
@@ -310,23 +309,21 @@ fact that was not in front of you then, so the choice is put again.
 
 **As built.** The browser asks The Blue Alliance for each team's photo, using a key that
 is in the site's code. Two pages do it: a team's season page and the match page's Team
-Photos. This request is not among the static-files rule's named exceptions, nor is it the
-Sentry error report the no-fallbacks work allows. Separately, for team icons, the pipeline
+Photos. The static-files rule allows this request by name, since the no-fallbacks work.
+Separately, for team icons, the pipeline
 already downloads from The Blue Alliance each event's media list, the list that is
 believed to hold the same photo addresses, and keeps only the icons.
 
 **Options.**
 
 - **The browser asks, as built** (recommended for this batch). Nothing changes in the
-  pipeline. The box is kept for every team on a wide screen, photo or not. The request
-  becomes a named exception to the static-files rule, of another kind than the two that
-  ask the mirror's server: it asks an outside service. The no-fallbacks work's sentence
-  that a page sends nothing but error reports to an outside service is amended to allow
-  it, with the wording under [Wording to approve](#wording-to-approve).
+  pipeline. The box is kept for every team on a wide screen, photo or not. The
+  static-files rule stays as it is.
 - **The pipeline keeps the address.** Each team's season file carries the photo's
   address, or says there is none. The page then keeps the box only for a team that has a
   photo, a team without one keeps the full width, the pages ask The Blue Alliance for
-  nothing, and the key leaves the site's code. It costs a rewrite of every past season's
+  nothing, and the key leaves the site's code. The picture itself still comes from the
+  image host, so the static-files rule's allowance narrows to that host. It costs a rewrite of every past season's
   team files, which the Records work is designed to avoid, and it rests on a belief that
   has not been checked: that the media lists the pipeline downloads hold every team's
   preferred photo.
@@ -410,19 +407,7 @@ This design has four degradations:
 A missing record file or events file is not a degradation: the page shows the status line
 and the ship check, the check that runs at the end of every deploy, fails.
 
-## Wording to approve
-
-Under Choice 3's first option this sentence joins the static-files rule in the project's
-three instruction files:
-
-> **A team's season page and the match page ask The Blue Alliance for robot photos.**
-> `frontend/src/utils.tsx` is the only code that does, and a frontend test keeps it the
-> only one. The pages show no photo when the request fails.
-
-It amends the no-fallbacks work's sentence on outside services to allow the photo request:
-
-> A page may send error reports to Sentry and ask The Blue Alliance for robot photos. It
-> sends nothing else to any outside service.
+## Wording a visitor reads
 
 What a visitor reads is quoted where it appears above: "Following", "Near you", the lines
 in the Records edge table, and "Team 11234 has not played a match yet."
@@ -468,5 +453,5 @@ in the Records edge table, and "Team 11234 has not played a match yet."
 | Noteworthy file | Read by the Noteworthy tab | Under Move: read by no page, and deleted once pages from before the deploy have aged out |
 | Header and phone menu | No Records link | Records, between Matches and Misc |
 | Matches page | Upcoming and Noteworthy tabs | Under Choice 1's Move: Upcoming only |
-| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; does not name the photo request | Under Move: names "a filtered match board on the Records page"; under Choice 3's first option, gains the sentence under Wording to approve, and the no-fallbacks sentence on outside services allows the photo request |
+| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Under Move: names "a filtered match board on the Records page". Under Choice 3's second option: allows only the picture from the image host, not the request to The Blue Alliance |
 | Location tables | Twelve events of 2027 without coordinates | Coordinates for each, from corrections kept in the input of the program that makes the tables |

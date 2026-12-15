@@ -37,7 +37,7 @@ figures marked **believed** were not.
 
 | Principle | Conforms or amends |
 |---|---|
-| Pages read only static files (root `CLAUDE.md`) | Amends, in the same change. Under Choice 1's Move the first exception is renamed to "a filtered match board on the Records page". Under Choice 3's first option the photo request is named as an exception of another kind, a request to an outside service, with the design's wording, which also amends the no-fallbacks work's sentence on outside services (Sentry error reports only) to allow it. The sweep covers root, `frontend/` and `backend/` `CLAUDE.md`, `frontend/src/api/serverExceptions.ts` (the export `getFilteredNoteworthyMatches`), the assertion on that name in `frontend/tests/guards.test.mjs`, and the help panel `matches.noteworthy`. The count of server exceptions (those that ask the mirror's server) stays two; the photo request is not one of them |
+| Pages read only static files (root `CLAUDE.md`) | Amends, in the same change. Under Choice 1's Move the first exception is renamed to "a filtered match board on the Records page". The photo request is already allowed by name (the rule's sentence on outside services, added by no-fallbacks); under Choice 3's second option that allowance narrows to the image host, and the guard entry for The Blue Alliance is removed, in the same change. The sweep covers root, `frontend/` and `backend/` `CLAUDE.md`, `frontend/src/api/serverExceptions.ts` (the export `getFilteredNoteworthyMatches`), the assertion on that name in `frontend/tests/guards.test.mjs`, and the help panel `matches.noteworthy`. The count of server exceptions (those that ask the mirror's server) stays two; the photo request is not one of them |
 | The fallback rule (added by no-fallbacks) | Conforms. Four degradations, each decided by the owner in the design |
 | The release rule: a release can live with what the next release wrote; pages of an earlier build work for 7 days | Conforms. No existing file changes shape: the Noteworthy file is left as it is and new files are added (R4.3) |
 | Tests are fast, each behaviour once at the lowest level | Conforms. Ordering, board rules and layout choices are pure functions tested without a browser |
@@ -313,7 +313,7 @@ mirror and its failure modes, found no blocker and 20 points to fix. What change
 | A new per-season file would repeat `team_to_events` | The existing file is read; no new file |
 | What a follower sees when that file cannot be read was undecided | The design's second degradation |
 | All six 2027 events in Israel, and six more, have no coordinates; the report's "eleven" was out of date | Leftover 5.4 rewritten; corrections in the generator's input (R5.5) |
-| The pipeline already downloads the media lists that hold photo addresses; the browser's request is an unnamed exception to the static-files rule | Choice 3 and the wording to approve |
+| The pipeline already downloads the media lists that hold photo addresses; the browser's request is an unnamed exception to the static-files rule | Choice 3. The no-fallbacks work has since named the request in the rule, so no wording is added |
 | Placeholder teams would lead Most matches played | Left out (corrections to the note) |
 | "Cannot be reproduced, so drop" would drop 5.2 and 5.3 after the season closes on Mon 12-28 | R5.1 |
 | The new data check duplicated an existing one that failed to catch the events | R5.4 |
