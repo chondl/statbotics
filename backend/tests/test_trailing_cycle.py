@@ -66,6 +66,9 @@ def make_match(key, event, red, blue, time, red_score=100):
         red_score=red_score,
         blue_score=90,
         time=time,
+        # The EPA replay predicts every match (stubbed here, so given).
+        epa_win_prob=0.6,
+        epa_winner=MatchWinner.RED,
     )
 
 
@@ -331,14 +334,15 @@ def test_trailing_cycle_writes_no_hist(pipe, bucket, trailing_open):
     data_main.update_trailing_year(full=False)
 
     assert not any(n.startswith("hist/") for n in bucket.objects)
-    # Only versioned objects, the manifest, the snapshot and the status: no
-    # unversioned legacy copies of logical paths.
+    # Only versioned objects, the manifest, the snapshot, the status and the
+    # fixed record files: no unversioned legacy copies of logical paths.
     for name in bucket.uploads:
         assert (
             name.startswith("v2/")
             or name == MANIFEST_OBJECT
             or name.startswith("state/")
             or name == tp.TRAILING_STATUS_OBJECT
+            or name.startswith(f"records/{Y}/")
         ), name
 
 
@@ -635,7 +639,10 @@ def test_close_drops_the_season_s_render_failed_paths_and_clears_their_failures(
     storage.update_manifest(listed)
     data_main.close_trailing_year()
     assert stored(bucket).render_failed == [other]
-    cleared = {s for src, w, k, s in failures_seen if w == "clear" and k == "render-failed"}
+    cleared = {
+        s for src, w, k, s in failures_seen
+        if w == "clear" and k == "render-failed" and not s.startswith("records/")
+    }
     assert cleared == {f"event/{Y}casj", f"team/254/{Y}"}
 
 

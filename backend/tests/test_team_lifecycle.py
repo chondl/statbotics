@@ -228,6 +228,12 @@ class PipelineHarness:
 
         mp.setattr(data_main, "publish_home", fake_publish_home)
 
+        # The record files are tested in test_records_files.py.
+        def fake_publish_records(objs, teams, live, all_time=True):
+            self.events.append("records")
+
+        mp.setattr(data_main, "publish_records", fake_publish_records)
+
     def run_full_cycle(self):
         with failures.run("cycle-current", long=True) as run:
             data_main.update_curr_year(partial=False, tba_partial=False)
