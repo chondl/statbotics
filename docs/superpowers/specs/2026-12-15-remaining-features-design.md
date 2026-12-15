@@ -45,9 +45,7 @@ service: error reports to Sentry, and a team's robot photo from The Blue Allianc
 
 ## What you need to do
 
-1. **Approve this design.** Approval takes the recommended option of
-   [the choice for you](#a-choice-for-you-how-most-improved-teams-is-measured) unless you
-   name another, keeps the four degradations under
+1. **Approve this design.** Approval keeps the four degradations under
    [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep), and
    confirms one change to the no-fallbacks design: the list of each team's events is kept
    ([When it is built](#when-it-is-built)).
@@ -244,8 +242,8 @@ the phone menu, with 19 boards:
   teams since the season began. It changes through the season as results arrive, and when
   the season ends it is that season's final ranking. A row shows the team, its percentile
   at the start and now ("6th to 89th"), its EPA at the start and now, and its improvement
-  score. How the score is worked out is the
-  [choice for you](#a-choice-for-you-how-most-improved-teams-is-measured) below.
+  score. How the score is worked out is under
+  [How Most improved teams is measured](#how-most-improved-teams-is-measured).
 - **All time.** Best records, Win streaks and Most matches played have an All time entry
   at the top of the year list, ranking whole team histories since 2002; a win streak may
   run from one season into the next, and Best records asks for 100 matches there. Lifetime
@@ -326,70 +324,30 @@ a reader chose, the page says "No matches fit these filters." and not the box.
 The record files sit at their own addresses, outside each past season's set of files, so
 filling them does not rewrite the rest of a past season.
 
-## A choice for you: how Most improved teams is measured
+## How Most improved teams is measured
 
-**What it is.** One number per team that says how much it improved from the start of the
-season to now, by which the board is ranked.
+One number per team says how much it improved from the start of the season to now, and
+the board is ranked by it.
 
-**What the mirror holds.** For every team and season, the EPA the team started the season
-with (carried over from its earlier seasons and pulled toward the average) and its EPA
-now. From those, a team's **percentile** at the start and now can be worked out: the share
-of the field it is ahead of. All figures below are 2026; the field is the 2,903 teams that
-played at least 12 matches and had an earlier season to start from.
+- **Percentile.** For every team and season the mirror holds the EPA the team started the
+  season with (carried over from its earlier seasons and pulled toward the average) and
+  its EPA now. A team's **percentile** at each end is the share of the field it is ahead
+  of.
+- **Standing.** Each percentile is turned into a **standing**: how many standard
+  deviations from the middle of the field that percentile sits on a bell curve (50th is
+  0, 84th is +1, 98th is +2, 16th is -1). A standing above the middle is counted one and
+  a half times, so a climb into the top counts for more than an equal climb out of the
+  bottom, and a climb out of the bottom still counts.
+- **Score.** Standing now minus standing at the start.
 
-**Options.**
+| Move | Score |
+|---|---|
+| 41st to 50th | +0.23 |
+| 1st to 10th | +1.04 |
+| 60th to 80th | +0.88 |
+| 90th to 99th | +1.57 |
 
-- **EPA gained.** Now minus start, in points. In 2026 the average EPA rose from 39 to 61
-  as teams learned the game, and the spread between teams grew from 20 to 53 points, so
-  strong teams gain the most points whatever they do. The top ten is the season's best
-  teams: HighTide (4414) first, 114 to 357, though it went from the 99.5th percentile to
-  the 100th. This does not find improvement.
-- **Percentile points gained.** Now minus start, in percentiles. It finds real climbers,
-  but it counts every percentile the same, so 41st to 50th scores as much as 90th to
-  99th, and a team that starts near the top cannot place however much it improves.
-- **Standing gained, both ends weighted alike.** Each percentile is first turned into a
-  **standing**: how many standard deviations from the middle of the field that percentile
-  sits on a bell curve (50th is 0, 84th is +1, 98th is +2, 16th is -1). The score is
-  standing now minus standing at the start. A climb out of the very bottom then counts as
-  much as a climb into the very top: four of the first five are teams that started below
-  the 2nd percentile and reached the middle, and Ctrl-Alt-Defeat (9470), which went from
-  the 73rd percentile to the 99.5th and reached Einstein, is 19th.
-- **Standing gained, weighted toward the top** (recommended). The same, with every
-  standing above the middle counted one and a half times. A climb into the top counts for
-  more than an equal climb out of the bottom, and a climb out of the bottom still counts.
-
-  | Move | Both ends alike | Weighted toward the top |
-  |---|---|---|
-  | 41st to 50th | +0.23 | +0.23 |
-  | 1st to 10th | +1.04 | +1.04 |
-  | 60th to 80th | +0.59 | +0.88 |
-  | 90th to 99th | +1.04 | +1.57 |
-
-  The 2026 top ten under it, with each team's place when both ends are weighted alike:
-
-  | # | Team | Percentile, start to now | EPA, start to now | Score | Place, both ends alike |
-  |---|---|---|---|---|---|
-  | 1 | 7725 PrepaTec - NUTS & VOLTS | 0.3 to 73.4 | 0.1 to 79.7 | +3.69 | 1 |
-  | 2 | 10131 Royal Turtles | 21.3 to 97.1 | 24.2 to 199.8 | +3.64 | 3 |
-  | 3 | 9025 Mechameleons | 6.2 to 88.4 | 14.1 to 130.3 | +3.33 | 2 |
-  | 4 | 9470 Ctrl-Alt-Defeat | 72.7 to 99.5 | 49.1 to 278.9 | +2.99 | 19 |
-  | 5 | 2905 Sultans of Turkiye | 38.5 to 95.7 | 31.9 to 185.6 | +2.87 | 17 |
-  | 6 | 1002 CircuitRunners Robotics | 45.0 to 96.2 | 34.5 to 190.4 | +2.79 | 24 |
-  | 7 | 6773 Max Throttle Mavericks | 21.8 to 90.8 | 24.4 to 145.9 | +2.77 | 12 |
-  | 8 | 10254 Regal Seagulls | 50.4 to 96.1 | 37.0 to 189.0 | +2.62 | 33 |
-  | 9 | 9726 Notus Pirates | 12.0 to 81.5 | 18.7 to 103.6 | +2.52 | 14 |
-  | 10 | 7183 W.A.R. | 39.6 to 92.9 | 32.3 to 160.3 | +2.46 | 34 |
-
-  Apeiron (8783), 0.4th to 41st percentile, is 11th, and CRUSADERS (8421), 1.4th to 55th,
-  is 14th: recognized, behind the climbs into the top. HighTide is 308th and team 6238
-  (82nd to 88.5th percentile) is 864th.
-
-**The weight is a dial.** At one and a half, the 2026 order is the table above. At two,
-Royal Turtles lead, Ctrl-Alt-Defeat is 3rd and Apeiron falls to 42nd. Counting only
-closeness to the top, with no bell curve, puts Ctrl-Alt-Defeat 1st and HighTide 14th, and
-drops PrepaTec to 84th and Apeiron to 444th: the bottom climbers are no longer recognized.
-
-**Three rules that go with any option.**
+Three rules go with it:
 
 - **Both percentiles are taken in the same field:** the season's teams that have played
   12 matches so far and had an earlier season to start from. Early in a season that is a
@@ -400,8 +358,22 @@ drops PrepaTec to 84th and Apeiron to 444th: the bottom climbers are no longer r
 - **A region filter narrows the rows, not the field.** Choosing California lists
   California's most improved teams, each still measured against all teams.
 
-**Recommendation.** Standing gained, weighted toward the top at one and a half, with the
-three rules.
+The 2026 top ten, in a field of 2,903 teams:
+
+| # | Team | Percentile, start to now | EPA, start to now | Score |
+|---|---|---|---|---|
+| 1 | 7725 PrepaTec - NUTS & VOLTS | 0.3 to 73.4 | 0.1 to 79.7 | +3.69 |
+| 2 | 10131 Royal Turtles | 21.3 to 97.1 | 24.2 to 199.8 | +3.64 |
+| 3 | 9025 Mechameleons | 6.2 to 88.4 | 14.1 to 130.3 | +3.33 |
+| 4 | 9470 Ctrl-Alt-Defeat | 72.7 to 99.5 | 49.1 to 278.9 | +2.99 |
+| 5 | 2905 Sultans of Turkiye | 38.5 to 95.7 | 31.9 to 185.6 | +2.87 |
+| 6 | 1002 CircuitRunners Robotics | 45.0 to 96.2 | 34.5 to 190.4 | +2.79 |
+| 7 | 6773 Max Throttle Mavericks | 21.8 to 90.8 | 24.4 to 145.9 | +2.77 |
+| 8 | 10254 Regal Seagulls | 50.4 to 96.1 | 37.0 to 189.0 | +2.62 |
+| 9 | 9726 Notus Pirates | 12.0 to 81.5 | 18.7 to 103.6 | +2.52 |
+| 10 | 7183 W.A.R. | 39.6 to 92.9 | 32.3 to 160.3 | +2.46 |
+
+The weight of one and a half is one named setting. It was tuned on 2026 alone.
 
 **Not known.** How the board looks in the first weeks of a season, when few teams have 12
 matches; whether the starting EPA is held for every season back to 2002; whether one and

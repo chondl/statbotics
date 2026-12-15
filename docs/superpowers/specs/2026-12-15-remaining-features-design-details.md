@@ -199,7 +199,7 @@ Corrections to the note:
 - The auto, teleop and endgame boards, and EPA leaders' parts, are offered only for a
   season that has a score breakdown.
 - A nineteenth board, Most improved teams, is added to the team boards; the note does not
-  have it. Its rule, under the design's recommended option: among the season's teams with
+  have it. Its rule: among the season's teams with
   at least 12 season matches and a starting EPA that came from an earlier season (not the
   default given to a rookie or a returning team), percentile at the start is the mid-rank
   share of teams with a lower starting EPA (`epa.stats.start`), percentile now the same
