@@ -1,0 +1,19 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": {
+   "logpush": false,
+   "observability": null,
+   "tags": null,
+   "tail_consumers": null
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/workers/scripts/statbotics-proxy/script-settings",
+ "status": 200
+}

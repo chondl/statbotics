@@ -1,0 +1,143 @@
+{
+ "body": [
+  {
+   "actionFilters": [
+    {
+     "actions": [
+      {
+       "config": {
+        "targetIdentifier": null,
+        "targetType": "issue_owners"
+       },
+       "data": {
+        "fallthroughType": "ActiveMembers"
+       },
+       "id": "18616820",
+       "integrationId": null,
+       "status": "active",
+       "type": "email"
+      }
+     ],
+     "conditions": [],
+     "id": "16997436",
+     "logicType": "any-short",
+     "organizationId": "1000000000000001"
+    }
+   ],
+   "config": {
+    "frequency": 0
+   },
+   "createdBy": null,
+   "dateCreated": "2026-12-14T23:09:35.061564Z",
+   "dateUpdated": "2026-12-14T23:09:35.061547Z",
+   "detectorIds": [
+    "11274821"
+   ],
+   "enabled": true,
+   "environment": null,
+   "id": "6512584",
+   "lastTriggered": null,
+   "name": "Send a notification when pull requests are ready",
+   "organizationId": "1000000000000001",
+   "owner": null,
+   "triggers": {
+    "actions": [],
+    "conditions": [
+     {
+      "comparison": [
+       "pr_ready_for_review"
+      ],
+      "conditionResult": true,
+      "id": "24170662",
+      "type": "seer_activity_trigger"
+     }
+    ],
+    "id": "16997435",
+    "logicType": "any-short",
+    "organizationId": "1000000000000001"
+   },
+   "type": "alert"
+  },
+  {
+   "actionFilters": [
+    {
+     "actions": [
+      {
+       "config": {
+        "targetIdentifier": "100002",
+        "targetType": "user"
+       },
+       "data": {},
+       "id": "18627485",
+       "integrationId": null,
+       "status": "active",
+       "type": "email"
+      }
+     ],
+     "conditions": [],
+     "id": "17010724",
+     "logicType": "any-short",
+     "organizationId": "1000000000000001"
+    }
+   ],
+   "config": {
+    "frequency": 0
+   },
+   "createdBy": "100002",
+   "dateCreated": "2026-12-15T09:19:42.933626Z",
+   "dateUpdated": "2026-12-15T09:22:26.496942Z",
+   "detectorIds": [
+    "11279497",
+    "11279499",
+    "11279500",
+    "11274821"
+   ],
+   "enabled": true,
+   "environment": null,
+   "id": "6514966",
+   "lastTriggered": null,
+   "name": "statbotics: mail on a new issue or a monitor",
+   "organizationId": "1000000000000001",
+   "owner": null,
+   "triggers": {
+    "actions": [],
+    "conditions": [
+     {
+      "comparison": true,
+      "conditionResult": true,
+      "id": "24181396",
+      "type": "first_seen_event"
+     },
+     {
+      "comparison": true,
+      "conditionResult": true,
+      "id": "24181397",
+      "type": "regression_event"
+     },
+     {
+      "comparison": true,
+      "conditionResult": true,
+      "id": "24181398",
+      "type": "reappeared_event"
+     }
+    ],
+    "id": "17010648",
+    "logicType": "any-short",
+    "organizationId": "1000000000000001"
+   },
+   "type": "alert"
+  }
+ ],
+ "headers": {
+  "content-length": "1903",
+  "content-type": "application/json",
+  "link": "<https://us.sentry.io/api/0/organizations/christopher-hondl/workflows/?&cursor=100:-1:1>; rel=\"previous\"; results=\"false\"; cursor=\"100:-1:1\", <https://us.sentry.io/api/0/organizations/christopher-hondl/workflows/?&cursor=100:1:0>; rel=\"next\"; results=\"false\"; cursor=\"100:1:0\"",
+  "x-hits": "2",
+  "x-max-hits": "1000",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "39"
+ },
+ "request": "GET /api/0/organizations/christopher-hondl/workflows/",
+ "status": 200
+}

@@ -26,3 +26,11 @@ jobs:
           pip install -r requirements.txt
           python -m black . --check --diff
           python -m flake8 . --exclude=./.venv/ --ignore=E501,E203,W503 --max-line-length=88
+      - name: Report a failed run to Sentry
+        if: failure()
+        run: >-
+          python3 docs/superpowers/rig/deploy/sentry_report.py workflow
+          --dsn "$(grep '^SENTRY_DSN_SERVER=' docs/superpowers/rig/deploy/ship.env | cut -d= -f2-)"
+          --release "${{ github.sha }}" --name "${{ github.workflow }}"
+          --run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          --job "${{ github.job }}"

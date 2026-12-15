@@ -13,6 +13,7 @@ import site_static as ss
 T0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
 KEEP = ss.KEEP_S
+COMMIT = "c0ffee" + "0" * 34
 ss.say = lambda msg: None  # a passing run is quiet
 
 
@@ -30,15 +31,22 @@ def ids(builds):
 
 
 class DictArchive:
-    """The archive as a dictionary of file path to bytes, plus builds.json; logs each call."""
+    """The archive as a dictionary of file path to bytes, plus builds.json; logs each call.
+    As the real archives, an absent builds.json fails a read unless the caller allows it."""
 
-    def __init__(self, builds=None, files=None):
-        self.builds = builds  # None: builds.json absent
+    where = "dict://archive"
+
+    def __init__(self, builds=(), files=None):
+        self.builds = None if builds is None else list(builds)  # None: builds.json absent
         self.files = dict(files or {})
         self.log = []
 
-    def read_builds(self):
-        return [dict(b) for b in self.builds] if self.builds is not None else []
+    def read_builds(self, missing_ok=False):
+        if self.builds is None:
+            if missing_ok:
+                return None
+            raise SystemExit("site_static: no builds.json")
+        return [dict(b) for b in self.builds]
 
     def write_builds(self, builds):
         self.log.append(("write_builds", [dict(b) for b in builds]))
@@ -47,14 +55,14 @@ class DictArchive:
     def list_files(self):
         return set(self.files)
 
-    def upload(self, static_dir, paths):
-        self.log.append(("upload", sorted(paths)))
+    def put_files(self, static_dir, paths):
+        self.log.append(("put_files", sorted(paths)))
         for p in paths:
             with open(os.path.join(static_dir, p), "rb") as f:
                 self.files[p] = f.read()
 
-    def download(self, paths, static_dir):
-        self.log.append(("download", sorted(paths)))
+    def get_files(self, paths, static_dir):
+        self.log.append(("get_files", sorted(paths)))
         for p in paths:
             dst = os.path.join(static_dir, p)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -81,8 +89,7 @@ def make_out(root, build_id, files):
 
 
 class Retention(unittest.TestCase):
-    def test_an_absent_builds_json_is_an_empty_list(self):
-        self.assertEqual(DictArchive().read_builds(), [])
+    def test_an_empty_list_retains_and_carries_nothing(self):
         self.assertEqual(ss.retained([], T0, KEEP), [])
         self.assertEqual(ss.files_to_carry([], {"a.js"}, T0, KEEP), set())
 
@@ -140,14 +147,14 @@ class StageAndShipped(unittest.TestCase):
 
     def test_stage_archives_the_build_s_own_files_before_it_is_marked_shipped(self):
         make_out(self.out, "B2", {"chunks/new.js": b"new"})
-        archive = DictArchive(builds=None)
+        archive = DictArchive(builds=[])
         ss.stage(archive, self.out, T0)
         self.assertEqual(archive.files["chunks/new.js"], b"new")
-        self.assertEqual([k for k, _ in archive.log], ["upload", "write_builds"])
+        self.assertEqual([k for k, _ in archive.log], ["put_files", "write_builds"])
         self.assertEqual(archive.builds[-1]["build_id"], "B2")
         self.assertIsNone(archive.builds[-1]["shipped_at"])
         self.assertEqual(sorted(archive.builds[-1]["files"]), ["B2/_buildManifest.js", "chunks/new.js"])
-        ss.shipped(archive, self.out, T0 + timedelta(minutes=3))
+        ss.shipped(archive, self.out, T0 + timedelta(minutes=3), COMMIT)
         self.assertEqual(archive.builds[-1]["shipped_at"], iso(T0 + timedelta(minutes=3)))
 
     def test_stage_uploads_only_files_the_archive_lacks_and_carries_retained_builds(self):
@@ -156,7 +163,7 @@ class StageAndShipped(unittest.TestCase):
                                                    "chunks/same.js": b"archived"})
         make_out(self.out, "B2", {"chunks/same.js": b"own", "chunks/new.js": b"new"})
         ss.stage(archive, self.out, T0)
-        self.assertEqual(dict(archive.log)["upload"], ["B2/_buildManifest.js", "chunks/new.js"])
+        self.assertEqual(dict(archive.log)["put_files"],["B2/_buildManifest.js", "chunks/new.js"])
         self.assertEqual(self.static("chunks/old.js"), b"old")
         self.assertEqual(self.static("B1/_buildManifest.js"), b"m1")
 
@@ -166,7 +173,7 @@ class StageAndShipped(unittest.TestCase):
         make_out(self.out, "B2", {"chunks/same.js": b"own"})
         ss.stage(archive, self.out, T0)
         self.assertEqual(self.static("chunks/same.js"), b"own")
-        self.assertNotIn("download", dict(archive.log))
+        self.assertNotIn("get_files", dict(archive.log))
 
     def test_shipped_drops_builds_no_longer_retained_and_their_files(self):
         builds = [build("B0", T0 - 30 * DAY, T0 - 30 * DAY, ["b0.js"]),
@@ -175,7 +182,7 @@ class StageAndShipped(unittest.TestCase):
         archive = DictArchive(builds=builds, files={"b0.js": b"", "b1.js": b"", "s.js": b""})
         make_out(self.out, "B2", {"b2.js": b"2"})
         ss.stage(archive, self.out, T0)
-        ss.shipped(archive, self.out, T0)
+        ss.shipped(archive, self.out, T0, COMMIT)
         self.assertEqual(ids(archive.builds), ["B1", "S", "B2"])
         self.assertEqual(sorted(archive.files), ["B2/_buildManifest.js", "b1.js", "b2.js", "s.js"])
 
@@ -191,7 +198,46 @@ class StageAndShipped(unittest.TestCase):
     def test_shipped_without_stage_fails(self):
         make_out(self.out, "B2", {})
         with self.assertRaises(SystemExit):
-            ss.shipped(DictArchive(), self.out, T0)
+            ss.shipped(DictArchive(), self.out, T0, COMMIT)
+
+    def test_an_archive_without_its_list_stops_each_step_before_it_writes(self):
+        # An archive that has recorded builds always holds builds.json; without it a ship
+        # would stage the new build alone and `shipped` would drop every earlier build's files.
+        make_out(self.out, "B2", {"b2.js": b"2"})
+        old = {"b1.js": b"1"}
+        for steps in (lambda a, also: ss.stage(a, self.out, T0, also),
+                      lambda a, also: ss.shipped(a, self.out, T0, COMMIT, also)):
+            with open(os.path.join(self.out, ss.OWN_LIST), "w") as f:
+                json.dump({"build_id": "B2", "files": []}, f)
+            lost, whole = DictArchive(builds=None, files=old), DictArchive(builds=[], files=old)
+            for first, second in ((lost, whole), (whole, lost)):
+                with self.assertRaises(SystemExit):
+                    steps(first, [second])
+                self.assertEqual((lost.log, whole.log), ([], []))
+                self.assertEqual((lost.files, whole.files), (old, old))
+
+    def test_check_reads_each_archive_s_list(self):
+        ss.check([DictArchive(builds=[]), DictArchive(builds=[build("B1", T0, T0, [])])])
+        with self.assertRaises(SystemExit):
+            ss.check([DictArchive(builds=[]), DictArchive(builds=None)])
+
+
+class FirstBuild(unittest.TestCase):
+    """A new archive is started by one deliberate step, `init`; nothing else creates a list."""
+
+    def test_init_writes_an_empty_list_into_a_new_archive(self):
+        archive = DictArchive(builds=None)
+        ss.init(archive)
+        self.assertEqual(archive.builds, [])
+        self.assertEqual(archive.log, [("write_builds", [])])
+
+    def test_init_refuses_an_archive_holding_a_list_or_any_build_file(self):
+        for archive in (DictArchive(builds=[]), DictArchive(builds=[build("B1", T0, T0, ["a.js"])]),
+                        DictArchive(builds=None, files={"a.js": b"a"})):
+            with self.assertRaises(SystemExit) as cm:
+                ss.init(archive)
+            self.assertIn(archive.where, str(cm.exception))
+            self.assertEqual(archive.log, [])
 
 
 class GcloudCommands(unittest.TestCase):
@@ -208,15 +254,26 @@ class GcloudCommands(unittest.TestCase):
             return (0, "", "")
         return run, calls
 
-    def test_an_absent_builds_json_reads_as_empty(self):
+    def test_an_absent_builds_json_stops_the_read_naming_the_archive(self):
         run, _ = self.runner([(["gcloud", "storage", "cat"],
                                (1, "", "ERROR: (gcloud.storage.cat) The following URLs matched no objects"))])
-        self.assertEqual(ss.GcsArchive("gs://b/site-builds", run).read_builds(), [])
+        archive = ss.GcsArchive("gs://b/site-builds", run)
+        with self.assertRaises(SystemExit) as cm:
+            archive.read_builds()
+        self.assertIn("gs://b/site-builds has no builds.json", str(cm.exception))
+        self.assertIsNone(archive.read_builds(missing_ok=True))
 
     def test_another_read_failure_stops(self):
         run, _ = self.runner([(["gcloud", "storage", "cat"], (1, "", "ERROR: permission denied"))])
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit) as cm:
+            ss.GcsArchive("gs://b/site-builds", run).read_builds(missing_ok=True)
+        self.assertIn("permission denied", str(cm.exception))
+
+    def test_an_unparseable_list_stops(self):
+        run, _ = self.runner([(["gcloud", "storage", "cat"], (0, "{not json", ""))])
+        with self.assertRaises(SystemExit) as cm:
             ss.GcsArchive("gs://b/site-builds", run).read_builds()
+        self.assertIn("not readable JSON", str(cm.exception))
 
     def test_listed_names_are_decoded(self):
         listing = "gs://b/site-builds/files/chunks/a.js\ngs://b/site-builds/files/pages/%5Bteam%5D-1.js\n"
@@ -373,8 +430,9 @@ class ArchiveOverFakeGcloud(unittest.TestCase):
 
     def test_bracketed_names_are_archived_carried_and_dropped(self):
         out1 = self.out("one", "B1", {BRACKETED: b"y1", BRACKETED2: b"t1", "chunks/a.js": b"a"})
+        ss.init(self.archive)
         ss.stage(self.archive, out1, T0)
-        ss.shipped(self.archive, out1, T0)
+        ss.shipped(self.archive, out1, T0, COMMIT)
         self.assertEqual(self.archive.list_files(), {"B1/_buildManifest.js", BRACKETED, BRACKETED2, "chunks/a.js"})
         self.assertFalse([k for k in self.gcloud.objects if "[" in k])
 
@@ -384,16 +442,229 @@ class ArchiveOverFakeGcloud(unittest.TestCase):
             self.assertEqual(f.read(), b"y1")
         with open(os.path.join(out2, "_next", "static", BRACKETED2), "rb") as f:
             self.assertEqual(f.read(), b"t1")
-        ss.shipped(self.archive, out2, T0 + DAY)
+        ss.shipped(self.archive, out2, T0 + DAY, COMMIT)
 
         out3 = self.out("three", "B3", {"chunks/c.js": b"c"})
         ss.stage(self.archive, out3, T0 + 9 * DAY)
-        ss.shipped(self.archive, out3, T0 + 9 * DAY)
+        ss.shipped(self.archive, out3, T0 + 9 * DAY, COMMIT)
         self.assertEqual(self.archive.list_files(), {"B2/_buildManifest.js", "chunks/b.js",
                                                      "B3/_buildManifest.js", "chunks/c.js"})
         for c in self.gcloud.calls:
             body = [a[:-2] if c[2] == "ls" else a for a in c[3:]]
             self.assertFalse([a for a in body if ss.WILDCARDS & set(a)], c)
+
+
+import contextlib  # noqa: E402
+import io  # noqa: E402
+from unittest import mock  # noqa: E402
+
+import urllib.error  # noqa: E402
+
+import r2_api  # noqa: E402
+import test_fakes as fakes  # noqa: E402
+
+
+def r2_archive(model, url="r2://statbotics-private/site-builds"):
+    r2 = r2_api.R2Api("statbotics-private", "t", "a", opener=fakes.opener(model),
+                      api="https://api.cloudflare.com/client/v4")
+    return ss.open_archive(url, r2_factory=lambda bucket: r2)
+
+
+def no_gcloud(args, stdin_text=None):
+    raise AssertionError(f"a gcloud command ran: {args}")
+
+
+class Releases(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def out(self, name, build_id, files):
+        return make_out(os.path.join(self.tmp.name, name), build_id, files)
+
+    def test_shipped_writes_the_commit_and_the_live_time_into_the_build_s_entry(self):
+        archive = DictArchive()
+        out = self.out("o", "B1", {"a.js": b"a"})
+        ss.stage(archive, out, T0)
+        self.assertNotIn("commit", archive.builds[-1])
+        ss.shipped(archive, out, T0 + timedelta(minutes=2), COMMIT)
+        entry = archive.builds[-1]
+        self.assertEqual(entry["commit"], COMMIT)
+        self.assertEqual(entry["live_at"], iso(T0 + timedelta(minutes=2)))
+        self.assertEqual(entry["shipped_at"], entry["live_at"])  # what the previous release reads
+
+    def test_the_command_line_refuses_a_commit_that_is_not_40_hex(self):
+        with self.assertRaises(SystemExit):
+            ss.main(["shipped", "--archive", "gs://b/site-builds", "--commit", "abc", self.tmp.name])
+
+    def test_the_archive_is_read_and_written_in_the_private_bucket_with_no_gcloud_storage_command(self):
+        model = fakes.CloudflareModel(buckets=["statbotics-private"])
+        archive = r2_archive(model)
+        with mock.patch.object(ss, "run_command", no_gcloud):
+            out1 = self.out("one", "B1", {BRACKETED: b"y1", "chunks/a.js": b"a"})
+            ss.init(archive)
+            ss.stage(archive, out1, T0)
+            ss.shipped(archive, out1, T0, COMMIT)
+            out2 = self.out("two", "B2", {"chunks/b.js": b"b"})
+            ss.stage(archive, out2, T0 + DAY)
+            with open(os.path.join(out2, "_next", "static", BRACKETED), "rb") as f:
+                self.assertEqual(f.read(), b"y1")
+        objects = model.buckets["statbotics-private"]
+        self.assertIn("site-builds/builds.json", objects)
+        self.assertIn("site-builds/files/" + ss.encode(BRACKETED), objects)
+        self.assertEqual(archive.list_files(), {"B1/_buildManifest.js", BRACKETED, "chunks/a.js",
+                                                "B2/_buildManifest.js", "chunks/b.js"})
+
+    def test_while_both_archives_are_written_a_build_is_in_both(self):
+        google, private = DictArchive(), DictArchive()
+        out = self.out("o", "B1", {"a.js": b"a"})
+        ss.stage(google, out, T0, also=[private])
+        ss.shipped(google, out, T0, COMMIT, also=[private])
+        for archive in (google, private):
+            self.assertEqual(ids(archive.builds), ["B1"])
+            self.assertEqual(archive.builds[0]["commit"], COMMIT)
+            self.assertEqual(sorted(archive.files), ["B1/_buildManifest.js", "a.js"])
+        # Retained builds are read from the first archive only.
+        google.files["old.js"] = b"o"
+        google.builds.insert(0, build("B0", T0 - DAY, T0 - DAY, ["old.js"]))
+        out2 = self.out("o2", "B2", {})
+        ss.stage(google, out2, T0 + timedelta(hours=1), also=[private])
+        self.assertTrue(os.path.exists(os.path.join(out2, "_next", "static", "old.js")))
+        self.assertNotIn("get_files", [k for k, _ in private.log])
+
+    def test_copy_copies_only_what_is_missing_builds_json_last_and_a_second_run_changes_nothing(self):
+        # A destination with no list yet is expected: that is the first copy into a new archive.
+        src = DictArchive(builds=[build("B1", T0, T0, ["a.js", "b.js"])], files={"a.js": b"a", "b.js": b"b"})
+        dst = DictArchive(builds=None, files={"a.js": b"a"})
+        ss.copy(src, dst)
+        self.assertEqual(dst.log[-1][0], "write_builds")
+        self.assertEqual([k for k, _ in dst.log], ["put_files", "write_builds"])
+        self.assertEqual(dict(dst.log)["put_files"], ["b.js"])
+        self.assertEqual(dst.files, src.files)
+        self.assertEqual(dst.builds, src.builds)
+        dst.log.clear()
+        ss.copy(src, dst)
+        self.assertEqual(dst.log, [])
+
+    def test_copy_from_an_archive_without_its_list_copies_nothing(self):
+        src = DictArchive(builds=None, files={"a.js": b"a"})
+        dst = DictArchive(builds=[build("B1", T0, T0, ["b.js"])], files={"b.js": b"b"})
+        with self.assertRaises(SystemExit):
+            ss.copy(src, dst)
+        self.assertEqual(dst.log, [])
+
+    def test_copy_from_google_to_the_private_bucket(self):
+        gcloud = FakeGcloud()
+        google = ss.GcsArchive("gs://b/site-builds", gcloud)
+        out = self.out("o", "B1", {BRACKETED: b"y", "chunks/a.js": b"a"})
+        ss.init(google)
+        ss.stage(google, out, T0)
+        ss.shipped(google, out, T0, COMMIT)
+        model = fakes.CloudflareModel(buckets=["statbotics-private"])
+        private = r2_archive(model)
+        ss.copy(google, private)
+        self.assertEqual(private.list_files(), google.list_files())
+        self.assertEqual(private.read_builds(), google.read_builds())
+
+    def test_list_prints_the_same_lines_for_two_archives_holding_the_same_builds(self):
+        builds = [build("B0", T0 - DAY, T0 - DAY, ["x.js"]), dict(build("B1", T0, T0, ["y.js"]), commit=COMMIT, live_at=iso(T0))]
+        gcloud = FakeGcloud()
+        google = ss.GcsArchive("gs://b/site-builds", gcloud)
+        google.write_builds(builds)
+        private = r2_archive(fakes.CloudflareModel(buckets=["statbotics-private"]))
+        private.write_builds(builds)
+
+        def listing(a):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ss.list_builds(a)
+            return out.getvalue()
+        self.assertEqual(listing(google), listing(private))
+        self.assertEqual(listing(google).splitlines(), ["B0 - -", f"B1 {COMMIT} {iso(T0)}"])
+
+    def test_open_archive_passes_the_interface_address_to_the_r2_client(self):
+        made = []
+
+        def from_environment(bucket, api):
+            made.append((bucket, api))
+            return r2_api.R2Api(bucket, "t", "a", api=api)
+        with mock.patch.object(r2_api, "from_environment", from_environment):
+            ss.open_archive("r2://statbotics-private/site-builds", api="http://127.0.0.1:1/client/v4")
+        self.assertEqual(made, [("statbotics-private", "http://127.0.0.1:1/client/v4")])
+
+    def test_open_archive_takes_gs_and_r2_addresses_only(self):
+        self.assertIsInstance(ss.open_archive("gs://b/site-builds"), ss.GcsArchive)
+        self.assertIsInstance(r2_archive(fakes.CloudflareModel()), ss.R2Archive)
+        with self.assertRaises(SystemExit):
+            ss.open_archive("https://example/site-builds")
+
+
+ADDRESS = "r2://statbotics-private/site-builds"
+OBJECTS = "/client/v4/accounts/a/r2/buckets/statbotics-private/objects/"
+
+
+class R2ListRead(unittest.TestCase):
+    """Each way reading builds.json from the R2 archive can fail is an error of its own,
+    never an empty list (r2_api and the archive real, Cloudflare's interface faked)."""
+
+    def setUp(self):
+        self.model = fakes.CloudflareModel(buckets=["statbotics-private"])
+
+    def stored(self, data):
+        self.model.buckets["statbotics-private"]["site-builds/builds.json"] = (data, "application/json")
+
+    def refused(self, archive=None):
+        with self.assertRaises(SystemExit) as cm:
+            (archive or r2_archive(self.model)).read_builds()
+        return str(cm.exception)
+
+    def test_a_stored_empty_list_is_read_as_no_builds(self):
+        self.stored(b"[]")
+        self.assertEqual(r2_archive(self.model).read_builds(), [])
+
+    def test_an_absent_list_names_the_archive_the_file_and_what_to_check(self):
+        self.model.buckets["statbotics-private"]["site-builds/files/a.js"] = (b"a", "text/javascript")
+        msg = self.refused()
+        self.assertIn(f"{ADDRESS} has no builds.json", msg)
+        for what in ("SITE_ARCHIVE", "bucket", "credential", "DEPLOY.md"):
+            self.assertIn(what, msg)
+        self.assertIsNone(r2_archive(self.model).read_builds(missing_ok=True))
+
+    def test_an_absent_bucket_is_named_as_such(self):
+        self.model.buckets.clear()
+        msg = self.refused()
+        self.assertIn("10006", msg)
+        self.assertIn("SITE_ARCHIVE", msg)
+        with self.assertRaises(SystemExit):
+            r2_archive(self.model).read_builds(missing_ok=True)
+
+    def test_a_refused_read_names_the_token(self):
+        self.model.fail[("GET", OBJECTS)] = 403
+        msg = self.refused()
+        self.assertIn("HTTP 403", msg)
+        self.assertIn(r2_api.TOKEN_VAR, msg)
+
+    def test_a_fault_at_cloudflare_says_so(self):
+        self.model.fail[("GET", OBJECTS)] = 503
+        msg = self.refused()
+        self.assertIn("HTTP 503", msg)
+        self.assertIn("fault at Cloudflare", msg)
+
+    def test_a_network_fault_says_cloudflare_could_not_be_reached(self):
+        def unreachable(req, timeout=None):
+            raise urllib.error.URLError("Name or service not known")
+        archive = ss.R2Archive(r2_api.R2Api("statbotics-private", "t", "a", opener=unreachable), "site-builds")
+        msg = self.refused(archive)
+        self.assertIn("could not reach Cloudflare", msg)
+        self.assertIn("Name or service not known", msg)
+
+    def test_an_unparseable_or_wrong_shaped_list_says_so(self):
+        self.stored(b"[{")
+        self.assertIn("not readable JSON", self.refused())
+        self.stored(b'{"builds": []}')
+        self.assertIn("not a list", self.refused())
 
 
 if __name__ == "__main__":

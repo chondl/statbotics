@@ -22,7 +22,7 @@ import { followActions } from "../../home/useFollow";
 import { HomeListingEvent, HomeLiveEvent, HomeMatchRow } from "../../types/home";
 import { classnames } from "../../utils";
 import { Contain } from "./contain";
-import { MissingLine, Note, SectionTitle, TeamCell } from "./parts";
+import { MissingLine, Note, SectionTitle, StatusLineOf, TeamCell } from "./parts";
 
 const ROW_GRID =
   "grid grid-cols-[16px_minmax(0,1fr)_40px] gap-x-2 gap-y-0.5 px-3 py-2.5 " +
@@ -360,6 +360,7 @@ export function EventList({
   followTeams,
   dataKey,
   liveFailed,
+  liveLine,
 }: {
   order: string[];
   isOpen: (key: string) => boolean;
@@ -372,8 +373,9 @@ export function EventList({
   // Changes with each new copy of the two files: a part that could not be drawn is tried again.
   dataKey: string;
   // The live file could not be read: the rows keep the listing's parts, and one status
-  // line stands in place of their live parts.
+  // line stands in place of their live parts, reported with the file it stands for.
   liveFailed: boolean;
+  liveLine: StatusLineOf | null;
 }) {
   const [teamInput, setTeamInput] = useState("");
   const addTeam = () => {
@@ -418,7 +420,7 @@ export function EventList({
       </div>
       {liveFailed ? (
         <div className="border-b-2 border-gray-800">
-          <MissingLine />
+          <MissingLine of={liveLine} />
         </div>
       ) : (
         <div className="hidden md:grid md:grid-cols-[16px_minmax(0,2.4fr)_minmax(0,1.2fr)_340px_minmax(0,1.5fr)_36px] gap-3 px-3 h-9 items-center text-[13px] font-bold border-b-2 border-gray-800">

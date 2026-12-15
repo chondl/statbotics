@@ -11,7 +11,12 @@ them:
   ``PreconditionFailed`` unless the live generation is ``g`` (``0`` means
   "must not exist");
 - a download of a missing object (or missing generation) raises ``NotFound``;
-- ``blob.md5_hash`` is the base64 of the binary MD5 of the stored bytes.
+- ``blob.md5_hash`` is the base64 of the binary MD5 of the stored bytes;
+- listed blobs carry their generation, and ``blob.delete()`` on a blob naming a
+  generation deletes only that generation: once the object has been written
+  again it raises ``NotFound`` and the new generation stays; a missing object
+  raises ``NotFound`` (believed, from Google's documentation of a delete with
+  ``generation``; the production bucket keeps no older generation).
 
 Hooks for fault injection: ``bucket.before_download`` and
 ``bucket.before_upload`` are lists of callables ``(blob) -> None`` run before
@@ -99,6 +104,13 @@ class FakeBlob:
         self.generation = self.bucket.generation_of(self.name)
 
     def delete(self) -> None:
+        """As Google's: a blob naming a generation deletes only that
+        generation, so once the object has been written again (a bucket
+        without versioning keeps no older generation) it raises NotFound and
+        the new one stays; a missing object raises NotFound."""
+        live = self.bucket.generation_of(self.name)
+        if live == 0 or (self.generation is not None and self.generation != live):
+            raise NotFound(f"No such object: {self.name}#{self.generation}")
         self.bucket.objects.pop(self.name, None)
         self.bucket.generations.pop(self.name, None)
 
@@ -143,7 +155,10 @@ class FakeBucket:
         self.generations[name] = g
         self.history[(name, g)] = data
         self.metadata[name] = dict(metadata)
-        self.created.setdefault(name, datetime.now(timezone.utc))
+        # Each generation has its own creation time, as Google gives it: seen
+        # with `gsutil stat` on Tue 12-15, an overwritten sheet index showed
+        # the overwrite's time as its creation time.
+        self.created[name] = datetime.now(timezone.utc)
         return g
 
     # ------------------------------------------------- google API surface
@@ -161,7 +176,10 @@ class FakeBucket:
         return blob
 
     def list_blobs(self, prefix: str = "") -> List[FakeBlob]:
-        return [self.blob(n) for n in sorted(self.objects) if n.startswith(prefix)]
+        """Listed blobs carry their live generation, as Google's do."""
+        return [
+            self.blob(n, self.generation_of(n)) for n in sorted(self.objects) if n.startswith(prefix)
+        ]
 
     def delete_blobs(self, blobs: List[FakeBlob]) -> None:
         for b in blobs:

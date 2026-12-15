@@ -1,16 +1,14 @@
-import re
 import time
 import traceback
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
-from fastapi import APIRouter, BackgroundTasks, Response
-from fastapi.concurrency import run_in_threadpool
+from fastapi import APIRouter, BackgroundTasks
 from fastapi.responses import JSONResponse
 
 import src.constants as constants
-from src.constants import BACKEND_URL
+from src import failures
 from src.data import avatars
 from src.data import main as data_main
 from src.data import trailing
@@ -18,19 +16,62 @@ from src.data.pipeline_lock import PIPELINE_LOCK, try_hold
 from src.data.main import refresh_teams, reset_all_years, update_curr_year
 from src.data.sweep import revalidate_tba
 from src.data.tba import check_year_partial as check_year_partial_tba
-from src.google.snapshot import read_snapshot
+from src.google.snapshot import Absent, Loaded, Refused, Unreadable, read_snapshot
 from src.google import site_store
 from src.google import storage as gcs_storage
-from src.google.storage import GC_GRACE_HOURS, gc_versioned_blobs
+from src.google.storage import gc_versioned_blobs
 from src.site import home
 
 data_router = APIRouter()
 site_router = APIRouter()
 
+# Every pipeline route is a plain `def` (F4.9): FastAPI runs it in its
+# threadpool, so the server answers, and gunicorn's worker heartbeat goes on,
+# while any pipeline runs. Each enters its run of the failure record
+# (src/failures; interfaces 3.3): a route answers 500 when its run recorded a
+# failure or an exception escaped it; notes never make it 5xx. A route that
+# skips because PIPELINE_LOCK is held tries the lock before it enters its run,
+# so a busy skip writes nothing to the record; it sends one run line
+# (failures.skipped), so a skipped daily job is seen the day it happens.
+
 
 @data_router.get("/")
-async def read_root():
+def read_root():
     return {"name": "Data Router"}
+
+
+# The current-year endpoints answer {"status": "busy"} when another pipeline
+# holds PIPELINE_LOCK and the cycle was skipped: a skip is never reported as
+# success.
+BUSY_RESPONSE = {"status": "busy"}
+
+
+def _answer(result: Dict[str, Any], failed: bool) -> Any:
+    """``result``, as a 500 when the route's run recorded a failure."""
+    if failed:
+        return JSONResponse(status_code=500, content={**result, "status": "error"})
+    return result
+
+
+def _held_run(source: str, work: Any) -> Any:
+    """Run ``work`` holding PIPELINE_LOCK inside a long run of ``source``;
+    busy (writing nothing) when another pipeline holds the lock. A cycle
+    that stops or fails leaves the gate's probe due (_probe_due_again)."""
+    with try_hold() as held:
+        if not held:
+            print(f"PIPELINE BUSY: skipped {source}")
+            failures.skipped(source)
+            return dict(BUSY_RESPONSE)
+        try:
+            with failures.run(source, long=True) as run:
+                result = work()
+        except BaseException:
+            if source == "cycle-current":
+                _probe_due_again()
+            raise
+        if run.failed and source == "cycle-current":
+            _probe_due_again()
+        return _answer(result, run.failed)
 
 
 # refresh_tba=true (TBA cache design §2.3 "manual force") bypasses the cache
@@ -38,128 +79,174 @@ async def read_root():
 # and the cache archives are rebuilt. For known upstream corrections.
 
 
-@data_router.get("/reset_all_years")
-async def reset_all_years_endpoint(refresh_tba: bool = False):
-    # return {"status": "skipped"}
+def _reset_all_years(refresh_tba: bool) -> Dict[str, Any]:
     reset_all_years(refresh_tba=refresh_tba)
     return {"status": "success"}
 
 
-# The current-year endpoints answer {"status": "busy"} when another pipeline
-# holds PIPELINE_LOCK and the cycle was skipped (update_curr_year returned
-# BUSY, or refresh_teams answered busy): a skip is never reported as success.
-BUSY_RESPONSE = {"status": "busy"}
+# Holds PIPELINE_LOCK like every other pipeline, so no tick or job runs beside
+# a rebuild of every season; busy (writing nothing) when one already runs.
+@data_router.get("/reset_all_years")
+def reset_all_years_endpoint(refresh_tba: bool = False):
+    return _held_run("cycle-current", lambda: _reset_all_years(refresh_tba))
+
+
+def _reset_curr_year(refresh_tba: bool) -> Dict[str, Any]:
+    update_curr_year(partial=False, tba_partial=False, refresh_tba=refresh_tba)
+    refresh_teams()
+    return {"status": "success"}
 
 
 @data_router.get("/reset_curr_year")
-async def reset_curr_year_endpoint(refresh_tba: bool = False):
-    if (
-        update_curr_year(partial=False, tba_partial=False, refresh_tba=refresh_tba)
-        == data_main.BUSY
-    ):
-        return dict(BUSY_RESPONSE)
-    if refresh_teams().get("status") == "busy":
-        return dict(BUSY_RESPONSE)
+def reset_curr_year_endpoint(refresh_tba: bool = False):
+    return _held_run("cycle-current", lambda: _reset_curr_year(refresh_tba))
+
+
+def _update_curr_year(tba_partial: bool) -> Dict[str, Any]:
+    update_curr_year(partial=True, tba_partial=tba_partial)
     return {"status": "success"}
 
 
 @data_router.get("/update_curr_year")
-async def update_curr_year_endpoint():
-    if update_curr_year(partial=True, tba_partial=True) == data_main.BUSY:
-        return dict(BUSY_RESPONSE)
-    return {"status": "success"}
+def update_curr_year_endpoint():
+    return _held_run("cycle-current", lambda: _update_curr_year(True))
 
 
 @data_router.get("/update_curr_year_debug")
-async def update_curr_year_debug_endpoint():
-    if update_curr_year(partial=True, tba_partial=False) == data_main.BUSY:
-        return dict(BUSY_RESPONSE)
-    return {"status": "success"}
+def update_curr_year_debug_endpoint():
+    return _held_run("cycle-current", lambda: _update_curr_year(False))
 
 
 # Daily historical revalidation sweep (TBA cache design §2.3): the
 # statbotics-tba-sweep Cloud Scheduler job (05:30 UTC) GETs this once a day.
 # One historical year per hit, round-robin, serial conditional GETs; if the
 # year actually changed it is fully reprocessed in-request (minutes — same
-# in-request model as reset_curr_year). Synchronous and idempotent.
+# in-request model as reset_curr_year). revalidate_tba enters its own run
+# (job-tba-sweep, with the season once known) after taking the lock.
 @data_router.get("/revalidate_tba")
-async def revalidate_tba_endpoint():
-    return revalidate_tba()
+def revalidate_tba_endpoint():
+    result = revalidate_tba()
+    return _answer(result, bool(result.pop("failed", False)))
+
+
+def _refresh_teams() -> Dict[str, Any]:
+    return {"status": "success", **refresh_teams()}
 
 
 @data_router.get("/refresh_teams")
-async def refresh_teams_endpoint():
-    result = refresh_teams()
-    if result.get("status") == "busy":
-        return dict(BUSY_RESPONSE)
-    return {"status": "success", **result}
+def refresh_teams_endpoint():
+    return _held_run("job-team-refresh", _refresh_teams)
 
 
 # Daily avatar fetch for the live seasons (items 5, 6): rewrites the icon
 # files holding a changed avatar. Conditional requests, plus a full fetch
 # once a week, decided by the job itself (full=true|false overrides). Takes
-# no pipeline lock: it touches nothing a cycle writes. Plain `def`: minutes
-# of serial TBA requests on the threadpool.
+# no pipeline lock: it touches nothing a cycle writes.
 @data_router.get("/update_icons")
 def update_icons_endpoint(full: Optional[bool] = None):
-    return {"status": "success", **avatars.update_live_icons(full=full)}
+    with failures.run("job-icon-update", long=True) as run:
+        result = {"status": "success", **avatars.update_live_icons(full=full)}
+    return _answer(result, run.failed)
 
 
 @data_router.get("/gc_blobs")
-async def gc_blobs_endpoint(grace_hours: int = GC_GRACE_HOURS, dry_run: bool = False):
-    result = gc_versioned_blobs(grace_hours=grace_hours, dry_run=dry_run)
-    return {"status": "success", **result}
+def gc_blobs_endpoint(dry_run: bool = False):
+    """The grace is the collection's own (storage.BLOB_GRACE), counted from
+    when the index stopped naming a file; no request shortens it."""
+    with failures.run("job-blob-collection", long=True) as run:
+        result = {"status": "success", **gc_versioned_blobs(dry_run=dry_run)}
+    return _answer(result, run.failed)
 
 
 # Trailing-year cycles and window close (trailing-year refresh spec §5, §7).
-# Plain `def`: FastAPI runs them in its threadpool, so the event loop keeps
-# serving (and gunicorn's worker heartbeat continues) during a long cycle.
-# Both take the pipeline lock themselves and return {"status": "busy"} when
-# another pipeline holds it.
+# Both take the pipeline lock and enter their run (cycle-trailing)
+# themselves, and return {"status": "busy"} when another pipeline holds it;
+# a run that recorded a failure says so with "failed".
+def _trailing_answer(work: Any) -> Any:
+    """``work``'s answer; a trailing cycle or window close that stops or
+    fails leaves the gate's probe due (_probe_due_again)."""
+    try:
+        result = work()
+    except BaseException:
+        _probe_due_again()
+        raise
+    failed = bool(result.pop("failed", False))
+    if failed:
+        _probe_due_again()
+    return _answer(result, failed)
+
+
 @data_router.get("/update_trailing_year")
 def update_trailing_year_endpoint(full: bool = False):
-    return data_main.update_trailing_year(full=full)
+    return _trailing_answer(lambda: data_main.update_trailing_year(full=full))
 
 
 @data_router.get("/close_trailing_year")
 def close_trailing_year_endpoint():
-    return data_main.close_trailing_year()
+    return _trailing_answer(data_main.close_trailing_year)
+
+
+# The tick's own calls say so (main.RunTrigger): their runs' lines carry
+# trigger "tick".
+TICK_STARTED = {"X-Statbotics-Trigger": "tick"}
 
 
 def update_curr_year_background():
-    requests.get(f"{BACKEND_URL}/v3/data/update_curr_year")
+    requests.get(f"{constants.backend_url()}/v3/data/update_curr_year", headers=TICK_STARTED)
 
 
 def update_trailing_year_background(full: bool):
-    requests.get(f"{BACKEND_URL}/v3/data/update_trailing_year?full={int(full)}")
+    requests.get(
+        f"{constants.backend_url()}/v3/data/update_trailing_year?full={int(full)}",
+        headers=TICK_STARTED,
+    )
 
 
 def close_trailing_year_background():
-    requests.get(f"{BACKEND_URL}/v3/data/close_trailing_year")
+    requests.get(f"{constants.backend_url()}/v3/data/close_trailing_year", headers=TICK_STARTED)
 
 
 def reset_curr_year_background():
-    requests.get(f"{BACKEND_URL}/v3/data/reset_curr_year")
+    requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", headers=TICK_STARTED)
 
 
 def chain_gate_pending() -> bool:
     """The manifest's chain_pending: a trailing or past-year team_years
     change whose chained current-year re-render has not published (it
     crashed, was skipped as busy, or was never sent). Raises on a manifest
-    read failure (the gate catches it)."""
+    read failure (the gate records it)."""
     if data_main.DISABLE_GCS:
         return False
     manifest = gcs_storage.read_manifest()
     return manifest is not None and manifest.chain_pending
 
 
+def failure_kind(e: BaseException) -> str:
+    """The failure record's kind for an exception a gate probe raised: the
+    store's kind of what failed, else run-failed (interfaces 3.3)."""
+    if isinstance(e, gcs_storage.ManifestReadError):
+        return "read-failed"
+    if isinstance(e, site_store.MirrorWriteError):
+        return "write-failed"
+    return "run-failed"
+
+
+def _note_snapshot(state: Any, year: int) -> None:
+    """An absent or refused snapshot is a note; the caller starts a full
+    cycle of that season (F4.6)."""
+    kind = "snapshot-absent" if isinstance(state, Absent) else "snapshot-refused"
+    failures.current().note(kind, str(year))
+
+
 def trailing_gate_action() -> Optional[str]:
     """What the gate should do for the trailing year: "close" when window
     close would act; None when the window is closed otherwise; "full" when
     the manifest's trailing_year marker is not the trailing year (bootstrap)
-    or the trailing snapshot is unreadable; "partial" when the trailing
-    year's TBA probe sees new data; else None. Raises on a manifest read
-    failure (the gate catches it)."""
+    or the trailing snapshot is absent or refused [D8]; "partial" when the
+    trailing year's TBA probe sees new data; else None. An unreadable
+    trailing snapshot fails the tick (recorded) and yields None: the next
+    tick tries again. Raises on a manifest read failure (the gate records
+    it)."""
     year = trailing.trailing_year()
     if data_main.DISABLE_GCS:
         return None
@@ -168,55 +255,99 @@ def trailing_gate_action() -> Optional[str]:
         return "close" if data_main.close_would_act(manifest, year) else None
     if manifest is None or manifest.trailing_year != year:
         return "full"
-    loaded = read_snapshot(year)
-    if loaded is None:
+    state = read_snapshot(year)
+    if isinstance(state, Unreadable):
+        failures.current().fail("snapshot-unreadable", str(year))
+        return None
+    if isinstance(state, (Absent, Refused)):
+        _note_snapshot(state, year)
         return "full"
-    event_objs = list(loaded[0][2].values())
-    etags = list(loaded[0][5].values())
+    assert isinstance(state, Loaded)
+    event_objs = list(state.objs[2].values())
+    etags = list(state.objs[5].values())
     _remember_windows(year, event_objs)
-    if check_year_partial_tba(year, event_objs, etags):
+    if _probe(year, event_objs, etags):
         return "partial"
     return None
 
 
+def _probe(year: int, event_objs: List[Any], etags: List[Any]) -> bool:
+    """One season's TBA probe, counted in the tick's run line."""
+    failures.count("probes")
+    changed = bool(check_year_partial_tba(year, event_objs, etags))
+    if changed:
+        failures.count("probes_changed")
+    return changed
+
+
+def _start(background_tasks: BackgroundTasks, call: Any, *args: Any) -> None:
+    """A cycle or chain the tick starts after it answers, counted in its run
+    line."""
+    failures.count("scheduled")
+    background_tasks.add_task(call, *args)
+
+
+def _probe_failed(name: str, e: BaseException, season: int) -> None:
+    """A gate probe that failed, recorded in the tick's run with the store's
+    kind (else run-failed); the caller raises it, so the tick stops there and
+    answers 5xx, and the next tick probes again."""
+    traceback.print_exc()
+    print(f"{name}: probe failed ({type(e).__name__}); the tick stops")
+    failures.current().fail(failure_kind(e), str(season))
+
+
 def _schedule_trailing(background_tasks: BackgroundTasks) -> Optional[str]:
-    """Evaluate the trailing action and schedule its self-call. Never
-    raises: a failure logs and yields None, so a trailing probe failure
-    never 500s the gate."""
+    """Evaluate the trailing action and schedule its self-call. A probe
+    that fails is recorded in the tick's run and raised (_probe_failed)."""
     try:
         action = trailing_gate_action()
     except Exception as e:
-        traceback.print_exc()
-        print(f"TRAILING GATE: probe failed ({type(e).__name__}: {e}); no trailing action")
-        return None
+        _probe_failed("TRAILING GATE", e, trailing.trailing_year())
+        raise
     if action == "close":
-        background_tasks.add_task(close_trailing_year_background)
+        _start(background_tasks, close_trailing_year_background)
     elif action in ("full", "partial"):
-        background_tasks.add_task(update_trailing_year_background, action == "full")
+        _start(background_tasks, update_trailing_year_background, action == "full")
+    if action is not None:
+        # Each trailing action is a cycle-trailing run the tick expects.
+        failures.change_seen(trailing.trailing_year())
     return action
 
 
-def _schedule_chain(background_tasks: BackgroundTasks, trailing_action: Optional[str]) -> bool:
+def _schedule_chain(
+    background_tasks: BackgroundTasks,
+    trailing_action: Optional[str],
+    curr_cycle_started: bool = False,
+) -> bool:
     """Schedule GET /v3/data/reset_curr_year when the manifest's
     chain_pending is set and the pipeline lock is free. Skipped when a
-    trailing action was scheduled: that request reads chain_pending after its
-    work and chains itself. Never raises."""
-    if trailing_action is not None or PIPELINE_LOCK.locked():
-        return False
+    trailing action was scheduled (that request reads chain_pending after
+    its work and chains itself) or the gate already started a full
+    current-season cycle. Inside the tick's run a set chain_pending is a
+    change seen for the current season whether or not it is scheduled here,
+    and a failed manifest read is recorded and raised (_probe_failed)."""
     try:
         pending = chain_gate_pending()
     except Exception as e:
-        traceback.print_exc()
-        print(f"CHAIN GATE: probe failed ({type(e).__name__}: {e}); no chain")
+        _probe_failed("CHAIN GATE", e, constants.CURR_YEAR)
+        raise
+    if not pending:
         return False
-    if pending:
-        background_tasks.add_task(reset_curr_year_background)
-    return pending
+    failures.change_seen(constants.CURR_YEAR)
+    if trailing_action is not None or curr_cycle_started or PIPELINE_LOCK.locked():
+        return False
+    _start(background_tasks, reset_curr_year_background)
+    return True
 
 
-def _schedule_trailing_and_chain(background_tasks: BackgroundTasks) -> Dict[str, Any]:
+def _schedule_trailing_and_chain(
+    background_tasks: BackgroundTasks, curr_cycle_started: bool = False
+) -> Dict[str, Any]:
     action = _schedule_trailing(background_tasks)
-    return {"trailing": action, "chain": _schedule_chain(background_tasks, action)}
+    return {
+        "trailing": action,
+        "chain": _schedule_chain(background_tasks, action, curr_cycle_started),
+    }
 
 
 # Refresh cadence (owner choice 5, community round 1). Cloud Scheduler calls
@@ -224,8 +355,9 @@ def _schedule_trailing_and_chain(background_tasks: BackgroundTasks) -> Dict[str,
 # A tick probes TBA when an event of a live year is within its dates, or when
 # an hour has passed since the last probe in this process; otherwise it
 # answers {"status": "skipped", "reason": "idle"} without reading anything.
-# No page triggers a refresh; the ping route below stays only for the
-# frontend deployed before the round. "Within its dates" is the browser's
+# A tick that stopped or failed, and a cycle that stopped or failed, leave
+# the probe due, so the next tick tries again (_probe_due_again).
+# No page triggers a refresh. "Within its dates" is the browser's
 # UTC fallback window (contract 5.3), wide enough for every time zone:
 # start <= date(now + 14 h) and end >= date(now - 12 h).
 IDLE_PROBE_INTERVAL_S = 3600 - 150  # hourly; absorbs scheduler jitter
@@ -280,13 +412,22 @@ def _probe_due_now() -> bool:
     )
 
 
+def _probe_due_again() -> None:
+    """A tick, or a cycle a tick scheduled, that stopped or failed leaves the
+    probe due: the next five-minute tick probes again and, seeing the same
+    change, runs the stopped work again whole. A fault that persists costs one
+    probe per tick, plus one re-run of the stopped cycle (ticks while it runs
+    skip as busy): the load of a tick while an event is within its dates."""
+    global _last_probe_mono
+    _last_probe_mono = float("-inf")
+
+
 def _stamp_home_checked() -> None:
     """A successful probe found nothing new: the home live file's
-    checked_at moves (the cycle writes it otherwise). Never raises."""
-    try:
-        home.stamp_checked()
-    except Exception as e:
-        print(f"HOME: checked_at not stamped ({type(e).__name__}: {e})")
+    checked_at moves (the cycle writes it otherwise). A read or write that
+    fails is recorded in the tick's run with the file's path and raised: the
+    tick answers 5xx, and the next tick probes and stamps it again."""
+    home.stamp_checked()
 
 
 def _sync_live_copies() -> None:
@@ -294,124 +435,112 @@ def _sync_live_copies() -> None:
     moment, so an event gets its live copy when it enters its unsettled
     window and loses it when it settles, with no publish. Skipped while a
     pipeline holds the lock (its own index write syncs). The copy record is
-    read before the index (site_store.sync_live_copies_at_gate). Synchronous:
-    the held region never awaits; the gate runs it in the threadpool, so a
-    slow R2 holds a worker thread, not the event loop. Never raises."""
+    read before the index (site_store.sync_live_copies_at_gate). A copy that
+    fails is repaired at the next tick and is a failure once it has differed
+    for 15 minutes (F1.5); a read of the copy record or the index that fails
+    stops the tick, recorded."""
     with try_hold() as held:
         if not held:
             return
-        site_store.sync_live_copies_at_gate(gcs_storage.read_manifest)
+        try:
+            site_store.sync_live_copies_at_gate(gcs_storage.read_manifest)
+        except Exception as e:
+            _probe_failed("LIVE COPIES", e, constants.CURR_YEAR)
+            raise
+
+
+GATE_BUSY = {"status": "skipped", "reason": "pipeline-busy", "trailing": None, "chain": False}
 
 
 @site_router.get("/update_curr_year")
-async def update_curr_year_site_endpoint(
-    background_tasks: BackgroundTasks, force: bool = False
-):
+def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: bool = False):
     # A pipeline is running in this process (a trailing cycle, window close,
     # the sweep, a full reset): its publishes are mid-flight, so neither probe
-    # can read a settled baseline. Skip without probing; the next tick runs.
+    # can read a settled baseline. Skip without probing, and without entering
+    # the tick's run; the next tick runs.
     if PIPELINE_LOCK.locked():
-        return {
-            "status": "skipped",
-            "reason": "pipeline-busy",
-            "trailing": None,
-            "chain": False,
-        }
-    await run_in_threadpool(_sync_live_copies)
+        failures.skipped("tick")
+        return dict(GATE_BUSY)
+    # Raising drops the background tasks (Starlette runs them only after a
+    # response is sent), so a tick whose end write fails answers 500 with
+    # them attached: the cycle a probe scheduled must not wait for the next
+    # probe behind the record's failure.
+    result: Dict[str, Any] = {}
+    try:
+        with failures.run("tick") as run:
+            result = _gate(background_tasks, force)
+    except failures.RecordUnwritable as e:
+        # The tick's end write failed: the tick fails (it answers 500 and
+        # turns late in the failure check); its traceback is in the log.
+        _probe_due_again()
+        traceback.print_exc()
+        return JSONResponse(
+            status_code=500,
+            content={**result, "status": "error", "error": type(e).__name__},
+            background=background_tasks,
+        )
+    except BaseException:
+        # A probe or a store call that raised has stopped the tick (it goes
+        # up, recorded, and the server answers 500 with nothing scheduled).
+        _probe_due_again()
+        raise
+    # A failure recorded without a raise (an unreadable snapshot, F4.6)
+    # answers 500 with what the tick did schedule.
+    if run.failed:
+        _probe_due_again()
+        return JSONResponse(
+            status_code=500, content={**result, "status": "error"}, background=background_tasks
+        )
+    return result
+
+
+def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
+    _sync_live_copies()
     # The five-minute tick between hourly probes while no event is within
     # its dates. force=1 (make update-curr-year) always probes.
     if not force and not _probe_due_now():
+        failures.gauge("idle", 1)
         return {"status": "skipped", "reason": "idle", "trailing": None, "chain": False}
     global _last_probe_mono
     _last_probe_mono = time.monotonic()
     try:
         result = _curr_year_gate(background_tasks)
     except Exception as e:
-        # The trailing half must not starve behind a current-year probe
-        # failure. Raising would drop the background tasks (Starlette runs
-        # them only after a response is sent), so answer 500 with them
-        # attached instead.
-        traceback.print_exc()
-        body: Dict[str, Any] = {
-            "status": "error",
-            "error": f"{type(e).__name__}: {e}",
-            **_schedule_trailing_and_chain(background_tasks),
-        }
-        return JSONResponse(status_code=500, content=body, background=background_tasks)
+        _probe_failed("CURRENT GATE", e, constants.CURR_YEAR)
+        raise
     # Scheduled after the current-year task: background tasks run in order,
     # so a current-year cycle finishes before the trailing call arrives.
-    result.update(_schedule_trailing_and_chain(background_tasks))
+    started = result.get("reason") in ("snapshot-absent", "snapshot-refused")
+    result.update(_schedule_trailing_and_chain(background_tasks, curr_cycle_started=started))
     return result
 
 
 def _curr_year_gate(background_tasks: BackgroundTasks) -> Dict[str, Any]:
-    loaded = read_snapshot(constants.CURR_YEAR)
-    if loaded is None:
-        # Snapshot unreadable (read_snapshot never raises): assume no new
-        # data and skip. Probing TBA with an empty etag baseline would
-        # always report "new data" and trigger a partial cycle that the
-        # pipeline's snapshot-miss guard (_update_curr_year) would skip
-        # anyway — so don't spend the TBA calls or the cycle. Surface the
-        # degraded state: a persistent snapshot failure (e.g. fingerprint
-        # mismatch after a model change) would otherwise starve updates
-        # silently behind an ordinary-looking "skipped".
-        data_main.partial_skipped = True
-        return {"status": "skipped", "reason": "snapshot-unreadable"}
-    event_objs = list(loaded[0][2].values())
-    etags = list(loaded[0][5].values())
-    _remember_windows(constants.CURR_YEAR, event_objs)
-    is_new_data = check_year_partial_tba(constants.CURR_YEAR, event_objs, etags)
+    """The current season's half of the gate, by the snapshot's state (F4.6):
+    absent or refused starts a full cycle (as `make reprocess-curr-year`
+    does); unreadable fails the tick, and the next tick tries again; loaded
+    probes TBA against the snapshot's etags and backgrounds a partial cycle
+    on new data."""
+    year = constants.CURR_YEAR
+    state = read_snapshot(year)
+    if isinstance(state, Unreadable):
+        failures.current().fail("snapshot-unreadable", str(year))
+        return {"status": "error", "reason": "snapshot-unreadable"}
+    if isinstance(state, (Absent, Refused)):
+        _note_snapshot(state, year)
+        failures.change_seen(year)
+        _start(background_tasks, reset_curr_year_background)
+        reason = "snapshot-absent" if isinstance(state, Absent) else "snapshot-refused"
+        return {"status": "backgrounded", "reason": reason}
+    assert isinstance(state, Loaded)
+    event_objs = list(state.objs[2].values())
+    etags = list(state.objs[5].values())
+    _remember_windows(year, event_objs)
+    is_new_data = _probe(year, event_objs, etags)
     if not is_new_data:
         _stamp_home_checked()
         return {"status": "skipped"}
 
-    background_tasks.add_task(update_curr_year_background)
+    failures.change_seen(year)
+    _start(background_tasks, update_curr_year_background)
     return {"status": "backgrounded"}
-
-
-# Read-triggered freshness ping.
-#
-# Event pages fire-and-forget GET /v3/site/ping/event/{key} while an event is
-# live. The hot path below is pure in-process memory (no DB, no GCS, no TBA):
-# during the cooldown or while a probe is in flight, a ping costs a regex, a
-# float compare, and a 204. The data service runs a single gunicorn worker by
-# design, so these module globals are authoritative for the process. That one
-# process still runs several pipelines at once (threadpool endpoints and
-# background self-calls); PIPELINE_LOCK (src/data/pipeline_lock.py)
-# serialises them, and the gate skips its probes while the lock is held.
-#
-# A cold ping schedules a background self-HTTP to /v3/site/update_curr_year —
-# the existing cheap probe (TBA etag pre-check, then a backgrounded partial
-# cycle only if something actually changed). The 300s cooldown bounds TBA
-# traffic to one probe per 5 minutes no matter how many viewers pile on.
-PING_COOLDOWN_S = 300
-
-_ping_last_probe: float = float("-inf")
-_ping_inflight: bool = False
-
-
-def _ping_probe():
-    global _ping_inflight
-    try:
-        # Bounded timeout so a hung probe can never wedge _ping_inflight (and
-        # thus disable the fast path) permanently: (connect, read) seconds.
-        requests.get(f"{BACKEND_URL}/v3/site/update_curr_year", timeout=(5, 30))
-    finally:
-        _ping_inflight = False
-
-
-@site_router.get("/ping/event/{event_key}")
-async def ping_event_endpoint(event_key: str, background_tasks: BackgroundTasks):
-    global _ping_last_probe, _ping_inflight
-    keys = [str(constants.CURR_YEAR)]
-    if trailing.trailing_window_open():
-        keys.append(str(trailing.trailing_year()))
-    if not re.fullmatch(rf"(?:{'|'.join(keys)})[a-z0-9]+", event_key):
-        return Response(status_code=204)
-    now = time.monotonic()
-    if _ping_inflight or now - _ping_last_probe < PING_COOLDOWN_S:
-        return Response(status_code=204)
-    _ping_last_probe = now
-    _ping_inflight = True
-    background_tasks.add_task(_ping_probe)
-    return Response(status_code=202)

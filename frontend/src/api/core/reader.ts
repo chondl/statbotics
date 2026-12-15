@@ -31,6 +31,9 @@ export type ReaderDeps = {
   ) => Resolved;
 };
 
+// A file's data, null when it cannot be read, and the answer's status, null when none arrived.
+type Answer<T> = { data: T | null; httpStatus: number | null };
+
 // A read through the index with the address it was read from (null when none resolved).
 export type AddressedRead<T> = { result: Fetched<T>; address: string | null };
 
@@ -59,9 +62,9 @@ export function makeReader(deps: ReaderDeps): Reader {
     currYear: deps.currYear,
     yearFromPath: deps.yearFromPath,
   };
-  let index: { promise: Promise<ManifestJson | null>; at: number } | null = null;
+  let index: { promise: Promise<Answer<ManifestJson>>; at: number } | null = null;
   // Team part files are immutable (versioned keys): kept by URL for the visit.
-  const parts: { [url: string]: Promise<TeamPart | null> } = {};
+  const parts: { [url: string]: Promise<Answer<TeamPart>> } = {};
   const inFlight: { [key: string]: Promise<unknown> } = {};
 
   // A response's body, inflated and parsed; null on any failure.
@@ -74,37 +77,46 @@ export function makeReader(deps: ReaderDeps): Reader {
     }
   }
 
-  async function getJson<T>(url: string, revalidate: boolean): Promise<T | null> {
+  // A file's data (null when it cannot be read) and the answer's status (null when no
+  // answer arrived): a status line reports the status (requirements F13.6).
+  async function getAnswer<T>(url: string, revalidate: boolean): Promise<Answer<T>> {
+    let res: Awaited<ReturnType<FetchLike>>;
     try {
-      return await bodyJson<T>(await deps.fetch(url, revalidate ? { cache: "no-cache" } : undefined));
+      res = await deps.fetch(url, revalidate ? { cache: "no-cache" } : undefined);
     } catch (e) {
-      return null;
+      return { data: null, httpStatus: null };
     }
+    return { data: await bodyJson<T>(res), httpStatus: res.status };
   }
 
-  function manifest(): Promise<ManifestJson | null> {
+  function indexAnswer(): Promise<Answer<ManifestJson>> {
     const t = deps.now();
     if (!index || t - index.at > INDEX_TTL_MS) {
-      const promise = getJson<ManifestJson>(`${deps.bucketUrl}/${INDEX_KEY}.bin`, true);
+      const promise = getAnswer<ManifestJson>(`${deps.bucketUrl}/${INDEX_KEY}.bin`, true);
       const entry = { promise, at: t };
       index = entry;
       // A failed read is not kept: the next call tries again.
-      promise.then((m) => {
-        if (m === null && index === entry) index = null;
+      promise.then((a) => {
+        if (a.data === null && index === entry) index = null;
       });
     }
     return index.promise;
   }
 
-  function teamPart(m: ManifestJson, start: number): Promise<TeamPart | null> {
+  function manifest(): Promise<ManifestJson | null> {
+    return indexAnswer().then((a) => a.data);
+  }
+
+  function teamPart(m: ManifestJson, start: number): Promise<Answer<TeamPart>> {
     const key = m.team_parts?.[String(start)];
-    if (!key) return Promise.resolve(null);
+    // The index names no part file for these teams: absent, as a 404 would say.
+    if (!key) return Promise.resolve({ data: null, httpStatus: 404 });
     const url = `${deps.bucketUrl}/${key}.bin`;
     if (!parts[url]) {
-      const p = getJson<TeamPart>(url, false);
+      const p = getAnswer<TeamPart>(url, false);
       parts[url] = p;
-      p.then((v) => {
-        if (v === null && parts[url] === p) delete parts[url];
+      p.then((a) => {
+        if (a.data === null && parts[url] === p) delete parts[url];
       });
     }
     return parts[url];
@@ -115,29 +127,40 @@ export function makeReader(deps: ReaderDeps): Reader {
     return index !== null && deps.now() - index.at <= INDEX_TTL_MS;
   }
 
-  // The URL of a logical path through the index (and its team part), or null. `m` is the
-  // index to resolve with; by default the current one.
-  async function resolveUrl(
+  // The URL of a logical path through the index (and its team part), or null with the
+  // status that explains it: the index's or the part's when it could not be read, 404 when
+  // the index names no such file. `a0` is the index to resolve with; by default the current one.
+  async function resolveAnswer(
     path: string,
-    m0?: Promise<ManifestJson | null>
-  ): Promise<string | null> {
-    const m = await (m0 ?? manifest());
+    a0?: Promise<Answer<ManifestJson>>
+  ): Promise<{ url: string | null; httpStatus: number | null }> {
+    const a = await (a0 ?? indexAnswer());
+    const m = a.data;
     let r = deps.resolvePath(path, m, null, resolveDeps);
     if (r.kind === "need_part" && m) {
       const part = await teamPart(m, r.start);
-      r = part ? deps.resolvePath(path, m, part, resolveDeps) : { kind: "missing" };
+      if (part.data === null) return { url: null, httpStatus: part.httpStatus };
+      r = deps.resolvePath(path, m, part.data, resolveDeps);
     }
-    return r.kind === "url" ? r.url : null;
+    if (r.kind === "url") return { url: r.url, httpStatus: null };
+    return { url: null, httpStatus: m ? 404 : a.httpStatus };
+  }
+
+  function resolveUrl(path: string, a0?: Promise<Answer<ManifestJson>>): Promise<string | null> {
+    return resolveAnswer(path, a0).then((r) => r.url);
+  }
+
+  // A missing result with the status that explains it, or the data.
+  function fetched<T>(path: string, a: Answer<T>): Fetched<T> {
+    return a.data === null
+      ? { status: "missing", path, httpStatus: a.httpStatus }
+      : { status: "ok", data: a.data };
   }
 
   async function readOnce<T>(path: string): Promise<AddressedRead<T>> {
-    const url = await resolveUrl(path);
-    if (!url) return { result: { status: "missing", path }, address: null };
-    const data = await getJson<T>(url, false);
-    return {
-      result: data === null ? { status: "missing", path } : { status: "ok", data },
-      address: url,
-    };
+    const r = await resolveAnswer(path);
+    if (!r.url) return { result: { status: "missing", path, httpStatus: r.httpStatus }, address: null };
+    return { result: fetched(path, await getAnswer<T>(r.url, false)), address: r.url };
   }
 
   function dedupe<R>(key: string, run: () => Promise<R>): Promise<R> {
@@ -173,25 +196,23 @@ export function makeReader(deps: ReaderDeps): Reader {
         return null;
       }
     );
-    const index = manifest();
+    const index = indexAnswer();
+    type Versioned = { url: string | null; res: Res | null; httpStatus: number | null };
     const versioned = index
-      .then(async (): Promise<{ url: string | null; res: Res | null } | null> => {
+      .then(async (): Promise<Versioned | null> => {
         if (liveOk === true) return null;
-        const url = await resolveUrl(path, index);
-        if (!url) return { url: null, res: null };
-        return { url, res: await deps.fetch(url).catch(() => null) };
-      })
-      .catch(() => ({ url: null, res: null }));
+        const r = await resolveAnswer(path, index);
+        if (!r.url) return { url: null, res: null, httpStatus: r.httpStatus };
+        const res = await deps.fetch(r.url).catch(() => null);
+        return { url: r.url, res, httpStatus: res ? res.status : null };
+      });
     const liveData = await bodyJson<T>(await live);
     if (liveData !== null) return { result: { status: "ok", data: liveData }, address: null };
     const v = await versioned;
     // The live copy answered 200 but its body could not be read: read through the index.
     if (v === null) return readOnce<T>(path);
     const data = await bodyJson<T>(v.res);
-    return {
-      result: data === null ? { status: "missing", path } : { status: "ok", data },
-      address: v.url,
-    };
+    return { result: fetched(path, { data, httpStatus: v.httpStatus }), address: v.url };
   }
 
   return {
@@ -206,10 +227,9 @@ export function makeReader(deps: ReaderDeps): Reader {
       return resolveUrl(path).catch(() => null);
     },
     readLive<T>(path: string) {
-      return dedupe<Fetched<T>>(`live:${path}`, async () => {
-        const data = await getJson<T>(`${deps.bucketUrl}/${liveKey(path)}.bin`, true);
-        return data === null ? { status: "missing", path } : { status: "ok", data };
-      });
+      return dedupe<Fetched<T>>(`live:${path}`, async () =>
+        fetched(path, await getAnswer<T>(`${deps.bucketUrl}/${liveKey(path)}.bin`, true))
+      );
     },
     async prefetch(path: string) {
       // A season before the trailing one is past whatever the index says, and its files
@@ -221,7 +241,7 @@ export function makeReader(deps: ReaderDeps): Reader {
       const past = y !== null && y < deps.currYear - 1;
       const cached =
         past && !indexHeld()
-          ? getJson<ManifestJson>(`${deps.bucketUrl}/${INDEX_KEY}.bin`, false)
+          ? getAnswer<ManifestJson>(`${deps.bucketUrl}/${INDEX_KEY}.bin`, false)
           : undefined;
       const url = await resolveUrl(path, cached);
       if (!url) return;
@@ -235,10 +255,9 @@ export function makeReader(deps: ReaderDeps): Reader {
     },
     readFixed<T>(path: string, opts?: { revalidate?: boolean }) {
       const revalidate = !!opts?.revalidate;
-      return dedupe<Fetched<T>>(`fixed:${revalidate}:${path}`, async () => {
-        const data = await getJson<T>(`${deps.bucketUrl}/${path}.bin`, revalidate);
-        return data === null ? { status: "missing", path } : { status: "ok", data };
-      });
+      return dedupe<Fetched<T>>(`fixed:${revalidate}:${path}`, async () =>
+        fetched(path, await getAnswer<T>(`${deps.bucketUrl}/${path}.bin`, revalidate))
+      );
     },
     manifest,
     async isLiveYear(y: number) {

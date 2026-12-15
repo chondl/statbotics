@@ -10,20 +10,28 @@ browser (playwright-cli) and fails if
   * a page's HTML is not sent `public, max-age=14400`, or a `/_next/static/` file not
     `public, max-age=31536000, immutable`, or
   * a file of the previous shipped build (from the archive of carried build files,
-    site_static.py) answers other than 200 (only when --archive is given), or
-  * the Worker invocation count of the site or prepared-file Workers rose while the
-    pages loaded (only when --workers is given; needs the Cloudflare token).
+    read through site_static.open_archive) answers other than 200 (only when --archive
+    is given), or
+  * with --commit, the server's `/info` `RELEASE_COMMIT` or the home page's
+    `statbotics-release` meta names another commit (without it: `commit: not asked`), or
+  * with --workers, Cloudflare's configuration lets a Worker run on a request a page
+    makes: a Worker route on the site's or the data address's host names a Worker other
+    than the site's own, or the site's Worker runs a script (it is assets-only). The rule
+    reads the configuration once; it waits for nothing.
 
 It reports; it does not roll back. Usage:
 
   ship_check.py --site https://statbotics.popcornpenguins.com \
       --api-host api-statbotics.popcornpenguins.com [--curr 2027 --trailing 2026] \
-      [--archive gs://BUCKET/site-builds] [--workers]
+      [--archive gs://BUCKET/site-builds | r2://statbotics-private/site-builds] \
+      [--workers] [--commit HEX]
 
 Secrets: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN and POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID
-from the environment, only with --workers. Nothing is printed from them.
+from the environment, only with --workers; a missing one fails naming it. Nothing is
+printed from them.
 """
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -31,6 +39,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zlib
 
@@ -38,6 +47,9 @@ import site_static
 
 MISSING_TEXT = "Could not load this page's data"
 SESSION = "shipcheck"
+CF_API = "https://api.cloudflare.com/client/v4"
+SITE_WORKER = "statbotics-site"
+RELEASE_META = re.compile(r'<meta\s+name="statbotics-release"\s+content="([^"]*)"')
 
 
 def cli(*args, timeout=90):
@@ -46,31 +58,82 @@ def cli(*args, timeout=90):
 
 
 def evaluate(js):
+    """The value an expression returns in the page, or None when playwright-cli printed no
+    result. A result that is not JSON raises: the check cannot judge the page."""
     out = cli("eval", js)
     m = re.search(r'### Result\n(.*?)\n###', out + "\n###", re.S)
     if not m:
         return None
-    try:
-        v = json.loads(m.group(1))
-        return json.loads(v) if isinstance(v, str) and v[:1] in "[{" else v
-    except Exception:
-        return m.group(1)
+    v = json.loads(m.group(1))
+    return json.loads(v) if isinstance(v, str) and v[:1] in "[{" else v
 
 
-def worker_counts(minutes):
-    token = os.environ["POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"]
-    account = os.environ["POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"]
-    q = ("query($acc:String!,$since:Time!){viewer{accounts(filter:{accountTag:$acc}){"
-         "workersInvocationsAdaptive(limit:100,filter:{datetime_geq:$since}){sum{requests} dimensions{scriptName}}}}}")
-    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - minutes * 60))
-    req = urllib.request.Request(
-        "https://api.cloudflare.com/client/v4/graphql",
-        data=json.dumps({"query": q, "variables": {"acc": account, "since": since}}).encode(),
-        headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        d = json.loads(r.read())
-    rows = d["data"]["viewer"]["accounts"][0]["workersInvocationsAdaptive"]
-    return {x["dimensions"]["scriptName"]: x["sum"]["requests"] for x in rows}
+def cloudflare_env():
+    """(token, account) from the environment; a missing one fails naming it."""
+    for name in ("POPCORNPENGUINS_CLOUDFLARE_API_TOKEN", "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"):
+        if name not in os.environ or not os.environ[name]:
+            sys.exit(f"ship-check: {name} is not set")
+    return os.environ["POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"], os.environ["POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"]
+
+
+def worker_problems(scripts, site_host, data_host, site_worker=SITE_WORKER):
+    """What in the account's Worker scripts (each with its routes) lets a Worker run on a
+    request a page makes."""
+    problems = []
+    site = [s for s in scripts if s.get("id") == site_worker]
+    if not site:
+        problems.append(f"no Worker {site_worker} in the account")
+    elif site[0].get("has_modules"):
+        problems.append(f"the site's Worker {site_worker} runs a script; it must be assets-only")
+    for s in scripts:
+        for route in s.get("routes") or []:
+            host = route.get("pattern", "").split("/")[0]
+            script = route.get("script") or s.get("id")
+            for page_host in (site_host, data_host):
+                if fnmatch.fnmatch(page_host, host) and script != site_worker:
+                    problems.append(f"Worker route {route.get('pattern')} on {page_host} names {script}")
+    return problems
+
+
+def worker_rule(site_host, data_host, site_worker=SITE_WORKER, token=None, account=None,
+                opener=urllib.request.urlopen):
+    """The Worker rule, from one read of Cloudflare's configuration. No wait."""
+    if token is None or account is None:
+        token, account = cloudflare_env()
+    req = urllib.request.Request(f"{CF_API}/accounts/{urllib.parse.quote(account)}/workers/scripts",
+                                 headers={"Authorization": "Bearer " + token})
+    with opener(req, timeout=60) as r:
+        answer = json.loads(r.read())
+    if not answer.get("success"):
+        return ["Cloudflare refused the Worker scripts list: "
+                + "; ".join(str(e.get("message")) for e in answer.get("errors") or [])]
+    return worker_problems(answer["result"], site_host, data_host, site_worker)
+
+
+def commit_problems(fetch, site, api_host, commit, say=print):
+    """With a commit, the server's /info RELEASE_COMMIT and the home page's release meta
+    must name it; without one, says `commit: not asked`."""
+    if commit is None:
+        say("commit: not asked")
+        return []
+    problems = []
+    status, _, body = fetch(f"https://{api_host}/info")
+    served = json.loads(body).get("RELEASE_COMMIT") if status == 200 else None
+    if served != commit:
+        problems.append(f"https://{api_host}/info RELEASE_COMMIT is {served!r} (status {status}), want {commit}")
+    status, _, body = fetch(site + "/")
+    m = RELEASE_META.search(body) if status == 200 else None
+    page = m.group(1) if m else None
+    if page != commit:
+        problems.append(f"{site}/ statbotics-release meta is {page!r} (status {status}), want {commit}")
+    if not problems:
+        say(f"commit: {commit[:12]} on the server and the pages")
+    return problems
+
+
+def read_builds(archive_url):
+    """builds.json of the archive of carried build files, gs:// or r2://."""
+    return site_static.open_archive(archive_url).read_builds()
 
 
 def pages(curr, trailing, past):
@@ -143,15 +206,13 @@ INACTIVE_TRIES = 20
 
 
 def http_get_bytes(url):
-    """(status, body bytes) of one GET; status 0 when nothing answered."""
+    """(status, body bytes) of one GET. No answer at all raises."""
     req = urllib.request.Request(url, headers={"User-Agent": "ship-check"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status, r.read()
     except urllib.error.HTTPError as e:
         return e.code, b""
-    except (urllib.error.URLError, TimeoutError):
-        return 0, b""
 
 
 def inactive_team(get, data, curr):
@@ -218,15 +279,28 @@ def main():
     ap.add_argument("--curr", type=int, default=2027)
     ap.add_argument("--trailing", type=int, default=2026)
     ap.add_argument("--past", default="2025,2019,2010")
-    ap.add_argument("--workers", action="store_true")
-    ap.add_argument("--worker-names", default="statbotics-proxy,statbotics-blob-proxy")
+    ap.add_argument("--workers", action="store_true", help="check the Worker rule (needs the Cloudflare token)")
+    ap.add_argument("--site-worker", default=SITE_WORKER)
     ap.add_argument("--wait", type=float, default=6.0)
-    ap.add_argument("--archive", help="archive of carried build files, gs://BUCKET/site-builds")
+    ap.add_argument("--archive", help="archive of carried build files, gs://BUCKET/site-builds or r2://BUCKET/site-builds")
+    ap.add_argument("--commit", help="the commit shipped; the server and the pages must name it")
     a = ap.parse_args()
     past = [int(y) for y in a.past.split(",") if y]
 
     failures = []
-    builds = site_static.GcsArchive(a.archive).read_builds() if a.archive else []
+    if a.workers:
+        site_host = urllib.parse.urlsplit(a.site).hostname
+        data_host = urllib.parse.urlsplit(a.data_url).hostname
+        for p in worker_rule(site_host, data_host, a.site_worker):
+            failures.append(p)
+            print(f"FAIL  workers  {p}")
+        print(f"workers: rule checked on {site_host} and {data_host}")
+    else:
+        print("note: no --workers, so the Worker rule is not checked")
+    for p in commit_problems(http_get, a.site, a.api_host, a.commit):
+        failures.append(p)
+        print(f"FAIL  commit  {p}")
+    builds = read_builds(a.archive) if a.archive else []
     if not a.archive:
         print("note: no --archive, so no file of the previous shipped build is checked")
     for p in hosting_problems(http_get, a.site, builds):
@@ -247,7 +321,6 @@ def main():
             plist += [(f"event {ev}", f"/event/{ev}"), (f"match {match}", f"/match/{match}"),
                       (f"team {TEAM} in {y}", f"/team/{TEAM}/{y}")]
 
-    started = time.time()
     cli("open", a.site + "/docs/api")
     for name, path in plist:
         cli("goto", a.site + path)
@@ -275,16 +348,6 @@ def main():
         else:
             print(f"ok    {name:24} {path}  ({len(res['urls'])} requests)")
     cli("close")
-
-    if a.workers:
-        names = a.worker_names.split(",")
-        time.sleep(90)  # Cloudflare's analytics lag
-        minutes = int((time.time() - started) / 60) + 3
-        counts = worker_counts(minutes)
-        for n in names:
-            c = counts.get(n, 0)
-            print(f"worker {n}: {c} invocations in the last {minutes} min (includes other visitors)")
-        print("note: judge the Worker counts against the page loads above; a clean static site adds none")
 
     if failures:
         print(f"\nSHIP CHECK FAILED: {len(failures)} problem(s)")

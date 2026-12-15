@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 
+import StoredCopyNotice from "../components/StoredCopyNotice";
 import { CURR_YEAR } from "../constants";
 import { AppContext } from "../pagesContent/context";
 import { EventsData, TeamYearsData } from "../types/data";
@@ -22,6 +23,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         setYear,
       }}
     >
+      <StoredCopyNotice />
       {children}
     </AppContext.Provider>
   );

@@ -23,6 +23,24 @@ mlt = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(mlt)
 
 
+# Synthesised: TBA's California district list, one team FIRST has an address
+# for. Fetch tests pass it so nothing reaches TBA.
+TBA_TEAMS = [
+    {"key": "frc254", "team_number": 254, "city": "San Jose",
+     "state_prov": "California", "country": "USA"}
+]
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """Tests reach neither FIRST nor TBA: every fetch goes through _get_json."""
+
+    def refuse(url, headers):
+        raise AssertionError(f"test reached the network: {url}")
+
+    monkeypatch.setattr(mlt, "_get_json", refuse)
+
+
 @pytest.fixture(scope="module")
 def zcta():
     return mlt.load_zcta()
@@ -129,7 +147,10 @@ def test_fetch_asks_for_the_city_of_an_event_first_cannot_place(evidence_2026):
         return {"hits": {"total": {"value": 0}, "hits": []}}
 
     mlt.fetch_evidence(
-        2026, search=search, tba=lambda y: evidence_2026["tba-events.json"]["answer"]
+        2026,
+        search=search,
+        tba=lambda y: evidence_2026["tba-events.json"]["answer"],
+        tba_teams=lambda y: TBA_TEAMS,
     )
     # 2026isde1 (Natanya at TBA) is in FIRST's event search, at 0, 0.
     assert any("Natanya" in q for q in asked[2:])
@@ -235,7 +256,10 @@ def test_fetch_asks_first_for_cities_only_of_events_it_does_not_list(evidence_20
         )
 
     ev = mlt.fetch_evidence(
-        2026, search=search, tba=lambda y: evidence_2026["tba-events.json"]["answer"]
+        2026,
+        search=search,
+        tba=lambda y: evidence_2026["tba-events.json"]["answer"],
+        tba_teams=lambda y: TBA_TEAMS,
     )
     city_queries = [q for _, q in asked[2:]]
     assert "team_city:\"Mountain Home\"" in " ".join(city_queries)
@@ -245,7 +269,33 @@ def test_fetch_asks_first_for_cities_only_of_events_it_does_not_list(evidence_20
         "events-search.json",
         "tba-events.json",
         "cities-search.json",
+        "tba-teams.json",
     }
+
+
+def test_fetch_asks_first_for_the_city_of_a_team_it_has_no_address_for(evidence_2026):
+    asked = []
+
+    def search(index, query, size, fields):
+        asked.append((index, query))
+        if query == evidence_2026["teams-search.json"]["query"]:
+            return evidence_2026["teams-search.json"]["answer"]
+        if query == evidence_2026["events-search.json"]["query"]:
+            return evidence_2026["events-search.json"]["answer"]
+        return {"hits": {"total": {"value": 0}, "hits": []}}
+
+    unlisted = {"key": "frc12476", "team_number": 12476, "city": "Clovis",
+                "state_prov": "California", "country": "USA"}
+    ev = mlt.fetch_evidence(
+        2026,
+        search=search,
+        tba=lambda y: evidence_2026["tba-events.json"]["answer"],
+        tba_teams=lambda y: TBA_TEAMS + [unlisted],
+    )
+    clovis = mlt.city_queries(2026, "Clovis", "USA")
+    assert ("teams", clovis["teams"]) in asked
+    assert ("events", clovis["events"]) in asked  # no FIRST team there: events next
+    assert ev["tba-teams.json"]["answer"][-1] == unlisted
 
 
 def test_live_years_follow_curr_year(tmp_path):

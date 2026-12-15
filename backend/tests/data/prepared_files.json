@@ -36,11 +36,11 @@
     { "path": "team_years/{year}.part={start}", "resolve": { "current": "live" },
       "pages": ["team"] },
     { "path": "event/{event}", "resolve": { "current": "live_while_unsettled", "trailing": "live_while_unsettled", "past": "hist" },
-      "pages": ["event", "match", "team"] },
+      "pages": ["event", "match", "team"], "for_each": "listed_event" },
     { "path": "noteworthy_matches/{year}", "resolve": { "current": "manifest", "trailing": "manifest", "past": "hist" },
       "pages": ["matches"] },
     { "path": "team/{team}", "resolve": { "yearless": "team_part" },
-      "pages": ["team", "team_year", "compare"] },
+      "pages": ["team", "team_year", "compare"], "for_each": "listed_team" },
     { "path": "team/{team}/{year}", "resolve": { "trailing": "team_part", "past": "hist" },
       "pages": ["team_year"] }
   ]

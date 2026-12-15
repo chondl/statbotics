@@ -10,8 +10,11 @@ recorded in the design spec justified building this; it does not justify
 merging.
 
 Usage:
-    cd backend && PROD=True poetry run python -m src.models.backtest 2025 2026
-    cd backend && PROD=True poetry run python -m src.models.backtest 2026 --sweep 0 6 12
+    cd backend && PROD=False GCS_BUCKET=statbotics-staging-site poetry run python -m src.models.backtest 2025 2026
+    cd backend && PROD=False GCS_BUCKET=statbotics-staging-site poetry run python -m src.models.backtest 2026 --sweep 0 6 12
+
+It only reads, so it runs in local mode against the production bucket:
+PROD=True would require every setting the service holds (src/settings.py).
 """
 
 import argparse
@@ -31,7 +34,7 @@ from src.db.models.team_year import TeamYearORM
 from src.db.models.year import YearORM
 from src.db_duckdb.schema import columns, from_row
 from src.google.parquet import parquet_logical
-from src.google.snapshot import read_snapshot
+from src.google.snapshot import Loaded, read_snapshot
 from src.google.storage import ManifestReadError, _bucket, read_manifest
 from src.models.template import Model
 from src.types.enums import EventType, MatchStatus, MatchWinner
@@ -150,8 +153,8 @@ def load_year(year: int) -> objs_type:
     """Pipeline objects for a year. Prefers the state snapshot (current year
     only); falls back to the published Parquet tables for historical years."""
     loaded = read_snapshot(year)
-    if loaded is not None:
-        return loaded[0]
+    if isinstance(loaded, Loaded):
+        return loaded.objs
 
     specs = [
         ("team_years", TeamYear, TeamYearORM),

@@ -270,7 +270,11 @@ def test_trailing_year_after_close_is_a_past_year(bucket):
 
 
 def test_manifest_read_error_aborts_before_uploads(bucket):
+    from src import failures
+
     bucket.put(MANIFEST_OBJECT, b"not json")
     with pytest.raises(storage.ManifestReadError):
-        year_epoch.publish_past_year(YEAR, rendered())
+        with failures.run("job-reprocess", long=True, season=YEAR):
+            year_epoch.publish_past_year(YEAR, rendered())
     assert bucket.uploads == []
+    assert ("job-reprocess", "fail", "read-failed", "manifest") in failures.OBSERVED

@@ -1,49 +1,77 @@
 #!/usr/bin/env python3
-"""Check, after the rebuild, that the data address holds the files this build's pages read.
+"""Check that the data address holds every file this build's pages read.
 
-Read-only: GET and HEAD requests at the data address, nothing else. It reads `manifest.bin`
-and checks
+Read-only: GET and HEAD requests at the data address, nothing else. The files to check
+come from the declared list of prepared files (`backend/tests/data/prepared_files.json`),
+resolved as a page resolves them from the index `manifest.bin`:
 
-  * the current season's 11 season parts' live copies and its top-100 live copy;
-  * for each unsettled event of a live year (from the season lists), its live copy;
-  * for one settled event of a live year, that its live address answers 404 twice, and
-    prints the `cf-cache-status` of the second answer (how Cloudflare caches the 404);
-  * the top-100 file of every past and trailing season;
-  * for every season with icon files, each sheet index and its sheet;
-  * that every team `teams/all` lists has `team/{n}` in its team part file, and that a
-    sample of those files answers.
+  * every file the list names, for every season it is listed for (current, trailing,
+    past) and every team part start: among them the 11 icon files and the 11 sheet
+    indexes of every season (2021 has none), the home files, Noteworthy and Upcoming;
+  * each sheet index's sheet image, for the copy of the index Cloudflare serves and for
+    R2's own copy past the cache (a query string Cloudflare has not seen answers MISS,
+    seen Tue 12-15), the image asked for past the cache as well;
+  * for every team `teams/all` lists, its `team/{n}` in its team part file, and for every
+    event `events/all` lists in a live season, its `event/{key}` in the index: presence
+    read from the index and the team part files, with no request per entity, plus a
+    sample of SAMPLE entity files (team, event, team season) read whole;
+  * for each unsettled event of a live season, its live copy; for one settled event, that
+    its live address answers 404 twice (the second answer's `cf-cache-status` is printed).
 
-Prints one line per miss and exits 1 on any. Usage:
+It fails on what it cannot judge: an event with unreadable dates is a miss, and an index
+without `hist_epoch` is a miss (no past season's file is resolved by a guessed epoch).
+Prints one line per miss; the last line is `check-prepared: ok (N files)` or
+`check-prepared: N misses`, and the exit status is 1 on any miss. Usage:
 
   check_prepared.py --data-url https://data-statbotics.popcornpenguins.com --curr 2027
 
 Stdlib only.
 """
 import argparse
+import calendar
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 
 TEAM_PART_STARTS = [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000]
 FIRST_YEAR = 2002
 NO_SEASON = {2021}  # no season was played
 HOUR_MS = 3600 * 1000
-TOP100 = "team_years/{y}.limit=100.metric=epa"
-TEAM_SAMPLE = 20  # team/{n} files read, spread over the listed teams
+SAMPLE = 20  # entity files read whole, spread over teams, events and team seasons
+SAMPLE_TEAM = 254  # the team whose past seasons' team/{n}/{year} files join the sample
+DECLARED_PATH = Path(__file__).resolve().parents[4] / "backend" / "tests" / "data" / "prepared_files.json"
+DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+TEAM_SEASON = re.compile(r"team/(\d+)/(\d{4})")
+FOR_EACH = {"listed_team": "{team}", "listed_event": "{event}"}
+
+
+def load_declared(path):
+    return json.loads(Path(path).read_text())
+
+
+def day_ms(text):
+    """00:00 UTC of a `YYYY-MM-DD` date in milliseconds, or None when it is not a real date."""
+    m = DATE.fullmatch(text) if isinstance(text, str) else None
+    if m is None:
+        return None
+    y, mo, d = (int(g) for g in m.groups())
+    if not (1 <= mo <= 12 and 1 <= d <= calendar.monthrange(y, mo)[1]):
+        return None
+    return int(datetime(y, mo, d, tzinfo=timezone.utc).timestamp() * 1000)
 
 
 def event_window(start_date, end_date):
-    """[from_ms, until_ms) of an event's unsettled window, or None for invalid dates."""
-    try:
-        start = datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        end = datetime.strptime(end_date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-    except (TypeError, ValueError):
+    """[from_ms, until_ms) of an event's unsettled window, or None for unreadable dates."""
+    start, end = day_ms(start_date), day_ms(end_date)
+    if start is None or end is None:
         return None
-    return int(start.timestamp() * 1000) - 14 * HOUR_MS, int(end.timestamp() * 1000) + (24 + 12 + 48) * HOUR_MS
+    return start - 14 * HOUR_MS, end + (24 + 12 + 48) * HOUR_MS
 
 
 def trailing_close_ms(trailing_year):
@@ -52,88 +80,251 @@ def trailing_close_ms(trailing_year):
 
 
 def http_get(url, method="GET"):
-    """(status, headers with lower-case names, body bytes); status 0 when nothing answered."""
+    """(status, headers with lower-case names, body bytes). No answer at all raises."""
     req = urllib.request.Request(url, method=method, headers={"User-Agent": "check-prepared"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
     except urllib.error.HTTPError as e:
         return e.code, {k.lower(): v for k, v in e.headers.items()}, b""
-    except (urllib.error.URLError, TimeoutError) as e:
-        return 0, {}, str(e).encode()
 
 
 def decode(body):
     return json.loads(zlib.decompress(body))
 
 
-def check(get, data, curr, now_ms, first_year=FIRST_YEAR, say=print, workers=16):
-    """Run every check; return the list of misses (each also printed through `say`)."""
-    misses = []
+def spread(items, n):
+    """At most n items, evenly spaced through the list."""
+    if len(items) <= n:
+        return list(items)
+    step = len(items) / n
+    return [items[int(i * step)] for i in range(n)]
 
-    def miss(url, why):
-        misses.append(f"MISS {url}: {why}")
+
+def last_line(misses, judged):
+    return f"check-prepared: {len(misses)} misses" if misses else f"check-prepared: ok ({judged} files)"
+
+
+def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, workers=16, sample=SAMPLE):
+    """Run every check; return (misses, the number of files judged present).
+
+    Each miss is also printed through `say`."""
+    misses = []
+    judged = [0]
+
+    def miss(where, why):
+        misses.append(f"MISS {where}: {why}")
         say(misses[-1])
 
     def url(key):
         return f"{data}/{key}.bin"
 
-    def want(urls_and_status, method="GET"):
-        """Ask for each URL in parallel; a miss for each answer that is not the wanted status."""
-        items = list(urls_and_status)
+    def past_cache(u):
+        """The URL with a query no one else asks for, so Cloudflare answers from R2."""
+        return f"{u}?origin={now_ms}"
+
+    def ask(items, method):
         with ThreadPoolExecutor(workers) as pool:
-            answers = list(pool.map(lambda u: get(u[0], method), items))
-        for (u, status), (got, _, _) in zip(items, answers):
+            return list(pool.map(lambda u: get(u, method), items))
+
+    def want(urls, method="GET", status=200):
+        """Ask for each URL in parallel; a miss for each answer that is not `status`."""
+        answers = ask(urls, method)
+        for u, (got, _, _) in zip(urls, answers):
             if got != status:
                 miss(u, f"answers {got}, want {status}")
+            else:
+                judged[0] += 1
         return answers
 
     status, _, body = get(url("manifest"))
     if status != 200:
         miss(url("manifest"), f"answers {status}; nothing else can be checked")
-        return misses
-    manifest = decode(body)
-    blobs = manifest.get("blobs") or {}
-    index_trailing = manifest.get("trailing_year")
+        return misses, judged[0]
+    judged[0] += 1
+    index = decode(body)
+    blobs = index.get("blobs") or {}
+    trailing = index.get("trailing_year")
+    live_index = {curr} | ({int(trailing)} if trailing is not None else set())
+    hist_epoch = index.get("hist_epoch")
+    if not isinstance(hist_epoch, int):
+        miss(url("manifest"), "names no hist_epoch; no past season's file can be resolved")
+        hist_epoch = None
 
-    def resolve(path, year):
-        """The URL a page reads `path` of `year` at, by the index's rule; None when the index lacks it."""
-        if year == curr or (index_trailing is not None and year == index_trailing):
-            key = blobs.get(path)
-            return url(key) if key else None
-        epoch = max((manifest.get("hist_epochs") or {}).get(str(year), 0), manifest.get("hist_epoch") or 1)
-        return url(f"hist/{epoch}/{path}")
+    def epoch(year):
+        return max(int((index.get("hist_epochs") or {}).get(str(year), 0)), hist_epoch)
 
-    trailing = curr - 1
-    live_years = [curr] + ([trailing] if now_ms < trailing_close_ms(trailing) else [])
+    seasons = [y for y in range(first_year, curr + 1) if y not in NO_SEASON]
+    by_kind = {"current": [curr],
+               "trailing": [int(trailing)] if trailing is not None else [],
+               "past": [y for y in seasons if y not in live_index]}
 
-    # The current season's live copies of its season parts and its top-100 file.
-    want([(url(f"live/team_years/{curr}.part={s}"), 200) for s in TEAM_PART_STARTS]
-         + [(url("live/" + TOP100.format(y=curr)), 200)])
+    # Team part files: read once, each, for every team's presence.
+    part_keys = index.get("team_parts") or {}
+    part_urls = [url(part_keys[str(s)]) for s in TEAM_PART_STARTS if str(s) in part_keys]
+    for s in TEAM_PART_STARTS:
+        if str(s) not in part_keys:
+            miss(f"team part {s}", "not in the index")
+    part_blobs = {}
+    for u, (st, _, b) in zip(part_urls, want(part_urls)):
+        if st == 200:
+            part = decode(b)
+            part_blobs[int(part["start"])] = part.get("blobs") or {}
 
-    # Events of the live years: unsettled ones have live copies, a settled one answers 404.
+    def team_start(n):
+        return max(s for s in TEAM_PART_STARTS if s <= n % 65536)
+
+    def resolve(path, kind, year):
+        """(key, None), or (None, why) when the index cannot name it, or (None, None) to skip."""
+        if kind == "fixed":
+            return path, None
+        if kind == "live":
+            return f"live/{path}", None
+        if kind == "hist":
+            return (f"hist/{epoch(year)}/{path}", None) if hist_epoch is not None else (None, None)
+        if kind in ("manifest", "live_while_unsettled"):
+            return (blobs[path], None) if path in blobs else (None, "not in the index")
+        if kind == "team_part":
+            n = int(path.split("/")[1])
+            key = part_blobs.get(team_start(n), {}).get(path)
+            return (key, None) if key else (None, "not in its team part file")
+        raise ValueError(f"unknown resolve kind {kind}")
+
+    # Every file of the declared list that is not one per listed entity.
+    fixed_files, sheet_indexes, entity_entries = [], [], []
+    for entry in declared["files"]:
+        path = entry["path"]
+        if path == "manifest.json":
+            continue  # the index, read above as manifest.bin
+        if "{team}" in path or "{event}" in path:
+            entity_entries.append(entry)
+            continue
+        for season_kind, kind in entry["resolve"].items():
+            years = [None] if season_kind == "yearless" else by_kind[season_kind]
+            for y in years:
+                concrete = path.replace("{year}", str(y)) if y is not None else path
+                starts = TEAM_PART_STARTS if "{start}" in concrete else [None]
+                for s in starts:
+                    p = concrete.replace("{start}", str(s)) if s is not None else concrete
+                    key, why = resolve(p, kind, y)
+                    if why:
+                        miss(p, why)
+                    elif key:
+                        (sheet_indexes if p.startswith("icon_sheets/") else fixed_files).append(url(key))
+    want(fixed_files, method="HEAD")
+
+    # Sheet indexes are read twice, each copy naming its sheet image: the copy Cloudflare
+    # serves a visitor (cached up to a day, and a browser keeps it a day more) and R2's
+    # own, past the cache. Every sheet either copy names must exist in R2, asked past the
+    # cache too, so a cached image does not hide a deleted one.
+    sheets = []
+    for copies in (sheet_indexes, [past_cache(u) for u in sheet_indexes]):
+        for u, (st, _, b) in zip(copies, want(copies)):
+            if st != 200:
+                continue
+            name = decode(b).get("sheet")
+            if not name:
+                miss(u, "names no sheet")
+                continue
+            if past_cache(f"{data}/{name}.webp") not in sheets:
+                sheets.append(past_cache(f"{data}/{name}.webp"))
+    want(sheets, method="HEAD")
+
+    # Listed teams and events: presence from the index and the team part files.
+    def listed(path):
+        key = blobs.get(path)
+        if key is None:
+            miss(path, "not in the index")
+            return None
+        st, _, b = get(url(key))
+        if st != 200:
+            miss(url(key), f"answers {st}")
+            return None
+        judged[0] += 1
+        return decode(b)
+
+    teams = listed("teams/all")
+    events = listed("events/all")
+    team_keys, event_keys, season_keys = [], [], []
+    if teams is not None:
+        numbers = sorted({int(t["team"]) for t in teams})
+        absent = []
+        for n in numbers:
+            key = part_blobs.get(team_start(n), {}).get(f"team/{n}")
+            (team_keys.append(key) if key else absent.append(n))
+        if absent:
+            miss("team/{n}", f"{len(absent)} of {len(numbers)} listed team(s) have none in their "
+                 "team part file, e.g. " + ", ".join(map(str, absent[:10])))
+        judged[0] += len(team_keys)
+        say(f"{len(numbers)} listed team(s), {len(team_keys)} with team/{{n}}")
+    if events is not None:
+        absent, past = [], 0
+        for k in sorted(e["key"] for e in events):
+            y = int(k[:4])
+            if y not in seasons:
+                continue
+            if y in live_index:
+                key = blobs.get(f"event/{k}")
+                (event_keys.append(key) if key else absent.append(k))
+            elif hist_epoch is not None:
+                event_keys.append(f"hist/{epoch(y)}/event/{k}")
+                past += 1
+        if absent:
+            miss("event/{key}", f"{len(absent)} listed event(s) of a live season are not in the index, e.g. "
+                 + ", ".join(absent[:10]))
+        judged[0] += len(event_keys) - past
+        say(f"{past} listed event(s) of past seasons are checked only through the sample")
+    for entry in entity_entries:
+        if entry.get("for_each") or "{year}" not in entry["path"]:
+            continue
+        # A team season (team/{team}/{year}): no list names them all, so the sample covers it.
+        for season_kind, kind in entry["resolve"].items():
+            for y in by_kind[season_kind]:
+                if kind == "team_part":
+                    season_keys += sorted(v for part in part_blobs.values() for p, v in part.items()
+                                          if TEAM_SEASON.fullmatch(p) and p.endswith(f"/{y}"))
+                elif kind == "hist" and hist_epoch is not None:
+                    season_keys.append(f"hist/{epoch(y)}/team/{SAMPLE_TEAM}/{y}")
+
+    # The sample: entity files read whole, taken in turn from each kind.
+    groups = [spread(g, sample) for g in (team_keys, event_keys, season_keys)]
+    chosen = []
+    while len(chosen) < sample and any(groups):
+        for g in groups:
+            if g and len(chosen) < sample:
+                chosen.append(g.pop(0))
+    chosen_urls = [url(k) for k in chosen]
+    for u, (st, _, b) in zip(chosen_urls, ask(chosen_urls, "GET")):
+        if st != 200:
+            miss(u, f"answers {st}, want 200")
+            continue
+        decode(b)  # a file that does not decode raises: the check cannot judge it
+        judged[0] += 1
+
+    # Events of the live seasons: unsettled ones have live copies, a settled one answers 404.
+    live_years = [curr] + ([curr - 1] if now_ms < trailing_close_ms(curr - 1) else [])
     unsettled, settled = [], None
     for y in live_years:
-        u = resolve(f"events/{y}", y)
-        if u is None:
-            miss(f"events/{y}", "not in the index")
+        key, why = resolve(f"events/{y}", "manifest" if y in live_index else "hist", y)
+        if key is None:
+            continue  # its miss is the declared list's, or the index's missing epoch
+        st, _, b = get(url(key))
+        if st != 200:
             continue
-        status, _, body = get(u)
-        if status != 200:
-            miss(u, f"answers {status}")
-            continue
-        for e in decode(body).get("events", []):
+        for e in decode(b).get("events", []):
             w = event_window(e.get("start_date"), e.get("end_date"))
             if w is None:
+                miss(f"event/{e.get('key')}", f"unreadable dates {e.get('start_date')!r} to "
+                     f"{e.get('end_date')!r}; whether it is settled cannot be judged")
                 continue
             if w[0] <= now_ms < w[1]:
                 unsettled.append(e["key"])
             elif settled is None:
                 settled = e["key"]
-    want([(url(f"live/event/{k}"), 200) for k in unsettled])
+    want([url(f"live/event/{k}") for k in unsettled])
     say(f"{len(unsettled)} unsettled event(s) in {', '.join(map(str, live_years))}")
     if settled is None:
-        say("no settled event in the live years: the 404 at a live address is not checked")
+        say("no settled event in the live seasons: the 404 at a live address is not checked")
     else:
         u = url(f"live/event/{settled}")
         first, _, _ = get(u)
@@ -142,67 +333,7 @@ def check(get, data, curr, now_ms, first_year=FIRST_YEAR, say=print, workers=16)
             miss(u, f"settled event answers {first} then {second}, want 404 twice")
         say(f"settled event {settled}: live address answers {first} then {second}, "
             f"second answer cf-cache-status {headers.get('cf-cache-status', '(none)')}")
-
-    # The top-100 file of every past and trailing season.
-    seasons = [y for y in range(first_year, curr + 1) if y not in NO_SEASON]
-    top = []
-    for y in seasons:
-        if y == curr:
-            continue
-        u = resolve(TOP100.format(y=y), y)
-        if u is None:
-            miss(TOP100.format(y=y), "not in the index")
-        else:
-            top.append((u, 200))
-    want(top)
-
-    # Icon sheets: wherever an icon file exists, its sheet index and the sheet it names.
-    parts = [(y, s) for y in seasons for s in TEAM_PART_STARTS]
-    with ThreadPoolExecutor(workers) as pool:
-        has_icons = list(pool.map(lambda p: get(url(f"icons/{p[0]}/{p[1]}"), "HEAD")[0] == 200, parts))
-    with_icons = [p for p, yes in zip(parts, has_icons) if yes]
-    indexes = want([(url(f"icon_sheets/{y}/{s}"), 200) for y, s in with_icons])
-    sheets = []
-    for (y, s), (status, _, body) in zip(with_icons, indexes):
-        if status != 200:
-            continue
-        index = decode(body)
-        if not index.get("teams"):
-            continue
-        if not index.get("sheet"):
-            miss(url(f"icon_sheets/{y}/{s}"), "names no sheet")
-            continue
-        sheets.append((f"{data}/{index['sheet']}.webp", 200))
-    want(sheets, method="HEAD")
-    say(f"{len(with_icons)} team part(s) with icon files in {len({y for y, _ in with_icons})} season(s)")
-
-    # Every team teams/all lists has a team page, so its team/{n} in its team part file
-    # (inactive teams too); a sample of those files must answer.
-    u = url(blobs["teams/all"]) if blobs.get("teams/all") else None
-    status, _, body = get(u) if u else (0, {}, b"")
-    if status != 200:
-        miss(u or "teams/all", f"answers {status}" if u else "not in the index")
-        return misses
-    listed = sorted({int(t["team"]) for t in decode(body)})
-    part_keys = manifest.get("team_parts") or {}
-    part_blobs = {}
-    for s, (st, _, b) in zip(TEAM_PART_STARTS, want([(url(part_keys.get(str(s), "")), 200) for s in TEAM_PART_STARTS])):
-        part_blobs[s] = (decode(b).get("blobs") or {}) if st == 200 else {}
-    found, absent = {}, []
-    for n in listed:
-        start = max(s for s in TEAM_PART_STARTS if s <= n % 65536)
-        key = part_blobs[start].get(f"team/{n}")
-        if key:
-            found[n] = key
-        else:
-            absent.append(n)
-    if absent:
-        miss("team/{n}", f"{len(absent)} of {len(listed)} listed team(s) have none, e.g. "
-             + ", ".join(map(str, absent[:10])))
-    step = max(1, len(listed) // TEAM_SAMPLE)
-    want([(url(found[n]), 200) for n in listed[::step] if n in found])
-    say(f"{len(listed)} listed team(s), {len(found)} with team/{{n}}")
-    return misses
+    return misses, judged[0]
 
 
 def main(argv=None):
@@ -210,10 +341,15 @@ def main(argv=None):
     ap.add_argument("--data-url", required=True)
     ap.add_argument("--curr", type=int, required=True)
     ap.add_argument("--first-year", type=int, default=FIRST_YEAR)
+    ap.add_argument("--declared", default=str(DECLARED_PATH), help="the declared list of prepared files")
     a = ap.parse_args(argv)
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    misses = check(http_get, a.data_url.rstrip("/"), a.curr, now_ms, first_year=a.first_year)
-    print(f"check-prepared: {len(misses)} miss(es)")
+    try:
+        misses, judged = check(http_get, a.data_url.rstrip("/"), a.curr, now_ms,
+                               load_declared(a.declared), first_year=a.first_year)
+    except (urllib.error.URLError, TimeoutError) as e:
+        sys.exit(f"check-prepared: could not finish: no answer from the data address ({e})")
+    print(last_line(misses, judged))
     sys.exit(1 if misses else 0)
 
 

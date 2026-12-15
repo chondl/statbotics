@@ -11,7 +11,11 @@
 #
 # A failed run is the only thing that needs a person: the script refused a
 # reshaped answer, a test failed on the remade tables, or the merge was refused.
-# GitHub mails a failed scheduled run to whoever last changed the schedule line.
+# Its last step sends a failed run to Sentry (the server project, whose address
+# is in docs/superpowers/rig/deploy/ship.env, so GitHub holds no Sentry secret).
+# The run also checks in to Sentry's cron monitor at its start and its end, so
+# a Monday with no run (GitHub stops a repository's scheduled workflows after
+# 60 days without activity) is mailed too.
 #
 # One-time repository setup (done Mon 2026-12-14): scheduled workflows on (they
 # are off on a fork until switched on in the Actions tab); "Allow GitHub Actions
@@ -34,6 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check in to Sentry's cron monitor
+        run: >-
+          python3 docs/superpowers/rig/deploy/sentry_report.py checkin
+          --dsn "$(grep '^SENTRY_DSN_SERVER=' docs/superpowers/rig/deploy/ship.env | cut -d= -f2-)"
+          --monitor "$(grep '^SENTRY_CRON_MONITOR=' docs/superpowers/rig/deploy/ship.env | cut -d= -f2-)"
+          --status in_progress
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -56,6 +66,8 @@ jobs:
       - name: Test the remade tables
         if: steps.diff.outputs.changed == 'true'
         working-directory: backend
+        env:
+          PROD: "False"
         run: |
           python -m pip install --quiet -r requirements.txt pytest httpx==0.24.1
           python -m pytest tests/test_location_tables.py tests/test_locations.py -q
@@ -79,3 +91,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh pr merge "${{ steps.pr.outputs.pull-request-number }}" --repo "${{ github.repository }}" --merge --delete-branch
+      - name: Check in to Sentry's cron monitor as finished
+        run: >-
+          python3 docs/superpowers/rig/deploy/sentry_report.py checkin
+          --dsn "$(grep '^SENTRY_DSN_SERVER=' docs/superpowers/rig/deploy/ship.env | cut -d= -f2-)"
+          --monitor "$(grep '^SENTRY_CRON_MONITOR=' docs/superpowers/rig/deploy/ship.env | cut -d= -f2-)"
+          --status ok
+      - name: Report a failed run to Sentry
+        if: failure()
+        run: >-
+          python3 docs/superpowers/rig/deploy/sentry_report.py workflow
+          --dsn "$(grep '^SENTRY_DSN_SERVER=' docs/superpowers/rig/deploy/ship.env | cut -d= -f2-)"
+          --release "${{ github.sha }}" --name "${{ github.workflow }}"
+          --run "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          --job "${{ github.job }}"

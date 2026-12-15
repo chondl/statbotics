@@ -3,31 +3,58 @@ code left (item 2)."""
 
 from pathlib import Path
 
+import pytest
+
 import main
-from src.data import invariants
-from src.data.invariants import InvariantResult
-from src.db.models import Year
+from src import failures
+from src.google import storage
+from tests.fake_gcs import FakeBucket
 
 
-def test_info_invariants_field(monkeypatch):
+@pytest.fixture(autouse=True)
+def bucket(monkeypatch):
+    """/info reads trailing/status.json from the pipeline's store; a read
+    that fails raises, so every test here gives it a bucket (empty: no
+    trailing status)."""
+    b = FakeBucket()
+    monkeypatch.setattr(storage, "_bucket", lambda: b)
+    return b
+
+
+OLD_FLAGS = (
+    "SEED_INCOMPLETE",
+    "PUBLISH_SKIPPED",
+    "PARTIAL_SKIPPED",
+    "HOME_FILES_ERROR",
+    "LIVE_COPIES_ERROR",
+    "INVARIANTS",
+    "R2_MIRROR",
+)
+
+
+def test_info_has_none_of_the_old_flags(monkeypatch):
+    """The failure check and /info FAILURES replace them (interfaces 4)."""
     monkeypatch.setattr(main, "_read_hist_epochs", lambda: {})
-    monkeypatch.setattr(invariants, "last_results", None)
     info = main.get_info()
-    assert info["INVARIANTS"] is None
-    assert info["R2_MIRROR"] == "fake"
-    assert info["HOME_FILES_ERROR"] is None
-    assert info["LIVE_COPIES_ERROR"] is None
+    assert not set(OLD_FLAGS) & set(info)
+    from src.data import invariants
 
-    objs = (Year(year=2027), {}, {}, {}, {}, {})
-    invariants.run_invariants(objs, 2027, [lambda o, y: [InvariantResult("x", 0, [])]])
-    assert main.get_info()["INVARIANTS"] == {}
+    assert not hasattr(invariants, "last_results")
 
-    invariants.run_invariants(
-        objs, 2027, [lambda o, y: [InvariantResult("ca_team_without_half", 3, ["254"])]]
-    )
-    assert main.get_info()["INVARIANTS"] == {
-        "ca_team_without_half": {"year": 2027, "count": 3, "examples": ["254"]}
-    }
+
+def test_info_shows_release_commit_and_failures(monkeypatch):
+    monkeypatch.setattr(main, "_read_hist_epochs", lambda: {})
+    monkeypatch.setenv("RELEASE_COMMIT", "c" * 40)
+    with failures.run("tick") as run:
+        failures.change_seen(2027)
+        run.fail("live-copy-behind", "event/2027casf")
+    info = main.get_info()
+    assert info["RELEASE_COMMIT"] == "c" * 40
+    tick = info["FAILURES"]["tick"]
+    assert "change_seen" not in tick
+    assert [(f["kind"], f["subject"]) for f in tick["failures"]] == [
+        ("live-copy-behind", "event/2027casf")
+    ]
 
 
 def test_api_text_says_no_key_and_key_code_is_gone():

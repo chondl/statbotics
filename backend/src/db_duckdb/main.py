@@ -8,13 +8,14 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Type
 
 import duckdb
 
+from src import settings
 from src.constants import CURR_YEAR
 from src.db.models.main import Model, ModelORM
 from src.db.models.match import Match
 from src.db_duckdb.schema import PARQUET_PREFIX, SPECS, columns, from_row
 from src.types.enums import EventType, MatchStatus
 
-SYNC_TTL = float(os.environ.get("DUCKDB_SYNC_TTL", "30"))
+SYNC_TTL = float(settings.tunable("DUCKDB_SYNC_TTL"))
 
 _con: Optional[duckdb.DuckDBPyConnection] = None
 _cache_root: Optional[str] = None
@@ -52,14 +53,11 @@ def _sync() -> str:
         if _cache_root is None:
             _cache_root = tempfile.mkdtemp(prefix="duckdb_parquet_")
 
+        # A failed read of the table index fails the read (F1.7): answering
+        # from the tables of an older index would serve numbers that look
+        # right and are not.
         blob = _bucket().blob(MANIFEST_OBJECT)
-        try:
-            blob.reload()
-        except Exception:
-            _last_sync = now
-            if _current_dir is None:
-                _current_dir = tempfile.mkdtemp(prefix="gen_", dir=_cache_root)
-            return _current_dir
+        blob.reload()
 
         if blob.generation == _manifest_generation and _current_dir is not None:
             _last_sync = now
@@ -100,7 +98,23 @@ def _years(base: str) -> List[int]:
     return sorted(int(y) for y in os.listdir(root) if y.isdigit())
 
 
+class TableMissing(Exception):
+    """The table index lists tables for a season but not this one (F1.7)."""
+
+
 def _source(base: str, table: str, year: Optional[int] = None) -> str:
+    """The read of one table: one season's file, or every season's. A season
+    the index has tables for, without this table's file, is an error, never
+    "no rows"; a season with no tables at all has no rows."""
+    if year is not None:
+        season = os.path.join(base, PARQUET_PREFIX, str(year))
+        if os.path.isdir(season) and not os.path.exists(os.path.join(season, f"{table}.parquet")):
+            raise TableMissing(f"the table index has season {year} but no {table} table")
+    elif _years(base) and not any(
+        os.path.exists(os.path.join(base, PARQUET_PREFIX, str(y), f"{table}.parquet"))
+        for y in _years(base)
+    ):
+        raise TableMissing(f"the table index has seasons but no {table} table")
     if year is None:
         # union_by_name: seasons reprocessed after a model gains a column sit
         # beside seasons written before it (community round 1 rollout); a
@@ -118,22 +132,18 @@ def _teams_source(base: str) -> str:
         # No parquet yet (first db-less deploy): glob resolves to no files, which
         # _query degrades to an empty result instead of crashing on max([]).
         return f"read_parquet('{base}/{PARQUET_PREFIX}/*/teams.parquet')"
-    return f"read_parquet('{base}/{PARQUET_PREFIX}/{max(years)}/teams.parquet')"
+    return _source(base, "teams", max(years))
 
 
 def _execute_read(cursor: Any, sql: str, params: List[Any]) -> bool:
     """Run a filtered read; False when it must answer no rows: no Parquet
-    file matched, or district=norcal|socal on a season whose Parquet
-    predates the ca_half column (not yet reprocessed: no team or event is in
-    a half)."""
+    file matched because the index has no tables for the season asked
+    (``_source`` raises when it has some but not this one). Every season's
+    tables carry ``ca_half`` (confirmed by check_shims.py, F8.3)."""
     try:
         cursor.execute(sql, params)
     except duckdb.IOException as e:
         if "No files found" in str(e):
-            return False
-        raise
-    except duckdb.BinderException as e:
-        if "ca_half" in str(e):
             return False
         raise
     return True

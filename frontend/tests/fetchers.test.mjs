@@ -14,6 +14,7 @@ import {
   isListedTeam,
   matchFromEvent,
   paths,
+  teamMatchesOf,
   teamYearIsBuilt,
   unlistedIsNotFound,
 } from "../src/api/core/paths.ts";
@@ -108,8 +109,12 @@ function fakeWorld() {
   const { objects, manifest } = buildBucket();
   const calls = [];
   const foreign = [];
-  // Keys whose answer waits until the test releases it, and keys whose body was read.
+  // Keys whose answer waits until the test releases it, keys whose request fails on the
+  // network, and keys whose body was read.
   const gates = new Map();
+  const offline = new Set();
+  // Keys whose next answer is an error status, or a network failure ("network").
+  const failing = new Map();
   const bodies = [];
   let clock = 1_000_000;
   const fetch = async (url, init) => {
@@ -121,6 +126,11 @@ function fakeWorld() {
     const key = u.pathname.slice(1);
     calls.push({ key, init });
     if (gates.has(key)) await gates.get(key);
+    if (offline.has(key)) throw new TypeError("Failed to fetch");
+    const failure = failing.get(key);
+    failing.delete(key);
+    if (failure === "network") throw new TypeError("Failed to fetch");
+    if (failure) return { ok: false, status: failure, arrayBuffer: async () => new ArrayBuffer(0) };
     const body = objects.get(key);
     if (!body) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
     const ab = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
@@ -164,6 +174,8 @@ function fakeWorld() {
     inflated,
     bodies,
     hold,
+    fail: (key, how) => failing.set(key, how),
+    offline,
     advance: (ms) => {
       clock += ms;
     },
@@ -190,9 +202,66 @@ test("a file that is not in the bucket is missing, never fetched elsewhere", asy
   const w = fakeWorld();
   for (const path of ["event/2027nope", "event/2025nope", "team/1678/2018", "team/4414", "noteworthy_matches/2019x"]) {
     const result = await w.reader.read(path);
-    assert.deepEqual(result, { status: "missing", path }, path);
+    assert.deepEqual(result, { status: "missing", path, httpStatus: 404 }, path);
   }
-  assert.deepEqual(await w.reader.readFixed("home/nothing"), { status: "missing", path: "home/nothing" });
+  assert.deepEqual(await w.reader.readFixed("home/nothing"), {
+    status: "missing",
+    path: "home/nothing",
+    httpStatus: 404,
+  });
+  assert.deepEqual(w.foreign, []);
+});
+
+test("a missing file carries the answer's status, none when no answer arrived", async () => {
+  // The status line reports it (requirements F13.6): the file's own answer, the index's
+  // when the index cannot be read, null on a network failure.
+  const w = fakeWorld();
+  const key = (path) => `${w.manifest.blobs[path]}.bin`;
+  w.fail(key("event/2027casj"), 503);
+  assert.deepEqual(await w.reader.read("event/2027casj"), { status: "missing", path: "event/2027casj", httpStatus: 503 });
+  w.fail("live/event/2027casj.bin", "network");
+  assert.deepEqual(await w.reader.readLive("event/2027casj"), {
+    status: "missing",
+    path: "event/2027casj",
+    httpStatus: null,
+  });
+  w.fail("home/live.bin", 500);
+  assert.deepEqual(await w.reader.readFixed("home/live"), { status: "missing", path: "home/live", httpStatus: 500 });
+  // A probe: the live copy is absent and the versioned file's answer is an error.
+  w.fail("live/event/2027casj.bin", 404);
+  w.fail(key("event/2027casj"), 502);
+  const probe = await w.reader.readProbe("event/2027casj");
+  assert.deepEqual(probe.result, { status: "missing", path: "event/2027casj", httpStatus: 502 });
+
+  const fresh = fakeWorld();
+  fresh.fail("manifest.bin", 403);
+  assert.deepEqual(await fresh.reader.read("event/2027casj"), {
+    status: "missing",
+    path: "event/2027casj",
+    httpStatus: 403,
+  });
+  fresh.fail("manifest.bin", "network");
+  assert.deepEqual(await fresh.reader.read("teams/all"), { status: "missing", path: "teams/all", httpStatus: null });
+});
+
+test("a read that fails on the network or has an unreadable body is missing", async () => {
+  // Every read ends in data or the status line (F6): a failed request is `missing`.
+  const w = fakeWorld();
+  w.offline.add(`${w.manifest.blobs["teams/all"]}.bin`);
+  assert.deepEqual(await w.reader.read("teams/all"), { status: "missing", path: "teams/all", httpStatus: null });
+  w.objects.set("live/team_years/2027.limit=100.metric=epa.bin", Buffer.from("not zlib"));
+  assert.deepEqual(await w.reader.readLive("team_years/2027.limit=100.metric=epa"), {
+    status: "missing",
+    path: "team_years/2027.limit=100.metric=epa",
+    httpStatus: 200,
+  });
+  // A probe whose two requests both fail.
+  w.offline.add(LIVE_EVENT);
+  w.offline.add(VERSIONED_EVENT);
+  assert.deepEqual(await w.reader.readProbe(EVENT), {
+    result: { status: "missing", path: EVENT, httpStatus: null },
+    address: `${BUCKET}/${VERSIONED_EVENT}`,
+  });
   assert.deepEqual(w.foreign, []);
 });
 
@@ -269,7 +338,11 @@ test("readLive asks with cache no-cache at live/{path}.bin", async () => {
     ["home/live.bin", { cache: "no-cache" }],
   ]);
   // Any answer but 200 is missing; nothing else is asked.
-  assert.deepEqual(await w.reader.readLive("event/2027nope"), { status: "missing", path: "event/2027nope" });
+  assert.deepEqual(await w.reader.readLive("event/2027nope"), {
+    status: "missing",
+    path: "event/2027nope",
+    httpStatus: 404,
+  });
   assert.equal(w.calls.length, 4);
   assert.deepEqual(w.foreign, []);
 });
@@ -382,6 +455,38 @@ test("prefetch fetches the resolved bytes and parses nothing", async () => {
   await w.reader.prefetch("team_years/2027.nope");
   assert.equal(w.calls.length, 3);
   assert.deepEqual(w.foreign, []);
+});
+
+test("a prefetch that fails on the network resolves, and the later read asks again", async () => {
+  const w = fakeWorld();
+  const file = `${w.manifest.blobs["team_years/2027"]}.bin`;
+  w.fail(file, "network");
+  assert.equal(await w.reader.prefetch("team_years/2027"), undefined);
+  assert.deepEqual(await w.reader.read("team_years/2027"), { status: "ok", data: { path: "team_years/2027" } });
+  assert.deepEqual(w.calls.filter((c) => c.key === file).length, 2);
+});
+
+test("the index unreadable during a background check: resolve answers unknown (null)", async () => {
+  const w = fakeWorld();
+  w.offline.add("manifest.bin");
+  assert.equal(await w.reader.resolve("team_years/2027"), null);
+  // An index the resolver cannot use (its resolution throws) is unknown too, never an
+  // error out of the background check.
+  const broken = makeReader({
+    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(0) }),
+    bucketUrl: BUCKET,
+    currYear: CURR,
+    inflate: () => JSON.stringify({ schema: 2, blobs: {} }),
+    yearFromPath,
+    now: () => 0,
+    resolvePath: () => {
+      throw new TypeError("an index of an unknown shape");
+    },
+  });
+  assert.equal(await broken.resolve("team_years/2027"), null);
+  w.offline.delete("manifest.bin");
+  // Once the index can be read, the same check gets the file's address.
+  assert.match(await w.reader.resolve("team_years/2027"), new RegExp(`${w.manifest.blobs["team_years/2027"]}\\.bin$`));
 });
 
 test("a past season's prefetch never asks for the index itself: it uses the browser's copy unless the reader holds a current one", async () => {
@@ -513,7 +618,34 @@ test("a team season is not found when the team file has no entry for the year", 
   const teamData = { team_years: [{ year: 2024 }, { year: 2026 }] };
   assert.equal(hasTeamYear(teamData, 2026), true);
   assert.equal(hasTeamYear(teamData, 2025), false);
-  assert.equal(hasTeamYear({}, 2026), false);
+});
+
+test("search, Compare and charts get missing, never `[]`", () => {
+  // The line charts' team matches: the read's own result, filtered to the team.
+  const missing = { status: "missing", path: "event/2027aaa" };
+  assert.equal(teamMatchesOf(missing), missing);
+  assert.equal(teamMatchesOf(missing, 254), missing);
+  assert.deepEqual(teamMatchesOf({ status: "not_found" }), { status: "not_found" });
+  const event = { team_matches: [{ match: "m1", team: 254 }, { match: "m1", team: 604 }] };
+  assert.deepEqual(teamMatchesOf({ status: "ok", data: event }, 604), {
+    status: "ok",
+    data: [{ match: "m1", team: 604 }],
+  });
+  assert.deepEqual(teamMatchesOf({ status: "ok", data: event }), { status: "ok", data: event.team_matches });
+  // A stored copy keeps its time.
+  assert.deepEqual(teamMatchesOf({ status: "ok", data: event, storedAt: 5 }, 254), {
+    status: "ok",
+    data: [{ match: "m1", team: 254 }],
+    storedAt: 5,
+  });
+  // Search and Compare read teams/all and events/all as Fetched; the fetchers of the
+  // lists and the charts turn no result into an empty list.
+  const src = (f) => readFileSync(new URL(`../src/api/${f}`, import.meta.url), "utf8");
+  for (const f of ["header.tsx", "teams.tsx", "event.tsx"]) {
+    assert.doesNotMatch(src(f), /:\s*\[\]|\?\?\s*\[\]|\|\|\s*\[\]|return \[\]/, f);
+    assert.doesNotMatch(src(f), /Promise<APITeamMatch\[\]>|Promise<APIShort\w+\[\]>/, f);
+  }
+  assert.doesNotMatch(src("header.tsx"), /getAllTeams|getAllEvents/);
 });
 
 test("an event or team the site's list does not hold is not found; a listed one whose file fails is missing", () => {

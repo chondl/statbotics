@@ -1,18 +1,28 @@
+import json
+import re
 import time
 from collections import defaultdict
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple, Union, cast
 
+import src.tba.main as tba_main
 from src.tba import cache as tba_cache
 from src.tba.breakdown import clean_breakdown, post_clean_breakdown
-from src.tba.clean_data import clean_district, clean_state, get_match_time, parse_team
+from src.tba.clean_data import (
+    TEAM_NUMBER_MASK,
+    clean_district,
+    clean_state,
+    get_match_time,
+    parse_team,
+)
 from src.tba.constants import (
     DISTRICT_OVERRIDES,
     EVENT_BLACKLIST,
+    EVENT_CORRECTIONS,
     EVENT_TYPE_OVERRIDES,
     MATCH_BLACKLIST,
 )
-from src.tba.main import _get_tba, get_tba
+from src.tba.main import get_tba
 from src.tba.types import AllianceDict, EventDict, MatchDict, TeamDict
 from src.types.enums import CompLevel, EventType, MatchStatus, MatchWinner
 
@@ -92,8 +102,71 @@ def get_event_teams(
     data, new_etag = get_tba(query_str, etag=etag, cache=cache, fresh=fresh)
     if type(data) is bool:
         return [], new_etag
-    out = [parse_team(x["key"]) for x in data]
+    if not isinstance(data, list):
+        raise _unreadable_answer(query_str, data)
+    out: List[int] = []
+    for row in data:
+        team = _team_of(row.get("key") if isinstance(row, dict) else None)
+        if team is None:
+            # One unreadable roster row is left out and is a failure (F2.3).
+            tba_main.unreadable(query_str, data)
+            continue
+        out.append(team)
     return out, new_etag
+
+
+def _unreadable_answer(path: str, data: Any) -> Exception:
+    """A whole 200 answer not of TBA's shape, as the fault it is."""
+    raw = json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return tba_main.TBAUnreadable(path, 200, raw, None)
+
+
+_TEAM_KEY = re.compile(r"(?:frc)?(\d{1,5})[B-Zb-z]?")
+
+
+def _team_of(key: Any) -> Optional[int]:
+    """The team id of a TBA team key ("frc604", "frc604B"), or None when the
+    value is not one this code can read."""
+    if not isinstance(key, str):
+        return None
+    m = _TEAM_KEY.fullmatch(key)
+    if m is None or int(m.group(1)) > TEAM_NUMBER_MASK:
+        return None
+    return parse_team(key)
+
+
+def _match_teams(match: Any) -> Optional[List[int]]:
+    """Both alliances' teams of one match, or None when TBA's match is not
+    shaped as one this code can read."""
+    alliances = match.get("alliances") if isinstance(match, dict) else None
+    if not isinstance(alliances, dict):
+        return None
+    keys: List[Any] = []
+    for side in ("red", "blue"):
+        alliance = alliances.get(side)
+        if not isinstance(alliance, dict) or not isinstance(alliance.get("team_keys"), list):
+            return None
+        keys += alliance["team_keys"]
+    teams = [_team_of(k) for k in keys]
+    if any(t is None for t in teams):
+        return None
+    return [t for t in teams if t is not None]
+
+
+def _count_matches(path: str, matches: Any) -> int:
+    """The readable matches of a matches answer (F2.2, F2.3): "no such thing"
+    is none; an unreadable match is not counted and is a failure naming the
+    event; a whole answer read clears that failure."""
+    if type(matches) is bool:
+        return 0
+    if not isinstance(matches, list):
+        raise _unreadable_answer(path, matches)
+    counted = sum(1 for match in matches if _match_teams(match) is not None)
+    if counted < len(matches):
+        tba_main.unreadable(path, matches)
+    else:
+        tba_main.readable(path)
+    return counted
 
 
 OFFSEASON_REVALIDATION_HOURS = 24
@@ -172,20 +245,59 @@ def get_raw_offseason_events(year: int) -> List[Dict[str, Any]]:
     return out
 
 
-def probe_offseason_event(key: str) -> Tuple[List[int], int]:
+def probe_offseason_event(key: str) -> Optional[Tuple[List[int], int]]:
     """Fresh (unconditional — see _probe_mode on why never conditional)
-    quality-filter probe for one offseason event: (parsed team ids, raw
-    match count). Broken data reads as not viable."""
-    try:
+    quality-filter probe for one offseason event: (parsed team ids, readable
+    match count). None when TBA did not answer readably: the event stays
+    unjudged and the fault is in the failure record (F2.1, F2.3)."""
+
+    def probe() -> Tuple[List[int], int]:
         teams = get_event_teams(key, etag=None, cache=False, fresh=True)[0]
-        matches = get_tba(
-            "event/" + key + "/matches", etag=None, cache=False, fresh=True
-        )[0]
-        if type(matches) is bool:
-            return teams, 0
-        return teams, len(matches)
-    except Exception:
-        return [], 0
+        path = "event/" + key + "/matches"
+        matches = get_tba(path, etag=None, cache=False, fresh=True)[0]
+        return teams, _count_matches(path, matches)
+
+    result = tba_main.answered(probe)
+    return None if isinstance(result, tba_main.Unanswered) else result
+
+
+def _offseason_viable(event: Dict[str, Any], cache: bool, tier_probes: bool) -> bool:
+    """The offseason quality filters for one event: at least 6 teams, and a
+    readable match unless the event is still to come or ended under a day
+    ago. "No such thing" (a 404 or an empty list) is not viable (F2.2); a
+    fault raises for the caller to record (F2.1)."""
+    key = event["key"]
+    teams_path = f"event/{key}/teams/simple"
+    matches_path = f"event/{key}/matches"
+    in_window = _in_probe_window(event["start_date"], event["end_date"])
+    teams_cache, teams_fresh = _probe_mode(teams_path, cache, tier_probes, in_window)
+    event_teams = get_event_teams(key, etag=None, cache=teams_cache, fresh=teams_fresh)[0]
+    if len(event_teams) < 6:
+        return False
+    # Placeholder teams (FIRST's 9970-9999 demo entries) are NOT grounds to
+    # drop the event: they routinely pad rosters at otherwise healthy
+    # offseason events. The EPA protection sits a layer down —
+    # src/models/template.py sets skip_update for any match containing one,
+    # and offseason events are frozen regardless. Stripping them here is not
+    # an option either: get_event_matches drops any alliance with <3 teams, so
+    # removing a demo team would delete the real match with it.
+    matches_cache, matches_fresh = _probe_mode(matches_path, cache, tier_probes, in_window)
+    matches = get_tba(matches_path, etag=None, cache=matches_cache, fresh=matches_fresh)[0]
+    # B/C/D teams parse into packed ids rather than raising, so they no
+    # longer take the event down with them; a match still unreadable is not
+    # counted and is a failure (F2.3).
+    counted = _count_matches(matches_path, matches)
+    end_date = datetime.strptime(event["end_date"], "%Y-%m-%d")
+    return not (counted == 0 and (datetime.now() - end_date).days >= 1)
+
+
+def _timezone(key: str, event: Dict[str, Any]) -> Optional[str]:
+    """TBA's time zone for the event, unless the event correction table
+    replaces it (F6.4)."""
+    correction = EVENT_CORRECTIONS.get(key)
+    if correction is not None and "timezone" in correction:
+        return correction["timezone"]
+    return event.get("timezone")
 
 
 def youtube_webcasts(webcasts: List[Dict[str, Any]]) -> List[Dict[str, Optional[str]]]:
@@ -220,6 +332,7 @@ def get_events(
         if key in EVENT_BLACKLIST:
             continue
 
+        unjudged = False
         event_type_int = int(event["event_type"])
         if event_type_int in (99, 100) and key not in EVENT_TYPE_OVERRIDES:
             if event_type_int == 100:
@@ -227,47 +340,14 @@ def get_events(
             # offseason events are ingested for 2025+ with quality filters
             if year < 2025:
                 continue
-            try:
-                teams_path = f"event/{key}/teams/simple"
-                matches_path = f"event/{key}/matches"
-                in_window = _in_probe_window(event["start_date"], event["end_date"])
-                teams_cache, teams_fresh = _probe_mode(
-                    teams_path, cache, tier_probes, in_window
-                )
-                event_teams = get_event_teams(
-                    key, etag=None, cache=teams_cache, fresh=teams_fresh
-                )[0]
-                # remove events with less than 6 teams
-                if len(event_teams) < 6:
-                    continue
-                # Placeholder teams (FIRST's 9970-9999 demo entries) are NOT
-                # grounds to drop the event: they routinely pad rosters at
-                # otherwise healthy offseason events. The EPA protection sits
-                # a layer down — src/models/template.py sets skip_update for
-                # any match containing one, and offseason events are frozen
-                # regardless. Stripping them here is not an option either:
-                # get_event_matches drops any alliance with <3 teams, so
-                # removing a demo team would delete the real match with it.
-                matches_cache, matches_fresh = _probe_mode(
-                    matches_path, cache, tier_probes, in_window
-                )
-                matches = get_tba(
-                    matches_path,
-                    etag=None,
-                    cache=matches_cache,
-                    fresh=matches_fresh,
-                )[0]
-                end_date = datetime.strptime(event["end_date"], "%Y-%m-%d")
-                if len(matches) == 0 and (datetime.now() - end_date).days >= 1:  # type: ignore
-                    continue
-                for match in matches:  # type: ignore
-                    all_teams = match["alliances"]["red"]["team_keys"]
-                    all_teams += match["alliances"]["blue"]["team_keys"]
-                    # B/C/D teams parse into packed ids rather than raising, so
-                    # they no longer take the event down with them. Anything
-                    # still unparseable is genuinely broken data: drop it.
-                    all_teams = [parse_team(x) for x in all_teams]
-            except Exception:
+            viable = tba_main.answered(
+                lambda: _offseason_viable(event, cache, tier_probes)
+            )
+            if isinstance(viable, tba_main.Unanswered):
+                # TBA did not answer: the caller keeps the event only if it
+                # was included before (F2.1).
+                unjudged = True
+            elif not viable:
                 continue
 
         event_type_dict: Dict[int, EventType] = defaultdict(lambda: EventType.INVALID)
@@ -336,16 +416,41 @@ def get_events(
             "type": event_type,
             "week": cast(int, event["week"]),
             "video": video,
-            "timezone": event.get("timezone"),
+            "timezone": _timezone(key, event),
             "playoff_type": event.get("playoff_type"),
             "first_event_code": event.get("first_event_code"),
             "webcasts": youtube_webcasts(webcasts),
             "city": event.get("city"),
         }
+        if unjudged:
+            new_data["unjudged"] = True
 
         out.append(new_data)
 
     return out, new_etag
+
+
+# Rounds in the order they are played.
+_ROUND_ORDER = {"qm": 0, "ef": 1, "qf": 2, "sf": 3, "f": 4}
+
+
+def untimed_bases(matches: List[Any], event_time: int) -> Dict[str, int]:
+    """Per round, the time a match TBA gives no time is placed after
+    (``get_match_time`` adds the round, set and match): the event's latest
+    timed match of an earlier round, or the event's start when there is none.
+    2026miwyo's finals have no time at TBA; placed from the event's start
+    they came before its qualification matches, so the EPA replay rated them
+    first and every reader that orders by time put them first."""
+    latest = [event_time] * len(_ROUND_ORDER)
+    for m in matches:
+        if not isinstance(m, dict) or m.get("comp_level") not in _ROUND_ORDER:
+            continue
+        if isinstance(m.get("time"), int):
+            rank = _ROUND_ORDER[m["comp_level"]]
+            latest[rank] = max(latest[rank], m["time"])
+    return {
+        level: max(latest[:rank] or [event_time]) for level, rank in _ROUND_ORDER.items()
+    }
 
 
 def get_event_matches(
@@ -361,10 +466,18 @@ def get_event_matches(
 
     if type(matches) is bool:
         return out, new_etag
+    if not isinstance(matches, list):
+        raise _unreadable_answer(query_str, matches)
 
     now_ts = int(datetime.now().timestamp())
+    unreadable = False
+    bases = untimed_bases(matches, event_time)
 
     for match in matches:
+        if _match_teams(match) is None:
+            # Not counted, and a failure naming the event (F2.3).
+            unreadable = True
+            continue
         red_teams: List[str] = match["alliances"]["red"]["team_keys"]
         red_dq_teams: List[str] = match["alliances"]["red"]["dq_team_keys"]
         red_surrogate_teams: List[str] = match["alliances"]["red"][
@@ -438,7 +551,7 @@ def get_event_matches(
             match["comp_level"],
             match["set_number"],
             match["match_number"],
-            event_time,
+            bases[match["comp_level"]],
         )
 
         if defer_missing_breakdown(
@@ -497,34 +610,47 @@ def get_event_matches(
         }
         out.append(match_data)
 
+    if unreadable:
+        tba_main.unreadable(query_str, matches)
+    else:
+        tba_main.readable(query_str)
     return out, new_etag
 
 
 def get_event_rankings(
     event: str, etag: Optional[str] = None, cache: bool = True
 ) -> Tuple[Dict[int, int], Optional[str]]:
+    """(team -> rank, etag). An event with no rankings yet (`null`, or a 404:
+    some older events are not populated) has none. A row that does not name
+    a team and a rank is dropped from the ranks and is a failure naming the
+    event (F2.3); a fault raises for the caller, who keeps the stored ranks
+    (F2.1)."""
     out: Dict[int, int] = {}
-    new_etag: Optional[str] = None
-    # queries TBA for rankings, some older events are not populated
-    try:
-        query_str = "event/" + str(event) + "/rankings"
-        data, new_etag = get_tba(query_str, etag=etag, cache=cache)
-        if type(data) is bool:
-            return out, new_etag
-        rankings = data["rankings"]
-        for ranking in rankings:
-            # Per-entry: the outer except returns whatever was parsed so far,
-            # so one unreadable row used to silently truncate the rest of the
-            # table. Every team after the first B team lost its rank and
-            # rendered as -1 (2026sunshow: frc5507B ranked 10th of 31, so 22
-            # teams showed -1).
-            try:
-                out[parse_team(ranking["team_key"])] = ranking["rank"]
-            except (ValueError, KeyError, TypeError):
-                continue
-    except Exception:
-        pass
-
+    query_str = "event/" + str(event) + "/rankings"
+    data, new_etag = get_tba(query_str, etag=etag, cache=cache)
+    if type(data) is bool or data is None:
+        return out, new_etag
+    if not isinstance(data, dict):
+        raise _unreadable_answer(query_str, data)
+    rankings = data.get("rankings")
+    if rankings is None:
+        return out, new_etag
+    if not isinstance(rankings, list):
+        raise _unreadable_answer(query_str, data)
+    unreadable = False
+    for ranking in rankings:
+        # Per row: one unreadable row once truncated the rest of the table
+        # (2026sunshow: frc5507B ranked 10th of 31, so 22 teams showed -1).
+        team = _team_of(ranking.get("team_key") if isinstance(ranking, dict) else None)
+        rank = ranking.get("rank") if isinstance(ranking, dict) else None
+        if team is None or not isinstance(rank, int) or isinstance(rank, bool):
+            unreadable = True
+            continue
+        out[team] = rank
+    if unreadable:
+        tba_main.unreadable(query_str, data)
+    else:
+        tba_main.readable(query_str)
     return out, new_etag
 
 
@@ -589,14 +715,12 @@ def parse_alliances(data: Any) -> Optional[List[AllianceDict]]:
 def get_event_alliances(
     event: str, etag: Optional[str] = None, cache: bool = True
 ) -> Tuple[Union[bool, Optional[List[AllianceDict]]], Optional[str]]:
-    """(alliances, etag). `True` means "keep what you have": a 304, or an
-    answer that could not be read (TBA unreachable keeps the last copy).
-    Otherwise the normalized list, or None when TBA has none."""
+    """(alliances, etag). `True` means "keep what you have": a 304, a 404, or
+    an answer that could not be read (D7). Otherwise the normalized list, or
+    None when TBA has none. A fault raises for the caller, who keeps the
+    stored list (F2.1)."""
     query_str = "event/" + str(event) + "/alliances"
-    try:
-        data, new_etag = get_tba(query_str, etag=etag, cache=cache)
-    except Exception:
-        return True, None
+    data, new_etag = get_tba(query_str, etag=etag, cache=cache)
     if data is True or data is False:
         return True, new_etag
     try:
@@ -613,5 +737,10 @@ def get_media(path: str, etag: Optional[str]) -> Tuple[Union[Any, bool], Optiona
     or `team/frc{n}/media/{year}`. Straight to TBA, conditional when `etag` is
     given, never through the pickle cache or its GCS archives (an event's
     media answer is about 150 KB and only its avatars are kept). Returns
-    (answer, etag), (True, etag) on 304, (False, None) on any other answer."""
-    return _get_tba(path, etag)
+    (answer, etag), (True, etag) on 304, (False, None) on a 404 or when TBA
+    did not answer readably (the fault is recorded; the caller keeps the
+    previous icons)."""
+    answer = tba_main.answered(lambda: tba_main._get_tba(path, etag))
+    if isinstance(answer, tba_main.Unanswered):
+        return False, None
+    return answer

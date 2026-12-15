@@ -5,18 +5,16 @@ STATUS: LIVE — FULL MIGRATION STACK (verified 2026-07-10)
 A full staging instance of statbotics on GCP project `statbotics-staging`, fronted
 by Cloudflare. As of 2026-07-10 it runs the **entire migration stack live**:
 state-snapshot pipeline, DuckDB-over-Parquet `/v3` serving (`API_BACKEND=duckdb`),
-single-manifest blob+Parquet publishing, blob GC, and all track fixes. The DB
-stays connected (written each cycle; fallback). This is the operational quick
+single-manifest blob+Parquet publishing, blob GC, and all track fixes (the
+database was retired on 2026-07-27, below). This is the operational quick
 reference; the running log, cost, teardown, and merge SHAs are in
 `docs/superpowers/status/staging.md`. The reproducible build is in
 `docs/superpowers/rig/deploy/` (`deploy.sh` + `DEPLOY.md`).
 
 Deployed branch `staging` head `a4a9c8a` (was `eebb3e8`; + quality/perf fixes —
 match-from-event-blob, team event-wave decouple, /teams-2021 guard, match
-NaN→N/A, 2015 elim-winner derivation; see staging.md). Live revisions: api
-`statbotics-api-00010-ln6` (2 vCPU / 8Gi, `API_BACKEND=duckdb`), web
-`statbotics-web-00009-jv8`. The CF blob worker now edge-caches `manifest.json`
-(~60s) while rewriting its client `Cache-Control` back to `max-age=60`.
+NaN→N/A, 2015 elim-winner derivation; see staging.md). The current release is
+`/info`'s `RELEASE_COMMIT`.
 
 ## Endpoints
 
@@ -28,10 +26,13 @@ NaN→N/A, 2015 elim-winner derivation; see staging.md). Live revisions: api
 | Backend API (PRIMARY) | https://api-statbotics.popcornpenguins.com |
 | Legacy site | https://statbotics.iterativerefinement.com (301 → primary since 2026-08-29) |
 | Legacy API alias | https://api-statbotics.iterativerefinement.com (kept for clients that don't follow redirects) |
-| Old prepared-file address | https://blobs-statbotics.popcornpenguins.com (Worker `statbotics-blob-proxy` over the public bucket; kept for old open tabs and other readers) |
-| Public bucket | https://storage.googleapis.com/statbotics-staging-site (`/manifest.json`) |
+| The pipeline's bucket | https://storage.googleapis.com/statbotics-staging-site (`/manifest.json`, the pipeline's own index; no page reads it) |
 | Backend (direct run.app) | https://statbotics-api-630091002690.us-central1.run.app |
-| The site's server (direct run.app; unused, the way back) | https://statbotics-web-pp-630091002690.us-central1.run.app |
+
+The blob addresses (`blobs-statbotics.*`) and the old frontend's Cloud Run
+service are deleted by the decommissioning
+([DEPLOY.md §11](deploy/DEPLOY.md#11-the-decommissioning)); nothing serves the
+site through them.
 
 Health: `curl https://api-statbotics.popcornpenguins.com/info`.
 
@@ -42,17 +43,13 @@ Health: `curl https://api-statbotics.popcornpenguins.com/info`.
 - Cloud SQL: **none** — deleted 2026-07-27 (DB retirement Phase 4). Final dump
   at `gs://statbotics-staging-db-final-export/` (private).
 - Bucket: `statbotics-staging-site` (public read).
-- Cloud Run: `statbotics-api` (2 vCPU / 8Gi, the mirror's server),
-  `statbotics-web-pp` (the site's server: unused, keeps its last image as the
-  way back, [DEPLOY.md §10](deploy/DEPLOY.md#10-static-site); the old
-  `statbotics-web` was deleted 2026-08-29 with the domain migration); jobs
+- Cloud Run: `statbotics-api` (2 vCPU / 8Gi, the mirror's server); jobs
   `statbotics-seed` (db-less stand-up, created on demand by `deploy.sh seed`),
   transient `statbotics-reprocess-{year}` jobs from `make reprocess-year`.
 - Scheduler: `statbotics-update` (every five minutes), `statbotics-gc` (daily 04:30 UTC,
   v2/ GC), `statbotics-tba-sweep` (daily 05:30 UTC), `statbotics-refresh-teams`
   (daily 06:30 UTC), `statbotics-update-icons` (daily 07:30 UTC, the live seasons'
-  icon files). How the tick drives EPA recompute (the read-triggered ping is
-  legacy, sent only by the site's server): [DATA-REFRESH.md](DATA-REFRESH.md).
+  icon files). How the tick drives EPA recompute: [DATA-REFRESH.md](DATA-REFRESH.md).
 - Cloudflare: the static site `statbotics-site` (assets-only Worker) and the
   R2 bucket `statbotics-site`, both in the Popcorn Penguins account.
 
@@ -69,9 +66,11 @@ Health: `curl https://api-statbotics.popcornpenguins.com/info`.
   constructs no engine or session and serves `/v3`+`/v3/site` purely from
   Parquet + the snapshot — unconditionally. The `DISABLE_DB` flag that used to
   select this was deleted on 2026-07-27 once it had exactly one legal value;
-  don't reintroduce it. Health signal: `/info` shows `SEED_INCOMPLETE: false`
-  when the historical Parquet backfill is intact (it is: 144 objects, 24 years ×
-  6 tables), alongside `PUBLISH_SKIPPED` and `PARTIAL_SKIPPED`.
+  don't reintroduce it. Health signal: the failure check (`make failure-check`,
+  [DATA-REFRESH.md §9](DATA-REFRESH.md#9-how-failures-are-seen)) answers 200; a
+  cycle that finds no prior seasons' `team_years` Parquet to seed EPA from
+  records `read-failed` for its season (the historical Parquet backfill is
+  intact: 144 objects, 24 years × 6 tables).
 
 ## Historical Parquet + hist blobs (pipeline-owned)
 
@@ -84,20 +83,18 @@ whole year to a new epoch). The trailing year (`CURR_YEAR − 1`) is the
 exception while its trailing window is open (until Dec 28 00:00
 America/Los_Angeles): it is a live year and publishes versioned blobs and
 Parquet through the manifest, with no hist blobs, until window close retires
-it. See [DATA-REFRESH.md §3](DATA-REFRESH.md#3-when-it-runs--the-tick-the-legacy-ping-one-gate).
+it. See [DATA-REFRESH.md §3](DATA-REFRESH.md#3-when-it-runs--the-tick-and-the-gate).
 The one-off DB-reading scripts (`backfill_parquet.py`, `backfill_blobs.py`)
 and their jobs are retired.
 Rebuild one year with `make reprocess-year YEAR=…`; full history via a
 db-less `reset_all_years` — see
 [historical-backfill.md](../deliverables/historical-backfill.md).
-- Cloudflare Workers: `statbotics-proxy` + `statbotics-blob-proxy`, in TWO
-  accounts. PRIMARY zone `popcornpenguins.com`: the site's address routes to
-  `statbotics-site` (no script runs), the API address to `statbotics-proxy`,
-  the old prepared-file address to `statbotics-blob-proxy`;
-  `preview-statbotics` and `data-statbotics` are custom domains with no
-  Worker route. Legacy zone `iterativerefinement.com` 301s its site hostname
-  to the primary and proxies its api-/blobs- hostnames to the same shared
-  backend/bucket.
+- Cloudflare Workers: `statbotics-proxy`, in TWO accounts. PRIMARY zone
+  `popcornpenguins.com`: the site's address routes to `statbotics-site` (no
+  script runs), the API address to `statbotics-proxy`; `preview-statbotics`
+  and `data-statbotics` are custom domains with no Worker route. Legacy zone
+  `iterativerefinement.com` 301s its site hostname to the primary and proxies
+  its api- hostname to the same shared backend.
 
 ## Secrets
 
@@ -107,8 +104,9 @@ db-less `reset_all_years` — see
   table is in [DEPLOY.md](deploy/DEPLOY.md) §9.
 - Secret Manager: `tba-auth-key`, `r2-access-key-id`, `r2-secret-access-key`.
   (`db-password` was deleted with Cloud SQL on 2026-07-27.)
-- The backend gets `TBA_AUTH_KEY` (from `tba-auth-key`) and, with the R2
-  mirror on, `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`. Never echo them.
+- The backend gets `TBA_AUTH_KEY` (from `tba-auth-key`) and
+  `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`, all required in production.
+  Never echo them.
 - `make ship` uploads the static site with `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`
   and `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` from the environment.
 
@@ -138,14 +136,10 @@ gcloud --project=statbotics-staging logging read \
 
 Smoke test:
 ```bash
-python3 docs/superpowers/rig/smoke/smoke.py \
-  --base-url https://statbotics-api-630091002690.us-central1.run.app \
-  --data-url https://statbotics-api-630091002690.us-central1.run.app \
-  --gcs https://storage.googleapis.com --bucket statbotics-staging-site --year 2026
+make -C docs/superpowers/rig/deploy smoke
 ```
-Point `--base-url` at the run.app URL (Cloudflare's WAF 403s urllib's default
-User-Agent). 9/9 pass; `--run-update` is 9/10 (check-5 client 60s timeout only —
-the cycle takes ~62-76s but completes and the manifest advances).
+It reads the server, the public API, and the prepared files through the index
+at the data address, as a page does.
 
 ## Gotchas
 

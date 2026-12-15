@@ -24,6 +24,8 @@ import traceback
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Set
 
+from src import settings
+
 ARCHIVE_PREFIX = "tba-cache"
 GLOBAL_ARCHIVE = "global"
 MANIFEST_NAME = "manifest.json"
@@ -84,7 +86,7 @@ def force_refresh() -> bool:
     the per-run flag (refresh_tba query param on the reset endpoints) or
     REFRESH_TBA=1 in the process environment (covers job drivers that call
     process_year directly, e.g. the reprocess-year Cloud Run job)."""
-    return _force_refresh or os.getenv("REFRESH_TBA", "") == "1"
+    return _force_refresh or settings.tunable("REFRESH_TBA") == "1"
 
 
 def archive_for(url: str) -> str:

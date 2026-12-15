@@ -6,17 +6,11 @@
 import { BACKEND_URL } from "../constants";
 import { NoteworthyData, UpcomingRow } from "../types/data";
 import { Fetched } from "./core/fetched";
-import { noteworthyPath, upcomingPath } from "./core/serverQuery";
+import { noteworthyPath, readServerAnswer, upcomingPath } from "./core/serverQuery";
 
 async function readServer<T>(suffix: string | null): Promise<Fetched<T>> {
   if (suffix === null) return { status: "missing", path: "unfiltered: read the prepared file" };
-  try {
-    const res = await fetch(`${BACKEND_URL}${suffix}`);
-    if (res.ok) return { status: "ok", data: (await res.json()) as T };
-  } catch (e) {
-    // fall through to missing
-  }
-  return { status: "missing", path: suffix };
+  return readServerAnswer<T>(fetch, `${BACKEND_URL}${suffix}`, suffix);
 }
 
 export async function getFilteredNoteworthyMatches(

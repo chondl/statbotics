@@ -151,11 +151,6 @@ test("team page: qualifications, then playoffs under the team's alliance", () =>
   assert.deepEqual(groups.map((g) => g.title), ["Qualifications", "Playoffs · Alliance 1"]);
   assert.equal(groups[0].matches.every((m) => !m.elim), true);
   assert.deepEqual(teamMatchGroups(mine, null).map((g) => g.title), ["Qualifications", "Playoffs"]);
-  // Before the round: by level, as today.
-  const legacy = fixture.matches.filter(
-    (m) => m.alliances.red.team_keys.includes(254) || m.alliances.blue.team_keys.includes(254)
-  );
-  assert.deepEqual(teamMatchGroups(legacy, "Alliance 1").map((g) => g.title), ["Qualifications", "Semifinals", "Finals"]);
 });
 
 test("the match page's arrows step through quals, then playoffs in play order", () => {

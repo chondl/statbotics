@@ -15,9 +15,10 @@ from fastapi.testclient import TestClient
 import src.constants as constants
 import src.data.router as dr
 import src.google.storage as storage
+from src import failures
 from src.data.pipeline_lock import PIPELINE_LOCK
 from src.google import site_store
-from src.google.publish import Manifest, content_hash, versioned_key
+from src.google.publish import content_hash, versioned_key
 from src.google.team_parts import TEAM_PART_STARTS
 from tests.fake_gcs import FakeBucket
 
@@ -201,8 +202,8 @@ def test_the_sync_is_skipped_while_pipeline_lock_is_held(rig, mirror, gate):
     assert "live/event/2027aaa.bin" not in mirror.objects
 
 
-def test_a_failed_copy_raises_keeps_the_record_entry_and_the_next_run_repeats_it(
-    rig, mirror, trailing_open, capsys
+def test_a_failed_copy_stops_the_cycle_keeps_the_record_entry_and_the_next_sync_repeats_it(
+    rig, mirror, trailing_open, capsys, failures_seen
 ):
     m1 = publish(rig, season_files())
 
@@ -211,18 +212,112 @@ def test_a_failed_copy_raises_keeps_the_record_entry_and_the_next_run_repeats_it
             raise RuntimeError("R2 unavailable")
 
     mirror.before_put.append(fail)
-    m2 = publish(rig, {"event/2027aaa": {"v": 2}})
-    # The index is committed; the failure is logged, not raised, there.
+    # The index is committed; the failed sync stops the cycle there (no
+    # snapshot follows), and is no failure before 15 minutes (F1.1, F1.5).
+    with pytest.raises(site_store.LiveCopiesBehind):
+        with failures.run("cycle-current", long=True):
+            publish(rig, {"event/2027aaa": {"v": 2}})
     assert "LIVE COPIES FAILED" in capsys.readouterr().out
+    assert ("cycle-current", "fail", "live-copy-behind", "live") not in failures_seen
+    m2 = storage.read_manifest(rig)
     assert record(mirror)["event/2027aaa"] == m1.blobs["event/2027aaa"]
     with pytest.raises(site_store.MirrorWriteError, match="live/event/2027aaa.bin"):
         site_store.sync_live_copies(m2)
     assert record(mirror)["event/2027aaa"] == m1.blobs["event/2027aaa"]
-    assert "live/event/2027aaa.bin" in site_store.live_copies_error  # /info LIVE_COPIES_ERROR
     mirror.before_put.remove(fail)
     assert site_store.sync_live_copies(m2) == {"copied": 1, "deleted": 0}
-    assert site_store.live_copies_error is None
     assert record(mirror)["event/2027aaa"] == m2.blobs["event/2027aaa"]
+
+
+def test_a_failed_delete_keeps_the_record_entries_and_raises_live_copies_behind(
+    rig, mirror, trailing_open, monkeypatch
+):
+    """The delete handler of sync_live_copies (F1.5): the copies of events
+    that left the live set stay in the record, with behind_since, and the
+    sync raises, so a cycle stops and the next sync deletes them again."""
+    m = publish(rig, season_files())
+    Clock.now = AFTER_AAA
+    real_delete = mirror.delete
+
+    def refuse(keys):
+        raise RuntimeError("R2 unavailable")
+
+    monkeypatch.setattr(mirror, "delete", refuse)
+    with pytest.raises(site_store.LiveCopiesBehind, match="delete of 2 live copies") as behind:
+        site_store.sync_live_copies(m)
+    assert behind.value.since_ms == AFTER_AAA
+    assert {"event/2027aaa", "event/2026ccc"} <= set(record(mirror))
+    assert full_record(mirror)["behind_since"] == AFTER_AAA
+    monkeypatch.setattr(mirror, "delete", real_delete)
+    assert site_store.sync_live_copies(m) == {"copied": 0, "deleted": 2}
+    assert set(record(mirror)) == {TOP, *PARTS}
+
+
+def full_record(mirror):
+    return json.loads(zlib.decompress(mirror.objects[site_store.RECORD_KEY]))
+
+
+def test_a_differing_live_copy_is_repaired_at_the_tick_and_is_a_failure_after_15_minutes(
+    rig, mirror, gate, failures_seen
+):
+    """F1.5: a live copy that differs from the index is repaired at the next
+    tick; while it cannot be, the tick goes on (it is no failure) until it
+    has differed for 15 minutes, then it is ``live-copy-behind``. The time
+    it started to differ is kept in the copy record, so a restart or the
+    second instance counts from the same moment."""
+    publish(rig, season_files(with_trailing=False))
+
+    def fail(key):
+        if key == "live/event/2027aaa.bin":
+            raise RuntimeError("R2 unavailable")
+
+    mirror.before_put.append(fail)
+    with pytest.raises(site_store.LiveCopiesBehind):
+        with failures.run("cycle-current", long=True):
+            publish(rig, {"event/2027aaa": {"v": 2}})
+    started = full_record(mirror)["behind_since"]
+    assert started == IN_AAA
+
+    def behind_at_tick():
+        return [e for e in failures_seen if e[0] == "tick" and e[2] == "live-copy-behind"]
+
+    # 14 minutes on: the tick tries, fails again, and answers 200.
+    Clock.now = IN_AAA + 14 * 60 * 1000
+    assert gate.get("/v3/site/update_curr_year").status_code == 200
+    assert behind_at_tick() == []
+    assert full_record(mirror)["behind_since"] == started
+
+    # 15 minutes on: a failure of the tick.
+    Clock.now = IN_AAA + 15 * 60 * 1000
+    assert gate.get("/v3/site/update_curr_year").status_code == 500
+    assert behind_at_tick() == [("tick", "fail", "live-copy-behind", "live")]
+
+    # R2 answers again: the next tick repairs the copy and the record drops
+    # the time.
+    mirror.before_put.remove(fail)
+    Clock.now = IN_AAA + 16 * 60 * 1000
+    assert gate.get("/v3/site/update_curr_year").status_code == 200
+    m = storage.read_manifest(rig)
+    assert mirror.objects["live/event/2027aaa.bin"] == mirror.objects[m.blobs["event/2027aaa"] + ".bin"]
+    assert "behind_since" not in full_record(mirror)
+
+
+def test_a_copy_record_that_cannot_be_written_is_a_failure_at_once(
+    rig, mirror, trailing_open, failures_seen
+):
+    """When the sync cannot write its copy record, the time the copies
+    started to differ cannot be kept: ``live-copy-behind`` at once."""
+    publish(rig, season_files())
+
+    def fail(key):
+        if key == site_store.RECORD_KEY:
+            raise RuntimeError("R2 unavailable")
+
+    mirror.before_put.append(fail)
+    with pytest.raises(site_store.MirrorWriteError, match="copy record"):
+        with failures.run("cycle-current", long=True):
+            publish(rig, {"event/2027aaa": {"v": 2}})
+    assert ("cycle-current", "fail", "live-copy-behind", "live") in failures_seen
 
 
 def test_nothing_changed_three_reads_no_write(rig, mirror, trailing_open):
@@ -244,10 +339,15 @@ def versions(rig, monkeypatch, trailing=False):
     """Three published versions of event/2027aaa: v0 synced (record and
     live copy hold it), then v1 and v2 published with no sync."""
     publish(rig, season_files(with_trailing=trailing))
-    monkeypatch.setattr(site_store, "sync_live_copies_logged", lambda manifest, bucket=None: None)
-    m1 = publish(rig, {"event/2027aaa": {"v": 11}})
-    m2 = publish(rig, {"event/2027aaa": {"v": 12}})
+    with monkeypatch.context() as m:
+        m.setattr(site_store, "sync_live_copies", no_sync)
+        m1 = publish(rig, {"event/2027aaa": {"v": 11}})
+        m2 = publish(rig, {"event/2027aaa": {"v": 12}})
     return m1, m2
+
+
+def no_sync(manifest, now_ms=None, bucket=None, record=None):
+    return {"copied": 0, "deleted": 0}
 
 
 def run_inside(mirror, key, other):
@@ -348,7 +448,7 @@ def test_two_first_syncs_with_no_record(rig, mirror, monkeypatch):
 def test_the_gate_reads_the_record_before_the_index(rig, mirror, gate, monkeypatch):
     publish(rig, season_files(with_trailing=False))
     with monkeypatch.context() as m:
-        m.setattr(site_store, "sync_live_copies_logged", lambda manifest, bucket=None: None)
+        m.setattr(site_store, "sync_live_copies", no_sync)
         m1 = publish(rig, {"event/2027aaa": {"v": 11}})
         m2 = publish(rig, {"event/2027aaa": {"v": 12}})
     path = "event/2027aaa"
@@ -367,18 +467,16 @@ def test_the_gate_reads_the_record_before_the_index(rig, mirror, gate, monkeypat
     assert live_bytes(mirror, path) == mirror.objects[m2.blobs[path] + ".bin"]
 
 
-def test_a_failed_record_read_at_the_gate_is_logged_and_reported_not_raised(
-    rig, mirror, gate, capsys
-):
+def test_a_failed_record_read_at_the_gate_stops_the_tick(rig, mirror, gate, failures_seen):
     publish(rig, season_files(with_trailing=False))
 
     def fail(key):
         raise TimeoutError("R2 read timed out")
 
     mirror.get_tagged = fail
-    assert gate.get("/v3/site/update_curr_year").json()["reason"] == "idle"
-    assert "LIVE COPIES FAILED" in capsys.readouterr().out
-    assert "R2 read timed out" in site_store.live_copies_error
+    with pytest.raises(TimeoutError):
+        gate.get("/v3/site/update_curr_year")
+    assert ("tick", "fail", "run-failed", str(CURR)) in failures_seen
 
 
 def test_the_gate_syncs_off_the_event_loop(rig, mirror, gate, monkeypatch):
@@ -403,9 +501,3 @@ def test_the_r2_client_gives_up_on_a_silent_connection():
     client = site_store.R2Mirror("account", "key", "secret", "bucket").client
     assert client.meta.config.connect_timeout == 5
     assert client.meta.config.read_timeout == 20
-
-
-def test_mirror_off_does_nothing(rig, mirror, monkeypatch):
-    monkeypatch.setattr(site_store, "PROD", True)
-    assert site_store.sync_live_copies(Manifest(blobs={TOP: "v2/x"})) == {"copied": 0, "deleted": 0}
-    assert mirror.objects == {}

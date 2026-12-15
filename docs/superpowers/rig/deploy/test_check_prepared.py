@@ -1,5 +1,11 @@
-"""Tests of check_prepared.py against a fake data address (a dictionary of URL to answer)."""
+"""Tests of check_prepared.py against a fake data address (a dictionary of URL to answer).
+
+The fake answers as R2's public custom domain does for the site bucket: 200 with the
+object's bytes, 404 for an absent key (SEEN: the ship check's and check-prepared's runs
+against data-statbotics.popcornpenguins.com, Fri 12-11 and Sat 12-12). The files it
+holds follow the real declared list (`backend/tests/data/prepared_files.json`)."""
 import json
+import re
 import unittest
 import zlib
 from datetime import datetime, timezone
@@ -8,151 +14,320 @@ import check_prepared as cp
 
 DATA = "https://data.test"
 CURR = 2027
+TRAILING = 2026
+FIRST = 2024
 NOW = int(datetime(2026, 12, 12, 18, 0, tzinfo=timezone.utc).timestamp() * 1000)  # before the trailing close
 STARTS = cp.TEAM_PART_STARTS
+DECLARED = cp.load_declared(cp.DECLARED_PATH)
+UPCOMING = [e["path"] for e in DECLARED["files"] if e["path"].startswith("upcoming_matches")]
 
 
 def z(obj):
     return zlib.compress(json.dumps(obj).encode())
 
 
-def world(now_trailing_live=True):
-    """Every file check_prepared reads, present and correct, for seasons 2024 to 2027."""
-    events = {
-        2027: [{"key": "2027aaa", "start_date": "2026-12-11", "end_date": "2026-12-13"},
-               {"key": "2027bbb", "start_date": "2026-11-01", "end_date": "2026-11-03"},
-               {"key": "2027bad", "start_date": None, "end_date": "2026-11-03"}],
-        2026: [{"key": "2026ccc", "start_date": "2026-12-12", "end_date": "2026-12-12"}],
+def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"), trailing_live=True):
+    """Every file the declared list names for seasons 2024 to 2027, present and correct.
+    Epochs: 2024 under 3 (its own), 2025 under the global 1."""
+    w = {}
+
+    def put(key, body=None):
+        w[f"{DATA}/{key}.bin"] = (200, {}, z(body if body is not None else {}))
+
+    live = [CURR, TRAILING] if trailing_live else [CURR]
+    past = [y for y in range(FIRST, CURR) if y not in live]
+    epoch = {2024: 3, 2025: 1, 2026: 2}
+    live_events = {
+        2027: [{"key": "2027aaa", "start_date": "2026-12-11", "end_date": "2026-12-13"},   # unsettled
+               {"key": "2027bbb", "start_date": "2026-11-01", "end_date": "2026-11-03"}],  # settled
+        2026: [{"key": "2026ccc", "start_date": "2026-12-12", "end_date": "2026-12-12"}],  # unsettled
     }
-    blobs = {"events/2027": "v2/events/2027.aa", "events/2026": "v2/events/2026.bb",
-             "team_years/2026.limit=100.metric=epa": "v2/team_years/2026.limit=100.metric=epa.cc",
-             "teams/all": "v2/teams/all.dd"}
-    # Listed teams, 6631 inactive: each has team/{n} in its team part file.
-    teams = [1, 254, 1001, 6631, 66140]
-    team_parts = {str(s): f"v2/manifest/teams/{s}.ee" for s in STARTS}
-    manifest = {"schema": 2, "hist_epoch": 1, "hist_epochs": {"2024": 3}, "blobs": blobs,
-                "trailing_year": 2026 if now_trailing_live else None, "team_parts": team_parts}
-    if not now_trailing_live:
-        manifest["hist_epochs"]["2026"] = 2
-    w = {f"{DATA}/manifest.bin": (200, {}, z(manifest)),
-         f"{DATA}/v2/events/2027.aa.bin": (200, {}, z({"events": events[2027]})),
-         f"{DATA}/v2/events/2026.bb.bin": (200, {}, z({"events": events[2026]})),
-         f"{DATA}/live/team_years/2027.limit=100.metric=epa.bin": (200, {}, b""),
-         f"{DATA}/live/event/2027aaa.bin": (200, {}, b""),
-         f"{DATA}/live/event/2026ccc.bin": (200, {}, b""),
-         f"{DATA}/live/event/2027bbb.bin": (404, {"cf-cache-status": "HIT"}, b""),
-         f"{DATA}/v2/team_years/2026.limit=100.metric=epa.cc.bin": (200, {}, b""),
-         f"{DATA}/hist/3/team_years/2024.limit=100.metric=epa.bin": (200, {}, b""),
-         f"{DATA}/hist/1/team_years/2025.limit=100.metric=epa.bin": (200, {}, b""),
-         f"{DATA}/hist/2/team_years/2026.limit=100.metric=epa.bin": (200, {}, b"")}
-    for s in STARTS:
-        w[f"{DATA}/live/team_years/2027.part={s}.bin"] = (200, {}, b"")
-    w[f"{DATA}/v2/teams/all.dd.bin"] = (200, {}, z([{"team": t, "name": "x"} for t in teams]))
+    if not trailing_live:
+        past_events = tuple(past_events) + ("2026ccc",)
+    blobs = {}
+    for path in ["teams/all", "events/all", "team_to_events"] + UPCOMING:
+        blobs[path] = f"v2/{path}.aa"
+    for y in live:
+        for path in (f"events/{y}", f"team_years/{y}", f"noteworthy_matches/{y}"):
+            blobs[path] = f"v2/{path}.bb"
+        for e in live_events.get(y, []):
+            blobs[f"event/{e['key']}"] = f"v2/event/{e['key']}.cc"
+            put(blobs[f"event/{e['key']}"])
+    if trailing_live:
+        blobs[f"team_years/{TRAILING}.limit=100.metric=epa"] = f"v2/team_years/{TRAILING}.limit=100.metric=epa.dd"
+    for path, key in blobs.items():
+        if not path.startswith("event/"):
+            put(key)
+    for y in live:
+        put(blobs[f"events/{y}"], {"events": live_events.get(y, [])})
+
     part_blobs = {s: {} for s in STARTS}
     for t in teams:
         start = max(s for s in STARTS if s <= t % 65536)
-        part_blobs[start][f"team/{t}"] = f"v2/team/{t}.ff"
-        w[f"{DATA}/v2/team/{t}.ff.bin"] = (200, {}, b"")
+        part_blobs[start][f"team/{t}"] = f"v2/team/{t}.ee"
+        put(f"v2/team/{t}.ee", {"team_years": [{"year": 2026}]})
+        if trailing_live:
+            part_blobs[start][f"team/{t}/{TRAILING}"] = f"v2/team/{t}/{TRAILING}.ff"
+            put(f"v2/team/{t}/{TRAILING}.ff")
+    team_parts = {str(s): f"v2/manifest/teams/{s}.gg" for s in STARTS}
     for s in STARTS:
-        w[f"{DATA}/v2/manifest/teams/{s}.ee.bin"] = (200, {}, z({"start": s, "blobs": part_blobs[s]}))
-    # 2027 has icon files for two parts; 2025 for one; 2024 and 2026 none.
-    for y, s in [(2027, 0), (2027, 1000), (2025, 0)]:
-        sheet = f"icon_sheets/{y}/{s}.0123456789ab"
-        w[f"{DATA}/icons/{y}/{s}.bin"] = (200, {}, b"")
-        w[f"{DATA}/icon_sheets/{y}/{s}.bin"] = (200, {}, z({"year": y, "start": s, "size": 40, "cols": 32,
-                                                           "sheet": sheet, "teams": {str(s + 1): [0, 0]}}))
-        w[f"{DATA}/{sheet}.webp"] = (200, {}, b"")
+        put(team_parts[str(s)], {"start": s, "blobs": part_blobs[s]})
+
+    put(blobs["teams/all"], [{"team": t, "name": "x"} for t in teams])
+    all_events = [e["key"] for y in live for e in live_events.get(y, [])] + list(past_events)
+    put(blobs["events/all"], [{"key": k, "name": "x"} for k in all_events])
+
+    hist_epochs = {"2024": 3}
+    if not trailing_live:
+        hist_epochs["2026"] = 2
+    for y in past:
+        e = epoch[y]
+        for path in (f"events/{y}", f"team_years/{y}", f"team_years/{y}.limit=100.metric=epa",
+                     f"noteworthy_matches/{y}", f"team/254/{y}"):
+            put(f"hist/{e}/{path}")
+    for k in past_events:
+        put(f"hist/{epoch[int(k[:4])]}/event/{k}")
+
+    w[f"{DATA}/live/team_years/{CURR}.limit=100.metric=epa.bin"] = (200, {}, b"")
+    for s in STARTS:
+        w[f"{DATA}/live/team_years/{CURR}.part={s}.bin"] = (200, {}, b"")
+    w[f"{DATA}/live/event/2027aaa.bin"] = (200, {}, b"")
+    w[f"{DATA}/live/event/2027bbb.bin"] = (404, {"cf-cache-status": "HIT"}, b"")
+    if trailing_live:
+        w[f"{DATA}/live/event/2026ccc.bin"] = (200, {}, b"")
+
+    put("home/listing")
+    put("home/live")
+    for y in range(FIRST, CURR + 1):
+        for s in STARTS:
+            w[f"{DATA}/icons/{y}/{s}.bin"] = (200, {}, b"")
+            sheet = f"icon_sheets/{y}/{s}.0123456789ab"
+            put(f"icon_sheets/{y}/{s}", {"year": y, "start": s, "size": 40, "cols": 32,
+                                          "sheet": sheet, "teams": {str(s + 1): [0, 0]}})
+            w[f"{DATA}/{sheet}.webp"] = (200, {}, b"")
+
+    manifest = {"schema": 2, "hist_epoch": 1, "hist_epochs": hist_epochs, "blobs": blobs,
+                "trailing_year": TRAILING if trailing_live else None, "team_parts": team_parts}
+    w[f"{DATA}/manifest.bin"] = (200, {}, z(manifest))
     return w
 
 
+def edit_manifest(w, change):
+    m = json.loads(zlib.decompress(w[f"{DATA}/manifest.bin"][2]))
+    change(m)
+    w[f"{DATA}/manifest.bin"] = (200, {}, z(m))
+
+
 def run(w, now=NOW):
+    asked = []
+
     def get(url, method="GET"):
-        return w.get(url, (404, {}, b""))
+        # R2's custom domain ignores the query string at the origin (SEEN Tue 12-15): an
+        # answer set for the URL with its query is Cloudflare's cache and R2 disagreeing.
+        asked.append((method, url))
+        return w.get(url, w.get(url.split("?")[0], (404, {}, b"")))
     out = []
-    misses = cp.check(get, DATA, CURR, now, first_year=2024, say=out.append)
-    return misses, out
+    misses, judged = cp.check(get, DATA, CURR, now, DECLARED, first_year=FIRST, say=out.append)
+    return misses, out, asked, judged
+
+
+# For each path of the declared list, one URL of the complete world whose absence must be
+# a miss naming it. A new entry in the declared list fails test_each_declared_file_is_checked
+# until it is added here.
+ONE_OF_EACH = {
+    "teams/all": f"{DATA}/v2/teams/all.aa.bin",
+    "events/all": f"{DATA}/v2/events/all.aa.bin",
+    "team_to_events": f"{DATA}/v2/team_to_events.aa.bin",
+    "home/listing": f"{DATA}/home/listing.bin",
+    "home/live": f"{DATA}/home/live.bin",
+    "icons/{year}/{start}": f"{DATA}/icons/2025/6000.bin",
+    "icon_sheets/{year}/{start}": f"{DATA}/icon_sheets/2024/2000.bin",
+    "events/{year}": f"{DATA}/hist/3/events/2024.bin",
+    "team_years/{year}": f"{DATA}/v2/team_years/2027.bb.bin",
+    "team_years/{year}.limit=100.metric=epa": f"{DATA}/hist/1/team_years/2025.limit=100.metric=epa.bin",
+    "team_years/{year}.part={start}": f"{DATA}/live/team_years/2027.part=9000.bin",
+    "event/{event}": f"{DATA}/hist/1/event/2025ddd.bin",
+    "noteworthy_matches/{year}": f"{DATA}/v2/noteworthy_matches/2026.bb.bin",
+    "team/{team}": f"{DATA}/v2/team/1001.ee.bin",
+    "team/{team}/{year}": f"{DATA}/v2/team/254/2026.ff.bin",
+}
+for _p in UPCOMING:
+    ONE_OF_EACH[_p] = f"{DATA}/v2/{_p}.aa.bin"
 
 
 class CheckPrepared(unittest.TestCase):
     def test_a_complete_data_address_has_no_misses(self):
-        misses, out = run(world())
+        misses, out, _, judged = run(world())
         self.assertEqual(misses, [])
         self.assertTrue(any("2027bbb" in line and "cf-cache-status HIT" in line for line in out), out)
+        self.assertEqual(cp.last_line(misses, judged), f"check-prepared: ok ({judged} files)")
+        self.assertGreater(judged, 200)
+
+    def test_the_last_line_counts_the_misses(self):
+        self.assertEqual(cp.last_line(["a", "b"], 10), "check-prepared: 2 misses")
 
     def test_an_unreadable_index_is_one_miss(self):
         w = world()
         del w[f"{DATA}/manifest.bin"]
-        misses, _ = run(w)
+        misses, _, _, _ = run(w)
         self.assertEqual(len(misses), 1)
         self.assertIn("manifest.bin", misses[0])
 
-    def test_a_missing_season_part_or_top_100_live_copy_is_a_miss(self):
+    def test_unreadable_dates_are_a_miss(self):
         w = world()
-        del w[f"{DATA}/live/team_years/2027.part=4000.bin"]
-        del w[f"{DATA}/live/team_years/2027.limit=100.metric=epa.bin"]
-        misses, _ = run(w)
-        self.assertEqual(len(misses), 2)
-        self.assertTrue(any("part=4000" in m for m in misses))
+        bad = [{"key": "2027aaa", "start_date": "2026-12-11", "end_date": "2026-12-13"},
+               {"key": "2027bbb", "start_date": "2026-11-01", "end_date": "2026-11-03"},
+               {"key": "2027bad", "start_date": None, "end_date": "2026-11-03"},
+               {"key": "2027feb", "start_date": "2027-02-30", "end_date": "2027-03-01"}]
+        w[f"{DATA}/v2/events/2027.bb.bin"] = (200, {}, z({"events": bad}))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 2, misses)
+        self.assertTrue(any("2027bad" in m and "dates" in m for m in misses))
+        self.assertTrue(any("2027feb" in m and "dates" in m for m in misses))
+
+    def test_no_default_epoch(self):
+        w = world()
+        edit_manifest(w, lambda m: m.pop("hist_epoch"))
+        misses, _, asked, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("hist_epoch", misses[0])
+        # Nothing was read at an epoch the index does not name.
+        self.assertFalse([u for _, u in asked if "/hist/1/" in u])
+
+    def test_each_file_the_declared_list_names_for_the_pages_is_checked(self):
+        declared = {e["path"] for e in DECLARED["files"]} - {"manifest.json"}
+        self.assertEqual(set(ONE_OF_EACH), declared)
+        for path, url in ONE_OF_EACH.items():
+            with self.subTest(path=path):
+                w = world()
+                self.assertIn(url, w)
+                del w[url]
+                misses, _, _, _ = run(w)
+                key = url[len(DATA) + 1:-len(".bin")]
+                self.assertTrue(misses, f"no miss without {url}")
+                self.assertTrue(any(key in m or url in m for m in misses), misses)
+
+    def test_a_file_the_index_does_not_name_is_a_miss(self):
+        w = world()
+        edit_manifest(w, lambda m: m["blobs"].pop("noteworthy_matches/2027"))
+        misses, _, _, _ = run(w)
+        self.assertEqual(misses, ["MISS noteworthy_matches/2027: not in the index"])
+
+    def test_presence_comes_from_the_index(self):
+        teams = list(range(1, 9000, 30))  # 300 listed teams
+        past = [f"2025e{i:03d}" for i in range(60)] + [f"2024e{i:03d}" for i in range(60)]
+        w = world(teams=teams, past_events=past)
+        misses, _, asked, _ = run(w)
+        self.assertEqual(misses, [])
+        entity = [u for _, u in asked
+                  if re.search(r"/(team|event)/", u) and "/live/event/" not in u]
+        self.assertEqual(len(entity), cp.SAMPLE)
+        parts = [u for _, u in asked if "/v2/manifest/teams/" in u]
+        self.assertEqual(sorted(parts), sorted(set(parts)))
+        self.assertEqual(len(parts), len(STARTS))
+        self.assertEqual(len([u for _, u in asked if u.endswith("/manifest.bin")]), 1)
+        # Each kind of entity file is in the sample.
+        self.assertTrue(any(re.search(r"/v2/team/\d+\.ee", u) for u in entity))
+        self.assertTrue(any("/event/" in u for u in entity))
+        self.assertTrue(any(re.search(r"/team/\d+/\d{4}", u) for u in entity))
+
+    def test_a_listed_team_without_its_team_file_is_a_miss_with_no_request(self):
+        w = world()
+        w[f"{DATA}/v2/manifest/teams/6000.gg.bin"] = (200, {}, z({"start": 6000, "blobs": {}}))
+        misses, _, asked, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("1 of 5 listed team(s)", misses[0])
+        self.assertIn("6631", misses[0])
+
+    def test_a_listed_event_of_a_live_season_not_in_the_index_is_a_miss(self):
+        w = world()
+        edit_manifest(w, lambda m: m["blobs"].pop("event/2027bbb"))
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1, misses)
+        self.assertIn("2027bbb", misses[0])
+
+    def test_a_sampled_file_that_does_not_answer_is_a_miss(self):
+        w = world()
+        del w[f"{DATA}/v2/team/254.ee.bin"]
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1)
+        self.assertIn("v2/team/254.ee.bin", misses[0])
+
+    def test_a_season_without_its_11_icon_files_is_a_miss(self):
+        w = world()
+        del w[f"{DATA}/icons/2026/3000.bin"]
+        misses, _, _, _ = run(w)
+        self.assertEqual(len(misses), 1)
+        self.assertIn("icons/2026/3000.bin", misses[0])
+
+    def test_2021_has_no_icon_files_to_check(self):
+        _, _, asked, _ = run(world())
+        self.assertFalse([u for _, u in asked if "/2021" in u])
+        self.assertIn(2021, cp.NO_SEASON)
+
+    def test_a_sheet_index_naming_no_sheet_or_a_missing_sheet_is_a_miss(self):
+        w = world()
+        w[f"{DATA}/icon_sheets/2027/1000.bin"] = (200, {}, z({"teams": {"1001": [0, 0]}}))
+        del w[f"{DATA}/icon_sheets/2025/0.0123456789ab.webp"]
+        misses, _, _, _ = run(w)
+        # The index naming no sheet is a miss for each copy: Cloudflare's and R2's.
+        self.assertEqual(len(misses), 3, misses)
+        self.assertEqual(len([m for m in misses if "icon_sheets/2027/1000.bin" in m]), 2)
+        self.assertTrue(any("icon_sheets/2025/0.0123456789ab.webp" in m for m in misses))
+
+    def test_both_copies_of_a_sheet_index_must_name_a_sheet_that_r2_holds(self):
+        """Tue 12-15: Cloudflare served a sheet index whose image the collection had
+        deleted; R2's new index named another. Each copy's image is asked for past the
+        cache, so neither a cached index nor a cached image hides a missing one."""
+        origin = f"?origin={NOW}"
+        index = f"{DATA}/icon_sheets/2027/7000.bin"
+        old, new = "icon_sheets/2027/7000.0123456789ab", "icon_sheets/2027/7000.dcf7e881a6d8"
+        w = world()
+        w[index + origin] = (200, {}, z({"sheet": new, "teams": {}}))
+        w[f"{DATA}/{new}.webp"] = (200, {}, b"")
+        # The old image: cached at Cloudflare, gone from R2.
+        w[f"{DATA}/{old}.webp" + origin] = (404, {}, b"")
+        misses, _, asked, _ = run(w)
+        self.assertEqual(misses, [f"MISS {DATA}/{old}.webp{origin}: answers 404, want 200"])
+        self.assertIn(("HEAD", f"{DATA}/{new}.webp{origin}"), asked)
+        # The other way round: the image only R2's copy names is missing.
+        w[f"{DATA}/{old}.webp" + origin] = (200, {}, b"")
+        del w[f"{DATA}/{new}.webp"]
+        misses, _, _, _ = run(w)
+        self.assertEqual(misses, [f"MISS {DATA}/{new}.webp{origin}: answers 404, want 200"])
 
     def test_an_unsettled_event_without_its_live_copy_is_a_miss(self):
         w = world()
         del w[f"{DATA}/live/event/2026ccc.bin"]
-        misses, _ = run(w)
+        misses, _, _, _ = run(w)
         self.assertEqual(len(misses), 1)
         self.assertIn("live/event/2026ccc.bin", misses[0])
 
     def test_a_settled_event_whose_live_address_answers_200_is_a_miss(self):
         w = world()
         w[f"{DATA}/live/event/2027bbb.bin"] = (200, {}, b"")
-        misses, _ = run(w)
+        misses, _, _, _ = run(w)
         self.assertEqual(len(misses), 1)
         self.assertIn("2027bbb", misses[0])
-
-    def test_a_past_or_trailing_season_without_its_top_100_file_is_a_miss(self):
-        w = world()
-        del w[f"{DATA}/hist/3/team_years/2024.limit=100.metric=epa.bin"]
-        del w[f"{DATA}/v2/team_years/2026.limit=100.metric=epa.cc.bin"]
-        misses, _ = run(w)
-        self.assertEqual(len(misses), 2)
-
-    def test_a_season_with_icon_files_needs_its_sheet_indexes_and_sheets(self):
-        w = world()
-        del w[f"{DATA}/icon_sheets/2027/1000.bin"]
-        del w[f"{DATA}/icon_sheets/2025/0.0123456789ab.webp"]
-        misses, _ = run(w)
-        self.assertEqual(len(misses), 2)
-        self.assertTrue(any("icon_sheets/2027/1000.bin" in m for m in misses))
-        self.assertTrue(any("icon_sheets/2025/0.0123456789ab.webp" in m for m in misses))
-
-    def test_a_listed_team_without_its_team_file_is_a_miss(self):
-        w = world()
-        part = f"{DATA}/v2/manifest/teams/6000.ee.bin"
-        w[part] = (200, {}, z({"start": 6000, "blobs": {}}))
-        misses, _ = run(w)
-        self.assertEqual(len(misses), 1)
-        self.assertIn("1 of 5 listed team(s)", misses[0])
-        self.assertIn("6631", misses[0])
-
-    def test_a_sampled_team_file_that_does_not_answer_is_a_miss(self):
-        w = world()
-        del w[f"{DATA}/v2/team/254.ff.bin"]
-        misses, _ = run(w)
-        self.assertEqual(len(misses), 1)
-        self.assertIn("v2/team/254.ff.bin", misses[0])
 
     def test_after_the_trailing_close_the_trailing_season_is_past(self):
         self.assertEqual(cp.trailing_close_ms(2026), 1798444800000)
         self.assertEqual(cp.trailing_close_ms(2027), 1829980800000)
-        w = world(now_trailing_live=False)
-        del w[f"{DATA}/live/event/2026ccc.bin"]
+        w = world(trailing_live=False)
         w[f"{DATA}/live/event/2027aaa.bin"] = (404, {}, b"")  # settled by then too
-        misses, _ = run(w, now=cp.trailing_close_ms(2026))
+        misses, _, _, _ = run(w, now=cp.trailing_close_ms(2026))
         self.assertEqual(misses, [])
 
     def test_event_windows_follow_the_shared_rule(self):
         self.assertEqual(cp.event_window("2027-03-05", "2027-03-07"), (1804154400000, 1804680000000))
         self.assertIsNone(cp.event_window("2027-03-05", None))
         self.assertIsNone(cp.event_window("bad", "2027-03-07"))
+        self.assertIsNone(cp.event_window("2027-02-29", "2027-03-07"))
+        self.assertIsNotNone(cp.event_window("2028-02-29", "2028-03-07"))
+
+    def test_the_declared_list_is_read_from_the_backend_tests(self):
+        self.assertTrue(str(cp.DECLARED_PATH).endswith("backend/tests/data/prepared_files.json"))
+        self.assertTrue(any(e.get("for_each") == "listed_team" for e in DECLARED["files"]))
 
 
 if __name__ == "__main__":

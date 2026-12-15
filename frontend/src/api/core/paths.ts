@@ -2,6 +2,7 @@
 // the fetchers make over what they read. tests/fetchers.test.mjs checks every path
 // here against backend/tests/data/prepared_files.json.
 // Erasable TypeScript; it imports only other import-free modules, by their .ts path.
+import type { Fetched } from "./fetched";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { isLiveYearAt } from "./freshness.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -117,9 +118,24 @@ export function isListedTeam(team: number): (entry: { team: unknown }) => boolea
   return (entry) => String(entry?.team) === String(team);
 }
 
-// Whether team/{team}'s team_years has an entry for the year.
-export function hasTeamYear(teamData: { team_years?: { year: number }[] }, year: number): boolean {
-  return (teamData.team_years ?? []).some((ty) => ty.year === year);
+// Whether team/{team}'s team_years has an entry for the year. Every team file carries
+// team_years (the writer's, backend/src/site/team.py).
+export function hasTeamYear(teamData: { team_years: { year: number }[] }, year: number): boolean {
+  return teamData.team_years.some((ty) => ty.year === year);
+}
+
+// A line chart's team matches: those of a read team-year or event file, of one team when
+// given. A file that could not be read stays missing (F6.1), never an empty list.
+export function teamMatchesOf<M extends { team: number }>(
+  result: Fetched<{ team_matches: M[] }>,
+  team?: number
+): Fetched<M[]> {
+  if (result.status !== "ok") return result;
+  const all = result.data.team_matches;
+  const data = team === undefined ? all : all.filter((tm) => tm.team === team);
+  return result.storedAt === undefined
+    ? { status: "ok", data }
+    : { status: "ok", data, storedAt: result.storedAt };
 }
 
 // The current season has no team/{team}/{year} file: its page is built from the team's

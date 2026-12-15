@@ -19,7 +19,7 @@ and the failure check reads it. Times are UTC, as Cloud Scheduler reads them.
 | `cycle-current` | — | a current-season cycle, partial or full, with its health check results | when the tick records a change seen, or `chain_pending` is set | a change seen 20 min ago with no cycle finished since (two ticks, the longest full cycle seen, 464 s for the trailing season, and margin); or a run started 20 min ago and not finished | 1 h; a `render-failed` failure until that file builds |
 | `cycle-trailing` | — | a trailing-season cycle while the window is open, with its health check results | when the tick's hourly trailing gate probe sees a change | as `cycle-current` | 1 h |
 | `job-blob-collection` | `statbotics-gc` | the nightly blob collection | `30 4 * * *`, route `/v3/data/gc_blobs`, deadline 1800 s | no run finished for 26 h | 26 h |
-| `job-tba-sweep` | `statbotics-tba-sweep` | the daily sweep | `30 5 * * *`, route `/v3/data/revalidate_tba`, deadline 1800 s | no run finished for 26 h | a failed season stays failing until that season next reprocesses successfully |
+| `job-tba-sweep` | `statbotics-tba-sweep` | the daily sweep | `30 5 * * *`, route `/v3/data/revalidate_tba`, deadline 1800 s | no run finished for 26 h | a failed season stays failing until that season next reprocesses successfully; a `tba-gone` failure until it clears |
 | `job-team-refresh` | `statbotics-refresh-teams` | the daily team refresh | `30 6 * * *`, route `/v3/data/refresh_teams`, deadline 1800 s | no run finished for 26 h | 26 h |
 | `job-icon-update` | `statbotics-update-icons` | the daily icon update | `30 7 * * *`, route `/v3/data/update_icons`, deadline 1800 s | no run finished for 26 h | 26 h |
 | `job-reprocess` | — | `make reprocess-year`, run by the operator; subject the season | not scheduled | never late | not counted: the operator's terminal shows the job's result; kept for `/info` and sent to Sentry |
@@ -46,11 +46,19 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `snapshot-absent`, `snapshot-refused` | no snapshot, or one this code refuses; the gate starts a full cycle, whose own lateness shows if it never finishes | note |
 | `live-copy-behind` | a live copy differs from the index; counted once it is 15 min old | failure |
 | `health-check-failed` | a health check fails; the subject is the season, the check's name is in the log | failure |
+| `health-check-noted` | a health check met, at a settled off-season event, data TBA lacks (requirements F14.3); the subject is the event, the check's name is in the log | note, dropped after 7 days |
 | `tba-rejected` | TBA answered 401 or 403 | failure |
 | `tba-unreadable` | TBA answered something else the code cannot read (F2.3); clears with the next readable answer for that event, or 48 h after its end | failure |
+| `tba-gone` | TBA no longer has it: TBA answered 404 for a path the mirror holds; the subject is the path (it names the event when the path is an event's); the stored answer and all published from it stay (F2.2); stands until TBA answers the path again or a person adds it to the settled paths (`backend/src/tba/settled_paths.json`), and does not make its run's season fail | failure |
 | `tba-unavailable` | TBA answered 5xx, timed out or did not answer | note, dropped after 7 days |
 | `tba-limited` | TBA answered 429 | note, dropped after 7 days |
 | `evidence-refused` | an unreadable answer was not kept as evidence (not JSON, or over 1 MB) | note |
+| `run-failed` | an exception no code caught left the run; the subject is the run's season when it has one | failure |
+| `run-slow`, `memory-high`, `store-retrying`, `collection-backlog` | a run crossed a leading indicator's threshold ([the run lines design](2026-12-15-pipeline-run-lines-design.md), "Leading indicators"); its log line is sent once while the note stands | note, dropped after 7 days |
+
+Every failure's Sentry title comes from `failures.TITLES` and every leading indicator's note's log
+line from `failures.NOTE_TITLES` (the report rule, DEPLOY.md "What a report says"); a test
+fails on a kind without one, and on a kind this table and the code's lists do not both hold.
 
 ### Writing the record
 
@@ -306,7 +314,7 @@ What F3.5 rests on, as listed and checked on Sat 12-12.
 | M4 Noteworthy or Upcoming read fails | Fixed: built from the cycle's objects | F1.8 |
 | M5 `GCS_BUCKET` defaults to upstream's bucket | Fixed: required; `PROD` has no default | F5.1 |
 | M6 `BACKEND_URL` defaults to upstream's API | Fixed: required on the server | F5.1 |
-| M7 TBA key written in the source | Fixed: required; the key leaves the source, treated as public | F5.1, F5.5 |
+| M7 TBA key written in the source | Fixed: required; the key leaves the backend's source, treated as public | F5.1, F5.5 |
 | M8 R2 settings missing turn the mirror off | Fixed: required; the "off" mode's parts go | F5.1, F5.6 |
 | M9 live-copy sync failure only in `/info` | Fixed: stops the cycle; repaired at the next tick; a failure after 15 min | F1.1, F1.5 |
 | M10 season part or top-100 live copy read through the index | Fixed: one address | F7.1 |
@@ -496,7 +504,8 @@ tests.
 | F1.7 | `test_publish_failures.py` "a partial seed read fails the cycle"; `test_duckdb_sync.py` "a failed index read fails the read"; "a season with tables and no file is an error" | backend |
 | F1.8 | `test_noteworthy_render.py` "the current season's Noteworthy and Upcoming files come from the cycle's objects" | backend |
 | F1.9 | `test_rollover_rehearsal.py` "a file that cannot be built keeps its old copy and every other file publishes"; "every later cycle builds it again until it builds" | backend |
-| F2.1, F2.2 | `test_offseason_ingest.py` "an outage or a 429 keeps the previous inclusion and is a note"; "a 404 or an empty list is not viable"; `test_tba_sweep.py` "an outage leaves the viability probe without a result"; `test_tba_fetch.py` "an outage keeps the stored rankings" | backend |
+| F2.1, F2.2 | `test_offseason_ingest.py` "an outage or a 429 keeps the previous inclusion and is a note"; "a 404 or an empty list is not viable"; `test_tba_sweep.py` "an outage leaves the viability probe without a result"; "each fault is read as the reader reads it and keeps what is stored"; "a 404 for a held path keeps it and is one standing failure naming it"; "a gone path clears when TBA answers it again"; "a settled path is not asked and its failure clears"; `test_tba_fetch.py` "an outage keeps the stored rankings"; "a 404 for a held path keeps what is stored at the tick" and "in a full cycle"; "a first 404 for something never held is no such thing"; "the team refresh keeps a held page TBA no longer has"; `test_team_icons.py` "an error answer to a media read keeps every icon"; `test_route_failures.py` "a sweep that recorded a failure answers 500 and one with only notes 200" | backend |
+| F2.3 (the sweep, the team refresh) | `test_tba_sweep.py` "a refused key stops the visit at the first refusal"; `test_tba_fetch.py` "a refused key fails the team refresh as `tba-rejected`" | backend |
 | F2.3 | `test_tba_fetch.py` "a 401 or 403 is `tba-rejected`"; "an unidentifiable ranking row is a failure"; `test_offseason_ingest.py` "an unparseable match is not counted and is a failure"; "the failure clears with a readable answer or 48 hours after the event" | backend |
 | F2.4, F6.3, F6.4 | `test_invariants.py` "an unknown district, an event without valid dates and an invalid time zone each fail" | backend |
 | F2.5 | `test_tba_evidence.py` "one object per distinct body per path per day, with four headers, never the request's"; "a body not JSON or over 1 MB is refused with a note"; "the blob collection deletes evidence of a closed season" | backend |
@@ -520,7 +529,7 @@ tests.
 | F5.1, F5.2 | `test_settings.py` "`PROD` unset or not exactly True or False refuses"; "each required setting, missing in production, raises naming it"; `test_startup.py` "the start command exits before gunicorn starts" | backend |
 | F5.3 | `test_ship_target.py` "the roll is refused when the live service lacks a setting it must hold"; "the reprocess job is given every required setting" | rig |
 | F5.4 | `guards.test.mjs` "the export refuses to build without its six settings; `constants.tsx` has no production default" | frontend |
-| F5.5, F5.6 | `test_settings.py` "no TBA key in the source"; `test_site_store.py` "production has no mirror-off mode"; `test_ship_target.py` "no target reads `R2_MIRROR`" | backend, rig |
+| F5.5, F5.6 | `test_settings.py` "no TBA key in the backend's source"; `test_site_store.py` "production has no mirror-off mode"; `test_ship_target.py` "no target reads `R2_MIRROR`" | backend, rig |
 | F6.1 | `fetchers.test.mjs` "search, Compare and charts get missing, never `[]`"; `requests.test.mjs` "a missing `teams/all` shows the status line in search" | frontend, pages |
 | F6.2 | `resolve.test.mjs` "an index without `hist_epoch` is missing"; `test_manifest_integrity.py` "every index carries `hist_epoch`" | frontend, backend |
 | F6.3 | `test_rollover_rehearsal.py` "the live seasons' season-wide files carry their windows"; `store.test.mjs` "such a file without windows is missing"; "an event without valid dates is read fresh" | backend, frontend |
@@ -542,7 +551,7 @@ tests.
 | F13.4 | `test_ship_target.py` "a failed step or check is reported with the commit and the failing lines"; "a report Sentry refuses is printed and the ship's exit code is unchanged" (fake sender) | rig |
 | F13.5, F13.10 | `test_ship_target.py` "`sentry-setup` creates what is absent, corrects what differs and changes nothing else"; "it fails naming what Sentry refuses"; "the token appears in no output or file" (fake Sentry); the coordinator reads the uptime monitor's and the cron monitor's first results back, recorded in the build record | rig |
 | F13.9 | `test_workflows.py` "every file under `.github/workflows/` ends with the step that reports a failed run"; "the location workflow reports in at its start and its end"; "no workflow names a Sentry secret"; the coordinator starts the location workflow by hand once and reads its report back, and reads back one made to fail on a branch; recorded in the build record | rig |
-| F13.6 | `errorReports.test.mjs` "an uncaught error and a status line each make one report, with the path and status"; "a second identical error the same day sends nothing; a sixth report in one page load sends nothing"; "a browser outside the share sends nothing"; "a report carries no cookie"; `guards.test.mjs` "only `errorReports.ts` names Sentry's address"; `requests.test.mjs` "no request for the collector's script starts before content is drawn, and the script comes from the site"; the page-load harness's time to content before and after, recorded in the build record | frontend, pages |
+| F13.6 | `errorReports.test.mjs` "an uncaught error and a status line each make one report, with the path and status"; "a second identical error the same day sends nothing; a sixth report in one page load sends nothing"; "a browser outside the share sends nothing"; "a report carries no cookie"; `guards.test.mjs` "only `errorReports.ts` names Sentry's address; only `utils.tsx` reads from The Blue Alliance"; `requests.test.mjs` "no request for the collector's script starts before content is drawn, and the script comes from the site"; the page-load harness's time to content before and after, recorded in the build record | frontend, pages |
 | F13.7, F13.8 | read back by the coordinator after the seeing ship: one test error from the server, the rig, a page and the proxy Worker, each found through Sentry's interface; recorded in the build record | — |
 | G1, G3 | `test_allowed_fallbacks.py`, `fallbacks.test.mjs` "no unlisted fallback"; "no stale entry"; "each kept entry's test and deciding section exist"; "counts equal their pins" | backend, frontend |
 | G2 | `test_declared_list.py` "every `for_each` file exists for every listed entity of the rehearsal" | backend |
@@ -576,7 +585,10 @@ owns the code it tests. U8 runs after U2 and U6 have merged, and owns then the f
   `write_past_icons`' silent return; the seed read's partial keep; the prune's skip; Noteworthy
   and Upcoming read from the tables.
 - Sentry: nothing reports to an outside service today. The server, the rig and the pages gain
-  reporting to Sentry, and the pages gain their one request that is not for a static file.
+  reporting to Sentry, and the pages gain a request to Sentry beside the robot photo they
+  already fetch from The Blue Alliance and its image host. The tenet's text gains the exception
+  for both, and `guards.test.mjs` keeps `errorReports.ts` the only code naming Sentry's
+  address, as it keeps `utils.tsx` the only code reading from The Blue Alliance.
 - Seeing: a killed cycle, a lost call from the gate or a stalled instance records nothing today,
   and caught failures live in module flags of one process (`SEED_INCOMPLETE`, `PUBLISH_SKIPPED`,
   `PARTIAL_SKIPPED`, `HOME_FILES_ERROR`, `LIVE_COPIES_ERROR`, `R2_MIRROR`,

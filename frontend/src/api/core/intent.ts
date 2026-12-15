@@ -66,11 +66,7 @@ export function makeIntentReads(deps: IntentDeps) {
   function fault(error: unknown) {
     if (warned) return;
     warned = true;
-    try {
-      deps.warn("Intent reads: unexpected error; intent reads may have stopped", error);
-    } catch (e) {
-      // Nothing more to report with.
-    }
+    deps.warn("Intent reads: unexpected error; intent reads may have stopped", error);
   }
 
   function saving(): boolean {
@@ -97,12 +93,8 @@ export function makeIntentReads(deps: IntentDeps) {
     return new Promise<T>((resolve, reject) => {
       const go = () => {
         inFlight += weight;
-        let p: Promise<T>;
-        try {
-          p = run();
-        } catch (e) {
-          p = Promise.reject(e);
-        }
+        // A throw in run() becomes this promise's rejection, passed on to the caller.
+        const p = new Promise<T>((done) => done(run()));
         p.then(resolve, reject).finally(() => {
           inFlight -= weight;
           drain();

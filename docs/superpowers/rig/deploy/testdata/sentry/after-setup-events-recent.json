@@ -1,0 +1,40 @@
+{
+ "body": {
+  "data": [],
+  "meta": {
+   "dataScanned": "full",
+   "dataset": "errors",
+   "datasetReason": "unchanged",
+   "fields": {
+    "count()": "integer",
+    "last_seen()": "date",
+    "project": "string",
+    "release": "string",
+    "title": "string"
+   },
+   "isMetricsData": false,
+   "isMetricsExtractedData": false,
+   "tips": {
+    "columns": null,
+    "query": null
+   },
+   "units": {
+    "count()": null,
+    "last_seen()": null,
+    "project": null,
+    "release": null,
+    "title": null
+   }
+  }
+ },
+ "headers": {
+  "content-length": "372",
+  "content-type": "application/json",
+  "link": "<https://sentry.io/api/0/organizations/christopher-hondl/events/?dataset=errors&field=title&field=project&field=release&field=last_seen%28%29&field=count%28%29&statsPeriod=60m&sort=-last_seen&per_page=100&cursor=0:0:1>; rel=\"previous\"; results=\"false\"; cursor=\"0:0:1\", <https://sentry.io/api/0/organizations/christopher-hondl/events/?dataset=errors&field=title&field=project&field=release&field=last_seen%28%29&field=count%28%29&statsPeriod=60m&sort=-last_seen&per_page=100&cursor=0:100:0>; rel=\"next\"; results=\"false\"; cursor=\"0:100:0\"",
+  "x-sentry-rate-limit-concurrentlimit": "15",
+  "x-sentry-rate-limit-limit": "30",
+  "x-sentry-rate-limit-remaining": "29"
+ },
+ "request": "GET /api/0/organizations/christopher-hondl/events/?dataset=errors&field=title&field=project&field=release&field=last_seen%28%29&field=count%28%29&statsPeriod=60m&sort=-last_seen&per_page=100",
+ "status": 200
+}

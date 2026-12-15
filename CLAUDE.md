@@ -22,20 +22,18 @@ a static export of `frontend/`, hosted by Cloudflare as the assets-only Worker
 `statbotics-site` at data-statbotics.popcornpenguins.com. The mirror's server
 is one backend Cloud Run service (`statbotics-api`), behind
 api-statbotics.popcornpenguins.com, which serves the API and runs the rebuild.
-The site's server, the old frontend Cloud Run service (`statbotics-web-pp`),
-keeps its last image, unused, as the way back (`make site-route-back`; see
-DEPLOY.md §10). The former domain
-statbotics.iterativerefinement.com 301s there since 2026-08-29;
-api-statbotics.iterativerefinement.com and
-blobs-statbotics.iterativerefinement.com stay up as legacy aliases of the same
-backend/bucket for API clients that may not follow redirects.
+The former domain statbotics.iterativerefinement.com 301s there since
+2026-08-29; api-statbotics.iterativerefinement.com stays up as a legacy alias
+of the same backend for API clients that may not follow redirects. The old
+frontend service and the two `blobs-statbotics` addresses serve no page; the
+decommissioning (DEPLOY.md §11) deletes them.
 **You are on `cph-staging` — the fork branch that runs production** (the mirror),
 and **all work happens on this branch by default. This is the primary checkout at
 the repository root.** The only exception is preparing a minimal PR back to the
 upstream maintainer, which happens on `cph-master` — checked out in the
 `.worktrees/cph-master` worktree, never here. For how and when the mirror
 recomputes EPA and re-ingests TBA data (the five-minute tick that probes while events are within their dates and
-hourly otherwise; the read-triggered ping is legacy),
+hourly otherwise; no page triggers a refresh),
 see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.md).
 
 > **STOP — before ANY deploy or data rebuild, you MUST read
@@ -52,13 +50,18 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 > changed" — `make ship` always builds the backend image, rolls the backend
 > service, and builds and uploads the static site. It needs `gcloud` auth and
 > `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` / `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID`
-> in the environment, and `make ship-check` runs after it. The component targets
+> in the environment, and the checks run inside `make ship`. The component targets
 > (`build-api`, `deploy-api`, …) are guarded and will refuse to run outside
 > `make ship`; a deliberate partial deploy requires an explicit
 > `ALLOW_PARTIAL=1` and a reason. Do not reason your way to a shortcut because
 > a rebuild looks redundant — that judgment call is exactly what this rule
 > removes. Rationale in DEPLOY.md §1.
 
+- **Whoever merges ships at once.** A pull request merged into `cph-staging` is
+  shipped by the one who merged it, with `make ship`, straight after the merge,
+  so production never sits behind the branch with a change nobody watched go
+  live. The weekly location workflow below is the one merge that waits for the
+  next ship.
 - **Typical workflow is autonomous:** build the feature, deploy it, and verify it
   in production **without asking the user for permission**. Shipping to the mirror
   is expected, not an escalation.
@@ -100,11 +103,91 @@ starts from it.
 - The public API is not a page and is outside the rule; it stays on the
   mirror's server, which also runs the rebuild.
 
+Outside the mirror, a page reaches only Sentry and The Blue Alliance:
+
+> **A page may send error reports to Sentry, and may fetch a team's robot photo from The
+> Blue Alliance and the image host it names. It sends nothing else to any outside
+> service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
+> sends error reports; it reads no data from Sentry, and before the page's content is drawn
+> it does nothing but keep an error for later. The robot photo helper (`frontend/src/utils.tsx`)
+> is the only code that reads from The Blue Alliance. A frontend test
+> (`frontend/tests/guards.test.mjs`) keeps each the only one.
+
 The guards: the declared list of prepared files
 (`backend/tests/data/prepared_files.json`, checked against real publishes by
 `backend/tests/test_rollover_rehearsal.py` and by the frontend's fetcher
-tests), the frontend import and `fetch(` guards, and the check at the end of
-a ship.
+tests), with its completeness per entity (an entry's `for_each` says the file
+exists for every listed team or event, checked by
+`backend/tests/test_declared_list.py`); the frontend import and `fetch(`
+guards; the allowed-fallbacks list and its two fallback guards (section
+[Fallbacks](#fallbacks)); and the checks inside `make ship`.
+
+## Fallbacks
+
+The one firm rule for every change:
+
+> **When something expected is absent, find out why and fix the writer.** Do not make
+> the reader cope: no catch that carries on, no default for data that should be there, no
+> second address. A degradation, keeping on in a reduced way when something is missing,
+> is the owner's decision, written in the design document. When a fix seems to need one,
+> stop, and ask the owner with the facts; do not ship it meanwhile. Every degradation the
+> code keeps is on the allowed-fallbacks list
+> (`backend/tests/data/allowed_fallbacks.json`), whose size a test pins.
+
+**The review lens**, in every build's review brief:
+
+> Does each change fix a cause or hide a symptom? For every new or changed catch,
+> default, retry, skip or second address, name what is absent or failing, why, and where
+> the failure stays visible: the status line, a failing check, the failure record or
+> Sentry. A change that makes a symptom disappear without fixing why it happened is a
+> finding.
+
+**The brief line**, in every agent brief:
+
+> When something expected is missing or failing, find out why and fix it where it is
+> written; never add a fallback, default, catch or second address to make the symptom go
+> away; a degradation is the owner's decision, not yours.
+
+**The fallback guards.** Two tests flag every site that could carry on when something is
+absent or failing, and fail on any flagged site the allowed-fallbacks list does not hold:
+
+- `backend/tests/test_allowed_fallbacks.py`, by Python's syntax tree: an exception handler
+  with no `raise` (or `sys.exit` with a message), and an environment read that cannot fail
+  (`os.environ.get`, `os.getenv`, `os.environ.setdefault`) outside `backend/src/settings.py`.
+  Its scope: `backend/src/**/*.py`, `backend/main.py`,
+  `docs/superpowers/rig/deploy/*.py`, `docs/superpowers/rig/smoke/**/*.py`,
+  `docs/superpowers/rig/verify/**/*.py`, `backend/scripts/make_location_tables.py` and
+  `backend/scripts/check_health.py` (test files left out).
+- `frontend/tests/fallbacks.test.mjs`, by TypeScript's syntax tree: a `catch` block with no
+  `throw` and a `.catch(` handler that does not throw inline, in `frontend/src/**`; `?? []`,
+  `|| []`, `?? {}`, `|| {}` and a ternary to `[]` or `{}`, in `frontend/src/api/**`; and
+  `process.env` read with a default, in `frontend/src/**`, `frontend/scripts/**` and
+  `frontend/*.js`, outside `frontend/next.config.js`.
+
+Three shapes are innocent and not flagged, each with a sample test in the Python guard: a
+named not-found exception turned into an absent value (`except NotFound: return None`), an
+HTTP error turned into its status in a rig script (`except HTTPError as e: return e.code`),
+and a bounded retry that raises after its last try (`for … in range(n)` with a `raise`
+after the loop). What no syntax rule sees (a plain `if x is None: continue`,
+`.get(key, default)`, a raise on one branch only, `contextlib.suppress`,
+`.then(ok, () => [])`, `|| true` in a Makefile, anything assembled at run time) is the
+review lens's to find.
+
+Each entry of the list is one line: `kept` (a designed degradation, with its condition,
+where it stays visible, its test and the design section that decided it), `baseline` (not
+yet classified; none is left after the one-address ship) or `unfixed` (M27's three
+frontend sites). A flagged site awaiting the owner's decision is `unfixed` too, named with
+its `condition` (what fails and what the visitor loses) and with `awaiting`, the link to its
+section of
+[the undecided degradations](docs/superpowers/plans/2026-12-15-no-fallbacks/undecided-degradations.md),
+which the guard checks; its behaviour stays as it is until the owner decides. None is
+awaiting since the owner kept the nine page sites on Tue 2026-12-15; the sites left
+undecided are ones the guards do not flag.
+A change that adds, removes or moves a flagged site updates its entries
+(a moved line changes its `snippet`, a renamed function its `function`) and the guard's
+`PINNED` counts. In a build of several units each unit edits only the entries of files it
+owns and reports its counts, and the coordinator sets `PINNED` and the list's `"round"` at
+each merge.
 
 ## Working Style
 

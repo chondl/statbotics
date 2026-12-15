@@ -1,0 +1,94 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": [
+   {
+    "created_on": "2026-08-28T21:10:27.117493Z",
+    "deployment_id": "",
+    "etag": "2dd02a66cac56dea034f761e2c4bf6b7e147cd448649ed91b5ce0c3c962c4cb4",
+    "handlers": [
+     "fetch"
+    ],
+    "has_assets": false,
+    "has_modules": true,
+    "id": "statbotics-blob-proxy",
+    "last_deployed_from": "api",
+    "logpush": false,
+    "modified_on": "2026-08-28T21:10:27.117493Z",
+    "routes": [
+     {
+      "id": "34260e0d9a5b41d8bca21d8d2a6022bb",
+      "pattern": "blobs-statbotics.popcornpenguins.com/*",
+      "request_limit_fail_open": false,
+      "script": "statbotics-blob-proxy"
+     }
+    ],
+    "tag": "83dbe556899c406c99489b3890c7d879",
+    "tags": null,
+    "tail_consumers": null,
+    "usage_model": "standard"
+   },
+   {
+    "created_on": "2026-08-28T21:10:25.705526Z",
+    "deployment_id": "",
+    "etag": "cf0a974dbdadd82208fe642439894de6ea258be94cbd4d06bb158289167ce80d",
+    "handlers": [
+     "fetch"
+    ],
+    "has_assets": false,
+    "has_modules": true,
+    "id": "statbotics-proxy",
+    "last_deployed_from": "api",
+    "logpush": false,
+    "modified_on": "2026-08-28T21:10:25.705526Z",
+    "routes": [
+     {
+      "id": "6c31208fcc3f4934a784349b377f8726",
+      "pattern": "api-statbotics.popcornpenguins.com/*",
+      "request_limit_fail_open": false,
+      "script": "statbotics-proxy"
+     }
+    ],
+    "tag": "9d0a313260064d8296f9bfe80994e9fb",
+    "tags": null,
+    "tail_consumers": null,
+    "usage_model": "standard"
+   },
+   {
+    "compatibility_date": "2026-12-01",
+    "created_on": "2026-12-11T10:29:05.676898Z",
+    "deployment_id": "",
+    "etag": "",
+    "handlers": [
+     "fetch"
+    ],
+    "has_assets": true,
+    "has_modules": false,
+    "id": "statbotics-site",
+    "last_deployed_from": "",
+    "logpush": false,
+    "modified_on": "2026-12-12T17:44:11.889481Z",
+    "routes": [
+     {
+      "id": "f84bcbe87f5749a880d2ff2afce45e8a",
+      "pattern": "statbotics.popcornpenguins.com/*",
+      "request_limit_fail_open": false,
+      "script": "statbotics-site"
+     }
+    ],
+    "tag": "3564b6e83a784c8088d87bc9287048ab",
+    "tags": [],
+    "tail_consumers": null,
+    "usage_model": "standard"
+   }
+  ],
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/workers/scripts",
+ "status": 200
+}

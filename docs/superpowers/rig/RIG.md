@@ -28,8 +28,8 @@ tracked files are modified in any worktree.
 | API/site server | uvicorn `main:app` | http://127.0.0.1:8000 |
 | Data server (ETL) | uvicorn `main:app` | http://127.0.0.1:8001 |
 
-Bucket name is `site_dev_v1` because the app is run non-PROD
-(`src/google/storage.py`: `BUCKET_NAME = "site_v1" if PROD else "site_dev_v1"`).
+Bucket name is `site_dev_v1` because the app runs with `PROD=False`, where
+`src/settings.py` gives `GCS_BUCKET` its local default.
 
 ### Environment (rig.env)
 
@@ -42,9 +42,10 @@ export PYTHONPATH=/Users/chondl/learn/statbotics/backend
 
 It sets `STORAGE_EMULATOR_HOST=http://localhost:4443` (google-cloud-storage 3.1.0
 honors this — `storage.Client()` auto-uses anonymous creds and hits the emulator,
-verified) plus a dummy `GOOGLE_CLOUD_PROJECT`. **PROD is intentionally unset**
-so the app uses the `site_dev_v1` bucket (`src/google/storage.py`) rather than
-the production one. Db-less needs no flag — there is no database code left to
+verified) plus a dummy `GOOGLE_CLOUD_PROJECT`, and `PROD=False`, so the app
+uses the `site_dev_v1` bucket (the local default in `src/settings.py`) rather
+than the production one. `PROD` must be exactly `True` or `False`: unset, the
+backend refuses to start. Db-less needs no flag — there is no database code left to
 switch on.
 
 ### TBA API key
@@ -142,7 +143,7 @@ Before-numbers are measured production cycles from 2026-07-20/21 pre-change.
 
 | Cycle | Before | After | Dominant steps after |
 |-------|--------|-------|----------------------|
-| Probe, no new data (cron/ping) | seconds, no pipeline | unchanged | a few conditional GETs |
+| Probe, no new data (the tick) | seconds, no pipeline | unchanged | a few conditional GETs |
 | Fresh-data partial cycle | ~2m10s | **~70 s** | TBA ~29 s (in-window etag checks + daily tier), EPA ~19 s |
 | Full current-year reset (`reset_curr_year`) | ~6m32s (Jul 17) | **~2m07s cold container / archive-warm TBA ~19-42 s** | TBA revalidation, EPA ~18 s, Write Storage ~40 s |
 | Historical-year job (`reprocess-year`) | ~17 min (DB mode) | ~5m09s for the year itself (cold TBA 3m00) + chained curr-year render | TBA cold fetch; no DB writes |
@@ -162,34 +163,26 @@ sizing uses THESE numbers.
 points it at any environment; non-zero exit on any failure.
 
 ```bash
-python3 /Users/chondl/learn/statbotics/docs/superpowers/rig/smoke/smoke.py \
-  --base-url http://127.0.0.1:8000 --data-url http://127.0.0.1:8001 \
-  --gcs http://localhost:4443 --bucket site_dev_v1 --year 2026 [--run-update]
+python3 docs/superpowers/rig/smoke/smoke.py \
+  --base-url https://api-statbotics.popcornpenguins.com \
+  --data-url https://data-statbotics.popcornpenguins.com \
+  [--year 2027] [--run-update]
 ```
 
-(All flags default to the values above, so bare `python3 smoke.py` works.)
+`--base-url` (the server) and `--data-url` (the data address the pages read) are
+required; `--year` defaults to `CURR_YEAR`. `make smoke` runs it inside `make ship`.
 
 Checks: (1) liveness `/` + `/info`; (2) API reads `/v3/team/254` (team==254 + EPA
-fields), `/v3/site/team_years/{year}` non-empty — served by DuckDB over Parquet;
-(3) blob reads `teams/all`,
-`team_years/{year}`, one discovered `event/{key}` — fetched, zlib-decompressed,
-parsed, non-trivial; (4) consistency probe — a sampled team's EPA in an
-`event/{key}` blob equals the same team_event EPA from the site API
-(and `team_years` blob == API) within 0.5 pt; (5) `--run-update` triggers a cycle
-on the data server and asserts the publish landed via EITHER path:
-
-- **legacy**: `team_years/{year}` blob generation advanced, OR
-- **manifest**: `manifest.json` exists and advanced (object generation changed,
-  its bytes changed, or it appeared for the first time).
-
-The manifest path exists because Track 2's copy-on-write publishing
-intentionally stops re-uploading unchanged blobs each cycle — only the manifest
-advances, and check 5 must not fail on that. Both branches are verified: the
-legacy branch via live cycles, the manifest branch via fake-gcs object
-simulation (generation + content change detection; first appearance counts as
-an advance). Still stdlib-only and fully env-parametrized.
-
-Current result against the rig: **10/10 pass** (incl. `--run-update`).
+fields) and `/v3/team_years?year=Y` non-empty, served by DuckDB over Parquet;
+(3) file reads at the data address: the index `manifest.bin`, `teams/all`,
+`team_years/{year}` and one `event/{key}`, each resolved through the index as the
+pages resolve it (a live year by the index's `blobs`, any other year under its
+year epoch `hist/{e}/`), zlib-decompressed and parsed; a path the index lacks or a
+file that does not answer fails; (4) consistency probe: a sampled team's EPA in
+the `event/{key}` file equals `/v3/team_events?event=KEY`, and `team_years/{year}`
+equals `/v3/team_years?year=Y`, within 0.5 pt; (5) `--run-update` calls
+`GET /v3/data/update_curr_year` on the server and asserts the index changed. It
+reads no page route of the server and no copy in Google's storage.
 
 **Consistency-probe note (important for Track 1).** The literal repro in spec
 2.4.1 — "for an upcoming event with no matches, event EPA == year EPA" — cannot
@@ -237,7 +230,8 @@ Verified Fri 2026-12-11 on an aarch64 Linux container without docker:
   `fake-gcs-server -scheme http -port 4443 -public-host localhost:4443 -backend filesystem -filesystem-root <dir>`,
   then create the bucket with the `curl -X POST …/storage/v1/b?project=test` line from `start.sh`.
   The filesystem backend keeps the bucket across restarts.
-- **Unset `GCS_BUCKET` (and `PROD`, `R2_*`) before every rig command.** The container's
+- **Unset `GCS_BUCKET` (and `R2_*`) before every rig command, and keep `PROD=False`
+  from `rig.env`.** The container's
   environment sets `GCS_BUCKET=statbotics-staging-site`, which overrides `site_dev_v1`:
   with `STORAGE_EMULATOR_HOST` set the reads go to the emulator's (missing) bucket of
   that name, so the API answers 500 and empty lists rather than touching production.

@@ -45,6 +45,7 @@ Next.js 13 (Pages Router), TypeScript, Tailwind CSS, DaisyUI, Nivo/Highcharts (c
   - `intentReads.ts` — intent reads: the document's listeners for links the visitor is about to follow (see "Intent reads").
   - `teams.tsx`, `events.tsx`, `matches.tsx`, `team.tsx`, `event.tsx`, `match.tsx`, `header.tsx` — Entity-specific fetchers.
   - `serverExceptions.ts` — the only two reads that reach the server (see the tenet).
+  - `errorReports.ts` — the page collector, the only code that sends error reports (see "Error reports").
 
 - **`src/layouts/`** — `siteLayout.tsx` (main nav/footer wrapper), `blogLayout.tsx`.
 
@@ -86,6 +87,49 @@ parts, requests inside a library. The check at the end of a ship sees those. `te
 reads every file in the declared list `backend/tests/data/prepared_files.json` from a fake
 bucket that throws on any other origin; a page reading a new file adds it to that list.
 
+## Error reports
+
+Outside the static files, a page may send error reports to Sentry and fetch a team's robot
+photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`); it sends nothing
+else to any outside service. `tests/guards.test.mjs` keeps `src/api/errorReports.ts` the
+only file naming Sentry's address or library and `src/utils.tsx` the only one naming The
+Blue Alliance's API.
+
+The page collector (`src/api/errorReports.ts`) reports an error the page's code did not
+catch and every status line a page shows (`DataStatus` calls `reportStatusLine` with the
+file's path and the answer's status, `httpStatus` on `missing`, which the reader sets).
+A status line drawn elsewhere reports the same way: pass the read's own result to
+`DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file
+and status from `liveStatusLine`). An error a part of a page catches and replaces with its
+status line (the home page's `Contain`) goes through `reportCaughtError`, under the same
+limits.
+Before content is drawn only the keeper runs: an inline script of at most 400 bytes in every
+page's head (`_document.tsx`) that pushes uncaught errors to `window.__statbotics_errors`.
+`_app.tsx` starts the collector after the load event, once the page's first reads are done
+(`afterFirstReads` in `storage.tsx`), at an idle moment; only then is Sentry's library loaded,
+as a chunk of the site. Limits: a browser reports when its draw (kept in localStorage) is
+below `SENTRY_REPORT_SHARE`; one report per distinct error per UTC day; at most 5 per page
+load. No visitor, cookie or header is sent; the page goes by its path and query string (the
+site's query strings name the data shown and carry nothing personal), never its fragment.
+With `SENTRY_DSN` empty (a local build) nothing is loaded or sent. The page suite's fake
+Sentry (`tests/pages/fakeSentry.mjs`, port 6245) receives the test export's reports.
+
+What a report says follows the report rule
+([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)),
+so that Sentry's mail alone says what went wrong and where:
+
+| Report | Title (the issue's) | Tags | Fingerprint |
+|---|---|---|---|
+| status line | `Page could not load its data: event/2018casj answered 404` (`got no answer` for `network`); the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`) | `["status-line", subject, status]`: the page is left out, so one missing file stays one issue whatever page or query string shows it |
+| error not caught, or caught by `Contain` | the error's type and message, with its own stack trace | `part` `pages`, `kind` `uncaught-error` or `caught-error`, `page` | Sentry's own |
+
+Sentry's library 11 attaches a synthetic stack trace to every message by default, and
+Sentry then titles the issue by the stack's top function (the first status-line issue was
+titled `send`): the collector sets `attachStacktrace: false`. A read the browser abandoned
+because the page was being left (the browser cancels the page's fetches after `pagehide`,
+and the reader sees a rejected fetch as no answer, `network`) is not reported; a page the
+browser keeps and shows again (`pageshow`) reports as before.
+
 ## Data Flow
 
 Pages fetch data via `src/api/` functions, which return a `Fetched<T>`
@@ -104,7 +148,9 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
 - A file's **unsettled windows** say when its data can change. An event file's window is
   its own dates, from 14 h before its start date to 84 h after its end date (UTC); a
   missing or malformed date counts as fresh. The current season's top-100 file, season
-  list, season parts and the two home files hold their windows in an `unsettled` field.
+  list, season parts and the two home files hold their windows in an `unsettled` field;
+  one without it is missing data (`LACKS_WINDOWS` in `store.ts`), neither stored nor
+  drawn, and so is a season's event list without its `events`.
   `team/{n}` takes its season part's windows on the current-season team page and is
   settled everywhere else. A season's event list `events/{year}` takes the merged windows
   of the events it holds (`seasonWindows`). Upcoming Matches and the current season's
@@ -155,7 +201,12 @@ The order of one read:
 
    A network answer reaches the page at once; the store record and the hint are written
    without being awaited. When the data address cannot be read, a stored copy of any age
-   is served; otherwise the result is `missing`.
+   is served with its time (`storedAt`), and the page shows "Could not update this page's
+   data. Showing a copy from …" where the status line would be
+   (`src/api/storedCopies.ts`, `src/components/StoredCopyNotice.tsx`); otherwise the
+   result is `missing`. An index without `hist_epoch` gives a past season no address:
+   `missing`. Search, Compare and the line charts read `Fetched` results and show the
+   status line, never an empty list.
 
 A **live year** is the current season, or the trailing season before Dec 28 00:00
 America/Los_Angeles (the backend's rule in `backend/src/data/trailing.py`). A **hint** is a
@@ -247,16 +298,20 @@ The site is a static export: `yarn export` (`NODE_ENV=production next build`, th
 The mirror's site ships only through `make ship`
 ([DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md) §1 and §10), which runs the
 export and uploads `out/` to the Worker `statbotics-site`; never `wrangler deploy`
-by hand. There is no `next start` server in production: `yarn start` and the
-`Dockerfile` (a `next start` image) are what the site's server, the old frontend
-Cloud Run service kept only as the way back, was built from, and they no longer
-work with `output: "export"`.
+by hand. There is no server for the site: no `start` script, no `Dockerfile`.
 
 ## Environment
 
-- `BUCKET_URL` (build setting) is the prepared files' address, by default
-  `https://data-statbotics.popcornpenguins.com`. `BACKEND_URL` is the mirror's server,
-  used only by the two exceptions and the API reference page.
+- The export refuses to build, naming each missing or invalid one, without its six build
+  settings (`next.config.js`): `PROD` (`True` or `False`), `BACKEND_URL`, `BUCKET_URL`,
+  `RELEASE_COMMIT` (40 hex), `SENTRY_DSN` (the pages project's address) and
+  `SENTRY_REPORT_SHARE` (0 to 1). `make ship` gives all six; `src/constants.tsx` exports
+  them with no default. Outside the export (`yarn dev`, lint) `next.config.js` gives local
+  values: the real data address, the server at `127.0.0.1:8000`, no error reports.
+- `BUCKET_URL` is the prepared files' address. `BACKEND_URL` is the mirror's server, used
+  only by the two exceptions and the API reference page.
+- Every page's footer ends with `Release` and the commit's first 12 characters, and its
+  HTML carries `<meta name="statbotics-release">` with the whole commit.
 - The repository's address is `REPO_URL` in `src/constants.tsx`, used by the source and
   issues links.
 

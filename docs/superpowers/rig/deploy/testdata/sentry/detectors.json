@@ -1,0 +1,39 @@
+{
+ "body": [
+  {
+   "alertRuleId": null,
+   "conditionGroup": null,
+   "config": {
+    "organizationId": 1000000000000001
+   },
+   "createdBy": null,
+   "dataSources": null,
+   "dateCreated": "2026-12-14T23:09:35.032567Z",
+   "dateUpdated": "2026-12-14T23:09:35.032549Z",
+   "description": null,
+   "enabled": true,
+   "id": "11274821",
+   "latestGroup": null,
+   "name": "Issue Stream: All Projects",
+   "owner": null,
+   "projectId": null,
+   "ruleId": null,
+   "type": "issue_stream",
+   "workflowIds": [
+    "6512584"
+   ]
+  }
+ ],
+ "headers": {
+  "content-length": "410",
+  "content-type": "application/json",
+  "link": "<https://us.sentry.io/api/0/organizations/christopher-hondl/detectors/?&cursor=100:-1:1>; rel=\"previous\"; results=\"false\"; cursor=\"100:-1:1\", <https://us.sentry.io/api/0/organizations/christopher-hondl/detectors/?&cursor=100:1:0>; rel=\"next\"; results=\"false\"; cursor=\"100:1:0\"",
+  "x-hits": "1",
+  "x-max-hits": "1000",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "38"
+ },
+ "request": "GET /api/0/organizations/christopher-hondl/detectors/",
+ "status": 200
+}

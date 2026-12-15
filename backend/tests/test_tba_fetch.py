@@ -1,18 +1,31 @@
-"""Fetch-layer hygiene tests (TBA cache design §3 items 1, 2, 4, 5).
+"""Fetch-layer hygiene tests (TBA cache design §3 items 1, 2, 4, 5), and
+TBA's answers read for what they say (requirements F2.1 to F2.3, F5.5).
 
 Covers: per-request conditional headers, the check_year_partial alliances
-ETag lookup, the TBA_CACHE_DIR env var, and dump_cache OSError logging.
+ETag lookup, the TBA_CACHE_DIR env var, dump_cache OSError logging, each
+kind of answer, and what an outage, a refusal or an unreadable ranking row
+does to a cycle and to the viability probe.
 """
 
 import importlib
+import json
+import re
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
+import requests
 
 import src.data.tba as data_tba
 import src.tba.main as tba_main
+import src.tba.read_tba as read_tba
+from src import failures
+from src.data.utils import create_objs
 from src.db.models import ETag
 from src.tba.utils import dump_cache
 from src.types.enums import EventStatus
+from tests.fake_tba import FakeTBA, load, rec, response
 
 
 class FakeResponse:
@@ -20,6 +33,7 @@ class FakeResponse:
         self.status_code = status_code
         self._json = json_data
         self.headers = headers or {}
+        self.content = json.dumps(json_data).encode()
 
     def json(self):
         return self._json
@@ -169,3 +183,293 @@ def test_dump_cache_logs_oserror(tmp_path, capsys):
 
     out = capsys.readouterr().out
     assert bad_path in out
+
+
+"""
+5. Each answer read for what it says (F2)
+"""
+
+
+@pytest.mark.parametrize(
+    "status, fault",
+    [
+        (500, "TBAUnavailable"),
+        (503, "TBAUnavailable"),
+        (429, "TBALimited"),
+        (401, "TBARejected"),
+        (403, "TBARejected"),
+        (400, "TBAUnreadable"),
+        (302, "TBAUnreadable"),
+    ],
+)
+def test_each_answer_is_read_for_what_it_says(status, fault):
+    # By name: test_cache_dir_env_var_honored reloads the module.
+    with pytest.raises(getattr(tba_main, fault)):
+        tba_main.read_answer("events/2027", response(status, b"{}"))
+
+
+def test_data_a_304_and_no_such_thing_are_answers():
+    ok = response(200, b"[1]", {"ETag": 'W/"a"'})
+    assert tba_main.read_answer("events/2027", ok) == ([1], 'W/"a"')
+    assert tba_main.read_answer("events/2027", response(304), 'W/"a"') == (True, 'W/"a"')
+    assert tba_main.read_answer("events/2027", response(404)) == (False, None)
+    with pytest.raises(tba_main.TBAUnreadable):
+        tba_main.read_answer("events/2027", response(200, b"<html>"))
+
+
+def test_a_request_with_no_answer_is_an_outage(monkeypatch):
+    class Silent:
+        headers: dict = {}
+
+        def get(self, url, headers=None, timeout=None):
+            assert timeout == tba_main.TIMEOUT_S
+            raise requests.Timeout("read timed out")
+
+    monkeypatch.setattr(tba_main, "session", Silent())
+    with pytest.raises(tba_main.TBAUnavailable):
+        tba_main._get_tba("events/2027")
+
+
+def test_a_reader_finds_the_run_open_on_its_thread_and_none_outside_one(failures_seen):
+    """The seam between the TBA readers and the failure record: ``open_run``
+    asks ``failures.in_run()``; ``failures.current()`` raises outside a run."""
+    with pytest.raises(RuntimeError):
+        failures.current()
+    assert tba_main.open_run() is None
+    with failures.run("job-team-refresh") as run:
+        assert tba_main.open_run() is run
+        tba_main.clear_unreadable("2027casf")
+    assert ("job-team-refresh", "clear", "tba-unreadable", "2027casf") in failures_seen
+
+
+def test_no_tba_key_in_the_backend_s_source():
+    src = Path(__file__).resolve().parents[1] / "src"
+    literal = re.compile(r"""["'][A-Za-z0-9]{64}["']""")
+    found = [
+        str(p.relative_to(src))
+        for p in src.rglob("*.py")
+        if literal.search(p.read_text(encoding="utf-8"))
+    ]
+    assert found == []
+
+
+"""
+6. What an outage, a refusal or an unreadable row does to a cycle
+"""
+
+ISIOS_LIVE = datetime(2026, 12, 8, 1, 30)
+RANKINGS = "event/2026isios/rankings"
+
+
+def _freeze(monkeypatch, when):
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return when
+
+    monkeypatch.setattr(read_tba, "datetime", Frozen)
+    monkeypatch.setattr(data_tba, "datetime", Frozen)
+
+
+@pytest.fixture
+def isios(monkeypatch, tmp_path, trailing_open):
+    """2026isios during its qualifications, read by partial cycles."""
+    _freeze(monkeypatch, ISIOS_LIVE)
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    fake.answer("events/2026", [e for e in load("events/2026") if e["key"] == "2026isios"])
+    quals = rec("2026isios", "matches-simple-20261208T011101")
+    teams = sorted({t for m in quals for s in ("red", "blue") for t in m["alliances"][s]["team_keys"]})
+    fake.answer("event/2026isios/teams/simple", [{"key": t} for t in teams])
+    fake.answer("event/2026isios/matches", quals)
+    fake.answer(RANKINGS, rec("2026isios", "rankings-20261208T012324"))
+    fake.answer("event/2026isios/alliances", None)
+    return fake
+
+
+def _cycle(objs, teams):
+    with failures.run("cycle-current", long=True) as run:
+        new_teams, objs = data_tba.process_year(2026, teams, objs, partial=True, cache=False)
+    teams.extend(new_teams)
+    return objs, run
+
+
+def _ranks(objs):
+    return {te.team: te.rank for te in objs[3].values() if te.event == "2026isios"}
+
+
+def test_an_outage_keeps_the_stored_rankings(isios, failures_seen):
+    teams: list = []
+    objs, _ = _cycle(create_objs(2026), teams)
+    before = _ranks(objs)
+    assert before and all(r is not None for r in before.values())
+
+    isios.status(RANKINGS, 503)
+    objs, run = _cycle(objs, teams)
+    assert _ranks(objs) == before
+    assert ("cycle-current", "note", "tba-unavailable", "2026isios") in failures_seen
+    assert run.failed is False
+
+    isios.timeout(RANKINGS)
+    objs, _ = _cycle(objs, teams)
+    assert _ranks(objs) == before
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_a_401_or_403_is_tba_rejected(isios, failures_seen, code):
+    teams: list = []
+    objs, _ = _cycle(create_objs(2026), teams)
+    before = (dict(objs[2]), _ranks(objs))
+
+    for path in ("events/2026", "event/2026isios/matches", RANKINGS, "event/2026isios/alliances"):
+        isios.status(path, code)
+    objs, run = _cycle(objs, teams)
+    assert run.failed is True
+    assert ("cycle-current", "fail", "tba-rejected", None) in failures_seen
+    assert (dict(objs[2]), _ranks(objs)) == before  # nothing dropped
+
+
+def _held_state(objs):
+    """What a cycle keeps of 2026isios: its status and alliances, its
+    matches and its ranks."""
+    event = objs[2]["2026isios"]
+    return (event.status, event.alliances, sorted(objs[4]), _ranks(objs))
+
+
+ISIOS_HELD = ("events/2026", "event/2026isios/matches", RANKINGS, "event/2026isios/alliances")
+
+
+def test_a_404_for_a_held_path_keeps_what_is_stored_at_the_tick(isios, failures_seen):
+    """The owner's decision (Tue 2026-12-15): no error answer from TBA
+    removes stored or published data. A 404 for a path the mirror holds is
+    a failure naming the path (tba-gone); the partial cycle keeps all it has."""
+    teams: list = []
+    objs, _ = _cycle(create_objs(2026), teams)
+    before = _held_state(objs)
+    assert before[2] and before[3]
+
+    for path in ISIOS_HELD:
+        isios.status(path, 404)
+    objs, run = _cycle(objs, teams)
+    assert _held_state(objs) == before
+    assert run.failed is True
+    for path in ISIOS_HELD:
+        assert ("cycle-current", "fail", "tba-gone", path) in failures_seen
+
+    # TBA answering the path again clears its failure.
+    failures_seen.clear()
+    isios.answer("event/2026isios/matches", rec("2026isios", "matches-simple-20261208T011101"))
+    _cycle(objs, teams)
+    assert ("cycle-current", "clear", "tba-gone", "event/2026isios/matches") in failures_seen
+
+
+def test_a_404_for_a_held_path_keeps_what_is_stored_in_a_full_cycle(isios, failures_seen):
+    """A full cycle builds from TBA's answers: a 404 for a held path builds
+    from the stored answer, so the event keeps its matches."""
+    with failures.run("cycle-current", long=True):
+        _, first = data_tba.process_year(2026, [], create_objs(2026), partial=False, cache=False)
+    before = _held_state(first)
+    assert before[2]
+
+    isios.status("event/2026isios/matches", 404)
+    with failures.run("cycle-current", long=True) as run:
+        _, again = data_tba.process_year(2026, [], create_objs(2026), partial=False, cache=False)
+    assert _held_state(again) == before
+    assert run.failed is True
+    assert ("cycle-current", "fail", "tba-gone", "event/2026isios/matches") in failures_seen
+
+
+def test_a_first_404_for_something_never_held_is_no_such_thing(monkeypatch, tmp_path, failures_seen):
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    with failures.run("tick") as run:
+        assert read_tba.get_event_alliances("2026nothere", cache=False) == (True, None)
+        assert read_tba.get_event_rankings("2026nothere", cache=False) == ({}, None)
+    assert fake.paths() == ["event/2026nothere/alliances", "event/2026nothere/rankings"]
+    assert run.failed is False
+
+
+TEAM_PAGE = [
+    {"key": "frc254", "nickname": "The Cheesy Poofs", "rookie_year": 1999,
+     "country": "USA", "state_prov": "California", "city": "San Jose", "postal_code": "95126"},
+]
+
+
+@pytest.fixture
+def team_pages(monkeypatch, tmp_path):
+    """TBA's team list as the team refresh reads it: one page, then 404s
+    (synthesised; the page's fields as TBA's /teams/{page} gives them)."""
+    import src.tba.cache as tba_cache
+
+    monkeypatch.setattr(tba_cache, "_download_archive", lambda name: None)
+    monkeypatch.setattr(tba_cache, "_upload_archive", lambda name, data: None)
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    fake.answer("teams/0", TEAM_PAGE)
+    return fake
+
+
+def test_the_team_refresh_keeps_a_held_page_tba_no_longer_has(team_pages, failures_seen):
+    with failures.run("job-team-refresh"):
+        first = [t.team for t in data_tba.load_teams(cache=False)]
+    assert first == [254]
+
+    team_pages.status("teams/0", 404)
+    with failures.run("job-team-refresh") as run:
+        assert [t.team for t in data_tba.load_teams(cache=False)] == first
+    assert run.failed is True
+    assert ("job-team-refresh", "fail", "tba-gone", "teams/0") in failures_seen
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_a_refused_key_fails_the_team_refresh_as_tba_rejected(team_pages, failures_seen, code):
+    import src.data.main as data_main
+
+    team_pages.status("teams/0", code)
+    with pytest.raises(tba_main.TBARejected):
+        with failures.run("job-team-refresh"):
+            data_main._refresh_teams_held()
+    assert ("job-team-refresh", "fail", "tba-rejected", None) in failures_seen
+
+
+def test_an_unidentifiable_ranking_row_is_a_failure(isios, failures_seen, private):
+    answer = rec("2026isios", "rankings-20261208T012324")
+    answer["rankings"][3]["team_key"] = "frc??"
+    del answer["rankings"][5]["team_key"]
+    isios.answer(RANKINGS, answer)
+    teams: list = []
+    objs, run = _cycle(create_objs(2026), teams)
+
+    ranks = _ranks(objs)
+    good = [r for i, r in enumerate(answer["rankings"]) if i not in (3, 5)]
+    assert all(ranks[int(r["team_key"][3:])] == r["rank"] for r in good)
+    assert ("cycle-current", "fail", "tba-unreadable", "2026isios") in failures_seen
+    assert run.failed is True
+    assert [k for k, _ in private.list("evidence/tba/") if "/event/2026isios/rankings." in k]
+
+
+def test_an_outage_leaves_the_viability_probe_without_a_result(
+    monkeypatch, tmp_path, failures_seen
+):
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    fake.timeout("event/2026wvx/teams/simple")
+    with failures.run("tick"):
+        assert read_tba.probe_offseason_event("2026wvx") is None
+    assert ("tick", "note", "tba-unavailable", "2026wvx") in failures_seen
+
+    # The gate takes no result as no change: it neither fires nor drops it.
+    today = datetime.now()
+    candidate = {
+        "key": "2026wvx",
+        "start_date": today.strftime("%Y-%m-%d"),
+        "end_date": (today + timedelta(days=1)).strftime("%Y-%m-%d"),
+    }
+    monkeypatch.setattr(data_tba, "get_events_tba", lambda year, etag=None, cache=True: ([], etag))
+    monkeypatch.setattr(data_tba, "get_raw_offseason_events_tba", lambda year: [candidate])
+    fake.status("event/2026wvx/teams/simple", 429)
+    with failures.run("tick"):
+        assert data_tba.check_year_partial(2026, [], []) is False
+    assert ("tick", "note", "tba-limited", "2026wvx") in failures_seen
+
+    # An unreadable answer leaves the event unjudged too, as a failure.
+    fake.status("event/2026wvx/teams/simple", 418, b'{"x": 1}')
+    with failures.run("tick") as run:
+        assert read_tba.probe_offseason_event("2026wvx") is None
+    assert run.failed is True

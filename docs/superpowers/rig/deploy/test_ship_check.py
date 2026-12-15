@@ -2,8 +2,12 @@
 import json
 import unittest
 import zlib
+from pathlib import Path
+from unittest import mock
 
+import r2_api
 import ship_check as sc
+import test_fakes
 
 SITE = "https://site.test"
 HTML_CC = "public, max-age=14400"
@@ -137,6 +141,168 @@ class InactiveTeam(unittest.TestCase):
         team, problem = sc.inactive_team(lambda url: (404, b""), DATA, CURR)
         self.assertIsNone(team)
         self.assertIn("manifest", problem)
+
+
+TESTDATA = Path(__file__).parent / "testdata" / "r2"
+SITE_HOST = "statbotics.popcornpenguins.com"
+DATA_HOST = "data-statbotics.popcornpenguins.com"
+
+# The fake Cloudflare interface answers `GET /accounts/{account}/workers/scripts` with
+# the recorded answer. SEEN: testdata/r2/workers-scripts.json, the calibration of
+# Tue 12-15 (each script with its routes, `has_modules` false for the assets-only site).
+# BELIEVED: a script's `routes` lists every route that names it, in every zone.
+
+
+class Answer:
+    def __init__(self, body):
+        self.body = json.dumps(body).encode()
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def scripts_answer():
+    return json.loads((TESTDATA / "workers-scripts.json").read_text())["body"]
+
+
+def opener_for(body):
+    asked = []
+
+    def opener(req, timeout=None):
+        asked.append(req)
+        return Answer(body)
+    return opener, asked
+
+
+class WorkerRule(unittest.TestCase):
+    def test_the_worker_rule_reads_the_configuration_with_no_wait(self):
+        opener, asked = opener_for(scripts_answer())
+        with mock.patch.object(sc.time, "sleep", side_effect=AssertionError("waited")):
+            problems = sc.worker_rule(SITE_HOST, DATA_HOST, "statbotics-site", token="t", account="acc",
+                                      opener=opener)
+        self.assertEqual(problems, [])
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[0].full_url, "https://api.cloudflare.com/client/v4/accounts/acc/workers/scripts")
+        self.assertEqual(asked[0].get_method(), "GET")
+
+    def test_a_route_on_the_site_or_data_host_naming_another_worker_fails(self):
+        body = scripts_answer()
+        proxy = next(s for s in body["result"] if s["id"] == "statbotics-proxy")
+        proxy["routes"].append({"id": "x", "pattern": f"{DATA_HOST}/*", "script": "statbotics-proxy"})
+        blob = next(s for s in body["result"] if s["id"] == "statbotics-blob-proxy")
+        blob["routes"].append({"id": "y", "pattern": f"{SITE_HOST}/team/*", "script": "statbotics-blob-proxy"})
+        problems = sc.worker_problems(body["result"], SITE_HOST, DATA_HOST, "statbotics-site")
+        self.assertEqual(len(problems), 2, problems)
+        self.assertTrue(any(DATA_HOST in p and "statbotics-proxy" in p for p in problems))
+        self.assertTrue(any(SITE_HOST in p and "statbotics-blob-proxy" in p for p in problems))
+
+    def test_a_script_on_the_site_worker_fails(self):
+        body = scripts_answer()
+        site = next(s for s in body["result"] if s["id"] == "statbotics-site")
+        site["has_modules"] = True
+        problems = sc.worker_problems(body["result"], SITE_HOST, DATA_HOST, "statbotics-site")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("runs a script", problems[0])
+
+    def test_a_missing_site_worker_fails(self):
+        body = scripts_answer()
+        body["result"] = [s for s in body["result"] if s["id"] != "statbotics-site"]
+        problems = sc.worker_problems(body["result"], SITE_HOST, DATA_HOST, "statbotics-site")
+        self.assertTrue(any("no Worker statbotics-site" in p for p in problems), problems)
+
+    def test_an_answer_cloudflare_refuses_fails(self):
+        opener, _ = opener_for({"success": False, "errors": [{"code": 10000, "message": "Authentication error"}],
+                                "result": None})
+        problems = sc.worker_rule(SITE_HOST, DATA_HOST, "statbotics-site", token="t", account="acc",
+                                  opener=opener)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("Authentication error", problems[0])
+
+    def test_a_missing_token_fails_naming_it(self):
+        with mock.patch.dict(sc.os.environ, {"POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID": "acc"}, clear=True):
+            with self.assertRaises(SystemExit) as e:
+                sc.cloudflare_env()
+        self.assertIn("POPCORNPENGUINS_CLOUDFLARE_API_TOKEN", str(e.exception))
+
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+OTHER = "fedcba9876543210fedcba9876543210fedcba98"
+API_HOST = "api.test"
+
+
+def release_site(page_commit=COMMIT, server_commit=COMMIT):
+    meta = f'<meta name="statbotics-release" content="{page_commit}"/>' if page_commit else ""
+    answers = {
+        f"{SITE}/": (200, {}, f"<html><head>{meta}</head></html>"),
+        f"https://{API_HOST}/info": (200, {}, json.dumps({"RELEASE_COMMIT": server_commit})),
+    }
+    return lambda url: answers.get(url, (404, {}, ""))
+
+
+class Commit(unittest.TestCase):
+    def test_a_server_and_page_naming_the_commit_pass(self):
+        out = []
+        self.assertEqual(sc.commit_problems(release_site(), SITE, API_HOST, COMMIT, say=out.append), [])
+        self.assertEqual(out, [f"commit: {COMMIT[:12]} on the server and the pages"])
+
+    def test_a_server_or_page_naming_another_commit_fails_the_check(self):
+        problems = sc.commit_problems(release_site(server_commit=OTHER), SITE, API_HOST, COMMIT, say=lambda s: None)
+        self.assertEqual(len(problems), 1)
+        self.assertIn(OTHER, problems[0])
+        self.assertIn("/info", problems[0])
+        problems = sc.commit_problems(release_site(page_commit=OTHER), SITE, API_HOST, COMMIT, say=lambda s: None)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("statbotics-release", problems[0])
+
+    def test_a_page_without_the_release_or_a_server_without_it_fails(self):
+        problems = sc.commit_problems(release_site(page_commit=None, server_commit=None), SITE, API_HOST, COMMIT,
+                                      say=lambda s: None)
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_without_commit_it_prints_commit_not_asked(self):
+        out = []
+        asked = []
+
+        def fetch(url):
+            asked.append(url)
+            return (404, {}, "")
+        self.assertEqual(sc.commit_problems(fetch, SITE, API_HOST, None, say=out.append), [])
+        self.assertEqual(out, ["commit: not asked"])
+        self.assertEqual(asked, [])
+
+
+class Archive(unittest.TestCase):
+    def test_the_previous_build_is_read_from_an_r2_archive(self):
+        # The real site_static.open_archive and r2_api, with only Cloudflare's interface faked.
+        model = test_fakes.CloudflareModel(["statbotics-private"])
+        model.buckets["statbotics-private"]["site-builds/builds.json"] = (json.dumps(TWO).encode(), "application/json")
+        real = r2_api.R2Api
+
+        def faked(bucket, token, account, **kw):
+            return real(bucket, token, account, opener=test_fakes.opener(model))
+        env = {r2_api.TOKEN_VAR: "planted-token", r2_api.ACCOUNT_VAR: "ACCOUNT_ID"}
+        with mock.patch.dict("os.environ", env), mock.patch.object(r2_api, "R2Api", faked):
+            self.assertEqual(sc.read_builds("r2://statbotics-private/site-builds"), TWO)
+        self.assertEqual([(r[0], r[1].rsplit("/objects/", 1)[-1]) for r in model.requests],
+                         [("GET", "site-builds%2Fbuilds.json")])
+
+    def test_an_archive_without_its_list_fails_the_check_rather_than_finding_no_previous_build(self):
+        model = test_fakes.CloudflareModel(["statbotics-private"])
+        real = r2_api.R2Api
+
+        def faked(bucket, token, account, **kw):
+            return real(bucket, token, account, opener=test_fakes.opener(model))
+        env = {r2_api.TOKEN_VAR: "planted-token", r2_api.ACCOUNT_VAR: "ACCOUNT_ID"}
+        with mock.patch.dict("os.environ", env), mock.patch.object(r2_api, "R2Api", faked):
+            with self.assertRaises(SystemExit) as cm:
+                sc.read_builds("r2://statbotics-private/site-builds")
+        self.assertIn("r2://statbotics-private/site-builds has no builds.json", str(cm.exception))
 
 
 if __name__ == "__main__":

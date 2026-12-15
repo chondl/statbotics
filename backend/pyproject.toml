@@ -40,6 +40,10 @@ zstandard = "^0.23"
 orjson = "^3.10"
 # The R2 mirror of the site's prepared files (src/google/site_store.py).
 boto3 = "^1.38"
+# Reporting errors to Sentry (src/failures/sentry.py); the exact version is
+# pinned in requirements.txt, which the image installs.
+sentry-sdk = "2.78.0"
+tzdata = "*"
 
 [tool.poetry.group.dev.dependencies]
 pyinstrument = "^4.6.1"

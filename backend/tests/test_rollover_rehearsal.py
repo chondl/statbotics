@@ -39,7 +39,8 @@ import src.data.main as data_main
 import src.google.parquet as parquet
 import src.google.snapshot as snapshot
 import src.google.storage as storage
-from src.data import avatars, invariants, trailing
+from src import failures
+from src.data import avatars, trailing
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
 from src.google import site_store, team_parts
 from src.google.publish import MANIFEST_OBJECT, Manifest
@@ -167,7 +168,13 @@ def rig(monkeypatch):
     monkeypatch.setattr(data_main, "process_year_wins", lambda objs: objs)
     monkeypatch.setattr(data_main, "process_year_epa", lambda objs, aty: objs)
     monkeypatch.setattr(data_main, "post_process", lambda teams, aty: teams)
-    monkeypatch.setattr(data_main, "get_team_years_db", lambda **kw: [])
+    # The prior seasons' team years an EPA seed reads (every season of the
+    # fixture has them).
+    monkeypatch.setattr(
+        data_main,
+        "get_team_years_db",
+        lambda year=None, **kw: list(season_source(year)[1].values()) if year else [],
+    )
     # The inactive team played in a season before the rehearsal's.
     monkeypatch.setattr(data_main, "get_team_event_teams_db", lambda: [INACTIVE.team])
     monkeypatch.setattr(
@@ -180,8 +187,6 @@ def rig(monkeypatch):
         "get_events_db",
         lambda **kw: [e for y in (2024, 2025, 2026, 2027) for e in season_source(y)[2].values()],
     )
-    monkeypatch.setattr(storage, "get_noteworthy_matches", lambda **kw: {"high_score": []})
-    monkeypatch.setattr(storage, "get_upcoming_matches", lambda **kw: [])
     monkeypatch.setattr(home, "prev_season", lambda y: {"last_champions": None, "last_top": []})
     monkeypatch.setattr(home, "_now", lambda now: now or Clock.now)
     monkeypatch.setattr(
@@ -199,7 +204,9 @@ def at(monkeypatch, when: datetime, curr_year: int) -> None:
 
 
 def run_current_cycle() -> None:
-    assert data_main.update_curr_year(partial=False, tba_partial=False) is None
+    """A full current-season cycle in its run, as `GET /v3/data/reset_curr_year`."""
+    with failures.run("cycle-current", long=True):
+        assert data_main.update_curr_year(partial=False, tba_partial=False) is None
 
 
 def run_past_reprocess(year: int) -> None:
@@ -210,7 +217,8 @@ def run_past_reprocess(year: int) -> None:
 
 def run_icon_job() -> None:
     """The daily `GET /v3/data/update_icons` for the live seasons."""
-    avatars.update_live_icons()
+    with failures.run("job-icon-update", long=True):
+        avatars.update_live_icons()
 
 
 # ------------------------------------------------------------- resolution
@@ -324,7 +332,9 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
             years = [None] if season_kind == "yearless" else seasons.get(season_kind, [])
             for year in years:
                 for path in instances(entry, year, listed):
-                    if gcs_resolve(bucket, manifest, path, kind) is None:
+                    # The icon files are held in R2 only (F3.5).
+                    in_google = not entry["path"].startswith("icons/")
+                    if in_google and gcs_resolve(bucket, manifest, path, kind) is None:
                         missing.append(f"google {season_kind} {path}")
                     key = r2_resolve(mirror, index, path, kind, curr)
                     if key is None:
@@ -343,7 +353,12 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
 # ------------------------------------------------------------------ dates
 
 
-def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
+def recorded_failures(seen: List[Any]) -> List[Any]:
+    """What the failure record's test hook saw fail: health checks included."""
+    return [entry for entry in seen if entry[1] == "fail"]
+
+
+def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch, failures_seen):
     bucket = rig
 
     # Date 1, in season: Sat 2026-03-21. 2025's trailing window closed on
@@ -354,7 +369,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     run_current_cycle()
     run_icon_job()
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2024, 2025]}) == []
-    assert invariants.last_results == {}
+    assert recorded_failures(failures_seen) == []
     # The week 1 regional is being played: its live copy exists; the
     # October offseason event has none.
     assert "live/event/2026casj.bin" in mirror.objects
@@ -370,7 +385,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     assert check_declared(
         bucket, mirror, {"current": [2027], "trailing": [2026], "past": [2024, 2025]}
     ) == []
-    assert invariants.last_results == {}
+    assert recorded_failures(failures_seen) == []
 
     # Date 3, after window close: Tue 2027-01-05. 2026 is a past year.
     at(monkeypatch, datetime(2027, 1, 5, 18, 0, tzinfo=timezone.utc), 2027)
@@ -379,9 +394,63 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     assert check_declared(
         bucket, mirror, {"current": [2027], "past": [2024, 2025, 2026]}
     ) == []
-    assert invariants.last_results == {}
+    assert recorded_failures(failures_seen) == []
     m = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
     assert m.trailing_year is None
+
+
+def season_wide_file(bucket: FakeBucket, path: str) -> Dict[str, Any]:
+    """A season-wide file as the index names it, or a fixed home file."""
+    manifest = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    key = path if path.startswith("home/") else manifest.blobs[path]
+    return json.loads(zlib.decompress(bucket.objects[key]))
+
+
+def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch):
+    """F6.3: while a season is live, its season list, its top-100 file, its
+    season parts (current season) and the home files carry the season
+    windows as ``unsettled``, each trailing team-year file the windows of the
+    team's own events and each Noteworthy file those of the events it is drawn
+    from, so a page can tell fresh from settled; a past season's files carry
+    none (their bytes, and the year epoch, stay put)."""
+    bucket = rig
+    # Sun 2026-11-01: 2027 is current, 2026 the trailing season, 2025 past.
+    at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    run_past_reprocess(2025)
+    run_current_cycle()
+    assert data_main.update_trailing_year(full=True)["status"] == "success"
+    run_current_cycle()
+
+    def windows_of(year: int, season_events_only: bool = False) -> List[List[int]]:
+        events = season_source(year)[2].values()
+        if season_events_only:
+            events = [e for e in events if e.type != EventType.OFFSEASON]
+        return [list(w) for w in sorted(event_window(e.start_date, e.end_date) for e in events)]
+
+    live = [f"team_years/2027", "team_years/2027.limit=100.metric=epa"]
+    live += [f"team_years/2027.part={s}" for s in DECLARED["team_part_starts"]]
+    # Every fixture team plays both events, so its own events' windows are the season's.
+    live += [f"team/{t.team}/2026" for t in TEAMS]
+    for path in live:
+        year = year_from_path(path)
+        assert season_wide_file(bucket, path).get("unsettled") == windows_of(year), path
+    # The trailing season's list and top-100 file change only by its season events.
+    for path in ("team_years/2026", "team_years/2026.limit=100.metric=epa"):
+        assert season_wide_file(bucket, path)["unsettled"] == windows_of(2026, True), path
+    for path in ("home/listing", "home/live"):
+        assert season_wide_file(bucket, path)["unsettled"] == windows_of(2027), path
+    # Noteworthy is drawn from every event but offseason ones: the regional's window.
+    for year in (2027, 2026):
+        casj = season_source(year)[2][f"{year}casj"]
+        assert season_wide_file(bucket, f"noteworthy_matches/{year}")["unsettled"] == [
+            list(event_window(casj.start_date, casj.end_date))
+        ]
+    epoch = effective_hist_epoch(
+        Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT])), 2025
+    )
+    for path in ("team_years/2025", "team/254/2025", "noteworthy_matches/2025"):
+        past = json.loads(zlib.decompress(bucket.objects[f"hist/{epoch}/{path}"]))
+        assert "unsettled" not in past, path
 
 
 def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):
@@ -418,3 +487,405 @@ def test_a_missing_live_copy_or_sheet_image_is_caught(rig, mirror, monkeypatch):
         "r2 current team_years/2026.part=0: live copy missing or not the indexed version",
         "r2 current event/2026casj: live copy missing or not the indexed version",
     ]
+
+
+# ------------------------------------------- a cycle that stops (F1, G2)
+#
+# What the stores do when a call fails is shown here, end to end, because
+# only a real publish shows where a cycle stops and that the next one picks
+# up every file the stopped one left, follow-on files included.
+
+SNAPSHOT_2026 = "state/snapshot.2026"
+SCORE: Dict[str, Any] = {"red": 100, "frozen": False}
+
+
+def changing_scores(monkeypatch) -> None:
+    """Each cycle sees a new red score at 2026casj's match, so its event
+    file, the Noteworthy file, the home live file and the event's live copy
+    all change: every publish step has something to write."""
+    fake_tba = data_main.process_year_tba
+    SCORE["frozen"] = False
+
+    def tba(year_num, teams, objs, partial, cache):
+        out = fake_tba(year_num, teams, objs, partial, cache)
+        if not SCORE["frozen"]:
+            SCORE["red"] += 1
+        objs[4][f"{year_num}casj_qm1"].red_score = SCORE["red"]
+        return out
+
+    monkeypatch.setattr(data_main, "process_year_tba", tba)
+
+
+def failed(seen: List[Any]) -> List[Any]:
+    return [(kind, subject) for _, what, kind, subject in seen if what == "fail"]
+
+
+def raises(*args: Any, **kwargs: Any) -> Any:
+    raise RuntimeError("store unavailable")
+
+
+def on(name_test, error=RuntimeError):
+    """A store hook that fails the call whose object name passes
+    ``name_test``."""
+
+    def hook(target: Any) -> None:
+        name = target if isinstance(target, str) else target.name
+        if name_test(name):
+            raise error("store unavailable")
+
+    return hook
+
+
+# (step, how it fails, the kind and subject recorded, whether the index was
+# already written when it failed)
+PUBLISH_STEPS = [
+    ("table read for events/all", ("monkeypatch", storage, "get_events_db"),
+     ("read-failed", "events/all"), False),
+    ("table read for the prune", ("monkeypatch", data_main, "get_team_event_teams_db"),
+     ("read-failed", "teams/all"), False),
+    ("manifest.json read", ("download", lambda n: n == MANIFEST_OBJECT),
+     ("read-failed", "manifest"), False),
+    ("Google upload of a file", ("upload", lambda n: n.startswith("v2/event/2026casj.")),
+     ("write-failed", "event/2026casj"), False),
+    ("R2 put of a file", ("put", lambda n: n.startswith("v2/event/2026casj.")),
+     ("write-failed", "event/2026casj"), False),
+    ("manifest.json write", ("upload", lambda n: n == MANIFEST_OBJECT),
+     ("write-failed", "manifest"), False),
+    ("manifest.bin put", ("put", lambda n: n == "manifest.bin"),
+     ("write-failed", "manifest"), True),
+    ("live copy", ("put", lambda n: n == "live/event/2026casj.bin"), None, True),
+    ("home file", ("put", lambda n: n == "home/live.bin"),
+     ("write-failed", "home/live"), True),
+    ("snapshot", ("upload", lambda n: n.startswith(SNAPSHOT_2026 + ".")),
+     ("write-failed", "state/snapshot.2026"), True),
+]
+
+
+def install(how, bucket, mirror, m) -> None:
+    kind = how[0]
+    if kind == "monkeypatch":
+        m.setattr(how[1], how[2], raises)
+    elif kind == "download":
+        bucket.before_download.append(on(how[1]))
+    elif kind == "upload":
+        bucket.before_upload.append(on(how[1]))
+    else:
+        mirror.before_put.append(on(how[1]))
+
+
+def test_a_store_failure_at_each_publish_step_stops_the_cycle_there_writes_no_snapshot_and_is_recorded(
+    rig, mirror, monkeypatch, failures_seen
+):
+    """F1.1, F1.6: a store call that fails after its retries stops the
+    cycle where it is, recorded with the file's path; before the index
+    nothing of the cycle is published, after it what the index names stays;
+    no step writes the snapshot."""
+    bucket = rig
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    changing_scores(monkeypatch)
+    run_past_reprocess(2025)
+    run_current_cycle()
+    snapshot_before = bucket.objects[SNAPSHOT_2026]
+
+    for step, how, recorded, after_index in PUBLISH_STEPS:
+        index_before = bucket.objects[MANIFEST_OBJECT]
+        failures_seen.clear()
+        with monkeypatch.context() as m:
+            install(how, bucket, mirror, m)
+            with pytest.raises(Exception):
+                run_current_cycle()
+        bucket.before_download.clear()
+        bucket.before_upload.clear()
+        mirror.before_put.clear()
+        assert bucket.objects[SNAPSHOT_2026] == snapshot_before, step
+        assert (bucket.objects[MANIFEST_OBJECT] != index_before) == after_index, step
+        seen = failed(failures_seen)
+        if recorded is not None:
+            assert recorded in seen, (step, seen)
+        assert ("run-failed", None) in seen, step
+
+    # A live copy that cannot be made stops the cycle, and is no failure of
+    # its own until it has differed for 15 minutes (test_live_copies.py).
+    assert ("live-copy-behind", "live") not in failed(failures_seen)
+
+
+def test_the_next_cycle_writes_what_the_stopped_one_did_not_follow_on_files_included(
+    rig, mirror, monkeypatch, failures_seen
+):
+    """F1.1, F1.4: a cycle stopped after its index (here at manifest.bin)
+    leaves the R2 index, the live copies, the home files and the snapshot
+    behind; the next cycle writes every one of them."""
+    bucket = rig
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    changing_scores(monkeypatch)
+    run_past_reprocess(2025)
+    run_current_cycle()
+    run_icon_job()
+    snapshot_before = bucket.objects[SNAPSHOT_2026]
+    live_before = bucket.objects["home/live"]
+
+    mirror.before_put.append(on(lambda n: n == "manifest.bin"))
+    with pytest.raises(Exception):
+        run_current_cycle()
+    mirror.before_put.clear()
+    google = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    index = json.loads(zlib.decompress(mirror.objects["manifest.bin"]))
+    assert index["blobs"]["event/2026casj"] != google.blobs["event/2026casj"]
+    assert bucket.objects["home/live"] == live_before
+
+    failures_seen.clear()
+    run_current_cycle()
+    assert failed(failures_seen) == []
+    assert bucket.objects[SNAPSHOT_2026] != snapshot_before
+    assert bucket.objects["home/live"] != live_before
+    assert check_declared(bucket, mirror, {"current": [2026], "past": [2025]}) == []
+
+
+def test_a_failed_cycle_writes_no_snapshot_and_the_next_tick_sees_the_change_again(
+    rig, mirror, monkeypatch, failures_seen
+):
+    """F1.4: the snapshot holds the TBA state the published files were
+    built from; a cycle that stops writes none, so the next tick's probe
+    against it sees the same change and backgrounds the cycle again."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    import src.data.router as dr
+    from src.db.models import ETag
+
+    bucket = rig
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    tba_etag = {"now": "v1"}
+    fake_tba = data_main.process_year_tba
+
+    def tba(year_num, teams, objs, partial, cache):
+        out = fake_tba(year_num, teams, objs, partial, cache)
+        objs[5][f"{year_num}/events"] = ETag(year=year_num, path=f"{year_num}/events", etag=tba_etag["now"])
+        return out
+
+    monkeypatch.setattr(data_main, "process_year_tba", tba)
+    monkeypatch.setattr(
+        dr,
+        "check_year_partial_tba",
+        lambda year, events, etags: {e.path: e.etag for e in etags}.get(f"{year}/events")
+        != tba_etag["now"],
+    )
+    monkeypatch.setattr(dr, "trailing_gate_action", lambda: None)
+    monkeypatch.setattr(dr, "chain_gate_pending", lambda: False)
+    sent: List[str] = []
+    monkeypatch.setattr(dr.requests, "get", lambda url, **kw: sent.append(url))
+    app = FastAPI()
+    app.include_router(dr.site_router, prefix="/v3/site")
+    client = TestClient(app)
+
+    run_current_cycle()
+    assert client.get("/v3/site/update_curr_year").json()["status"] == "skipped"
+
+    # TBA changes; the tick sees it and the cycle it starts stops at a store.
+    tba_etag["now"] = "v2"
+    assert client.get("/v3/site/update_curr_year").json()["status"] == "backgrounded"
+    bucket.before_upload.append(on(lambda n: n.startswith(SNAPSHOT_2026 + ".")))
+    with pytest.raises(Exception):
+        with failures.run("cycle-current", long=True):
+            data_main.update_curr_year(partial=True, tba_partial=True)
+    bucket.before_upload.clear()
+
+    # No snapshot was written: the next tick sees the change again.
+    sent.clear()
+    failures_seen.clear()
+    assert client.get("/v3/site/update_curr_year").json()["status"] == "backgrounded"
+    assert sent[-1].endswith("/v3/data/update_curr_year")
+    with failures.run("cycle-current", long=True):
+        data_main.update_curr_year(partial=True, tba_partial=True)
+    assert client.get("/v3/site/update_curr_year").json()["status"] == "skipped"
+
+
+def test_the_snapshot_is_the_last_write(rig, mirror, monkeypatch):
+    """F1.4: in a cycle every file, the index, the live copies and the home
+    files are written before the snapshot."""
+    bucket = rig
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    changing_scores(monkeypatch)
+    run_current_cycle()
+    writes: List[str] = []
+    bucket.before_upload.append(lambda blob: writes.append(blob.name))
+    mirror.before_put.append(writes.append)
+    run_current_cycle()
+    assert writes[-1].startswith(SNAPSHOT_2026 + ".")
+    assert not any(w.startswith("state/") for w in writes[:-1])
+    for name in ("manifest.json", "manifest.bin", "live/event/2026casj.bin", "home/live.bin", "home/live"):
+        assert name in writes, name
+
+
+def test_a_file_that_cannot_be_built_keeps_its_old_copy_and_every_other_file_publishes(
+    rig, mirror, monkeypatch, failures_seen
+):
+    """F1.9: one file whose builder raises keeps its last copy, is a failure
+    naming it, and is in the index's list for the next cycles; every other
+    file publishes and the cycle ends with its snapshot."""
+    bucket = rig
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    changing_scores(monkeypatch)
+    run_current_cycle()
+    before = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    snapshot_before = bucket.objects[SNAPSHOT_2026]
+
+    real = storage._read_event
+
+    def broken(year_obj, event, matches, team_events):
+        if event.key == "2026casj":
+            raise KeyError("start_date")
+        return real(year_obj, event, matches, team_events)
+
+    monkeypatch.setattr(storage, "_read_event", broken)
+    failures_seen.clear()
+    run_current_cycle()
+    after = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    assert after.blobs["event/2026casj"] == before.blobs["event/2026casj"]
+    assert after.blobs["noteworthy_matches/2026"] != before.blobs["noteworthy_matches/2026"]
+    assert after.render_failed == ["event/2026casj"]
+    assert failed(failures_seen) == [("render-failed", "event/2026casj")]
+    assert bucket.objects[SNAPSHOT_2026] != snapshot_before
+
+
+def test_every_later_cycle_builds_it_again_until_it_builds(rig, mirror, monkeypatch, failures_seen):
+    """F1.9: partial cycles build only what changed, yet a file on the
+    index's list is built at every cycle, changed or not, and its failure
+    stands until it builds; then it leaves the list and its failure clears."""
+    bucket = rig
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    run_current_cycle()
+    changing_scores(monkeypatch)
+    real = storage._read_event
+    calls: List[str] = []
+
+    def broken(year_obj, event, matches, team_events):
+        calls.append(event.key)
+        if event.key == "2026casj":
+            raise KeyError("start_date")
+        return real(year_obj, event, matches, team_events)
+
+    def partial_cycle() -> None:
+        with failures.run("cycle-current", long=True):
+            data_main.update_curr_year(partial=True, tba_partial=True)
+
+    def index() -> Manifest:
+        return Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+
+    with monkeypatch.context() as m:
+        m.setattr(storage, "_read_event", broken)
+        partial_cycle()  # the score changed: built, and fails
+        stale = index().blobs["event/2026casj"]
+        # Nothing about 2026casj changes now, yet it is built again.
+        SCORE["frozen"] = True
+        calls.clear()
+        failures_seen.clear()
+        partial_cycle()
+        assert calls == ["2026casj"]
+        assert ("render-failed", "event/2026casj") in failed(failures_seen)
+        assert index().render_failed == ["event/2026casj"]
+
+    failures_seen.clear()
+    partial_cycle()
+    assert index().render_failed == []
+    assert index().blobs["event/2026casj"] != stale
+    assert ("cycle-current", "clear", "render-failed", "event/2026casj") in failures_seen
+    assert failed(failures_seen) == []
+
+
+def test_no_unversioned_copy_is_written(rig, mirror, monkeypatch):
+    """F3.1 (C6): every file the index names lives only at its versioned or
+    hist address; nothing is written at the logical path itself."""
+    bucket = rig
+    at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    run_past_reprocess(2025)
+    run_current_cycle()
+    assert data_main.update_trailing_year(full=True)["status"] == "success"
+    run_current_cycle()
+    manifest = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
+    assert manifest.blobs
+    assert [p for p in manifest.blobs if p in bucket.objects] == []
+    assert [p for p in manifest.blobs if p + ".bin" in mirror.objects] == []
+
+
+AWKWARD = [
+    Team(team=66140, name="Quixilver B", rookie_year=2005),  # 604B, a packed id
+    Team(team=10500, name="Last Range", rookie_year=2026),  # the last team part
+]
+
+
+def test_the_awkward_cases_publish_every_declared_file(rig, mirror, monkeypatch, failures_seen):
+    """G2's awkward cases through real publishes: an inactive team (in every
+    rehearsal), a second robot (604B), a team in the last range (10500), an
+    offseason event (in every rehearsal), an event with no matches, and a
+    season with no events (2021)."""
+    import sys
+
+    bucket = rig
+    me = sys.modules[__name__]
+    fixture_teams = list(TEAMS)
+    monkeypatch.setattr(avatars, "_default_fetch", _media_for(fixture_teams))
+    monkeypatch.setattr(me, "season_source", _awkward_source(season_source))
+    monkeypatch.setattr(me, "TEAMS", fixture_teams + AWKWARD)
+
+    at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
+    # 2026's EPA seed reads 2022 to 2025; 2025's would read 2021, which has
+    # no team years and is skipped by every season walk (reset_all_years,
+    # the sweep), so no file is published for it.
+    run_past_reprocess(2025)
+    run_current_cycle()
+    run_icon_job()
+    assert check_declared(bucket, mirror, {"current": [2026], "past": [2025]}) == []
+    assert recorded_failures(failures_seen) == []
+    from src.data.sweep import normalize_cursor
+
+    assert normalize_cursor(2021) == 2022
+    assert not any("/2021" in name for name in bucket.objects)
+
+    at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    run_current_cycle()
+    assert data_main.update_trailing_year(full=True)["status"] == "success"
+    run_current_cycle()
+    run_icon_job()
+    assert check_declared(
+        bucket, mirror, {"current": [2027], "trailing": [2026], "past": [2025]}
+    ) == []
+    assert recorded_failures(failures_seen) == []
+    teams_all = json.loads(zlib.decompress(bucket.objects[
+        Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT])).blobs["teams/all"]
+    ]))
+    assert {66140, 10500} <= {int(t["team"]) for t in teams_all}
+
+
+def _media_for(teams: List[Team]):
+    def fetch(path: str, etag: Optional[str]):
+        if not path.startswith("event/"):
+            return [], None
+        return [
+            {"type": "avatar", "team_keys": [f"frc{t.team}"], "details": {"base64Image": AVATAR}}
+            for t in teams
+        ], "etag"
+
+    return fetch
+
+
+def _awkward_source(original):
+    def source(y: int):
+        if y == 2021:
+            return (Year(year=y), {}, {}, {}, {}, {})
+        year, team_years, events, team_events, matches, etags = original(y)
+        events = dict(events)
+        events[f"{y}nm"] = Event(
+            key=f"{y}nm", year=y, name="No Matches", time=300, country="USA", state="CA",
+            start_date=f"{y}-04-10", end_date=f"{y}-04-11", type=EventType.REGIONAL,
+            week=4, status=EventStatus.COMPLETED,
+        )
+        team_events = dict(team_events)
+        team_events[f"254_{y}nm"] = TeamEvent(
+            team=254, year=y, event=f"{y}nm", team_name="The Cheesy Poofs", event_name="nm",
+            time=0, type=EventType.REGIONAL, week=4, status=EventStatus.COMPLETED,
+            first_event=False, count=0,
+        )
+        return (year, team_years, events, team_events, matches, etags)
+
+    return source

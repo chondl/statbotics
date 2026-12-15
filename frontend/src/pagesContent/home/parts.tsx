@@ -1,10 +1,11 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 
 import Link from "next/link";
 
 import { MISSING_DATA_TEXT } from "../../api/core/fetched";
+import { reportStatusLine } from "../../api/errorReports";
 import { HelpButton } from "../../components/Help/HelpButton";
 import { TeamIcon } from "../../components/TeamIcon";
 import { classnames } from "../../utils";
@@ -90,8 +91,18 @@ export function Note({ children, tone }: { children: React.ReactNode; tone?: "br
   );
 }
 
+// The file a status line stands for, and the answer's status (null when none arrived).
+export type StatusLineOf = { path: string; httpStatus: number | null };
+
 // The status line (spec item 16) where a part of the page would be, at the page's size.
-export function MissingLine() {
+// Given the file it stands for, it is reported like DataStatus's (requirements F13.6); a
+// part that could not be drawn (Contain) reports its error instead.
+export function MissingLine({ of }: { of?: StatusLineOf | null }) {
+  const path = of?.path;
+  const httpStatus = of ? of.httpStatus : undefined;
+  useEffect(() => {
+    if (path !== undefined && httpStatus !== undefined) reportStatusLine(path, httpStatus);
+  }, [path, httpStatus]);
   return (
     <div className="px-3 py-2 text-sm text-gray-600" role="status">
       {MISSING_DATA_TEXT}

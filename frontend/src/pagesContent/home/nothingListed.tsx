@@ -19,7 +19,7 @@ import {
 } from "../../home/homeLogic";
 import { HomeListing, HomeLiveEvent } from "../../types/home";
 import { classnames } from "../../utils";
-import { Card, MissingLine, SectionTitle, TeamCell } from "./parts";
+import { Card, MissingLine, SectionTitle, StatusLineOf, TeamCell } from "./parts";
 
 function districtLabel(d: string | null, type: string): string | null {
   if (d) return `${d.toUpperCase()} District`;
@@ -34,6 +34,7 @@ export function NothingListed({
   followTeams,
   normalized,
   liveFailed,
+  liveLine,
 }: {
   listing: HomeListing;
   live: { [key: string]: HomeLiveEvent };
@@ -41,8 +42,9 @@ export function NothingListed({
   followTeams: number[];
   normalized: boolean;
   // The live file could not be read: the status line in place of the Top 8, and no
-  // Schedule line.
+  // Schedule line; the status line is reported with the file it stands for.
   liveFailed: boolean;
+  liveLine: StatusLineOf | null;
 }) {
   const nextKeys = listing.next.filter((k) => listing.events[k]);
   const later = listing.next_five.filter((e) => !nextKeys.includes(e.key));
@@ -92,7 +94,7 @@ export function NothingListed({
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:gap-8 px-4 md:px-6 pt-2 pb-4 md:pb-6">
               <div className="min-w-0">
-                {liveFailed && <MissingLine />}
+                {liveFailed && <MissingLine of={liveLine} />}
                 {top.rows.length > 0 && (
                   <>
                     <SectionTitle>Top 8 by EPA</SectionTitle>

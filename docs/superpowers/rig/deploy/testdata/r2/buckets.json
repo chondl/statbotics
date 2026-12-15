@@ -1,0 +1,32 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": {
+   "buckets": [
+    {
+     "creation_date": "2026-12-06T02:56:10.665Z",
+     "name": "penguinslicer-log"
+    },
+    {
+     "creation_date": "2026-12-06T02:56:09.298Z",
+     "name": "penguinslicer-state"
+    },
+    {
+     "creation_date": "2026-12-11T07:30:34.508Z",
+     "name": "statbotics-site"
+    }
+   ]
+  },
+  "result_info": {
+   "total_count": 3
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets",
+ "status": 200
+}

@@ -1,0 +1,21 @@
+{
+ "body": {
+  "errors": [
+   {
+    "code": 10000,
+    "documentation_url": "https://developers.cloudflare.com/api/resources/workers/subresources/observability",
+    "message": "Authentication error"
+   }
+  ],
+  "messages": [],
+  "result": null,
+  "success": false
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-length": "210",
+  "content-type": "application/json"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/workers/observability/destinations",
+ "status": 403
+}

@@ -1,0 +1,21 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": {
+   "etag": "e50c056e1c55bd82ca1d53ab41901171",
+   "key": "calibration/probe.json",
+   "size": "12",
+   "storage_class": "Standard",
+   "uploaded": "2026-12-15T09:24:30.487Z",
+   "version": "7e5d86fb75d9264964b4cedda57919f4"
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "PUT /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects/calibration%2Fprobe.json",
+ "status": 200
+}

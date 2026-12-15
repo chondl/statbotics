@@ -6,14 +6,31 @@ import type { AppProps } from "next/app";
 import Head from "next/head";
 import Image from "next/image";
 import Link from "next/link";
+import { useRouter } from "next/router";
 
+import { startErrorReports } from "../api/errorReports";
 import { installIntentReads } from "../api/intentReads";
+import { afterFirstReads } from "../api/storage";
+import { RELEASE_COMMIT } from "../constants";
 import Navbar from "../pagesContent/navbar";
 import "../styles/globals.css";
 
 export default function RootLayout({ Component, pageProps }: AppProps) {
   // Intent reads: a link the visitor is about to follow starts its page's first reads.
   useEffect(() => installIntentReads(), []);
+
+  // The page collector starts once the content is drawn: after the window's load event,
+  // once the page's first reads are done, at the next idle moment (requirements F13.6). A
+  // page starts its first reads in its own effects once the router is ready, and a child's
+  // effects run before this one: so the reads are counted before afterFirstReads looks.
+  const router = useRouter();
+  useEffect(() => {
+    if (!router.isReady) return;
+    const start = () => afterFirstReads(startErrorReports);
+    if (document.readyState === "complete") start();
+    else window.addEventListener("load", start, { once: true });
+    return () => window.removeEventListener("load", start);
+  }, [router.isReady]);
 
   return (
     <div>
@@ -65,6 +82,7 @@ export default function RootLayout({ Component, pageProps }: AppProps) {
             >
               <Image src="/wcp.png" alt="WCP" unoptimized fill className="object-contain" />
             </Link>
+            | <span className="text-xs">Release {RELEASE_COMMIT.slice(0, 12)}</span>
           </div>
         </footer>
       </div>

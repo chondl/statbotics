@@ -12,21 +12,19 @@ and bills no Worker; §10). Its preview address
 `preview-statbotics.popcornpenguins.com` always serves the latest upload.
 API <https://api-statbotics.popcornpenguins.com> (Worker `statbotics-proxy`
 over the mirror's server). Prepared files: R2 bucket `statbotics-site` at
-`data-statbotics.popcornpenguins.com` (what pages read); the old prepared-file
-address `blobs-statbotics.popcornpenguins.com` (Worker `statbotics-blob-proxy`
-over Google's storage) keeps working for old open tabs and other readers.
+`data-statbotics.popcornpenguins.com`, the only address pages read.
 Cloudflare account "Popcorn Penguins". LEGACY domain (Cloudflare account #1,
 zone iterativerefinement.com, cut over 2026-08-29):
 `statbotics.iterativerefinement.com` 301s to the primary site
-(path+query preserved; its `statbotics-web` Cloud Run service is deleted),
-while `api-statbotics.iterativerefinement.com` and
-`blobs-statbotics.iterativerefinement.com` STAY UP as proxies to the shared
-backend/bucket — external API clients may not follow redirects, so the
-legacy API hostname is a permanent alias, not a redirect.
+(path+query preserved), while `api-statbotics.iterativerefinement.com` STAYS UP
+as a proxy to the shared backend — external API clients may not follow
+redirects, so the legacy API hostname is a permanent alias, not a redirect.
+What is left of the old frontend and of the blob addresses
+(`blobs-statbotics.*`, which proxy Google's storage) is deleted by
+[the decommissioning](#11-the-decommissioning); nothing in this folder builds,
+deploys or routes to them.
 GCP project `statbotics-staging` · Cloud Run service `statbotics-api` (the
-mirror's server: the API and the rebuild) · Cloud Run service
-`statbotics-web-pp` (the site's server: unused, keeps its last image as the
-way back, §10) · GCS bucket `statbotics-staging-site` ·
+mirror's server: the API and the rebuild) · GCS bucket `statbotics-staging-site` ·
 Cloud Scheduler `statbotics-update` (every five minutes; the gate probes TBA on a
 tick only while an event is within its dates, hourly otherwise) + `statbotics-gc` (daily 04:30 UTC) +
 `statbotics-tba-sweep` (daily 05:30 UTC — one historical year's TBA revalidation) +
@@ -37,12 +35,10 @@ tick only while an event is within its dates, hourly otherwise) + `statbotics-gc
 **There is NO database.** DB retirement completed 2026-07-27 (Phase 4): the
 Cloud SQL instance, the `db-password` secret, the `cloudsql.client` IAM grant,
 and the `statbotics-seed` DB-mode job are deleted. Serving is
-DuckDB-over-Parquet (`API_BACKEND=duckdb`) and the pipeline writes **GCS only**
-— unconditionally, with no mode flag. The `make flip-db` / `make flip-dbless`
-targets are gone, and so is the `DISABLE_DB` flag itself (deleted once it had
-exactly one legal value); there are no modes to switch between. Cloudflare
-Workers front the mirror's server and the old prepared-file address; the
-static site and the prepared files at the data address run no Worker. Cost
+DuckDB-over-Parquet (`API_BACKEND=duckdb`). The pipeline keeps its own store in
+GCS and writes every prepared file a page reads to R2, unconditionally, with no
+mode flag. A Cloudflare Worker fronts the mirror's server; the static site and
+the prepared files at the data address run no Worker. Cost
 effect and the verification that preceded deletion: [BILLING.md](../BILLING.md).
 
 ---
@@ -56,33 +52,90 @@ correctness: adequately test in production before calling it done.
 ### There is exactly one way to deploy
 
 ```
-make ship        # build the backend image, roll the mirror's server, build + upload the static site
+make ship        # build both halves, roll the mirror's server, upload the static site, then run the three checks
 ```
 
-`make ship` runs three steps, always all three:
+`make ship` reads the release once: the commit the deploy checkout is at
+(`git rev-parse HEAD`). It refuses to start without the two reporting
+addresses in [ship.env](ship.env) (`SENTRY_DSN_SERVER`, `SENTRY_DSN_PAGES`,
+written by `make sentry-setup`) and the two `POPCORNPENGUINS_CLOUDFLARE_*`
+variables (§9). Its first part stops at the first step that fails:
 
-1. `build`: builds the backend image (`statbotics-api:latest`) with Cloud Build.
-2. `deploy`: rolls the mirror's server (`statbotics-api`) to that image.
-3. `ship-site`: `export-site` builds the static export from the deploy checkout
+1. `settings-check`: reads the live `statbotics-api` service's setting names
+   (read-only) and refuses the roll, naming each one, when the service lacks a
+   setting it must hold (`python3 -m src.settings --list service` in the
+   backend gives the list).
+2. `archive-check`: `site_static.py check` reads `builds.json` from
+   `SITE_ARCHIVE` and from `SITE_ARCHIVE_ALSO` (read-only), and stops the ship
+   when either has none or cannot be read (§10, "An archive without its list").
+3. `build-api`: builds the backend image (`statbotics-api:latest`) with Cloud Build.
+4. `export-site`: builds the static export from the deploy checkout
    (`yarn export` with `BUCKET_URL=https://data-statbotics.popcornpenguins.com`,
-   into `frontend/out`), then `wrangler deploy` uploads it to the Worker
-   `statbotics-site`. Every address whose route points at `statbotics-site`
-   (the preview address always; the site's address after the cutover, §10)
-   serves the new files at once.
+   the release as `RELEASE_COMMIT`, the pages' reporting address as
+   `SENTRY_DSN` and `SENTRY_REPORT_SHARE`, into `frontend/out`).
+5. `upload-tool`: `wrangler --version`, which fetches the upload tool.
+6. `roll`: `gcloud run services update statbotics-api --image …
+   --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN` and
+   `R2_PRIVATE_BUCKET` (`python3 -m src.settings --list roll`); every other
+   setting the service holds is kept.
+7. `upload`: `site_static.py stage`, `wrangler deploy` to the Worker
+   `statbotics-site`, then `site_static.py shipped`, which writes the commit and
+   the time it went live into the build's `builds.json` entry (§10). Every
+   address whose route points at `statbotics-site` (the preview address always;
+   the site's address after the cutover, §10) serves the new files at once.
 
-It no longer builds or rolls the site's server (`statbotics-web-pp`).
+Both halves are built before anything in production changes: a failed build or
+export changes nothing, and a missing setting or an archive without its list
+stops the ship before the roll. A
+failed upload leaves the new server with the old site until a ship succeeds.
+The ship then prints `ship: live in N s`, and `ship: finding: over 5 minutes to
+live` when it took longer (a finding, never a failure), and writes
+`failures/_started.json` in the private bucket if it is absent.
+
+Its second part runs the three checks straight after live, each even when an
+earlier one failed:
+
+- `ship-check`: `ship_check.py` against the site's address, with
+  `--commit <release>`, so `/info` and a page must name the commit just shipped;
+- `check-prepared`: `check_prepared.py` at the data address;
+- `failure-check`: `failure_check.py --since <the ship's start>`; a failure first
+  recorded before the start, or a source already late before it, is printed
+  as standing and does not fail the ship. A repeat of a stored failure keeps
+  its earliest `first` time while the entry is retained (while visible, and
+  for 7 days after it was last seen, `RETAIN`), so a known fault, such as a
+  season's health checks that already fail, stays standing when a trailing
+  cycle runs between the roll and the failure check, and the ship ends
+  `ship: ok`. Only a failure first seen after the ship's start (or one gone
+  for over 7 days and back) fails the failure check; that blocks nothing, the
+  release being already live.
+
+The last line is `ship: ok`, or `ship: failed (<the failed steps or checks>)`
+with a non-zero exit. A failed check leaves the release live and the ship
+failing: fix forward, or go back one release (ship the previous release's code
+again, through a pull request and `make ship`).
+
+**The ship log.** The whole output goes to a new file
+`docs/superpowers/rig/deploy/ship-logs/<UTC YYYYMMDDTHHMMSSZ>-<commit 12>.log` in
+the checkout that ran the ship (ignored by git). Its last line is the ship's
+result; read the time to live from it.
+
+**Ships report to Sentry.** Each step and check runs inside
+`sentry_report.py run`: when one fails, Sentry's server project gets one error
+titled `Deploy failed at <step> (release <commit 12>)`, with the release, the
+ship log's file name and the last 50 lines, the
+values of `TBA_AUTH_KEY`, `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` and
+`SENTRY_AUTH_TOKEN` replaced by `[removed]` (see
+[What a report says](#what-a-report-says)). A report Sentry refuses, or that
+fails or times out, prints `sentry: not sent: …` and changes no exit code:
+Sentry being down never stops a ship.
 
 **That is the only sanctioned deploy command.** Not `gcloud builds submit`, not
 `gcloud run deploy`, not `wrangler deploy`, not `make deploy-api` because "only
 the backend changed", not `make ship-site` because "only the frontend changed".
-The component targets (`build`, `build-api`, `deploy`, `deploy-api`,
-`deploy-web`) are **guarded** and will refuse to run unless they were reached
-through `make ship`. `build-web` is retired and refuses always (the frontend
-no longer builds as a `next start` server); `deploy-web` is not part of
-`make ship` and would only roll the site's server to its last image.
-`export-site` and `ship-site` carry no guard (`export-site` still refuses a
-checkout that is not a clean `cph-staging`); reach them through `make ship`
-all the same.
+The component targets `build-api`, `deploy-api` and `ship-site` are
+**guarded** and refuse to run without `ALLOW_PARTIAL=1`. `export-site` builds
+the export only (it refuses a checkout that is not a clean `cph-staging`) and
+uploads nothing.
 
 ```
 $ make deploy-api
@@ -95,10 +148,11 @@ Deliberate partial deploys must opt in and be justified:
 **Why this is a rule rather than a preference.** Three failure modes, all of
 which have real precedent in this project's history:
 
-1. **Hand-rolled `gcloud run deploy` drops config.** `make deploy` uses an
-   *image-only* `gcloud run services update`, which **preserves** each
-   service's env vars, secrets, and CPU/memory. A typed-out `gcloud run deploy`
-   re-specifies the container and silently loses them.
+1. **Hand-rolled `gcloud run deploy` drops config.** `make ship`'s roll is a
+   `gcloud run services update` that sets only the release's three settings and
+   **preserves** the service's other env vars, secrets, and CPU/memory. A
+   typed-out `gcloud run deploy` re-specifies the container and silently loses
+   them.
 2. **Partial deploys drift production from branch history.** The invariant this
    whole file defends is *production == branch history, always* (see
    `check-deploy-src`). A mirror's server from one commit and a static site
@@ -112,23 +166,30 @@ If you find yourself reasoning toward a shortcut — because the change is small
 because a build seems redundant, because you already know which service is
 affected — that is precisely the situation this rule exists for. Run `make ship`.
 
-Prereqs: `gcloud` auth (chondl@gmail.com), ADC present, `node` and `yarn`
-with `frontend/node_modules` installed (`yarn install`), and
+Prereqs: `gcloud` auth (chondl@gmail.com), ADC present, `node` and `yarn`, and
 `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` and
 `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` in the environment (§9) for the
-upload; `make ship-check` also needs `playwright-cli`.
+upload, the build archive and the private bucket; the ship check inside
+`make ship` also needs `playwright-cli`.
+
+The ship's export step installs the site's packages itself: it runs
+`yarn install --frozen-lockfile` in `frontend/` before `yarn export`, which
+installs only when `frontend/node_modules` does not match `frontend/yarn.lock`
+and stops the ship (before the roll) when the lockfile is out of date. That
+install uses its own cache folder, the Makefile variable `SHIP_YARN_CACHE`
+(default `~/.cache/statbotics-ship-yarn`), not yarn's shared cache, which can
+be corrupt on a machine shared with other work. Set it on the command line
+(`make ship SHIP_YARN_CACHE=/some/folder`) to put the cache elsewhere.
 
 ## 2. MANDATORY pre-deploy checklist
 
 Before every deploy, create this as a todo list and work through it — do not
 skip items, record the evidence:
 
-A **routine ship** is `make ship` while the site's address already points at
-the static site (`make site-route-show` prints
-`statbotics.popcornpenguins.com/* -> statbotics-site`): the upload changes the
-live site at once, so the check runs after the ship, against the site's
-address. Running `make ship-check SITE_DOMAIN=preview-statbotics.popcornpenguins.com`
-before `make site-route` belongs only to a cutover (§10), not to a routine ship.
+The site's address points at the static site (`make site-route-show` prints
+`statbotics.popcornpenguins.com/* -> statbotics-site`), so the upload changes
+the live site at once and the ship check runs after the ship, against the
+site's address.
 
 - [ ] **On the deploy branch.** Working from `cph-staging`, change merged in and pushed.
 - [ ] **All suites green.** `make test` runs the four suites of this checkout and
@@ -142,32 +203,144 @@ before `make site-route` belongs only to a cutover (§10), not to a routine ship
 - [ ] **Frontend exports.** `cd frontend && yarn export` ends with
       `postexport: 4 shells written under …/out/_shell` (a page that does not
       export fails here, before the ship).
-- [ ] **Reviewed.** Task/whole-branch review clean, or findings triaged and fixed.
-- [ ] **Shipped.** `make ship` from the deploy checkout: the Cloud Build reports
-      SUCCESS, the new `statbotics-api` revision serves 100% traffic, and
-      `wrangler deploy` reports the upload to `statbotics-site` with a new
-      version id. Stale images or exports silently ship old code.
-- [ ] **Route still on the static site.** `make site-route-show` prints
-      `statbotics.popcornpenguins.com/* -> statbotics-site`. If it names
-      `statbotics-proxy`, the site's address is on the way back (§10) and the
-      ship changed only the preview address.
-- [ ] **`make ship-check`** passes against the site's address: every page
-      loads its data, no page made a request to the mirror's server, the HTML
-      and build files carry their lifetimes, a file of the previous shipped
-      build still answers, and the Worker counts it prints did not rise with
-      the page loads (§10).
+- [ ] **Reviewed.** Task/whole-branch review clean, or findings triaged and fixed,
+      with the [review lens](../../../../CLAUDE.md#fallbacks) applied: every new
+      or changed catch, default, retry, skip or second address names what is
+      absent or failing, why, and where the failure stays visible (the status
+      line, a failing check, the failure record or Sentry).
+- [ ] **Sentry use read.** `make sentry-usage` prints each Sentry project's
+      accepted errors this month, of the free plan's 5,000. If the pages
+      project runs high, lower `SENTRY_REPORT_SHARE` in [ship.env](ship.env)
+      (the share of browsers that report) in the same pull request.
+- [ ] **Shipped.** `make ship` from the deploy checkout ends with `ship: ok`.
+      Record the ship log's name, its `ship: live in N s` line and its last
+      line. On `ship: failed (…)`, the failing lines are in the log above it
+      and in Sentry (`make sentry-recent MIN=30`).
+- [ ] **The checks inside the ship.** The ship log shows the ship check's
+      `commit:` line naming the release, `check-prepared: ok (N files)` and
+      `failure-check: ok`; any `standing:` lines of the failure check are read
+      and explained (a failure from before this ship, not caused by it).
+- [ ] **Route on the static site.** `make site-route-show` prints
+      `statbotics.popcornpenguins.com/* -> statbotics-site`.
 - [ ] **Code-live smoke.** Hit the new endpoint/behavior on the deployed service
       (`make verify-event EVENT=<key>`, or curl the new route) — confirm it
       *responds*, not just that the revision rolled.
 - [ ] **Data rebuilt if needed** (§3) and the affected data appears. After a
-      rebuild, `make check-prepared` exits 0 (§3).
+      rebuild, `make check-prepared` and `make failure-check` exit 0 (§3).
 - [ ] **Production verification.** Exercise the feature end-to-end against the
       mirror (API + a real browser load where relevant). Capture outputs. Check
       unrelated pages for regressions.
 - [ ] **`make smoke`** passes and **`make verify-web`** shows 200s for the
       primary site/API and legacy API, and the legacy site 301 pointing
       at the primary.
-- [ ] **Schedulers resumed** if paused.
+- [ ] **Schedulers resumed** if paused (`make resume-cron`, which also deletes
+      the pause window).
+
+### Between ships: the failure check and Sentry's monitors
+
+The mirror's failure check (`GET /v3/data/failures`) answers 200, or 503 with
+each scheduled source that is late, failed, not finished or unreadable.
+`make failure-check` asks it (three tries of up to 30 s) and prints one line
+per failing or standing source.
+
+Sentry's **uptime monitor** asks it between ships: it calls
+`https://<statbotics-api's run.app address>/v3/data/failures` every 5 minutes,
+waits up to 30 s, alerts after 2 failed calls in a row and recovers after 1,
+and mails the owner on both. A down or stalled server fails the call too. A
+ship's roll does not mail: the new revision answers within a minute, so at most
+one call fails. `make sentry-setup` creates it, once the failure check answers
+200 or 503, and keeps these values. The **cron monitor** `location-tables`
+watches the weekly location workflow (Mondays 14:17 UTC, check-in margin and
+maximum runtime 30 minutes each), the one scheduled work outside the server.
+
+Sentry's free plan accepts 5,000 errors a month and drops the rest until the
+month ends; the mirror's own limits keep within it (a standing failure costs one
+error, a route error at most 10 a day, a browser one report per error a day and
+5 per page load). A failure stays in its source's record for 7 days after it
+last occurred, beyond the time the failure check counts it, and a repeat within
+that time is a Sentry log line; so is a source the failure check finds failing
+again within 7 days of last finding it. A fault that keeps recurring at least
+once a week costs one Sentry error in all, however often it is met; one that
+recurs less often costs one each time, at most one a week. The checklist above reads the month's use at every ship.
+
+### What a report says
+
+Sentry's mail for a new issue shows the issue's title (the subject line), the
+error's type and message, the project, the environment and the tags; the free
+plan cannot change that mail. So every sender makes its report readable from
+the mail alone, by one rule, **the report rule**:
+
+- **The title** says in plain words what happened, to what, and the cause where
+  known: `<what happened>: <the subject and the cause> (<where>)`, under 100
+  characters. It names things as the failure record and the requirements do
+  (sources such as `cycle-current`, files by their path, seasons, events,
+  steps). Sentry titles an issue with no error by its message's first line,
+  and an issue with an error `<error type>: <error value>`; such a report puts
+  the title at the head of the error's value, so the mail reads, for example,
+  `OSError: Update stopped: could not write manifest.json (cycle-current) — …`.
+  No report carries a synthetic stack trace (Sentry would title it by the
+  stack's top function); a real error keeps its own.
+- **The first step**, where one is truly known, is the message's second line:
+  `First step: …`.
+- **The tags**, where they exist: `part` (`pages`, `server`, `pipeline`,
+  `deploy`, `workflow`), `source`, `kind`, `subject` (the thing that failed),
+  and per part the ones in the table. `release` is Sentry's own (the whole
+  commit; Sentry shows its first 12 characters).
+- **The grouping** never follows the title's words: a report with an error is
+  grouped by Sentry by its stack trace and error type; a report with none
+  carries a fingerprint naming the fault. A title can be reworded without
+  opening new issues.
+
+| Sender | Report | Title | Tags besides `part` | First step |
+|---|---|---|---|---|
+| Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment) | open the page; run `make check-prepared` |
+| Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page` | — |
+| Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
+| Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
+| Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
+| Pipeline | errors past the run's limit | `Errors held back: 4 more from cycle-current not sent (SENTRY_ERRORS_PER_RUN); see the log lines` | `source` | — |
+| Pipeline | the failure check finds a source newly failing | `Job late: job-icon-update has not finished for 26 h`, `Cycle late: …`, `Run not finished: …`, `Failure check failing: …`, `Failure record unreadable: failures/tick.json` | `source`, `reason`, and `kind`, `subject` of a failure | run `make failure-check` |
+| Server | `make sentry-test` | `Test report from the server (release d7201830387f)` | `kind` `test` | — |
+| Deploy | a failed step of `make ship` | `Deploy failed at check-prepared (release d7201830387f)` | `kind` `step-failed`, `subject` (the step), `ship_log` (the ship log's file name) | read the ship log; for `ship-check`, `check-prepared` and `failure-check`, run that target |
+| Deploy | `make sentry-test` | `Test report from the deploy rig (release d7201830387f)` | `kind` `test` | — |
+| Workflow | a failed GitHub workflow run | `Workflow failed: Location tables` | `kind` `workflow-failed`, `subject` (the workflow's name), `run` (the run's address), `job` | open the run |
+
+The fingerprints are those of the first reports, where there were any:
+`["status-line", <file>, <status>]` for a status line,
+`["ship step failed: <step>"]`, `["workflow failed: <name>"]`,
+`["rig test error"]` and `["server test error"]`; a pipeline report with no
+error has `["pipeline", <source>, <kind>, <subject>]`, the alert
+`["failure-check", <source>, <reason>]`, and the held-back count
+`["pipeline", <source>, "held-back"]`. The proxy Worker's exceptions reach
+Sentry through Cloudflare's own export of its logs (F13.8), whose titles no
+code of the mirror forms.
+
+Log lines follow the same tags (`part`, `source`, `kind`, `subject`). A standing
+failure's or a note's log line reads `<source>: <kind> <subject>`; a
+leading indicator's note has its line titled by the report rule, e.g.
+`Run slow: it used 15% of its time limit or more (tick)`; the two test log lines
+read `Test log line from the server (release …)` and `Test log line from the
+deploy rig (release …)`, each followed by `make sentry-test`'s mark.
+
+**The Sentry targets.** `make sentry-test` sends one test error and one test log line from
+the server (a one-off job) and from the rig, each ending in the mark `SENTRY_TEST_MARK`
+(default `st-<UTC time>`), then reads both log lines back by it and fails when either has
+not arrived; a line is readable about a minute after it was accepted. `make sentry-recent
+MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log lines, and
+`make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's logs to the
+server project, changing nothing else of the Worker (it needs the Cloudflare token with
+Workers Observability and Workers Scripts write).
+
+**Run lines.** Every pipeline run sends Sentry a log line at its start and at its finish,
+ticks included, and a run skipped because the pipeline lock was held sends one; the finish
+line carries the outcome, the time against the run's limit and what the run did
+([the run lines design](../../specs/2026-12-15-pipeline-run-lines-design.md)). About 590
+lines and 0.5 MB a day, 0.3% of the free plan's 5 GB of log lines a month; one process sends
+at most 3,000 a day. `make runs` prints the last day's (`HOURS=` for another span) as a table
+per source; `make sentry-recent-logs` shows them line by line. A run that crosses a leading
+indicator's threshold (slow against its limit, memory near the container's limit, store
+retries, a blob collection backlog) records a note of that kind, a log line sent once while it
+stands.
 
 ## 3. Data rebuild flows
 
@@ -177,7 +350,7 @@ Deploying code does **not** re-ingest data. Choose the smallest rebuild:
 |---|---|---|
 | New/changed **current-year** events (e.g. offseason events on TBA) | `make reprocess-curr-year` | Full current-year recompute, fresh TBA fetch (no etag gating). ~4–6 min. |
 | One **past** year changed (e.g. re-ingest 2025 with offseason support) | `make reprocess-year YEAR=2025` | Cloud Run job running `reprocess_year()`: `process_year(partial=False)` + Parquet + `publish_past_year` + chained current-year re-render. Any changed page moves the year to a new **year epoch**, so the pages update with no `HIST_EPOCH` bump. Targeted; avoids a full rebuild. |
-| The **trailing year** (`CURR_YEAR − 1`) while the trailing window is open (until Dec 28 00:00 PT) | Nothing — the gate runs trailing cycles and window close | The five-minute tick refreshes it like the current year ([DATA-REFRESH.md §3](../DATA-REFRESH.md#c-the-trailing-year--trailing-cycles)). `make reprocess-year` of it runs a full trailing cycle instead of the past-year path. `make verify-trailing YEAR= EVENT=` checks one event's page against the API. |
+| The **trailing year** (`CURR_YEAR − 1`) while the trailing window is open (until Dec 28 00:00 PT) | Nothing — the gate runs trailing cycles and window close | The five-minute tick refreshes it like the current year ([DATA-REFRESH.md §3](../DATA-REFRESH.md#c-the-trailing-year--trailing-cycles)). `make reprocess-year` of it runs a full trailing cycle instead of the past-year path. `make verify-trailing YEAR= EVENT=` checks one event's file at the data address against the API. |
 | Full history from scratch | [historical-backfill.md](../../deliverables/historical-backfill.md) | Db-less `reset_all_years`: one pass emits every year's Parquet + site blobs under its year epoch + the current-year publish. No DB build/reseed. |
 
 The hourly cron **does** pick up genuinely new TBA events on its own (the
@@ -187,14 +360,30 @@ cron's pre-check sees nothing new — run `make reprocess-curr-year` once to for
 fresh full ingest. How and when refresh happens is documented in full in
 [DATA-REFRESH.md](../DATA-REFRESH.md).
 
-Pause schedulers around a manual rebuild (`reprocess-year` does this
-automatically). Concurrent manifest writers no longer erase each other's
-entries (every write carries the manifest precondition), but pausing keeps a
-scheduled cycle from skipping as busy or doubling the work:
+Pause the scheduled jobs around a manual rebuild (`reprocess-year` does this
+itself). Concurrent manifest writers no longer erase each other's entries
+(every write carries the manifest precondition), but pausing keeps a scheduled
+cycle from skipping as busy or doubling the work:
 
 ```
 make pause-cron && make reprocess-curr-year && make resume-cron
 ```
+
+**Pause windows.** `make pause-cron` pauses the five Cloud Scheduler jobs and
+writes a pause window, `failures/pause.json` in the private bucket, ending six
+hours later (`make pause-cron HOURS=2` for another length); `make resume-cron`
+resumes the five and deletes the window. Either fails when one of its calls
+fails. `make reprocess-year` writes a one-hour window and pauses the jobs, and
+on every exit, failure included, resumes them and deletes the window. While a
+window holds, the failure check counts no scheduled source late, so the uptime
+monitor stays quiet; an expired window is ignored, and the tick's own lateness
+then shows jobs still paused.
+
+**Running one job now.** `make run-job SOURCE=<source>` runs that source's
+Cloud Scheduler job once (`job-blob-collection`, `job-tba-sweep`,
+`job-team-refresh`, `job-icon-update`, or `tick`); a source without a job is
+refused. Read its finish with
+`python3 docs/superpowers/rig/deploy/failure_check.py --url https://api-statbotics.popcornpenguins.com --ran-since <ISO time> --sources <source>`.
 
 **What a past season's rebuild writes.** `make reprocess-year YEAR=Y` for a past
 season writes, besides its pages under the new year epoch, the season's top-100
@@ -202,10 +391,13 @@ file (`hist/{e}/team_years/Y.limit=100.metric=epa`, the first view of its Teams
 page) and the season's icon sheets and sheet indexes at their fixed addresses
 (`icon_sheets/Y/…`). `make update-icons` writes the live seasons' sheets.
 
-**During a rebuild the server cannot say its mirror mode.** `make reprocess-year`
-reads the service's R2 mirror mode from `/info`, which does not answer while the
-server rebuilds; state it on the command line instead:
-`make reprocess-year YEAR=Y SERVICE_R2_MIRROR=r2`.
+**What a reprocess job holds.** `make reprocess-year` gives the job the
+settings `python3 -m src.settings --list job` names: `PROD`, `GCS_BUCKET`,
+`R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_PRIVATE_BUCKET` and `SENTRY_DSN` as plain
+settings, and `TBA_AUTH_KEY` and the R2 key pair from Secret Manager; and, like
+`make sentry-test`, `RELEASE_COMMIT` (the checkout's commit), which every Sentry
+report from the job carries. It asks the server nothing, so it starts while the
+server is busy with a rebuild.
 
 **After a rebuild, `make check-prepared`.** It makes read-only requests at the data
 address and exits 0 only when every file this build's pages read is there: the
@@ -213,7 +405,10 @@ current season's 11 season parts' live copies and its top-100 live copy, the liv
 copy of each unsettled event of a live year, a 404 at the live address of one
 settled event (it prints the `cf-cache-status` of a repeated 404), the top-100
 file of every past and trailing season, and each sheet index and sheet of every
-season with icon files. It prints one line per miss.
+season with icon files. A sheet index is read twice, the copy Cloudflare serves and
+R2's own past the cache, and the sheet each copy names is asked for past the cache, so
+a cached index or image does not hide a sheet R2 no longer holds. It prints one line
+per miss.
 
 Before a deploy that changes how the manifest is written, take
 `make manifest-backup` (copies `manifest.json` to
@@ -233,8 +428,8 @@ when the mirror recomputes EPA. Deploy-relevant summary:
   `EVENT_TYPE_OVERRIDES` (e.g. `2026isrtp` → DISTRICT) is honored and DOES.
 - Freshness comes from the five-minute scheduler tick, which probes TBA while
   an event of a live year is within its dates and hourly otherwise, through
-  `/v3/site/update_curr_year`. The static site sends no ping; the ping route
-  stays only for the site's server (§10). Nothing to configure per deploy.
+  `/v3/site/update_curr_year`. No page triggers a refresh. Nothing to configure
+  per deploy.
 - **Events list** buckets by date window, not status: any non-completed event
   with `start_date <= today` is *Ongoing* (even before its schedule posts —
   normal on offseason load-in days), future events are *Upcoming*, finished
@@ -287,35 +482,43 @@ flowchart TB
   server -->|"mirrors prepared files"| edge
 ```
 
-There is no relational DB: the blob store is the whole datastore
-(2026-07-27 on). The edge blob store holds a copy of what pages read and is
-written by the mirror's server at the same time.
+There is no relational DB: the blob store is the pipeline's whole datastore
+(2026-07-27 on). The edge blob store holds every file a page reads, written by
+the mirror's server; a cycle whose write to either store fails stops there
+and the next cycle writes again
+([DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files)).
 
 Component **contracts** — swap any implementation that satisfies these:
 
 1. **Backend container.** FastAPI via `gunicorn -k uvicorn.workers.UvicornWorker
-   main:app` on `$PORT`. Serves `/v3` (REST), `/v3/site` (frontend-shaped +
-   writes blobs), `/v3/data/*` (ETL triggers). Needs TBA egress, **≥2 GiB RAM**
-   (8Gi in practice). Env: `PROD=True`, `GCS_BUCKET`, `TBA_AUTH_KEY`,
-   `API_BACKEND=duckdb`, `BACKEND_URL` (the service's own public URL — the data
-   router calls back through it).
+   main:app` on `$PORT`. Serves `/v3` (REST), `/v3/site` (the gate and the two
+   filtered tabs), `/v3/data/*` (ETL triggers). Needs TBA egress, **≥2 GiB RAM**
+   (8Gi in practice). Env: every name in `backend/src/settings.py`
+   `REQUIRED_SERVICE` — `PROD=True`, `GCS_BUCKET`, `TBA_AUTH_KEY`, the four
+   `R2_*` settings of the site bucket, `R2_PRIVATE_BUCKET`, `SENTRY_DSN`,
+   `RELEASE_COMMIT` and `BACKEND_URL` (the service's own public URL — the data
+   router calls back through it). The start command
+   (`python3 -m src.settings --check server`) exits before gunicorn when one is
+   missing.
 2. **Relational DB — NONE.** Deleted 2026-07-27. The blob store below is the
    entire datastore; there is no second source of truth to keep in sync.
-3. **Blob store.** Public-read, S3-compatible. Backend writes with
-   `google-cloud-storage`: a short-TTL `manifest.json` written **last** each
-   cycle, immutable `v2/{logical}.{hash}` blobs, legacy unversioned paths, and
-   immutable `hist/{epoch}/{logical}` site blobs for past years. Readers
-   resolve logical paths through the manifest: a `blobs` entry wins, else
+3. **Blob store.** The pipeline's own store, S3-compatible. Backend writes with
+   `google-cloud-storage`: immutable `v2/{logical}.{hash}` blobs and Parquet,
+   immutable `hist/{epoch}/{logical}` site blobs for past years, the snapshots,
+   then `manifest.json` (the pipeline's index; `render_failed` lists the files a
+   cycle could not build). No unversioned copy of a logical path is written.
+   Paths resolve through the manifest: a `blobs` entry wins, else
    `hist/{year epoch}/{logical}`, where the year epoch is
    `max(hist_epochs[year] ?? 0, hist_epoch)`. The manifest also carries
    `trailing_year` (the trailing year while its window is open, else `null`).
    Every manifest write is conditional on the generation read
    (`if_generation_match`), so the store must support compare-and-swap
-   writes. Needs CORS for the site's origin.
+   writes. No page reads it.
 4. **Edge blob store.** Public-read, S3-compatible, served with no compute in
    front of it. The backend writes every site-read object there as its key +
-   `.bin`, plus the index `manifest.bin` (written last, `max-age=60`) and team
-   part files (`backend/src/google/site_store.py`). The `.bin` names are what
+   `.bin` (the icon files `icons/{year}/{start}` only there), plus the index
+   `manifest.bin` (written last, `max-age=60`) and team part files
+   (`backend/src/google/site_store.py`). The `.bin` names are what
    make the CDN cache them (it caches by file extension). Needs CORS for any
    origin (GET and HEAD, ETag exposed), and conditional GETs (`If-None-Match`
    → 304), because the site reads the index with `cache: "no-cache"`.
@@ -334,9 +537,8 @@ Component **contracts** — swap any implementation that satisfies these:
    `data-statbotics.<domain>` → edge blob store, `api-statbotics.<domain>` →
    backend, terminating TLS.
 
-Data contract: a blob payload is **byte-identical** to the corresponding site-API
-response for the same data, and EPA values are consistent across event page, team
-page, list, and API after each cycle.
+Data contract: EPA values are consistent across event page, team page, list,
+and API after each cycle.
 
 ## 7. GCP and Cloudflare realization (what `deploy.sh` and the Makefile do)
 
@@ -344,26 +546,38 @@ page, list, and API after each cycle.
 |----------|-------------|-------|
 | Backend container | **Cloud Run** `statbotics-api` | `--allow-unauthenticated`, min 0 / max 2, cpu 2 / mem 8Gi, timeout 3600. No Cloud SQL binding — removed 2026-07-27. |
 | Relational DB | **none** | Deleted 2026-07-27. Final `pg_dump` archived at `gs://statbotics-staging-db-final-export/` (private). |
-| Blob store | **GCS** bucket `statbotics-staging-site` | uniform access, `allUsers:objectViewer`, CORS for the site's origin. **World-readable — never put dumps or private data here.** |
+| Blob store | **GCS** bucket `statbotics-staging-site` | uniform access, `allUsers:objectViewer`. **World-readable — never put dumps or private data here.** |
 | Seed / stand-up | **Cloud Run job** `statbotics-seed` (created on demand by `deploy.sh seed`) | db-less: `reset_all_years` + `refresh_teams` + a trailing partial cycle. See also [historical-backfill.md](../../deliverables/historical-backfill.md). |
-| Static site | **Cloudflare** assets-only Worker `statbotics-site` (`frontend/wrangler.toml`: no `main`, assets from `./out`, `html_handling = "auto-trailing-slash"`, `not_found_handling = "404-page"`) | Built and uploaded by `make ship` (`ship-site`: `export-site` with `BACKEND_URL=https://api-statbotics.popcornpenguins.com/v3/site`, `BUCKET_URL=https://data-statbotics.popcornpenguins.com`, `PROD=True`; then `wrangler deploy --name statbotics-site --domain preview-statbotics.popcornpenguins.com`). The site's address reaches it through the Worker route `statbotics.popcornpenguins.com/*` (§10). |
-| (the way back) | **Cloud Run** `statbotics-web-pp`, the site's server | Unused while the route points at `statbotics-site`; keeps its last image (a `next start` server reading the old prepared-file address) as the way back, `make site-route-back`. `make ship` no longer builds or rolls it. (`statbotics-web`, the old iterativerefinement frontend, was deleted 2026-08-29.) |
-| Edge blob store | **Cloudflare R2** bucket `statbotics-site`, custom domain `data-statbotics.popcornpenguins.com` (no Worker route) | Every site-read object is also written there as key + `.bin`, plus the index `manifest.bin` (backend `src/google/site_store.py`). On when the backend has `R2_ACCOUNT_ID`, `R2_BUCKET` and the secrets below. Turn it on in this order: `./deploy.sh secrets`; `make mirror-copy` while the service's mirror is still off (it proves the storage client against the real R2 and cannot fail a cycle; go on only when it reports objects copied and `manifest.bin` written); then `make mirror-env` (`/info` `R2_MIRROR` reads `r2`); then `make mirror-copy` again after the last reprocess job. Never `mirror-env` first: a standing R2 write failure would fail every cycle. `make reprocess-year` refuses, before pausing anything, when the service has the mirror on and the job would not (it names the missing variable or secret). See [DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files). |
-| Scheduler | **Cloud Scheduler** `statbotics-update`, `statbotics-gc`, `statbotics-tba-sweep`, `statbotics-refresh-teams`, `statbotics-update-icons` | `statbotics-update`: `*/5 * * * *` → backend `/v3/site/update_curr_year`. Daily: `statbotics-gc` 04:30 UTC, `statbotics-tba-sweep` 05:30 → `/v3/data/revalidate_tba`, `statbotics-refresh-teams` 06:30 → `/v3/data/refresh_teams`, `statbotics-update-icons` 07:30 → `/v3/data/update_icons`. `make schedule` creates the tick, the sweep, refresh-teams and update-icons jobs, or updates the tick; `make pause-cron` / `resume-cron` cover all five. |
-| CDN/DNS/TLS | **Cloudflare**, in **two accounts** — PRIMARY zone `popcornpenguins.com` (`deploy.sh dns-pp`, plus `make site-route` for the site's address) and legacy zone `iterativerefinement.com` (`deploy.sh dns-legacy`) | PRIMARY routes: `statbotics.popcornpenguins.com/*` → `statbotics-site` (or `statbotics-proxy` on the way back); `api-statbotics.popcornpenguins.com/*` → `statbotics-proxy`, which rewrites Host to the `*.run.app` origin; `blobs-statbotics.popcornpenguins.com/*` → `statbotics-blob-proxy` over Google's storage, kept for old open tabs and other readers. `preview-statbotics…` is the custom domain of `statbotics-site`; `data-statbotics…` is the custom domain of the R2 bucket. Edge TLS throughout. Legacy worker 301s the site's legacy hostname to the primary (path+query preserved; `REDIRECT_STATUS=302` env overrides for a staged cutover) and still proxies the legacy api hostname; the legacy blob worker still proxies the bucket. run.app hosts are stable across revisions, so redeploys need no DNS change. |
+| Static site | **Cloudflare** assets-only Worker `statbotics-site` (`frontend/wrangler.toml`: no `main`, assets from `./out`, `html_handling = "auto-trailing-slash"`, `not_found_handling = "404-page"`) | Built and uploaded by `make ship` (`ship-site`: `export-site` with `BACKEND_URL=https://api-statbotics.popcornpenguins.com/v3/site`, `BUCKET_URL=https://data-statbotics.popcornpenguins.com`, `PROD=True`, `RELEASE_COMMIT` (the release), `SENTRY_DSN` (`SENTRY_DSN_PAGES` of [ship.env](ship.env)) and `SENTRY_REPORT_SHARE`, without any of which the export refuses to build; then `wrangler deploy --name statbotics-site --domain preview-statbotics.popcornpenguins.com`). The site's address reaches it through the Worker route `statbotics.popcornpenguins.com/*` (§10). |
+| Edge blob store | **Cloudflare R2** bucket `statbotics-site`, custom domain `data-statbotics.popcornpenguins.com` (no Worker route) | Every site-read object is written there as key + `.bin`, plus the index `manifest.bin` (backend `src/google/site_store.py`); the icon files live only there. The server and its jobs require `R2_ACCOUNT_ID`, `R2_BUCKET` and the key pair below (`src/settings.py`); there is no mode without them. See [DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files). |
+| Private bucket | **Cloudflare R2** bucket `statbotics-private`, no public address, no custom domain | The failure record (`failures/{source}.json`, `failures/_started.json`, `failures/pause.json`, `failures/_alerted.json`), TBA's answers kept as evidence (`evidence/tba/…`) and, from the seeing ship, the build archive (`site-builds/`, §10). Created by `make private-bucket` (prints `exists` or `created`). The server reaches it with its R2 key and the setting `R2_PRIVATE_BUCKET`, which the roll sets; `make private-bucket-check` puts, reads and deletes `failures/_probe.json` with that key. The rig reaches it with the Cloudflare token (`r2_api.py`). |
+| Scheduler | **Cloud Scheduler** `statbotics-update`, `statbotics-gc`, `statbotics-tba-sweep`, `statbotics-refresh-teams`, `statbotics-update-icons` | The sources table (`backend/src/failures/sources.json`) defines all five. `statbotics-update`: `*/5 * * * *` → `/v3/site/update_curr_year`. Daily (UTC): `statbotics-gc` 04:30 → `/v3/data/gc_blobs`, `statbotics-tba-sweep` 05:30 → `/v3/data/revalidate_tba`, `statbotics-refresh-teams` 06:30 → `/v3/data/refresh_teams`, `statbotics-update-icons` 07:30 → `/v3/data/update_icons`. Each calls the server's `run.app` address (never a Cloudflare address, which cuts a long run off at the edge), GET, deadline 1800 s, no retries. `make schedule` creates each absent job and updates each present one to match the table; `make pause-cron` / `resume-cron` cover all five and the pause window (§3); `make run-job SOURCE=…` runs one now. |
+| CDN/DNS/TLS | **Cloudflare**, in **two accounts** — PRIMARY zone `popcornpenguins.com` (`deploy.sh dns-pp`) and legacy zone `iterativerefinement.com` (`deploy.sh dns-legacy`) | PRIMARY routes: `statbotics.popcornpenguins.com/*` → `statbotics-site`; `api-statbotics.popcornpenguins.com/*` → `statbotics-proxy`, which rewrites Host to the `*.run.app` origin and whose map names only the API's address. `preview-statbotics…` is the custom domain of `statbotics-site`; `data-statbotics…` is the custom domain of the R2 bucket. Edge TLS throughout. Legacy worker 301s the site's legacy hostname to the primary (path+query preserved; `REDIRECT_STATUS=302` env overrides for a staged cutover) and still proxies the legacy api hostname. Each `deploy.sh` step checks every answer of Cloudflare's interface and creates records and routes only when absent. The blob addresses (`blobs-statbotics.*`, Workers `statbotics-blob-proxy` over Google's storage) stay until the decommissioning deletes them (§11); no step creates them. run.app hosts are stable across revisions, so redeploys need no DNS change. |
 | Secrets | **Secret Manager** `tba-auth-key`, `r2-access-key-id`, `r2-secret-access-key` | compute SA granted `secretAccessor`. The R2 pair comes from `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the operator's environment (`./deploy.sh secrets`). `db-password` was deleted with Cloud SQL on 2026-07-27. |
 | Images | **Artifact Registry** repo `statbotics` | built by Cloud Build |
 
+**The server's settings** (`backend/src/settings.py`). The service must hold
+every name of `REQUIRED_SERVICE` (`python3 -m src.settings --check server` in
+the image's start command refuses otherwise); a reprocess job those of
+`REQUIRED_JOB` (the same without `BACKEND_URL` and `RELEASE_COMMIT`). The roll
+sets `RELEASE_COMMIT`, `SENTRY_DSN` and `R2_PRIVATE_BUCKET` (`--list roll`);
+the others the service keeps from before (`--list service`, read by the ship's
+`settings-check`). Tunables have defaults that hold in production, and nothing
+sets them: `DUCKDB_SYNC_TTL` (30 s), `TBA_CACHE_DIR` (`/tmp/tba-cache`),
+`REFRESH_TBA` (empty; `1` bypasses the TBA cache manifest, as `make
+reprocess-year REFRESH_TBA=1` does), `SENTRY_ERRORS_PER_DAY` (10, the route-error
+cap), `SENTRY_ERRORS_PER_RUN` (20, the most Sentry errors one run of the failure
+record sends; past it, log lines and one error saying how many were held) and
+`PUBLISH_READ_RETRY_S` (`5,10,20`).
+
 First-time stand-up order (`deploy.sh all`): `apis → bucket → secrets → images →
-backend → seed → frontend → scheduler → dns-pp → dns-legacy`. The `sql` step no longer
-exists. `deploy.sh` has not caught up with the static site: its `images` step
-still builds the site's server image and its `frontend` step still deploys
-the site's server (the frontend no longer builds as a `next start` server),
-and no step creates the R2 bucket, its custom domain and CORS policy, or the
-static site. On the live account those were made by hand
+backend → seed → scheduler → dns-pp → dns-legacy`. The `sql` step no longer
+exists. No step creates the R2 bucket, its custom domain and CORS policy, the
+static site or its route. On the live account those were made by hand
 ([Cloudflare calibration](../../specs/2026-12-07-community-round-1/evidence/cloudflare-calibration.md));
-a new stand-up makes them the same way, then runs the mirror steps in the
-Edge blob store row above, `make ship`, and the cutover (§10).
+a new stand-up makes them the same way, then runs `make private-bucket`,
+`make private-bucket-check`, `make sentry-setup` (and commits `ship.env`),
+`make schedule` and `make ship`.
 The long pole is now `seed`: a db-less `reset_all_years` over 2002–present,
 bounded by TBA fetch time from a cold bucket (task timeout 2 h; ~5–8 min against
 a warm TBA cache).
@@ -381,9 +595,8 @@ staged as a 302 first, then flipped to 301 after verification), the
 deleted, and the backend's `BACKEND_URL` env was repointed to
 `api-statbotics.popcornpenguins.com` (config-only
 `gcloud run services update --update-env-vars`). What deliberately remains on
-the legacy zone: `api-statbotics.iterativerefinement.com` and
-`blobs-statbotics.iterativerefinement.com` keep proxying the shared
-backend/bucket, because external API clients may not follow redirects. If the
+the legacy zone: `api-statbotics.iterativerefinement.com` keeps proxying the
+shared backend, because external API clients may not follow redirects. If the
 legacy zone is ever retired outright, those clients break — announce first.
 
 ## 8. Porting notes — AWS equivalents
@@ -414,17 +627,19 @@ the operator's environment.
 | Env var | Used by |
 |---|---|
 | `TBA_AUTH_KEY` | `deploy.sh secrets` (writes it to Secret Manager); rig scripts via `rig_bootstrap.py` |
-| `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` | `make ship` (`ship-site`: the upload to `statbotics-site`); `make ship-check` (the Worker counts); `make site-route`, `site-route-back`, `site-route-show`; `deploy.sh dns-pp` (PRIMARY zone popcornpenguins.com) |
-| `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` | the same targets; also the R2 account id (`R2_ACCOUNT_ID`) for `make mirror-env`, `make mirror-copy` and the R2 check in `make reprocess-year` |
-| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `deploy.sh secrets` (writes them to Secret Manager as `r2-access-key-id` and `r2-secret-access-key`, which the mirror's server and the reprocess jobs read); `make mirror-copy` |
-| `CLOUDFLARE_API_TOKEN` | `deploy.sh dns-legacy` (legacy zone iterativerefinement.com) |
-| `CLOUDFLARE_ACCOUNT_ID` | `deploy.sh dns-legacy` |
+| `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` | `make ship` (the upload to `statbotics-site`, the build archive in the private bucket, `failures/_started.json`); `make ship-check` (the Worker rule); `make private-bucket`, `archive-init`, `archive-copy`, `archive-compare`; `make pause-cron`, `resume-cron`, `reprocess-year` (the pause window); `make site-route-show`; `deploy.sh dns-pp`, `proxy` and `blobs-retire` (PRIMARY zone popcornpenguins.com) |
+| `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` | the same targets; also the R2 account id (`R2_ACCOUNT_ID`) given to reprocess jobs, `make sentry-test`'s job and `make private-bucket-check` |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `deploy.sh secrets` (writes them to Secret Manager as `r2-access-key-id` and `r2-secret-access-key`, which the mirror's server and the reprocess jobs read; `make private-bucket-check` reads them from there) |
+| `SENTRY_AUTH_TOKEN` | `make sentry-setup`, `sentry-usage`, `sentry-recent`: reading and setting up Sentry through its interface. Never printed or written. `make ship` and the workflows do not need it: the two reporting addresses are plain settings in [ship.env](ship.env) |
+| `CLOUDFLARE_API_TOKEN` | `deploy.sh dns-legacy` and `blobs-retire` (legacy zone iterativerefinement.com) |
+| `CLOUDFLARE_ACCOUNT_ID` | `deploy.sh dns-legacy` and `blobs-retire` |
 
-Routine `make ship` needs `gcloud` auth and the two
-`POPCORNPENGUINS_CLOUDFLARE_*` variables (the upload of the static site);
-`make ship-check` needs them too. `CLOUDFLARE_*` are needed only when
-(re)running `dns-legacy`, `TBA_AUTH_KEY` and the `R2_*` pair only when
-(re)writing the Secret Manager entries.
+Routine `make ship` needs `gcloud` auth, the two
+`POPCORNPENGUINS_CLOUDFLARE_*` variables and the two reporting addresses in
+`ship.env`. `CLOUDFLARE_*` are needed only when (re)running `dns-legacy` or
+`blobs-retire`,
+`TBA_AUTH_KEY` and the `R2_*` pair only when (re)writing the Secret Manager
+entries, and `SENTRY_AUTH_TOKEN` only to read or set up Sentry.
 
 All account-specific values are variables at the top of `deploy.sh` and the
 Makefile; override via env to target a different project/domain.
@@ -436,22 +651,24 @@ Cloudflare API token (`POPCORNPENGUINS_CLOUDFLARE_API_TOKEN`): its access key
 id is the token's id, and its secret is the SHA-256 of the token's value. It
 works only against R2, but it reaches **every R2 bucket in the account**, and
 it is only as private as the token itself. Replace it with a key limited to
-the bucket `statbotics-site`:
+the server's two buckets, `statbotics-site` and `statbotics-private`:
 
 1. In Cloudflare's dashboard (account "Popcorn Penguins"), R2 → Manage API
    tokens → Create API token: permission **Object Read & Write**, applied to
-   **specific buckets only**, bucket `statbotics-site`. Cloudflare shows the
-   token's Access Key ID and Secret Access Key once.
+   **specific buckets only**, buckets `statbotics-site` and
+   `statbotics-private`. Cloudflare shows the token's Access Key ID and Secret
+   Access Key once.
 2. Put the two values in the environment as `R2_ACCESS_KEY_ID` and
    `R2_SECRET_ACCESS_KEY` (in the operator's Keychain; the shell picks them up
    when it is next entered from the Mac).
 3. `./deploy.sh secrets` (needs `TBA_AUTH_KEY` in the environment as well): adds
    the new values as the latest versions of `r2-access-key-id` and
    `r2-secret-access-key`.
-4. `make mirror-env`: a config-only update of `statbotics-api`; its new
-   revision reads the `:latest` versions. Confirm `/info` `R2_MIRROR` reads `r2`
-   and the next cycle logs `Write Storage` with no R2 error
-   (`MIN=30 make pipeline-errors`).
+4. `make private-bucket-check`: the new key puts, reads and deletes a probe
+   object in the private bucket.
+5. `make ship`: its roll makes a new `statbotics-api` revision, which reads the
+   `:latest` versions. Confirm the ship ends `ship: ok` and the next cycle
+   finishes with no R2 error (`make failure-check`, `MIN=30 make pipeline-errors`).
 
 Reprocess jobs are created fresh from `:latest` on each `make reprocess-year`,
 so they pick up the new key with no further step.
@@ -485,20 +702,71 @@ values from the live site after each ship and fails if either is not exact.
 **Carried build files.** A build's HTML names its own script files, so HTML a
 browser kept, and a tab left open, need the files of the build that wrote them
 after the next ship. Each `make ship` therefore uploads earlier builds' files
-beside its own (`site_static.py`, run by `ship-site`):
+beside its own (`site_static.py`, run by `make ship`'s `upload` step):
 
 1. after the export, `site_static.py stage` lists the new build's own files
    under `out/_next/static/` (into `out/.own-static.json`, which
-   `out/.assetsignore` keeps off the site), archives those the archive lacks in
-   `gs://statbotics-staging-site/site-builds/files/` (each under its path
-   percent-encoded, `[team]` as `%5Bteam%5D`, since `gcloud storage` reads square
-   brackets as wildcards; `builds.json` keeps the real paths), records the build in
+   `out/.assetsignore` keeps off the site), archives those the archive lacks
+   under `site-builds/files/` (each under its path percent-encoded, `[team]` as
+   `%5Bteam%5D`, since `gcloud storage` reads square brackets as wildcards;
+   `builds.json` keeps the real paths), records the build in
    `site-builds/builds.json` as staged, and copies into `out/` every retained
    build's files that `out/` lacks; a build's own files are never overwritten;
 2. `wrangler deploy` uploads `out/`;
 3. only after a successful upload, `site_static.py shipped` marks the build
-   shipped and deletes from the archive the builds no longer retained and the
-   files no retained build lists.
+   shipped, writing the release's `commit` and the time it went live
+   (`live_at`) into its entry, and deletes from the archive the builds no
+   longer retained and the files no retained build lists.
+
+**Where the archive is.** `SITE_ARCHIVE` in [ship.env](ship.env) is read and
+written, `SITE_ARCHIVE_ALSO` written too (empty for none). An archive is
+`gs://statbotics-staging-site/site-builds` (Google's storage, through
+`gcloud storage`) or `r2://statbotics-private/site-builds` (the private bucket,
+through Cloudflare's interface with the ship's token, several files at a time).
+It moves to the private bucket over three ships, so that going back one release
+always finds an archive holding the release it leaves:
+
+| Ship | `SITE_ARCHIVE` | `SITE_ARCHIVE_ALSO` |
+|---|---|---|
+| the seeing ship | Google's | the private bucket's |
+| the failing ship | the private bucket's | Google's |
+| the one-address ship and after | the private bucket's | empty |
+
+[ship.env](ship.env) holds the failing ship's row: the ship reads and writes the
+private bucket's archive and writes Google's too. `make archive-copy` copies
+`SITE_ARCHIVE` into `SITE_ARCHIVE_ALSO` (every file it lacks, then
+`builds.json`; safe to run again), and `make archive-compare` lists both
+archives' builds (`site_static.py list`: `id commit live_at`, oldest first) and
+exits 1 when they differ.
+
+**An archive without its list.** An archive that has recorded a build always
+holds `builds.json`, so its absence means the file was deleted, the setting
+names the wrong bucket or prefix, or the credential lost access. Every command
+that reads an archive's list fails then, naming the archive: `make ship`'s
+`archive-check` (and `stage` and `shipped` after it), `make ship-check`,
+`archive-copy`'s source and `archive-compare`. A read that fails for another
+reason fails too, and says which: the bucket does not exist, Cloudflare refused
+the token (HTTP 401 or 403), a fault at Cloudflare (HTTP 5xx), Cloudflare could
+not be reached, or the file is not a JSON list. A stored empty list is valid.
+
+A ship refused this way stopped at `archive-check`, before anything was built,
+rolled, uploaded or recorded: its log ends `ship: failed (archive-check)` and
+production is as the previous ship left it. To recover:
+
+- A wrong setting: correct `SITE_ARCHIVE` or `SITE_ARCHIVE_ALSO` in
+  [ship.env](ship.env), then `make ship`.
+- A refused token: check `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` (§9) can read
+  the private bucket, then `make ship`.
+- A list deleted from one archive while the other still holds its list: copy
+  the other into it, naming the direction on the command line (a command-line
+  value overrides ship.env), for example
+  `make archive-copy SITE_ARCHIVE=gs://statbotics-staging-site/site-builds SITE_ARCHIVE_ALSO=r2://statbotics-private/site-builds`;
+  then `make archive-compare` and `make ship`.
+
+Only a new archive is started without a list: `make archive-init` writes an
+empty `builds.json` at `SITE_ARCHIVE` and refuses an archive that already holds
+a list or any build file. The destination of `archive-copy` needs no
+`archive-init`: its first copy writes the list.
 
 A shipped build is retained until 7 days after the next shipped build; the
 latest shipped build is always retained. A build staged but never marked shipped
@@ -515,35 +783,11 @@ answers 200.
 | `statbotics.popcornpenguins.com` | Worker route `statbotics.popcornpenguins.com/*` → `statbotics-site` | the site's address |
 | `preview-statbotics.popcornpenguins.com` | custom domain of `statbotics-site` | always the latest upload, whatever the route says |
 | `data-statbotics.popcornpenguins.com` | custom domain of the R2 bucket `statbotics-site` | the prepared files pages read (`{key}.bin`, index `manifest.bin`) |
-| `blobs-statbotics.popcornpenguins.com` | Worker `statbotics-blob-proxy` over Google's storage | the old prepared-file address, for old open tabs and other readers |
 | `api-statbotics.popcornpenguins.com` | Worker `statbotics-proxy` over the mirror's server | the API, and the two filtered tabs |
 
-The site's address is a Worker route rather than a custom domain so that the
-cutover and the way back are each one change of the route's Worker.
-`make site-route-show` prints where it points.
-
-**Cutover** (the first time, or again after the way back):
-
-1. `make ship`. The new site is live at the preview address only.
-2. `make ship-check SITE_DOMAIN=preview-statbotics.popcornpenguins.com`
-   passes.
-3. `make site-route`: the route `statbotics.popcornpenguins.com/*` points at
-   `statbotics-site` (`site_route.py` creates the proxied placeholder record
-   and the route if either is missing, else changes the route's Worker). It
-   prints the Worker it replaced.
-4. `make site-route-show`, then `make ship-check` against the site's address.
-
-After the cutover every `make ship` updates the site's address directly; that
-is the routine ship of §2.
-
-**The way back.** `make site-route-back` points the route at
-`statbotics-proxy`, which forwards the site's address to the site's server
-(`statbotics-web-pp`) with its last image. That image reads the old
-prepared-file address and pings the mirror's server from live event pages;
-both still work, because Google's storage keeps every object and
-`manifest.json` keeps its full schema-1 `blobs` map. The way back takes
-effect at once and needs no build. To return, fix forward, `make ship`, and
-repeat the cutover from step 2.
+`make site-route-show` prints where the site's address points. Every
+`make ship` updates the site's address directly. A ship that fails its checks
+is answered by a fix-forward ship.
 
 **What to check.** `make ship-check` (`ship_check.py`) opens one page of each
 kind, for the live seasons and three past ones, in a real browser
@@ -552,12 +796,13 @@ server, shows the status line "Could not load this page's data", or is nearly
 empty. Before the browser it also fails when a page's HTML is not sent exactly
 `public, max-age=14400`, when a `/_next/static/` file is not sent exactly
 `public, max-age=31536000, immutable`, or when a file of the previous shipped
-build answers other than 200 (it reads `builds.json` from the archive, so it
-needs `gcloud` auth). It then prints the invocation counts of `statbotics-proxy` and
-`statbotics-blob-proxy` over the run; they include other visitors (API
-clients, old tabs), so judge them against the page loads: a clean static
-site adds none. It reports and does not roll back; on a failure decide
-between a fix-forward ship and `make site-route-back`.
+build answers other than 200 (it reads `builds.json` from `SITE_ARCHIVE`). With
+`--workers`, as inside `make ship`, it also fails when Cloudflare's
+configuration lets a Worker run on a request a page makes (a route on the
+site's or the data address's host naming another Worker, or a script on the
+site's Worker). With `--commit` it fails when the server's `/info` or the home
+page's `statbotics-release` meta names another commit. It reports and does not
+roll back; a failure is answered by a fix-forward ship.
 
 **Never add:**
 
@@ -577,3 +822,30 @@ answer 403), hence the `.bin` names. The zone's Browser Cache TTL rewrites
 `manifest.bin`'s `max-age=60` to 14400 for browsers, so the site reads the
 index and `home/live` with `cache: "no-cache"` (a conditional request, 304
 when unchanged).
+
+## 11. The decommissioning
+
+What is left of the old frontend (the Cloud Run service `statbotics-web-pp` and
+its images) and of the blob addresses (`blobs-statbotics.popcornpenguins.com`
+and `blobs-statbotics.iterativerefinement.com`, Workers `statbotics-blob-proxy`
+over Google's storage) is deleted once, by hand, only after the one-address ship
+is live and its ship log ends `ship: ok`, so going back one release never
+restores code that points at something deleted. The steps, in order, each
+expected answer seen before the next, are in
+[the build plan](../../plans/2026-12-15-no-fallbacks-plan.md#the-decommissioning-coordinator).
+The tools this folder gives them:
+
+- `make site-route-show` (step 1) prints where the site's address points.
+- `./deploy.sh proxy` (step 2) uploads the proxy Worker's script once, its map
+  naming only `api-statbotics.popcornpenguins.com`, and changes nothing else.
+- `./deploy.sh blobs-retire` (step 8) deletes, in each zone, the blob address's
+  Worker routes, its DNS records and the account's `statbotics-blob-proxy`.
+- `make unversioned-delete` (step 9) deletes the unversioned copies from
+  Google's storage by the list of paths in `manifest.json`, never by a pattern
+  (`DRY_RUN=1` counts and deletes nothing).
+- `make cleanup-policy` applies the cleanup policy, which keeps only
+  `statbotics-api`'s newest versions.
+
+Every call to Cloudflare's interface checks its answer, and a refused one stops
+the step with a non-zero exit. `test_retirement.py` runs each tool against fake
+commands; none of them is part of any other target.

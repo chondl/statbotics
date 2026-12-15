@@ -21,7 +21,6 @@ The backend only picks candidates with a wide window; the browser decides
 which events are being played and listed (contract 5.3).
 """
 
-import traceback
 import zlib
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -49,9 +48,6 @@ TOP_PROJECTED = 10
 LAST_TOP = 5
 RECENT = 3
 UPCOMING = 3
-
-# Set when the last home publish failed (surfaced in /info as HOME_FILES).
-last_error: Optional[str] = None
 
 PlaceLookup = Callable[[str], Optional[Tuple[float, float, Optional[str]]]]
 
@@ -188,12 +184,15 @@ def champion_names(
 
 def prev_season(year: int) -> Dict[str, Any]:
     """Last season's champions and top teams, from the API's Parquet (they
-    are not among this cycle's objects). Best effort: nulls on failure."""
+    are not among this cycle's objects). A read of the tables is retried,
+    then stops the cycle, recorded (``read-failed``, ``home/listing``); the
+    next cycle writes the home files (F1.1, F1.4)."""
     from src.data.backend import get_events, get_team_years
     from src.db_duckdb import get_matches
+    from src.google.store_calls import read_tables
 
-    out: Dict[str, Any] = {"last_champions": None, "last_top": []}
-    try:
+    def read() -> Dict[str, Any]:
+        out: Dict[str, Any] = {"last_champions": None, "last_top": []}
         tys = get_team_years(year=year - 1, metric="norm_epa", limit=LAST_TOP)
         out["last_top"] = [(ty.team, ty.name, ty.norm_epa) for ty in tys]
         einstein = get_events(year=year - 1, type=EventType.EINSTEIN.value)
@@ -206,9 +205,9 @@ def prev_season(year: int) -> Dict[str, Any]:
                     "teams": teams,
                     "names": champion_names(teams, year - 1),
                 }
-    except Exception as e:
-        print(f"HOME: last season unavailable ({type(e).__name__}: {e})")
-    return out
+        return out
+
+    return read_tables(LISTING, read)
 
 
 def _preseason(
@@ -496,13 +495,51 @@ def build_live_events(objs: objs_type, keys: List[str]) -> Dict[str, Any]:
 
 
 def _stored(key: str) -> Optional[Dict[str, Any]]:
-    raw = site_store.get_fixed(key)
+    """The stored home file, or None when it does not exist. A read that
+    fails is recorded (``read-failed``) and raised; a stored file that does
+    not parse raises (this module is its only writer)."""
+    from src.google.store_calls import record
+
+    try:
+        raw = site_store.get_fixed(key)
+    except Exception:
+        record("read-failed", key)
+        raise
     if raw is None:
         return None
+    return unzjson(raw)
+
+
+def _write(key: str, data: bytes) -> bool:
+    """``put_fixed`` of a home file; a write that fails is recorded
+    (``write-failed``) and raised: the cycle stops before its snapshot, and
+    the next cycle writes the home files (F1.4)."""
+    from src.google.store_calls import record
+
     try:
-        return unzjson(raw)
+        return site_store.put_fixed(key, data, HOME_CACHE)
     except Exception:
+        record("write-failed", key)
+        raise
+
+
+def _built_in(run: Any, build: Callable[[], Any]) -> Optional[Any]:
+    """``build()`` for a cycle: None when it raised, recorded in ``run`` as
+    ``render-failed`` for both home files, whose last copies stay (F1.9);
+    a build that succeeds clears that failure."""
+    import traceback
+
+    try:
+        built = build()
+    except Exception:
+        traceback.print_exc()
+        print("RENDER FAILED: home/listing, home/live; their last copies stay")
+        run.fail("render-failed", LISTING)
+        run.fail("render-failed", LIVE)
         return None
+    run.clear("render-failed", LISTING)
+    run.clear("render-failed", LIVE)
+    return built
 
 
 def publish_home(
@@ -511,12 +548,37 @@ def publish_home(
     now: Optional[datetime] = None,
     place: Optional[PlaceLookup] = None,
     prev: Optional[PrevSeason] = None,
+    run: Optional[Any] = None,
 ) -> Dict[str, bool]:
     """Write the listing file when its content changed and the live file
-    always. Returns which were written."""
+    always. Returns which were written.
+
+    ``run`` (a cycle's run of the failure record): the files are built
+    inside it, so files that cannot be built from the data read keep their
+    last copies and are recorded as ``render-failed`` (F1.9), and the
+    cycle goes on; they are built again at the next cycle, which clears the
+    failure. Without a run a builder that raises goes up. A store read or
+    write that fails always goes up, recorded."""
     now = _now(now)
     stamp = now.isoformat()
-    listing = build_listing(objs, teams, now.date(), place, prev)
+    # Last season's summary is read (retried, then the cycle stops) only
+    # while the season has not started, before anything is built.
+    prev = prev or prev_season
+    starts = [e.start_date for e in objs[2].values()]
+    year = objs[0].year
+    last = prev(year) if not starts or now.date().isoformat() < min(starts) else None
+
+    def build() -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        listing = build_listing(objs, teams, now.date(), place, lambda y: last)
+        return listing, build_live_events(objs, list(listing["events"]))
+
+    if run is None:
+        listing, events = build()
+    else:
+        built = _built_in(run, build)
+        if built is None:
+            return {"listing": False, "live": False}
+        listing, events = built
 
     old_listing = _stored(LISTING)
     old_body = dict(old_listing or {})
@@ -524,10 +586,8 @@ def publish_home(
     wrote_listing = False
     if old_listing is None or old_body != orjson.loads(orjson.dumps(listing)):
         listing_out = {"year": listing["year"], "changed_at": stamp, **listing}
-        wrote_listing = site_store.put_fixed(LISTING, zjson(listing_out), HOME_CACHE)
+        wrote_listing = _write(LISTING, zjson(listing_out))
 
-    keys = list(listing["events"])
-    events = build_live_events(objs, keys)
     old_live = _stored(LIVE)
     same = old_live is not None and old_live.get("events") == orjson.loads(orjson.dumps(events))
     live = {
@@ -537,21 +597,8 @@ def publish_home(
         "events": events,
         "unsettled": listing["unsettled"],
     }
-    wrote_live = site_store.put_fixed(LIVE, zjson(live), HOME_CACHE)
+    wrote_live = _write(LIVE, zjson(live))
     return {"listing": wrote_listing, "live": wrote_live}
-
-
-def publish_home_best_effort(objs: objs_type, teams: List[Team]) -> None:
-    """publish_home for the cycle: a failure is logged and shown in /info,
-    never raised (the cycle's data is already published)."""
-    global last_error
-    try:
-        publish_home(objs, teams)
-        last_error = None
-    except Exception as e:
-        traceback.print_exc()
-        last_error = f"{type(e).__name__}: {e}"
-        print(f"HOME FILES FAILED: {last_error}")
 
 
 def stamp_checked(now: Optional[datetime] = None) -> bool:
@@ -566,4 +613,4 @@ def stamp_checked(now: Optional[datetime] = None) -> bool:
     if not being_checked(listing.get("events") or {}, now):
         return False
     live["checked_at"] = now.isoformat()
-    return site_store.put_fixed(LIVE, zjson(live), HOME_CACHE)
+    return _write(LIVE, zjson(live))

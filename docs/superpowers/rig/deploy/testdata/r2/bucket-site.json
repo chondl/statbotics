@@ -1,0 +1,20 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": {
+   "creation_date": "2026-12-11T07:30:34.508Z",
+   "jurisdiction": "default",
+   "location": "WNAM",
+   "name": "statbotics-site",
+   "storage_class": "Standard"
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-site",
+ "status": 200
+}

@@ -15,10 +15,12 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 
+from src import failures
 from src.constants import HIST_EPOCH
 from src.data import trailing
 from src.google import site_store, storage
 from src.google.publish import Manifest, historical_key
+from src.google.store_calls import record
 from src.google.year_path import effective_hist_epoch, year_from_path
 
 UNCHANGED = "unchanged"
@@ -50,14 +52,23 @@ def _upload_all(bucket: Any, epoch: int, rendered: Dict[str, bytes]) -> None:
     def upload(item: Any) -> None:
         path, data = item
         key = historical_key(epoch, path)
-        blob = bucket.blob(key)
-        blob.cache_control = storage.IMMUTABLE_CACHE
-        blob.upload_from_string(data, "application/octet-stream")
-        # The R2 copy; a failed write raises before the epoch switch.
-        site_store.mirror_put(key, data, storage.IMMUTABLE_CACHE)
+        try:
+            blob = bucket.blob(key)
+            blob.cache_control = storage.IMMUTABLE_CACHE
+            blob.upload_from_string(data, "application/octet-stream")
+            # The R2 copy; a failed write raises before the epoch switch.
+            site_store.mirror_put(key, data, storage.IMMUTABLE_CACHE)
+        except Exception as e:
+            raise storage.UploadFailed(key, e) from e
 
+    # A write that fails is recorded with its path (in this thread: the run
+    # is per thread) and raised, before the epoch switch (F1.1).
     with ThreadPoolExecutor(max_workers=storage.UPLOAD_WORKERS) as executor:
-        list(executor.map(upload, rendered.items()))
+        try:
+            list(executor.map(upload, rendered.items()))
+        except storage.UploadFailed as e:
+            record("write-failed", e.path)
+            raise e.error
 
 
 def publish_past_year(year: int, rendered: Dict[str, bytes], bucket: Any = None) -> str:
@@ -80,9 +91,13 @@ def publish_past_year(year: int, rendered: Dict[str, bytes], bucket: Any = None)
         raise ValueError("live year")
     bucket = bucket or storage._bucket()
 
-    # A ManifestReadError propagates before any upload: without the manifest
-    # the effective epoch is unknown.
-    manifest = storage.read_manifest(bucket) or Manifest()
+    # A ManifestReadError is recorded and raised before any upload: without
+    # the manifest the effective epoch is unknown.
+    try:
+        manifest = storage.read_manifest(bucket) or Manifest()
+    except storage.ManifestReadError:
+        record("read-failed", "manifest.json")
+        raise
     # Never below the code's HIST_EPOCH: the next update_manifest stamps
     # hist_epoch = max(stored, HIST_EPOCH), so readers resolve at least that
     # epoch. Probing the stored (older, or default 1 when there is no
@@ -107,8 +122,13 @@ def publish_past_year(year: int, rendered: Dict[str, bytes], bucket: Any = None)
     else:
         outcome, epoch = UNCHANGED, e
 
+    failures.count("files_built", len(rendered))
     if outcome != UNCHANGED:
         _upload_all(bucket, epoch, rendered)
+        failures.count("files_written", len(rendered))
+        failures.count("bytes_written", sum(len(d) for d in rendered.values()))
+    else:
+        failures.count("files_unchanged", len(rendered))
 
     # Uploads first, manifest last: the switch to e + 1 is only ever
     # published over a complete upload set.

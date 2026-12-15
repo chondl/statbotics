@@ -70,6 +70,79 @@ def test_from_2016_boards_use_no_foul_and_add_part_boards():
     assert keys(boards["losing_score"]) == ["b", "a"]
 
 
+def test_the_current_season_s_noteworthy_and_upcoming_files_come_from_the_cycle_s_objects(
+    monkeypatch,
+):
+    """F1.8: the current season's Noteworthy file and its four Upcoming
+    files are built from the cycle's own objects, with no read of the API's
+    tables that could fail (the DuckDB readers raise here)."""
+    import json
+    import zlib
+    from copy import deepcopy
+
+    import src.constants as constants
+    import src.google.storage as storage
+    from src.db.models import Team
+    from src.google.publish import Manifest
+
+    y = 2027
+    now = 1_900_000_000
+    ms = [
+        match(f"{y}casj_qm1", f"{y}casj", y, 100, 50, 1),
+        # Upcoming within the week, predicted to start 10 and 60 minutes on.
+        match(f"{y}casj_qm2", f"{y}casj", y, None, None, 2, status=MatchStatus.UPCOMING,
+              predicted_time=now + 600, epa_red_score_pred=50.0, epa_blue_score_pred=40.0),
+        match(f"{y}casj_qm3", f"{y}casj", y, None, None, 3, status=MatchStatus.UPCOMING,
+              predicted_time=now + 3600, epa_red_score_pred=90.0, epa_blue_score_pred=89.0),
+        # More than a week on, and already past: in no Upcoming file.
+        match(f"{y}casj_qm4", f"{y}casj", y, None, None, 4, status=MatchStatus.UPCOMING,
+              predicted_time=now + 8 * 24 * 3600, epa_red_score_pred=1.0, epa_blue_score_pred=1.0),
+        match(f"{y}casj_qm5", f"{y}casj", y, None, None, 5, status=MatchStatus.UPCOMING,
+              predicted_time=now - 600, epa_red_score_pred=1.0, epa_blue_score_pred=1.0),
+    ]
+    objs = objs_for(y, ms)
+    rendered = {}
+
+    def no_read(*a, **kw):
+        raise AssertionError("no table read for Noteworthy or Upcoming")
+
+    def keep(plan, mutate=None):
+        rendered.update({p: plan.uploads[k] for p, k in plan.blob_updates.items()})
+
+    monkeypatch.setattr(constants, "CURR_YEAR", y)
+    monkeypatch.setattr(storage.time, "time", lambda: now)
+    monkeypatch.setattr(storage, "read_manifest", lambda: Manifest())
+    monkeypatch.setattr(storage, "get_events_db", lambda: [])
+    monkeypatch.setattr(storage, "get_team_years_db", lambda: [])
+    monkeypatch.setattr(storage, "_publish", keep)
+    import src.db_duckdb.main as duck
+
+    monkeypatch.setattr(duck, "get_noteworthy_matches", no_read)
+    monkeypatch.setattr(duck, "get_upcoming_matches", no_read)
+    storage.write_objs(objs, None, [Team(team=1, name="one")])
+
+    def read(path):
+        return json.loads(zlib.decompress(rendered[path]))
+
+    # The current season is live: its Noteworthy file carries its windows (F6.3).
+    assert read(f"noteworthy_matches/{y}") == json.loads(
+        json.dumps(render_noteworthy(deepcopy(objs), live=True))
+    )
+    assert "unsettled" in read(f"noteworthy_matches/{y}")
+    done, soon, later = f"{y}casj_qm1", f"{y}casj_qm2", f"{y}casj_qm3"
+    assert [r["key"] for r in read(f"noteworthy_matches/{y}")["high_score"]] == [done]
+
+    def upcoming(metric):
+        rows = read(f"upcoming_matches.limit=20.metric={metric}")
+        assert all(r["event_name"] == "casj" for r in rows)
+        return [r["match"]["key"] for r in rows]
+
+    assert upcoming("predicted_time") == [soon, later]
+    assert upcoming("max_epa") == [later, soon]
+    assert upcoming("sum_epa") == [later, soon]
+    assert upcoming("diff_epa") == [later, soon]
+
+
 def test_top_thirty_and_rows_are_match_dicts():
     y = 2015
     ms = [match(f"{y}casj_qm{i}", f"{y}casj", y, i, 0, i) for i in range(40)]

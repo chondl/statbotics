@@ -2,36 +2,56 @@
 """Carried build files: earlier builds' `_next/static/` files uploaded again beside a new build's.
 
 A browser may keep a build's HTML for 4 hours, and a tab may stay open for days; both
-load that build's script files by name. Each ship therefore archives its own files in
-Google's storage and uploads every retained build's files with the new export.
+load that build's script files by name. Each ship therefore archives its own files and
+uploads every retained build's files with the new export.
 
-The archive (`--archive gs://BUCKET/site-builds`) holds `files/{encoded path}` and
-`builds.json`, a list of
-`{"build_id", "staged_at", "shipped_at" (null until confirmed live), "files": [path, ...]}`.
+An archive is `gs://BUCKET/site-builds` (Google's storage, through `gcloud storage`) or
+`r2://BUCKET/site-builds` (an R2 bucket, through r2_api.py with the Cloudflare token). It
+holds `files/{encoded path}` and `builds.json`, a list of
+`{"build_id", "staged_at", "shipped_at" (null until confirmed live), "files": [path, ...]}`;
+`shipped` adds `"commit"` (40 hex) and `"live_at"` (equal to `shipped_at`) to the build's entry.
 `builds.json` keeps the real paths under `_next/static`; each object's name is its path
 percent-encoded (`[team]` becomes `%5Bteam%5D`), because `gcloud storage` reads `[`, `]`,
 `*` and `?` in any path, local or `gs://`, as wildcards, and the export's page chunks are
-named `[team]`, `[event_id]` and so on. No gcloud command line ever holds a real path.
+named `[team]`, `[event_id]` and so on. No gcloud command line ever holds a real path. Both
+kinds of archive use the same names, so a copy between them keeps every name.
 
 Retained builds: the latest shipped build, every shipped build whose next shipped build
 shipped less than 7 days ago, and a staged build (shipped_at null) until 7 days after
 the first build after it shipped. A staged build may have gone live although `shipped`
 then failed, so it is carried as long as a shipped build would be.
 
-    site_static.py stage   --archive A <out_dir>   # before the upload to Cloudflare
-    site_static.py shipped --archive A <out_dir>   # after a successful upload
+    site_static.py check   --archive A [--write-also B]           # read each list; the ship's first read
+    site_static.py stage   --archive A [--write-also B] <out_dir>                # before the upload
+    site_static.py shipped --archive A [--write-also B] --commit HEX <out_dir>   # after it
+    site_static.py copy    --from A --to B      # every file B lacks, then builds.json; safe to rerun
+    site_static.py list    --archive A          # `id commit live_at` per retained build, oldest first
+    site_static.py init    --archive A          # start a new archive: an empty builds.json
 
-Stdlib only, plus the `gcloud storage` command.
+Retained builds are read from `--archive` only; `--write-also` (empty for none) receives the
+same build files and `builds.json` entry (F12.5's ships that write both archives).
+
+An archive that has recorded a build always holds `builds.json`, so every command that
+reads an archive's list fails when it is absent, naming the archive, and a step reads every
+list it needs before it writes anything. Only `init` starts a list, in an archive holding no
+list and no build file; `copy` expects its destination to have no list on a first copy.
+
+Stdlib only, plus the `gcloud storage` command for a `gs://` archive.
 """
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+
+import r2_api
 
 KEEP_S = 7 * 86400
 OWN_LIST = ".own-static.json"  # the build's id and own files, written into the export by `stage`
@@ -117,48 +137,139 @@ def _keep_off_site(out_dir):
             f.write(("\n" if lines and lines[-1] else "") + OWN_LIST + "\n")
 
 
+# --------------------------------- the list ----------------------------------
+
+def missing_list(where):
+    """The error for an archive without builds.json, which only a new archive lacks."""
+    return (f"site_static: the build archive {where} has no builds.json, its list of builds. An archive "
+            "that has recorded a build always holds one, so the file was deleted or the address or "
+            "credential is wrong: check the SITE_ARCHIVE setting in ship.env (the bucket and the prefix), "
+            "that the bucket still holds builds.json, and that the credential can read it. Nothing was "
+            "written. To restore the list from the other archive, or to start a new archive, see DEPLOY.md "
+            "section 10, \"An archive without its list\".")
+
+
+def parse_builds(where, data):
+    try:
+        builds = json.loads(data)
+    except ValueError as e:
+        sys.exit(f"site_static: {where}/builds.json is not readable JSON ({e}); nothing was written")
+    if not isinstance(builds, list):
+        sys.exit(f"site_static: {where}/builds.json holds a {type(builds).__name__}, not a list of builds; "
+                 "nothing was written")
+    return builds
+
+
 # ------------------------------------ steps ----------------------------------
 
-def stage(archive, out_dir, now):
-    """List the new build's own files, archive those the archive lacks, record the build
-    as staged, then copy into the export every retained build's files it lacks."""
+def _archive_own(archive, earlier, out_dir, build_id, own, now):
+    """Put the build's files the archive lacks, and record the build as staged in it."""
+    missing = sorted(set(own) - archive.list_files())
+    if missing:
+        archive.put_files(static_dir(out_dir), missing)
+    builds = [b for b in earlier if b["build_id"] != build_id]
+    builds.append({"build_id": build_id, "staged_at": iso(now), "shipped_at": None, "files": own})
+    archive.write_builds(builds)
+    return builds, missing
+
+
+def check(archives):
+    """Read each archive's list: the ship's first step, before anything is built or written."""
+    for a in archives:
+        say(f"site_static: {a.where} holds {len(a.read_builds())} build(s)")
+
+
+def stage(archive, out_dir, now, also=()):
+    """List the new build's own files, archive those each archive lacks, record the build
+    as staged, then copy into the export every retained build's files it lacks (read from
+    the first archive only). Every archive's list is read before anything is written."""
     build_id, own = own_files(out_dir)
+    lists = [a.read_builds() for a in (archive, *also)]
     with open(os.path.join(out_dir, OWN_LIST), "w") as f:
         json.dump({"build_id": build_id, "files": own}, f)
     _keep_off_site(out_dir)
 
-    missing = sorted(set(own) - archive.list_files())
-    if missing:
-        archive.upload(static_dir(out_dir), missing)
-    builds = [b for b in archive.read_builds() if b["build_id"] != build_id]
-    builds.append({"build_id": build_id, "staged_at": iso(now), "shipped_at": None, "files": own})
-    archive.write_builds(builds)
+    builds, missing = _archive_own(archive, lists[0], out_dir, build_id, own, now)
+    for other, earlier in zip(also, lists[1:]):
+        _archive_own(other, earlier, out_dir, build_id, own, now)
 
     carry = sorted(files_to_carry(builds, own, now))
     if carry:
-        archive.download(carry, static_dir(out_dir))
+        archive.get_files(carry, static_dir(out_dir))
     say(f"site_static: build {build_id} staged, {len(own)} own files ({len(missing)} newly archived), "
-        f"{len(carry)} carried from {len(retained(builds, now)) - 1} earlier build(s)")
+        f"{len(carry)} carried from {len(retained(builds, now)) - 1} earlier build(s)"
+        + (f"; also written to {len(also)} other archive(s)" if also else ""))
 
 
-def shipped(archive, out_dir, now):
-    """Mark the staged build shipped; drop builds no longer retained and files none lists."""
-    try:
-        with open(os.path.join(out_dir, OWN_LIST)) as f:
-            build_id = json.load(f)["build_id"]
-    except FileNotFoundError:
-        sys.exit(f"site_static: {OWN_LIST} not found in {out_dir}; run `stage` before `shipped`")
-    builds = archive.read_builds()
-    entry = next((b for b in builds if b["build_id"] == build_id), None)
-    if entry is None:
-        sys.exit(f"site_static: build {build_id} is not in the archive; run `stage` before `shipped`")
-    entry["shipped_at"] = iso(now)
+def _mark_shipped(archive, builds, build_id, now, commit):
+    """Mark the build (present in builds, as `shipped` checked) shipped in this archive."""
+    entry = next(b for b in builds if b["build_id"] == build_id)
+    entry["shipped_at"] = entry["live_at"] = iso(now)
+    entry["commit"] = commit
     keep = retained(builds, now)
     archive.write_builds(keep)
     drop = sorted(files_to_drop(keep, archive.list_files(), now))
     if drop:
         archive.remove(drop)
-    say(f"site_static: build {build_id} shipped; {len(keep)} build(s) retained, {len(drop)} file(s) dropped")
+    return keep, drop
+
+
+def shipped(archive, out_dir, now, commit, also=()):
+    """Mark the staged build shipped with its commit and live time in each archive; drop
+    builds no longer retained and files none lists."""
+    path = os.path.join(out_dir, OWN_LIST)
+    if not os.path.exists(path):
+        sys.exit(f"site_static: {OWN_LIST} not found in {out_dir}; run `stage` before `shipped`")
+    with open(path) as f:
+        build_id = json.load(f)["build_id"]
+    archives = [archive, *also]
+    lists = [a.read_builds() for a in archives]
+    for a, builds in zip(archives, lists):
+        if not any(b["build_id"] == build_id for b in builds):
+            sys.exit(f"site_static: build {build_id} is not in {a.where}; run `stage` before `shipped`")
+    keep, drop = _mark_shipped(archive, lists[0], build_id, now, commit)
+    for other, builds in zip(also, lists[1:]):
+        _mark_shipped(other, builds, build_id, now, commit)
+    say(f"site_static: build {build_id} shipped (commit {commit[:12]}); {len(keep)} build(s) retained, "
+        f"{len(drop)} file(s) dropped")
+
+
+def copy(src, dst):
+    """Copy every file dst lacks from src, then src's builds.json; a second run changes nothing.
+    src must hold its list; dst holds none on the first copy into a new archive."""
+    builds = src.read_builds()
+    present = dst.read_builds(missing_ok=True)
+    missing = sorted(src.list_files() - dst.list_files())
+    if missing:
+        with tempfile.TemporaryDirectory() as tmp:
+            src.get_files(missing, tmp)
+            dst.put_files(tmp, missing)
+    same = present == builds
+    if not same:
+        dst.write_builds(builds)
+    say(f"site_static: copied {len(missing)} file(s); builds.json {'unchanged' if same else 'written'} "
+        f"({len(builds)} build(s))")
+
+
+def list_builds(archive):
+    """`id commit live_at` per build, in builds.json's order (oldest first); `-` where the
+    entry predates the field."""
+    for b in archive.read_builds():
+        print(f"{b['build_id']} {b.get('commit') or '-'} {b.get('live_at') or '-'}")
+
+
+def init(archive):
+    """Start a new archive: write an empty builds.json. Refuses an archive that holds a list,
+    or build files without one (an archive that lost its list, not a new one)."""
+    if archive.read_builds(missing_ok=True) is not None:
+        sys.exit(f"site_static: {archive.where} already holds builds.json; `init` only starts a new archive")
+    files = archive.list_files()
+    if files:
+        sys.exit(f"site_static: {archive.where} holds {len(files)} build file(s) but no builds.json: it lost "
+                 "its list and is not new; restore the list instead (DEPLOY.md section 10, "
+                 "\"An archive without its list\")")
+    archive.write_builds([])
+    say(f"site_static: started a new archive at {archive.where} (an empty builds.json)")
 
 
 # ----------------------------- the archive in Google -------------------------
@@ -193,7 +304,7 @@ def _by_folder(paths):
 
 class GcsArchive:
     def __init__(self, url, run=run_command):
-        self.url = url.rstrip("/")
+        self.url = self.where = url.rstrip("/")
         self.run = run
 
     def _run(self, args):
@@ -212,13 +323,16 @@ class GcsArchive:
             sys.exit(f"site_static: {' '.join(args[:3])} failed: {err.strip()}")
         return out
 
-    def read_builds(self):
+    def read_builds(self, missing_ok=False):
+        """The list of builds; an absent builds.json fails unless missing_ok, then None."""
         code, out, err = self._run(["gcloud", "storage", "cat", f"{self.url}/builds.json"])
         if code != 0:
-            if _absent(err):
-                return []
-            sys.exit(f"site_static: reading builds.json failed: {err.strip()}")
-        return json.loads(out)
+            if not _absent(err):
+                sys.exit(f"site_static: reading {self.url}/builds.json failed: {err.strip()}")
+            if missing_ok:
+                return None
+            sys.exit(missing_list(self.url))
+        return parse_builds(self.url, out)
 
     def write_builds(self, builds):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
@@ -238,7 +352,7 @@ class GcsArchive:
             sys.exit(f"site_static: listing the archive failed: {err.strip()}")
         return {decode(line[len(prefix):]) for line in out.splitlines() if line.startswith(prefix)}
 
-    def upload(self, local_static, paths):
+    def put_files(self, local_static, paths):
         """Copy the files into a temporary tree under their encoded names, then send the
         tree to `files/` with one `rsync -r` (adds and replaces, never deletes)."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -249,7 +363,7 @@ class GcsArchive:
                 shutil.copyfile(os.path.join(local_static, p), dst)
             self._ok(["gcloud", "storage", "rsync", "-r", tree, f"{self.url}/files"])
 
-    def download(self, paths, local_static):
+    def get_files(self, paths, local_static):
         """Copy the objects into a temporary tree of encoded folder names, then move each
         file to its real path under local_static."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -270,15 +384,135 @@ class GcsArchive:
             self._ok(["gcloud", "storage", "rm", *names[i:i + CHUNK]])
 
 
+# ------------------------------ the archive in R2 -------------------------------
+
+class R2Archive:
+    """The archive under a prefix of an R2 bucket, through Cloudflare's object interface."""
+
+    WORKERS = 8
+
+    def __init__(self, r2, prefix):
+        self.r2 = r2
+        self.prefix = prefix.strip("/")
+        self.where = f"r2://{r2.bucket}/{self.prefix}"
+
+    def _key(self, path):
+        return f"{self.prefix}/files/{encode(path)}"
+
+    def read_builds(self, missing_ok=False):
+        """The list of builds; an absent builds.json fails unless missing_ok, then None.
+        Every other failed read fails, saying which kind it was."""
+        failed = f"site_static: reading {self.where}/builds.json failed: "
+        try:
+            data = self.r2.get(f"{self.prefix}/builds.json")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                why = (f"Cloudflare refused it (HTTP {e.code}); check that the token in {r2_api.TOKEN_VAR} "
+                       f"may read the bucket {self.r2.bucket}")
+            elif e.code >= 500:
+                why = f"a fault at Cloudflare (HTTP {e.code}); run the command again later"
+            else:
+                why = f"Cloudflare answered HTTP {e.code}"
+            sys.exit(failed + why + "; nothing was written")
+        except r2_api.R2Error as e:
+            sys.exit(failed + f"{e}; check that the SITE_ARCHIVE setting in ship.env names the right bucket; "
+                     "nothing was written")
+        except (urllib.error.URLError, OSError) as e:
+            sys.exit(failed + f"could not reach Cloudflare ({getattr(e, 'reason', e)}); run the command "
+                     "again; nothing was written")
+        if data is None:
+            if missing_ok:
+                return None
+            sys.exit(missing_list(self.where))
+        return parse_builds(self.where, data)
+
+    def write_builds(self, builds):
+        self.r2.put(f"{self.prefix}/builds.json", json.dumps(builds, indent=1).encode())
+
+    def list_files(self):
+        start = f"{self.prefix}/files/"
+        return {decode(k[len(start):]) for k in self.r2.list(start)}
+
+    def put_files(self, local_static, paths):
+        items = []
+        for p in sorted(paths):
+            with open(os.path.join(local_static, p), "rb") as f:
+                items.append((self._key(p), f.read()))
+        self.r2.put_many(items, workers=self.WORKERS)
+
+    def get_files(self, paths, local_static):
+        def fetch(p):
+            data = self.r2.get(self._key(p))
+            if data is None:
+                sys.exit(f"site_static: {p} is listed but not in the archive")
+            dst = os.path.join(local_static, p)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "wb") as f:
+                f.write(data)
+        with ThreadPoolExecutor(max_workers=self.WORKERS) as pool:
+            for _ in pool.map(fetch, sorted(paths)):
+                pass
+
+    def remove(self, paths):
+        for p in sorted(paths):
+            self.r2.delete(self._key(p))
+
+
+ARCHIVE_URL = re.compile(r"^(gs|r2)://([a-z0-9][a-z0-9._-]*)/(.+)$")
+
+
+def open_archive(url, r2_factory=None, api=r2_api.API):
+    """`gs://BUCKET/PREFIX` (gcloud storage) or `r2://BUCKET/PREFIX` (r2_api.R2Api, from the
+    environment's token at Cloudflare's interface `api` unless r2_factory gives the client)."""
+    m = ARCHIVE_URL.match(url or "")
+    if not m:
+        sys.exit(f"site_static: an archive is gs://BUCKET/PREFIX or r2://BUCKET/PREFIX, not {url!r}")
+    if m.group(1) == "gs":
+        return GcsArchive(url)
+    r2 = r2_factory(m.group(2)) if r2_factory else r2_api.from_environment(m.group(2), api)
+    return R2Archive(r2, m.group(3))
+
+
+COMMIT = re.compile(r"^[0-9a-f]{40}$")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=["stage", "shipped"])
-    ap.add_argument("out_dir")
-    ap.add_argument("--archive", required=True, help="gs://BUCKET/site-builds")
+    ap.add_argument("--api", default=r2_api.API, help=argparse.SUPPRESS)  # tests point it at a local fake
+    sub = ap.add_subparsers(dest="step", required=True)
+    for name in ("check", "stage", "shipped"):
+        p = sub.add_parser(name)
+        if name != "check":
+            p.add_argument("out_dir")
+        p.add_argument("--archive", required=True)
+        p.add_argument("--write-also", default="", help="a second archive to write; empty for none")
+    sub.choices["shipped"].add_argument("--commit", required=True)
+    c = sub.add_parser("copy")
+    c.add_argument("--from", dest="src", required=True)
+    c.add_argument("--to", dest="dst", required=True)
+    for name in ("list", "init"):
+        sub.add_parser(name).add_argument("--archive", required=True)
     a = ap.parse_args(argv)
-    archive = GcsArchive(a.archive)
+    if a.step == "shipped" and not COMMIT.match(a.commit):
+        sys.exit(f"site_static: --commit is the 40-hex commit shipped, not {a.commit!r}")
+
+    def opened(url):
+        return open_archive(url, api=a.api)
+    if a.step == "copy":
+        return copy(opened(a.src), opened(a.dst))
+    if a.step == "list":
+        return list_builds(opened(a.archive))
+    if a.step == "init":
+        return init(opened(a.archive))
+    archive = opened(a.archive)
+    also = [opened(a.write_also)] if a.write_also else []
+    if a.step == "check":
+        return check([archive, *also])
     now = datetime.now(timezone.utc)
-    (stage if a.step == "stage" else shipped)(archive, a.out_dir, now)
+    if a.step == "stage":
+        stage(archive, a.out_dir, now, also)
+    else:
+        shipped(archive, a.out_dir, now, a.commit, also)
 
 
 if __name__ == "__main__":

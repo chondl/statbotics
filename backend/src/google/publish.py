@@ -1,8 +1,9 @@
 import hashlib
 import json
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 
+from src import failures
 from src.google.year_path import effective_hist_epoch, year_from_path
 
 __all__ = [
@@ -31,6 +32,7 @@ _KNOWN_FIELDS = {
     "trailing_year",
     "hist_epochs",
     "chain_pending",
+    "render_failed",
 }
 
 
@@ -65,6 +67,12 @@ class Manifest:
     # GET /v3/data/reset_curr_year while it is set. Survives a crash between
     # the publish and the chain.
     chain_pending: bool = False
+    # Logical paths of live-season files the last cycle could not build from
+    # the data it read (F1.9): each keeps its last copy, and every later
+    # cycle builds it again, changed or not, until it builds. Written in the
+    # cycle's own manifest write; a release that does not know the key
+    # carries it through ``extra``.
+    render_failed: List[str] = field(default_factory=list)
     # Unknown top-level keys, carried through untouched so an older writer
     # never strips a newer writer's fields.
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -86,6 +94,7 @@ class Manifest:
                 "trailing_year": self.trailing_year,
                 "hist_epochs": self.hist_epochs,
                 "chain_pending": self.chain_pending,
+                "render_failed": self.render_failed,
             }
         )
         return json.dumps(data, sort_keys=True)
@@ -103,16 +112,21 @@ class Manifest:
         if not isinstance(data, dict):
             raise TypeError(f"Manifest JSON is {type(data)!r}, not an object")
         trailing = data.get("trailing_year")
+        if "hist_epoch" not in data:
+            # Every writer stamps it (update_manifest); an index without it is
+            # unreadable, never epoch 1 (F6.2).
+            raise ValueError("manifest has no hist_epoch")
         return cls(
             schema=int(data.get("schema", SCHEMA)),
             cycle=str(data.get("cycle", "")),
-            hist_epoch=int(data.get("hist_epoch", 1)),
+            hist_epoch=int(data["hist_epoch"]),
             blobs=dict(data.get("blobs") or {}),
             trailing_year=None if trailing is None else int(trailing),
             hist_epochs={
                 str(k): int(v) for k, v in (data.get("hist_epochs") or {}).items()
             },
             chain_pending=bool(data.get("chain_pending", False)),
+            render_failed=sorted(str(p) for p in data.get("render_failed") or []),
             extra={k: v for k, v in data.items() if k not in _KNOWN_FIELDS},
         )
 
@@ -124,7 +138,6 @@ class UploadPlan:
     write planned from a stale read would erase concurrent writers' entries."""
 
     uploads: Dict[str, bytes]
-    legacy_uploads: Dict[str, bytes]
     blob_updates: Dict[str, str] = field(default_factory=dict)
     blob_removals: Set[str] = field(default_factory=set)
 
@@ -146,7 +159,6 @@ def plan_uploads(
     prev = prev or Manifest()
 
     uploads: Dict[str, bytes] = {}
-    legacy_uploads: Dict[str, bytes] = {}
     blob_updates: Dict[str, str] = {}
 
     for logical_path, data in rendered.items():
@@ -154,9 +166,7 @@ def plan_uploads(
         if prev.hash_for(logical_path) != digest:
             key = versioned_key(logical_path, digest)
             uploads[key] = data
-            legacy_uploads[logical_path] = data
             blob_updates[logical_path] = key
 
-    return UploadPlan(
-        uploads=uploads, legacy_uploads=legacy_uploads, blob_updates=blob_updates
-    )
+    failures.count("files_unchanged", len(rendered) - len(uploads))
+    return UploadPlan(uploads=uploads, blob_updates=blob_updates)

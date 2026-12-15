@@ -10,7 +10,10 @@ This covers both spec invariants:
     get_init_epa, and that path starts from these very fields
 
 Usage:
-    cd backend && PROD=True poetry run python scripts/verify_offseason_isolation.py 2025 2026
+    cd backend && PROD=False GCS_BUCKET=statbotics-staging-site poetry run python scripts/verify_offseason_isolation.py 2025 2026
+
+It only reads, so it runs in local mode against the production bucket:
+PROD=True would require every setting the service holds (src/settings.py).
 """
 
 import sys

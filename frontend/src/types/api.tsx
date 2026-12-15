@@ -268,8 +268,8 @@ export type APIMatch = {
   set_number: number;
   match_number: number;
   match_name: string;
-  // Added in community round 1; absent in files written before it (contract 0).
-  display_name?: string;
+  // Every season's event files carry it (F8.1).
+  display_name: string;
   playoff_round?: string | null;
   bracket?: "upper" | "lower" | null;
   red_alliance?: string | null;

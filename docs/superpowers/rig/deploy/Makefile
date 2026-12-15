@@ -2,8 +2,8 @@
 #
 # Codifies the deterministic steps to build, deploy, and rebuild data on the
 # staging mirror (PRIMARY domain statbotics.popcornpenguins.com; the legacy
-# statbotics.iterativerefinement.com 301s there, while its api-/blobs-
-# hostnames stay up for legacy clients) so they don't have to be remembered
+# statbotics.iterativerefinement.com 301s there, while its api- hostname
+# stays up for legacy clients) so they don't have to be remembered
 # or re-derived. Wraps deploy.sh for build/deploy and adds targeted
 # data-rebuild + operational targets.
 #
@@ -20,9 +20,9 @@
 #  THERE IS EXACTLY ONE WAY TO DEPLOY:  make ship
 # ============================================================================
 #  Do not hand-roll `gcloud builds submit` / `gcloud run deploy`. Do not build
-#  or deploy one service "because only the backend changed". Do not reach for
-#  build-api/build-web/deploy-api/deploy-web directly — they are GUARDED and
-#  will refuse to run outside `make ship` (see require-ship below).
+#  or deploy one half "because only the backend changed". Do not reach for
+#  build-api/deploy-api/ship-site directly — they are GUARDED and refuse to
+#  run without ALLOW_PARTIAL=1 (see require-ship below).
 #
 #  Why this is a hard rule and not a preference: partial and hand-rolled
 #  deploys are how production silently drifts from branch history. An
@@ -40,10 +40,11 @@
 # ============================================================================
 #
 # Common flows:
-#   make ship                      # THE deploy path: build both images + deploy both services
+#   make ship                      # THE deploy path: build both halves, roll, upload, then the three checks
+#   make failure-check             # is every scheduled source running and not failing?
 #   make reprocess-curr-year       # re-ingest current year (picks up new offseason events)
 #   make reprocess-year YEAR=2025  # re-ingest one past year (process+parquet+site blobs under its year epoch)
-#   make verify-trailing YEAR=2026 EVENT=2026mmr  # trailing state + one event's page vs API (read-only)
+#   make verify-trailing YEAR=2026 EVENT=2026mmr  # trailing state + one event's file vs API (read-only)
 #   make verify-event EVENT=2026iri
 #   make smoke
 
@@ -61,35 +62,35 @@ PROJECT_ID   ?= statbotics-staging
 REGION       ?= us-central1
 AR_REPO      ?= statbotics
 API_SERVICE  ?= statbotics-api
-# The frontend service keeps its historical `-pp` suffix (born as the
-# popcornpenguins mirror; the old `statbotics-web` was deleted 2026-08-29).
-WEB_SERVICE  ?= statbotics-web-pp
 BUCKET_NAME  ?= statbotics-staging-site
 # PRIMARY domains (zone popcornpenguins.com); the LEGACY_* hostnames on
-# iterativerefinement.com stay up for legacy clients (api/blobs proxy, and
-# the frontend hostname 301s to the primary).
+# iterativerefinement.com stay up for legacy clients (the API proxy, and the
+# site's hostname 301s to the primary).
 API_DOMAIN   ?= api-statbotics.popcornpenguins.com
-BLOB_DOMAIN  ?= blobs-statbotics.popcornpenguins.com
 FRONTEND_DOMAIN ?= statbotics.popcornpenguins.com
 LEGACY_API_DOMAIN      ?= api-statbotics.iterativerefinement.com
 LEGACY_FRONTEND_DOMAIN ?= statbotics.iterativerefinement.com
 API_MEMORY   ?= 8Gi
 API_CPU      ?= 2
-UPDATE_SCHED ?= statbotics-update
-GC_SCHED     ?= statbotics-gc
-TBA_SWEEP_SCHED ?= statbotics-tba-sweep
-REFRESH_TEAMS_SCHED ?= statbotics-refresh-teams
-ICONS_SCHED  ?= statbotics-update-icons
-# The R2 mirror of the site's prepared files (mirrors deploy.sh). Jobs get the
-# mirror's settings when the account id is set and both secrets exist.
+# The R2 buckets: the site's prepared files (R2_BUCKET) and the private bucket
+# (R2_PRIVATE_BUCKET, from ship.env). The server and its jobs reach them with
+# the R2 key in Secret Manager; the rig with the Cloudflare token.
 R2_ACCOUNT_ID ?= $(POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)
 R2_BUCKET    ?= statbotics-site
 R2_KEY_ID_SECRET ?= r2-access-key-id
 R2_SECRET_SECRET ?= r2-secret-access-key
-DEPLOY_SH    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))/deploy.sh
+RIG_DIR      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
+DEPLOY_SH    := $(RIG_DIR)/deploy.sh
 BILLING_ACCT ?= 01DAA6_73BA7B_54EFE1
 BILLING_TABLE ?= $(PROJECT_ID).billing_export.gcp_billing_export_v1_$(BILLING_ACCT)
 DAYS         ?= 30
+
+# The rig settings file (no secrets): the Sentry addresses, the private bucket,
+# the build archives. A command-line value overrides it.
+include $(RIG_DIR)/ship.env
+
+# Cloudflare's interface (tests point it at a local fake).
+CF_API       ?= https://api.cloudflare.com/client/v4
 
 # Build/deploy from the repository root checkout, which since 2026-07-20 IS the
 # `cph-staging` branch (the deployed fork line) — the former dedicated worktree
@@ -98,16 +99,30 @@ DAYS         ?= 30
 # refuses to build if the checkout is on another branch or has uncommitted
 # backend/frontend changes. DEPLOY_DIR may be overridden to another checkout,
 # but the guard still requires it to be a clean cph-staging checkout.
-MAIN_DIR     ?= $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../../../..)
+MAIN_DIR     ?= $(abspath $(RIG_DIR)/../../../..)
 DEPLOY_DIR   ?= $(MAIN_DIR)
 BACKEND_DIR  ?= $(DEPLOY_DIR)/backend
 FRONTEND_DIR ?= $(DEPLOY_DIR)/frontend
 SMOKE        ?= $(MAIN_DIR)/docs/superpowers/rig/smoke/smoke.py
 
 IMAGE_API    := $(REGION)-docker.pkg.dev/$(PROJECT_ID)/$(AR_REPO)/$(API_SERVICE):latest
-IMAGE_WEB    := $(REGION)-docker.pkg.dev/$(PROJECT_ID)/$(AR_REPO)/$(WEB_SERVICE):latest
 GC           := gcloud --project $(PROJECT_ID)
 API_URL      := https://$(API_DOMAIN)
+
+# The release: the commit DEPLOY_DIR is at, read once (F12.1).
+RELEASE      := $(shell git -C $(DEPLOY_DIR) rev-parse HEAD)
+RELEASE12    := $(shell printf '%.12s' '$(RELEASE)')
+
+# The sources table (backend/src/failures/sources.json) names the five
+# scheduled jobs; `schedule`, `pause-cron`, `resume-cron`, `reprocess-year` and
+# `run-job` take the names from it.
+SOURCES_JSON := $(MAIN_DIR)/backend/src/failures/sources.json
+SCHED_JOBS   := $(shell python3 -c 'import json,sys; print(" ".join(s["job"] for s in json.load(open(sys.argv[1]))["sources"] if s["job"]))' $(SOURCES_JSON))
+
+# The rig's scripts.
+SENTRY_REPORT = python3 $(RIG_DIR)/sentry_report.py
+FAILURE_CHECK = python3 $(RIG_DIR)/failure_check.py
+PRIVATE_ARGS  = --bucket $(R2_PRIVATE_BUCKET) --api $(CF_API)
 
 .DEFAULT_GOAL := help
 
@@ -131,22 +146,21 @@ check-deploy-src:
 	  exit 1; \
 	fi
 
-# The partial-flow guard. `ship` sets SHIP := 1 as a TARGET-SPECIFIC variable,
-# which GNU make propagates to all of that target's prerequisites — so the
-# build-*/deploy-* targets can tell whether they were reached through `ship`
-# or invoked directly. (Verified on GNU Make 3.81, the macOS system make.)
+# The partial-flow guard. `make ship` runs its steps itself (below); the
+# component targets that do one of them refuse to run without a conscious
+# ALLOW_PARTIAL=1 on the command line.
 #
 # This deliberately blocks the "only the backend changed, so I'll just roll the
 # api" shortcut. Rebuilding an unchanged image is nearly free; shipping half a
 # revision pair, or hand-rolling the gcloud call and dropping env/secrets, is
-# not. Override only with a conscious ALLOW_PARTIAL=1 on the command line.
+# not.
 .PHONY: require-ship
 require-ship:
-	@test -n "$(SHIP)$(ALLOW_PARTIAL)" || { \
+	@test -n "$(ALLOW_PARTIAL)" || { \
 	  echo "ERROR: '$(MAKECMDGOALS)' is a PARTIAL deploy step — use 'make ship'."; \
 	  echo ""; \
-	  echo "  make ship   builds ALL images and rolls ALL services (backend +"; \
-	  echo "              frontend), which is the"; \
+	  echo "  make ship   builds the backend image and the site's export, rolls the"; \
+	  echo "              backend and uploads the site, which is the"; \
 	  echo "              only sanctioned way to deploy this mirror. Partial and"; \
 	  echo "              hand-rolled deploys are how production drifts from branch"; \
 	  echo "              history. See DEPLOY.md section 1."; \
@@ -156,43 +170,106 @@ require-ship:
 	  exit 1; \
 	}
 
-.PHONY: build build-api build-web
-build: require-ship build-api ## (internal — use `make ship`) Build the backend image
+# The steps of `make ship`, each one command (interfaces 7.2).
+BUILD_API_CMD = $(GC) builds submit --tag $(IMAGE_API) --timeout=1200 $(BACKEND_DIR)
+SETTINGS_CHECK = python3 $(RIG_DIR)/settings_check.py --service $(API_SERVICE) --region $(REGION) \
+  --project $(PROJECT_ID) --backend-dir $(BACKEND_DIR)
+# The export step first installs the site's packages from the lockfile: yarn
+# compares node_modules/.yarn-integrity with yarn.lock and installs only when
+# they differ (an up-to-date checkout costs a tenth of a second and no
+# request), so a checkout pulled after a package was added ships without a
+# hand-run `yarn install`. Its cache folder is its own, not yarn's shared
+# default (DEPLOY.md §1).
+SHIP_YARN_CACHE ?= $(HOME)/.cache/statbotics-ship-yarn
+EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interactive \
+  --cache-folder $(SHIP_YARN_CACHE) && BACKEND_URL=https://$(API_DOMAIN)/v3/site \
+  BUCKET_URL=https://$(DATA_DOMAIN) PROD=True RELEASE_COMMIT=$(RELEASE) \
+  SENTRY_DSN=$(SENTRY_DSN_PAGES) SENTRY_REPORT_SHARE=$(SENTRY_REPORT_SHARE) \
+  NODE_OPTIONS=--max_old_space_size=3072 yarn export
+# The roll sets exactly the names `python3 -m src.settings --list roll` prints
+# (SET_BY_ROLL) and keeps every other setting the service holds.
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)
+ROLL_CMD = $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
+  --update-env-vars "$(ROLL_ENV)"
+ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
+ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
+UPLOAD_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
+  && cd $(FRONTEND_DIR) && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
+  CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
+  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) \
+  && $(SITE_STATIC) shipped $(ARCHIVE_ARGS) --commit $(RELEASE) $(FRONTEND_DIR)/out
+SHIP_CHECK_CMD = python3 $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) \
+  --api-host $(API_DOMAIN) --data-url https://$(DATA_DOMAIN) --archive $(SITE_ARCHIVE) --workers
+CHECK_PREPARED_CMD = python3 $(RIG_DIR)/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
+SENTRY_RUN = $(SENTRY_REPORT) run --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
+SHIP_LOG_DIR ?= $(RIG_DIR)/ship-logs
 
-build-api: require-ship check-deploy-src ## (internal — use `make ship`) Build the backend image
-	cd $(BACKEND_DIR) && $(GC) builds submit --tag $(IMAGE_API) --timeout=1200 .
-
-# BACKEND_URL/BUCKET_URL are inlined into the JS bundle at `next build` time,
-# so the frontend image is domain-specific by construction.
-# RETIRED with community round 1: the site is a static export (`ship-site`), and
-# the frontend in this branch no longer builds as a `next start` server. The old
-# frontend service keeps its last image as the way back (`make site-route-back`).
-build-web: require-ship check-deploy-src ## (retired) Build the old frontend server image
-	@echo "ERROR: build-web is retired; the site ships with 'make ship' as a static export."; exit 1
-	cfg=$$(mktemp).yaml; \
-	printf 'steps:\n  - name: gcr.io/cloud-builders/docker\n    args: [build, --build-arg=BACKEND_URL=https://$(API_DOMAIN)/v3/site, --build-arg=BUCKET_URL=https://$(BLOB_DOMAIN), --build-arg=PROD=True, -t, $(IMAGE_WEB), .]\nimages: [$(IMAGE_WEB)]\noptions: {machineType: E2_HIGHCPU_8}\n' > $$cfg; \
-	cd $(FRONTEND_DIR) && $(GC) builds submit --config=$$cfg --timeout=1800 .; \
-	rm -f $$cfg
+.PHONY: build-api
+build-api: require-ship check-deploy-src ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Build the backend image
+	$(BUILD_API_CMD)
 
 # --------------------------------- DEPLOY ------------------------------------
 # Image-only updates: preserve the service's existing env/secrets/resources.
 # NEVER hand-roll `gcloud run deploy` instead of these — a typed-out deploy
 # re-specifies the container and silently drops env vars and secrets that this
 # image-only `services update` preserves.
-.PHONY: deploy deploy-api deploy-web
-deploy: require-ship deploy-api ## (internal — use `make ship`) Roll the backend service
+.PHONY: deploy-api
+deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Roll the backend service to the latest image, with the release's settings
+	$(ROLL_CMD)
 
-deploy-api: require-ship ## (internal — use `make ship`) Roll the backend service to the latest image
-	$(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API)
-
-deploy-web: require-ship ## (internal — use `make ship`) Roll the frontend service to the latest image
-	$(GC) run services update $(WEB_SERVICE) --region $(REGION) --image $(IMAGE_WEB)
-
-# THE deploy path. Everything above is a component of this and is guarded so it
-# cannot be invoked piecemeal by accident.
+# THE deploy path (interfaces 7.2, DEPLOY.md §1). One recipe; its whole output
+# goes to a new ship log, ship-logs/<UTC time>-<commit 12>.log. Each step runs
+# inside `sentry_report.py run`, which sends a failed step's last lines to
+# Sentry, titled `Deploy failed at <step> (release <commit 12>)` with the ship
+# log's name, and keeps its exit code (a report Sentry refuses is printed only).
+#
+# First part, which stops at the first failed step: settings-check (the live
+# service holds every setting it must; read-only), archive-check (each build
+# archive's builds.json reads; an archive without its list stops the ship
+# before anything is built or written), build-api, export-site,
+# upload-tool (fetches wrangler), roll, upload. Both halves are built before
+# anything in production changes. Then `ship: live in N s`, a finding over 5
+# minutes, and `failure_check.py --init` (_started.json, only if absent).
+# Second part, each run even when an earlier one failed: ship-check (with the
+# commit), check-prepared, failure-check (with the ship's start as `since`).
+# The last line is `ship: ok` or `ship: failed (<names>)`; the exit status is
+# non-zero exactly when it is `failed`.
+#
+# One logical line (backslashes): macOS's make 3.81 ignores .ONESHELL.
 .PHONY: ship
-ship: SHIP := 1
-ship: build deploy ship-site ## ⭐ THE ONLY WAY TO DEPLOY: build the backend image, roll the backend service, build and upload the static site
+ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll the backend, upload the site, then run the three checks
+	@set -o pipefail; \
+	test -n "$(RELEASE)" || { echo "ERROR: no commit read from $(DEPLOY_DIR)"; exit 1; }; \
+	test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)"; exit 1; }; \
+	test -n "$(SENTRY_DSN_PAGES)" || { echo "ERROR: SENTRY_DSN_PAGES is empty in ship.env (make sentry-setup writes it)"; exit 1; }; \
+	test -n "$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN is not set"; exit 1; }; \
+	test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }; \
+	set -- $$(python3 -c 'import time; t = int(time.time()); g = time.gmtime(t); print(t, time.strftime("%Y-%m-%dT%H:%M:%SZ", g), time.strftime("%Y%m%dT%H%M%SZ", g))'); \
+	start=$$1; start_iso=$$2; mkdir -p $(SHIP_LOG_DIR) || exit 1; \
+	log=$(SHIP_LOG_DIR)/$$3-$(RELEASE12).log; \
+	{ \
+	  echo "ship: release $(RELEASE), started $$start_iso, log $$log"; \
+	  failed=""; \
+	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n --log "$$log" -- "$$@" || failed="$$failed $$n"; }; \
+	  first() { [ -z "$$failed" ] && step "$$@"; }; \
+	  first settings-check $(SETTINGS_CHECK); \
+	  first archive-check $(ARCHIVE_CHECK_CMD); \
+	  first build-api $(BUILD_API_CMD); \
+	  first export-site bash -c '$(EXPORT_CMD)'; \
+	  first upload-tool $(WRANGLER) --version; \
+	  first roll $(ROLL_CMD); \
+	  first upload bash -c '$(UPLOAD_CMD)'; \
+	  if [ -n "$$failed" ]; then echo "ship: failed ($${failed# })"; exit 1; fi; \
+	  live=$$(( $$(date -u +%s) - start )); \
+	  echo "ship: live in $$live s"; \
+	  [ $$live -le 300 ] || echo "ship: finding: over 5 minutes to live"; \
+	  step failure-init $(FAILURE_CHECK) --init $(PRIVATE_ARGS); \
+	  step ship-check $(SHIP_CHECK_CMD) --commit $(RELEASE); \
+	  step check-prepared $(CHECK_PREPARED_CMD); \
+	  step failure-check $(FAILURE_CHECK) --url $(API_URL) --since $$start_iso; \
+	  if [ -n "$$failed" ]; then echo "ship: failed ($${failed# })"; exit 1; fi; \
+	  echo "ship: ok"; \
+	} 2>&1 | tee $$log
 
 # ---------------------------- DB RETIREMENT (DONE) ----------------------------
 # There is no database, and no mode flag either. Retirement completed
@@ -262,104 +339,71 @@ update-icons: ## Run the daily avatar fetch for the live seasons once, as a full
 JOB_NAME ?= statbotics-reprocess-$(YEAR)
 REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year($(YEAR)); print('REPROCESS_$(YEAR)_COMPLETE (parquet + site blobs + chained curr-year re-render)')
 
-# The job's R2 mirror matches the service's: on only when the service has it
-# on. The service's mode is its /info R2_MIRROR ("r2" or "off"); override with SERVICE_R2_MIRROR=r2|off when
-# /info cannot be read. job-mirror-check runs BEFORE pause-cron, so a refusal
-# leaves the schedulers running. The job gets SERVICE_R2_MIRROR too and
-# checks it again at start (site_store.require_service_mirror_mode), before
-# any work.
-SERVICE_R2_MIRROR_CMD = curl -s --max-time 15 "$(API_URL)/info" | python3 -c 'import json,sys; print(json.load(sys.stdin)["R2_MIRROR"])' 2>/dev/null
+# The settings a job must hold: exactly `python3 -m src.settings --list job`
+# (a test compares them), plain values in JOB_ENV and secrets in JOB_SECRETS.
+# A job of `:latest` also gets RELEASE_COMMIT=$(RELEASE), the release
+# `sentry.init` stamps on its events (the reprocess job and `sentry-test`).
+JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)
+JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest
+REQUIRE_JOB_SETTINGS = test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
+  test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }
 
-.PHONY: job-mirror-check
-job-mirror-check:
-	@service="$(SERVICE_R2_MIRROR)"; \
-	if [ -z "$$service" ]; then service="$$($(SERVICE_R2_MIRROR_CMD))" || true; fi; \
-	if [ -z "$$service" ]; then \
-	  echo "ERROR: could not read R2_MIRROR from $(API_URL)/info; state it with SERVICE_R2_MIRROR=r2 or SERVICE_R2_MIRROR=off" >&2; exit 1; \
-	fi; \
-	if [ "$$service" != "r2" ]; then echo "R2 mirror: OFF for the job, as on the service ($$service)"; exit 0; fi; \
-	if [ -z "$(R2_ACCOUNT_ID)" ]; then \
-	  echo "ERROR: the service has the R2 mirror on, but POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is unset in this shell, so the job would run with it off. Nothing was paused or started." >&2; exit 1; \
-	fi; \
-	for s in $(R2_KEY_ID_SECRET) $(R2_SECRET_SECRET); do \
-	  if ! $(GC) secrets describe $$s >/dev/null 2>&1; then \
-	    echo "ERROR: the service has the R2 mirror on, but the secret $$s cannot be read, so the job would run with it off. Nothing was paused or started." >&2; exit 1; \
-	  fi; \
-	done; \
-	echo "R2 mirror: ON for the job (bucket $(R2_BUCKET)), as on the service"
+# Resume every job and delete the pause window; `rfail` is set when one of them failed.
+RESUME_ALL = for j in $(SCHED_JOBS); do $(GC) scheduler jobs resume $$j --location $(REGION) || rfail=1; done; \
+  $(FAILURE_CHECK) --unpause $(PRIVATE_ARGS) || rfail=1
 
+# Writes a one-hour pause window and pauses the jobs; on every exit, failure
+# included, the trap resumes them and deletes the window.
 .PHONY: reprocess-year
-reprocess-year: require-YEAR job-mirror-check pause-cron ## Reprocess ONE historical year end-to-end, then chain a full current-year re-render. Usage: make reprocess-year YEAR=2025 [REFRESH_TBA=1 to bypass the TBA cache manifest]
+reprocess-year: require-YEAR ## Reprocess ONE historical year end-to-end, then chain a full current-year re-render. Usage: make reprocess-year YEAR=2025 [REFRESH_TBA=1 to bypass the TBA cache manifest]
 	@set -e; \
+	$(REQUIRE_JOB_SETTINGS); \
+	trap 'rc=$$?; rfail=0; $(RESUME_ALL); [ $$rfail = 0 ] || rc=1; exit $$rc' EXIT; \
+	$(FAILURE_CHECK) --pause 1 --by reprocess-year $(PRIVATE_ARGS); \
+	for j in $(SCHED_JOBS); do $(GC) scheduler jobs pause $$j --location $(REGION); done; \
 	echo "Reprocessing $(YEAR) (process + parquet + site blobs) as a Cloud Run job..."; \
-	service="$(SERVICE_R2_MIRROR)"; \
-	if [ -z "$$service" ]; then service="$$($(SERVICE_R2_MIRROR_CMD))" || true; fi; \
-	r2env="|SERVICE_R2_MIRROR=$$service"; r2sec=""; \
-	if [ "$$service" = "r2" ]; then \
-	  r2env="$$r2env|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)"; \
-	  r2sec=",R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest"; \
+	if $(GC) run jobs describe $(JOB_NAME) --region $(REGION) >/dev/null 2>&1; then \
+	  $(GC) run jobs delete $(JOB_NAME) --region $(REGION) --quiet; \
 	fi; \
-	$(GC) run jobs delete $(JOB_NAME) --region $(REGION) --quiet 2>/dev/null || true; \
 	$(GC) run jobs create $(JOB_NAME) \
 	  --image $(IMAGE_API) --region $(REGION) \
-	  --set-env-vars "^|^PROD=True|GCS_BUCKET=$(BUCKET_NAME)$(if $(REFRESH_TBA),|REFRESH_TBA=$(REFRESH_TBA))$$r2env" \
-	  --set-secrets "TBA_AUTH_KEY=tba-auth-key:latest$$r2sec" \
+	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)$(if $(REFRESH_TBA),|REFRESH_TBA=$(REFRESH_TBA))" \
+	  --set-secrets "$(JOB_SECRETS)" \
 	  --command python --args "^@@@^-c@@@$(REPROCESS_DRIVER)" \
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
-	$(GC) run jobs execute $(JOB_NAME) --region $(REGION) --wait; \
-	for j in $(UPDATE_SCHED) $(GC_SCHED) $(TBA_SWEEP_SCHED) $(REFRESH_TEAMS_SCHED) $(ICONS_SCHED); do \
-	  $(GC) scheduler jobs resume $$j --location $(REGION) || true; \
-	done
+	$(GC) run jobs execute $(JOB_NAME) --region $(REGION) --wait
 
 # --------------------------------- SCHEDULER ---------------------------------
-# statbotics-update ticks every five minutes (owner choice 5, community round
-# 1); the gate probes TBA on a tick only while an event of a live year is
-# within its dates, and hourly otherwise. `make schedule` creates the jobs or
-# updates the tick's schedule in place (deploy.sh step_scheduler).
-.PHONY: schedule
-schedule: ## Create the schedulers, or move statbotics-update to its five-minute tick
-	PROJECT_ID=$(PROJECT_ID) REGION=$(REGION) API_SERVICE=$(API_SERVICE) $(DEPLOY_SH) scheduler
+# The five Cloud Scheduler jobs are the sources table's (sources.json): name,
+# schedule, route, each on the server's run.app address, deadline 1800 s, no
+# retries. `make schedule` creates each one absent and updates each present
+# (deploy.sh step_scheduler). statbotics-update ticks every five minutes; the
+# gate probes TBA on a tick only while an event of a live year is within its
+# dates, and hourly otherwise.
+.PHONY: schedule run-job
+schedule: ## Create or update the five scheduled jobs from the sources table
+	PROJECT_ID=$(PROJECT_ID) REGION=$(REGION) API_SERVICE=$(API_SERVICE) SOURCES_JSON=$(SOURCES_JSON) $(DEPLOY_SH) scheduler
 
-# ------------------------------- R2 MIRROR ------------------------------------
-# One-time steps for the R2 mirror (backend/src/google/site_store.py). Order:
-# 1. `./deploy.sh secrets` (needs TBA_AUTH_KEY, R2_ACCESS_KEY_ID,
-#    R2_SECRET_ACCESS_KEY in the environment).
-# 2. `make mirror-copy`, while the service's mirror is still off. It uses the
-#    same library, key pair and put call as the service, so it proves the
-#    storage client against the real R2, and it cannot fail a cycle. Go on
-#    only when it reports objects copied and manifest.bin written.
-# 3. `make mirror-env`. /info R2_MIRROR then reads "r2"; confirm the next
-#    cycle logs `Write Storage`.
-# 4. `make mirror-copy` again after the last reprocess job, to copy anything
-#    written while the mirror was off.
-# Never mirror-env first: with the mirror on, a standing R2 write failure
-# fails every cycle and Google's index stops moving.
-# (Target names hold no digits: `make help` lists only [a-zA-Z_-] names.)
-.PHONY: mirror-env mirror-copy
-mirror-env: ## Config-only: give the live backend the R2 mirror's settings (no image change)
-	PROJECT_ID=$(PROJECT_ID) REGION=$(REGION) API_SERVICE=$(API_SERVICE) \
-	  R2_ACCOUNT_ID=$(R2_ACCOUNT_ID) R2_BUCKET=$(R2_BUCKET) $(DEPLOY_SH) backend-r2
+SOURCE_JOB = $(shell python3 -c 'import json,sys; print(next((s["job"] or "" for s in json.load(open(sys.argv[1]))["sources"] if s["name"] == sys.argv[2]), ""))' $(SOURCES_JSON) '$(SOURCE)')
 
-mirror-copy: ## One-time copy of every v2/, hist/, home/, icons/ object from GCS to R2, then manifest.bin. Resumable; safe to rerun. Needs ADC and the four R2_* variables
-	cd $(BACKEND_DIR) && GCS_BUCKET=$(BUCKET_NAME) R2_ACCOUNT_ID=$(R2_ACCOUNT_ID) R2_BUCKET=$(R2_BUCKET) \
-	  PYTHONPATH=. poetry run python scripts/copy_gcs_to_r2.py
+run-job: ## Run a source's scheduled job once, now. Usage: make run-job SOURCE=job-tba-sweep
+	@test -n "$(SOURCE_JOB)" || { echo "ERROR: '$(SOURCE)' is not a source with a scheduled job; those are: $(SCHED_JOBS) (see sources.json)" >&2; exit 1; }
+	$(GC) scheduler jobs run $(SOURCE_JOB) --location $(REGION)
 
-# Pause the update tick + daily GC around a manual data rebuild so their
-# manifest writes cannot race the rebuild's.
+# Pause the five jobs around a manual data rebuild so their manifest writes
+# cannot race the rebuild's. The pause window (failures/pause.json in the
+# private bucket) keeps the failure check from counting the paused sources
+# late until it ends; an expired window is ignored.
+HOURS ?= 6
 .PHONY: pause-cron resume-cron
-pause-cron: ## Pause the five-minute update tick + daily GC + daily TBA sweep + daily refresh-teams + daily avatar fetch schedulers
-	-$(GC) scheduler jobs pause $(UPDATE_SCHED) --location $(REGION)
-	-$(GC) scheduler jobs pause $(GC_SCHED) --location $(REGION)
-	-$(GC) scheduler jobs pause $(TBA_SWEEP_SCHED) --location $(REGION)
-	-$(GC) scheduler jobs pause $(REFRESH_TEAMS_SCHED) --location $(REGION)
-	-$(GC) scheduler jobs pause $(ICONS_SCHED) --location $(REGION)
+pause-cron: ## Pause the five scheduled jobs and write a pause window of HOURS (default 6)
+	@fail=0; \
+	$(FAILURE_CHECK) --pause $(HOURS) --by pause-cron $(PRIVATE_ARGS) || fail=1; \
+	for j in $(SCHED_JOBS); do $(GC) scheduler jobs pause $$j --location $(REGION) || fail=1; done; \
+	exit $$fail
 
-resume-cron: ## Resume the schedulers
-	-$(GC) scheduler jobs resume $(UPDATE_SCHED) --location $(REGION)
-	-$(GC) scheduler jobs resume $(GC_SCHED) --location $(REGION)
-	-$(GC) scheduler jobs resume $(TBA_SWEEP_SCHED) --location $(REGION)
-	-$(GC) scheduler jobs resume $(REFRESH_TEAMS_SCHED) --location $(REGION)
-	-$(GC) scheduler jobs resume $(ICONS_SCHED) --location $(REGION)
+resume-cron: ## Resume the five scheduled jobs and delete the pause window
+	@rfail=0; $(RESUME_ALL); exit $$rfail
 
 # --------------------------------- VERIFY ------------------------------------
 .PHONY: smoke verify-web verify-event logs pipeline-logs info
@@ -367,11 +411,10 @@ resume-cron: ## Resume the schedulers
 # follow a season rollover without edits.
 CURR_YEAR := $(shell sed -n 's/^CURR_YEAR = //p' $(MAIN_DIR)/backend/src/constants.py)
 
-smoke: ## Run the smoke suite against the mirror
-	python3 $(SMOKE) --base-url $(API_URL) --data-url $(API_URL) \
-	  --gcs https://storage.googleapis.com --bucket $(BUCKET_NAME) --year $${YEAR:-$(CURR_YEAR)}
+smoke: ## Run the smoke suite against the mirror: the server, the public API, and the prepared files through the index
+	python3 $(SMOKE) --base-url $(API_URL) --data-url https://$(DATA_DOMAIN) --year $${YEAR:-$(CURR_YEAR)}
 
-verify-web: ## Primary frontend/API + legacy API expect 200; legacy frontend expects a 301 to the primary
+verify-web: ## Primary site/API + legacy API expect 200; legacy site expects a 301 to the primary
 	@for u in https://$(FRONTEND_DOMAIN)/ https://$(API_DOMAIN)/v3/year/$(CURR_YEAR) https://$(LEGACY_API_DOMAIN)/v3/year/$(CURR_YEAR); do \
 	  code=$$(curl -s -o /dev/null -w '%{http_code}' --max-time 30 "$$u"); \
 	  echo "  $$u -> $$code (want 200)"; \
@@ -394,12 +437,13 @@ pipeline-logs: ## Pipeline stdout (e.g. '2027 Write Snapshot', WARNING lines) fr
 	  --freshness=$${MIN:-20}m --limit $${N:-200} --format='value(timestamp,textPayload)' | sort
 
 # Trailing-year refresh (DATA-REFRESH.md §3, §5). verify-trailing is
-# read-only: the manifest and site blobs from the blob domain, the event and
-# its matches from the API; it exits non-zero when the event page and the API
+# read-only: the index and the prepared files from the data address, the event
+# and its matches from the API; it exits non-zero when a file is missing at the
+# data address (there is no second address), the event file and the API
 # disagree, the event is missing from events/YEAR, or an EXPECT_* differs.
 .PHONY: verify-trailing pipeline-errors manifest-backup
-verify-trailing: ## Trailing state + one event's page vs API. Usage: make verify-trailing YEAR=2026 EVENT=2026mmr [EXPECT_TEAMS=32 EXPECT_MATCHES=40]
-	python3 $(MAIN_DIR)/docs/superpowers/rig/verify/trailing.py --bucket-url https://$(BLOB_DOMAIN) --api-url $(API_URL) --year $${YEAR:-2026} --event $${EVENT:-2026mmr} $(if $(EXPECT_TEAMS),--expect-teams $(EXPECT_TEAMS)) $(if $(EXPECT_MATCHES),--expect-matches $(EXPECT_MATCHES))
+verify-trailing: ## Trailing state + one event's file vs API. Usage: make verify-trailing YEAR=2026 EVENT=2026mmr [EXPECT_TEAMS=32 EXPECT_MATCHES=40]
+	python3 $(MAIN_DIR)/docs/superpowers/rig/verify/trailing.py --data-url https://$(DATA_DOMAIN) --api-url $(API_URL) --year $${YEAR:-2026} --event $${EVENT:-2026mmr} $(if $(EXPECT_TEAMS),--expect-teams $(EXPECT_TEAMS)) $(if $(EXPECT_MATCHES),--expect-matches $(EXPECT_MATCHES))
 
 pipeline-errors: ## Backend stderr Tracebacks and gunicorn WORKER TIMEOUTs from the last MIN (default 20) minutes
 	$(GC) logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="$(API_SERVICE)" AND logName:"stderr" AND (Traceback OR "WORKER TIMEOUT")' --freshness=$${MIN:-20}m --limit $${N:-200} --format='value(timestamp,textPayload)' | sort
@@ -442,7 +486,7 @@ bill-services: ## Gross spend per service over the window. Usage: make bill-serv
 	@$(BQ) 'SELECT service.description AS service, ROUND(SUM(cost),2) AS gross, ROUND(SUM(cost)/COUNT(DISTINCT DATE(usage_start_time)),3) AS per_day FROM `$(BILLING_TABLE)` $(BILL_WINDOW) GROUP BY service HAVING gross > 0 ORDER BY gross DESC'
 
 # ------------------------- ARTIFACT REGISTRY CLEANUP -------------------------
-# Every `make ship` pushes a new statbotics-api + statbotics-web-pp image and moves
+# Every `make ship` pushes a new statbotics-api image and moves
 # the `:latest` tag off the previous one, so the repo accumulates untagged
 # versions forever. By 2026-07-30 that was 59 versions / 34.9 GB and $0.11/day
 # — the only cost line that grows monotonically, and the largest recurring one
@@ -450,8 +494,10 @@ bill-services: ## Gross spend per service over the window. Usage: make bill-serv
 #
 # The policy in artifact-cleanup-policy.json deletes untagged versions older
 # than 7 days, with two Keep rules in front of it. Keep beats Delete in
-# Artifact Registry regardless of rule order, so the 5 newest versions of each
-# package and whatever currently carries `:latest` are never eligible.
+# Artifact Registry regardless of rule order, so the 5 newest versions of
+# statbotics-api and whatever currently carries `:latest` are never eligible.
+# The rule no longer keeps versions of the old frontend's package; its images
+# go with the decommissioning. It is live after `make cleanup-policy`.
 #
 # Why that is safe: Cloud Run pins each revision to a DIGEST, and the digest
 # serving traffic is always the one `:latest` resolved to at deploy time — so
@@ -473,6 +519,15 @@ cleanup-policy-dry-run: ## Apply the cleanup policy in dry-run mode (logs what i
 cleanup-policy-show: ## Show the live cleanup policy, dry-run flag, and current repo size
 	@$(AR_CMD) describe $(AR_REPO) --location $(REGION) --format="yaml(cleanupPolicies,cleanupPolicyDryRun,sizeBytes)"
 
+# ------------------------------ DECOMMISSIONING -------------------------------
+# Decommissioning step 9 (DEPLOY.md, "The decommissioning"; requirements F3.8):
+# the unversioned copies in Google's storage, deleted by the list of paths in
+# manifest.json, never by a pattern. DRY_RUN=1 prints the counts and deletes
+# nothing. Run once, by hand, after the blob addresses are retired.
+.PHONY: unversioned-delete
+unversioned-delete: ## Delete the unversioned copies manifest.json lists from Google's storage (decommissioning step 9) [DRY_RUN=1]
+	python3 $(RIG_DIR)/unversioned_delete.py --project $(PROJECT_ID) --bucket $(BUCKET_NAME) $(if $(DRY_RUN),--dry-run)
+
 # --------------------------------- GUARDS / HELP -----------------------------
 .PHONY: require-YEAR require-EVENT help
 require-YEAR:
@@ -480,53 +535,146 @@ require-YEAR:
 # ------------------------------ STATIC SITE ----------------------------------
 # The site is a static export hosted by Cloudflare as an assets-only Worker
 # ($(SITE_WORKER): no script, so a request for a file runs and bills no Worker).
-# `ship-site` builds the export from DEPLOY_DIR and uploads it; every address
+# `make ship` builds the export from DEPLOY_DIR and uploads it; every address
 # whose route points at $(SITE_WORKER) serves the new files at once.
-# `site-route` points an address's Worker route at a Worker: the cutover from
-# the reverse-proxy Worker to the static site, and the way back, are each one
-# run of it. See DEPLOY.md, "Static site".
+# `site-route-show` prints where the site's address points. See DEPLOY.md §10.
 DATA_DOMAIN   ?= data-statbotics.popcornpenguins.com
 PREVIEW_DOMAIN ?= preview-statbotics.popcornpenguins.com
 SITE_DOMAIN   ?= $(FRONTEND_DOMAIN)
 SITE_WORKER   ?= statbotics-site
-PROXY_WORKER  ?= statbotics-proxy
 WRANGLER      ?= npx --yes wrangler@4
 SITE_ROUTE    := python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/site_route.py
 # Carried build files (site_static.py): each ship archives its own `_next/static/`
 # files here and uploads earlier builds' files with its export, so HTML a browser
 # kept (up to 4 hours) and tabs left open still load their scripts. A shipped
 # build is carried until 7 days after the next shipped build. See DEPLOY.md §10.
-SITE_STATIC   := python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/site_static.py
-SITE_ARCHIVE  ?= gs://$(BUCKET_NAME)/site-builds
+# The ship reads and writes SITE_ARCHIVE and writes SITE_ARCHIVE_ALSO too
+# (ship.env; F12.5's three ships move the archive to the private bucket).
+SITE_STATIC   := python3 $(RIG_DIR)/site_static.py
 
-.PHONY: export-site ship-site ship-check site-route site-route-show site-route-back
-export-site: check-deploy-src ## Build the static export of the site into frontend/out
-	cd $(DEPLOY_DIR)/frontend && BACKEND_URL=https://$(API_DOMAIN)/v3/site \
-	  BUCKET_URL=https://$(DATA_DOMAIN) PROD=True \
-	  NODE_OPTIONS=--max_old_space_size=3072 yarn export
+.PHONY: export-site ship-site ship-check site-route-show
+export-site: check-deploy-src ## Build the static export of the site into frontend/out, stamped with the release
+	$(EXPORT_CMD)
 
-# Order: stage (archive this build's files, add the retained builds' files to out/),
-# upload, then mark the build shipped only when the upload succeeded. Every step is
-# chained with || exit / && so that, under .ONESHELL, a failure stops the recipe.
-ship-site: export-site ## Upload the static export to Cloudflare (Worker $(SITE_WORKER)) with the carried build files; it keeps the preview address as its own
+ship-site: require-ship export-site ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Upload the static export with the carried build files
 	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN is not set"; exit 1; }
 	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }
-	$(SITE_STATIC) stage --archive $(SITE_ARCHIVE) $(DEPLOY_DIR)/frontend/out || exit 1
-	cd $(DEPLOY_DIR)/frontend && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
-	  CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
-	  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) \
-	  && $(SITE_STATIC) shipped --archive $(SITE_ARCHIVE) $(DEPLOY_DIR)/frontend/out
+	$(UPLOAD_CMD)
 
-ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server, on HTML or build files kept the wrong time, or on a missing file of the previous shipped build. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
-	python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/ship_check.py --site https://$(SITE_DOMAIN) \
-	  --api-host $(API_DOMAIN) --data-url https://$(DATA_DOMAIN) --archive $(SITE_ARCHIVE) --workers
+ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server, on HTML or build files kept the wrong time, or on a missing file of the previous shipped build. Runs inside `make ship` with --commit. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
+	$(SHIP_CHECK_CMD)
 
 # Read-only GETs at the data address after the rebuild: the live copies, a settled
 # event's 404 at its live address, the top-100 file of every past and trailing
 # season, and each season's sheet indexes and sheets. One line per miss; exit 1 on any.
 .PHONY: check-prepared
-check-prepared: ## After a rebuild: check the live copies, top-100 files and icon sheets at the data address (read-only)
-	python3 $(MAIN_DIR)/docs/superpowers/rig/deploy/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
+check-prepared: ## After a rebuild: check the prepared files at the data address (read-only); runs inside `make ship`
+	$(CHECK_PREPARED_CMD)
+
+# Read-only checks run before the seeing ship: the icon files' copies in the
+# site bucket (F3.6) and every health check over the live seasons' published
+# snapshots (F2.4, F6.3, F6.4).
+.PHONY: icons-compare health-check-live
+icons-compare: ## Compare Google's icons/ MD5s with the site bucket's ETags; prints N of M match (read-only)
+	python3 $(RIG_DIR)/icons_compare.py
+
+health-check-live: ## Run every health check over the live seasons' published snapshots (read-only; ADC)
+	cd $(MAIN_DIR)/backend && PROD=False GCS_BUCKET=$(BUCKET_NAME) GOOGLE_CLOUD_PROJECT=$(PROJECT_ID) uv run --no-project --python 3.11 \
+	  --with-requirements requirements.txt python scripts/check_health.py
+
+# ------------------------------ FAILURE RECORD --------------------------------
+# The failure check (GET /v3/data/failures) and the private bucket that holds
+# the record. failure-check prints one line per failing or standing source.
+.PHONY: failure-check private-bucket private-bucket-check
+failure-check: ## Ask the mirror's failure check (three tries); exit 1 when a source is failing
+	$(FAILURE_CHECK) --url $(API_URL)
+
+private-bucket: ## Create the private R2 bucket (no public address, no domain) if absent; prints exists or created
+	python3 $(RIG_DIR)/r2_api.py --ensure-bucket $(R2_PRIVATE_BUCKET) --api $(CF_API)
+
+# The server's R2 key from Secret Manager, held only in this recipe's shell and
+# the probe's environment (never printed), puts, reads and deletes
+# failures/_probe.json in the private bucket with the server's own client.
+PRIVATE_PROBE_PY = import os; from src.google.site_store import R2Mirror, PRIVATE_CACHE; e = os.environ; \
+  m = R2Mirror(e['R2_ACCOUNT_ID'], e['R2_ACCESS_KEY_ID'], e['R2_SECRET_ACCESS_KEY'], e['R2_PRIVATE_BUCKET']); \
+  k = 'failures/_probe.json'; m.put(k, b'{}', PRIVATE_CACHE, 'application/json'); \
+  assert m.get_tagged(k)[0] == b'{}', 'read back differs'; m.delete([k]); assert m.get(k) is None, 'not deleted'; \
+  print('private-bucket-check: put, read and delete of ' + k + ' in ' + e['R2_PRIVATE_BUCKET'] + ' with the server key: ok')
+PRIVATE_PROBE = uv run --directory $(BACKEND_DIR) --no-project --python 3.11 --with-requirements requirements.txt python -c "$(PRIVATE_PROBE_PY)"
+
+private-bucket-check: ## Test that the server's R2 key can write the private bucket (put, read, delete of failures/_probe.json)
+	@set -e; \
+	test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
+	kid=$$($(GC) secrets versions access latest --secret $(R2_KEY_ID_SECRET)); \
+	ksecret=$$($(GC) secrets versions access latest --secret $(R2_SECRET_SECRET)); \
+	R2_ACCOUNT_ID=$(R2_ACCOUNT_ID) R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET) PROD=False \
+	  R2_ACCESS_KEY_ID="$$kid" R2_SECRET_ACCESS_KEY="$$ksecret" $(PRIVATE_PROBE)
+
+# ------------------------------ BUILD ARCHIVE ---------------------------------
+# F12.5: the coordinator copies SITE_ARCHIVE to SITE_ARCHIVE_ALSO once before
+# the seeing ship; archive-compare shows both hold the same builds. Every target
+# that reads an archive's builds.json fails when it is absent; archive-init is
+# the one step that starts a list, in a new archive (DEPLOY.md §10).
+.PHONY: archive-init archive-copy archive-compare
+archive-init: ## Start a new, empty build archive at SITE_ARCHIVE (an empty builds.json); refuses an archive holding a list or any build file
+	$(SITE_STATIC) init --archive $(SITE_ARCHIVE)
+
+archive-copy: ## Copy every build file and builds.json from SITE_ARCHIVE to SITE_ARCHIVE_ALSO (safe to rerun)
+	@test -n "$(SITE_ARCHIVE_ALSO)" || { echo "ERROR: SITE_ARCHIVE_ALSO is empty in ship.env; there is no second archive" >&2; exit 1; }
+	$(SITE_STATIC) copy --from $(SITE_ARCHIVE) --to $(SITE_ARCHIVE_ALSO)
+
+archive-compare: ## List the builds of both archives and compare; exit 1 on a difference
+	@set -e; \
+	test -n "$(SITE_ARCHIVE_ALSO)" || { echo "ERROR: SITE_ARCHIVE_ALSO is empty in ship.env; there is no second archive" >&2; exit 1; }; \
+	a=$$($(SITE_STATIC) list --archive $(SITE_ARCHIVE)); \
+	b=$$($(SITE_STATIC) list --archive $(SITE_ARCHIVE_ALSO)); \
+	if [ "$$a" = "$$b" ]; then echo "archive-compare: both archives hold the same $$(printf '%s\n' "$$a" | grep -c .) build(s)"; \
+	else echo "archive-compare: the archives differ ($(SITE_ARCHIVE) first):"; diff <(printf '%s\n' "$$a") <(printf '%s\n' "$$b") || true; exit 1; fi
+
+# ---------------------------------- SENTRY ------------------------------------
+# One test error and one test log line from the server (a one-off Cloud Run
+# job from :latest that runs `python -m src.failures.sentry --test`, deleted
+# after) and from the rig, all four ending in one mark; the target then reads
+# the two log lines back from Sentry by that mark (a line is readable about a
+# minute after Sentry accepts it). Read the errors back with
+# `make sentry-recent MIN=30`, log lines with `make sentry-recent-logs MIN=30`.
+SENTRY_TEST_JOB ?= statbotics-sentry-test
+ifndef SENTRY_TEST_MARK
+SENTRY_TEST_MARK := st-$(shell date -u +%Y%m%d%H%M%S)
+endif
+SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
+.PHONY: sentry-setup sentry-usage sentry-recent sentry-recent-logs runs proxy-logs-export sentry-test
+sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
+	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
+	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
+	$(SENTRY_SETUP) setup --failure-check-url $$url/v3/data/failures
+
+sentry-usage: ## The month's accepted Sentry errors per project, of the free plan's 5,000
+	$(SENTRY_SETUP) usage
+
+sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
+	$(SENTRY_SETUP) recent --minutes $(or $(MIN),60)
+
+sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), every project: time, project, level, source, message
+	$(SENTRY_SETUP) recent-logs --minutes $(or $(MIN),60)
+
+runs: ## The server's run lines of the last HOURS (default 24) per source: runs, ok, failed, stopped, slowest, last; then busy skips
+	$(SENTRY_SETUP) runs --hours $(or $(HOURS),24)
+
+proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
+	python3 $(RIG_DIR)/proxy_logs.py
+
+sentry-test: ## Send one test error and one test log line from the server (a one-off job) and from the rig; read the log lines back
+	@set -e; \
+	$(REQUIRE_JOB_SETTINGS); \
+	trap 'rc=$$?; $(GC) run jobs delete $(SENTRY_TEST_JOB) --region $(REGION) --quiet || rc=1; exit $$rc' EXIT; \
+	$(GC) run jobs create $(SENTRY_TEST_JOB) --image $(IMAGE_API) --region $(REGION) \
+	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" --set-secrets "$(JOB_SECRETS)" \
+	  --command python --args "^@@@^-m@@@src.failures.sentry@@@--test@@@--mark@@@$(SENTRY_TEST_MARK)" \
+	  --cpu 1 --memory 2Gi --task-timeout 300 --max-retries 0; \
+	$(GC) run jobs execute $(SENTRY_TEST_JOB) --region $(REGION) --wait; \
+	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE) --mark $(SENTRY_TEST_MARK); \
+	$(SENTRY_SETUP) logs-arrived --mark $(SENTRY_TEST_MARK) --expect 2
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.
@@ -535,7 +683,9 @@ check-prepared: ## After a rebuild: check the live copies, top-100 files and ico
 # private uv cache.
 TEST_BACKEND  = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/ -q
 TEST_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/*.mjs && yarn -s tsc --noEmit && NEXT_TELEMETRY_DISABLED=1 yarn -s lint
-TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/deploy -p "test_*.py"
+TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/deploy -p "test_*.py" \
+  && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/smoke -p "test_*.py" \
+  && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/verify -p "test_*.py"
 TEST_PAGES    = cd $(MAIN_DIR)/frontend && yarn -s test:pages
 # $(call timed,name,command): run the command in a subshell, print its time, keep its status.
 timed = _s=$$(date +%s); ( $(2) ); _rc=$$?; echo "$(1): $$(( $$(date +%s) - _s )) s$$( [ $$_rc = 0 ] || echo ' (FAILED)' )"; [ $$_rc = 0 ]
@@ -547,7 +697,7 @@ test-backend: ## Backend suite (pytest)
 test-frontend: ## Frontend unit suite, type check and lint
 	@$(call timed,test-frontend,$(TEST_FRONTEND))
 
-test-deploy: ## Deploy tooling suite (site_static, ship_check, check_prepared)
+test-deploy: ## Deploy tooling suite (the rig's scripts and these make targets, against fakes)
 	@$(call timed,test-deploy,$(TEST_DEPLOY))
 
 test-pages: ## Contained browser suite of the site's pages (builds a test export)
@@ -561,14 +711,8 @@ test: ## All four suites; prints each one's time and the total
 	$(call timed,test-pages,$(TEST_PAGES)) || fail=1; \
 	echo "test: $$(( $$(date +%s) - t0 )) s in all$$( [ $$fail = 0 ] || echo ', FAILED' )"; exit $$fail
 
-site-route-show: ## Show which Worker serves the site's address
+site-route-show: ## Show which Worker serves the site's address (read-only; decommissioning step 1)
 	$(SITE_ROUTE) show $(FRONTEND_DOMAIN)
-
-site-route: ## Serve the site's address from the static site (the cutover). Undo with `make site-route-back`
-	$(SITE_ROUTE) point $(FRONTEND_DOMAIN) $(SITE_WORKER)
-
-site-route-back: ## Serve the site's address from the reverse-proxy Worker and the old frontend service again
-	$(SITE_ROUTE) point $(FRONTEND_DOMAIN) $(PROXY_WORKER)
 
 require-EVENT:
 	@test -n "$(EVENT)" || { echo "ERROR: set EVENT=<key>, e.g. make $(MAKECMDGOALS) EVENT=2026iri"; exit 1; }

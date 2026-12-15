@@ -3,6 +3,7 @@ import pako from "pako";
 
 import { BUCKET_URL, CURR_YEAR } from "../constants";
 import { log } from "../utils";
+import { localStorageOrNull } from "../utils/safeStorage";
 import { Fetched } from "./core/fetched";
 import type { Gate } from "./core/intent";
 import { Destination, readPageFirst } from "./core/pageReads";
@@ -10,6 +11,7 @@ import { Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
 import { earlyScript, makeEarlyHandover } from "./earlyReads";
+import { noteStoredCopy } from "./storedCopies";
 import { yearFromPath } from "./yearFromPath";
 
 // Every page read is a read of a prepared file at the data address. Nothing here
@@ -40,6 +42,12 @@ function afterIdle(fn: () => void) {
 // The page's first reads take the head script's requests; the rest are dropped after them.
 const handover = makeEarlyHandover<Response>(earlyReads, afterIdle);
 
+// Runs `fn` at an idle moment after the page's first reads are done (the page collector's
+// start, _app.tsx).
+export function afterFirstReads(fn: () => void): void {
+  handover.afterFirstReads(fn);
+}
+
 // The reader's requests: one the head script already sent is taken (once) instead of
 // sending it again.
 function send(url: string, init?: { cache?: "no-cache" }): Promise<Response> {
@@ -61,14 +69,6 @@ function getReader(): Reader {
     });
   }
   return reader;
-}
-
-function localStorageOrNull(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch (e) {
-    return null;
-  }
 }
 
 let store: Store | null = null;
@@ -102,9 +102,12 @@ export function isLiveYear(year: number): Promise<boolean> {
 // Reads a prepared file by the fresh-or-settled rule (contract 2.3, 4.4): the memo, then
 // the store, then the network. A fresh copy past its minute is not drawn; a settled copy
 // checked after its data settled is drawn at once and checked in the background. When the data address cannot be read,
-// a stored copy of any age is served.
+// a stored copy of any age is served, with its time, and the page says so (storedCopies.ts).
 export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Promise<Fetched<T>> {
-  return handover.track(getStore().readFreshOrSettled<T>(path, freshness));
+  return handover.track(getStore().readFreshOrSettled<T>(path, freshness)).then((result) => {
+    if (result.status === "ok" && result.storedAt !== undefined) noteStoredCopy(result.storedAt);
+    return result;
+  });
 }
 
 // An intent read (intentReads.ts): the destination page's first reads, through the same
@@ -132,9 +135,11 @@ export function rehint<T>(path: string, freshness: Freshness<T>): void {
   getStore().rehint<T>(path, freshness);
 }
 
-// The store's copy of a file, of any age, or null.
+// The store's copy of a file, of any age, or null. Counted as one of the page's first reads
+// (the current-season team page peeks before it reads), so the page collector does not
+// start while it is on its way.
 export function peekStored<T>(path: string): Promise<{ data: T; fetchedAt: number } | null> {
-  return getStore().peekStored<T>(path);
+  return handover.track(getStore().peekStored<T>(path));
 }
 
 // Loads a file's bytes into the browser's cache without inflating or parsing them.

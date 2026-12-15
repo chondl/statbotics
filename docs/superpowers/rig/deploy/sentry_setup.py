@@ -1,0 +1,592 @@
+#!/usr/bin/env python3
+"""Set Sentry up for the mirror, and read it (F13.7, F13.10; interfaces 7.3, 7.4).
+
+  sentry_setup.py setup [--failure-check-url URL]   make sentry-setup
+  sentry_setup.py usage                             make sentry-usage
+  sentry_setup.py recent [--minutes N]              make sentry-recent
+  sentry_setup.py recent-logs [--minutes N]         make sentry-recent-logs
+  sentry_setup.py logs-arrived --mark M --expect N  (inside make sentry-test)
+  sentry_setup.py runs [--hours N]                  make runs
+
+`setup` creates what is absent and corrects what differs, and changes nothing else:
+
+  * the projects `SENTRY_PROJECT_SERVER` (platform python) and `SENTRY_PROJECT_PAGES`
+    (javascript), each set not to store visitors' network addresses and with spike
+    protection on; on the pages project the inbound filters for web crawlers, browser
+    extensions and old browsers;
+  * the cron monitor `SENTRY_CRON_MONITOR` in the server project, on the location
+    workflow's schedule (Mondays 14:17 UTC), margin and longest run 30 minutes;
+  * the uptime monitor (a detector) on the failure check, only when the failure check
+    answers 200 or 503: every 5 minutes, 30 s timeout, alert after 2 failures in a row,
+    recovery after 1;
+  * one alert (a workflow) mailing the organisation's one member on a new issue in either
+    project and on either monitor;
+  * the two DSNs written into the rig settings file (`ship.env`).
+
+It prints one line per item, `found`, `created`, `changed (…)`, `not created (…)` or
+`refused (…)`, and exits 1 naming every item Sentry refused. Run it again after a refusal:
+it only changes what still differs.
+
+`usage` prints the billing month's accepted errors per project, of the free plan's 5,000.
+`recent` prints the issues seen in the last N minutes: last seen, project, release, title.
+`recent-logs` prints the log lines of the last N minutes, of every project: time, project,
+level, source, message. `logs-arrived` reads until N log lines whose message holds M are
+readable (Sentry makes a line readable about a minute after accepting it), up to 5 minutes,
+and exits 1 when fewer arrived. `runs` prints the server's run lines of the last N hours as a
+table per source: finish lines read, ended ok, failed and stopped, the slowest and the last;
+then the runs skipped as busy (the run lines design,
+docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md).
+
+Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
+settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
+or written, and never sent anywhere but Sentry. Standard library only.
+"""
+import argparse
+import json
+import os
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+import time
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ship.env")
+NEEDED = ("SENTRY_ORG", "SENTRY_HOST", "SENTRY_PROJECT_SERVER", "SENTRY_PROJECT_PAGES",
+          "SENTRY_CRON_MONITOR")
+MONTHLY_ERRORS = 5000
+TIMEOUT_S = 30
+USER_AGENT = "statbotics-rig/sentry-setup"
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+PAGES_FILTERS = ("web-crawlers", "browser-extensions", "legacy-browsers")
+# legacy-browsers is set by its sub-filters, not `active` (Sentry's documentation). The list
+# is the one a new javascript project starts with, in Sentry's order (seen Tue 12-15).
+LEGACY_BROWSERS = ["android", "chrome", "edge", "firefox", "ie", "opera", "opera_mini", "safari"]
+CRON_CONFIG = {"schedule_type": "crontab", "schedule": "17 14 * * 1", "checkin_margin": 30,
+               "max_runtime": 30, "timezone": "UTC"}
+UPTIME_NAME = "statbotics failure check"
+UPTIME_INTERVAL_S = 300
+UPTIME_TIMEOUT_MS = 30000
+UPTIME_DOWN_AFTER = 2
+UPTIME_UP_AFTER = 1
+WORKFLOW_NAME = "statbotics: mail on a new issue or a monitor"
+WORKFLOW_TRIGGERS = ("first_seen_event", "regression_event", "reappeared_event")
+
+
+class Sentry:
+    """Sentry's interface: `call` answers (status, parsed body); it never raises on a status."""
+
+    def __init__(self, host: str, token: str, opener, timeout_s: float = TIMEOUT_S):
+        self.base = host.rstrip("/") + "/api/0/"
+        self.token = token
+        self.opener = opener
+        self.timeout_s = timeout_s
+
+    def call(self, method: str, path: str, body=None, query: dict | None = None):
+        url = self.base + path + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "Authorization": f"Bearer {self.token}", "Accept": "application/json",
+            "Content-Type": "application/json", "User-Agent": USER_AGENT})
+        return status_and_body(self.opener, req, self.timeout_s)
+
+
+def status_and_body(opener, req, timeout_s):
+    try:
+        with opener(req, timeout=timeout_s) as resp:
+            answer = (resp.status, resp.headers, resp.read())
+    except urllib.error.HTTPError as e:
+        answer = (e.code, e.headers, e.read())
+    status, headers, raw = answer
+    ctype = headers.get("content-type") or ""
+    if raw and "json" in ctype:
+        return status, json.loads(raw)
+    return status, raw.decode("utf-8", "replace")[:200]
+
+
+def read_settings(path: str) -> dict[str, str]:
+    values = {}
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                name, value = line.split("=", 1)
+                values[name] = value
+    missing = [n for n in NEEDED if not values.get(n)]
+    if missing:
+        sys.exit(f"sentry-setup: missing setting {', '.join(missing)} in {path}")
+    return values
+
+
+def write_setting(path: str, name: str, value: str) -> bool:
+    """Set `NAME=value` in the rig settings file; True when the file changed."""
+    with open(path) as f:
+        lines = f.read().splitlines(keepends=True)
+    hits = [i for i, l in enumerate(lines) if l.startswith(name + "=")]
+    if len(hits) != 1:
+        sys.exit(f"sentry-setup: {path} has {len(hits)} lines for {name}, expected one")
+    new = f"{name}={value}\n"
+    if lines[hits[0]] == new:
+        return False
+    lines[hits[0]] = new
+    with open(path, "w") as f:
+        f.writelines(lines)
+    return True
+
+
+def detail(status: int, body) -> str:
+    """Sentry's reason for a refusal, short: its `detail`, else its field errors."""
+    if isinstance(body, dict) and "detail" in body:
+        text = str(body["detail"])
+    elif isinstance(body, dict):
+        text = "; ".join(f"{k}: {' '.join(map(str, v)) if isinstance(v, list) else v}" for k, v in body.items())
+    else:
+        text = str(body).strip() or "no reason given"
+    return f"{status}: {text[:200]}"
+
+
+class Report:
+    def __init__(self, out, token: str):
+        self.out = out
+        self.token = token
+        self.refused: list[str] = []
+
+    def say(self, line: str) -> None:
+        self.out.write(line.replace(self.token, "[removed]") + "\n")
+
+    def item(self, name: str, outcome: str) -> None:
+        self.say(f"{name}: {outcome}")
+
+    def refuse(self, name: str, status: int, body) -> None:
+        self.refused.append(name)
+        self.item(name, f"refused ({detail(status, body)})")
+
+
+class Setup:
+    def __init__(self, api: Sentry, settings: dict, settings_path: str, report: Report, opener):
+        self.api = api
+        self.s = settings
+        self.path = settings_path
+        self.r = report
+        self.opener = opener
+        self.org = settings["SENTRY_ORG"]
+
+    def need(self, path: str):
+        """A read the setup cannot go on without: its body, or exit naming it."""
+        status, body = self.api.call("GET", path)
+        if status != 200:
+            sys.exit(f"sentry-setup: GET {path} answered {detail(status, body)}".replace(self.api.token, "[removed]"))
+        return body
+
+    def write(self, name: str, method: str, path: str, body, ok=(200, 201, 202, 204)):
+        """A change: its answer's body, or None after recording the refusal."""
+        status, answer = self.api.call(method, path, body)
+        if status not in ok:
+            self.r.refuse(name, status, answer)
+            return None
+        return answer if answer != "" else {}
+
+    def run(self, failure_check_url: str | None) -> None:
+        org = self.need(f"organizations/{self.org}/")
+        if len(org["teams"]) != 1:
+            sys.exit(f"sentry-setup: the organisation has {len(org['teams'])} teams, expected one")
+        team = org["teams"][0]["slug"]
+        server = self.project(self.s["SENTRY_PROJECT_SERVER"], "python", team, filters=())
+        pages = self.project(self.s["SENTRY_PROJECT_PAGES"], "javascript", team, filters=PAGES_FILTERS)
+        if server is None:
+            for item in (f"cron monitor {self.s['SENTRY_CRON_MONITOR']}", "uptime monitor", "alerts"):
+                self.r.item(item, f"not made (no project {self.s['SENTRY_PROJECT_SERVER']})")
+            return
+        self.cron(server)
+        self.uptime(server, failure_check_url)
+        self.alerts(server, pages)
+
+    # -- projects ---------------------------------------------------------------------
+    def project(self, slug: str, platform: str, team: str, filters: tuple):
+        name = f"project {slug}"
+        status, p = self.api.call("GET", f"projects/{self.org}/{slug}/")
+        created = status == 404
+        if created:
+            if self.write(name, "POST", f"teams/{self.org}/{team}/projects/",
+                          {"name": slug, "slug": slug, "platform": platform,
+                           # No default alert rule: the one alert is the workflow below.
+                           "default_rules": False}) is None:
+                return None
+            self.r.item(name, "created")
+            p = self.need(f"projects/{self.org}/{slug}/")
+        elif status != 200:
+            self.r.refuse(name, status, p)
+            return None
+        want = {"platform": platform, "scrubIPAddresses": True}
+        diff = {k: v for k, v in want.items() if p[k] != v}
+        if diff:
+            if self.write(name, "PUT", f"projects/{self.org}/{slug}/", diff) is not None:
+                self.r.item(name, f"changed ({', '.join(diff)})")
+        elif not created:
+            self.r.item(name, "found")
+        self.spike_protection(slug, p)
+        if filters:
+            self.inbound_filters(slug, filters)
+        self.dsn(slug, p)
+        return p
+
+    def spike_protection(self, slug: str, p: dict) -> None:
+        name = f"spike protection {slug}"
+        if p["options"]["quotas:spike-protection-disabled"] is not True:
+            self.r.item(name, "found")
+            return
+        if self.write(name, "POST", f"organizations/{self.org}/spike-protections/", {"projects": [slug]}) is not None:
+            self.r.item(name, "changed (on)")
+
+    def inbound_filters(self, slug: str, wanted: tuple) -> None:
+        listed = {f["id"]: f for f in self.need(f"projects/{self.org}/{slug}/filters/")}
+        for fid in wanted:
+            name = f"filter {fid} {slug}"
+            if fid not in listed:
+                self.r.refused.append(name)
+                self.r.item(name, "refused (Sentry lists no such filter)")
+                continue
+            if listed[fid]["active"]:
+                self.r.item(name, "found")
+                continue
+            body = {"subfilters": LEGACY_BROWSERS} if fid == "legacy-browsers" else {"active": True}
+            if self.write(name, "PUT", f"projects/{self.org}/{slug}/filters/{fid}/", body) is not None:
+                self.r.item(name, "changed (on)")
+
+    def dsn(self, slug: str, p: dict) -> None:
+        setting = "SENTRY_DSN_SERVER" if slug == self.s["SENTRY_PROJECT_SERVER"] else "SENTRY_DSN_PAGES"
+        keys = [k for k in self.need(f"projects/{self.org}/{slug}/keys/") if k["isActive"]]
+        if not keys:
+            key = self.write(f"key {slug}", "POST", f"projects/{self.org}/{slug}/keys/", {"name": "statbotics"})
+            if key is None:
+                return
+            self.r.item(f"key {slug}", "created")
+            keys = [key]
+        changed = write_setting(self.path, setting, keys[0]["dsn"]["public"])
+        self.r.item(setting, "changed" if changed else "found")
+
+    # -- monitors ---------------------------------------------------------------------
+    def cron(self, server: dict) -> None:
+        slug = self.s["SENTRY_CRON_MONITOR"]
+        name = f"cron monitor {slug}"
+        want = {"name": slug, "slug": slug, "type": "cron_job", "project": server["slug"],
+                "config": CRON_CONFIG}
+        found = [m for m in self.need(f"organizations/{self.org}/monitors/") if m["slug"] == slug]
+        if not found:
+            if self.write(name, "POST", f"organizations/{self.org}/monitors/", want) is not None:
+                self.r.item(name, "created")
+            return
+        m = found[0]
+        diff = [k for k, v in CRON_CONFIG.items() if m["config"].get(k) != v]
+        if m["project"]["slug"] != server["slug"]:
+            diff.append("project")
+        if not diff:
+            self.r.item(name, "found")
+        elif self.write(name, "PUT", f"organizations/{self.org}/monitors/{slug}/", want) is not None:
+            self.r.item(name, f"changed ({', '.join(diff)})")
+
+    def failure_check_status(self, url: str) -> int:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+        return status_and_body(self.opener, req, TIMEOUT_S)[0]
+
+    def uptime(self, server: dict, url: str | None) -> None:
+        name = "uptime monitor"
+        if not url:
+            self.r.item(name, "not created (no --failure-check-url)")
+            return
+        found = [d for d in self.need(f"organizations/{self.org}/detectors/")
+                 if d["type"] == "uptime_domain_failure" and d["projectId"] == server["id"]]
+        want = {"type": "uptime_domain_failure", "name": UPTIME_NAME, "projectId": server["id"],
+                "enabled": True,
+                "dataSources": [{"url": url, "intervalSeconds": UPTIME_INTERVAL_S,
+                                 "timeoutMs": UPTIME_TIMEOUT_MS, "method": "GET", "headers": [],
+                                 "body": None, "traceSampling": False}],
+                "config": {"mode": 1, "environment": None, "downtimeThreshold": UPTIME_DOWN_AFTER,
+                           "recoveryThreshold": UPTIME_UP_AFTER}}
+        if not found:
+            status = self.failure_check_status(url)
+            if status not in (200, 503):
+                self.r.item(name, f"not created (the failure check answered {status})")
+                return
+            # Sentry creates a detector only under its project: a POST to the
+            # organisation's detectors/ answers 405 (seen Tue 12-15).
+            if self.write(name, "POST", f"organizations/{self.org}/projects/{server['slug']}/detectors/",
+                          want) is not None:
+                self.r.item(name, "created")
+            return
+        d = found[0]
+        q = d["dataSources"][0]["queryObj"]
+        diff = [k for k, v in (("url", url), ("intervalSeconds", UPTIME_INTERVAL_S),
+                               ("timeoutMs", UPTIME_TIMEOUT_MS), ("method", "GET")) if q[k] != v]
+        diff += [k for k in ("downtimeThreshold", "recoveryThreshold") if d["config"][k] != want["config"][k]]
+        if not d["enabled"]:
+            diff.append("enabled")
+        if not diff:
+            self.r.item(name, "found")
+        elif self.write(name, "PUT", f"organizations/{self.org}/detectors/{d['id']}/", want) is not None:
+            self.r.item(name, f"changed ({', '.join(diff)})")
+
+    # -- the alert ----------------------------------------------------------------------
+    def alerts(self, server: dict, pages: dict | None) -> None:
+        """The workflow is linked to the organisation's issue stream, each project's own issue
+        stream (Sentry makes one with every project) and the server project's monitors."""
+        name = "alerts"
+        members = self.need(f"organizations/{self.org}/members/")
+        if len(members) != 1:
+            self.r.refused.append(name)
+            self.r.item(name, f"refused (the organisation has {len(members)} members, expected one)")
+            return
+        user = members[0]["user"]["id"]
+        detectors = self.need(f"organizations/{self.org}/detectors/")
+        streams = []
+        for project_id, label in [(None, "all projects")] + [
+                (p["id"], p["slug"]) for p in (server, pages) if p is not None]:
+            found = [d["id"] for d in detectors if d["type"] == "issue_stream" and d["projectId"] == project_id]
+            if len(found) != 1:
+                self.r.refused.append(name)
+                self.r.item(name, f"refused ({len(found)} issue stream detectors for {label}, expected one)")
+                return
+            streams += found
+        monitors = [d["id"] for d in detectors if d["projectId"] == server["id"]
+                    and d["type"] in ("uptime_domain_failure", "monitor_check_in_failure")]
+        wanted_ids = sorted(streams + monitors)
+        want = {
+            "name": WORKFLOW_NAME, "enabled": True, "environment": None, "config": {"frequency": 0},
+            "triggers": {"logicType": "any-short", "actions": [], "conditions": [
+                {"type": t, "comparison": True, "conditionResult": True} for t in WORKFLOW_TRIGGERS]},
+            "actionFilters": [{"logicType": "any-short", "conditions": [], "actions": [
+                {"type": "email", "config": {"targetType": "user", "targetIdentifier": user}, "data": {}}]}],
+            "detectorIds": wanted_ids,
+        }
+        found = [w for w in self.need(f"organizations/{self.org}/workflows/") if w["name"] == WORKFLOW_NAME]
+        if not found:
+            if self.write(name, "POST", f"organizations/{self.org}/workflows/", want) is not None:
+                self.r.item(name, "created")
+            return
+        w = found[0]
+        diff = []
+        if sorted(w["detectorIds"]) != wanted_ids:
+            diff.append("detectors")
+        if sorted(c["type"] for c in w["triggers"]["conditions"]) != sorted(WORKFLOW_TRIGGERS):
+            diff.append("triggers")
+        actions = [(a["type"], a["config"]["targetType"], a["config"]["targetIdentifier"])
+                   for f in w["actionFilters"] for a in f["actions"]]
+        if actions != [("email", "user", user)]:
+            diff.append("mail")
+        if not w["enabled"]:
+            diff.append("enabled")
+        if not diff:
+            self.r.item(name, "found")
+        elif self.write(name, "PUT", f"organizations/{self.org}/workflows/{w['id']}/", want) is not None:
+            self.r.item(name, f"changed ({', '.join(diff)})")
+
+
+# -- reading ------------------------------------------------------------------------------
+def pacific(iso: str) -> str:
+    t = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(PACIFIC)
+    return t.strftime("%a %m-%d %H:%M PT")
+
+
+def usage(api: Sentry, settings: dict, report: Report, now: datetime) -> int:
+    org = settings["SENTRY_ORG"]
+    status, projects = api.call("GET", f"organizations/{org}/projects/")
+    if status != 200:
+        report.say(f"sentry-usage: projects answered {detail(status, projects)}")
+        return 1
+    if not projects:
+        report.say("sentry-usage: no projects (make sentry-setup makes them)")
+        return 1
+    status, customer = api.call("GET", f"customers/{org}/")
+    if status != 200:
+        report.say(f"sentry-usage: the billing month answered {detail(status, customer)}")
+        return 1
+    start = customer["billingPeriodStart"]  # "YYYY-MM-DD", the month's first day (the 14th)
+    status, stats = api.call("GET", f"organizations/{org}/stats_v2/", query={
+        "field": "sum(quantity)", "interval": "1d", "category": "error",
+        "start": f"{start}T00:00:00Z", "end": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "groupBy": ["project", "outcome"]})
+    if status != 200:
+        report.say(f"sentry-usage: the month's stats answered {detail(status, stats)}")
+        return 1
+    names = {str(p["id"]): p["slug"] for p in projects}
+    accepted = {slug: 0 for slug in names.values()}
+    for g in stats["groups"]:
+        if g["by"]["outcome"] == "accepted":
+            pid = str(g["by"]["project"])
+            slug = names[pid] if pid in names else f"project {pid}"
+            accepted[slug] = accepted.setdefault(slug, 0) + g["totals"]["sum(quantity)"]
+    day = datetime.strptime(start, "%Y-%m-%d").strftime("%a %m-%d")
+    report.say(f"Sentry errors accepted since {day} (the billing month starts {start}):")
+    first = [settings["SENTRY_PROJECT_SERVER"], settings["SENTRY_PROJECT_PAGES"]]
+    for slug in [s for s in first if s in accepted] + sorted(s for s in accepted if s not in first):
+        report.say(f"{slug}: {accepted[slug]:,} of {MONTHLY_ERRORS:,}")
+    report.say(f"all projects: {sum(accepted.values()):,} of {MONTHLY_ERRORS:,}")
+    return 0
+
+
+def recent(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
+    org = settings["SENTRY_ORG"]
+    status, body = api.call("GET", f"organizations/{org}/events/", query={
+        "dataset": "errors", "field": ["title", "project", "release", "last_seen()", "count()"],
+        "statsPeriod": f"{minutes}m", "sort": "-last_seen", "per_page": "100"})
+    if status != 200:
+        report.say(f"sentry-recent: Sentry answered {detail(status, body)}")
+        return 1
+    if not body["data"]:
+        report.say(f"sentry-recent: nothing in the last {minutes} minutes")
+        return 0
+    for row in body["data"]:
+        release = (row["release"] or "no release")[:12]
+        report.say(f"{pacific(row['last_seen()'])}  {row['project']}  {release}  {row['title']} ({row['count()']})")
+    return 0
+
+
+LOG_FIELDS = ["timestamp", "project", "severity", "message", "source"]
+
+
+def _log_rows(api: Sentry, org: str, minutes: int, query: str | None = None, fields=None):
+    # Without HIGHEST_ACCURACY Sentry scans only part of the lines once there are many, and
+    # misses a rare one (seen Tue 12-15, when the proxy Worker's lines arrived).
+    q = {"dataset": "logs", "field": fields or LOG_FIELDS, "statsPeriod": f"{minutes}m", "project": "-1",
+         "sort": "-timestamp", "per_page": "100", "sampling": "HIGHEST_ACCURACY"}
+    if query is not None:
+        q["query"] = query
+    return api.call("GET", f"organizations/{org}/events/", query=q)
+
+
+def _log_text(row: dict) -> str:
+    return f"{pacific(row['timestamp'])}  {row['project']}  {row['severity']}  {row['source'] or '-'}  {row['message']}"
+
+
+def recent_logs(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
+    status, body = _log_rows(api, settings["SENTRY_ORG"], minutes)
+    if status != 200:
+        report.say(f"sentry-recent-logs: Sentry answered {detail(status, body)}")
+        return 1
+    if not body["data"]:
+        report.say(f"sentry-recent-logs: no log lines in the last {minutes} minutes")
+        return 0
+    for row in body["data"]:
+        report.say(_log_text(row))
+    return 0
+
+
+def logs_arrived(api: Sentry, settings: dict, report: Report, mark: str, expect: int, sleep) -> int:
+    """Read Sentry until `expect` log lines whose message holds `mark` are readable, for up to
+    LOG_WAIT_S: a line becomes readable about a minute after Sentry accepted it (seen Tue 12-15)."""
+    rows: list = []
+    for attempt in range(LOG_WAIT_S // LOG_POLL_S + 1):
+        if attempt:
+            sleep(LOG_POLL_S)
+        status, body = _log_rows(api, settings["SENTRY_ORG"], 60, query=f"message:*{mark}*")
+        if status != 200:
+            report.say(f"sentry-logs-arrived: Sentry answered {detail(status, body)}")
+            return 1
+        rows = body["data"]
+        if len(rows) >= expect:
+            break
+    for row in rows:
+        report.say(_log_text(row))
+    if len(rows) < expect:
+        report.say(f"sentry-logs-arrived: only {len(rows)} of {expect} log lines marked {mark} arrived"
+                   f" in {LOG_WAIT_S} s")
+        return 1
+    report.say(f"sentry-logs-arrived: {len(rows)} of {expect} log lines marked {mark} arrived")
+    return 0
+
+
+SOURCES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
+                            "backend", "src", "failures", "sources.json")
+RUN_FIELDS = ["timestamp", "source", "outcome", "message"]
+PAGE = 100
+
+
+def _sources() -> list[str]:
+    with open(SOURCES_JSON) as f:
+        return [s["name"] for s in json.load(f)["sources"]]
+
+
+def _seconds(message: str) -> int | None:
+    """A finish line's duration, from its message (`… finished in 14 s: …`)."""
+    m = re.search(r" (?:in|after) (\d+) s", message)
+    return int(m.group(1)) if m else None
+
+
+def runs(api: Sentry, settings: dict, report: Report, hours: int) -> int:
+    """The run lines of the last `hours` (the run lines design): per source, the finish
+    lines read (the newest 100 at most, `100+` when there are more), how many ended ok,
+    failed and stopped, the slowest, and the last; then the skip lines."""
+    org = settings["SENTRY_ORG"]
+    minutes = hours * 60
+    report.say(f"{'source':<20} {'runs':>5} {'ok':>4} {'failed':>6} {'stopped':>7} {'slowest':>8}  last finish")
+    for source in _sources():
+        status, body = _log_rows(api, org, minutes, query=f"event:finish source:{source}", fields=RUN_FIELDS)
+        if status != 200:
+            report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
+            return 1
+        rows = body["data"]
+        n = f"{len(rows)}+" if len(rows) >= PAGE else str(len(rows))
+        count = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("ok", "failed", "stopped")}
+        secs = [s for s in (_seconds(r["message"]) for r in rows) if s is not None]
+        slowest = f"{max(secs)} s" if secs else "-"
+        last = pacific(rows[0]["timestamp"]) if rows else "none"
+        report.say(f"{source:<20} {n:>5} {count['ok']:>4} {count['failed']:>6} {count['stopped']:>7}"
+                   f" {slowest:>8}  {last}")
+    status, body = _log_rows(api, org, minutes, query="event:skipped", fields=RUN_FIELDS)
+    if status != 200:
+        report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
+        return 1
+    skipped: dict[str, int] = {}
+    for r in body["data"]:
+        skipped[r["source"]] = skipped.get(r["source"], 0) + 1
+    report.say("skipped as busy: " + (", ".join(f"{s} {n}" for s, n in sorted(skipped.items())) or "none"))
+    return 0
+
+
+# How long `logs-arrived` reads, and how often.
+LOG_WAIT_S = 300
+LOG_POLL_S = 15
+
+
+def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout,
+         now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs"))
+    ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
+    ap.add_argument("--minutes", type=int, default=60)
+    ap.add_argument("--hours", type=int, default=24)
+    ap.add_argument("--mark")
+    ap.add_argument("--expect", type=int, default=1)
+    ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
+    args = ap.parse_args(argv)
+    if "SENTRY_AUTH_TOKEN" not in environ or not environ["SENTRY_AUTH_TOKEN"]:
+        sys.exit("sentry-setup: missing environment variable SENTRY_AUTH_TOKEN")
+    token = environ["SENTRY_AUTH_TOKEN"]
+    settings = read_settings(args.settings)
+    api = Sentry(settings["SENTRY_HOST"], token, opener)
+    report = Report(out, token)
+    if args.command == "usage":
+        return usage(api, settings, report, now())
+    if args.command == "recent":
+        return recent(api, settings, report, args.minutes)
+    if args.command == "recent-logs":
+        return recent_logs(api, settings, report, args.minutes)
+    if args.command == "runs":
+        return runs(api, settings, report, args.hours)
+    if args.command == "logs-arrived":
+        if not args.mark:
+            sys.exit("sentry-logs-arrived: --mark is needed")
+        return logs_arrived(api, settings, report, args.mark, args.expect, sleep)
+    Setup(api, settings, args.settings, report, opener).run(args.failure_check_url)
+    if report.refused:
+        report.say(f"sentry-setup: refused: {', '.join(report.refused)}")
+        return 1
+    report.say("sentry-setup: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

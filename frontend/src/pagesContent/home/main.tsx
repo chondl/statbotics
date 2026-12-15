@@ -8,6 +8,7 @@ import { Fetched } from "../../api/core/fetched";
 import { getHomeListing, getHomeLive, visitorPlace } from "../../api/home";
 import DataStatus from "../../components/DataStatus";
 import { HelpOverride } from "../../components/Help/helpContext";
+import StoredCopyNotice from "../../components/StoredCopyNotice";
 import { CURR_YEAR } from "../../constants";
 import { isBeingPlayed, isListed } from "../../dates/beingPlayed";
 import {
@@ -16,6 +17,7 @@ import {
   homeLive,
   isRowOpen,
   listedKeys,
+  liveStatusLine,
   matchDue,
   pageState,
   planRows,
@@ -28,7 +30,7 @@ import { HomeListing, HomeLive } from "../../types/home";
 import { Contain } from "./contain";
 import { EventList } from "./eventList";
 import { NothingListed } from "./nothingListed";
-import { HeadLine, Intro } from "./parts";
+import { HeadLine, Intro, StatusLineOf } from "./parts";
 import { Preseason } from "./preseason";
 
 // How often an open home page re-reads its two files. Each re-read is a conditional
@@ -69,6 +71,8 @@ export default function HomeMain() {
   const L = listing?.status === "ok" ? listing.data : null;
   const liveState = homeLive(listing, live);
   const V = liveState.data;
+  // The live file its status lines stand for, as they are reported.
+  const liveLine: StatusLineOf | null = liveStatusLine(live, liveState.failed);
   const today = now ? readerDate(now) : null;
 
   const keys = useMemo(
@@ -148,6 +152,7 @@ export default function HomeMain() {
         followTeams={follow.teams}
         dataKey={dataKey}
         liveFailed={liveState.failed}
+        liveLine={liveLine}
       />
     ) : null;
   } else if (L && state === "nothing") {
@@ -161,6 +166,7 @@ export default function HomeMain() {
         followTeams={follow.teams}
         normalized={!!first && today < first}
         liveFailed={liveState.failed}
+        liveLine={liveLine}
       />
     );
   } else if (L && state === "season_over") {
@@ -180,6 +186,7 @@ export default function HomeMain() {
       <div className="w-full max-w-[1280px] mx-auto flex-grow p-3 md:p-4 text-gray-800">
         <Intro />
         {(title || L) && <HeadLine title={title} updated={updated} />}
+        <StoredCopyNotice />
         <Contain resetKey={dataKey}>{body}</Contain>
       </div>
     </HelpOverride.Provider>

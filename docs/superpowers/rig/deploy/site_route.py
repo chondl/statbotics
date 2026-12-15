@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
-"""Point a hostname's Cloudflare Worker route at a Worker, or show where it points.
+"""Show which Cloudflare Worker a hostname's Worker route points at (read-only).
 
-The site's address is served through a Worker route (`<host>/*`). Moving the site
-from the reverse-proxy Worker (`statbotics-proxy`, which runs on every request) to
-the static site (`statbotics-site`, an assets-only Worker: no script runs and no
-request is billed) is one change of that route's script, and going back is the same
-change in reverse.
+The site's address is served through a Worker route (`<host>/*`) that points at the
+static site (`statbotics-site`, an assets-only Worker: no script runs and no request is
+billed). Decommissioning step 1 reads it; the command goes after the decommissioning.
 
-  site_route.py show  <host>
-  site_route.py point <host> <worker>      # creates the proxied placeholder record and the route if absent
+  site_route.py show <host>
 
-Reads POPCORNPENGUINS_CLOUDFLARE_API_TOKEN and POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID
-from the environment; prints neither.
+Reads POPCORNPENGUINS_CLOUDFLARE_API_TOKEN from the environment; never prints it.
 """
 import json
 import os
@@ -55,28 +51,11 @@ def find_route(zone, host):
 
 
 def main():
-    if len(sys.argv) < 3:
+    if len(sys.argv) != 3 or sys.argv[1] != "show":
         sys.exit(__doc__)
-    cmd, host = sys.argv[1], sys.argv[2]
-    zone = zone_id()
-    route = find_route(zone, host)
-    if cmd == "show":
-        print(f"{host}/* -> {route.get('script') if route else '(no route)'}")
-        return
-    if cmd != "point" or len(sys.argv) < 4:
-        sys.exit(__doc__)
-    worker = sys.argv[3]
-    if route is None:
-        name = host[: -len(ZONE_NAME) - 1]
-        d = call("POST", f"/zones/{zone}/dns_records", {"type": "AAAA", "name": name, "content": "100::", "proxied": True})
-        if not d.get("success") and "already exists" not in json.dumps(d.get("errors")):
-            sys.exit(f"ERROR creating the placeholder record: {d.get('errors')}")
-        d = call("POST", f"/zones/{zone}/workers/routes", {"pattern": f"{host}/*", "script": worker})
-    else:
-        d = call("PUT", f"/zones/{zone}/workers/routes/{route['id']}", {"pattern": f"{host}/*", "script": worker})
-    if not d.get("success"):
-        sys.exit(f"ERROR: {d.get('errors')}")
-    print(f"{host}/* -> {worker} (was {route.get('script') if route else 'no route'})")
+    host = sys.argv[2]
+    route = find_route(zone_id(), host)
+    print(f"{host}/* -> {route.get('script') if route else '(no route)'}")
 
 
 if __name__ == "__main__":

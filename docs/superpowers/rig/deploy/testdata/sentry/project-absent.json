@@ -1,0 +1,14 @@
+{
+ "body": {
+  "detail": "Project does not exist"
+ },
+ "headers": {
+  "content-length": "35",
+  "content-type": "application/json",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "39"
+ },
+ "request": "GET /api/0/projects/christopher-hondl/statbotics-server/",
+ "status": 404
+}

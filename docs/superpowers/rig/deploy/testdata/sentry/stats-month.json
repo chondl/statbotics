@@ -1,0 +1,14 @@
+{
+ "body": {
+  "detail": "No projects available"
+ },
+ "headers": {
+  "content-length": "34",
+  "content-type": "application/json",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "20",
+  "x-sentry-rate-limit-remaining": "19"
+ },
+ "request": "GET /api/0/organizations/christopher-hondl/stats_v2/?field=sum%28quantity%29&interval=1d&start=2026-12-01T00%3A00%3A00Z&end=2026-12-15T08%3A23%3A39Z&groupBy=category&groupBy=outcome",
+ "status": 400
+}
