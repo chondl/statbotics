@@ -200,15 +200,16 @@ Corrections to the note:
   season that has a score breakdown.
 - A nineteenth board, Most improved teams, is added to the team boards; the note does not
   have it. Its rule: among the season's teams with
-  at least 12 season matches and a starting EPA that came from an earlier season (not the
-  default given to a rookie or a returning team), percentile at the start is the mid-rank
+  at least 12 season matches and a starting EPA that the EPA model made from an earlier
+  season of the team's own (decided from the model's inputs, `starts_from_earlier_season`,
+  not by comparing the start with the default), percentile at the start is the mid-rank
   share of teams with a lower starting EPA (`epa.stats.start`), percentile now the same
   for current EPA; each percentile, held between 0.05% and 99.95%, is turned into the
   standard normal quantile, multiplied by 1.5 when it is above zero; the score is the
   difference. The 1.5 is one named constant. Equal scores: higher EPA now
   first. No Week filter, no All time, no Offseason. Region filters narrow the rows only.
-  Checked on 2026 data Tue 12-15: 3,100 teams with 12 matches, 197 at the default start
-  of 23.7; a field of 2,903; top four 7725 (+3.69), 10131 (+3.64), 9025 (+3.33), 9470 (+2.99).
+  Checked on 2026 data Tue 12-15: a field of 2,911; top four 7725 (+3.70), 10131 (+3.64),
+  9025 (+3.34), 9470 (+2.99).
 - Every board is computed in the pipeline. The note's plan to compute some in the browser
   from the 630 KB season file is dropped.
 

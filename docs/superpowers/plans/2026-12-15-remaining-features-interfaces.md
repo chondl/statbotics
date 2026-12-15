@@ -209,7 +209,7 @@ plus eight fields.
 | `week` | int | 1–8, 9 for offseason |
 | `elim` | bool | playoff match |
 | `video` | string \| null | as `Match.video` |
-| `value` | number | per the value table above; points as int, `upsets` a percent with 1 decimal |
+| `value` | number \| null | per the value table above; points as int, `upsets` a percent with 1 decimal; null only for a completed match from 2016 on where a side scored more than 0 and has no breakdown (such a match sorts last) |
 | `value_side` | `"red"` \| `"blue"` \| null | |
 | `red_value`, `blue_value` | int \| null | |
 
@@ -429,8 +429,7 @@ present from 2016), plus four added keys:
 ## 4. Most improved teams
 
 Rule (details, section 4): the field is the season's teams with at least 12 season matches
-whose starting EPA came from an earlier season (not the shared default of a rookie or a
-returning team); placeholder teams left out. Percentile at the start is the mid-rank share
+whose starting EPA the EPA model made from an earlier season of the team's own; placeholder teams left out. Percentile at the start is the mid-rank share
 of the field with a lower starting EPA (`epa.stats.start`); percentile now the same for
 current EPA. Each percentile, held between 0.05% and 99.95%, becomes the standard normal
 quantile, multiplied by 1.5 (one named constant) when above zero; score = now − start.
@@ -444,9 +443,9 @@ every team.
 | `score` | number | 2 decimals, signed |
 
 Team and name are the TeamRow's `team` and `name`. The page shows "{pct_start} to
-{pct_now}", "{epa_start} to {epa_now}" and the score with its sign ("+3.69"), as the
-design's top-ten table. Check value on 2026: field 2,903; first four 7725 (+3.69), 10131
-(+3.64), 9025 (+3.33), 9470 (+2.99).
+{pct_now}", "{epa_start} to {epa_now}" and the score with its sign ("+3.70"), as the
+design's top-ten table. Check value on 2026: field 2,911; first four 7725 (+3.70), 10131
+(+3.64), 9025 (+3.34), 9470 (+2.99).
 
 ## 5. Page parameters
 

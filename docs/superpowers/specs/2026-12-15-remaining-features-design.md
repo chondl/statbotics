@@ -354,24 +354,24 @@ Three rules go with it:
   small field, and it grows.
 - **A team with no earlier season to start from is left out.** A rookie, or a team back
   after a missed season, is given the same starting EPA as every other such team (23.7 in
-  2026, shared by 197 teams), which says nothing about where it was.
+  2026), which says nothing about where it was.
 - **A region filter narrows the rows, not the field.** Choosing California lists
   California's most improved teams, each still measured against all teams.
 
-The 2026 top ten, in a field of 2,903 teams:
+The 2026 top ten, in a field of 2,911 teams:
 
 | # | Team | Percentile, start to now | EPA, start to now | Score |
 |---|---|---|---|---|
-| 1 | 7725 PrepaTec - NUTS & VOLTS | 0.3 to 73.4 | 0.1 to 79.7 | +3.69 |
-| 2 | 10131 Royal Turtles | 21.3 to 97.1 | 24.2 to 199.8 | +3.64 |
-| 3 | 9025 Mechameleons | 6.2 to 88.4 | 14.1 to 130.3 | +3.33 |
-| 4 | 9470 Ctrl-Alt-Defeat | 72.7 to 99.5 | 49.1 to 278.9 | +2.99 |
-| 5 | 2905 Sultans of Turkiye | 38.5 to 95.7 | 31.9 to 185.6 | +2.87 |
-| 6 | 1002 CircuitRunners Robotics | 45.0 to 96.2 | 34.5 to 190.4 | +2.79 |
-| 7 | 6773 Max Throttle Mavericks | 21.8 to 90.8 | 24.4 to 145.9 | +2.77 |
-| 8 | 10254 Regal Seagulls | 50.4 to 96.1 | 37.0 to 189.0 | +2.62 |
+| 1 | 7725 PrepaTec - NUTS & VOLTS | 0.3 to 73.5 | 0.1 to 79.7 | +3.70 |
+| 2 | 10131 Royal Turtles | 21.5 to 97.1 | 24.2 to 199.8 | +3.64 |
+| 3 | 9025 Mechameleons | 6.2 to 88.4 | 14.1 to 130.3 | +3.34 |
+| 4 | 9470 Ctrl-Alt-Defeat | 72.8 to 99.5 | 49.1 to 278.9 | +2.99 |
+| 5 | 2905 Sultans of Turkiye | 38.7 to 95.7 | 31.9 to 185.6 | +2.87 |
+| 6 | 1002 CircuitRunners Robotics | 45.2 to 96.2 | 34.5 to 190.4 | +2.78 |
+| 7 | 6773 Max Throttle Mavericks | 22.0 to 90.8 | 24.4 to 145.9 | +2.76 |
+| 8 | 10254 Regal Seagulls | 50.5 to 96.1 | 37.0 to 189.0 | +2.62 |
 | 9 | 9726 Notus Pirates | 12.0 to 81.5 | 18.7 to 103.6 | +2.52 |
-| 10 | 7183 W.A.R. | 39.6 to 92.9 | 32.3 to 160.3 | +2.46 |
+| 10 | 7183 W.A.R. | 39.8 to 92.9 | 32.3 to 160.3 | +2.46 |
 
 The weight of one and a half is one named setting. It was tuned on 2026 alone.
 
