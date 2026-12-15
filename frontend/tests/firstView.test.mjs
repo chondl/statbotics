@@ -8,6 +8,11 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { CSV_URL_KEPT_MS, csvFor, saveText } from "../src/components/Table/csv.ts";
+import {
+  DEFAULT_ROWS_PER_PAGE,
+  EVENT_ROWS_PER_PAGE,
+  TEAMS_ROWS_PER_PAGE,
+} from "../src/components/Table/rowsPerPage.ts";
 import { mountedTabs } from "../src/pagesContent/shared/tabsLogic.ts";
 import { isDefaultTeamsView, teamsSource } from "../src/pagesContent/teams/teamsSource.ts";
 
@@ -190,6 +195,25 @@ test("opening Breakdown, Bubble Chart or Figures needs the season", () => {
 test("sort, search, filter, paging past 100 rows and CSV need the season", () => {
   for (const action of ["sort", "search", "filter", "page", "csv"]) {
     assert.equal(teamsSource(view({}), action), "full", action);
+  }
+});
+
+test("the Teams page's two paged tables start at 50 rows; other tables keep theirs", () => {
+  assert.equal(TEAMS_ROWS_PER_PAGE, 50);
+  // The top-100 file holds whole pages, so the default view's first pages need no more.
+  assert.equal(100 % TEAMS_ROWS_PER_PAGE, 0);
+  assert.equal(DEFAULT_ROWS_PER_PAGE, 10);
+  assert.equal(EVENT_ROWS_PER_PAGE, 50);
+  for (const [file, table] of [
+    ["pagesContent/teams/insightsTable.tsx", "InsightsTable"],
+    ["pagesContent/teams/breakdownTable.tsx", "BreakdownTable"],
+  ]) {
+    const text = read(file);
+    const at = text.indexOf(`<${table}`);
+    assert.ok(at >= 0, `${file}: no ${table}`);
+    // The element's props: up to its own closing "/>", alone on its line.
+    const props = text.slice(at, text.indexOf("\n      />", at));
+    assert.match(props, /rowsPerPage=\{TEAMS_ROWS_PER_PAGE\}/, `${file}: ${table}'s size`);
   }
 });
 

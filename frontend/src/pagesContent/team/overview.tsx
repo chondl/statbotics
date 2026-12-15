@@ -9,12 +9,19 @@ import { caHalfLabel } from "../../components/caHalf";
 import { epaChangeFor, eventEpaLine } from "../../components/epaChange";
 import { canadaOptions, districtOptions, usaOptions } from "../../components/filterConstants";
 import { teamMatchGroups } from "../../components/matchGroups";
-import { hasSeasonRecord } from "../../components/matchRow";
 import { chipTitle } from "../../components/matchNames";
+import { hasSeasonRecord } from "../../components/matchRow";
 import { CURR_YEAR, Category10Colors } from "../../constants";
 import { APIMatch, APITeamEvent } from "../../types/api";
 import { TeamYearData } from "../../types/data";
 import { classnames, getMediaUrl } from "../../utils";
+import { teamPhotoLayout } from "./photoLayout";
+
+// The robot photo, scaled to fit its 300 by 250 box, never cropped. A picture that fails to
+// load is taken away (`onFailed`), so no broken-image mark or alt text is shown.
+const RobotPhoto = ({ address, onFailed }: { address: string; onFailed: () => void }) => (
+  <Image src={address} alt="" fill className="object-contain" unoptimized onError={onFailed} />
+);
 
 const epaCard = (epa: string, label: string, bg: string) => {
   if (!epa || !label || !bg) {
@@ -61,6 +68,8 @@ const playoffAllianceName = (event: APITeamEvent, eventMatches: APIMatch[], team
 const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefined }) => {
   const [alliance, setAlliance] = useState<boolean>(true);
   const [media, setMedia] = useState<string | null>(null);
+  // The address whose picture failed to load.
+  const [failedMedia, setFailedMedia] = useState<string | null>(null);
 
   const teamNum = teamYearData?.team_year?.team;
   const teamName = teamYearData?.team_year?.name;
@@ -149,10 +158,17 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
     district = undefined;
   }
 
+  // Both width classes are laid out and CSS shows the one that applies (lg is 1024 px), so a
+  // resize moves nothing. The match sections are drawn in this same render, above the end box.
+  const photo = { address: media, failed: media !== null && failedMedia === media };
+  const wideLayout = teamPhotoLayout("wide", photo, true);
+  const narrowLayout = teamPhotoLayout("narrow", photo, true);
+  const onPhotoFailed = () => setFailedMedia(media);
+
   return (
     <div className="w-full h-auto flex flex-col justify-center items-center px-2">
-      <div className="w-full flex flex-wrap">
-        <div className={classnames("w-full", media && "lg:w-auto lg:flex-grow")}>
+      <div className="w-full flex flex-wrap lg:flex-nowrap">
+        <div className="w-full lg:w-auto lg:flex-grow lg:min-w-0">
           {hasSeasonRecord(teamYear?.record) && (
             <div className="w-full mb-4">
               Team {teamNum} ({teamName}) had a record of{" "}
@@ -195,7 +211,10 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
               )
             )}
           </div>
-          <div className="w-full mb-8 lg:mb-12 flex justify-center gap-2 md:gap-4">
+          <div
+            data-overview="ranks"
+            className="w-full mb-8 lg:mb-12 flex justify-center gap-2 md:gap-4"
+          >
             {rankCard(
               teamYear?.epa?.ranks?.total?.rank,
               teamYear?.epa?.ranks?.total?.team_count,
@@ -228,14 +247,17 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
             )}
           </div>
         </div>
-        {media && (
-          <div className="h-[250px] w-[300px] mx-auto lg:ml-8 mb-4 relative">
-            <Image src={media} alt="Image" fill className="object-contain" unoptimized />
+        {wideLayout.box === "top" && (
+          <div
+            data-overview="photo-top"
+            className="hidden lg:block flex-shrink-0 h-[250px] w-[300px] ml-8 mb-4 relative bg-white"
+          >
+            {wideLayout.picture && media && <RobotPhoto address={media} onFailed={onPhotoFailed} />}
           </div>
         )}
       </div>
       {offseasonEvents.length > 0 && (
-        <div className="w-full mb-4 text-sm">
+        <div data-overview="offseason" className="w-full mb-4 text-sm">
           {offseasonEvents.map((event) => (
             <div key={event.event}>
               Offseason:{" "}
@@ -248,7 +270,7 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
           ))}
         </div>
       )}
-      <div className="w-full h-1 bg-gray-300" />
+      <div data-overview="divider" className="w-full h-1 bg-gray-300" />
       <div
         className={classnames(
           "w-full my-4 flex-wrap justify-center items-center",
@@ -374,6 +396,11 @@ const OverviewSection = ({ teamYearData }: { teamYearData: TeamYearData | undefi
           </div>
         );
       })}
+      {narrowLayout.box === "end" && media && (
+        <div data-overview="photo-end" className="lg:hidden h-[250px] w-[300px] my-4 relative">
+          <RobotPhoto address={media} onFailed={onPhotoFailed} />
+        </div>
+      )}
     </div>
   );
 };

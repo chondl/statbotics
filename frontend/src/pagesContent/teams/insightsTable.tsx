@@ -7,6 +7,7 @@ import { createColumnHelper } from "@tanstack/react-table";
 import CaHalfNote from "../../components/CaHalfNote";
 import HelpButton from "../../components/Help/HelpButton";
 import InsightsTable from "../../components/Table/InsightsTable";
+import { TEAMS_ROWS_PER_PAGE } from "../../components/Table/rowsPerPage";
 import {
   EventLink,
   TeamLink,
@@ -218,6 +219,7 @@ const PageTeamInsightsTable = ({
         help={<HelpButton panel="teams.insights" />}
         morePages={morePages}
         onAction={onAction}
+        rowsPerPage={TEAMS_ROWS_PER_PAGE}
       />
       <CaHalfNote district={actualFilters["district"]} year={year} />
     </div>
