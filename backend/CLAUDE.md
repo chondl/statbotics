@@ -96,6 +96,27 @@ Never add a `/v3/site` route for a page to read.
   `tests/data/freshness_vectors.json`. Each season part also carries
   `event_windows`, the window (`event_window`) of every event its rows name, so the
   current-season team page reads each event by one request with no probe.
+- **The blob collection** (`storage.gc_versioned_blobs`, `/v3/data/gc_blobs`,
+  nightly, source `job-blob-collection`) deletes a `v2/` file (with its R2
+  copy) or an R2 team part file only once `BLOB_GRACE` (8 h 2 min) has passed
+  since the index stopped naming it. Its record `state/blob_collection`
+  (Google's storage, `{"schema": 1, "unnamed": {key: epoch s}}`) holds the
+  first run that saw each file unnamed; the rule is `unnamed_since`. Never
+  count a grace from a file's creation: a file named for days and replaced
+  minutes before a run would go while Cloudflare's copy of the index, or a
+  page holding it, still names it (Tue 12-15). `BLOB_GRACE` is derived from
+  the index's `max-age` at Cloudflare (60 s) and a browser's copy (the zone's
+  4-hour Browser Cache TTL), twice over; a test checks it against them and
+  the page reader's `INDEX_TTL_MS`. A file written again since its entry (a
+  publish named it again) starts again; deletes name the generation listed,
+  so one written during the run stays. The record is written (conditional on
+  its generation) before anything is deleted: a second collection at once
+  loses, `write-failed`, and deletes nothing. An unreadable record is
+  `read-failed`, deletes nothing and is replaced by an empty one, so every
+  grace starts again; an absent one (the first run) starts every grace. One
+  run: one index read, one record read and write, a listing of `v2/` (a
+  call per 1,000) and of the R2 parts, one Google call per deleted file (32
+  at a time) and one R2 call per 1,000.
 - R2 is required in production: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are required settings
   (`src/settings.py`), and there is no mode in which the pipeline stops

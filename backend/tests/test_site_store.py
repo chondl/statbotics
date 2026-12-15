@@ -3,7 +3,6 @@ files and team-part garbage collection."""
 
 import json
 import zlib
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -178,20 +177,16 @@ def test_index_parts_first_then_index_and_parts_written_once(mirror):
     assert mirror.puts[1] == "manifest.bin"
 
 
-def test_gc_team_parts_keeps_referenced_and_recent(mirror):
-    old = datetime.now(timezone.utc) - timedelta(hours=100)
-    for key in ("v2/manifest/teams/0.a", "v2/manifest/teams/0.b", "v2/manifest/teams/0.c"):
-        site_store.mirror_put(key, b"p", site_store.IMMUTABLE_CACHE)
-    mirror.created["v2/manifest/teams/0.a.bin"] = old
-    mirror.created["v2/manifest/teams/0.b.bin"] = old
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
-
-    dry = site_store.gc_team_parts({"v2/manifest/teams/0.b"}, cutoff, dry_run=True)
-    assert dry == {"scanned": 3, "deleted": 1}
-    assert "v2/manifest/teams/0.a.bin" in mirror.objects
-
-    site_store.gc_team_parts({"v2/manifest/teams/0.b"}, cutoff, dry_run=False)
-    assert sorted(mirror.objects) == ["v2/manifest/teams/0.b.bin", "v2/manifest/teams/0.c.bin"]
+def test_a_deleted_team_part_is_written_again_when_an_index_names_it_again(mirror):
+    """The collection's rule is tested in test_blob_collection.py; here, a
+    part it deletes is no longer taken as written by this process."""
+    m = Manifest(blobs={"team/254": "v2/team/254.aaaaaaaaaaaa"})
+    site_store.publish_index(m)
+    part = next(k for k, _ in site_store.list_team_parts() if k.startswith("v2/manifest/teams/0."))
+    site_store.delete_team_parts([part])
+    assert part + ".bin" not in mirror.objects
+    site_store.publish_index(m)
+    assert part + ".bin" in mirror.objects
 
 
 def test_put_fixed_writes_both_stores_only_on_change(bucket, mirror):

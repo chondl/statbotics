@@ -3,7 +3,10 @@ server's event loop and finishes (F4.9, F11.2), and it deletes the TBA
 evidence of closed seasons from the private bucket (F2.5)."""
 
 import threading
+import zlib
+from datetime import datetime, timedelta, timezone
 
+import orjson
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -26,6 +29,15 @@ def bucket(monkeypatch):
     return bucket
 
 
+def unnamed_past_the_grace(bucket, key):
+    """``key`` was first seen unnamed by a run longer than the grace ago (and
+    written before it), so the next run deletes it."""
+    first = datetime.now(timezone.utc) - storage.BLOB_GRACE - timedelta(minutes=1)
+    bucket.created[key] = first - timedelta(days=1)
+    body = {"schema": storage.COLLECTION_RECORD_SCHEMA, "unnamed": {key: int(first.timestamp())}}
+    bucket.put(storage.COLLECTION_RECORD, zlib.compress(orjson.dumps(body)))
+
+
 @pytest.fixture
 def client():
     app = FastAPI()
@@ -40,6 +52,7 @@ def test_the_collection_finishes_and_the_server_answers_meanwhile(
     server still answers another request, and the collection then finishes
     with its result."""
     bucket.put("v2/event/2027aaa.old", b"x")
+    unnamed_past_the_grace(bucket, "v2/event/2027aaa.old")
     inside, release = threading.Event(), threading.Event()
     real_list = bucket.list_blobs
 
@@ -51,7 +64,7 @@ def test_the_collection_finishes_and_the_server_answers_meanwhile(
     monkeypatch.setattr(bucket, "list_blobs", held_list)
     answers = {}
     worker = threading.Thread(
-        target=lambda: answers.update(gc=client.get("/v3/data/gc_blobs?grace_hours=0"))
+        target=lambda: answers.update(gc=client.get("/v3/data/gc_blobs"))
     )
     worker.start()
     try:
@@ -106,7 +119,8 @@ def test_the_blob_collection_deletes_nothing_under_icons(bucket, client, mirror)
     mirror.objects["icon_sheets/2026/0.0123456789ab.webp"] = b"sheet"
     bucket.put("v2/event/2027aaa.old", b"x")
     site_store.mirror_put("v2/event/2027aaa.old", b"x", site_store.IMMUTABLE_CACHE)
-    resp = client.get("/v3/data/gc_blobs?grace_hours=0")
+    unnamed_past_the_grace(bucket, "v2/event/2027aaa.old")
+    resp = client.get("/v3/data/gc_blobs")
     assert resp.status_code == 200 and resp.json()["deleted"] == 1
     assert all(key in bucket.objects for key in icons)
     assert all(key + ".bin" in mirror.objects for key in icons)

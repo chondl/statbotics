@@ -109,7 +109,9 @@ def test_gc_deletes_mirror_copies_and_unreferenced_parts(bucket, mirror, trailin
     site_store.mirror_put("v2/manifest/teams/0.oldoldoldold", b"p", storage.IMMUTABLE_CACHE)
     mirror.created["v2/manifest/teams/0.oldoldoldold.bin"] = old
 
-    result = storage.gc_versioned_blobs()
+    first = datetime.now(timezone.utc)
+    assert storage.gc_versioned_blobs(now=first)["deleted"] == 0
+    result = storage.gc_versioned_blobs(now=first + storage.BLOB_GRACE)
 
     assert result["deleted"] == 2 and result["team_parts_deleted"] == 1
     assert "v2/event/old.aaaaaaaaaaaa.bin" not in mirror.objects

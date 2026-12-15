@@ -249,7 +249,7 @@ def test_gc_refuses_without_manifest(bucket):
 
     bucket.put("v2/old.abc", b"x")
     with failures.run("job-blob-collection", long=True) as run:
-        assert storage.gc_versioned_blobs(grace_hours=0)["status"] == "refused"
+        assert storage.gc_versioned_blobs()["status"] == "refused"
     assert run.failed
     assert "v2/old.abc" in bucket.objects
 
@@ -266,7 +266,7 @@ def test_gc_refuses_on_read_error(bucket):
     bucket.before_download.append(boom)
     with pytest.raises(storage.ManifestReadError):
         with failures.run("job-blob-collection", long=True):
-            storage.gc_versioned_blobs(grace_hours=0)
+            storage.gc_versioned_blobs()
     assert ("job-blob-collection", "fail", "read-failed", "manifest") in failures.OBSERVED
     assert "v2/old.abc" in bucket.objects
 
