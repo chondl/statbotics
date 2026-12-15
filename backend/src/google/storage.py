@@ -32,7 +32,7 @@ from src.google.publish import (
 from src.google import site_store
 from src.google.store_calls import read_tables, record
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
-from src.site.event import _read_all_events, _read_event, _read_events
+from src.site.event import _read_all_events, _read_event, _read_events, _read_team_to_events
 from src.site.freshness import event_window, season_windows
 from src.site.home import _places
 from src.types.enums import EventType
@@ -635,11 +635,11 @@ def write_objs(
                 ),
             )
 
-    # team_to_events
-    team_to_events = defaultdict(list)
-    for team_event in objs[3].values():
-        team_to_events[team_event.team].append(team_event.event)
-    out.one("team_to_events", lambda: team_to_events)
+    # team_to_events, with the windows of events/{CURR_YEAR} (the Events page)
+    out.one(
+        "team_to_events",
+        lambda: _read_team_to_events(year_obj, events, list(objs[3].values())),
+    )
 
     # team/{team.team} — gated: on partial cycles only render teams whose blob
     # could have changed (current-year TeamYear or team row vs cycle start, or

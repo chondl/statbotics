@@ -294,12 +294,11 @@ only for it go. The full table, piece by piece and reader by reader, is in the
   | The old API name and the old site redirect [C12] | `api-statbotics.iterativerefinement.com` and the 301 at `statbotics.iterativerefinement.com` | Outside programs and old links, in the numbers given under "Not fixed by this work and why" |
   | `make site-route-show` | A read-only command that prints which Worker the site's address points at | Decommissioning step 1. It is removed after the decommissioning; its siblings that switch the route go in the failing ship |
 
-- **F3.3** **`team_to_events` is retired** [C15], later than the rest. Only site builds older
-  than build `DEIkw-IAEQy8sVABxMlKz` read that file, and each ship keeps serving older builds'
-  script files for 7 days. That build shipped on Fri 12-11 20:01 PT, so the last older build
-  leaves `builds.json` on Fri 12-18 20:01 PT. The file goes at the first ship after that at
-  which `builds.json` retains no older build; the coordinator reads `builds.json` before that
-  removal merges.
+- **F3.3** **`team_to_events` is kept** [C15]. The Events page reads it for a reader who
+  follows a team, to put the events of followed teams first
+  ([remaining features, section 3](2026-12-15-remaining-features-design.md#3-events-order)).
+  It is declared with that reader in `prepared_files.json` and, as a live season's
+  season-wide file, carries its `unsettled` windows.
 - **F3.5** The icon files leave Google's storage. These are the files `icons/{year}/{start}`
   [C7] that hold each team's icon as text, which the pipeline reads for a team's earlier icon
   and to build icon sheets: 275 files, 11 for each season from 2002 to 2027 except 2021, which
@@ -699,7 +698,7 @@ photo helper uses it (F13.6).
 In the details file: shims whose transition is over go after a read of every season confirms
 it [C1 to C3, C5, C14]; the deletion of a returning visitor's old `v6_` entries in the
 browser's store [C4] goes at the one-address ship, after which such entries stay in that
-browser unread; C15 goes as F3.3 says and C7 moves as F3.5 says; no document promises a
+browser unread; C15 stays as F3.3 says and C7 moves as F3.5 says; no document promises a
 fallback the code lacks.
 
 ### F10. Two designed degradations made visible or tested
@@ -885,7 +884,6 @@ Each ship is a plain `make ship` with the checklist of `DEPLOY.md` §2.
 4. The one-address ship, once check-prepared has passed inside both ships before it, makes
    pages stop reading a second address: F7.1,
    F8.2, round 3. Then the decommissioning (F3.4).
-5. C15 at the first ship F3.3 allows.
 
 A failed deploy: a failed build, of either half, changes nothing; a missing setting stops the
 ship before the roll (F5.3); a failed upload leaves the new server with the old site until a ship
