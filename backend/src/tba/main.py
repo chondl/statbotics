@@ -114,20 +114,27 @@ def read_answer(
     etag)`` for a 304 to a conditional request, ``(False, None)`` for a 404;
     any other answer raises its ``TBAFault``."""
     status = response.status_code
+    # Each answer is counted by its kind in the run line's figures.
     if status == 304 and etag is not None:
+        failures.count("tba_304")
         return True, etag
     if status == 200:
         try:
             data = response.json()
         except ValueError as e:
+            failures.count("tba_fault")
             raise TBAUnreadable(url, status, response.content, response.headers) from e
+        failures.count("tba_200")
         return data, response.headers.get("ETag")
     if status == 404:
+        failures.count("tba_404")
         return False, None
+    if status == 429:
+        failures.count("tba_429")
+        raise TBALimited(url, status)
+    failures.count("tba_fault")
     if status in (401, 403):
         raise TBARejected(url, status)
-    if status == 429:
-        raise TBALimited(url, status)
     if status >= 500:
         raise TBAUnavailable(url, status)
     raise TBAUnreadable(url, status, response.content, response.headers)
@@ -143,6 +150,7 @@ def _get_tba(
     try:
         response = session.get(read_prefix + url, headers=headers, timeout=TIMEOUT_S)
     except requests.RequestException as e:
+        failures.count("tba_fault")
         raise TBAUnavailable(url, None) from e
     return read_answer(url, response, etag)
 

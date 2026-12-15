@@ -415,8 +415,9 @@ jobs still paused.
 **What is public and what is not.** The failure check's answer and `/info` are public. They
 carry only source, kind, subject and times; a subject must match the pattern of a prepared
 file's path, an event key or a season year. The full error and its traceback go to Sentry,
-which only the owner's account can read, and to the server's own log. No key, request header
-or query string goes to either (F13.3).
+which only the owner's account can read, and to the server's own log. No key, token, request
+header, cookie or visitor network address goes to either; a request's path and query string
+do (F13.3).
 
 **TBA's answers.** Whether an answer from TBA is a note or a failure depends on what it says;
 [F2](#f2-tbas-answers-are-read-for-what-they-say-p7) gives the rule.
@@ -445,9 +446,15 @@ requirements below are shaped by that.
   also one Sentry error, sent by the server when it first finds it; otherwise a job that
   turned late while the failure check was already failing for another reason would send no
   mail. A server that is down while the check is already failing still sends none.
-- **F13.3** **No secret reaches Sentry.** No key, request header or query string is sent. A
-  test's failing fake raises an error that holds a Cloudflare R2 host and the TBA key, and
-  neither reaches Sentry, the failure check's answer or `/info`.
+- **F13.3** **No secret reaches Sentry.** No key, token, request header, cookie or visitor
+  network address is sent. A request's path and its query string are sent, because they help
+  find a problem particular to one kind of data, and the mirror's addresses carry no
+  personal data and no secret: the public API takes no key or token in a query string, and
+  the TBA key travels only in a header of the server's own requests to TBA. A secret value
+  is removed wherever it appears, a query string included, and so is a storage address's
+  host and query string (which could only be a request signature). A test's failing fake
+  raises an error that holds a Cloudflare R2 host and the TBA key, and neither reaches
+  Sentry, the failure check's answer or `/info`.
 - **F13.4** **Ships.** A step or check of `make ship` that fails goes to Sentry with the
   release's commit and the failing lines. A report Sentry does not accept is printed and never
   fails the ship or a run: Sentry being down must not stop the mirror. That is a designed
@@ -523,6 +530,16 @@ requirements below are shaped by that.
   500 errors an hour for a project, so ten such hours would spend the month. Sentry's limit
   per reporting key is sold only on its Business plan. The limits that protect the 5,000 are
   the mirror's own, in F13.2 and F13.6 (Sentry's documentation, read Mon 12-14).
+- **F13.11** **Every run sends run lines** (owner, Tue 12-15). Each run of the failure record
+  sends a Sentry log line at its start and one at its finish, ticks included, and a run
+  skipped because the pipeline lock was held sends one line; so a healthy day leaves evidence
+  in Sentry that the pipeline ran. The finish line carries the run's outcome, its time against
+  its limit, what it did and the leading indicators that warn of trouble before it is a
+  failure; a run that an exception stops still sends it. An indicator that crosses its
+  threshold is a note of its own kind, whose log line, unlike other notes', is sent once while
+  the note stands. The lines cost about 0.3% of the
+  5 GB a month and are capped per day. The design is
+  [the run lines design](2026-12-15-pipeline-run-lines-design.md).
 
 The mirror keeps its own lateness rules and its small failure record. Sentry's paid plan
 would replace them with a cron monitor per job; the free plan has one, so the mirror's failure

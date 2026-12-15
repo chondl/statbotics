@@ -556,9 +556,16 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
   and top frame per process (the text is left out, so a varying text cannot
   make every call new). Every event loses its request (but
-  the path), its user, the values of `TBA_AUTH_KEY` and the R2 keys, and any
-  R2 storage host; frame variables are never collected. A send that fails is
-  printed `sentry: not sent: …` and never fails a run.
+  the path and query string, which carry no personal data and no secret), its
+  user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear, and
+  any R2 storage address's host and query string; frame variables are never
+  collected. An error or log line the SDK loses (a failed send, a 429, a rate
+  limit it holds back for, a full queue) is printed `sentry: not sent: …`,
+  counted in `DROPS` and never fails a run. Besides the run lines (below),
+  log lines are for standing failures, notes and errors past a cap; a line
+  is readable in Sentry about a minute after it was accepted. `make
+  sentry-test` sends and reads back a log line; `make sentry-recent-logs`
+  prints recent ones.
 - **What a report says** follows the report rule
   ([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)):
   a title in plain words (`failures.TITLES`, `failures.title`,
@@ -582,9 +589,54 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   | `--test` | `Test report from the server (release <commit 12>)` | `["server test error"]` |
 
   A new failure kind needs its entry in `TITLES` (a test fails without one).
-  Log lines keep their text `source: kind subject`.
-- **Tests** assert on `failures_seen` (every start, fail, note and clear)
-  and `sentry_sent` (every event), both fixtures in `tests/conftest.py`,
+  Log lines of failures and notes keep their text `source: kind subject`;
+  the log line of an early-warning note (below) is titled by the same rule
+  (`failures.NOTE_TITLES`, `failures.note_title`), e.g. `Run slow: it
+  used 15% of its time limit or more (tick)`, and the run lines keep their
+  own message form (`tick finished in 14 s: …`). The tags are the same
+  everywhere: `part`, `source`, `kind`, `subject`.
+- **Run lines** ([the run lines design](../docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md)):
+  `failures.run` sends a Sentry log line (level info, structured
+  attributes) at every run's start and finish, through
+  `sentry.run_line` (`RUN_LINE_SENDER`, scrubbed, at most
+  `RUN_LINES_PER_DAY` = 3,000 a day per process) and `flush_run_lines`
+  (at most `RUN_FLUSH_S` = 2 s, inside the request: Cloud Run gives the
+  SDK's batching thread no CPU after the answer). A joined run sends none;
+  a busy skip sends one through `failures.skipped(source)`. The message and
+  attributes are built in `src/failures/run_lines.py`; a line that cannot be
+  built is printed and counted, never failing the run (`_emit`, on the
+  allowed-fallbacks list). The trigger comes from `main.RunTrigger`
+  (`X-Statbotics-Trigger` on the server's own calls, Cloud Scheduler's user
+  agent). Leading indicators (`run_lines.trends`) record the notes
+  `run-slow`, `memory-high`, `store-retrying`, `collection-backlog`, whose
+  log line is sent once while the note stands (`Run._trend`). `/info` shows
+  each source's `last_run`. `make runs` prints a day's finish lines per
+  source.
+- **Adding a work figure to a source**: declare it in `FIGURES`
+  (`src/failures/figures.py`, a count or a gauge, with a line of help); add
+  it to the source's `SOURCE_FIGURES` when the source's finish line should
+  always carry it (0 when not counted); call `failures.count("name", n)` or
+  `failures.gauge("name", value)` with the literal name in the thread that
+  entered the run, never in a pool's worker (the run is per thread; outside
+  a run the call does nothing). `tests/test_run_lines.py` fails on an
+  undeclared or non-literal name and on a declared name no code counts. The
+  store figures (`gcs_*`, `r2_*`) are counted by hooks on the two clients
+  (`figures.count_gcs` in `storage._bucket`, `figures.count_r2` in
+  `R2Mirror`), for every run open meanwhile. The names:
+
+  | Source | Figures |
+  |---|---|
+  | every source | `duration_s`, `limit_s`, `limit_share`, `outcome`, `failures`, `notes`, `failure_kinds`, `note_kinds`, `errors_sent`, `gcs_calls`, `gcs_faults`, `gcs_slowest_s`, `r2_calls`, `r2_retries`, `r2_slowest_s`, `rss_peak_mb`, `mem_limit_mb`, `mem_share`, `instance_age_s`, `cold`, `sentry_drops`, `run_lines_held` |
+  | `tick` | `probes`, `probes_changed`, `scheduled`, `idle`, `live_copied`, `live_deleted` |
+  | cycles | `full`, `events`, `matches`, `files_built`, `files_unchanged`, `files_written`, `bytes_written`, `index_entries`, `snapshot_bytes`, `health_checks`, `health_checks_failed`, `live_copied`, `live_deleted` |
+  | `job-blob-collection` | `objects_listed`, `objects_referenced`, `objects_in_grace`, `objects_stale`, `objects_deleted`, `backlog_left`, `bytes_freed`, `team_parts_deleted`, `evidence_deleted` |
+  | `job-tba-sweep` | `paths_checked`, `paths_changed`, `paths_unanswered` |
+  | `job-team-refresh` | `teams_read`, `teams_changed`, `files_written`, `bytes_written` |
+  | `job-icon-update` | `avatars_read`, `avatar_paths_failed`, `icon_files_written`, `icon_sheets_written`, `icon_sheets_deleted` |
+  | `job-reprocess` | `events`, `matches`, `files_built`, `files_written`, `bytes_written`, `health_checks`, `health_checks_failed` |
+  | TBA's answers, every source that asks | `tba_200`, `tba_304`, `tba_404`, `tba_429`, `tba_fault` |
+- **Tests** assert on `failures_seen` (every start, fail, note and clear),
+  `sentry_sent` (every event) and `run_lines` (every run line), fixtures in `tests/conftest.py`,
   which also makes the record's waits 0. Only `test_failures.py` and its
   neighbours read the stored objects.
 

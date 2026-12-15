@@ -4,12 +4,14 @@
     sentry_report.py workflow --dsn DSN --release COMMIT --name WORKFLOW --run RUN_URL --job JOB
     sentry_report.py run      --dsn DSN --release COMMIT --step NAME --log SHIP_LOG -- COMMAND ARGS...
     sentry_report.py checkin  --dsn DSN --monitor SLUG --status in_progress|ok|error
-    sentry_report.py test     --dsn DSN --release COMMIT
+    sentry_report.py test     --dsn DSN --release COMMIT [--mark MARK]
 
 Every report follows the report rule (DEPLOY.md, "What a report says"): its title says in
 plain words what happened, to what, and the cause where known; the first thing to do, where
 it is known, is the message's second line; tags `part`, `kind` and `subject`; a fingerprint
 that names the fault, not the title's words.
+
+`test` sends one error and one log line, both ending in MARK when given.
 
 `run` runs the command and passes its output through; when the command exits non-zero it
 sends one Sentry error titled `Deploy failed at NAME (release <12 hex>)` with the last 50
@@ -94,6 +96,24 @@ def envelope(ev, dsn):
     return b"\n".join([json.dumps(header).encode(), json.dumps(item).encode(), body]) + b"\n"
 
 
+def log_line(body, release, attributes=None):
+    """One Sentry log line at level warn, its attributes typed as the SDK types them. It needs
+    a trace id: Sentry answers 200 to a line without one and then discards it (seen Tue 12-15)."""
+    attrs = {k: {"value": v, "type": "string"} for k, v in dict(attributes or {}).items()}
+    attrs["sentry.release"] = {"value": release, "type": "string"}
+    attrs["sentry.severity_text"] = {"value": "warn", "type": "string"}
+    attrs["sentry.severity_number"] = {"value": 13, "type": "integer"}
+    return {"timestamp": datetime.now(timezone.utc).timestamp(), "level": "warn", "body": body,
+            "attributes": attrs, "trace_id": uuid.uuid4().hex}
+
+
+def log_envelope(line):
+    """An envelope of one log line, as sentry-sdk 2.78.0 builds one (seen accepted Tue 12-15)."""
+    payload = json.dumps({"version": 2, "items": [line]}).encode()
+    item = {"type": "log", "item_count": 1, "content_type": "application/vnd.sentry.items.log+json"}
+    return b"\n".join([json.dumps({"sent_at": now_iso()}).encode(), json.dumps(item).encode(), payload]) + b"\n"
+
+
 def _reason(e):
     if isinstance(e, urllib.error.HTTPError):
         return f"HTTP {e.code}"
@@ -119,10 +139,14 @@ def send(url, body, opener=urllib.request.urlopen, timeout_s=10.0, headers=None,
         return False
 
 
-def send_event(ev, dsn, opener):
+def send_envelope(body, dsn, opener):
     auth = f"Sentry sentry_version=7, sentry_key={dsn.public_key}, sentry_client={CLIENT}"
-    return send(f"{dsn.base}/api/{dsn.project}/envelope/", envelope(ev, dsn), opener=opener,
+    return send(f"{dsn.base}/api/{dsn.project}/envelope/", body, opener=opener,
                 headers={"Content-Type": "application/x-sentry-envelope", "X-Sentry-Auth": auth})
+
+
+def send_event(ev, dsn, opener):
+    return send_envelope(envelope(ev, dsn), dsn, opener)
 
 
 def redact(text):
@@ -188,6 +212,7 @@ def main(argv=None, opener=urllib.request.urlopen):
     c.add_argument("--monitor", required=True)
     c.add_argument("--status", required=True, choices=["in_progress", "ok", "error"])
     t = sub.add_parser("test")
+    t.add_argument("--mark", default="")
     for p in (w, r, c, t):
         p.add_argument("--dsn", required=True)
     for p in (w, r, t):
@@ -202,10 +227,14 @@ def main(argv=None, opener=urllib.request.urlopen):
         send_event(workflow_failed(a.name, a.release, a.run, a.job), dsn, opener)
     elif a.cmd == "test":
         # The test's job is to prove delivery: a send not accepted fails it. One issue for
-        # every test report, whatever its release.
-        ev = event(f"Test report from the deploy rig (release {a.release[:12]})", a.release,
+        # every test report, whatever its release or mark.
+        mark = f" {a.mark}" if a.mark else ""
+        ev = event(f"Test report from the deploy rig (release {a.release[:12]}){mark}", a.release,
                    {"part": "deploy", "kind": "test"}, ["rig test error"])
-        if not send_event(ev, dsn, opener):
+        line = log_line(f"Test log line from the deploy rig (release {a.release[:12]}){mark}", a.release,
+                        {"part": "deploy", "kind": "test"})
+        sent = [send_event(ev, dsn, opener), send_envelope(log_envelope(line), dsn, opener)]
+        if not all(sent):
             return 1
     else:
         url = f"{dsn.base}/api/{dsn.project}/cron/{a.monitor}/{dsn.public_key}/?status={a.status}"

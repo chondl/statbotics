@@ -47,6 +47,16 @@ def sentry_sent(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def run_lines(monkeypatch):
+    """Every run line the server would send to Sentry, as dicts (the run
+    lines design), apart from ``sentry_sent``; the day's ceiling is reset."""
+    sent: list = []
+    monkeypatch.setattr(sentry, "RUN_LINE_SENDER", sent.append)
+    sentry.reset_run_lines()
+    return sent
+
+
+@pytest.fixture(autouse=True)
 def _gate_always_probes(request, monkeypatch):
     """Gate tests probe on every call unless they test the five-minute
     cadence itself (marker ``cadence``)."""

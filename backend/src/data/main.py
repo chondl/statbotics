@@ -141,6 +141,9 @@ def process_year(
     # (Team rows get theirs in refresh_teams, with their other TBA fields.)
     apply_locations(objs, year_num)
     timer.print(str(year_num) + " TBA")
+    failures.gauge("full", 0 if partial else 1)
+    failures.gauge("events", len(objs[2]))
+    failures.gauge("matches", len(objs[4]))
 
     year_obj = process_year_avg(objs[0], list(objs[4].values()))
     timer.print(str(year_num) + " AVG")
@@ -509,6 +512,7 @@ def _refresh_teams_held() -> Dict[str, Any]:
     fresh_teams = load_teams_tba(cache=False)
     fresh_team_map: Dict[int, Team] = {t.team: t for t in fresh_teams}
     timer.print("Fetch TBA Teams")
+    failures.gauge("teams_read", len(fresh_teams))
 
     # The snapshot (not the DuckDB Parquet cache) is the diff basis when
     # available: DuckDB's sync TTL can serve the pre-publish generation for up
@@ -604,6 +608,7 @@ def _refresh_teams_held() -> Dict[str, Any]:
 
         if dirty:
             teams_to_update[t.team] = t
+    failures.gauge("teams_changed", len(teams_to_update))
 
     # Persistence: republish exactly the affected artifacts — the snapshot's
     # teams, the current-year teams Parquet, teams/all, and the changed
@@ -656,7 +661,11 @@ def _schedule_reset_curr_year() -> None:
 
     def call() -> None:
         try:
-            requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", timeout=(5, 5))
+            requests.get(
+                f"{constants.backend_url()}/v3/data/reset_curr_year",
+                timeout=(5, 5),
+                headers={"X-Statbotics-Trigger": "chain"},
+            )
         except requests.exceptions.ReadTimeout:
             pass
 
@@ -682,6 +691,7 @@ def _run_with_chain(
     with try_hold() as held:
         if not held:
             print(f"PIPELINE BUSY: skipped {name}")
+            failures.skipped("cycle-trailing")
             return {"status": "busy"}
         # The run is entered after the lock (a busy skip writes nothing) and
         # left before the HTTP chain: the chained request is its own run.

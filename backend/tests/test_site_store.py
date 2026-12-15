@@ -109,12 +109,24 @@ def test_failed_put_raises(mirror):
 class StubS3:
     def __init__(self):
         self.calls = []
+        self.hooks = []
 
         class Exc:
             class NoSuchKey(Exception):
                 pass
 
         self.exceptions = Exc
+        stub = self
+
+        class Events:
+            def register(self, name, handler):
+                stub.hooks.append(name)
+
+        class Meta:
+            events = Events()
+
+        # The run lines count every call (failures.figures.count_r2).
+        self.meta = Meta()
 
     def put_object(self, **kw):
         self.calls.append(("put", kw))
@@ -144,6 +156,7 @@ def test_r2_mode_calls_the_s3_api(monkeypatch):
     assert seen["service"] == "s3"
     assert seen["endpoint_url"] == "https://acct123.r2.cloudflarestorage.com"
     assert seen["aws_access_key_id"] == "kid"
+    assert stub.hooks == ["before-call.s3", "after-call.s3", "after-call-error.s3"]
     kind, put = stub.calls[0]
     assert kind == "put"
     assert put == {

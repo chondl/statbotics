@@ -127,12 +127,25 @@ class CloudflareModel:
 
 
 class SentryModel:
-    """Envelopes posted to /api/{project}/envelope/ and check-ins at /api/{project}/cron/…"""
+    """Envelopes posted to /api/{project}/envelope/ and check-ins at /api/{project}/cron/…
+
+    SEEN (Tue 12-15 07:30 PT, the server's SDK 2.78.0 against the server project): an
+    envelope of one `log` item (content_type application/vnd.sentry.items.log+json,
+    item_count 1, payload {"version": 2, "items": [{timestamp, level, body, attributes:
+    {name: {value, type}}, trace_id}]}) is answered 200 with the body `{}` and no
+    X-Sentry-Rate-Limits header, and the line is readable about a minute later.
+    SEEN (Tue 12-15 07:38 PT, the rig's sender): a log line without `trace_id` is answered
+    200 `{}` all the same, then discarded: stats_v2 counts it log_item outcome invalid,
+    reason no_data, and it is never readable (`discarded`). With a trace_id it arrives.
+    BELIEVED: an event envelope is answered 200 with {"id": event_id}.
+    """
 
     def __init__(self):
-        self.envelopes = []  # (project, [header, item header, event])
+        self.envelopes = []  # (project, [header, item header, payload])
+        self.discarded = []  # log lines answered 200 and dropped as Sentry drops them
         self.checkins = []  # (project, slug, key, status)
         self.refuse = None  # an HTTP status to answer instead of accepting
+        self.refuse_logs = None  # the same, for envelopes of log lines only
 
     def handle(self, method, path, query, body, headers):
         if self.refuse:
@@ -140,6 +153,14 @@ class SentryModel:
         parts = path.strip("/").split("/")
         if parts[0] == "api" and parts[2] == "envelope":
             lines = [json.loads(line) for line in body.decode().split("\n") if line.strip()]
+            if lines[1]["type"] == "log":
+                if self.refuse_logs:
+                    return _json(self.refuse_logs, {"detail": "refused by the test"})
+                kept = [l for l in lines[2]["items"] if l.get("trace_id")]
+                self.discarded += [l for l in lines[2]["items"] if not l.get("trace_id")]
+                if kept:
+                    self.envelopes.append((parts[1], [lines[0], lines[1], dict(lines[2], items=kept)]))
+                return _json(200, {})
             self.envelopes.append((parts[1], lines))
             return _json(200, {"id": lines[0].get("event_id")})
         if parts[0] == "api" and parts[2] == "cron":
@@ -148,7 +169,10 @@ class SentryModel:
         return _json(404, {"detail": "no such address"})
 
     def events(self):
-        return [lines[2] for _, lines in self.envelopes]
+        return [lines[2] for _, lines in self.envelopes if lines[1]["type"] == "event"]
+
+    def logs(self):
+        return [line for _, lines in self.envelopes if lines[1]["type"] == "log" for line in lines[2]["items"]]
 
 
 class MirrorModel:

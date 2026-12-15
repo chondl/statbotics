@@ -12,8 +12,9 @@ import orjson
 import src.constants as constants
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import storage
-from src import settings
+from src import failures, settings
 from src.constants import HIST_EPOCH
+from src.failures import figures
 from src.data.backend import get_events as get_events_db
 from src.data.backend import get_team_years as get_team_years_db
 from src.data.utils import nan_safe_eq, objs_type
@@ -64,7 +65,10 @@ def compress(data: Any) -> bytes:
 
 
 def _bucket() -> Any:
-    return storage.Client().bucket(BUCKET_NAME)
+    client = storage.Client()
+    # Every answer of Google's storage is counted in the run lines.
+    figures.count_gcs(client._http)
+    return client.bucket(BUCKET_NAME)
 
 
 def _upload_bytes(
@@ -222,6 +226,7 @@ def update_manifest(
         # index it is built from, so it never names an object R2 lacks; the
         # live copies follow manifest.bin.
         site_store.publish_index(manifest, bucket)
+        failures.gauge("index_entries", len(manifest.blobs))
         return manifest
     else:
         raise _manifest_conflict()
@@ -256,6 +261,8 @@ def _publish(
             except UploadFailed as e:
                 record("write-failed", e.path)
                 raise e.error
+        failures.count("files_written", len(jobs))
+        failures.count("bytes_written", sum(len(data) for _, data, _ in jobs))
 
     # manifest is written last so readers always resolve a complete blob set
     def apply(manifest: Manifest) -> None:
@@ -408,7 +415,6 @@ class Rendered:
     def many(self, paths: List[str], build: Callable[[], Dict[str, Any]]) -> None:
         """``build()`` returns several files at once; when it raises, each of
         ``paths`` fails."""
-        from src import failures
         from src.google.store_calls import subject_of
 
         try:
@@ -421,6 +427,7 @@ class Rendered:
                 self.failed.add(path)
             return
         self.files.update(built)
+        failures.count("files_built", len(built))
 
     def apply(self, manifest: Manifest) -> None:
         """The index's ``render_failed`` after this publish: what it built
@@ -431,7 +438,6 @@ class Rendered:
 
     def clear_built(self) -> None:
         """A file of the list that built this time: its failure clears."""
-        from src import failures
         from src.google.store_calls import subject_of
 
         for path in sorted(self.retry & set(self.files)):
@@ -657,7 +663,6 @@ def gc_versioned_blobs(
     there and fails, recorded. It deletes only under ``v2/`` in Google's
     storage, their R2 copies and R2's team part files: never ``icons/``,
     ``hist/`` or a fixed-name file."""
-    from src import failures
     from src.data import trailing
 
     live = {constants.CURR_YEAR}
@@ -665,6 +670,7 @@ def gc_versioned_blobs(
         live.add(trailing.trailing_year())
     evidence = site_store.gc_evidence(live, dry_run)
     print(f"GC evidence: scanned {evidence['scanned']}, deleted {evidence['deleted']}")
+    failures.count("evidence_deleted", evidence["deleted"])
 
     bucket = _bucket()
     try:
@@ -682,16 +688,27 @@ def gc_versioned_blobs(
 
     scanned = 0
     kept = 0
+    named = 0
     freed = 0
     stale: List[Any] = []
     for blob in bucket.list_blobs(prefix=f"{VERSION_PREFIX}/"):
         scanned += 1
         created = blob.time_created
+        if blob.name in referenced:
+            named += 1
         if blob.name in referenced or (created is not None and created > cutoff):
             kept += 1
             continue
         stale.append(blob)
         freed += blob.size or 0
+    # The run line's figures; the backlog left falls as each batch goes, so
+    # a run stopped part way says how much it left.
+    failures.gauge("objects_listed", scanned)
+    failures.gauge("objects_referenced", named)
+    failures.gauge("objects_in_grace", kept - named)
+    failures.gauge("objects_stale", len(stale))
+    failures.gauge("bytes_freed", freed)
+    failures.gauge("backlog_left", len(stale))
 
     if not dry_run:
         for i in range(0, len(stale), GC_BATCH_SIZE):
@@ -701,10 +718,13 @@ def gc_versioned_blobs(
             site_store.mirror_delete(
                 [b.name for b in batch if is_site_object(b.name)]
             )
+            failures.count("objects_deleted", len(batch))
+            failures.gauge("backlog_left", len(stale) - i - len(batch))
 
     # Team part files live only in R2: keep the ones the current index names.
     _, parts = build_r2_index(manifest)
     part_gc = site_store.gc_team_parts(set(parts), cutoff, dry_run)
+    failures.count("team_parts_deleted", 0 if dry_run else part_gc["deleted"])
 
     print(
         f"GC {VERSION_PREFIX}/: scanned {scanned}, kept {kept}, "

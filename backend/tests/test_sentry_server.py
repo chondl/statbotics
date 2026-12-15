@@ -115,25 +115,31 @@ def test_the_transport_prints_what_it_drops(capsys):
     assert capsys.readouterr().out == "sentry: not sent: status_429\n"
 
 
-def test_no_request_header_query_string_or_user_reaches_the_sender(client, sentry_sent):
-    client.get("/boom?token=s3cr3t-query#frag", headers={"X-Secret-Header": "s3cr3t-header"})
+def test_no_request_header_cookie_user_or_secret_reaches_the_sender(client, sentry_sent, monkeypatch):
+    monkeypatch.setenv("TBA_AUTH_KEY", "tba-value-123")
+    client.get("/boom?year=2026&key=tba-value-123", headers={"X-Secret-Header": "s3cr3t-header"})
     sent = json.dumps(sentry_sent)
     assert sentry_sent and "s3cr3t" not in sent and "X-Secret-Header" not in sent
-    # The title and the subject name the request by its path alone.
+    assert "tba-value-123" not in sent
+    # The title and the subject name the request by its path alone; the request keeps
+    # its query string (F13.3).
     assert sentry_sent[0]["tags"]["subject"] == "/boom"
     assert sentry_sent[0]["message"] == "API request failed: /boom"
     event = sentry.before_send(
         {
             "level": "error",
             "request": {
-                "url": "https://api.example/v3/team/254?token=s3cr3t",
+                "url": "https://api.example/v3/team/254?year=2026&key=tba-value-123",
                 "headers": {"Cookie": "s3cr3t"},
-                "query_string": "token=s3cr3t",
+                "cookies": {"session": "s3cr3t"},
+                "query_string": "year=2026&key=tba-value-123",
             },
             "user": {"ip_address": "203.0.113.9"},
         }
     )
-    assert event == {"level": "error", "request": {"url": "/v3/team/254"}}
+    # F13.3 (owner, Tue 12-15): a request's path and query string are sent; a secret
+    # value is removed wherever it appears, a query string included.
+    assert event == {"level": "error", "request": {"url": "/v3/team/254?year=2026&key=[removed]"}}
 
 
 def test_secrets_and_r2_hosts_are_removed_from_every_string(monkeypatch):
@@ -147,18 +153,24 @@ def test_secrets_and_r2_hosts_are_removed_from_every_string(monkeypatch):
     }
 
 
-def test_a_query_string_in_an_address_inside_an_error_s_text_is_removed():
-    """Seeing-ship review, finding 13 (F13.3: no query string)."""
+def test_a_storage_address_loses_its_host_and_query_string_and_others_keep_theirs():
+    """F13.3 (owner, Tue 12-15): query strings are sent, since the mirror's
+    addresses carry no personal data and no secret; a storage address's query
+    string could only be a signature, so it goes with the host."""
     text = (
         "GET https://abc.r2.cloudflarestorage.com/statbotics-private/x?X-Amz-Signature=abc&k=v "
-        "failed; then http://127.0.0.1:8000/v3/data/update_curr_year?force=1#top answered 500"
+        "failed; then http://127.0.0.1:8000/v3/data/update_curr_year?year=2026#top answered 500"
     )
     out = sentry.scrub(text, ())
-    assert "X-Amz-Signature" not in out and "force=1" not in out and "k=v" not in out
     assert out == (
         "GET https://[removed]/statbotics-private/x failed; "
-        "then http://127.0.0.1:8000/v3/data/update_curr_year answered 500"
+        "then http://127.0.0.1:8000/v3/data/update_curr_year?year=2026#top answered 500"
     )
+
+
+def test_a_secret_value_in_a_query_string_is_removed():
+    text = "GET http://127.0.0.1:8000/v3/x?year=2026&key=tba-value-123 answered 500"
+    assert sentry.scrub(text, ("tba-value-123",)) == "GET http://127.0.0.1:8000/v3/x?year=2026&key=[removed] answered 500"
 
 
 def test_init_is_idempotent_and_sends_nothing_with_an_empty_sentry_dsn(monkeypatch):
@@ -186,23 +198,73 @@ def test_init_is_idempotent_and_sends_nothing_with_an_empty_sentry_dsn(monkeypat
     assert options["server_name"] == ""
 
 
-def test_the_test_entry_sends_one_error_titled_as_a_test_from_the_server(sentry_sent, monkeypatch):
-    monkeypatch.setattr(sentry, "_initialized", False)
-    assert sentry.main(("--test",)) == 0
-    [event] = sentry_sent
-    assert event["level"] == "error"
-    assert event["message"] == "Test report from the server (release 000000000000)"
-    assert event["tags"] == {"part": "server", "kind": "test"}
-    assert event["fingerprint"] == ["server test error"]
-    assert sentry.main(()) == 2
-
-
 def test_a_report_with_no_error_must_name_its_fault(sentry_sent):
     """Without a stack trace Sentry groups by the message's text, so a reworded title
     would open a new issue: a report with no error carries a fingerprint."""
     with pytest.raises(ValueError):
         sentry.error(None, "Something happened", part="server")
     assert sentry_sent == []
+
+
+def _transport():
+    """A real ``_PrintingTransport`` for a DSN nothing is sent to (no send is made)."""
+    from sentry_sdk.client import _get_options
+
+    return sentry._PrintingTransport(_get_options(dsn="https://public@o1.ingest.us.sentry.io/2"))
+
+
+def _log_envelope():
+    from sentry_sdk._log_batcher import LogBatcher
+    from sentry_sdk.envelope import Envelope
+
+    log = {"time_unix_nano": 1, "severity_text": "warn", "severity_number": 13, "body": "x", "attributes": {}}
+    return Envelope(items=[LogBatcher._to_envelope_item([log])])
+
+
+def test_a_log_line_the_sdk_drops_under_a_rate_limit_is_counted_and_printed(capsys, monkeypatch):
+    """F13.4: the SDK drops a log line it holds back for Sentry's rate limit by
+    recording it as lost, never through ``on_dropped_event``; it was neither
+    counted nor printed."""
+    monkeypatch.setattr(sentry, "DROPS", 0)
+    transport = _transport()
+    transport._disabled_until["log_item"] = datetime.now(timezone.utc) + timedelta(hours=1)
+    assert transport._prepare_envelope(_log_envelope()) is None
+    assert sentry.DROPS == 1
+    assert capsys.readouterr().out == "sentry: not sent: ratelimit_backoff (log_item)\n"
+
+
+def test_a_failed_send_is_counted_and_printed_once(capsys, monkeypatch):
+    monkeypatch.setattr(sentry, "DROPS", 0)
+    _transport()._handle_request_error(_log_envelope(), loss_reason="network")
+    assert sentry.DROPS == 1
+    assert capsys.readouterr().out == "sentry: not sent: network (log_item)\n"
+
+
+def test_the_test_entry_sends_one_error_and_one_log_line_titled_as_a_test_from_the_server(
+    sentry_sent, monkeypatch
+):
+    monkeypatch.setattr(sentry, "_initialized", False)
+    assert sentry.main(("--test",)) == 0
+    [event, line] = sentry_sent
+    assert event["level"] == "error"
+    assert event["message"] == "Test report from the server (release 000000000000)"
+    assert event["tags"] == {"part": "server", "kind": "test"}
+    assert event["fingerprint"] == ["server test error"]
+    assert line["type"] == "log"
+    assert line["body"] == "Test log line from the server (release 000000000000)"
+    assert line["attributes"] == {"part": "server", "kind": "test", "release": "0" * 40}
+    assert sentry.main(()) == 2
+
+
+def test_the_test_entry_puts_its_mark_in_both(sentry_sent, monkeypatch):
+    """``make sentry-test`` reads the log line back from Sentry by its mark."""
+    monkeypatch.setattr(sentry, "_initialized", False)
+    assert sentry.main(("--test", "--mark", "st-1797348642")) == 0
+    assert [e.get("message", e.get("body")) for e in sentry_sent] == [
+        "Test report from the server (release 000000000000) st-1797348642",
+        "Test log line from the server (release 000000000000) st-1797348642",
+    ]
+    assert sentry.main(("--test", "--mark")) == 2
 
 
 def test_the_test_entry_fails_when_its_error_is_not_sent(monkeypatch, capsys):
@@ -217,4 +279,7 @@ def test_the_test_entry_fails_when_its_error_is_not_sent(monkeypatch, capsys):
     assert "sentry: not sent: ConnectionRefusedError" in capsys.readouterr().out
     # The SDK's transport dropping it counts too.
     monkeypatch.setattr(sentry, "SENDER", lambda event: sentry._PrintingTransport.on_dropped_event(None, "status_429"))
+    assert sentry.main(("--test",)) == 1
+    # So does the log line alone.
+    monkeypatch.setattr(sentry, "SENDER", lambda event: event.get("type") == "log" and refuse(event))
     assert sentry.main(("--test",)) == 1

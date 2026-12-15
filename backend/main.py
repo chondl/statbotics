@@ -47,6 +47,29 @@ app = FastAPI(
     version="3.0.0",
 )
 
+class RunTrigger:
+    """What started a request, for the run lines of the runs it enters
+    (failures.TRIGGER): the server calling itself, Cloud Scheduler, or any
+    other caller. Plain ASGI, so the value reaches the threadpool that runs
+    the pipeline routes (anyio copies the context into the worker)."""
+
+    def __init__(self, app: Any) -> None:
+        self.inner = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.inner(scope, receive, send)
+            return
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
+        token = failures.TRIGGER.set(failures.trigger_of(headers))
+        try:
+            await self.inner(scope, receive, send)
+        finally:
+            failures.TRIGGER.reset(token)
+
+
+app.add_middleware(RunTrigger)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

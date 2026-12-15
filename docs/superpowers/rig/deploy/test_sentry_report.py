@@ -76,6 +76,44 @@ class Workflow(unittest.TestCase):
         self.assertEqual(ev["fingerprint"], ["workflow failed: Location tables"])
 
 
+class LogLine(unittest.TestCase):
+    def test_a_log_line_envelope_has_the_shape_sentry_accepted(self):
+        """As the server's SDK 2.78.0 sent it and Sentry accepted it (Tue 12-15 07:30 PT)."""
+        body = sr.log_envelope(sr.log_line("rig test log line m1", COMMIT, {"kind": "test"}))
+        header, item, payload = [json.loads(x) for x in body.decode().splitlines()]
+        self.assertEqual(set(header), {"sent_at"})
+        self.assertEqual(item, {"type": "log", "item_count": 1,
+                                "content_type": "application/vnd.sentry.items.log+json"})
+        self.assertEqual(payload["version"], 2)
+        [line] = payload["items"]
+        self.assertEqual((line["level"], line["body"]), ("warn", "rig test log line m1"))
+        self.assertIsInstance(line["timestamp"], float)
+        self.assertEqual(line["attributes"]["kind"], {"value": "test", "type": "string"})
+        self.assertEqual(line["attributes"]["sentry.release"], {"value": COMMIT, "type": "string"})
+        self.assertEqual(line["attributes"]["sentry.severity_number"], {"value": 13, "type": "integer"})
+        # Sentry answers 200 to a line without one and then discards it (seen Tue 12-15).
+        self.assertRegex(line["trace_id"], r"^[0-9a-f]{32}$")
+
+    def test_the_test_mode_sends_one_error_and_one_log_line_with_its_mark(self):
+        model, log = fakes.SentryModel(), []
+        rc, _ = quiet(sr.main, ["test", "--dsn", DSN, "--release", COMMIT, "--mark", "st-1"],
+                      opener=fakes.opener(model, log))
+        self.assertEqual(rc, 0)
+        self.assertEqual([e["logentry"]["formatted"] for e in model.events()],
+                         [f"Test report from the deploy rig (release {COMMIT[:12]}) st-1"])
+        self.assertEqual([l["body"] for l in model.logs()],
+                         [f"Test log line from the deploy rig (release {COMMIT[:12]}) st-1"])
+        self.assertEqual(model.discarded, [])
+        self.assertEqual({u for _, u, *_ in log}, {"https://o42.ingest.us.sentry.io/api/7/envelope/"})
+
+    def test_the_test_mode_fails_when_its_log_line_is_not_accepted(self):
+        model = fakes.SentryModel()
+        model.refuse_logs = 429
+        rc, out = quiet(sr.main, ["test", "--dsn", DSN, "--release", COMMIT], opener=fakes.opener(model))
+        self.assertEqual(rc, 1)
+        self.assertIn("sentry: not sent: HTTP 429", out)
+
+
 class Checkin(unittest.TestCase):
     def test_checkin_calls_the_cron_address(self):
         model, log = fakes.SentryModel(), []

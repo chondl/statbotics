@@ -67,6 +67,7 @@ def revalidate_tba() -> Dict[str, Any]:
     with try_hold() as held:
         if not held:
             print("PIPELINE BUSY: skipped revalidate_tba")
+            failures.skipped("job-tba-sweep")
             return {"status": "busy"}
         try:
             year = _sweep_year()
@@ -112,6 +113,7 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
         changed: List[Tuple[str, Optional[str]]] = []
         for url in paths:  # SERIAL by design — see module docstring
             etag = tba_cache.stored_etag(url)
+            failures.count("paths_checked")
             try:
                 data, new_etag = tba_main._get_tba(url, etag)
             except Exception:
@@ -120,6 +122,7 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
                 # so the next visit of the season asks again).
                 traceback.print_exc()
                 run.note("tba-unavailable", str(year))
+                failures.count("paths_unanswered")
                 errors.append(url)
                 continue
             if data is True:
@@ -127,10 +130,12 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
                 tba_cache.record_not_modified(url, new_etag)
             elif data is False:
                 # Non-200/304 from TBA: loud, but state untouched.
+                failures.count("paths_unanswered")
                 errors.append(url)
             elif dump_cache(os.path.join(tba_main.TBA_CACHE_DIR, url), data):
                 # 200: the pickle now holds the new data. Recording the etag
                 # is deferred until the reprocess lands (module docstring).
+                failures.count("paths_changed")
                 changed.append((url, new_etag))
             else:
                 errors.append(url)  # pickle write failed; etag not recorded

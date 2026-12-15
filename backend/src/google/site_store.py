@@ -186,6 +186,10 @@ class R2Mirror:
             ),
         )
         self.written_parts: Set[str] = set()
+        # Every call, its time and its retries are counted in the run lines.
+        from src.failures import figures
+
+        figures.count_r2(self.client)
 
     def put(
         self,
@@ -639,6 +643,10 @@ def sync_live_copies(
 
 
 def live_copies_synced(result: Dict[str, int]) -> None:
+    from src import failures  # failures reads the private bucket through this module
+
+    failures.count("live_copied", result["copied"])
+    failures.count("live_deleted", result["deleted"])
     if result["copied"] or result["deleted"]:
         print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
 

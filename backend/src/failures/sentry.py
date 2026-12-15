@@ -8,6 +8,11 @@ replace (fixture ``sentry_sent``). ``route_error`` caps an uncaught error at
 process; past the cap it is a log line. A run of the failure record sends at
 most ``SENTRY_ERRORS_PER_RUN`` errors (``src/failures``, ``Run``).
 
+``run_line`` is one run line (``src/failures/run_lines.py``): level info,
+structured attributes, sent through ``RUN_LINE_SENDER`` under
+``RUN_LINES_PER_DAY``; ``flush_run_lines`` sends what the SDK holds before a
+run returns.
+
 ``init`` starts ``sentry-sdk`` with the release's commit, no personal data and
 no frame variables; with ``SENTRY_DSN`` empty (local runs, tests) it starts
 nothing and the SDK sends nothing. Sentry being down never fails a run: a
@@ -33,8 +38,10 @@ from src import settings
 SECRET_SETTINGS = ("TBA_AUTH_KEY", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
 REMOVED = "[removed]"
 R2_HOST = re.compile(r"([A-Za-z0-9-]+\.)*r2\.cloudflarestorage\.com")
-# An address's query string and fragment (F13.3: no query string reaches Sentry).
-URL_QUERY = re.compile(r"(https?://[^\s?#]*)[?#][^\s]*")
+# A storage address's query string and fragment: one there could only be a request
+# signature. Other addresses keep theirs (F13.3: the mirror's addresses carry no
+# personal data and no secret; a secret value is removed wherever it appears).
+R2_QUERY = re.compile(r"(https?://(?:[A-Za-z0-9-]+\.)*r2\.cloudflarestorage\.com[^\s?#]*)[?#][^\s]*")
 
 # The client options events are built with: no frame variables.
 _OPTIONS = _get_options(include_local_variables=False)
@@ -43,7 +50,7 @@ _OPTIONS = _get_options(include_local_variables=False)
 def _scrub_text(text: str, secrets: Tuple[str, ...]) -> str:
     for secret in secrets:
         text = text.replace(secret, REMOVED)
-    return URL_QUERY.sub(r"\1", R2_HOST.sub(REMOVED, text))
+    return R2_HOST.sub(REMOVED, R2_QUERY.sub(r"\1", text))
 
 
 def _secrets() -> Tuple[str, ...]:
@@ -64,12 +71,14 @@ def scrub(value: Any, secrets: Optional[Tuple[str, ...]] = None) -> Any:
 
 
 def before_send(event: Any, hint: Any = None) -> Any:
-    """No request but its path, no user, no secret (F13.3)."""
+    """Of the request only its path and query string; no header, cookie, user or
+    secret (F13.3)."""
     event = dict(event)
     event.pop("user", None)
     request = event.pop("request", None)
     if isinstance(request, dict) and isinstance(request.get("url"), str):
-        event["request"] = {"url": urlsplit(request["url"]).path}
+        u = urlsplit(request["url"])
+        event["request"] = {"url": u.path + (f"?{u.query}" if u.query else "")}
     return scrub(event)
 
 
@@ -77,17 +86,41 @@ def _before_send_log(log: Any, hint: Any = None) -> Any:
     return scrub(log)
 
 
+# What the SDK reports lost item by item: an error or a log line.
+_COUNTED = ("error", "log_item")
+
+
 class _PrintingTransport(HttpTransport):
-    """The SDK's transport, printing every send it drops."""
+    """The SDK's transport, printing and counting every error and log line it
+    loses, once each. The SDK records each lost item with ``record_lost_event``
+    (a failed send, a full queue, a rate limit it holds back for, a log line
+    held back past the batch's limit); a 429 alone is reported only through
+    ``on_dropped_event``, since Sentry records that loss itself."""
+
+    # A failed send's own reason (``network``, ``status_500``) while its items
+    # are recorded lost; the SDK records them all as ``network_error``.
+    _loss: Optional[str] = None
 
     def _handle_request_error(self, envelope: Any, loss_reason: str = "network", record_reason: str = "network_error") -> None:
-        _dropped()
-        print(f"sentry: not sent: {loss_reason}")
-        super()._handle_request_error(envelope, loss_reason, record_reason)
+        self._loss = loss_reason
+        try:
+            super()._handle_request_error(envelope, loss_reason, record_reason)
+        finally:
+            self._loss = None
 
     def on_dropped_event(self, reason: str) -> None:
-        _dropped()
-        print(f"sentry: not sent: {reason}")
+        if reason == "status_429":
+            _dropped()
+            print(f"sentry: not sent: {reason}")
+
+    def record_lost_event(
+        self, reason: str, data_category: Any = None, item: Any = None, *, quantity: int = 1
+    ) -> None:
+        category = item.data_category if item is not None else data_category
+        if category in _COUNTED:
+            _dropped()
+            print(f"sentry: not sent: {self._loss or reason} ({category})")
+        super().record_lost_event(reason, data_category, item, quantity=quantity)
 
 
 # Sends this process dropped (the transport's count): `--test` fails on one.
@@ -101,21 +134,82 @@ def _dropped() -> None:
 
 def _sdk_send(event: Dict[str, Any]) -> None:
     if event.get("type") == "log":
-        sentry_logger.warning(event["body"], attributes=event["attributes"])
+        if event.get("level") == "info":
+            sentry_logger.info(event["body"], attributes=event["attributes"])
+        else:
+            sentry_logger.warning(event["body"], attributes=event["attributes"])
     else:
         sentry_sdk.capture_event(cast(Any, event))
 
 
 # Every event goes through this; tests replace it (fixture ``sentry_sent``).
 SENDER: Callable[[dict], None] = _sdk_send
+# Every run line goes through this; tests replace it (fixture ``run_lines``).
+RUN_LINE_SENDER: Callable[[dict], None] = _sdk_send
 
 
-def _send(event: Dict[str, Any]) -> None:
+def _send(event: Dict[str, Any], sender: Optional[Callable[[dict], None]] = None) -> None:
     try:
-        SENDER(event)
+        (sender or SENDER)(event)
     except Exception as e:
         _dropped()
         print(f"sentry: not sent: {type(e).__name__}")
+
+
+# Run lines this process sends in one UTC day at most: a normal day sends
+# about 600, an event day under 2,000; a loop that starts runs without end is
+# cut here (3,000 lines a day of about 1.1 KB billed is about 2% of the free
+# plan's 5 GB a month). Past it a line is printed, not sent, and counted in
+# RUN_LINES_HELD.
+RUN_LINES_PER_DAY = 3000
+RUN_LINES_HELD = 0
+_run_line_day: Dict[str, int] = {}
+_run_line_lock = threading.Lock()
+# A run's last line waits this long at most for the SDK to send what it
+# holds, so the line leaves the process while Cloud Run still gives it CPU
+# (inside the request); Sentry down costs a run no more than this.
+RUN_FLUSH_S = 2.0
+
+
+def reset_run_lines() -> None:
+    global RUN_LINES_HELD
+    with _run_line_lock:
+        _run_line_day.clear()
+        RUN_LINES_HELD = 0
+
+
+def run_line(message: str, attributes: Dict[str, Any]) -> bool:
+    """One run line: a Sentry log line at level info with structured
+    attributes, scrubbed like every report, under RUN_LINES_PER_DAY. False
+    when held back by the ceiling."""
+    global RUN_LINES_HELD
+    from src import failures
+
+    day = failures.now().strftime("%Y-%m-%d")
+    with _run_line_lock:
+        n = _run_line_day.get(day, 0) + 1
+        _run_line_day.clear()
+        _run_line_day[day] = n
+        held = n > RUN_LINES_PER_DAY
+        if held:
+            RUN_LINES_HELD += 1
+    if held:
+        if n == RUN_LINES_PER_DAY + 1:
+            print(f"sentry: run lines past RUN_LINES_PER_DAY ({RUN_LINES_PER_DAY}) on {day}; held back")
+        return False
+    attrs = {"part": "pipeline", **attributes}
+    attrs["release"] = settings.required("RELEASE_COMMIT")
+    _send(scrub({"type": "log", "level": "info", "body": message, "attributes": attrs}), RUN_LINE_SENDER)
+    return True
+
+
+def flush_run_lines() -> None:
+    """Hand what the SDK holds to Sentry, waiting RUN_FLUSH_S at most. The
+    SDK's log batcher sends by itself only every five seconds, from a thread
+    Cloud Run stops giving CPU once the request has answered; a flush inside
+    the request is what makes a run's last line leave the process. A no-op
+    when the SDK is not started (SENTRY_DSN empty)."""
+    sentry_sdk.flush(timeout=RUN_FLUSH_S)
 
 
 _init_lock = threading.Lock()
@@ -203,12 +297,13 @@ def error(
 def log(
     message: str,
     *,
+    part: str,
     source: Optional[str] = None,
     kind: Optional[str] = None,
     subject: Optional[str] = None,
 ) -> None:
-    """One Sentry log line."""
-    attributes: Dict[str, str] = _tags(source, kind, subject)
+    """One Sentry log line, its attributes named like an error's tags."""
+    attributes: Dict[str, str] = {"part": part, **_tags(source, kind, subject)}
     attributes["release"] = settings.required("RELEASE_COMMIT")
     _send(scrub({"type": "log", "level": "warn", "body": message, "attributes": attributes}))
 
@@ -278,26 +373,30 @@ def route_error(
     if n <= int(settings.tunable("SENTRY_ERRORS_PER_DAY")):
         error(exc, title, part=part, source=source, kind=kind, subject=subject)
     else:
-        log(message, source=source, kind=kind, subject=subject)
+        log(message, part=part, source=source, kind=kind, subject=subject)
 
 
 def main(argv: Tuple[str, ...]) -> int:
-    if argv == ("--test",):
+    """``--test [--mark M]``: one test error and one test log line, both ending
+    in ``M`` when given (``make sentry-test`` reads the log line back by it)."""
+    if argv[:1] == ("--test",) and len(argv) in (1, 3) and argv[1:2] in ((), ("--mark",)):
+        mark = "" if len(argv) == 1 else f" {argv[2]}"
         # The test's job is to prove delivery: a send dropped or refused fails it.
         init()
         before = DROPS
         release = settings.required("RELEASE_COMMIT")
         error(
             None,
-            f"Test report from the server (release {release[:12]})",
+            f"Test report from the server (release {release[:12]}){mark}",
             part="server",
             kind="test",
-            # One issue for every test report, whatever its release.
+            # One issue for every test report, whatever its release or mark.
             fingerprint=["server test error"],
         )
+        log(f"Test log line from the server (release {release[:12]}){mark}", part="server", kind="test")
         sentry_sdk.flush()
         return 0 if DROPS == before else 1
-    print("usage: python -m src.failures.sentry --test")
+    print("usage: python -m src.failures.sentry --test [--mark MARK]")
     return 2
 
 

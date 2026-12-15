@@ -420,27 +420,38 @@ class PrivateBucket(MakeCase):
 
 class SentryTest(MakeCase):
     def test_sentry_test_creates_the_job_with_list_job_s_settings_plus_release_commit_and_sentry_dsn_and_deletes_it(self):
-        rc, out, err = self.make("sentry-test")
+        rc, out, err = self.make("sentry-test", "SENTRY_SETUP=sentry_setup", "SENTRY_TEST_MARK=st-1")
         self.assertEqual(rc, 0, out + err)
         gcloud = self.calls("gcloud")
         create = [c["args"] for c in gcloud if c["args"][:3] == ["run", "jobs", "create"]][0]
         names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
         self.assertEqual(sorted(names), sorted(set(settings_list("job")) | {"RELEASE_COMMIT", "SENTRY_DSN"}))
-        self.assertIn("src.failures.sentry", create[create.index("--args") + 1])
-        self.assertIn("--test", create[create.index("--args") + 1])
+        self.assertEqual(create[create.index("--args") + 1], "^@@@^-m@@@src.failures.sentry@@@--test@@@--mark@@@st-1")
         self.assertLess(self.index("gcloud", "create"), self.index("gcloud", "execute"))
         self.assertLess(self.index("gcloud", "execute"), self.index("gcloud", "delete"))
         titles = [e["logentry"]["formatted"] for e in self.services.sentry.events()]
-        self.assertEqual(titles, [f"Test report from the deploy rig (release {COMMIT[:12]})"])
+        self.assertEqual(titles, [f"Test report from the deploy rig (release {COMMIT[:12]}) st-1"])
+        self.assertEqual([l["body"] for l in self.services.sentry.logs()],
+                         [f"Test log line from the deploy rig (release {COMMIT[:12]}) st-1"])
+        # Both log lines, the server's and the rig's, are read back from Sentry.
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")],
+                         [["logs-arrived", "--mark", "st-1", "--expect", "2"]])
+
+    def test_sentry_test_fails_when_its_log_lines_are_not_read_back(self):
+        self.answer("sentry_setup", ["logs-arrived"], "only 1 of 2\n", 1)
+        rc, _, _ = self.make("sentry-test", "SENTRY_SETUP=sentry_setup", "SENTRY_TEST_MARK=st-1")
+        self.assertNotEqual(rc, 0)
+        self.assertTrue([c for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "delete"]])
 
     def test_the_sentry_targets_give_the_setup_script_its_arguments(self):
         for target, extra in (("sentry-setup", ()), ("sentry-usage", ()), ("sentry-recent", ("MIN=30",)),
-                              ("sentry-recent", ())):
+                              ("sentry-recent", ()), ("sentry-recent-logs", ("MIN=30",))):
             rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
             self.assertEqual(rc, 0, out + err)
         self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
             ["setup", "--failure-check-url", f"{RUN_APP}/v3/data/failures"],
-            ["usage"], ["recent", "--minutes", "30"], ["recent", "--minutes", "60"]])
+            ["usage"], ["recent", "--minutes", "30"], ["recent", "--minutes", "60"],
+            ["recent-logs", "--minutes", "30"]])
 
 
 class Archives(MakeCase):

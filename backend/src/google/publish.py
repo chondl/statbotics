@@ -3,6 +3,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
+from src import failures
 from src.google.year_path import effective_hist_epoch, year_from_path
 
 __all__ = [
@@ -167,4 +168,5 @@ def plan_uploads(
             uploads[key] = data
             blob_updates[logical_path] = key
 
+    failures.count("files_unchanged", len(rendered) - len(uploads))
     return UploadPlan(uploads=uploads, blob_updates=blob_updates)
