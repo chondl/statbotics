@@ -327,6 +327,74 @@ def test_the_memory_limit_is_read_from_the_cgroup(tmp_path, monkeypatch):
     assert rl.mem_limit_mb() is None
 
 
+def _memory_file(monkeypatch, path):
+    monkeypatch.setattr(rl, "_limit", [])
+    monkeypatch.setattr(rl, "_CGROUP_FILES", (str(path),))
+
+
+def _closed_run(source):
+    """A run through the real ``run`` and ``_close``: it must finish as it
+    did, its record written, whatever its figures."""
+    with failures.run(source, long=True) as run:
+        pass
+    assert run.outcome == "ok" and not run.failed
+    assert failures.public_record()[source]["last_finished"] == "2026-12-16T03:00:00Z"
+    assert failures.public_record()[source]["last_run"]["outcome"] == "ok"
+
+
+@pytest.mark.parametrize(
+    "shape",
+    ["missing", "unreadable", "not-a-number", "not-text", "digits-that-are-not-ascii"],
+)
+def test_a_memory_file_that_cannot_be_read_leaves_the_limit_out_and_the_line_says_so(
+    run_lines, clock, monkeypatch, tmp_path, shape
+):
+    path = tmp_path / "memory.max"
+    if shape == "unreadable":
+        path.mkdir()  # open() raises IsADirectoryError, an OSError
+    elif shape == "not-a-number":
+        path.write_text("lots\n")
+    elif shape == "not-text":
+        path.write_bytes(b"\xff\xfe\n")
+    elif shape == "digits-that-are-not-ascii":
+        path.write_text("²\n")  # str.isdigit() is true, int() refuses it
+    _memory_file(monkeypatch, path)
+    _closed_run("cycle-current")
+    finish = run_lines[-1]
+    a = finish["attributes"]
+    assert "mem_limit_mb" not in a and "mem_share" not in a
+    assert a["unread"] == "mem_limit_mb"
+    assert finish["body"].endswith("(figures not read: mem_limit_mb)")
+    assert isinstance(a["rss_peak_mb"], int)
+
+
+def test_a_memory_file_saying_no_limit_is_read_and_carries_no_limit(run_lines, clock, monkeypatch, tmp_path):
+    path = tmp_path / "memory.max"
+    path.write_text("max\n")
+    _memory_file(monkeypatch, path)
+    _closed_run("tick")
+    a = run_lines[-1]["attributes"]
+    assert "mem_limit_mb" not in a and "unread" not in a
+
+
+def test_peak_memory_the_system_does_not_give_leaves_it_out_and_the_line_says_so(
+    run_lines, clock, monkeypatch, tmp_path
+):
+    path = tmp_path / "memory.max"
+    path.write_text("8589934592\n")
+    _memory_file(monkeypatch, path)
+
+    def refuse(who):
+        raise OSError("getrusage refused")
+
+    monkeypatch.setattr(rl.resource, "getrusage", refuse)
+    _closed_run("tick")
+    a = run_lines[-1]["attributes"]
+    assert "rss_peak_mb" not in a and "mem_share" not in a
+    assert a["mem_limit_mb"] == 8192
+    assert a["unread"] == "rss_peak_mb"
+
+
 # --- the pipeline's figures, source by source --------------------------------------
 
 
@@ -810,8 +878,10 @@ def test_sentry_not_answering_does_not_hold_the_run(real_sdk, clock, monkeypatch
     try:
         with failures.run("job-icon-update", long=True) as run:
             pass
-        # The run returned while its send is still waiting on Sentry.
-        assert _Stuck.entered.is_set() and not _Stuck.release.is_set()
+        # The run returned while its send is still waiting on Sentry: the SDK's
+        # worker enters the stuck send (waited for, however slow the machine)
+        # and is let go only below.
+        assert _Stuck.entered.wait(HANG_S) and not _Stuck.release.is_set()
         assert not run.failed
     finally:
         _Stuck.release.set()

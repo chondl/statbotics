@@ -43,7 +43,10 @@ Never add a `/v3/site` route for a page to read.
   written in R2 only (`src/google/icons.py`, below).
 - `publish_index` writes the R2 index after `manifest.json`: team part files
   (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
-  then `manifest.bin` (schema 2), then the live copies.
+  then `manifest.bin` (schema 2), then the live copies. A part is written
+  unless this process wrote it and its previous index named it too: a part
+  named again after an index that left it out is written again, so the blob
+  collection's grace for it starts again.
 - **A cycle stops when a store fails** (requirements F1). A store call that
   still fails after its retries is recorded with the file's path
   (`read-failed`, `write-failed`; `src/google/store_calls.py`) and raised;
@@ -327,7 +330,7 @@ and does not advance a year epoch.
 ## TBA API (`src/tba/`)
 
 - `main.py` — `get_tba()` wraps TBA HTTP calls with etag support and a local pickle cache (`cache/` dir). Every answer is read for what it says (`read_answer`): data, a 304, "no such thing" (a 404), or a fault raised — `TBAUnavailable` (5xx, a timeout, no answer: note `tba-unavailable`), `TBALimited` (429: note `tba-limited`), `TBARejected` (401, 403: failure `tba-rejected`), `TBAUnreadable` (anything else: failure `tba-unreadable`). A read that is not answered leaves its decision as it was (the previous inclusion, the stored rankings or alliances); `record` writes the fault to the run in progress and `answered` does both. A readable answer clears its event's `tba-unreadable`.
-- **No error answer from TBA removes stored or published data** (owner, Tue 2026-12-15). A 404 for a path the mirror holds (its pickle exists) is not "no such thing": `get_tba` serves the stored answer as unchanged and `gone` records the failure `tba-gone` naming the path, which stands (one Sentry error, then log lines) until TBA answers the path again (`answered_again`, at that source's next read) or a person adds it to `src/tba/settled_paths.json` (path, date decided, why) and ships; a settled path's 404 is no failure and the sweep no longer asks it. A first 404 for a path never held stays "no such thing". `tba-gone` does not make its run's season fail (`failures.NOT_THE_SEASON`). Steps for the owner: [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
+- **No error answer from TBA removes stored or published data** (owner, Tue 2026-12-15). A 404 for a path the mirror holds (its pickle exists) is not "no such thing": `get_tba` serves the stored answer as unchanged and `gone` records the failure `tba-gone` naming the path, which stands (one Sentry error, then log lines) until TBA answers the path again to any source (`answered_again`) or a person adds it to `src/tba/settled_paths.json` (path, date decided, why) and ships; a settled path's 404 is no failure and the sweep no longer asks it. Either way it clears from every source's record, whichever recorded it (`Run.clear_everywhere`: after its end write the run removes it from each other record that holds it), so a failure recorded by a source that stopped reading the path (the tick after its event completed, a trailing cycle after the window closed) still clears; settled paths clear at the entry of every run (`failures.OPEN_HOOKS`), from other records once per process. A first 404 for a path never held stays "no such thing". `tba-gone` does not make its run's season fail (`failures.NOT_THE_SEASON`). Steps for the owner: [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
 - **The daily sweep** (`src/data/sweep.py`) reads every answer through these types: an outage or a 429 is a note naming the season, a 401 or 403 is `tba-rejected` naming the season and ends the visit, an unreadable answer is recorded by `record` (evidence kept), a 404 for a held path is `tba-gone`; in each case the path's pickle and etag stay, so the next visit of the season asks again. A run that recorded a failure answers 500; notes alone answer 200 (`unanswered` and `gone` list the paths).
 - `evidence.py` — an unreadable answer is kept in the private bucket as `evidence/tba/{day}/{path}.{sha256 first 12}.json` (status, body, four headers, never the request's); a body that is not JSON or is over 1 MB is not kept (note `evidence-refused`). The blob collection deletes evidence of a closed season.
 - `read_tba.py` — higher-level functions that call `get_tba()` and return typed objects.
@@ -623,10 +626,13 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   run's end one error saying how many were held back. An error no route catches goes through
   `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
   and top frame per process (the text is left out, so a varying text cannot
-  make every call new). Every event loses its request (but
-  the path and query string, which carry no personal data and no secret), its
-  user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear, and
-  any R2 storage address's host and query string; frame variables are never
+  make every call new). A route error's event carries its request's path and
+  query string (`main.report_route_error` passes the address to `route_error`);
+  every event loses the rest of its request, its
+  user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear,
+  any R2 storage address's host and query string, and any Google storage
+  address's query string (`STORAGE_QUERY`: a resumable upload's `upload_id`
+  stands for authorisation to the object); frame variables are never
   collected. An error or log line the SDK loses (a failed send, a 429, a rate
   limit it holds back for, a full queue) is printed `sentry: not sent: …`,
   counted in `DROPS` and never fails a run. Besides the run lines (below),
@@ -701,7 +707,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
 
   | Source | Figures |
   |---|---|
-  | every source | `duration_s`, `limit_s`, `limit_share`, `outcome`, `failures`, `notes`, `failure_kinds`, `note_kinds`, `errors_sent`, `gcs_calls`, `gcs_faults`, `gcs_slowest_s`, `r2_calls`, `r2_retries`, `r2_slowest_s`, `rss_peak_mb`, `mem_limit_mb`, `mem_share`, `instance_age_s`, `cold`, `sentry_drops`, `run_lines_held` |
+  | every source | `duration_s`, `limit_s`, `limit_share`, `outcome`, `failures`, `notes`, `failure_kinds`, `note_kinds`, `errors_sent`, `gcs_calls`, `gcs_faults`, `gcs_slowest_s`, `r2_calls`, `r2_retries`, `r2_slowest_s`, `rss_peak_mb`, `mem_limit_mb`, `mem_share`, `instance_age_s`, `cold`, `sentry_drops`, `run_lines_held`; `unread`, the process figures that could not be read (`run_lines.process_figures`: left out, named here and in the message, never failing the run) |
   | `tick` | `probes`, `probes_changed`, `scheduled`, `idle`, `live_copied`, `live_deleted` |
   | cycles | `full`, `events`, `matches`, `files_built`, `files_unchanged`, `files_written`, `bytes_written`, `index_entries`, `snapshot_bytes`, `health_checks`, `health_checks_failed`, `live_copied`, `live_deleted` |
   | `job-blob-collection` | `objects_listed`, `objects_referenced`, `objects_in_grace`, `objects_stale`, `objects_deleted`, `backlog_left`, `bytes_freed`, `team_parts_deleted`, `evidence_deleted` |

@@ -24,7 +24,8 @@ season, and the visit asks nothing more; an answer it cannot read is
 naming the path (``gone`` in the response): its stored answer and all that
 was published from it stay, and the failure stands until TBA answers the
 path again or a person settles it (src/tba/settled_paths.json). A settled
-path is not asked, and every run clears the settled paths' failures.
+path is not asked, and every run of any source clears the settled paths'
+failures; a path answered again clears in every source's record.
 
 A run that recorded a failure answers 500 (``"failed": True``); notes alone
 answer 200. A reprocess that records a failure fails the sweep's run

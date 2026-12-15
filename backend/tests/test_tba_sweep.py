@@ -466,6 +466,95 @@ def test_a_settled_path_is_not_asked_and_its_failure_clears(held, private, monke
     _untouched(HELD)
 
 
+def _gone_in(source, private):
+    """The paths a source's stored record holds ``tba-gone`` for."""
+    raw = private.objects.get(f"failures/{source}.json")
+    record = {"failures": []} if raw is None else json.loads(raw)
+    return [f["subject"] for f in record["failures"] if f["kind"] == "tba-gone"]
+
+
+def _gone_failing(at):
+    return [(i.source, i.subject) for i in failures.verdict(at).failing if i.kind == "tba-gone"]
+
+
+def test_a_settled_path_recorded_by_a_cycle_clears_at_the_next_tick_with_no_sweep(
+    private, monkeypatch
+):
+    """The tick and both cycles record ``tba-gone`` too, and stop reading a
+    path by design (a completed event, a closed trailing window, a rollover).
+    Settling the path clears it in every source's record at the next run of
+    any source, here a tick that reads no path."""
+    path = "event/2027aaa/matches"
+    with failures.run("cycle-current", long=True):
+        tba_main.gone(path)
+    assert _gone_in("cycle-current", private) == [path]
+
+    monkeypatch.setattr(tba_main, "SETTLED", frozenset({path}))
+    with failures.run("tick"):
+        pass
+    assert _gone_in("cycle-current", private) == []
+    assert _gone_failing(failures.now() + timedelta(days=30)) == []
+
+
+TRAILING_PATH = "event/2026aaa/matches"
+
+
+@pytest.fixture
+def trailing_held(gcs, monkeypatch):
+    """Season 2026 held, the trailing season whose window has closed (the
+    conftest pins it closed): the sweep visits it like any past season."""
+    urls = _seed_year(2026)
+    fake = RepoFakeTBA.install(monkeypatch, tba_main.TBA_CACHE_DIR)
+    for url in urls:
+        fake.answer(url, ["cached"])
+        fake.etag(url, tba_cache.stored_etag(url))
+    return fake
+
+
+def test_a_trailing_paths_failure_clears_when_tba_answers_it_after_the_window_closed(
+    trailing_held, private
+):
+    """Recorded by a trailing cycle, which never reads 2026 again once the
+    window closed: TBA answering the path to the sweep clears it there too."""
+    with failures.run("cycle-trailing", long=True):
+        tba_main.gone(TRAILING_PATH)
+    assert _gone_in("cycle-trailing", private) == [TRAILING_PATH]
+
+    result = _visit(2026)
+    assert result["year"] == 2026 and result["gone"] == []
+    assert _gone_in("cycle-trailing", private) == []
+    assert _gone_failing(failures.now() + timedelta(days=30)) == []
+
+
+def test_a_trailing_paths_failure_clears_when_settled_after_the_window_closed(
+    trailing_held, private, monkeypatch
+):
+    with failures.run("cycle-trailing", long=True):
+        tba_main.gone(TRAILING_PATH)
+    monkeypatch.setattr(tba_main, "SETTLED", frozenset({TRAILING_PATH}))
+    with failures.run("job-team-refresh", long=True):
+        pass
+    assert _gone_in("cycle-trailing", private) == []
+    assert _gone_failing(failures.now() + timedelta(days=30)) == []
+
+
+def test_a_settled_path_is_cleared_in_other_records_once_per_process(private, monkeypatch):
+    """SETTLED is code, fixed for the process, and no run records a settled
+    path, so other sources' records are read for it once, not at every run."""
+    path = "event/2027aaa/matches"
+    with failures.run("cycle-current", long=True):
+        tba_main.gone(path)
+    monkeypatch.setattr(tba_main, "SETTLED", frozenset({path}))
+    with failures.run("tick"):
+        pass
+    reads = []
+    real = private.get_tagged
+    monkeypatch.setattr(private, "get_tagged", lambda key: reads.append(key) or real(key))
+    with failures.run("tick"):
+        pass
+    assert set(reads) == {"failures/tick.json"}
+
+
 def test_the_settled_paths_file_is_a_list_of_paths_with_their_decision():
     raw = json.loads(
         (Path(tba_main.__file__).parent / "settled_paths.json").read_text()

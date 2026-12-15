@@ -38,10 +38,16 @@ from src import settings
 SECRET_SETTINGS = ("TBA_AUTH_KEY", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY")
 REMOVED = "[removed]"
 R2_HOST = re.compile(r"([A-Za-z0-9-]+\.)*r2\.cloudflarestorage\.com")
-# A storage address's query string and fragment: one there could only be a request
-# signature. Other addresses keep theirs (F13.3: the mirror's addresses carry no
-# personal data and no secret; a secret value is removed wherever it appears).
-R2_QUERY = re.compile(r"(https?://(?:[A-Za-z0-9-]+\.)*r2\.cloudflarestorage\.com[^\s?#]*)[?#][^\s]*")
+# A storage address's query string and fragment, removed by host: at R2 one could
+# only be a request signature; at Google's storage a resumable upload's address
+# carries ``upload_id``, which stands for authorisation to write that object for up
+# to a week, and a signed address ``X-Goog-Signature``. Other addresses keep theirs
+# (F13.3: the mirror's addresses carry no personal data and no secret; a secret
+# value is removed wherever it appears).
+STORAGE_QUERY = re.compile(
+    r"(https?://(?:[A-Za-z0-9-]+\.)*(?:r2\.cloudflarestorage\.com|storage\.googleapis\.com)"
+    r"[^\s?#]*)[?#][^\s]*"
+)
 
 # The client options events are built with: no frame variables.
 _OPTIONS = _get_options(include_local_variables=False)
@@ -50,7 +56,7 @@ _OPTIONS = _get_options(include_local_variables=False)
 def _scrub_text(text: str, secrets: Tuple[str, ...]) -> str:
     for secret in secrets:
         text = text.replace(secret, REMOVED)
-    return R2_HOST.sub(REMOVED, R2_QUERY.sub(r"\1", text))
+    return R2_HOST.sub(REMOVED, STORAGE_QUERY.sub(r"\1", text))
 
 
 def _secrets() -> Tuple[str, ...]:
@@ -264,6 +270,7 @@ def error(
     fingerprint: Optional[List[str]] = None,
     first_step: Optional[str] = None,
     tags: Optional[Dict[str, str]] = None,
+    request_url: Optional[str] = None,
 ) -> None:
     """One Sentry error, titled by the report rule (DEPLOY.md, "What a report
     says"): ``title`` says in plain words what happened, to what, and the
@@ -291,6 +298,9 @@ def error(
     event["tags"] = {"part": part, **_tags(source, kind, subject), **(tags or {})}
     if extra is not None:
         event["extra"] = extra
+    if request_url is not None:
+        # before_send keeps its path and query string alone.
+        event["request"] = {"url": request_url}
     _send(before_send(event))
 
 
@@ -353,11 +363,14 @@ def route_error(
     source: Optional[str] = None,
     kind: Optional[str] = None,
     subject: Optional[str] = None,
+    request_url: Optional[str] = None,
 ) -> None:
     """An error no code caught: a Sentry error titled ``title`` up to
     SENTRY_ERRORS_PER_DAY a day for each distinct (type, top frame) in this
     process, then a log line. An exception already reported (a run's,
-    re-raised through its route) is not reported again."""
+    re-raised through its route) is not reported again. ``request_url``,
+    the failing request's address, goes with the error as its path and
+    query string (``before_send``)."""
     if getattr(exc, _REPORTED, False):
         return
     setattr(exc, _REPORTED, True)
@@ -371,7 +384,7 @@ def route_error(
         _ROUTE_COUNTS[key] = n
     message = f"{name}: {exc}"
     if n <= int(settings.tunable("SENTRY_ERRORS_PER_DAY")):
-        error(exc, title, part=part, source=source, kind=kind, subject=subject)
+        error(exc, title, part=part, source=source, kind=kind, subject=subject, request_url=request_url)
     else:
         log(message, part=part, source=source, kind=kind, subject=subject)
 

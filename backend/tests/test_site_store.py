@@ -202,6 +202,25 @@ def test_a_deleted_team_part_is_written_again_when_an_index_names_it_again(mirro
     assert part + ".bin" in mirror.objects
 
 
+def test_a_team_part_named_again_after_an_index_that_did_not_name_it_is_written_again(mirror):
+    """The blob collection restarts a file's grace only when it was written
+    again since its entry (``unnamed_since``). A part this process wrote,
+    left unnamed by its next index and then named again, is put again, so a
+    collection that saw it unnamed counts its grace from now."""
+    a = Manifest(blobs={"team/254": "v2/team/254.aaaaaaaaaaaa"})
+    b = Manifest(blobs={"team/254": "v2/team/254.bbbbbbbbbbbb"})
+    site_store.publish_index(a)
+    part_a = next(k for k in mirror.puts if k.startswith("v2/manifest/teams/0."))
+    site_store.publish_index(b)
+    mirror.puts.clear()
+    site_store.publish_index(a)
+    assert part_a in mirror.puts
+    # Named by two indexes in a row, it is not written again.
+    mirror.puts.clear()
+    site_store.publish_index(a)
+    assert mirror.puts == ["manifest.bin"]
+
+
 def test_put_fixed_writes_both_stores_only_on_change(bucket, mirror):
     assert site_store.put_fixed("home/live", b"one", "public, max-age=60") is True
     assert bucket.objects["home/live"] == b"one"

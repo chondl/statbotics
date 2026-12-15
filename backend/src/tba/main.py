@@ -21,7 +21,8 @@ A 404 for a path the mirror holds (its stored answer, the pickle) means TBA
 no longer has what it had: no error answer removes stored or published data,
 so the stored answer stays and ``gone`` records the failure ``tba-gone``
 naming the path (F2.2). It stands until TBA answers that path again
-(``answered_again``) or a person settles it in ``settled_paths.json``.
+(``answered_again``) or a person settles it in ``settled_paths.json``, and
+then clears from every source's record, whichever source recorded it.
 """
 
 import json
@@ -232,18 +233,33 @@ def gone(path: str) -> None:
 
 def answered_again(path: str) -> None:
     """TBA answered a path (data or a 304): its ``tba-gone`` failure, if any,
-    clears in the run in progress."""
+    clears in the run in progress and in every other source's record, so a
+    failure recorded by a source that no longer reads the path (the tick
+    after its event completed, a trailing cycle after the window closed)
+    clears when any source reads it."""
     run = open_run()
     if run is not None:
-        run.clear("tba-gone", path)
+        run.clear_everywhere("tba-gone", path)
 
 
 def clear_settled() -> None:
     """Clear every settled path's ``tba-gone`` in the run in progress."""
     run = open_run()
     if run is not None:
-        for path in sorted(SETTLED):
-            run.clear("tba-gone", path)
+        _clear_settled_in(run)
+
+
+def _clear_settled_in(run: failures.Run) -> None:
+    """Every settled path's ``tba-gone`` clears in ``run`` and, once per
+    process, in every other source's record (SETTLED is code: no run of this
+    release records a settled path)."""
+    for path in sorted(SETTLED):
+        run.clear_everywhere("tba-gone", path, once=True)
+
+
+# At the entry of every run, whatever its source: settling a path and
+# shipping clears its failure at the next run, whichever source recorded it.
+failures.OPEN_HOOKS.append(_clear_settled_in)
 
 
 class Unanswered:

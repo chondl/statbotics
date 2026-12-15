@@ -56,7 +56,7 @@ Every finish line carries the start line's attributes (with `event` `finish`) an
 | Outcome | `outcome`: `ok`, `failed` (a failure recorded) or `stopped` (an exception left the run, or its record could not be written); `failures` and `notes`, the run's calls of each; `failure_kinds` and `note_kinds`, each kind with its calls (`write-failed:1,render-failed:3`); `errors_sent`, the Sentry errors the run sent |
 | Time | `duration_s`; `limit_s`, the run's limit; `limit_share`, the duration as a share of it |
 | The stores | `gcs_calls`, `gcs_faults` (answers 408, 429 or 5xx, which the client retries), `gcs_slowest_s` (time to the answer); `r2_calls`, `r2_retries` (attempts beyond the first), `r2_slowest_s` |
-| The process | `rss_peak_mb`, the process's peak memory; `mem_limit_mb` and `mem_share` where the container's cgroup names a limit |
+| The process | `rss_peak_mb`, the process's peak memory; `mem_limit_mb` and `mem_share` where the container's cgroup names a limit; `unread`, the process figures that could not be read (no cgroup memory file, one that cannot be read or does not hold a number, `getrusage` refused), each left out of the line and named here and at the end of the message (`figures not read: mem_limit_mb`) |
 | Sentry | `sentry_drops`, lines and errors the process could not send; `run_lines_held`, run lines held back by the daily ceiling |
 | Work | the source's figures (next section) |
 
@@ -161,7 +161,9 @@ A TBA limit needs no new indicator: a 429 is already the note `tba-limited`.
 - **It never changes what a run does.** Counting adds to a dictionary of the open run and
   never raises outside a test. A line that cannot be built is printed with its traceback and
   counted in `sentry_drops`; the run, its record and its route's answer are unchanged. That is
-  a designed degradation, on the allowed-fallbacks list.
+  a designed degradation, on the allowed-fallbacks list. Gathering the figures cannot fail a
+  run either: a process figure that cannot be read is left out and named in `unread` (two
+  more entries of the list), and the rest of the figures are the run's own counts.
 - **It never fails or slows a run.** A line Sentry refuses or does not take is printed
   `sentry: not sent: …` and counted, as every report is (F13.4).
 - **It leaves the process before the run returns.** The Sentry library holds log lines and
