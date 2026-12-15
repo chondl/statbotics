@@ -7,13 +7,25 @@ import Head from "next/head";
 import Image from "next/image";
 import Link from "next/link";
 
+import { startErrorReports } from "../api/errorReports";
 import { installIntentReads } from "../api/intentReads";
+import { afterFirstReads } from "../api/storage";
+import { RELEASE_COMMIT } from "../constants";
 import Navbar from "../pagesContent/navbar";
 import "../styles/globals.css";
 
 export default function RootLayout({ Component, pageProps }: AppProps) {
   // Intent reads: a link the visitor is about to follow starts its page's first reads.
   useEffect(() => installIntentReads(), []);
+
+  // The page collector starts once the content is drawn: after the window's load event,
+  // once the page's first reads are done, at the next idle moment (requirements F13.6).
+  useEffect(() => {
+    const start = () => afterFirstReads(startErrorReports);
+    if (document.readyState === "complete") start();
+    else window.addEventListener("load", start, { once: true });
+    return () => window.removeEventListener("load", start);
+  }, []);
 
   return (
     <div>
@@ -65,6 +77,7 @@ export default function RootLayout({ Component, pageProps }: AppProps) {
             >
               <Image src="/wcp.png" alt="WCP" unoptimized fill className="object-contain" />
             </Link>
+            | <span className="text-xs">Release {RELEASE_COMMIT.slice(0, 12)}</span>
           </div>
         </footer>
       </div>

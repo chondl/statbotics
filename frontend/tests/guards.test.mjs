@@ -10,12 +10,13 @@
 // (`window["fe" + "tch"]`), and requests made inside a library. The check at the end of a
 // ship (the browser's own request log, `make ship-check`) is the guard for those.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { noteworthyPath, upcomingPath } from "../src/api/core/serverQuery.ts";
+import { noteworthyPath, readServerAnswer, upcomingPath } from "../src/api/core/serverQuery.ts";
 
 const FRONTEND = fileURLToPath(new URL("..", import.meta.url));
 const SRC = join(FRONTEND, "src");
@@ -99,6 +100,18 @@ const RULES = [
       "pagesContent/event/[event_id]/worker.ts", // the simulation's schedules on GitHub
     ],
   },
+  // The exception to the tenet (requirements F13.6): error reports go to Sentry, robot
+  // photos come from The Blue Alliance, each from one file.
+  {
+    name: "Sentry's address or library",
+    re: /sentry\.io|@sentry\//i,
+    allowed: ["api/errorReports.ts"],
+  },
+  {
+    name: "The Blue Alliance's API address",
+    re: /thebluealliance\.com\/api\b|\/api\/v3\/team\/frc/i,
+    allowed: ["utils.tsx"],
+  },
 ];
 
 function breaches(list) {
@@ -150,6 +163,8 @@ test("the server exceptions are exactly two", () => {
   // Their paths come from the tested builder, which gives none without a filter.
   assert.match(text, /from "\.\/core\/serverQuery"/);
   assert.match(text, /if \(suffix === null\) return \{ status: "missing"/);
+  // Their answers are read by the tested reader (D9).
+  assert.match(text, /return readServerAnswer<T>\(fetch, `\$\{BACKEND_URL\}\$\{suffix\}`, suffix\);/);
 });
 
 test("with no filter set the exceptions have no server path: unfiltered reads go to the prepared files", () => {
@@ -172,9 +187,130 @@ test("with no filter set the exceptions have no server path: unfiltered reads go
   );
 });
 
+test("the server failing on a filtered tab gives the status line with the answer's status", async () => {
+  // D9: the filtered Noteworthy and Upcoming Matches tabs show the status line, never an
+  // empty list, when the server cannot be reached, answers an error or answers unreadably.
+  const answer = (status, json) => async () => ({ ok: status === 200, status, json });
+  const path = "/noteworthy_matches/2026?week=3";
+  const url = `https://api.example/v3/site${path}`;
+  const offline = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  assert.deepEqual(await readServerAnswer(offline, url, path), { status: "missing", path, httpStatus: null });
+  assert.deepEqual(await readServerAnswer(answer(502, async () => ({})), url, path), {
+    status: "missing",
+    path,
+    httpStatus: 502,
+  });
+  const unreadable = answer(200, async () => {
+    throw new SyntaxError("Unexpected token <");
+  });
+  assert.deepEqual(await readServerAnswer(unreadable, url, path), { status: "missing", path, httpStatus: 200 });
+  const asked = [];
+  const good = async (u) => {
+    asked.push(u);
+    return { ok: true, status: 200, json: async () => [{ key: "2026casj_qm1" }] };
+  };
+  assert.deepEqual(await readServerAnswer(good, url, path), { status: "ok", data: [{ key: "2026casj_qm1" }] });
+  assert.deepEqual(asked, [url]);
+});
+
 test("the storage module has no query() and no fallback flag", () => {
   const text = files.find((f) => f.rel === "api/storage.tsx").text;
   assert.doesNotMatch(text, /\bquery\b|checkBucket|BACKEND_URL/);
+});
+
+test("only `errorReports.ts` names Sentry's address; only `utils.tsx` names The Blue Alliance's", () => {
+  const rule = (name) => RULES.filter((r) => r.name === name);
+  const sentry = rule("Sentry's address or library");
+  const tba = rule("The Blue Alliance's API address");
+  assert.equal(sentry.length + tba.length, 2);
+  for (const f of files) {
+    assert.equal(sentry[0].re.test(f.text), f.rel === "api/errorReports.ts", `${f.rel}: Sentry`);
+    assert.equal(tba[0].re.test(f.text), f.rel === "utils.tsx", `${f.rel}: The Blue Alliance's API`);
+  }
+  for (const text of [
+    'import * as S from "@sentry/browser";',
+    'fetch("https://o1.ingest.us.sentry.io/api/7/envelope/")',
+  ]) {
+    assert.notDeepEqual(breaches([{ rel: "components/x.tsx", text }]), [], text);
+  }
+  assert.notDeepEqual(
+    breaches([{ rel: "components/x.tsx", text: 'get("https://www.thebluealliance.com/api/v3/team/frc254/media/2026")' }]),
+    []
+  );
+  // A link to a page of The Blue Alliance is not a read.
+  assert.deepEqual(
+    breaches([{ rel: "components/x.tsx", text: '<a href="https://www.thebluealliance.com/event/2026casj">' }]),
+    []
+  );
+});
+
+const SIX = ["PROD", "BACKEND_URL", "BUCKET_URL", "RELEASE_COMMIT", "SENTRY_DSN", "SENTRY_REPORT_SHARE"];
+const GOOD = {
+  PROD: "True",
+  BACKEND_URL: "https://api.example/v3/site",
+  BUCKET_URL: "https://data.example",
+  RELEASE_COMMIT: "0123456789abcdef0123456789abcdef01234567",
+  SENTRY_DSN: "https://key@o1.ingest.example/7",
+  SENTRY_REPORT_SHARE: "0.25",
+};
+
+// next.config.js loaded as the export loads it (NODE_ENV=production), in its own process.
+function loadConfig(settings) {
+  const env = { PATH: process.env.PATH, NODE_ENV: "production", ...settings };
+  const r = spawnSync(
+    process.execPath,
+    ["-e", 'process.stdout.write(JSON.stringify(require("./next.config.js").env))'],
+    { cwd: FRONTEND, env, encoding: "utf8" }
+  );
+  return { status: r.status, out: r.stdout, err: r.stderr };
+}
+
+test("the export refuses to build without its six settings; `constants.tsx` has no production default", () => {
+  const none = loadConfig({});
+  assert.notEqual(none.status, 0);
+  for (const name of SIX) assert.match(none.err, new RegExp(`missing setting: ${name}\\b`), name);
+  for (const name of SIX) {
+    const { [name]: _, ...rest } = GOOD;
+    const r = loadConfig({ ...rest, [name]: "" });
+    assert.notEqual(r.status, 0, `${name} empty`);
+    assert.match(r.err, new RegExp(`missing setting: ${name}\\b`));
+    assert.doesNotMatch(r.err, new RegExp(`missing setting: (?!${name}\\b)`), `only ${name} named`);
+  }
+  for (const [name, bad] of [
+    ["PROD", "true"],
+    ["RELEASE_COMMIT", "0123456789ab"],
+    ["SENTRY_REPORT_SHARE", "1.5"],
+    ["SENTRY_REPORT_SHARE", "all"],
+  ]) {
+    const r = loadConfig({ ...GOOD, [name]: bad });
+    assert.notEqual(r.status, 0, `${name}=${bad}`);
+    assert.match(r.err, new RegExp(`invalid setting: ${name}\\b`), `${name}=${bad}`);
+  }
+  const ok = loadConfig(GOOD);
+  assert.equal(ok.status, 0, ok.err);
+  assert.deepEqual(JSON.parse(ok.out), GOOD);
+
+  const constants = files.find((f) => f.rel === "constants.tsx").text;
+  assert.doesNotMatch(constants, /process\.env\.\w+\s*(\|\||\?\?|\?)/, "a setting read with a default");
+  for (const name of SIX.filter((n) => n !== "SENTRY_REPORT_SHARE" && n !== "PROD")) {
+    assert.match(constants, new RegExp(`export const ${name} = process\\.env\\.${name};`), name);
+  }
+  assert.match(constants, /export const PROD = process\.env\.PROD === "True";/);
+  assert.match(constants, /export const SENTRY_REPORT_SHARE = Number\(process\.env\.SENTRY_REPORT_SHARE\);/);
+});
+
+test("every page's footer carries the commit", () => {
+  const app = files.find((f) => f.rel === "pages/_app.tsx").text;
+  const footer = /<footer[\s\S]*?<\/footer>/.exec(app)?.[0] ?? "";
+  assert.match(
+    footer,
+    /<span className="text-xs">Release \{RELEASE_COMMIT\.slice\(0, 12\)\}<\/span>\s*<\/div>\s*<\/footer>$/,
+    "the footer ends with the release"
+  );
+  const doc = files.find((f) => f.rel === "pages/_document.tsx").text;
+  assert.match(doc, /<meta name="statbotics-release" content=\{RELEASE_COMMIT\} \/>/);
 });
 
 test("the API page reads no data", () => {

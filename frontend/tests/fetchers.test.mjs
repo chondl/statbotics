@@ -110,6 +110,8 @@ function fakeWorld() {
   const foreign = [];
   // Keys whose answer waits until the test releases it, and keys whose body was read.
   const gates = new Map();
+  // Keys whose next answer is an error status, or a network failure ("network").
+  const failing = new Map();
   const bodies = [];
   let clock = 1_000_000;
   const fetch = async (url, init) => {
@@ -121,6 +123,10 @@ function fakeWorld() {
     const key = u.pathname.slice(1);
     calls.push({ key, init });
     if (gates.has(key)) await gates.get(key);
+    const failure = failing.get(key);
+    failing.delete(key);
+    if (failure === "network") throw new TypeError("Failed to fetch");
+    if (failure) return { ok: false, status: failure, arrayBuffer: async () => new ArrayBuffer(0) };
     const body = objects.get(key);
     if (!body) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
     const ab = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
@@ -164,6 +170,7 @@ function fakeWorld() {
     inflated,
     bodies,
     hold,
+    fail: (key, how) => failing.set(key, how),
     advance: (ms) => {
       clock += ms;
     },
@@ -190,10 +197,46 @@ test("a file that is not in the bucket is missing, never fetched elsewhere", asy
   const w = fakeWorld();
   for (const path of ["event/2027nope", "event/2025nope", "team/1678/2018", "team/4414", "noteworthy_matches/2019x"]) {
     const result = await w.reader.read(path);
-    assert.deepEqual(result, { status: "missing", path }, path);
+    assert.deepEqual(result, { status: "missing", path, httpStatus: 404 }, path);
   }
-  assert.deepEqual(await w.reader.readFixed("home/nothing"), { status: "missing", path: "home/nothing" });
+  assert.deepEqual(await w.reader.readFixed("home/nothing"), {
+    status: "missing",
+    path: "home/nothing",
+    httpStatus: 404,
+  });
   assert.deepEqual(w.foreign, []);
+});
+
+test("a missing file carries the answer's status, none when no answer arrived", async () => {
+  // The status line reports it (requirements F13.6): the file's own answer, the index's
+  // when the index cannot be read, null on a network failure.
+  const w = fakeWorld();
+  const key = (path) => `${w.manifest.blobs[path]}.bin`;
+  w.fail(key("event/2027casj"), 503);
+  assert.deepEqual(await w.reader.read("event/2027casj"), { status: "missing", path: "event/2027casj", httpStatus: 503 });
+  w.fail("live/event/2027casj.bin", "network");
+  assert.deepEqual(await w.reader.readLive("event/2027casj"), {
+    status: "missing",
+    path: "event/2027casj",
+    httpStatus: null,
+  });
+  w.fail("home/live.bin", 500);
+  assert.deepEqual(await w.reader.readFixed("home/live"), { status: "missing", path: "home/live", httpStatus: 500 });
+  // A probe: the live copy is absent and the versioned file's answer is an error.
+  w.fail("live/event/2027casj.bin", 404);
+  w.fail(key("event/2027casj"), 502);
+  const probe = await w.reader.readProbe("event/2027casj");
+  assert.deepEqual(probe.result, { status: "missing", path: "event/2027casj", httpStatus: 502 });
+
+  const fresh = fakeWorld();
+  fresh.fail("manifest.bin", 403);
+  assert.deepEqual(await fresh.reader.read("event/2027casj"), {
+    status: "missing",
+    path: "event/2027casj",
+    httpStatus: 403,
+  });
+  fresh.fail("manifest.bin", "network");
+  assert.deepEqual(await fresh.reader.read("teams/all"), { status: "missing", path: "teams/all", httpStatus: null });
 });
 
 test("a past year resolves by the epoch rule and never reads the index's entries or a part", async () => {
@@ -269,7 +312,11 @@ test("readLive asks with cache no-cache at live/{path}.bin", async () => {
     ["home/live.bin", { cache: "no-cache" }],
   ]);
   // Any answer but 200 is missing; nothing else is asked.
-  assert.deepEqual(await w.reader.readLive("event/2027nope"), { status: "missing", path: "event/2027nope" });
+  assert.deepEqual(await w.reader.readLive("event/2027nope"), {
+    status: "missing",
+    path: "event/2027nope",
+    httpStatus: 404,
+  });
   assert.equal(w.calls.length, 4);
   assert.deepEqual(w.foreign, []);
 });

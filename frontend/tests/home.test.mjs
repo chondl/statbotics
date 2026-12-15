@@ -39,7 +39,7 @@ import {
   toggleTeam,
   writeFollow,
 } from "../src/home/follow.ts";
-import { parseTraceColo, placeOfColo } from "../src/home/trace.ts";
+import { parseTraceColo, placeOfColo, visitorPlaceFrom } from "../src/home/trace.ts";
 
 const fixture = (name) =>
   JSON.parse(readFileSync(new URL(`./fixtures/home/${name}`, import.meta.url), "utf8"));
@@ -126,6 +126,29 @@ test("the approved picture: SunDome followed, then the three nearest San Jose", 
   const rest = p.order.slice(4).map((k) => LISTING.events[k].name);
   assert.deepEqual(rest, rest.slice().sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   assert.equal(p.order.length, 44);
+});
+
+test("a trace or data center table that cannot be read or parsed gives no place, and nothing throws", async () => {
+  // D10: the home page's visitor place is a nicety; without it the page shows no place.
+  const TRACE = "fl=1\nh=statbotics.example\ncolo=SJC\n";
+  const site = (answers) => async (url) => {
+    const a = answers[url];
+    if (a instanceof Error) throw a;
+    return { ok: a.status === 200, text: async () => a.body };
+  };
+  const good = { "/cdn-cgi/trace": { status: 200, body: TRACE }, "/data/colos.json": { status: 200, body: JSON.stringify(colos) } };
+  assert.deepEqual(await visitorPlaceFrom(site(good)), placeOfColo("SJC", colos));
+  const cases = {
+    "trace offline": { ...good, "/cdn-cgi/trace": new TypeError("Failed to fetch") },
+    "table offline": { ...good, "/data/colos.json": new TypeError("Failed to fetch") },
+    "trace refused": { ...good, "/cdn-cgi/trace": { status: 403, body: "" } },
+    "table missing": { ...good, "/data/colos.json": { status: 404, body: "<html>" } },
+    "table unparsable": { ...good, "/data/colos.json": { status: 200, body: "{not json" } },
+    "trace without colo": { ...good, "/cdn-cgi/trace": { status: 200, body: "h=x\n" } },
+  };
+  for (const [name, answers] of Object.entries(cases)) {
+    assert.equal(await visitorPlaceFrom(site(answers)), null, name);
+  }
 });
 
 test("without a place, only follows open", () => {
