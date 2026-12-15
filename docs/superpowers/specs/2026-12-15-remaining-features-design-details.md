@@ -11,19 +11,55 @@ figures marked **believed** were not.
 
 ## Starting point and coordination
 
-- The build branches from `cph-staging` after the no-fallbacks work's third deploy
-  (the "one address" ship) has merged. Its interfaces file gives one owner per file per
-  ship and assigns `frontend/**`, `backend/src/site/{home,noteworthy,match}.py`,
-  `backend/src/google/**`, `backend/src/data/locations/**`,
-  `backend/scripts/make_location_tables.py`, `backend/tests/data/prepared_files.json` and
-  the three `CLAUDE.md` files to its units (seen, section 11 of
-  `docs/superpowers/plans/2026-12-15-no-fallbacks-interfaces.md` in that work's
-  worktree).
-- **`team_to_events`.** No-fallbacks unit U8-C15 deletes this prepared file "when F3.3
-  allows", which can be after the third deploy. Item 3 reads it. The build looks first: if
-  the file is still written, it declares the Events page as its reader, which ends C15's
-  ground for deleting it, and says so in that work's ledger; if it is gone, the build
-  restores it under the same path.
+- The build branches from `cph-staging` as it stands when each unit starts, and rebases
+  before each merge. The no-fallbacks session's answer of Tue 12-15 10:35 PT governs which
+  files may be edited when.
+- **Files to leave alone until that session says its release 2 and release 3 have
+  merged:** `frontend/src/api/core/{store,pageReads,teamYear}.ts`,
+  `frontend/src/api/{earlyReads.ts,matches.tsx,teams.tsx,storage.tsx,errorReports.ts}`,
+  the page shell files its content-drawn signal touches (seen in its branch:
+  `frontend/src/pages/_app.tsx`, `pages/event/[event_id].tsx`, `pages/match/[match_id].tsx`,
+  `pagesContent/matches/{noteworthy,tabs,upcoming}.tsx`, `pagesContent/shared/tabs.tsx`,
+  `pagesContent/home/main.tsx`), `frontend/tests/*` it changes, the rig's
+  `check_prepared.py`, `sentry_setup.py`, `Makefile` and `DEPLOY.md`,
+  `backend/src/failures/*`, `backend/main.py`, the three `CLAUDE.md` files and
+  `backend/tests/data/allowed_fallbacks.json` with the guards' pinned size.
+- **What can start before then:** item 1 (`team/overview.tsx`, `utils.tsx`), item 2 (the
+  Teams tables), leftovers 5.1, 5.3, 5.4 and 5.7, the Records pipeline (new modules; its
+  lines in `backend/src/google/storage.py` and `backend/src/site/noteworthy.py`, which
+  release 1 has finished with) and the Records pages (new files). **What follows release 2
+  and 3:** item 3, R4.8 and R4.8a (the Noteworthy tab's removal and the Matches page),
+  leftovers 5.2, 5.5, 5.6 and 5.8 where they touch a named file, item 6, and every edit to
+  the instruction files and the allowed-fallbacks list.
+- **Deploy turns.** Before merging to `cph-staging`: message that session "about to merge
+  and ship <what>", wait for its "clear", and after `ship: ok` message "shipped <what>". No
+  merge while the other is between its merge and `ship: ok`.
+- **`team_to_events`.** Kept. No-fallbacks unit U8-C15 is on hold and is withdrawn by the
+  owner's approval of this design. The build changes requirement F3.3 in
+  `2026-12-11-no-fallbacks-design-requirements.md` and the C15 row of that design's
+  details to say the file has a reader, in the change that makes the Events page read it,
+  and declares the Events page as its reader in `prepared_files.json`.
+- **What the no-fallbacks releases require of a new page or prepared file** (from that
+  session, Tue 12-15; the build re-reads root and backend `CLAUDE.md` for the final
+  wording):
+  - A live season's season-wide file carries its `unsettled` windows, holding only the
+    events that can change that file; after release 2 a page treats such a file without
+    windows as missing and check-prepared fails on it. This applies to the current
+    season's four record files, `records/all/teams` and `team_to_events`; a past season's
+    record files are settled.
+  - A per-team or per-event prepared file needs `for_each` in the declared list. None of
+    this design's files is per team or per event.
+  - Pipeline work runs inside the failure record's run and declares its work figures
+    (`backend/src/failures/figures.py`); the filling of past seasons' record files is such
+    work and, if it is a new source, needs a row in `sources.json`.
+  - A status line goes through `DataStatus`, so it is reported. A new page gives the
+    content-drawn signal that release 2 introduces; its final form comes from that session
+    when release 2 is built.
+  - Off-season events never affect statistics, the owner's rule of Tue 12-15, which R4.0
+    already states for the boards.
+  - The measurement of the server's answer times
+    (`docs/superpowers/research/2026-12-15-api-latency/api-latency.md`, on that session's
+    branch) is read before anything about the filtered match boards is built; R4.4a stands.
 - Line numbers and file names in this file are as of commit `14257a2`. No-fallbacks will
   have moved them; the build's first step re-reads each named file.
 - Every new catch, default, retry, skip or second address is either absent or one of the

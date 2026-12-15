@@ -45,19 +45,37 @@ service: error reports to Sentry, and a team's robot photo from The Blue Allianc
 ## What you need to do
 
 1. **Approve this design.** Approval keeps the four degradations under
-   [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep).
+   [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep), and
+   confirms one change to the no-fallbacks design: the list of each team's events is kept
+   ([When it is built](#when-it-is-built)).
 
 Nothing else. No new account, secret or paid service is involved. The agent that runs the
 build does the deploys, the filling of past seasons' record files and the checks.
 
 ## When it is built
 
-**The build starts after the no-fallbacks work has made its third deploy.** That work owns
-every file under `frontend/` and most of the pipeline's files through its three deploys, so
-building this beside it would put two sessions in the same files. Until then this work
-changes only its own documents, on its own branch (`spec/remaining-features`) in its own
-worktree. The build then works under the fallback rule, the allowed-fallbacks list and the
-review question.
+**The build does not wait for the no-fallbacks work to finish.** That work's third deploy is
+not scheduled and nothing of it is built. What the two efforts must avoid is editing the
+same files at the same moment and deploying at the same moment. The session doing the
+no-fallbacks work agreed the following on Tue 12-15:
+
+- **Files.** It is making two more small releases, which change the site's core reading
+  code and the three instruction files. This work leaves the files it named alone until
+  it says each release has merged. Items 1 and 2, most of the leftovers, and the Records
+  pipeline and pages (new files) do not touch them and can start at once; the Events
+  order, the removal of the Noteworthy tab and the head starts do, and follow those two
+  releases.
+- **Deploys.** Nothing stops two sessions deploying at once, so they take turns by
+  message: one announces a merge, waits for the other's "clear", and reports when its
+  deploy has finished.
+- **The list of each team's events.** The no-fallbacks design deletes this file because no
+  page read it. The Events order reads it, so it is kept, and the no-fallbacks work has
+  put its deletion on hold. **This changes the no-fallbacks design you approved**
+  (its requirement F3.3); approving this design confirms the change.
+
+The build works under the fallback rule, the allowed-fallbacks list and the review
+question, and under what the no-fallbacks releases have added since for any new page or
+file; those are listed in the details.
 
 The six items can go out in separate deploys, with one order to keep: leftover 5.3
 (event coordinates) goes out before or with item 3.
@@ -468,7 +486,7 @@ in the Records edge table, the Matches page's box and its "No matches fit these 
 | Teams page | Tables start at 10 rows | Tables start at 50 rows |
 | Events page, Summary tab, current season | Order by state of play, strength and date | Follows and distance first, per the table in section 3; cards carry "Following" or "Near you" |
 | Current season's events file | No coordinates | Each event's coordinates |
-| The list of each team's events | Written; read by no page; due to be deleted by the no-fallbacks work | Kept; read by the Events page for a reader who follows a team |
+| The list of each team's events | Written; read by no page; due to be deleted by the no-fallbacks work (its requirement F3.3) | Kept; read by the Events page for a reader who follows a team; F3.3 and its unit C15 are withdrawn |
 | The reader's place | Looked up on every home page load; never kept | Kept in the browser until the tab is closed |
 | Prepared files | No record files | The record files in [the details](2026-12-15-remaining-features-design-details.md#new-entities-and-identifiers) |
 | Noteworthy file | Read by the Noteworthy tab | Read by no page, and deleted once pages from before the deploy have aged out |
