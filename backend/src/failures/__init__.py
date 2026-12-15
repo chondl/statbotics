@@ -49,6 +49,76 @@ KINDS_NOTE = (
     "evidence-refused",
 )
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
+
+# A failure's Sentry title (the report rule, DEPLOY.md "What a report says"):
+# what happened, to what, and where, as "<head>: <what> (<source>)". Per
+# kind: the head, the rest with a subject ({} is the subject in words) and
+# the rest without one.
+TITLES = {
+    "read-failed": ("Update stopped", "could not read {}", "could not read a file"),
+    "write-failed": ("Update stopped", "could not write {}", "could not write a file"),
+    "render-failed": ("File not rebuilt", "could not build {}", "could not build a file"),
+    "snapshot-unreadable": (
+        "Snapshot unreadable",
+        "could not read the snapshot of {}",
+        "could not read a snapshot",
+    ),
+    "live-copy-behind": (
+        "Live copies behind",
+        "they have differed from the index for over 15 minutes",
+        "they have differed from the index for over 15 minutes",
+    ),
+    "health-check-failed": ("Health check failed", "{}", "a check failed"),
+    "tba-rejected": ("TBA refused the mirror's key", "reading {}", "reading TBA"),
+    "tba-unreadable": ("TBA answer not readable", "{}", "an answer"),
+    "run-failed": ("Update stopped", "an error no code caught, {}", "an error no code caught"),
+}
+# The first thing to do, where it is known: the report's second line.
+FIRST_STEPS = {"health-check-failed": "First step: run `make health-check-live`."}
+FAILURE_CHECK_FIRST_STEP = "First step: run `make failure-check`."
+
+
+def _in_words(subject: str) -> str:
+    """A subject as a title says it: a season, an event, or a file's path."""
+    if re.fullmatch(r"\d{4}", subject):
+        return f"season {subject}"
+    if re.fullmatch(r"\d{4}[a-z0-9]+", subject):
+        return f"event {subject}"
+    return subject
+
+
+def title(source: str, kind: str, subject: Optional[str]) -> str:
+    """A failure's Sentry title, e.g. ``Update stopped: could not write
+    manifest.json (cycle-current)``."""
+    head, with_subject, without = TITLES[kind]
+    what = without if subject is None else with_subject.format(_in_words(subject))
+    return f"{head}: {what} ({source})"
+
+
+def _duration(minutes: int) -> str:
+    return f"{minutes // 60} h" if minutes % 60 == 0 else f"{minutes} min"
+
+
+def check_title(item: "Item") -> str:
+    """The Sentry title of an item the failure check finds newly failing."""
+    src = SOURCES.get(item.source)
+    if item.reason == "late" and src is not None:
+        late = src.late
+        if late["rule"] == "change-seen":
+            return (
+                f"Cycle late: {item.source} has not finished "
+                f"{_duration(late['minutes'])} after a change at TBA was seen"
+            )
+        return f"Job late: {item.source} has not finished for {_duration(late['minutes'])}"
+    if item.reason == "not-finished" and src is not None:
+        return (
+            f"Run not finished: {item.source} started and has not finished "
+            f"within {_duration(src.late['minutes'])}"
+        )
+    if item.reason == "failed" and item.kind is not None:
+        return f"Failure check failing: {title(item.source, item.kind, item.subject)}"
+    key = {"_started": STARTED_KEY, "pause": PAUSE_KEY}.get(item.source, _key(item.source))
+    return f"Failure record unreadable: {key}"
 SUBJECT_PATTERNS = (r"\d{4}", r"\d{4}[a-z0-9]+", r"[a-z_]+(/[A-Za-z0-9_.=\-]+)*")
 
 SCHEMA = 1
@@ -466,7 +536,7 @@ class Run:
             if len(group["sample"]) < GROUP_SAMPLE:
                 group["sample"].append(subject)
             return
-        self._error(exc, message, kind, subject)
+        self._error(exc, title(self.source, kind, subject), kind, subject)
 
     def _limit(self) -> bool:
         """Whether this run has sent its SENTRY_ERRORS_PER_RUN errors; one
@@ -482,16 +552,31 @@ class Run:
     def _error(
         self,
         exc: Optional[BaseException],
-        message: str,
+        text: str,
         kind: str,
         subject: Optional[str],
         extra: Optional[Dict[str, Any]] = None,
+        fault: str = "",
     ) -> None:
-        """A Sentry error, or past the run's limit a log line."""
+        """A Sentry error titled ``text``, or past the run's limit a log line
+        (whose text stays ``source: kind subject``). Without an error, the
+        fingerprint names the fault: the source, the kind, and the subject or
+        the grouped fault."""
         if self._limit():
+            message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
             sentry.log(message, source=self.source, kind=kind, subject=subject)
             return
-        sentry.error(exc, message, source=self.source, kind=kind, subject=subject, extra=extra)
+        sentry.error(
+            exc,
+            text,
+            part="pipeline",
+            source=self.source,
+            kind=kind,
+            subject=subject,
+            extra=extra,
+            fingerprint=None if exc is not None else ["pipeline", self.source, kind, subject or fault],
+            first_step=FIRST_STEPS.get(kind),
+        )
 
     def _send_held(self) -> None:
         """At the run's end: one error per group of failures, then, when the
@@ -500,16 +585,24 @@ class Run:
         for (kind, fault), group in groups.items():
             count, sample = group["count"], group["sample"]
             subject = sample[0] if count == 1 else None
-            message = f"{self.source}: {kind} " + (
-                str(sample[0]) if count == 1 else f"x{count} ({fault}): {', '.join(map(str, sample))}"
+            if count == 1:
+                text = title(self.source, kind, subject)
+            else:
+                head, with_subject, _ = TITLES[kind]
+                files = f"{count} files, {sample[0]} among them"
+                text = f"{head}: {with_subject.format(files)} ({self.source})"
+            self._error(
+                group["exc"], text, kind, subject, extra={"count": count, "sample": sample}, fault=fault
             )
-            self._error(group["exc"], message, kind, subject, extra={"count": count, "sample": sample})
         if self._errors_held:
             held, self._errors_held = self._errors_held, 0
             sentry.error(
                 None,
-                f"{self.source}: {held} more errors not sent (SENTRY_ERRORS_PER_RUN); see the log lines",
+                f"Errors held back: {held} more from {self.source} not sent "
+                "(SENTRY_ERRORS_PER_RUN); see the log lines",
+                part="pipeline",
                 source=self.source,
+                fingerprint=["pipeline", self.source, "held-back"],
             )
 
     def fail(self, kind: str, subject: Optional[str] = None) -> None:
@@ -551,7 +644,14 @@ class Run:
             message = f"{self.source}: run-failed" + ("" if subject is None else f" {subject}")
             sentry.log(f"{message}: {type(exc).__name__}", source=self.source, kind="run-failed", subject=subject)
             return
-        sentry.route_error(exc, source=self.source, kind="run-failed", subject=subject)
+        sentry.route_error(
+            exc,
+            title=title(self.source, "run-failed", subject),
+            part="pipeline",
+            source=self.source,
+            kind="run-failed",
+            subject=subject,
+        )
 
     def _apply_start(self, current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         obj = current or _blank(self.source)
@@ -631,7 +731,15 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
             # to it.
             traceback.print_exc()
             r._send_held()
-            sentry.route_error(exc, source=source, kind="run-failed", subject=r._escaped_subject())
+            subject = r._escaped_subject()
+            sentry.route_error(
+                exc,
+                title=title(source, "run-failed", subject),
+                part="pipeline",
+                source=source,
+                kind="run-failed",
+                subject=subject,
+            )
             raise exc from record_error
         raise
     _local.run = None
@@ -799,10 +907,15 @@ def alert(v: Verdict) -> None:
         i = items[k]
         sentry.error(
             None,
-            f"failure check: {i.source} {i.reason}",
+            check_title(i),
+            part="pipeline",
             source=i.source,
             kind=i.kind,
             subject=i.subject,
+            # One issue per source and reason, as the alert itself is sent.
+            fingerprint=["failure-check", i.source, i.reason],
+            first_step=FAILURE_CHECK_FIRST_STEP,
+            tags={"reason": i.reason},
         )
 
 

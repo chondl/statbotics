@@ -44,10 +44,20 @@ function parseEnvelope(body) {
 
 // One page load: a collector with its own global object (window), sharing `storage` and
 // `clock` with other page loads of the same browser.
-function pageLoad({ storage = memoryStorage(), clock = { t: T }, share = 1, draws = [0.5], dsn = DSN } = {}) {
+function pageLoad({
+  storage = memoryStorage(),
+  clock = { t: T },
+  share = 1,
+  draws = [0.5],
+  dsn = DSN,
+  page = "/team/254",
+} = {}) {
   const envelopes = [];
   const global = {};
   const counts = { loads: 0, draws: 0 };
+  // The window's pagehide and pageshow listeners; the test fires them.
+  const listeners = {};
+  const fire = (type, event = {}) => (listeners[type] ?? []).forEach((fn) => fn(event));
   const transport = (options) =>
     Sentry.createTransport(options, async (req) => {
       envelopes.push(...parseEnvelope(req.body));
@@ -63,6 +73,8 @@ function pageLoad({ storage = memoryStorage(), clock = { t: T }, share = 1, draw
     now: () => clock.t,
     random: () => draws[Math.min(counts.draws++, draws.length - 1)],
     global,
+    page: () => page,
+    listen: (type, fn) => (listeners[type] ??= []).push(fn),
     transport,
   });
   async function events() {
@@ -70,8 +82,10 @@ function pageLoad({ storage = memoryStorage(), clock = { t: T }, share = 1, draw
     await Sentry.close(2000);
     return envelopes.filter((e) => e.type === "event").map((e) => e.payload);
   }
-  return { reports, global, storage, clock, counts, events };
+  return { reports, global, storage, clock, counts, events, fire };
 }
+
+const FIRST_STEP = "First step: open the page; run `make check-prepared`.";
 
 test("an uncaught error and a status line each make one report, with the path and status", async () => {
   const p = pageLoad();
@@ -84,22 +98,90 @@ test("an uncaught error and a status line each make one report, with the path an
   p.reports.reportStatusLine("event/2027aaa", null);
   const events = await p.events();
   assert.equal(events.length, 4);
-  const errors = events.filter((e) => !e.message).map((e) => e.exception.values[0].value);
-  assert.deepEqual(errors.sort(), ["boom after drawn", "boom before drawn"]);
+  const errors = events.filter((e) => !e.message);
+  assert.deepEqual(errors.map((e) => e.exception.values[0].value).sort(), ["boom after drawn", "boom before drawn"]);
+  for (const e of errors) {
+    assert.deepEqual(e.tags, { part: "pages", kind: "uncaught-error", page: "/team/254" });
+  }
   const lines = events.filter((e) => e.message);
   assert.deepEqual(
     lines.map((e) => [e.message, e.level, e.tags, e.fingerprint]),
     [
-      ["status line: team/254", "error", { path: "team/254", status: "404" }, ["status-line", "team/254", "404"]],
       [
-        "status line: event/2027aaa",
+        `Page could not load its data: team/254 answered 404\n${FIRST_STEP}`,
         "error",
-        { path: "event/2027aaa", status: "network" },
+        { part: "pages", kind: "status-line", subject: "team/254", status: "404", page: "/team/254" },
+        ["status-line", "team/254", "404"],
+      ],
+      [
+        `Page could not load its data: event/2027aaa got no answer\n${FIRST_STEP}`,
+        "error",
+        { part: "pages", kind: "status-line", subject: "event/2027aaa", status: "network", page: "/team/254" },
         ["status-line", "event/2027aaa", "network"],
       ],
     ]
   );
   for (const e of events) assert.equal(e.release, RELEASE);
+});
+
+test("a status line is titled by its message: no stack trace is attached to it", async () => {
+  // Sentry titles an event that has an exception by that exception, and one whose exception
+  // is synthetic by its top frame's function: Sentry's library 11 attaches a synthetic stack
+  // to a message by default, and the first report's issue was titled `send`. With no
+  // exception and no logentry, Sentry titles the issue by the message's first line.
+  const p = pageLoad();
+  await p.reports.start();
+  p.reports.reportStatusLine("event/2018casj", 404);
+  p.global.__statbotics_errors.push("a rejection's reason, not an Error");
+  const [line, reason] = await p.events();
+  assert.equal(line.exception, undefined);
+  assert.equal(line.logentry, undefined);
+  assert.equal(line.message.split("\n")[0], "Page could not load its data: event/2018casj answered 404");
+  // An uncaught value with no stack of its own gets none from the collector either.
+  assert.equal(reason.exception.values[0].stacktrace, undefined);
+  // A real error keeps its own stack trace.
+  const q = pageLoad();
+  await q.reports.start();
+  q.global.__statbotics_errors.push(new TypeError("real"));
+  const [real] = await q.events();
+  assert.ok(real.exception.values[0].stacktrace.frames.length > 0);
+});
+
+test("a read the browser abandoned as the page unloads is not reported", async () => {
+  // Leaving a page (a link that loads a new document, a reload, closing the tab) makes the
+  // browser cancel the page's fetches; the reader sees a rejected fetch, as for no answer.
+  const p = pageLoad();
+  await p.reports.start();
+  p.fire("pagehide", { persisted: false });
+  p.reports.reportStatusLine("team/254", null);
+  // An answer that did arrive is still reported.
+  p.reports.reportStatusLine("team/255", 404);
+  // A page kept by the browser and shown again reports as before.
+  p.fire("pageshow", { persisted: true });
+  p.reports.reportStatusLine("team/256", null);
+  assert.deepEqual(
+    (await p.events()).map((e) => [e.tags.subject, e.tags.status]),
+    [
+      ["team/255", "404"],
+      ["team/256", "network"],
+    ]
+  );
+});
+
+test("the page is sent with its query string and without its fragment; the fingerprint leaves both out", async () => {
+  // A query string names the kind of data shown (a season, a filter) and carries nothing
+  // personal (owner, Tue 12-15); a fragment is the visitor's place on the page.
+  const p = pageLoad({ page: "/teams?year=2026&state=CA#top" });
+  await p.reports.start();
+  p.reports.reportStatusLine("teams/all", 404);
+  p.global.__statbotics_errors.push(new Error("x"));
+  const events = await p.events();
+  assert.deepEqual(
+    events.map((e) => e.tags.page),
+    ["/teams?year=2026&state=CA", "/teams?year=2026&state=CA"]
+  );
+  assert.deepEqual(events[0].fingerprint, ["status-line", "teams/all", "404"]);
+  assert.doesNotMatch(JSON.stringify(events), /#top/);
 });
 
 test("a second identical error the same day sends nothing; a sixth report in one page load sends nothing", async () => {
@@ -133,7 +215,7 @@ test("a second identical error the same day sends nothing; a sixth report in one
   await busy.reports.start();
   for (const n of [1, 2, 3, 4, 5, 6]) busy.reports.reportStatusLine(`team/${n}`, 404);
   assert.deepEqual(
-    (await busy.events()).map((e) => e.tags.path),
+    (await busy.events()).map((e) => e.tags.subject),
     ["team/1", "team/2", "team/3", "team/4", "team/5"]
   );
 });
@@ -173,7 +255,7 @@ test("a report carries no cookie", async () => {
     scope.addEventProcessor((event) => ({
       ...event,
       request: {
-        url: "https://statbotics.example/teams?state=CA",
+        url: "https://statbotics.example/teams?state=CA#top",
         headers: { Cookie: "session=secret", "User-Agent": "Browser/1.0" },
         cookies: { session: "secret" },
         query_string: "state=CA",
@@ -184,8 +266,9 @@ test("a report carries no cookie", async () => {
   const [event] = await p.events();
   assert.ok(event, "the report was sent");
   assert.equal(event.user, undefined);
-  assert.deepEqual(event.request, { url: "https://statbotics.example/teams" });
-  assert.doesNotMatch(JSON.stringify(event), /secret|203\.0\.113\.9|visitor-1|state=CA/);
+  // The address keeps its query string (no personal data in it) and loses its fragment.
+  assert.deepEqual(event.request, { url: "https://statbotics.example/teams?state=CA" });
+  assert.doesNotMatch(JSON.stringify(event), /secret|203\.0\.113\.9|visitor-1|User-Agent|#top/);
 });
 
 test("with storage blocked, reports are capped per page load and nothing throws", async () => {
@@ -197,7 +280,7 @@ test("with storage blocked, reports are capped per page load and nothing throws"
   for (const n of [4, 5, 6]) p.reports.reportStatusLine(`team/${n}`, 404);
   const events = await p.events();
   assert.equal(events.length, 5);
-  assert.equal(events.filter((e) => e.tags?.path === "team/1").length, 1, "once per page load");
+  assert.equal(events.filter((e) => e.tags?.subject === "team/1").length, 1, "once per page load");
   assert.equal(p.counts.draws, 1);
 
   // Storage that is absent entirely, and a page load that draws outside the share.
@@ -221,8 +304,8 @@ test("an error a part of the page caught is reported once a day, kept until the 
   p.reports.reportCaughtError(new TypeError("a card could not be drawn"));
   const events = await p.events();
   assert.deepEqual(
-    events.map((e) => e.exception.values[0].value),
-    ["a card could not be drawn"]
+    events.map((e) => [e.exception.values[0].value, e.tags]),
+    [["a card could not be drawn", { part: "pages", kind: "caught-error", page: "/team/254" }]]
   );
 });
 
@@ -233,9 +316,9 @@ test("an error with no prototype kept before the start loses none of the reports
   p.reports.reportStatusLine("team/254", 404);
   await p.reports.start();
   const events = await p.events();
-  const messages = events.map((e) => e.message ?? e.exception?.values?.[0]?.value);
+  const messages = events.map((e) => e.message?.split("\n")[0] ?? e.exception?.values?.[0]?.value);
   assert.ok(messages.includes("the one after"), JSON.stringify(messages));
-  assert.ok(messages.includes("status line: team/254"), JSON.stringify(messages));
+  assert.ok(messages.includes("Page could not load its data: team/254 answered 404"), JSON.stringify(messages));
 });
 
 test("the keeper script is at most 400 bytes", () => {

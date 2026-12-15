@@ -109,9 +109,26 @@ page's head (`_document.tsx`) that pushes uncaught errors to `window.__statbotic
 (`afterFirstReads` in `storage.tsx`), at an idle moment; only then is Sentry's library loaded,
 as a chunk of the site. Limits: a browser reports when its draw (kept in localStorage) is
 below `SENTRY_REPORT_SHARE`; one report per distinct error per UTC day; at most 5 per page
-load. No visitor, cookie, header or query string is sent. With `SENTRY_DSN` empty (a local
-build) nothing is loaded or sent. The page suite's fake Sentry (`tests/pages/fakeSentry.mjs`,
-port 6245) receives the test export's reports.
+load. No visitor, cookie or header is sent; the page goes by its path and query string (the
+site's query strings name the data shown and carry nothing personal), never its fragment.
+With `SENTRY_DSN` empty (a local build) nothing is loaded or sent. The page suite's fake
+Sentry (`tests/pages/fakeSentry.mjs`, port 6245) receives the test export's reports.
+
+What a report says follows the report rule
+([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)),
+so that Sentry's mail alone says what went wrong and where:
+
+| Report | Title (the issue's) | Tags | Fingerprint |
+|---|---|---|---|
+| status line | `Page could not load its data: event/2018casj answered 404` (`got no answer` for `network`); the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`) | `["status-line", subject, status]`: the page is left out, so one missing file stays one issue whatever page or query string shows it |
+| error not caught, or caught by `Contain` | the error's type and message, with its own stack trace | `part` `pages`, `kind` `uncaught-error` or `caught-error`, `page` | Sentry's own |
+
+Sentry's library 11 attaches a synthetic stack trace to every message by default, and
+Sentry then titles the issue by the stack's top function (the first status-line issue was
+titled `send`): the collector sets `attachStacktrace: false`. A read the browser abandoned
+because the page was being left (the browser cancels the page's fetches after `pagehide`,
+and the reader sees a rejected fetch as no answer, `network`) is not reported; a page the
+browser keeps and shows again (`pageshow`) reports as before.
 
 ## Data Flow
 

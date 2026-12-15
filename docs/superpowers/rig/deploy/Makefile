@@ -219,7 +219,8 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # THE deploy path (interfaces 7.2, DEPLOY.md §1). One recipe; its whole output
 # goes to a new ship log, ship-logs/<UTC time>-<commit 12>.log. Each step runs
 # inside `sentry_report.py run`, which sends a failed step's last lines to
-# Sentry and keeps its exit code (a report Sentry refuses is printed only).
+# Sentry, titled `Deploy failed at <step> (release <commit 12>)` with the ship
+# log's name, and keeps its exit code (a report Sentry refuses is printed only).
 #
 # First part, which stops at the first failed step: settings-check (the live
 # service holds every setting it must; read-only), build-api, export-site,
@@ -246,7 +247,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	{ \
 	  echo "ship: release $(RELEASE), started $$start_iso, log $$log"; \
 	  failed=""; \
-	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n -- "$$@" || failed="$$failed $$n"; }; \
+	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n --log "$$log" -- "$$@" || failed="$$failed $$n"; }; \
 	  first() { [ -z "$$failed" ] && step "$$@"; }; \
 	  first settings-check $(SETTINGS_CHECK); \
 	  first build-api $(BUILD_API_CMD); \

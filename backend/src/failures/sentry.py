@@ -18,7 +18,7 @@ import re
 import sys
 import threading
 import traceback
-from typing import Any, Callable, Dict, Optional, Tuple, cast
+from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 from urllib.parse import urlsplit
 
 import sentry_sdk
@@ -160,21 +160,41 @@ def _tags(source: Optional[str], kind: Optional[str], subject: Optional[str]) ->
 
 def error(
     exc: Optional[BaseException],
-    message: str,
+    title: str,
     *,
+    part: str,
     source: Optional[str] = None,
     kind: Optional[str] = None,
     subject: Optional[str] = None,
     extra: Optional[Dict[str, Any]] = None,
+    fingerprint: Optional[List[str]] = None,
+    first_step: Optional[str] = None,
+    tags: Optional[Dict[str, str]] = None,
 ) -> None:
-    """One Sentry error with the traceback of ``exc`` when given; ``extra``
-    (counts, subjects, never error text) goes with it."""
+    """One Sentry error, titled by the report rule (DEPLOY.md, "What a report
+    says"): ``title`` says in plain words what happened, to what, and the
+    cause where known; ``first_step``, when one is known, is the message's
+    second line. ``extra`` (counts, subjects, never error text) goes with it.
+
+    With ``exc``, the event carries its traceback and Sentry groups it by that
+    stack trace and the error's type, as before; Sentry titles such an issue
+    ``<type>: <value>``, so the title is put at the head of the error's value
+    (a value does not take part in grouping when a stack trace does). Without
+    ``exc``, Sentry would group by the message's text, so the caller gives a
+    ``fingerprint`` that names the fault and no title wording."""
     event: Dict[str, Any] = {"level": "error"}
     if exc is not None:
         event = dict(event_from_exception(exc, _OPTIONS)[0])
-    event["message"] = message
+        main = event["exception"]["values"][-1]
+        text = main.get("value")
+        main["value"] = f"{title} — {text}" if text else title
+    elif fingerprint is None:
+        raise ValueError("a report with no error names its fault by a fingerprint")
+    if fingerprint is not None:
+        event["fingerprint"] = fingerprint
+    event["message"] = title if first_step is None else f"{title}\n{first_step}"
     event["release"] = settings.required("RELEASE_COMMIT")
-    event["tags"] = _tags(source, kind, subject)
+    event["tags"] = {"part": part, **_tags(source, kind, subject), **(tags or {})}
     if extra is not None:
         event["extra"] = extra
     _send(before_send(event))
@@ -233,14 +253,16 @@ def mark_reported(exc: BaseException) -> None:
 def route_error(
     exc: BaseException,
     *,
+    title: str,
+    part: str,
     source: Optional[str] = None,
     kind: Optional[str] = None,
     subject: Optional[str] = None,
 ) -> None:
-    """An error no code caught: a Sentry error up to SENTRY_ERRORS_PER_DAY a
-    day for each distinct (type, top frame) in this process, then a log line.
-    An exception already reported (a run's, re-raised through its route) is
-    not reported again."""
+    """An error no code caught: a Sentry error titled ``title`` up to
+    SENTRY_ERRORS_PER_DAY a day for each distinct (type, top frame) in this
+    process, then a log line. An exception already reported (a run's,
+    re-raised through its route) is not reported again."""
     if getattr(exc, _REPORTED, False):
         return
     setattr(exc, _REPORTED, True)
@@ -254,7 +276,7 @@ def route_error(
         _ROUTE_COUNTS[key] = n
     message = f"{name}: {exc}"
     if n <= int(settings.tunable("SENTRY_ERRORS_PER_DAY")):
-        error(exc, message, source=source, kind=kind, subject=subject)
+        error(exc, title, part=part, source=source, kind=kind, subject=subject)
     else:
         log(message, source=source, kind=kind, subject=subject)
 
@@ -264,7 +286,15 @@ def main(argv: Tuple[str, ...]) -> int:
         # The test's job is to prove delivery: a send dropped or refused fails it.
         init()
         before = DROPS
-        error(None, "server test error")
+        release = settings.required("RELEASE_COMMIT")
+        error(
+            None,
+            f"Test report from the server (release {release[:12]})",
+            part="server",
+            kind="test",
+            # One issue for every test report, whatever its release.
+            fingerprint=["server test error"],
+        )
         sentry_sdk.flush()
         return 0 if DROPS == before else 1
     print("usage: python -m src.failures.sentry --test")
