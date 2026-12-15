@@ -472,14 +472,19 @@ requirements below are shaped by that.
     checklist gains reading the month's Sentry use at every ship; the operator lowers the
     share when it runs high.
 
-  A report is a request from a page to a third party, so the tenet "pages read only static
-  files" gains this exception, exactly:
+  A report is a request from a page to a third party, as is a team's robot photo, which the
+  team and match pages fetch from The Blue Alliance (`/team/frc{n}/media/{year}`, with The
+  Blue Alliance's public key written in `frontend/src/constants.tsx`) and then load from the
+  image host the answer names. So the tenet "pages read only static files" gains this
+  exception, exactly:
 
-  > **A page may send error reports to Sentry. It sends nothing else to any outside
+  > **A page may send error reports to Sentry, and may fetch a team's robot photo from The
+  > Blue Alliance and the image host it names. It sends nothing else to any outside
   > service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
-  > does; it reads no data from Sentry, and before the page's content is drawn it does nothing
-  > but keep an error for later. A frontend test (`frontend/tests/guards.test.mjs`) keeps it
-  > the only one.
+  > sends error reports; it reads no data from Sentry, and before the page's content is drawn
+  > it does nothing but keep an error for later. The robot photo helper (`frontend/src/utils.tsx`)
+  > is the only code that reads from The Blue Alliance. A frontend test
+  > (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
   Ad blockers commonly block Sentry's address, and the usual way round them is a Worker of
   one's own, which the tenet forbids. So reports arrive from some visitors, not all. That is
@@ -627,7 +632,8 @@ listens never serves is Cloud Run's documented behaviour, believed; F5.2's conta
 the exit, and if the belief were wrong F5.3 still stops the roll. **F5.5** The TBA key in the
 backend's source leaves it and is treated as public:
 it is not the key the server uses (compared by digest on Mon 12-14, neither printed), so no
-new key is needed.
+new key is needed. The same public key stays in `frontend/src/constants.tsx`, where the robot
+photo helper uses it (F13.6).
 
 ### F6. Every read of a prepared file ends in data or the status line (P4)
 
@@ -736,7 +742,7 @@ mechanical; rules follow.
 **Principles.** Conforms: "production == branch history, always", now with each release's
 commit recorded (F12). Made stricter: the tenet "pages read only static files" (F6, F7).
 Amended in the same change, in the files that state them: the tenet gains its exception for
-error reports (F13.6); the tenet's paragraph "The guards:" (the allowed-fallbacks list, the
+error reports and the robot photo (F13.6); the tenet's paragraph "The guards:" (the allowed-fallbacks list, the
 completeness check); "`make ship-check` runs after it" (the checks run inside `make ship`,
 F4.4); the way back (retired, F3); plan D22, narrowed to events (F7.1); the working style (G4,
 and the rule that whoever merges ships at once).
@@ -770,7 +776,8 @@ Each ship is a plain `make ship` with the checklist of `DEPLOY.md` §2.
    F9, F11.2, F12, F13, round 1 of G1's classification, G2 except its rehearsal cases, and G3 to G5. Then the coordinator creates the uptime monitor (F13.10) and
    sends one test error from the server, the rig, a page and the proxy Worker and reads each
    back from Sentry.
-3. The failing ship, once the record has seen one run of each scheduled source, makes a
+3. The failing ship, once the record has seen one run of each scheduled source (a run the
+   coordinator starts by hand counts), makes a
    cycle stop on a failed store and removes the way back's code: F1, F3.1 (smoke
    and verify included), F3.6's switch, F5.6's backend parts, F6, F8.1, F8.3, F10, G2's
    rehearsal cases, round 2.
@@ -836,7 +843,8 @@ Five things come back to the owner only if something turns out other than expect
 - **Security:** no Worker is added. A page gains one kind of request, an error report to
   Sentry, which carries no cookie and no identifier; Sentry sees the visitor's network address
   as any server does, and each project is set not to store it (F13.10). No key reaches Sentry (F13.3).
-  The TBA key leaves the source (F5.5); a page's commit is public, as the repository is. The
+  The key in the backend's source leaves it (F5.5); the frontend's is The Blue Alliance's
+  public key for the robot photo and stays; a page's commit is public, as the repository is. The
   `/v3/data` routes are public today, and the failure check joins them. The failure record and
   the evidence objects are created in the private bucket, and the build archive moves there
   out of Google's publicly readable bucket.
