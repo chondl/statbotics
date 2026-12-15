@@ -1,0 +1,26 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": [
+   {
+    "custom_metadata": {},
+    "etag": "e50c056e1c55bd82ca1d53ab41901171",
+    "http_metadata": {
+     "contentType": "application/json"
+    },
+    "key": "calibration/probe.json",
+    "last_modified": "2026-12-15T09:24:30.487Z",
+    "size": 12,
+    "storage_class": "Standard"
+   }
+  ],
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects?prefix=calibration%2F",
+ "status": 200
+}

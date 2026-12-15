@@ -36,3 +36,21 @@ ship log in the primary checkout's `docs/superpowers/rig/deploy/ship-logs/`.
   `location-tables` and its detector 11279500; workflow 6514966 "statbotics: mail on a new
   issue or a monitor".
 - D: 162 tests OK.
+
+### Step 9: the private bucket
+
+- Tue 12-15 01:23 PT, `make private-bucket`: `private-bucket: statbotics-private created`.
+- Tue 12-15 01:23 PT, `make private-bucket-check` (the server's R2 key from Secret Manager,
+  through the server's own client): `private-bucket-check: put, read and delete of
+  failures/_probe.json in statbotics-private with the server key: ok`. The two targets are
+  distinct credentials: `private-bucket` and the probe use the Cloudflare token the rig holds;
+  `private-bucket-check` uses the S3 key the server holds.
+- Tue 12-15 01:24 PT, `python3 docs/superpowers/rig/deploy/r2_api.py --probe
+  statbotics-private`: `PUT … -> 200`, `GET … -> 200`, `GET …objects?prefix=calibration%2F ->
+  200`, `DELETE … -> 200`.
+- The write answers and the bucket's public settings saved under `testdata/r2/`
+  (`object-put.json`, `object-delete.json`, `object-list-private*.json`, `private-bucket.json`,
+  `private-domains-managed.json`: `"enabled": false`, `private-domains-custom.json`:
+  `"domains": []`). The bucket is private: no r2.dev address, no custom domain.
+- Fake corrected: `CloudflareModel` answers a PUT with the size as a string and the etag, a
+  DELETE with `{key}`; the writes moved from BELIEVED to SEEN. D: 164 tests OK.

@@ -18,12 +18,19 @@ SEEN, from the real systems:
   its bytes with its own content type, an absent object 404 with code 10007 in a JSON body;
   a listing answers `result` as a list of objects with `key` and `result_info` with
   `cursor`, `is_truncated` and `per_page`; every JSON answer carries `success`.
+- Cloudflare R2 writes, testdata/r2/ (the second calibration, Tue 12-15, after
+  `make private-bucket` created `statbotics-private`): an object PUT answers 200 with
+  `result` `{key, size (a string), etag, version, uploaded, storage_class}` (object-put.json);
+  a DELETE answers 200 with `result` `{key}` (object-delete.json); a listing made without
+  `per_page` carries no `result_info` (object-list-private.json); the new bucket has its r2.dev
+  address disabled and no custom domain (private-domains-*.json). `r2_api.py --probe` saw the
+  same statuses, and the server's own client (`make private-bucket-check`, with the server's
+  R2 key) put, read and deleted in the bucket.
 - The data address refuses Python's default user agent (Sat 12-12).
 
 BELIEVED, from documentation, not yet seen here:
-- An object PUT and DELETE answer 200 with `{"success": true, "result": …}`; a bucket POST
-  answers 200 with the new bucket (Cloudflare's v4 reference). Seen by `r2_api.py --probe`
-  at the coordinator's second calibration.
+- A bucket POST answers 200 with the new bucket (Cloudflare's v4 reference; the real POST
+  succeeded Tue 12-15, its body was not kept).
 - Sentry's envelope endpoint answers 200 with `{"id": …}` and 429 when it refuses;
   its cron check-in answers 202 (Sentry's documentation, read Mon 12-14).
 """
@@ -104,12 +111,13 @@ class CloudflareModel:
                 return _err(404, 10007, "The specified key does not exist.")
             data, ctype = objects[key]
             return 200, {"content-type": ctype, "etag": '"x"'}, data
-        if method == "PUT":
+        if method == "PUT":  # as object-put.json: the size is a string
             objects[key] = (body, headers.get("content-type", "application/octet-stream"))
-            return _ok({"key": key, "size": len(body)})
-        if method == "DELETE":
+            return _ok({"key": key, "size": str(len(body)), "etag": "e50c056e1c55bd82ca1d53ab41901171",
+                        "storage_class": "Standard"})
+        if method == "DELETE":  # as object-delete.json
             objects.pop(key, None)
-            return _ok({})
+            return _ok({"key": key})
         return _err(405, 10000, "method")
 
 

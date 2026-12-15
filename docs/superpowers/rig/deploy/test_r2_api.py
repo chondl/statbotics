@@ -78,8 +78,33 @@ class RecordedCalls(unittest.TestCase):
         self.assertEqual(len(op.seen), 2)
 
 
+    def test_put_and_delete_read_the_recorded_write_answers(self):
+        op = RecordedOpener("object-put.json", "object-delete.json")
+        r2 = api("statbotics-private", op)
+        r2.put("calibration/probe.json", b'{"probe": 1}')
+        r2.delete("calibration/probe.json")
+        self.assertEqual([s[0].split(" ")[0] for s in op.seen], ["PUT", "DELETE"])
+
+    def test_the_model_answers_writes_as_the_recordings_do(self):
+        import json
+        model = fakes.CloudflareModel(buckets=["statbotics-private"])
+        answers = []
+        for method in ("PUT", "DELETE"):
+            status, _, body = model.handle(
+                method, "/client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects/calibration%2Fprobe.json",
+                {}, b'{"probe": 1}', {"content-type": "application/json"})
+            answers.append((status, json.loads(body)))
+        for (status, body), name in zip(answers, ("object-put.json", "object-delete.json")):
+            _, rec_status, _, rec_body = fakes.recorded(name)
+            rec = json.loads(rec_body)
+            self.assertEqual(status, rec_status, name)
+            self.assertLessEqual(set(body["result"]), set(rec["result"]), name)
+            self.assertEqual({k: type(v) for k, v in body["result"].items()},
+                             {k: type(rec["result"][k]) for k in body["result"]}, name)
+
+
 class BelievedCalls(unittest.TestCase):
-    """Writes were not part of the read-only calibration; CloudflareModel holds the belief."""
+    """Calls through CloudflareModel, whose write answers follow the second calibration."""
 
     def setUp(self):
         self.model = fakes.CloudflareModel(buckets=["statbotics-private"])

@@ -1,0 +1,18 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": {
+   "bucketId": "7d19906ee1014348bb12b80ba73c8e5f",
+   "domain": "pub-7d19906ee1014348bb12b80ba73c8e5f.r2.dev",
+   "enabled": false
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/domains/managed",
+ "status": 200
+}
