@@ -68,7 +68,7 @@ class MakeCase(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
-        for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "check_prepared", "probe"):
+        for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "check_prepared", "probe", "sentry_setup"):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
@@ -103,7 +103,10 @@ class MakeCase(unittest.TestCase):
     def make(self, target, *overrides):
         with open(os.path.join(self.tmp, "answers.json"), "w") as f:
             json.dump(self.answers, f)
-        env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
+        # A suite run by `make test-deploy` must not hand its make's flags (such as -w,
+        # which prints "Entering directory") to the make under test.
+        inherited = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
+        env = dict(inherited, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
                    FAKE_ANSWERS=os.path.join(self.tmp, "answers.json"), FAKE_ENV="R2_SECRET_ACCESS_KEY",
                    TBA_AUTH_KEY=TBA_KEY, POPCORNPENGUINS_CLOUDFLARE_API_TOKEN=CF_TOKEN,
                    POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID="ACCOUNT_ID")
@@ -144,7 +147,10 @@ class Ship(MakeCase):
         cls = type(self)
         if cls._passing is None:
             rc, out, err = self.make("ship")
-            logs = {n: open(os.path.join(self.logs, n)).read() for n in os.listdir(self.logs)}
+            logs = {}
+            for n in os.listdir(self.logs):
+                with open(os.path.join(self.logs, n)) as f:
+                    logs[n] = f.read()
             cls._passing = (rc, out, err, fakes.read_log(self.log), logs,
                             dict(self.services.cloudflare.buckets["statbotics-private"]),
                             list(self.services.mirror.requests))
@@ -386,6 +392,15 @@ class SentryTest(MakeCase):
         self.assertLess(self.index("gcloud", "execute"), self.index("gcloud", "delete"))
         titles = [e["logentry"]["formatted"] for e in self.services.sentry.events()]
         self.assertEqual(titles, ["rig test error"])
+
+    def test_the_sentry_targets_give_the_setup_script_its_arguments(self):
+        for target, extra in (("sentry-setup", ()), ("sentry-usage", ()), ("sentry-recent", ("MIN=30",)),
+                              ("sentry-recent", ())):
+            rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
+            self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
+            ["setup", "--failure-check-url", f"{RUN_APP}/v3/data/failures"],
+            ["usage"], ["recent", "--minutes", "30"], ["recent", "--minutes", "60"]])
 
 
 class Archives(MakeCase):

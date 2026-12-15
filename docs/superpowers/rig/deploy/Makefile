@@ -568,6 +568,17 @@ ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on a
 check-prepared: ## After a rebuild: check the prepared files at the data address (read-only); runs inside `make ship`
 	$(CHECK_PREPARED_CMD)
 
+# Read-only checks run before the seeing ship: the icon files' copies in the
+# site bucket (F3.6) and every health check over the live seasons' published
+# snapshots (F2.4, F6.3, F6.4).
+.PHONY: icons-compare health-check-live
+icons-compare: ## Compare Google's icons/ MD5s with the site bucket's ETags; prints N of M match (read-only)
+	python3 $(RIG_DIR)/icons_compare.py
+
+health-check-live: ## Run every health check over the live seasons' published snapshots (read-only; ADC)
+	cd $(MAIN_DIR)/backend && PROD=False GCS_BUCKET=$(BUCKET_NAME) uv run --no-project --python 3.11 \
+	  --with-requirements requirements.txt python scripts/check_health.py
+
 # ------------------------------ FAILURE RECORD --------------------------------
 # The failure check (GET /v3/data/failures) and the private bucket that holds
 # the record. failure-check prints one line per failing or standing source.
@@ -617,7 +628,22 @@ archive-compare: ## List the builds of both archives and compare; exit 1 on a di
 # runs `python -m src.failures.sentry --test`, deleted after) and one from the
 # rig. Read them back with `make sentry-recent MIN=30`.
 SENTRY_TEST_JOB ?= statbotics-sentry-test
-.PHONY: sentry-test
+SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
+.PHONY: sentry-setup sentry-usage sentry-recent proxy-logs-export sentry-test
+sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
+	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
+	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
+	$(SENTRY_SETUP) setup --failure-check-url $$url/v3/data/failures
+
+sentry-usage: ## The month's accepted Sentry errors per project, of the free plan's 5,000
+	$(SENTRY_SETUP) usage
+
+sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
+	$(SENTRY_SETUP) recent --minutes $(or $(MIN),60)
+
+proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
+	python3 $(RIG_DIR)/proxy_logs.py
+
 sentry-test: ## Send one test error from the server (a one-off job) and one from the rig
 	@set -e; \
 	$(REQUIRE_JOB_SETTINGS); \

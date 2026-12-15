@@ -1,0 +1,56 @@
+"""Tests of DEPLOY.md against the review lens and the Makefile (G5, F9)."""
+import os
+import re
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
+REMOVED_TARGETS = ("mirror-env", "mirror-copy", "job-mirror-check")
+
+
+def read(*parts):
+    with open(os.path.join(*parts)) as f:
+        return f.read()
+
+
+def section(markdown, number):
+    """The text of the `## N.` section."""
+    m = re.search(rf"^## {number}\. .*?(?=^## |\Z)", markdown, re.M | re.S)
+    return m.group(0) if m else ""
+
+
+def targets(makefile):
+    return set(re.findall(r"^([a-zA-Z][a-zA-Z0-9_-]*):", makefile, re.M))
+
+
+class DeployDocument(unittest.TestCase):
+    def setUp(self):
+        self.deploy = read(HERE, "DEPLOY.md")
+        self.makefile = read(HERE, "Makefile")
+
+    def test_deploy_md_section_2_s_reviewed_item_points_to_the_lens(self):
+        checklist = section(self.deploy, 2)
+        reviewed = [line for line in checklist.splitlines() if "**Reviewed.**" in line]
+        self.assertEqual(len(reviewed), 1)
+        item = checklist[checklist.index(reviewed[0]):].split("\n- [ ]")[0]
+        self.assertIn("review lens", item)
+        self.assertIn("../../../../CLAUDE.md#fallbacks", item)
+        # The lens it points to is where the link says.
+        self.assertIn("**The review lens**", read(REPO, "CLAUDE.md"))
+
+    def test_deploy_md_names_no_removed_make_target(self):
+        self.assertEqual([n for n in REMOVED_TARGETS if n in self.deploy], [])
+        known = targets(self.makefile)
+        named = set(re.findall(r"(?:`|^|^\$ |&& )make ([a-z][a-z0-9-]*)", self.deploy, re.M))
+        self.assertIn("ship", named)
+        self.assertEqual(sorted(named - known), [])
+
+    def test_deploy_md_reads_no_service_mirror_setting(self):
+        self.assertFalse("R2_MIRROR" in self.deploy, "DEPLOY.md names R2_MIRROR")
+
+    def test_the_checklist_reads_the_month_s_sentry_use(self):
+        self.assertIn("make sentry-usage", section(self.deploy, 2))
+
+
+if __name__ == "__main__":
+    unittest.main()
