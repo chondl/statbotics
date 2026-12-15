@@ -29,6 +29,7 @@ ACCOUNT_VAR = "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
 USER_AGENT = "statbotics-rig/1 (r2_api)"
 PER_PAGE = 1000
 PROBE_KEY = "calibration/probe.json"
+ABSENT_KEY = 10007  # Cloudflare's error code for "The specified key does not exist."
 
 
 class R2Error(Exception):
@@ -95,7 +96,14 @@ class R2Api:
         self._result(self.call("PUT", self._object_url(key), data, content_type)[2], f"put {key}")
 
     def delete(self, key):
-        self._result(self.call("DELETE", self._object_url(key))[2], f"delete {key}")
+        """Delete the object; one already absent is left absent (as S3's delete does).
+
+        Cloudflare answers a DELETE of an absent key with 200, `success: false` and error code
+        10007 (testdata/r2/object-delete-absent.json); any other refusal raises."""
+        answer = json.loads(self.call("DELETE", self._object_url(key))[2])
+        if not answer.get("success") and [e.get("code") for e in answer.get("errors") or []] == [ABSENT_KEY]:
+            return
+        self._result(json.dumps(answer), f"delete {key}")
 
     def list(self, prefix):
         keys, cursor = [], None

@@ -73,3 +73,29 @@ ship log in the primary checkout's `docs/superpowers/rig/deploy/ship-logs/`.
 - B: `1 failed, 756 passed`; the one failure is `test_counts_equal_their_pins` (counts
   `kept` 12, `baseline` 55 against the pins 6 and 68), which waits for the coordinator to set
   the pins.
+
+### Step 12: the scheduled jobs (F4.10, F11.3)
+
+- Before: the five jobs existed, `ENABLED`, but `statbotics-gc` had a 180 s deadline,
+  `statbotics-refresh-teams` 900 s, and three jobs called other addresses
+  (`api-statbotics.iterativerefinement.com` for the sweep and the team refresh, a second
+  `run.app` form for the icons).
+- The routes the five jobs call exist in production with the same paths: in
+  `origin/cph-staging` (`backend/src/data/router.py`) and on the live server, where a POST to
+  each of `/v3/site/update_curr_year`, `/v3/data/gc_blobs`, `/v3/data/revalidate_tba`,
+  `/v3/data/refresh_teams`, `/v3/data/update_icons` answers 405 (the route exists, GET only)
+  and an absent route answers 404. So `make schedule` points no job at a route that only the
+  seeing ship brings.
+- Tue 12-15 01:28 PT, `make schedule`: `scheduler: <job> updated (…)` for all five, `OK:
+  scheduler`.
+- Tue 12-15 01:29 PT, `make resume-cron`: the five jobs resumed, then `failure_check.py
+  --unpause` failed: `R2Error: delete failures/pause.json: Cloudflare answered [{'code': 10007,
+  'message': 'The specified key does not exist.'}]`. Cloudflare answers a DELETE of an absent
+  key with 200, `success: false`, code 10007 (saved as `testdata/r2/object-delete-absent.json`);
+  the fake had answered success. `R2Api.delete` now leaves an absent key absent and raises on
+  any other refusal; `CloudflareModel` answers as Cloudflare does; D: 165 tests OK.
+- Tue 12-15 01:30 PT, `make resume-cron` again: `Job has been resumed.` ×5, `pause window
+  deleted`, exit 0.
+- Read-back, `gcloud scheduler jobs list --location us-central1 --project statbotics-staging
+  --format='table(name,state,schedule,attemptDeadline,httpTarget.uri)'`: all five `ENABLED`,
+  `1800s`, `https://statbotics-api-risyqbtj6q-uc.a.run.app/<route>`, no retries.

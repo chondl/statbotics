@@ -85,6 +85,14 @@ class RecordedCalls(unittest.TestCase):
         r2.delete("calibration/probe.json")
         self.assertEqual([s[0].split(" ")[0] for s in op.seen], ["PUT", "DELETE"])
 
+    def test_delete_of_an_absent_key_leaves_it_absent_and_another_refusal_raises(self):
+        line = "DELETE /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-private/objects/calibration%2Fabsent.json"
+        op = RecordedOpener("object-delete-absent.json")
+        self.assertIsNone(api("statbotics-private", op).delete("calibration/absent.json"))
+        refused = RecordedOpener(extra={line: (200, {}, b'{"success": false, "errors": [{"code": 10006}]}')})
+        with self.assertRaises(r2_api.R2Error):
+            api("statbotics-private", refused).delete("calibration/absent.json")
+
     def test_the_model_answers_writes_as_the_recordings_do(self):
         import json
         model = fakes.CloudflareModel(buckets=["statbotics-private"])

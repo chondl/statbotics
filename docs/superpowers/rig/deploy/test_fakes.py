@@ -21,7 +21,9 @@ SEEN, from the real systems:
 - Cloudflare R2 writes, testdata/r2/ (the second calibration, Tue 12-15, after
   `make private-bucket` created `statbotics-private`): an object PUT answers 200 with
   `result` `{key, size (a string), etag, version, uploaded, storage_class}` (object-put.json);
-  a DELETE answers 200 with `result` `{key}` (object-delete.json); a listing made without
+  a DELETE answers 200 with `result` `{key}` (object-delete.json), and a DELETE of an absent
+  key answers 200 too, with `success: false` and error code 10007
+  (object-delete-absent.json; found by `make resume-cron` with no pause window); a listing made without
   `per_page` carries no `result_info` (object-list-private.json); the new bucket has its r2.dev
   address disabled and no custom domain (private-domains-*.json). `r2_api.py --probe` saw the
   same statuses, and the server's own client (`make private-bucket-check`, with the server's
@@ -115,8 +117,11 @@ class CloudflareModel:
             objects[key] = (body, headers.get("content-type", "application/octet-stream"))
             return _ok({"key": key, "size": str(len(body)), "etag": "e50c056e1c55bd82ca1d53ab41901171",
                         "storage_class": "Standard"})
-        if method == "DELETE":  # as object-delete.json
-            objects.pop(key, None)
+        if method == "DELETE":  # as object-delete.json; an absent key as object-delete-absent.json
+            if key not in objects:
+                return _json(200, {"errors": [{"code": 10007, "message": "The specified key does not exist."}],
+                                   "messages": [], "result": None, "success": False})
+            objects.pop(key)
             return _ok({"key": key})
         return _err(405, 10000, "method")
 
