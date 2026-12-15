@@ -8,7 +8,9 @@ resolved as a page resolves them from the index `manifest.bin`:
   * every file the list names, for every season it is listed for (current, trailing,
     past) and every team part start: among them the 11 icon files and the 11 sheet
     indexes of every season (2021 has none), the home files, Noteworthy and Upcoming;
-  * each sheet index's sheet image;
+  * each sheet index's sheet image, for the copy of the index Cloudflare serves and for
+    R2's own copy past the cache (a query string Cloudflare has not seen answers MISS,
+    seen Tue 12-15), the image asked for past the cache as well;
   * for every team `teams/all` lists, its `team/{n}` in its team part file, and for every
     event `events/all` lists in a live season, its `event/{key}` in the index: presence
     read from the index and the team part files, with no request per entity, plus a
@@ -117,6 +119,10 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
     def url(key):
         return f"{data}/{key}.bin"
 
+    def past_cache(u):
+        """The URL with a query no one else asks for, so Cloudflare answers from R2."""
+        return f"{u}?origin={now_ms}"
+
     def ask(items, method):
         with ThreadPoolExecutor(workers) as pool:
             return list(pool.map(lambda u: get(u, method), items))
@@ -207,16 +213,21 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                         (sheet_indexes if p.startswith("icon_sheets/") else fixed_files).append(url(key))
     want(fixed_files, method="HEAD")
 
-    # Sheet indexes are read, each naming its sheet image.
+    # Sheet indexes are read twice, each copy naming its sheet image: the copy Cloudflare
+    # serves a visitor (cached up to a day, and a browser keeps it a day more) and R2's
+    # own, past the cache. Every sheet either copy names must exist in R2, asked past the
+    # cache too, so a cached image does not hide a deleted one.
     sheets = []
-    for u, (st, _, b) in zip(sheet_indexes, want(sheet_indexes)):
-        if st != 200:
-            continue
-        name = decode(b).get("sheet")
-        if not name:
-            miss(u, "names no sheet")
-            continue
-        sheets.append(f"{data}/{name}.webp")
+    for copies in (sheet_indexes, [past_cache(u) for u in sheet_indexes]):
+        for u, (st, _, b) in zip(copies, want(copies)):
+            if st != 200:
+                continue
+            name = decode(b).get("sheet")
+            if not name:
+                miss(u, "names no sheet")
+                continue
+            if past_cache(f"{data}/{name}.webp") not in sheets:
+                sheets.append(past_cache(f"{data}/{name}.webp"))
     want(sheets, method="HEAD")
 
     # Listed teams and events: presence from the index and the team part files.

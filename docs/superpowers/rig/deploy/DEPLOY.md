@@ -320,7 +320,10 @@ current season's 11 season parts' live copies and its top-100 live copy, the liv
 copy of each unsettled event of a live year, a 404 at the live address of one
 settled event (it prints the `cf-cache-status` of a repeated 404), the top-100
 file of every past and trailing season, and each sheet index and sheet of every
-season with icon files. It prints one line per miss.
+season with icon files. A sheet index is read twice, the copy Cloudflare serves and
+R2's own past the cache, and the sheet each copy names is asked for past the cache, so
+a cached index or image does not hide a sheet R2 no longer holds. It prints one line
+per miss.
 
 Before a deploy that changes how the manifest is written, take
 `make manifest-backup` (copies `manifest.json` to

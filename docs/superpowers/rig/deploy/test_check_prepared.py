@@ -122,8 +122,10 @@ def run(w, now=NOW):
     asked = []
 
     def get(url, method="GET"):
+        # R2's custom domain ignores the query string at the origin (SEEN Tue 12-15): an
+        # answer set for the URL with its query is Cloudflare's cache and R2 disagreeing.
         asked.append((method, url))
-        return w.get(url, (404, {}, b""))
+        return w.get(url, w.get(url.split("?")[0], (404, {}, b"")))
     out = []
     misses, judged = cp.check(get, DATA, CURR, now, DECLARED, first_year=FIRST, say=out.append)
     return misses, out, asked, judged
@@ -268,9 +270,31 @@ class CheckPrepared(unittest.TestCase):
         w[f"{DATA}/icon_sheets/2027/1000.bin"] = (200, {}, z({"teams": {"1001": [0, 0]}}))
         del w[f"{DATA}/icon_sheets/2025/0.0123456789ab.webp"]
         misses, _, _, _ = run(w)
-        self.assertEqual(len(misses), 2, misses)
-        self.assertTrue(any("icon_sheets/2027/1000.bin" in m for m in misses))
+        # The index naming no sheet is a miss for each copy: Cloudflare's and R2's.
+        self.assertEqual(len(misses), 3, misses)
+        self.assertEqual(len([m for m in misses if "icon_sheets/2027/1000.bin" in m]), 2)
         self.assertTrue(any("icon_sheets/2025/0.0123456789ab.webp" in m for m in misses))
+
+    def test_both_copies_of_a_sheet_index_must_name_a_sheet_that_r2_holds(self):
+        """Tue 12-15: Cloudflare served a sheet index whose image the collection had
+        deleted; R2's new index named another. Each copy's image is asked for past the
+        cache, so neither a cached index nor a cached image hides a missing one."""
+        origin = f"?origin={NOW}"
+        index = f"{DATA}/icon_sheets/2027/7000.bin"
+        old, new = "icon_sheets/2027/7000.0123456789ab", "icon_sheets/2027/7000.dcf7e881a6d8"
+        w = world()
+        w[index + origin] = (200, {}, z({"sheet": new, "teams": {}}))
+        w[f"{DATA}/{new}.webp"] = (200, {}, b"")
+        # The old image: cached at Cloudflare, gone from R2.
+        w[f"{DATA}/{old}.webp" + origin] = (404, {}, b"")
+        misses, _, asked, _ = run(w)
+        self.assertEqual(misses, [f"MISS {DATA}/{old}.webp{origin}: answers 404, want 200"])
+        self.assertIn(("HEAD", f"{DATA}/{new}.webp{origin}"), asked)
+        # The other way round: the image only R2's copy names is missing.
+        w[f"{DATA}/{old}.webp" + origin] = (200, {}, b"")
+        del w[f"{DATA}/{new}.webp"]
+        misses, _, _, _ = run(w)
+        self.assertEqual(misses, [f"MISS {DATA}/{new}.webp{origin}: answers 404, want 200"])
 
     def test_an_unsettled_event_without_its_live_copy_is_a_miss(self):
         w = world()
