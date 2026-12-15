@@ -703,8 +703,10 @@ def test_sentry_not_answering_does_not_hold_the_run(real_sdk, clock, monkeypatch
     try:
         with failures.run("job-icon-update", long=True) as run:
             pass
-        # The run returned while its send is still waiting on Sentry.
-        assert _Stuck.entered.is_set() and not _Stuck.release.is_set()
+        # The run returned while its send is still waiting on Sentry: the SDK's
+        # worker enters the stuck send (waited for, however slow the machine)
+        # and is let go only below.
+        assert _Stuck.entered.wait(HANG_S) and not _Stuck.release.is_set()
         assert not run.failed
     finally:
         _Stuck.release.set()
