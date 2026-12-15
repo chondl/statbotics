@@ -1,0 +1,528 @@
+"""Tests of sentry_setup.py against FakeSentry, a model of Sentry's interface built from the
+calibration answers in testdata/sentry/ (interfaces 10, 10.1)."""
+import copy
+import io
+import json
+import os
+import re
+import shutil
+import tempfile
+import unittest
+import urllib.error
+import urllib.parse
+from datetime import datetime, timezone
+
+import sentry_setup as ss
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TESTDATA = os.path.join(HERE, "testdata", "sentry")
+HOST = "https://us.sentry.io"
+ORG = "christopher-hondl"
+TOKEN = "sntryu_" + "f" * 64  # planted; must appear in no output or file
+CHECK_URL = "https://statbotics-api-abc-uc.a.run.app/v3/data/failures"
+NOW = datetime(2026, 12, 15, 20, 0, tzinfo=timezone.utc)
+
+
+def seen(name: str) -> dict:
+    """One calibration answer: {"request", "status", "headers", "body"}."""
+    with open(os.path.join(TESTDATA, name + ".json")) as f:
+        return json.load(f)
+
+
+class FakeResponse:
+    def __init__(self, status: int, body, content_type: str = "application/json", headers=None):
+        self.status = status
+        self.headers = {"content-type": content_type, **(headers or {})}
+        if body is None:
+            self._raw = b""
+        elif isinstance(body, bytes):
+            self._raw = body
+        else:
+            self._raw = json.dumps(body).encode()
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class FakeSentry:
+    """Sentry's interface at `HOST`, as far as sentry_setup.py uses it, and the failure check.
+
+    Called as `opener(request, timeout=…)`, like `urllib.request.urlopen`. `refuse` maps
+    `(method, path pattern)` to `(status, body)`: a matching call is answered that way and
+    changes nothing. `calls` records `(method, path, body)` of every call to Sentry.
+    """
+
+    SEEN = [
+        # Calibration Mon 12-14 (testdata/sentry/, read-only calls, the empty organisation).
+        "GET organizations/{org}/ answers 200 with one team, slug = the organisation's (organization.json)",
+        "GET organizations/{org}/members/ answers one member, the owner, with user.id (members.json)",
+        "GET organizations/{org}/projects/ answers [] before any project (projects.json)",
+        "GET projects/{org}/{slug}/ answers 404 {'detail': 'Project does not exist'} (project-absent.json)",
+        "GET organizations/{org}/detectors/ answers the one 'Issue Stream: All Projects' detector,"
+        " type issue_stream, projectId null, linked to one workflow (detectors.json)",
+        "GET organizations/{org}/workflows/ answers one workflow, the PR-ready mail (workflows.json)",
+        "GET organizations/{org}/monitors/ and .../uptime/ answer [] (monitors.json, uptime.json)",
+        "GET organizations/{org}/alert-rules/ and subscriptions/{org}/ answer 404 with an empty"
+        " text/html body: alerting is detectors and workflows (alert-rules.json, subscription.json)",
+        "GET customers/{org}/ answers billingPeriodStart 2026-12-14: the month starts on the 14th"
+        " (customer.json)",
+        "GET organizations/{org}/stats_v2/ answers 400 {'detail': 'No projects available'} while"
+        " there is no project (stats-month.json, stats-month-errors-by-project.json)",
+    ]
+    BELIEVED = [
+        # From Sentry's documentation and its own tooling; no creation call was made.
+        "POST teams/{org}/{team}/projects/ creates a project (201) with a default active key,"
+        " scrubIPAddresses false, options['quotas:spike-protection-disabled'] false, and the"
+        " inbound filters listed inactive",
+        "PUT projects/{org}/{slug}/ sets platform and scrubIPAddresses",
+        "POST organizations/{org}/spike-protections/ {'projects': [slug]} switches it on",
+        "GET/PUT projects/{org}/{slug}/filters/[{id}/]: {'active': true}, legacy-browsers by"
+        " {'subfilters': [...]}, after which its 'active' is the list",
+        "GET/POST projects/{org}/{slug}/keys/: key['dsn']['public'] is the DSN",
+        "POST organizations/{org}/monitors/ creates a cron monitor and a detector of type"
+        " monitor_check_in_failure named as the monitor in its project; PUT .../monitors/{slug}/",
+        "POST organizations/{org}/detectors/ with type uptime_domain_failure creates the uptime"
+        " monitor; GET shows dataSources[0].queryObj and config; PUT .../detectors/{id}/",
+        "POST organizations/{org}/workflows/, PUT .../workflows/{id}/ with the shape GET shows",
+        "stats_v2 with groupBy=project&groupBy=outcome answers groups of {'by': {'project': id,"
+        " 'outcome'}, 'totals': {'sum(quantity)': n}}",
+        "GET organizations/{org}/events/?dataset=errors answers {'data': [{'title', 'project',"
+        " 'release', 'last_seen()', 'count()'}]}",
+    ]
+
+    def __init__(self):
+        self.org = seen("organization")["body"]
+        self.members = seen("members")["body"]
+        self.customer = seen("customer")["body"]
+        self.detectors = copy.deepcopy(seen("detectors")["body"])
+        self.workflows = copy.deepcopy(seen("workflows")["body"])
+        self.projects: dict[str, dict] = {}
+        self.keys: dict[str, list] = {}
+        self.filters: dict[str, list] = {}
+        self.monitors: dict[str, dict] = {}
+        self.accepted: dict[str, int] = {}  # project slug -> accepted errors this month
+        self.events: list[dict] = []
+        self.refuse: dict[tuple[str, str], tuple[int, dict]] = {}
+        self.calls: list[tuple[str, str, object]] = []
+        self.stats_queries: list[dict] = []
+        self.failure_check_status = 503
+        self.auth_headers: set[str] = set()
+        self._next_id = 4500000000000001
+
+    # -- the world, as tests set it up -------------------------------------------------
+    def new_id(self) -> str:
+        self._next_id += 1
+        return str(self._next_id)
+
+    def add_project(self, slug: str, platform: str) -> dict:
+        pid = self.new_id()
+        p = {"id": pid, "slug": slug, "name": slug, "platform": platform,
+             "scrubIPAddresses": False, "options": {"quotas:spike-protection-disabled": False}}
+        self.projects[slug] = p
+        self.keys[slug] = [{"id": "k" + pid, "name": "Default", "isActive": True,
+                            "dsn": {"public": f"https://{pid[-8:]}abc@o1.ingest.us.sentry.io/{pid}"}}]
+        self.filters[slug] = [{"id": i, "active": False} for i in
+                              ("browser-extensions", "localhost", "filtered-transaction",
+                               "web-crawlers", "legacy-browsers")]
+        return p
+
+    def add_monitor(self, body: dict) -> dict:
+        project = self.projects[body["project"]]
+        m = {"id": self.new_id(), "slug": body["slug"], "name": body["name"], "status": "active",
+             "type": body["type"], "project": {"slug": project["slug"], "id": project["id"]},
+             "config": copy.deepcopy(body["config"])}
+        self.monitors[m["slug"]] = m
+        self.detectors.append({"id": self.new_id(), "type": "monitor_check_in_failure",
+                               "name": m["name"], "projectId": project["id"], "enabled": True,
+                               "workflowIds": [], "config": {}, "dataSources": None})
+        return m
+
+    def add_uptime(self, body: dict) -> dict:
+        d = {"id": self.new_id(), "type": body["type"], "name": body["name"],
+             "projectId": body["projectId"], "enabled": body["enabled"], "workflowIds": [],
+             "config": copy.deepcopy(body["config"]),
+             "dataSources": [{"type": "uptime_subscription", "queryObj": copy.deepcopy(body["dataSources"][0])}]}
+        self.detectors.append(d)
+        return d
+
+    def add_workflow(self, body: dict) -> dict:
+        w = copy.deepcopy(body)
+        w["id"] = self.new_id()
+        w["organizationId"] = self.org["id"]
+        self.workflows.append(w)
+        return w
+
+    # -- the opener ---------------------------------------------------------------------
+    def __call__(self, req, timeout=None):
+        assert timeout is not None, "every call has a timeout"
+        url = urllib.parse.urlsplit(req.full_url)
+        method = req.get_method()
+        if req.full_url.startswith(CHECK_URL):
+            assert req.get_header("Authorization") is None, "the token never goes to the server"
+            return self._answer(req.full_url, self.failure_check_status, {"ok": False})
+        assert f"{url.scheme}://{url.netloc}" == HOST, req.full_url
+        assert url.path.startswith("/api/0/"), url.path
+        path = url.path[len("/api/0/"):]
+        body = json.loads(req.data) if req.data else None
+        self.auth_headers.add(req.get_header("Authorization"))
+        self.calls.append((method, path, body))
+        for (m, pattern), (status, answer) in self.refuse.items():
+            if m == method and re.fullmatch(pattern, path):
+                return self._answer(req.full_url, status, answer)
+        status, answer, ctype = self.route(method, path, urllib.parse.parse_qs(url.query), body)
+        return self._answer(req.full_url, status, answer, ctype)
+
+    def _answer(self, url, status, body, ctype="application/json"):
+        resp = FakeResponse(status, body, ctype)
+        if status >= 400:
+            raise urllib.error.HTTPError(url, status, "fake", resp.headers, io.BytesIO(resp.read()))
+        return resp
+
+    def route(self, method, path, query, body):
+        o = re.escape(ORG)
+        r = re.fullmatch
+        if method == "GET" and r(f"organizations/{o}/", path):
+            return 200, self.org, "application/json"
+        if method == "GET" and r(f"organizations/{o}/members/", path):
+            return 200, self.members, "application/json"
+        if method == "GET" and r(f"organizations/{o}/projects/", path):
+            return 200, list(self.projects.values()), "application/json"
+        if method == "GET" and r(f"customers/{o}/", path):
+            return 200, self.customer, "application/json"
+        m = r(f"teams/{o}/([^/]+)/projects/", path)
+        if method == "POST" and m:
+            assert m.group(1) == self.org["teams"][0]["slug"]
+            if body["slug"] in self.projects:
+                return 409, {"detail": "A project with this slug already exists."}, "application/json"
+            return 201, self.add_project(body["slug"], body["platform"]), "application/json"
+        m = r(f"projects/{o}/([^/]+)/", path)
+        if m:
+            slug = m.group(1)
+            if slug not in self.projects:
+                return 404, seen("project-absent")["body"], "application/json"
+            if method == "GET":
+                return 200, self.projects[slug], "application/json"
+            if method == "PUT":
+                self.projects[slug].update(body)
+                return 200, self.projects[slug], "application/json"
+        m = r(f"projects/{o}/([^/]+)/keys/", path)
+        if m and m.group(1) in self.projects:
+            if method == "GET":
+                return 200, self.keys[m.group(1)], "application/json"
+            if method == "POST":
+                pid = self.projects[m.group(1)]["id"]
+                key = {"id": self.new_id(), "name": body["name"], "isActive": True,
+                       "dsn": {"public": f"https://new{pid[-6:]}@o1.ingest.us.sentry.io/{pid}"}}
+                self.keys[m.group(1)].append(key)
+                return 201, key, "application/json"
+        m = r(f"projects/{o}/([^/]+)/filters/", path)
+        if method == "GET" and m and m.group(1) in self.projects:
+            return 200, self.filters[m.group(1)], "application/json"
+        m = r(f"projects/{o}/([^/]+)/filters/([^/]+)/", path)
+        if method == "PUT" and m and m.group(1) in self.projects:
+            for f in self.filters[m.group(1)]:
+                if f["id"] == m.group(2):
+                    f["active"] = body["subfilters"] if "subfilters" in body else body["active"]
+                    return 204, None, "application/json"
+        if method == "POST" and r(f"organizations/{o}/spike-protections/", path):
+            for slug in body["projects"]:
+                self.projects[slug]["options"]["quotas:spike-protection-disabled"] = False
+            return 201, None, "application/json"
+        if r(f"organizations/{o}/monitors/", path):
+            if method == "GET":
+                return 200, list(self.monitors.values()), "application/json"
+            if method == "POST":
+                return 201, self.add_monitor(body), "application/json"
+        m = r(f"organizations/{o}/monitors/([^/]+)/", path)
+        if method == "PUT" and m and m.group(1) in self.monitors:
+            self.monitors[m.group(1)]["config"] = copy.deepcopy(body["config"])
+            self.monitors[m.group(1)]["name"] = body["name"]
+            return 200, self.monitors[m.group(1)], "application/json"
+        if r(f"organizations/{o}/detectors/", path):
+            if method == "GET":
+                return 200, self.detectors, "application/json"
+            if method == "POST":
+                return 201, self.add_uptime(body), "application/json"
+        m = r(f"organizations/{o}/detectors/([^/]+)/", path)
+        if method == "PUT" and m:
+            for d in self.detectors:
+                if d["id"] == m.group(1):
+                    d["name"], d["enabled"] = body["name"], body["enabled"]
+                    d["config"] = copy.deepcopy(body["config"])
+                    d["dataSources"] = [{"type": "uptime_subscription",
+                                         "queryObj": copy.deepcopy(body["dataSources"][0])}]
+                    return 200, d, "application/json"
+        if r(f"organizations/{o}/workflows/", path):
+            if method == "GET":
+                return 200, self.workflows, "application/json"
+            if method == "POST":
+                return 201, self.add_workflow(body), "application/json"
+        m = r(f"organizations/{o}/workflows/([^/]+)/", path)
+        if method == "PUT" and m:
+            for w in self.workflows:
+                if w["id"] == m.group(1):
+                    w.update(copy.deepcopy(body))
+                    return 200, w, "application/json"
+        if method == "GET" and r(f"organizations/{o}/stats_v2/", path):
+            self.stats_queries.append(query)
+            if not self.projects:
+                return 400, seen("stats-month")["body"], "application/json"
+            groups = [{"by": {"project": int(self.projects[s]["id"]), "outcome": "accepted"},
+                       "totals": {"sum(quantity)": n}} for s, n in self.accepted.items()]
+            return 200, {"groups": groups, "intervals": []}, "application/json"
+        if method == "GET" and r(f"organizations/{o}/events/", path):
+            self.stats_queries.append(query)
+            return 200, {"data": self.events, "meta": {}}, "application/json"
+        return 404, b"", "text/html; charset=utf-8"  # as alert-rules.json and subscription.json
+
+    # -- what tests read ----------------------------------------------------------------
+    def writes(self) -> list[tuple[str, str, object]]:
+        return [c for c in self.calls if c[0] != "GET"]
+
+
+def complete(fake: FakeSentry) -> None:
+    """Everything sentry_setup makes, already as it should be (a second run's world)."""
+    out = io.StringIO()
+    with tempfile.TemporaryDirectory() as d:
+        settings = os.path.join(d, "ship.env")
+        shutil.copy(os.path.join(HERE, "ship.env"), settings)
+        code = ss.main(["setup", "--failure-check-url", CHECK_URL, "--settings", settings],
+                       opener=fake, environ={"SENTRY_AUTH_TOKEN": TOKEN}, out=out, now=lambda: NOW)
+    assert code == 0, out.getvalue()
+    fake.calls.clear()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.settings = os.path.join(self.dir, "ship.env")
+        shutil.copy(os.path.join(HERE, "ship.env"), self.settings)
+        self.fake = FakeSentry()
+
+    def run_cmd(self, *args, env=None):
+        out = io.StringIO()
+        environ = {"SENTRY_AUTH_TOKEN": TOKEN} if env is None else env
+        code = ss.main([*args, "--settings", self.settings], opener=self.fake, environ=environ,
+                       out=out, now=lambda: NOW)
+        return code, out.getvalue()
+
+    def setup(self):
+        return self.run_cmd("setup", "--failure-check-url", CHECK_URL)
+
+
+class SetupTests(Base):
+    def test_setup_creates_what_is_absent(self):
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[-1], "sentry-setup: ok")
+        server, pages = self.fake.projects["statbotics-server"], self.fake.projects["statbotics-pages"]
+        self.assertEqual((server["platform"], pages["platform"]), ("python", "javascript"))
+        self.assertTrue(server["scrubIPAddresses"] and pages["scrubIPAddresses"])
+        active = {f["id"] for f in self.fake.filters["statbotics-pages"] if f["active"]}
+        self.assertEqual(active, {"web-crawlers", "browser-extensions", "legacy-browsers"})
+        self.assertFalse(any(f["active"] for f in self.fake.filters["statbotics-server"]))
+        cron = self.fake.monitors["location-tables"]
+        self.assertEqual(cron["project"]["slug"], "statbotics-server")
+        self.assertEqual(cron["config"], {"schedule_type": "crontab", "schedule": "17 14 * * 1",
+                                          "checkin_margin": 30, "max_runtime": 30, "timezone": "UTC"})
+        [uptime] = [d for d in self.fake.detectors if d["type"] == "uptime_domain_failure"]
+        self.assertEqual(uptime["projectId"], server["id"])
+        q = uptime["dataSources"][0]["queryObj"]
+        self.assertEqual((q["url"], q["intervalSeconds"], q["timeoutMs"]), (CHECK_URL, 300, 30000))
+        self.assertEqual((uptime["config"]["downtimeThreshold"], uptime["config"]["recoveryThreshold"]), (2, 1))
+        [mail] = [w for w in self.fake.workflows if w["name"] == ss.WORKFLOW_NAME]
+        stream = next(d["id"] for d in self.fake.detectors if d["type"] == "issue_stream")
+        cron_detector = next(d["id"] for d in self.fake.detectors if d["type"] == "monitor_check_in_failure")
+        self.assertEqual(set(mail["detectorIds"]), {stream, uptime["id"], cron_detector})
+        [action] = mail["actionFilters"][0]["actions"]
+        self.assertEqual((action["type"], action["config"]["targetType"], action["config"]["targetIdentifier"]),
+                         ("email", "user", "100002"))  # the organisation's one member (members.json)
+        for item in ("project statbotics-server: created", "cron monitor location-tables: created",
+                     "uptime monitor: created", "alerts: created"):
+            self.assertIn(item, out)
+
+    def test_setup_spike_protection_is_switched_on_where_it_is_off(self):
+        self.fake.add_project("statbotics-pages", "javascript")["options"]["quotas:spike-protection-disabled"] = True
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        self.assertIn(("POST", f"organizations/{ORG}/spike-protections/", {"projects": ["statbotics-pages"]}),
+                      self.fake.calls)
+        self.assertIn("spike protection statbotics-pages: changed", out)
+        self.assertIn("spike protection statbotics-server: found", out)
+
+    def test_setup_corrects_what_differs_and_changes_nothing_else(self):
+        complete(self.fake)
+        self.fake.projects["statbotics-server"]["scrubIPAddresses"] = False
+        self.fake.filters["statbotics-pages"][0]["active"] = False  # browser-extensions
+        self.fake.monitors["location-tables"]["config"]["checkin_margin"] = 5
+        uptime = next(d for d in self.fake.detectors if d["type"] == "uptime_domain_failure")
+        uptime["dataSources"][0]["queryObj"]["intervalSeconds"] = 60
+        mail = next(w for w in self.fake.workflows if w["name"] == ss.WORKFLOW_NAME)
+        mail["detectorIds"] = mail["detectorIds"][:1]
+        before_detectors = copy.deepcopy([d for d in self.fake.detectors if d["id"] != uptime["id"]])
+        before_others = copy.deepcopy([w for w in self.fake.workflows if w["name"] != ss.WORKFLOW_NAME])
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        writes = [(m, p) for m, p, _ in self.fake.writes()]
+        self.assertEqual(sorted(writes), sorted([
+            ("PUT", f"projects/{ORG}/statbotics-server/"),
+            ("PUT", f"projects/{ORG}/statbotics-pages/filters/browser-extensions/"),
+            ("PUT", f"organizations/{ORG}/monitors/location-tables/"),
+            ("PUT", f"organizations/{ORG}/detectors/{uptime['id']}/"),
+            ("PUT", f"organizations/{ORG}/workflows/{mail['id']}/"),
+        ]))
+        self.assertEqual(self.fake.writes()[0][2], {"scrubIPAddresses": True})
+        self.assertIn("project statbotics-server: changed (scrubIPAddresses)", out)
+        self.assertIn("cron monitor location-tables: changed", out)
+        self.assertIn("project statbotics-pages: found", out)
+        self.assertEqual([d for d in self.fake.detectors if d["id"] != uptime["id"]], before_detectors)
+        self.assertEqual([w for w in self.fake.workflows if w["name"] != ss.WORKFLOW_NAME], before_others)
+
+    def test_setup_run_again_changes_nothing(self):
+        self.assertEqual(self.setup()[0], 0)
+        self.fake.calls.clear()
+        with open(self.settings) as f:
+            before = f.read()
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.writes(), [])
+        self.assertNotIn("created", out)
+        self.assertNotIn("changed", out)
+        self.assertIn("SENTRY_DSN_SERVER: found", out)
+        with open(self.settings) as f:
+            self.assertEqual(f.read(), before)
+
+    def test_setup_fails_naming_what_sentry_refuses(self):
+        self.fake.refuse[("POST", f"organizations/{ORG}/spike-protections/")] = (
+            403, {"detail": "You do not have permission to perform this action."})
+        self.fake.refuse[("POST", f"organizations/{ORG}/detectors/")] = (
+            400, {"dataSources": ["Uptime monitors are limited on your plan."]})
+        self.fake.add_project("statbotics-server", "python")["options"]["quotas:spike-protection-disabled"] = True
+        code, out = self.setup()
+        self.assertEqual(code, 1)
+        self.assertIn("spike protection statbotics-server: refused (403: You do not have permission", out)
+        self.assertIn("uptime monitor: refused (400: dataSources: Uptime monitors are limited", out)
+        self.assertEqual(out.splitlines()[-1],
+                         "sentry-setup: refused: spike protection statbotics-server, uptime monitor")
+        # Everything else is still made.
+        self.assertIn("location-tables", self.fake.monitors)
+        self.assertTrue(any(w["name"] == ss.WORKFLOW_NAME for w in self.fake.workflows))
+
+    def test_setup_a_refused_project_skips_what_depends_on_it(self):
+        self.fake.refuse[("POST", f"teams/{ORG}/[^/]+/projects/")] = (403, {"detail": "Project limit"})
+        code, out = self.setup()
+        self.assertEqual(code, 1)
+        self.assertIn("project statbotics-server: refused (403: Project limit)", out)
+        self.assertIn("cron monitor location-tables: not made (no project statbotics-server)", out)
+        self.assertEqual([c for c in self.fake.writes() if not c[1].startswith("teams/")], [])
+        with open(self.settings) as f:
+            self.assertIn("SENTRY_DSN_SERVER=\n", f.read())
+
+    def test_the_token_appears_in_no_output_or_file(self):
+        self.fake.refuse[("PUT", f"projects/{ORG}/[^/]+/")] = (403, {"detail": f"bad token {TOKEN}"})
+        self.fake.add_project("statbotics-server", "python")
+        code, out = self.setup()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.fake.auth_headers, {f"Bearer {TOKEN}"})
+        self.assertNotIn(TOKEN, out)
+        self.assertIn("[removed]", out)
+        for root, _, files in os.walk(self.dir):
+            for name in files:
+                with open(os.path.join(root, name), "rb") as f:
+                    self.assertNotIn(TOKEN.encode(), f.read(), name)
+
+    def test_a_missing_token_fails_naming_it(self):
+        with self.assertRaises(SystemExit) as e:
+            self.run_cmd("setup", "--failure-check-url", CHECK_URL, env={})
+        self.assertIn("SENTRY_AUTH_TOKEN", str(e.exception.code))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_the_uptime_monitor_is_created_only_when_the_failure_check_answers_200_or_503(self):
+        for status, made in ((404, False), (500, False), (200, True)):
+            with self.subTest(status=status):
+                self.fake = FakeSentry()
+                self.fake.failure_check_status = status
+                code, out = self.setup()
+                self.assertEqual(code, 0, out)
+                uptimes = [d for d in self.fake.detectors if d["type"] == "uptime_domain_failure"]
+                self.assertEqual(bool(uptimes), made)
+                if not made:
+                    self.assertIn(f"uptime monitor: not created (the failure check answered {status})", out)
+                    mail = next(w for w in self.fake.workflows if w["name"] == ss.WORKFLOW_NAME)
+                    self.assertEqual(len(mail["detectorIds"]), 2)  # issue stream and cron
+        self.fake = FakeSentry()
+        code, out = self.run_cmd("setup")
+        self.assertIn("uptime monitor: not created (no --failure-check-url)", out)
+
+    def test_it_writes_the_two_dsns_into_the_rig_settings_file(self):
+        with open(self.settings) as f:
+            before = f.read().splitlines()
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        with open(self.settings) as f:
+            after = f.read().splitlines()
+        server = self.fake.keys["statbotics-server"][0]["dsn"]["public"]
+        pages = self.fake.keys["statbotics-pages"][0]["dsn"]["public"]
+        expected = [f"SENTRY_DSN_SERVER={server}" if l.startswith("SENTRY_DSN_SERVER=") else
+                    f"SENTRY_DSN_PAGES={pages}" if l.startswith("SENTRY_DSN_PAGES=") else l for l in before]
+        self.assertEqual(after, expected)
+        self.assertIn("SENTRY_DSN_SERVER: changed", out)
+
+    def test_a_missing_setting_fails_naming_it(self):
+        with open(self.settings, "w") as f:
+            f.write("SENTRY_HOST=https://us.sentry.io\n")
+        with self.assertRaises(SystemExit) as e:
+            self.setup()
+        self.assertIn("SENTRY_ORG", str(e.exception.code))
+
+
+class UsageTests(Base):
+    def test_usage_prints_each_projects_accepted_errors_of_5000(self):
+        complete(self.fake)
+        self.fake.accepted = {"statbotics-server": 12, "statbotics-pages": 1234}
+        code, out = self.run_cmd("usage")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [
+            "Sentry errors accepted since Mon 12-14 (the billing month starts 2026-12-14):",
+            "statbotics-server: 12 of 5,000",
+            "statbotics-pages: 1,234 of 5,000",
+            "all projects: 1,246 of 5,000",
+        ])
+        [q] = self.fake.stats_queries
+        self.assertEqual(q["start"], ["2026-12-14T00:00:00Z"])
+        self.assertEqual(q["end"], ["2026-12-15T20:00:00Z"])
+        self.assertEqual(q["category"], ["error"])
+        self.assertEqual(sorted(q["groupBy"]), ["outcome", "project"])
+
+    def test_usage_with_no_project_fails(self):
+        code, out = self.run_cmd("usage")
+        self.assertEqual(code, 1)
+        self.assertIn("no projects", out)
+
+    def test_recent_prints_title_project_release_and_last_seen(self):
+        self.fake.events = [{"title": "server test error", "project": "statbotics-server",
+                             "release": "0123456789ab" + "c" * 28, "last_seen()": "2026-12-15T19:41:07+00:00",
+                             "count()": 2}]
+        code, out = self.run_cmd("recent", "--minutes", "30")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [
+            "Tue 12-15 11:41 PT  statbotics-server  0123456789ab  server test error (2)",
+        ])
+        [q] = self.fake.stats_queries
+        self.assertEqual(q["statsPeriod"], ["30m"])
+        self.assertEqual(sorted(q["field"]), ["count()", "last_seen()", "project", "release", "title"])
+
+    def test_recent_with_nothing_says_so(self):
+        code, out = self.run_cmd("recent", "--minutes", "60")
+        self.assertEqual((code, out), (0, "sentry-recent: nothing in the last 60 minutes\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()
