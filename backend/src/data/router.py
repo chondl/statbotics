@@ -70,11 +70,16 @@ def _held_run(source: str, work: Any) -> Any:
 # and the cache archives are rebuilt. For known upstream corrections.
 
 
+def _reset_all_years(refresh_tba: bool) -> Dict[str, Any]:
+    reset_all_years(refresh_tba=refresh_tba)
+    return {"status": "success"}
+
+
+# Holds PIPELINE_LOCK like every other pipeline, so no tick or job runs beside
+# a rebuild of every season; busy (writing nothing) when one already runs.
 @data_router.get("/reset_all_years")
 def reset_all_years_endpoint(refresh_tba: bool = False):
-    with failures.run("cycle-current", long=True) as run:
-        reset_all_years(refresh_tba=refresh_tba)
-    return _answer({"status": "success"}, run.failed)
+    return _held_run("cycle-current", lambda: _reset_all_years(refresh_tba))
 
 
 def _reset_curr_year(refresh_tba: bool) -> Dict[str, Any]:

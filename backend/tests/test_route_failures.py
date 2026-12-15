@@ -260,6 +260,8 @@ SKIP_WHEN_BUSY = [
     "/v3/data/update_curr_year",
     "/v3/data/update_curr_year_debug",
     "/v3/data/reset_curr_year",
+    # Seeing-ship review, finding 11: it took no lock, so ticks and jobs ran beside it.
+    "/v3/data/reset_all_years",
     "/v3/data/update_trailing_year",
     "/v3/data/close_trailing_year",
     "/v3/data/revalidate_tba",
