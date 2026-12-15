@@ -208,6 +208,22 @@ def test_the_way_back_pattern_finds_the_wordings_it_must():
     assert _way_back_named("x.md", kept) == []
 
 
+def test_the_root_claude_md_says_how_to_check_that_the_mirror_runs_well():
+    # The leading-indicator notes send no mail (the owner's decision): this paragraph is how
+    # they are heard, so it keeps naming every note and every command they are read with.
+    from src.failures import run_lines
+
+    operating = _section(ROOT_CLAUDE.read_text(), "Deploying & operating the staging mirror")
+    m = re.search(r"^### Checking that the mirror runs well\s*$(.*?)(?=^#|\Z)", operating, re.M | re.S)
+    assert m, "no paragraph 'Checking that the mirror runs well' under 'Deploying & operating'"
+    paragraph = _flat(m.group(1))
+    for note in run_lines.TRENDS:
+        assert f"`{note}`" in paragraph, note
+    for command in ("make failure-check", "make info", "make sentry-recent", "make runs",
+                    "make sentry-recent-logs"):
+        assert f"`{command}" in paragraph, command
+
+
 def test_tba_key_appears_in_no_document():
     named = [str(d.relative_to(REPO)) for d in _documents() if re.search(r"\bTBA_KEY\b", d.read_text())]
     assert named == []

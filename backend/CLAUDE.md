@@ -106,11 +106,10 @@ Never add a `/v3/site` route for a page to read.
   team's own events (offseason EPA is sandboxed per event, so a team that plays
   no more events is settled while others still play); each live season's
   `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
-  from, every event but offseason ones. Pages and `check_prepared.py` do not
-  yet require them outside the current season: a page still judges the
-  trailing season's files as settled, and requiring the windows there waits
-  until every live season's files carry them in production (they read a live
-  season's file without them as missing only then). A file published by
+  from, every event but offseason ones. Pages judge every season's files by
+  the windows the file carries and read a live season's file without them as
+  missing (the status line); `check_prepared.py`, in `make ship`, fails on
+  one. A file published by
   code older than its windows gets them at the next publish of its season: `make
   reprocess-year YEAR=<trailing year>` (a full trailing cycle) or `make
   reprocess-curr-year`. The frontend checks the window rule against
@@ -376,6 +375,18 @@ Containment lives in `src/data/epa/agg.py` — see the
 > fork evolving. That fallback now runs inside `model._sandbox(...)`. If you
 > add another `qual_count`-gated branch, decide explicitly what it should do
 > for offseason events.
+
+**The rule: off-season events never affect statistics; they may be shown**
+(owner, Tue 2026-12-15). Ranks, EPA, normalised EPA, the season's prediction
+accuracy and its percentiles count season events and season teams only. An
+off-season event may appear: a team can have a row in the Teams list because
+it attended one, and a team's next event can be one. Tests that hold it:
+`tests/test_offseason_season_files.py` ("the season's figures count only
+season matches and season teams"; "an offseason event leaves the trailing
+season files byte identical"; "the current season's list changes only by the
+offseason teams' rows"), `tests/test_offseason_epa_containment.py` and
+`tests/test_offseason_sandbox_epa.py` (an offseason match moves no season
+rating), and, against production, `scripts/verify_offseason_isolation.py`.
 
 **The season's figures count season events and season teams only** (owner,
 Tue 2026-12-15): its prediction accuracy (`Year.count`, `epa_acc`, … in
@@ -654,7 +665,14 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   everywhere: `part`, `source`, `kind`, `subject`.
 - **Run lines** ([the run lines design](../docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md)):
   `failures.run` sends a Sentry log line (level info, structured
-  attributes) at every run's start and finish, through
+  attributes) at every run's start and finish, and a progress line (`event`
+  `progress`, the finish line's attributes as the run stands) every
+  `RUN_PROGRESS_S` (60 s) while it is open, from one daemon thread per run
+  (`failures._Progress`) that copies the run's figures under the run's lock,
+  takes no pipeline lock, stops when the run closes (also on an exception),
+  is flushed at once, and is dropped while another progress line is still
+  being sent (so a hung Sentry holds one thread); tests drive the interval
+  through `failures._progress_wait`. Every line goes through
   `sentry.run_line` (`RUN_LINE_SENDER`, scrubbed, at most
   `RUN_LINES_PER_DAY` = 3,000 a day per process) and `flush_run_lines`
   (at most `RUN_FLUSH_S` = 2 s, inside the request: Cloud Run gives the

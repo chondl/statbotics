@@ -790,6 +790,24 @@ address behind any of them still shows the status line and reports it (F13.6). T
 in `frontend/tests/store.test.mjs`, `frontend/tests/fetchers.test.mjs` and
 `frontend/tests/safeStorage.test.mjs`, one per site.
 
+### F16. Off-season events never affect statistics
+
+Decided by the owner on Tue 2026-12-15. Off-season events often play with changed rules, so
+they never count in a statistic, and they may be shown.
+
+- **F16.1** Ranks, EPA, normalised EPA, the season's prediction accuracy and its percentiles
+  count season events (every event but an off-season one) and season teams (a team with a team
+  event at a season event) only. An off-season event's own accuracy stays on the event; a team
+  seen only off-season gets a normalised EPA on the season's scale and no rank.
+- **F16.2** Off-season events may be shown: a team can have a row in the Teams list because it
+  attended one, and a team's next event can be one.
+- **F16.3** So an off-season event changes no byte of the trailing season's list or top-100
+  file, which carry the windows of the season events alone; the current season's files carry
+  every event's windows, since their rows and next events include off-season ones (F6.3).
+
+Tests: `backend/tests/test_offseason_season_files.py`, `test_offseason_epa_containment.py` and
+`test_offseason_sandbox_epa.py`; the rule is written in `backend/CLAUDE.md`.
+
 ## Part 2: stopping new ones
 
 A rule alone did not stop fallbacks: the tenet already forbade a page's fallback to the
