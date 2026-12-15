@@ -178,7 +178,11 @@ review lens's to find.
 Each entry of the list is one line: `kept` (a designed degradation, with its condition,
 where it stays visible, its test and the design section that decided it), `baseline` (not
 yet classified; none is left after the one-address ship) or `unfixed` (M27's three
-frontend sites). A change that adds, removes or moves a flagged site updates its entries
+frontend sites, plus sites awaiting the owner's decision, each named with its `condition`:
+what fails and what the visitor loses; their behaviour stays as it is until the owner
+decides, see
+[the undecided degradations](docs/superpowers/plans/2026-12-15-no-fallbacks/undecided-degradations.md)).
+A change that adds, removes or moves a flagged site updates its entries
 (a moved line changes its `snippet`, a renamed function its `function`) and the guard's
 `PINNED` counts. In a build of several units each unit edits only the entries of files it
 owns and reports its counts, and the coordinator sets `PINNED` and the list's `"round"` at

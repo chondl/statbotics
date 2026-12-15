@@ -47,7 +47,7 @@ RIG_PREFIX = "docs/superpowers/rig/"
 
 # Each status's count among this guard's entries. The coordinator sets these at
 # each merge from the units' reported counts; a unit never edits them.
-PINNED = {"kept": 12, "baseline": 55, "unfixed": 0}
+PINNED = {"kept": 19, "baseline": 16, "unfixed": 0}
 
 # Round 2's end state: no baseline entry left under these paths (details,
 # "The fallback guards: counts, shapes and rounds").
@@ -66,6 +66,10 @@ FIELDS = {
     "baseline": {"status", "file", "function", "snippet", "kind"},
     "unfixed": {"status", "file", "function", "snippet", "kind", "item", "decided_in"},
 }
+# An `unfixed` entry is one of M27's three sites (the shape above) or a site awaiting
+# the owner's decision: behaviour unchanged, named with what fails and what is lost.
+AWAITING = "the owner's decision"
+UNFIXED_AWAITING = {"status", "file", "function", "snippet", "kind", "awaiting", "condition"}
 
 
 # --- the scan ---------------------------------------------------------------
@@ -323,7 +327,11 @@ def test_the_list_is_well_formed():
     assert LIST["round"] in (1, 2, 3)
     for e in entries:
         assert e["status"] in FIELDS, e
-        assert set(e) == FIELDS[e["status"]], e
+        if e["status"] == "unfixed" and "awaiting" in e:
+            assert set(e) == UNFIXED_AWAITING, e
+            assert e["awaiting"] == AWAITING and e["condition"].strip(), e
+        else:
+            assert set(e) == FIELDS[e["status"]], e
         assert e["kind"] in ("handler", "default", "env"), e
     order = [(e["file"], e["function"], e["snippet"]) for e in entries]
     assert order == sorted(order), "entries are sorted by file, function, snippet"

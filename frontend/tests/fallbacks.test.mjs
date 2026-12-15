@@ -12,7 +12,8 @@
 //   `frontend/next.config.js`.
 //
 // Every flagged site is on the allowed-fallbacks list (`backend/tests/data/allowed_fallbacks.json`)
-// as `kept`, `baseline` or `unfixed`; this guard owns the entries whose file does not end in
+// as `kept`, `baseline` or `unfixed` (M27's three sites, and sites awaiting the owner's
+// decision, each named with its condition); this guard owns the entries whose file does not end in
 // `.py`, and the Python guard (`backend/tests/test_allowed_fallbacks.py`) the rest, including
 // the round end states. What no syntax rule here can see (a plain `if (!x) return`,
 // `.then(ok, () => [])`, `Promise.allSettled`, a catching wrapper whose callers use its
@@ -40,7 +41,7 @@ const ENV_EXEMPT = "frontend/next.config.js";
 
 // Each status's count among this guard's entries. The coordinator sets these at each merge
 // from the units' reported counts; a unit never edits them.
-const PINNED = { kept: 20, baseline: 37, unfixed: 3 };
+const PINNED = { kept: 27, baseline: 5, unfixed: 12 };
 
 const SOURCE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
