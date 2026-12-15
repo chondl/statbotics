@@ -340,6 +340,124 @@ def test_gate_stops_when_current_probe_raises(rig, monkeypatch, trailing_open, f
     assert ("tick", "fail", "run-failed", str(CURR_YEAR)) in failures_seen
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    """The real probe-due rule (the conftest pins it true without the
+    ``cadence`` marker) with a monotonic clock the test moves, and the
+    process state of a fresh server."""
+    now = [1000.0]
+    monkeypatch.setattr(dr, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(dr, "_event_windows", {})
+    monkeypatch.setattr(dr, "_last_probe_mono", float("-inf"))
+    return now
+
+
+TICK_S = 300.0
+
+
+@pytest.mark.cadence
+def test_a_stopped_tick_is_tried_again_at_the_next_five_minute_tick(
+    rig, monkeypatch, clock, trailing_open
+):
+    """Design, "How the mirror behaves when something fails": a stopped
+    update tries again whole at the next five-minute run, not at the next
+    hourly probe. An ordinary tick keeps the hourly cadence."""
+    rig.manifest = Manifest(trailing_year=None)  # the trailing half answers "full"
+
+    def unwritable():
+        raise RuntimeError("home/live could not be written")
+
+    monkeypatch.setattr(dr.home, "stamp_checked", unwritable)
+    with pytest.raises(RuntimeError):
+        rig.client.get("/v3/site/update_curr_year")
+    assert rig.calls == []
+
+    # Five minutes later the fault is gone: the tick probes and the trailing
+    # half runs.
+    monkeypatch.setattr(dr.home, "stamp_checked", lambda: False)
+    clock[0] += TICK_S
+    assert rig.gate()["trailing"] == "full"
+    assert rig.calls[-1].endswith("/v3/data/update_trailing_year?full=1")
+
+    # That tick succeeded: the next one is idle until the hour has passed.
+    clock[0] += TICK_S
+    assert rig.gate()["reason"] == "idle"
+
+
+@pytest.mark.cadence
+def test_a_tick_whose_trailing_probe_or_chain_read_failed_probes_at_the_next_tick(
+    rig, monkeypatch, clock, trailing_open
+):
+    rig.manifest = Manifest(trailing_year=None, chain_pending=True)
+    monkeypatch.setattr(dr, "_sync_live_copies", lambda: None)
+    real_pending = dr.chain_gate_pending
+    for broken in ("trailing_gate_action", "chain_gate_pending"):
+        clock[0] += dr.IDLE_PROBE_INTERVAL_S  # an hourly probe is due
+
+        def boom():
+            raise storage.ManifestReadError("boom")
+
+        monkeypatch.setattr(dr, broken, boom)
+        with pytest.raises(storage.ManifestReadError):
+            rig.client.get("/v3/site/update_curr_year")
+        monkeypatch.setattr(dr, "trailing_gate_action", lambda: None)
+        monkeypatch.setattr(dr, "chain_gate_pending", real_pending)
+        clock[0] += TICK_S
+        assert rig.gate()["chain"] is True, broken
+
+
+@pytest.mark.cadence
+def test_a_tick_that_records_a_failure_without_stopping_probes_at_the_next_tick(
+    rig, monkeypatch, clock
+):
+    rig.manifest = Manifest(trailing_year=None, blobs={})
+    rig.snapshots[CURR_YEAR] = Unreadable("ServiceUnavailable")
+    assert rig.client.get("/v3/site/update_curr_year").status_code == 500
+    rig.snapshots[CURR_YEAR] = snapshot_for([], [])
+    clock[0] += TICK_S
+    assert rig.gate() == {"status": "skipped", "trailing": None, "chain": False}
+
+
+@pytest.mark.cadence
+@pytest.mark.parametrize("cycle", ["update_curr_year", "reset_curr_year", "update_trailing_year", "close_trailing_year"])
+@pytest.mark.parametrize("how", ["raises", "records", "succeeds"])
+def test_a_cycle_that_stopped_or_failed_leaves_the_probe_due_and_a_good_one_does_not(
+    rig, monkeypatch, clock, cycle, how
+):
+    """The cycle a probe scheduled stops: its snapshot is not written, and
+    the next five-minute tick probes, sees the same change and runs it again.
+    The current-season cycles (and the chain, which is reset_curr_year) run in
+    ``cycle-current``; the trailing cycle and window close in
+    ``cycle-trailing``."""
+    from src import failures
+
+    rig.manifest = Manifest(trailing_year=None, blobs={})
+    assert rig.gate()["status"] == "skipped"  # an ordinary probe
+    clock[0] += TICK_S
+    assert rig.gate()["reason"] == "idle"
+
+    def work(*a, **k):
+        if how == "raises":
+            raise ConnectionError("storage did not answer")
+        if how == "records":
+            failures.current().fail("run-failed", None)
+        return {}
+
+    monkeypatch.setattr(dr.data_main, "_update_curr_year_held", work)
+    monkeypatch.setattr(dr.data_main, "_refresh_teams_held", lambda: {})
+    monkeypatch.setattr(dr.data_main, "_update_trailing_year_held", lambda full: work() or {"status": "ok"})
+    monkeypatch.setattr(dr.data_main, "_close_trailing_year_held", lambda: work() or {"status": "ok"})
+    client = data_client()
+    if how == "raises":
+        with pytest.raises(ConnectionError):
+            client.get(f"/v3/data/{cycle}")
+    else:
+        client.get(f"/v3/data/{cycle}")
+    clock[0] += TICK_S
+    body = rig.gate()
+    assert (body.get("reason") == "idle") == (how == "succeeds"), body
+
+
 def test_curr_year_endpoints_report_busy(monkeypatch):
     """A busy skip is never reported as success (lock held elsewhere)."""
     from src.data.pipeline_lock import PIPELINE_LOCK

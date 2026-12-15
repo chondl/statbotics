@@ -150,6 +150,12 @@ the gate asks `probe_due`:
 - **an hour has passed** since the last probe in this process
   (`IDLE_PROBE_INTERVAL_S`, 57.5 min to absorb scheduler jitter): probe;
 - a fresh process (nothing known yet): probe;
+- the last tick stopped or recorded a failure, or a cycle stopped or failed
+  (a current-season cycle, the chain, a trailing cycle or window close):
+  probe, so the stopped work is tried again whole at the next tick. A fault
+  that persists costs one probe per tick plus one re-run of the stopped
+  cycle (ticks while it runs skip as busy), the load of a tick while an
+  event is within its dates;
 - otherwise answer `{"status": "skipped", "reason": "idle", "trailing": null,
   "chain": false}` without reading anything.
 

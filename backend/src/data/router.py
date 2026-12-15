@@ -54,13 +54,21 @@ def _answer(result: Dict[str, Any], failed: bool) -> Any:
 
 def _held_run(source: str, work: Any) -> Any:
     """Run ``work`` holding PIPELINE_LOCK inside a long run of ``source``;
-    busy (writing nothing) when another pipeline holds the lock."""
+    busy (writing nothing) when another pipeline holds the lock. A cycle
+    that stops or fails leaves the gate's probe due (_probe_due_again)."""
     with try_hold() as held:
         if not held:
             print(f"PIPELINE BUSY: skipped {source}")
             return dict(BUSY_RESPONSE)
-        with failures.run(source, long=True) as run:
-            result = work()
+        try:
+            with failures.run(source, long=True) as run:
+                result = work()
+        except BaseException:
+            if source == "cycle-current":
+                _probe_due_again()
+            raise
+        if run.failed and source == "cycle-current":
+            _probe_due_again()
         return _answer(result, run.failed)
 
 
@@ -150,18 +158,28 @@ def gc_blobs_endpoint(grace_hours: int = GC_GRACE_HOURS, dry_run: bool = False):
 # Both take the pipeline lock and enter their run (cycle-trailing)
 # themselves, and return {"status": "busy"} when another pipeline holds it;
 # a run that recorded a failure says so with "failed".
-def _trailing_answer(result: Dict[str, Any]) -> Any:
-    return _answer(result, bool(result.pop("failed", False)))
+def _trailing_answer(work: Any) -> Any:
+    """``work``'s answer; a trailing cycle or window close that stops or
+    fails leaves the gate's probe due (_probe_due_again)."""
+    try:
+        result = work()
+    except BaseException:
+        _probe_due_again()
+        raise
+    failed = bool(result.pop("failed", False))
+    if failed:
+        _probe_due_again()
+    return _answer(result, failed)
 
 
 @data_router.get("/update_trailing_year")
 def update_trailing_year_endpoint(full: bool = False):
-    return _trailing_answer(data_main.update_trailing_year(full=full))
+    return _trailing_answer(lambda: data_main.update_trailing_year(full=full))
 
 
 @data_router.get("/close_trailing_year")
 def close_trailing_year_endpoint():
-    return _trailing_answer(data_main.close_trailing_year())
+    return _trailing_answer(data_main.close_trailing_year)
 
 
 def update_curr_year_background():
@@ -309,6 +327,8 @@ def _schedule_trailing_and_chain(
 # A tick probes TBA when an event of a live year is within its dates, or when
 # an hour has passed since the last probe in this process; otherwise it
 # answers {"status": "skipped", "reason": "idle"} without reading anything.
+# A tick that stopped or failed, and a cycle that stopped or failed, leave
+# the probe due, so the next tick tries again (_probe_due_again).
 # No page triggers a refresh. "Within its dates" is the browser's
 # UTC fallback window (contract 5.3), wide enough for every time zone:
 # start <= date(now + 14 h) and end >= date(now - 12 h).
@@ -364,11 +384,21 @@ def _probe_due_now() -> bool:
     )
 
 
+def _probe_due_again() -> None:
+    """A tick, or a cycle a tick scheduled, that stopped or failed leaves the
+    probe due: the next five-minute tick probes again and, seeing the same
+    change, runs the stopped work again whole. A fault that persists costs one
+    probe per tick, plus one re-run of the stopped cycle (ticks while it runs
+    skip as busy): the load of a tick while an event is within its dates."""
+    global _last_probe_mono
+    _last_probe_mono = float("-inf")
+
+
 def _stamp_home_checked() -> None:
     """A successful probe found nothing new: the home live file's
     checked_at moves (the cycle writes it otherwise). A read or write that
     fails is recorded in the tick's run with the file's path and raised: the
-    tick answers 5xx, and the next probe stamps it again."""
+    tick answers 5xx, and the next tick probes and stamps it again."""
     home.stamp_checked()
 
 
@@ -413,17 +443,22 @@ def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: boo
     except failures.RecordUnwritable as e:
         # The tick's end write failed: the tick fails (it answers 500 and
         # turns late in the failure check); its traceback is in the log.
+        _probe_due_again()
         traceback.print_exc()
         return JSONResponse(
             status_code=500,
             content={**result, "status": "error", "error": type(e).__name__},
             background=background_tasks,
         )
-    # A probe or a store call that raised has stopped the tick (it goes up,
-    # recorded, and the server answers 500 with nothing scheduled). A
-    # failure recorded without one (an unreadable snapshot, F4.6) answers
-    # 500 with what the tick did schedule.
+    except BaseException:
+        # A probe or a store call that raised has stopped the tick (it goes
+        # up, recorded, and the server answers 500 with nothing scheduled).
+        _probe_due_again()
+        raise
+    # A failure recorded without a raise (an unreadable snapshot, F4.6)
+    # answers 500 with what the tick did schedule.
     if run.failed:
+        _probe_due_again()
         return JSONResponse(
             status_code=500, content={**result, "status": "error"}, background=background_tasks
         )
