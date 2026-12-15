@@ -7,7 +7,6 @@
     "dev-windows": "set NODE_OPTIONS=--max_old_space_size=3072 && next dev",
     "build": "next build",
     "export": "NODE_ENV=production next build && node scripts/postexport.mjs",
-    "start": "next start",
     "lint": "next lint",
     "test:pages": "node tests/pages/run.mjs",
     "prettier": "prettier --write src"

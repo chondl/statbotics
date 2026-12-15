@@ -1,283 +1,262 @@
 #!/usr/bin/env python3
-"""Shared rig smoke suite — fast pass/fail, stdlib only (no test framework).
+"""Shared rig smoke suite: fast pass/fail, stdlib only (no test framework).
 
-Point it at any environment via flags. Non-zero exit if any check fails.
+Reads the prepared files the way a page does, through the index (`manifest.bin`)
+at the data address, and compares them with the public API. It reads no page
+route of the server and no copy in Google's storage. Non-zero exit if any check
+fails.
 
     python3 smoke.py \
-        --base-url http://127.0.0.1:8000 \
-        --data-url http://127.0.0.1:8001 \
-        --gcs http://localhost:4443 \
-        --bucket site_dev_v1 \
-        --year 2026 \
-        [--run-update]      # flag-gated: trigger one cycle, assert blobs advanced
+        --base-url https://api-statbotics.popcornpenguins.com \
+        --data-url https://data-statbotics.popcornpenguins.com \
+        [--year 2027] \
+        [--run-update]      # trigger one cycle, assert the index advanced
 
 Checks:
   1. liveness            /  and /info  -> 200
-  2. API reads           /v3/team/254 (team==254 + EPA fields),
-     (DuckDB-backed)     /v3/site/team_years/{year} (non-empty).
-                         Serving is DuckDB-over-Parquet in prod; the
-                         norm_epa.current check doubles as the canary for
-                         db-less Team post-processing (a wiped/stale teams
-                         publish nulls it — DB retirement design §1 Gap A).
-  3. blob reads          teams/all, team_years/{year}, one event/{key}
-                         (fetch, zlib-decompress, parse, non-trivial)
-  4. consistency probe   a sampled team's EPA in an event/{key} BLOB matches
-                         the same team_event EPA from the DuckDB-backed site
-                         API (regression guard for the stale-event-blob bug).
-                         Also: team_years BLOB epa == team_years API epa.
-                         NB: static seasons have no "upcoming, no matches"
-                         events, so event-epa == year-epa only holds for a
-                         constructed fixture; blob-vs-API is the equivalent
-                         guard that works on any data and catches the same class.
-  5. --run-update        trigger a cycle on --data-url, then assert the publish
-                         landed via EITHER:
-                           (a) legacy: team_years/{year} blob generation advanced
-                           (b) manifest: manifest.json exists and advanced
-                               (object generation changed, or content changed).
-                         (b) exists because Track 2's manifest-based copy-on-
-                         write publishing intentionally does NOT re-upload
-                         unchanged blobs each cycle; only the manifest advances.
+  2. API reads           /v3/team/254 (team==254 + EPA fields) and
+                         /v3/team_years?year=Y (non-empty). The norm_epa.current
+                         check doubles as the canary for db-less Team
+                         post-processing (a wiped or stale teams publish nulls it).
+  3. file reads          the index, teams/all, team_years/Y and one event/KEY,
+                         each resolved through the index exactly as the pages
+                         resolve it (frontend/src/api/core/resolve.ts): a live
+                         year's path by the index's `blobs`, any other year's
+                         under its year epoch `hist/{e}/`. A path the index
+                         lacks, or a file that does not answer, fails.
+  4. consistency probe   a sampled team's EPA in the event/KEY file matches
+                         /v3/team_events?event=KEY, and team_years/Y matches
+                         /v3/team_years?year=Y (guards against stale files).
+  5. --run-update        GET /v3/data/update_curr_year on --base-url, then
+                         assert the index changed.
+
+The year-from-path rule and the hist-epoch rule are loaded from
+backend/src/google/year_path.py by file path, so there is no third copy.
 """
 import argparse
+import importlib.util
 import json
+import re
 import sys
-import urllib.parse
+import time
+import urllib.error
 import urllib.request
 import zlib
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[4]
+YEAR_PATH = REPO / "backend" / "src" / "google" / "year_path.py"
+CONSTANTS = REPO / "backend" / "src" / "constants.py"
 
 # Send a browser-like User-Agent on every request. Cloudflare (which fronts the
-# staging mirror) returns 403 to the default Python-urllib UA as suspected-bot
-# traffic, which otherwise fails every https check against the live mirror.
+# mirror) returns 403 to the default Python-urllib UA as suspected-bot traffic.
 _UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) statbotics-smoke/1.0"
-_opener = urllib.request.build_opener()
-_opener.addheaders = [("User-Agent", _UA)]
-urllib.request.install_opener(_opener)
 
-TOL = 0.5  # EPA point tolerance for blob-vs-API equality
-
-_results = []
+TOL = 0.5  # EPA point tolerance for file-vs-API equality
+API_LIMIT = 1000  # the public API's largest page
+# Paths whose address is the path itself (resolve.ts FIXED_PREFIXES).
+FIXED_PREFIXES = ("home/", "icons/", "icon_sheets/")
 
 
-def check(name, fn):
+def _load_year_path():
+    spec = importlib.util.spec_from_file_location("year_path", YEAR_PATH)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"cannot load {YEAR_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+year_path = _load_year_path()
+
+
+def curr_year():
+    match = re.search(r"^CURR_YEAR = (\d{4})", CONSTANTS.read_text(), re.M)
+    if not match:
+        raise SystemExit(f"CURR_YEAR not found in {CONSTANTS}")
+    return int(match.group(1))
+
+
+def http_get(url):
+    """(status, body); an HTTP error answer is its status with no body."""
+    req = urllib.request.Request(url, headers={"User-Agent": _UA})
     try:
-        detail = fn()
-        _results.append((True, name, detail))
-        print(f"  PASS  {name}  {detail or ''}")
-    except Exception as e:  # noqa: BLE001
-        _results.append((False, name, str(e)))
-        print(f"  FAIL  {name}  {e}")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, b""
 
 
-def http_json(url):
-    with urllib.request.urlopen(url, timeout=60) as r:
-        assert r.status == 200, f"HTTP {r.status} for {url}"
-        return json.loads(r.read())
+class Suite:
+    """One run of the checks. `get(url) -> (status, body)` is the only way out."""
 
+    def __init__(self, get, base_url, data_url, year, curr, say=print):
+        self.get = get
+        self.base = base_url.rstrip("/")
+        self.data = data_url.rstrip("/")
+        self.year = year
+        self.curr = curr
+        self.say = say
+        self.results = []
+        self._index = None
 
-def http_status(url):
-    with urllib.request.urlopen(url, timeout=60) as r:
-        return r.status
+    def check(self, name, fn):
+        try:
+            detail = fn()
+            self.results.append((True, name, detail))
+            self.say(f"  PASS  {name}  {detail or ''}")
+        # Each check's failure is recorded and printed, and the run exits 1.
+        except Exception as e:  # noqa: BLE001
+            self.results.append((False, name, str(e)))
+            self.say(f"  FAIL  {name}  {e}")
 
+    # --- reads -----------------------------------------------------------
 
-def gcs_media(gcs, bucket, name):
-    url = f"{gcs}/storage/v1/b/{bucket}/o/{urllib.parse.quote(name, safe='')}?alt=media"
-    with urllib.request.urlopen(url, timeout=60) as r:
-        assert r.status == 200, f"HTTP {r.status} for blob {name}"
-        return json.loads(zlib.decompress(r.read()))
+    def api(self, path):
+        url = self.base + path
+        status, body = self.get(url)
+        assert status == 200, f"HTTP {status} for {url}"
+        return json.loads(body)
 
+    def index_bytes(self):
+        # A cache-buster forces a Cloudflare miss on the index.
+        url = f"{self.data}/manifest.bin?cb={int(time.time() * 1000)}"
+        status, body = self.get(url)
+        assert status == 200, f"HTTP {status} for {self.data}/manifest.bin"
+        return body
 
-def gcs_meta(gcs, bucket, name):
-    url = f"{gcs}/storage/v1/b/{bucket}/o/{urllib.parse.quote(name, safe='')}"
-    return http_json(url)
+    def index(self):
+        if self._index is None:
+            index = json.loads(zlib.decompress(self.index_bytes()))
+            assert index.get("hist_epoch") is not None, "the index has no hist_epoch"
+            self._index = index
+        return self._index
 
+    def resolve(self, path):
+        """The address a page reads `path` at (resolve.ts resolvePath)."""
+        if path.startswith(FIXED_PREFIXES):
+            return f"{self.data}/{path}.bin"
+        index = self.index()
+        year = year_path.year_from_path(path)
+        trailing = index.get("trailing_year")
+        live = year is None or year == self.curr or (trailing is not None and year == trailing)
+        if not live:
+            return f"{self.data}/hist/{year_path.effective_hist_epoch(index, year)}/{path}.bin"
+        key = (index.get("blobs") or {}).get(path)
+        assert key, f"{path} is not in the index"
+        return f"{self.data}/{key}.bin"
 
-def main():
-    p = argparse.ArgumentParser()
-    p.add_argument("--base-url", default="http://127.0.0.1:8000")
-    p.add_argument("--data-url", default="http://127.0.0.1:8001")
-    p.add_argument("--gcs", default="http://localhost:4443")
-    p.add_argument("--bucket", default="site_dev_v1")
-    p.add_argument("--year", type=int, default=2026)
-    p.add_argument("--run-update", action="store_true")
-    a = p.parse_args()
+    def read(self, path):
+        url = self.resolve(path)
+        status, body = self.get(url)
+        assert status == 200, f"HTTP {status} for {path} at {url}"
+        return json.loads(zlib.decompress(body))
 
-    print(f"Smoke suite -> base={a.base_url} gcs={a.gcs}/{a.bucket} year={a.year}")
-
-    # 1. liveness
-    print("[1] liveness")
-    check("GET /", lambda: _eq(http_json(a.base_url + "/"), {"Hello": "World"}))
-    check("GET /info 200", lambda: _is(http_status(a.base_url + "/info"), 200))
-
-    # 2. API reads (DuckDB-over-Parquet serving in prod)
-    print("[2] API reads (DuckDB-backed)")
-
-    def _team254():
-        d = http_json(a.base_url + "/v3/team/254")
-        assert d["team"] == 254, f"team != 254: {d.get('team')}"
-        assert "norm_epa" in d and d["norm_epa"].get("current") is not None, "no EPA"
-        return f"254={d['name']} norm={d['norm_epa']['current']}"
-
-    check("/v3/team/254 sane", _team254)
-
-    def _team_years():
-        d = http_json(f"{a.base_url}/v3/site/team_years/{a.year}")
-        tys = d["team_years"] if isinstance(d, dict) else d
-        assert len(tys) > 100, f"only {len(tys)} team_years"
-        return f"{len(tys)} team_years"
-
-    check(f"/v3/site/team_years/{a.year} non-empty", _team_years)
-
-    # 3. blob reads
-    print("[3] blob reads")
-    check(
-        "blob teams/all",
-        lambda: _nonempty(gcs_media(a.gcs, a.bucket, "teams/all"), "teams/all"),
-    )
-
-    def _blob_ty():
-        d = gcs_media(a.gcs, a.bucket, f"team_years/{a.year}")
-        tys = d["team_years"]
-        assert len(tys) > 100, f"only {len(tys)}"
-        return f"{len(tys)} team_years"
-
-    check(f"blob team_years/{a.year}", _blob_ty)
-
-    # discover an event key from the events/{year} blob
-    event_key = _discover_event(a)
-
-    def _blob_event():
-        d = gcs_media(a.gcs, a.bucket, f"event/{event_key}")
-        assert d["team_events"], "no team_events in event blob"
-        return f"{event_key}: {len(d['team_events'])} team_events"
-
-    check(f"blob event/{event_key}", _blob_event)
-
-    # 4. consistency probe
-    print("[4] consistency probe (blob vs DuckDB-backed API)")
-
-    def _event_consistency():
-        blob = gcs_media(a.gcs, a.bucket, f"event/{event_key}")
-        api = http_json(f"{a.base_url}/v3/site/event/{event_key}")
-        b = {te["team"]: te for te in blob["team_events"]}
-        s = {te["team"]: te for te in api["team_events"]}
-        common = sorted(set(b) & set(s))[:25]
-        assert common, "no common teams between blob and API"
-        worst = 0.0
-        worst_team = None
-        for t in common:
-            be = _epa_total(b[t]["epa"])
-            se = _epa_total(s[t]["epa"])
-            if abs(be - se) > worst:
-                worst, worst_team = abs(be - se), t
-        assert worst <= TOL, f"team {worst_team} blob/API epa diff {worst:.3f} > {TOL}"
-        return f"{len(common)} teams checked, max diff {worst:.4f}"
-
-    check(f"event blob epa == API epa ({event_key})", _event_consistency)
-
-    def _ty_consistency():
-        blob = gcs_media(a.gcs, a.bucket, f"team_years/{a.year}")
-        api = http_json(f"{a.base_url}/v3/site/team_years/{a.year}")
-        b = {t["team"]: t for t in blob["team_years"]}
-        s = {t["team"]: t for t in (api["team_years"] if isinstance(api, dict) else api)}
-        common = sorted(set(b) & set(s))[:50]
-        worst = max(abs(_epa_total(b[t]["epa"]) - _epa_total(s[t]["epa"])) for t in common)
-        assert worst <= TOL, f"team_years blob/API epa diff {worst:.3f} > {TOL}"
-        return f"{len(common)} teams checked, max diff {worst:.4f}"
-
-    check(f"team_years blob epa == API epa ({a.year})", _ty_consistency)
-
-    # 5. optional update trigger
-    if a.run_update:
-        print("[5] update trigger + publish advance (legacy blob OR manifest)")
-
-        def _update_advances():
-            legacy_name = f"team_years/{a.year}"
-            before_legacy = _gen_or_none(a, legacy_name)
-            before_manifest = _manifest_state(a)
-
-            code = http_status(f"{a.data_url}/v3/data/update_curr_year")
-            assert code == 200, f"update endpoint HTTP {code}"
-
-            after_legacy = _gen_or_none(a, legacy_name)
-            after_manifest = _manifest_state(a)
-
-            legacy_ok = (
-                before_legacy is not None
-                and after_legacy is not None
-                and after_legacy != before_legacy
-            )
-            # Manifest path: manifest.json exists after the cycle and advanced —
-            # object generation changed, or (same generation semantics unknown)
-            # its raw bytes changed. A manifest appearing for the first time
-            # also counts as an advance.
-            manifest_ok = after_manifest is not None and after_manifest != before_manifest
-
-            assert legacy_ok or manifest_ok, (
-                "publish did not advance: "
-                f"legacy generation {before_legacy} -> {after_legacy}; "
-                f"manifest {'absent' if after_manifest is None else 'unchanged'}"
-            )
-            if legacy_ok:
-                return f"legacy generation {before_legacy} -> {after_legacy}"
-            return (
-                "manifest advanced: "
-                f"{'(new)' if before_manifest is None else before_manifest[0]}"
-                f" -> {after_manifest[0]}"
-            )
-
-        check("update cycle advances publish (legacy blob or manifest)", _update_advances)
-
-    # summary
-    failed = [r for r in _results if not r[0]]
-    print(f"\n{'FAILED' if failed else 'OK'}: "
-          f"{len(_results) - len(failed)}/{len(_results)} checks passed")
-    sys.exit(1 if failed else 0)
-
-
-def _gen_or_none(a, name):
-    """GCS object generation for a blob, or None if it doesn't exist."""
-    try:
-        return gcs_meta(a.gcs, a.bucket, name)["generation"]
-    except Exception:  # noqa: BLE001  (404 etc.)
-        return None
-
-
-def _manifest_state(a, name="manifest.json"):
-    """(generation, raw_bytes) for manifest.json, or None if absent.
-
-    Comparing the tuple detects an advance whether the publisher rewrites the
-    object (generation changes) or the content/version stamp changes. Raw bytes
-    are compared as-is (works for plain JSON or zlib-compressed payloads).
-    """
-    try:
-        gen = gcs_meta(a.gcs, a.bucket, name)["generation"]
-        url = (
-            f"{a.gcs}/storage/v1/b/{a.bucket}/o/"
-            f"{urllib.parse.quote(name, safe='')}?alt=media"
-        )
-        with urllib.request.urlopen(url, timeout=60) as r:
-            raw = r.read()
-        return (gen, raw)
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _discover_event(a):
-    try:
-        d = gcs_media(a.gcs, a.bucket, f"events/{a.year}")
+    def discover_event(self):
+        """The first event of events/Y whose event file has team events."""
+        d = self.read(f"events/{self.year}")
         events = d["events"] if isinstance(d, dict) else d
-        # prefer an event that has team_events in its own blob
         for e in events:
             key = e["key"] if isinstance(e, dict) else e
-            try:
-                b = gcs_media(a.gcs, a.bucket, f"event/{key}")
-                if b.get("team_events"):
-                    return key
-            except Exception:  # noqa: BLE001
-                continue
-    except Exception:  # noqa: BLE001
-        pass
-    return f"{a.year}cancmp"  # sensible fallback
+            if self.read(f"event/{key}").get("team_events"):
+                return key
+        raise AssertionError(f"no event of events/{self.year} has team events")
+
+    # --- the suite -------------------------------------------------------
+
+    def run(self, run_update=False):
+        y = self.year
+        self.say(f"Smoke suite -> api={self.base} data={self.data} year={y}")
+
+        self.say("[1] liveness")
+        self.check("GET /", lambda: _eq(self.api("/"), {"Hello": "World"}))
+        self.check("GET /info 200", lambda: _is(self.get(self.base + "/info")[0], 200))
+
+        self.say("[2] API reads")
+
+        def _team254():
+            d = self.api("/v3/team/254")
+            assert d["team"] == 254, f"team != 254: {d.get('team')}"
+            assert "norm_epa" in d and d["norm_epa"].get("current") is not None, "no EPA"
+            return f"254={d['name']} norm={d['norm_epa']['current']}"
+
+        self.check("/v3/team/254 sane", _team254)
+
+        def _api_team_years():
+            tys = self.api(f"/v3/team_years?year={y}&limit={API_LIMIT}")
+            assert len(tys) > 100, f"only {len(tys)} team_years"
+            return f"{len(tys)} team_years"
+
+        self.check(f"/v3/team_years?year={y} non-empty", _api_team_years)
+
+        self.say("[3] file reads through the index")
+        self.check("index manifest.bin", lambda: f"cycle {self.index().get('cycle')}")
+        self.check("file teams/all", lambda: _nonempty(self.read("teams/all"), "teams/all"))
+
+        def _file_team_years():
+            tys = self.read(f"team_years/{y}")["team_years"]
+            assert len(tys) > 100, f"only {len(tys)}"
+            return f"{len(tys)} team_years"
+
+        self.check(f"file team_years/{y}", _file_team_years)
+
+        found = {}
+
+        def _file_event():
+            found["key"] = self.discover_event()
+            d = self.read(f"event/{found['key']}")
+            return f"{found['key']}: {len(d['team_events'])} team_events"
+
+        self.check(f"file event/<first of events/{y} with team events>", _file_event)
+
+        self.say("[4] consistency probe (file vs public API)")
+
+        def _event_consistency():
+            assert "key" in found, "no event to compare"
+            key = found["key"]
+            b = {te["team"]: te for te in self.read(f"event/{key}")["team_events"]}
+            s = {te["team"]: te for te in self.api(f"/v3/team_events?event={key}&limit={API_LIMIT}")}
+            return _compare(b, s, 25, f"event {key}")
+
+        self.check("event file epa == API epa", _event_consistency)
+
+        def _ty_consistency():
+            b = {t["team"]: t for t in self.read(f"team_years/{y}")["team_years"]}
+            s = {t["team"]: t for t in self.api(f"/v3/team_years?year={y}&limit={API_LIMIT}")}
+            return _compare(b, s, 50, f"team_years/{y}")
+
+        self.check(f"team_years file epa == API epa ({y})", _ty_consistency)
+
+        if run_update:
+            self.say("[5] update trigger + index advance")
+
+            def _update_advances():
+                before = self.index_bytes()
+                code = self.get(f"{self.base}/v3/data/update_curr_year")[0]
+                assert code == 200, f"update endpoint HTTP {code}"
+                after = self.index_bytes()
+                assert after != before, "the index did not change"
+                cycle = json.loads(zlib.decompress(after)).get("cycle")
+                return f"index advanced to cycle {cycle}"
+
+            self.check("update cycle advances the index", _update_advances)
+
+        failed = [r for r in self.results if not r[0]]
+        self.say(f"\n{'FAILED' if failed else 'OK'}: "
+                 f"{len(self.results) - len(failed)}/{len(self.results)} checks passed")
+        return 1 if failed else 0
+
+
+def _compare(file_rows, api_rows, sample, label):
+    common = sorted(set(file_rows) & set(api_rows))[:sample]
+    assert common, f"no common teams between the {label} file and the API"
+    worst, worst_team = 0.0, None
+    for t in common:
+        diff = abs(_epa_total(file_rows[t]["epa"]) - _epa_total(api_rows[t]["epa"]))
+        if diff > worst:
+            worst, worst_team = diff, t
+    assert worst <= TOL, f"team {worst_team} file/API epa diff {worst:.3f} > {TOL}"
+    return f"{len(common)} teams checked, max diff {worst:.4f}"
 
 
 def _epa_total(epa):
@@ -306,5 +285,17 @@ def _nonempty(obj, label):
     return f"{n} items"
 
 
+def main(argv=None, get=http_get):
+    p = argparse.ArgumentParser()
+    p.add_argument("--base-url", required=True, help="the server: liveness, the public API, the update trigger")
+    p.add_argument("--data-url", required=True, help="the data address the pages read")
+    p.add_argument("--year", type=int, help="the season to check (default: CURR_YEAR)")
+    p.add_argument("--run-update", action="store_true")
+    a = p.parse_args(argv)
+    curr = curr_year()
+    suite = Suite(get, a.base_url, a.data_url, a.year or curr, curr)
+    return suite.run(run_update=a.run_update)
+
+
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
