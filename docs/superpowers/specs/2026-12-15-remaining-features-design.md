@@ -44,9 +44,8 @@ service: error reports to Sentry, and a team's robot photo from The Blue Allianc
 
 ## What you need to do
 
-1. **Approve this design.** Approval takes the recommended option of each of the two
-   open choices under [Choices for you](#choices-for-you) unless you name another, and
-   keeps the four degradations under
+1. **Approve this design.** Approval takes the recommended option of the one open choice
+   under [A choice for you](#a-choice-for-you) unless you name the other, and keeps the four degradations under
    [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep).
 
 Nothing else. No new account, secret or paid service is involved. The agent that runs the
@@ -86,7 +85,7 @@ box appears under the rank boxes and pushes the offseason lines and the match li
 
 **What it costs.** On a wide screen every team's text column is 332 pixels narrower than
 the full width (the 300-pixel box and its 32-pixel margin), whether or not the team has a photo. The share of teams with a photo is
-not known. Choice 2 below is a way to avoid this cost.
+not known. [A choice for you](#a-choice-for-you) below is a way to avoid this cost.
 
 ## 2. Teams rows
 
@@ -217,6 +216,14 @@ the phone menu, with 18 boards:
   16 entries of placeholder teams at district events, which the same rule covers; what
   those entries are has not been looked into.
 - **Minimum.** A team is on a team board only after 12 matches in the season.
+- **All time.** Best records, Win streaks and Most matches played have an All time entry
+  at the top of the year list, ranking whole team histories since 2002; a win streak may
+  run from one season into the next, and Best records asks for 100 matches there. Lifetime
+  boards are what people praised on another site, and the mirror holds the data. The
+  other 15 boards rank numbers that differ from game to game and never offer it. A reader
+  who opens All time downloads one file, about 150 KB by estimate; the pipeline rebuilds
+  it from the seasons' team records whenever any season's results change, a corrected old
+  result included.
 
 **What a reader meets at the edges.**
 
@@ -232,7 +239,7 @@ the phone menu, with 18 boards:
 
 **Where the data comes from.** Every board in its default view, the All records view, and
 team, event and region boards narrowed by region read the record files: four for each
-season (one for the All records view and one per board group), and, if you include All time on three boards (Choice 1 below), one more for All time. The match boards' file holds only what a row shows: about 15 KB for
+season (one for the All records view and one per board group), and one more for All time. The match boards' file holds only what a row shows: about 15 KB for
 2026 by estimate, against the Noteworthy file's 166 KB. The Noteworthy file itself is not
 changed, so a page a reader loaded before the deploy keeps working; it is deleted 7 days after
 the deploy that removes the Noteworthy tab, when those pages have aged out.
@@ -289,32 +296,9 @@ a reader chose, the page says "No matches fit these filters." and not the box.
 The record files sit at their own addresses, outside each past season's set of files, so
 filling them does not rewrite the rest of a past season.
 
-## Choices for you
+## A choice for you
 
-### Choice 1: All time on three boards
-
-**What it is.** An All time entry at the top of the year list on Best records, Win streaks
-and Most matches played, ranking whole team histories since 2002; a win streak may run
-from one season into the next. The other 15 boards rank numbers that differ from game to
-game and never offer it.
-
-**As built.** No board covers more than one season.
-
-**Options.**
-
-- **Include All time** (recommended). A reader who opens it downloads one file, about
-  150 KB by estimate. The pipeline rebuilds it from the seasons' team records whenever
-  any season's results change, a corrected old result included.
-- **Leave it out.** Every board is season by season, and the year list has no All time
-  entry.
-
-**Recommendation.** Include it. Lifetime boards are what people praised on another site,
-and the mirror holds the data.
-
-**Not known.** The file's size and the time to compute it are estimates; neither has been
-measured.
-
-### Choice 2: Where the robot photo's address comes from
+### Where the robot photo's address comes from
 
 **What it is.** Section 1 follows what you chose on Tue 12-15: the box is always kept on
 a wide screen, and the browser asks The Blue Alliance for the photo. The reviews found a
@@ -521,6 +505,6 @@ in the Records edge table, the Matches page's box and its "No matches fit these 
 | Noteworthy file | Read by the Noteworthy tab | Read by no page, and deleted once pages from before the deploy have aged out |
 | Header and phone menu | No Records link | Records, between Matches and Misc |
 | Matches page | Upcoming and Noteworthy tabs | The Upcoming list alone, with no tab row, and a box describing the page when no match is scheduled; old Noteworthy addresses redirect to Records |
-| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Names "a filtered match board on the Records page". Under Choice 2's second option: allows only the picture from the image host, not the request to The Blue Alliance |
+| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Names "a filtered match board on the Records page". Under the photo choice's second option: allows only the picture from the image host, not the request to The Blue Alliance |
 | Head starts | For team, event and match links only | Also the idle set after the first page of a visit, and the header's links |
 | Location tables | Twelve events of 2027 without coordinates | Coordinates for each, from corrections kept in the input of the program that makes the tables |
