@@ -797,10 +797,37 @@ test("a trailing team page: drawn at once when its windows are all closed, read 
   assert.equal(later.local.get(`${HINT}${TY}`), String(Number.MAX_SAFE_INTEGER));
 });
 
+test("the season list and top-100 file follow whatever windows the backend gives them", async () => {
+  for (const path of [TOP_2026, "team_years/2026"]) {
+    // The trailing season's files with its season events' windows alone (an offseason event
+    // changes no byte of them): settled once the regional's closed, drawn at once in November.
+    const settled = world({ ...TRAILING_OPEN, idb: new Map([[`v7_${path}`, rec(teamYear([REGIONAL]), REGIONAL[1] + H)]]) });
+    assert.equal((await settled.store.readFreshOrSettled(path, SEASON_FILE)).status, "ok", path);
+    assert.deepEqual(settled.calls, [], path);
+    // The same files with an offseason event's window too: fresh while it is open, so a copy
+    // past its minute waits for current data.
+    const open = world({
+      ...TRAILING_OPEN,
+      idb: new Map([[`v7_${path}`, rec(teamYear([REGIONAL, OFFSEASON]), TRAILING_OPEN.at - 61_000)]]),
+    });
+    open.index.set(path, teamYear([REGIONAL, OFFSEASON], 2));
+    assert.equal((await open.store.readFreshOrSettled(path, SEASON_FILE)).data.team_year.epa, 2, path);
+    assert.deepEqual(open.calls, [`read ${path}`], path);
+  }
+  // The current season's files keep every event's windows, offseason ones included: an
+  // open offseason event of the current season keeps its top-100 file fresh.
+  const autumn = { currYear: 2026, at: OFFSEASON[0] + H, manifest: { schema: 2, trailing_year: null } };
+  const curr = world({ ...autumn, idb: new Map([[`v7_${TOP_2026}`, rec(teamYear([REGIONAL, OFFSEASON]), autumn.at - 61_000)]]) });
+  curr.live.set(TOP_2026, teamYear([REGIONAL, OFFSEASON], 2));
+  curr.index.set(TOP_2026, teamYear([REGIONAL, OFFSEASON], 2));
+  assert.equal((await curr.store.readFreshOrSettled(TOP_2026, SEASON_FILE)).data.team_year.epa, 2);
+  assert.equal(curr.calls.length, 1);
+});
+
 test("a stored trailing copy kept by the code that read the trailing season as settled is not drawn", async () => {
   // Its copy carries no windows: it is read again, and the current file's windows decide.
   const w = world({ ...TRAILING_OPEN, idb: new Map([[`v7_${TOP_2026}`, rec(teamYear(undefined), TRAILING_OPEN.at - 24 * H)]]) });
-  w.index.set(TOP_2026, teamYear([REGIONAL, OFFSEASON], 2));
+  w.index.set(TOP_2026, teamYear([REGIONAL], 2));
   assert.equal((await w.store.readFreshOrSettled(TOP_2026, SEASON_FILE)).data.team_year.epa, 2);
   assert.deepEqual(w.calls, [`read ${TOP_2026}`]);
   // While the index names 2026 trailing, a current file without windows is missing data,
