@@ -213,6 +213,11 @@ Requirements:
   static export and the hash never reaches a server, so the page does this itself.
   `/records/{board}` is exported as `/event/{event}` is (a shell entry and a line in
   `frontend/public/_redirects`).
+- **R4.8a** The Matches page: header link and page name unchanged; no tab row; its help
+  button stays. The box shows when the unfiltered Upcoming list is empty, decided from
+  the prepared file the page already reads (no new request); the filtered-and-empty line
+  shows when a filter is set and nothing comes back. A test covers the three states:
+  matches, none scheduled, none fitting the filters.
 - **R4.9** Help: one help panel per board, holding that board's rule from the design note
   in the site's help wording; the help tests cover the new panels.
 - **R4.10** Phone layout: no board scrolls sideways at 390 px. Match boards use the phone

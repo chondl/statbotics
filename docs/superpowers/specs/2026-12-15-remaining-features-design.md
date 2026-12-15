@@ -260,8 +260,22 @@ of a past season. Every old address keeps working by a redirect:
 | The Noteworthy tab, with any year and filters (`/matches?year=2026&week=3#noteworthy`) | The Highest scores board with the same year and filters (`/records/highest-scores?year=2026&week=3`) |
 | The Matches page for a past season (`/matches?year=2025`), which has no tab left | The Highest scores board for that year |
 
-The Matches page keeps its Upcoming tab for the current season. The redirects have no end
-date. How many outside links point at the Noteworthy tab is not known.
+The redirects have no end date. How many outside links point at the Noteworthy tab is not
+known.
+
+**The Matches page stays, under the name "Matches".** It holds the Upcoming list alone:
+up to 20 matches about to be played across every event, each with its predicted scores,
+its favorite and its expected start, sorted soonest first or by the strength or closeness
+of the match. With one list left, the page has no tab row. When no match is scheduled, as
+from the end of one season to the start of the next, the page shows a small box in place
+of the list:
+
+> **No matches are scheduled right now.** During the season this page lists the next
+> matches across all events, with predicted scores and each match's favorite. Past
+> seasons' records are on the Records page.
+
+"Records page" in the box is a link. When matches are scheduled but none fits the filters
+a reader chose, the page says "No matches fit these filters." and not the box.
 
 **How it rolls out.** Three steps, all run by the build agent:
 
@@ -460,7 +474,7 @@ and the ship check, the check that runs at the end of every deploy, fails.
 ## Wording a visitor reads
 
 What a visitor reads is quoted where it appears above: "Following", "Near you", the lines
-in the Records edge table, and "Team 11234 has not played a match yet."
+in the Records edge table, the Matches page's box and its "No matches fit these filters.", and "Team 11234 has not played a match yet."
 
 ## Risks and unknowns
 
@@ -506,7 +520,7 @@ in the Records edge table, and "Team 11234 has not played a match yet."
 | Prepared files | No record files | The record files in [the details](2026-12-15-remaining-features-design-details.md#new-entities-and-identifiers) |
 | Noteworthy file | Read by the Noteworthy tab | Read by no page, and deleted once pages from before the deploy have aged out |
 | Header and phone menu | No Records link | Records, between Matches and Misc |
-| Matches page | Upcoming and Noteworthy tabs | Upcoming only; old Noteworthy addresses redirect to Records |
+| Matches page | Upcoming and Noteworthy tabs | The Upcoming list alone, with no tab row, and a box describing the page when no match is scheduled; old Noteworthy addresses redirect to Records |
 | The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Names "a filtered match board on the Records page". Under Choice 2's second option: allows only the picture from the image host, not the request to The Blue Alliance |
 | Head starts | For team, event and match links only | Also the idle set after the first page of a visit, and the header's links |
 | Location tables | Twelve events of 2027 without coordinates | Coordinates for each, from corrections kept in the input of the program that makes the tables |
