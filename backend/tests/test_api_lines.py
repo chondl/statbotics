@@ -200,9 +200,9 @@ def test_the_front_door_is_read_from_cloudflare_s_worker_header(api_lines, clock
 
 
 def test_the_time_waited_in_the_loop_after_the_server_read_the_request_is_counted(api_lines, clocks):
-    from src.serving import RECEIVED
+    from src.serving import RECEIVED, Read
 
-    token = RECEIVED.set(clocks.mono.t - 17.0)
+    token = RECEIVED.set(Read(clocks.mono.t - 17.0, 0.0))
     try:
         request(clocks, "/v3/matches", 0.75)
     finally:
@@ -210,7 +210,168 @@ def test_the_time_waited_in_the_loop_after_the_server_read_the_request_is_counte
     settle()
     [line] = api_lines
     assert line["attributes"]["duration_s"] == 17.75
-    assert line["attributes"]["timed_from"] == "read"
+    assert (line["attributes"]["timed_from"], line["attributes"]["waited_s"]) == ("read", 0.0)
+
+
+def test_a_request_read_after_a_stall_counts_the_stall_as_its_wait_an_upper_bound(api_lines, clocks):
+    """Review finding 2: the loop held 14 s, then the request read. Its line
+    and its interval's summary count the stall as its wait, marked as an
+    upper bound."""
+    from src.serving import RECEIVED
+
+    lat = al.LATENCY
+    lat._beat()
+    clocks.mono.t += 0.3
+    assert lat.seen_at(clocks.mono.t) == 0.0  # the loop seen running: no wait
+    clocks.mono.t += 14.0  # the loop held: nothing read, no beat
+    read = read_at(clocks.mono.t, lat.seen_at(clocks.mono.t))
+    assert read.waited_s == 14.0  # from when the loop was last seen running
+    lat.read_started(read)
+    token = RECEIVED.set(read)
+    try:
+        request(clocks, "/v3/matches", 0.5)
+    finally:
+        RECEIVED.reset(token)
+    settle()
+    [line] = api_lines
+    a = line["attributes"]
+    assert (a["timed_from"], a["waited_s"], a["duration_s"]) == ("stall", 14.0, 14.5)
+    assert line["body"] == (
+        "Slow API answer: GET /v3/matches took up to 14.5 s, 14.0 s of it unread behind a stall (0 in flight)"
+    )
+    assert lat.in_flight == 0
+
+
+def read_at(t, waited):
+    """A request as the stamped protocol first saw it."""
+    from src.serving import Read
+
+    return Read(t, waited)
+
+
+def test_everything_first_seen_in_the_turns_after_a_stall_shares_its_bound(clocks):
+    """The heartbeat late: a stall is ending in this loop turn, and every
+    request first seen in it may have waited from the loop's last sign of
+    life; so may one first seen within AFTER_STALL_S of the stall's end (a
+    connection accepted during it). Later, nothing."""
+    lat = al.LATENCY
+    lat._beat()
+    t_beat = clocks.mono.t
+    clocks.mono.t += 0.2
+    assert lat.seen_at(clocks.mono.t) == 0.0
+    last_seen = clocks.mono.t
+    clocks.mono.t += 3.0
+    assert lat.seen_at(clocks.mono.t) == 3.0
+    clocks.mono.t += 0.01  # a second read in the same turn: the same start
+    assert lat.seen_at(clocks.mono.t) == round(clocks.mono.t - last_seen, 3)
+    lat._beat()  # the stall ends: 2.71 s late
+    assert lat._stalled_s == pytest.approx(clocks.mono.t - t_beat - al.BEAT_S)
+    clocks.mono.t += 0.05
+    assert lat.seen_at(clocks.mono.t) == round(clocks.mono.t - last_seen, 3)
+    clocks.mono.t += al.AFTER_STALL_S
+    assert lat.seen_at(clocks.mono.t) == 0.0
+
+
+def test_a_summary_states_its_interval_s_stalls_and_the_requests_read_after_one(api_lines, clocks):
+    from src.serving import RECEIVED
+
+    lat = al.LATENCY
+    lat._beat()
+    clocks.mono.t += 8.0
+    reads = [read_at(clocks.mono.t, lat.seen_at(clocks.mono.t)) for _ in range(2)]
+    lat._beat()
+    for read in reads:
+        lat.read_started(read)
+    for read in reads:
+        token = RECEIVED.set(read)
+        try:
+            request(clocks, "/v3/team_year/{team}/{year}", 0.1)
+        finally:
+            RECEIVED.reset(token)
+    request(clocks, "/v3/team_year/{team}/{year}", 0.1)
+    clocks.wall.t += 300
+    request(clocks, "/info", 0.1).result(HANG_S)
+    [line] = [x for x in by_event(api_lines, "summary") if x["attributes"]["family"] == "team_year"]
+    a = line["attributes"]
+    assert (a["stalled_s"], a["stalls"], a["read_after_stall"], a["waited_max_s"]) == (7.5, 1, 2, 8.0)
+    assert line["body"].startswith("API latency: team_year, 3 requests in 5 min,")
+    assert line["body"].endswith(
+        "max 8.2 s (no run open; the loop stalled 7.5 s, 2 requests read after a stall: their times are upper bounds)"
+    )
+
+
+def test_requests_are_in_flight_from_their_read_not_from_their_turn_in_the_loop(api_lines, clocks):
+    """Review finding 3: three requests read in one loop turn; the third's
+    middleware runs after the first two have answered, and still finds them
+    in flight as they were when it was read."""
+    from src.serving import RECEIVED
+
+    lat = al.LATENCY
+    reads = [read_at(clocks.mono.t, 0.0) for _ in range(3)]
+    for read in reads:
+        lat.read_started(read)
+    assert lat.in_flight == 3
+    for read in reads:
+        token = RECEIVED.set(read)
+        try:
+            request(clocks, "/v3/matches", 1.0)
+        finally:
+            RECEIVED.reset(token)
+    settle()
+    assert [x["attributes"]["in_flight"] for x in api_lines] == [0, 1, 2]
+    assert [x["attributes"]["duration_s"] for x in api_lines] == [1.0, 2.0, 3.0]
+    assert lat.in_flight == 0
+
+
+def test_a_pipelined_request_is_timed_from_its_own_start_not_the_earlier_read(api_lines, clocks):
+    """Review finding 9: h11 starts a pipelined request from the earlier
+    request's task, whose Read it inherits. The middleware takes a Read once."""
+    from src.serving import RECEIVED
+
+    lat = al.LATENCY
+    read = read_at(clocks.mono.t, 0.0)
+    lat.read_started(read)
+    token = RECEIVED.set(read)
+    try:
+        request(clocks, "/v3/matches", 1.0)
+        clocks.mono.t += 0.6
+        request(clocks, "/v3/matches", 1.0)
+    finally:
+        RECEIVED.reset(token)
+    settle()
+    assert [(x["attributes"]["timed_from"], x["attributes"]["duration_s"]) for x in api_lines] == [
+        ("read", 1.0), ("app", 1.0)]
+    assert lat.in_flight == 0
+
+
+def test_no_caller_can_make_a_slow_line_longer_than_its_bound(api_lines, clocks):
+    """Review finding 4: every value a caller sends is cut to a fixed size in
+    UTF-8 bytes and the method is from a known set, so a slow line holds at
+    most MAX_LINE_BYTES whatever the request (h11 takes about 16 KB of
+    headers)."""
+    import json
+
+    huge = "\U0001F600" * 4000
+    lat = al.LATENCY
+    arrival = lat.arrive()
+    clocks.mono.t += 2.0
+    scope = {
+        "type": "http", "method": "X" * 4000, "path": "/v3/" + huge,
+        "query_string": ("q=" + "%F0" * 4000).encode(),
+        "headers": [(b"cf-worker", huge.encode("utf-8")), (b"user-agent", ("ÿ" * 8000).encode("latin-1"))],
+        "route": None,
+    }
+    lat.depart(arrival, scope, 404, 10, clocks.mono.t)
+    open_runs.opened(1, "cycle-current", "ab12cd34")
+    open_runs.opened(2, "job-blob-collection", "cd34ab12")
+    settle()
+    [line] = api_lines
+    a = line["attributes"]
+    assert a["method"] == "OTHER" and a["route"] == "unmatched"
+    assert len(a["path"].encode()) <= al.PATH_BYTES and len(a["client"].encode()) <= al.CLIENT_BYTES
+    assert len(a["cf_worker"].encode()) <= al.CF_WORKER_BYTES
+    size = len(json.dumps({"body": line["body"], "attributes": a}, ensure_ascii=False).encode())
+    assert size <= al.MAX_LINE_BYTES, size
 
 
 def test_a_slow_line_carries_the_longest_stall_of_the_loop_during_the_request(api_lines, clocks):
@@ -525,6 +686,123 @@ def test_a_stall_of_the_event_loop_sends_its_stack_and_its_end(api_lines, clocks
         loop.close()
 
 
+def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wait(api_lines, monkeypatch):
+    """A real uvicorn server (the stamped protocol, the middleware, the
+    heartbeat) whose event loop the test blocks on an event while requests
+    arrive: two on connections already open, one on a connection opened
+    during the block. Shows what the fake clocks cannot: that the protocol
+    first sees them only after the block, in the turns the heartbeat marks as
+    after a stall, so each line counts the block as its wait, the summary
+    counts them, and the requests read in one turn are in flight together."""
+    import socket
+    import time
+
+    import uvicorn
+
+    from src import serving
+
+    block_s = 0.4
+    monkeypatch.setattr(al, "BEAT_S", 0.02)
+    lat = al.reset_for_tests(al.Conf(slow_s=0.0, summary_s=300, stall_s=60.0, lines_per_day=100, stalls_per_day=10))
+
+    async def inner(scope, receive, send):
+        if scope["type"] != "http":
+            return
+        time.sleep(0.01)  # a read that never yields, as the public API's
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked_on_the_test_s_event():
+        entered.set()
+        release.wait(HANG_S)
+
+    def ask(sock):
+        sock.sendall(b"GET /v3/matches HTTP/1.1\r\nHost: x\r\n\r\n")
+
+    def answer(sock):
+        got = b""
+        while not got.endswith(b"ok"):
+            got += sock.recv(4096)
+
+    async def serve():
+        config = uvicorn.Config(al.ApiLatency(inner), host="127.0.0.1", port=0, http=serving.StampedProtocol,
+                                lifespan="off", log_level="error")
+        server = uvicorn.Server(config)
+        config.load()
+        server.lifespan = config.lifespan_class(config)
+        await server.startup()
+        loop = asyncio.get_running_loop()
+        lat.start_beat(loop)
+        port = server.servers[0].sockets[0].getsockname()[1]
+
+        def client():
+            kept = [socket.create_connection(("127.0.0.1", port), timeout=HANG_S) for _ in range(2)]
+            for sock in kept:  # set up and answered outside any stall
+                ask(sock)
+                answer(sock)
+            loop.call_soon_threadsafe(blocked_on_the_test_s_event)
+            assert entered.wait(HANG_S)
+            for sock in kept:
+                ask(sock)
+            new = socket.create_connection(("127.0.0.1", port), timeout=HANG_S)
+            ask(new)
+            time.sleep(block_s)
+            release.set()
+            for sock in kept + [new]:
+                answer(sock)
+                sock.close()
+
+        try:
+            await loop.run_in_executor(None, client)
+        finally:
+            release.set()
+            lat.stop_beat()
+            server.should_exit = True
+            await server.shutdown()
+        await al.shutdown()
+
+    try:
+        asyncio.run(serve())
+        settle()
+        slow = by_event(api_lines, "slow")
+        assert len(slow) == 5
+        before, after = [x["attributes"] for x in slow[:2]], [x["attributes"] for x in slow[2:]]
+        assert all(a["timed_from"] == "read" and a["waited_s"] < block_s / 2 for a in before)
+        assert all(a["timed_from"] == "stall" and a["waited_s"] >= block_s for a in after), after
+        assert all(a["duration_s"] >= a["waited_s"] for a in after)
+        assert sorted(a["in_flight"] for a in after[:2]) == [0, 1]  # read in one turn
+        [summary] = by_event(api_lines, "summary")
+        s = summary["attributes"]
+        assert (s["count"], s["read_after_stall"]) == (5, 3)
+        assert s["stalls"] >= 1 and s["stalled_s"] >= block_s - 0.1
+        assert lat.in_flight == 0
+    finally:
+        al.reset_for_tests()
+
+
+def test_an_api_slow_note_that_cannot_be_recorded_is_printed_counted_and_changes_no_answer(
+    api_lines, clocks, monkeypatch, capsys
+):
+    """Review finding 11: the note's record write fails (``RecordUnwritable``);
+    the interval's lines are sent, the fault is printed and counted in
+    ``sentry_drops``, and the request that closed the interval is answered."""
+    def unwritable(source, kind):
+        raise failures.RecordUnwritable("failures/api.json")
+
+    monkeypatch.setattr(failures, "record_note", unwritable)
+    for _ in range(10):
+        request(clocks, "/v3/matches", 6.0)
+    before = sentry.DROPS
+    clocks.wall.t += 300
+    request(clocks, "/v3/matches", 0.1).result(HANG_S)
+    assert [x["attributes"]["family"] for x in by_event(api_lines, "summary")] == ["match"]
+    assert sentry.DROPS == before + 1
+    printed = capsys.readouterr()
+    assert "RecordUnwritable" in printed.err and "sentry: not sent: API latency line" in printed.out
+
+
 def _stalled(lat, clocks, seconds):
     """The heartbeat ``seconds`` old, then the loop running again."""
     lat.last_beat = clocks.mono.t
@@ -637,4 +915,4 @@ def test_the_stamped_protocol_gives_each_request_the_moment_it_was_read():
     before, answer = asyncio.run(main_())
     assert answer.startswith(b"HTTP/1.1 200")
     [(received, at_app)] = seen
-    assert received is not None and before <= received <= at_app
+    assert received is not None and before <= received.t <= at_app and received.counted

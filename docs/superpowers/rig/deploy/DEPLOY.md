@@ -353,14 +353,23 @@ flight)`), a summary line per route family and run state every `API_SUMMARY_S` w
 whose buckets sum across lines and instances, and a `stall-start` line with the request thread's
 stack when the event loop has not run for `API_STALL_S` with requests in flight, then
 `stall-end` ([the API latency lines design](../../specs/2026-12-15-api-latency-lines-design.md)).
-About 1.8 MB a day, 1.1% of the 5 GB a month. An interval whose public API 90th percentile is
+About 1.8 MB a day, 1.1% of the 5 GB a month; at every ceiling at once about 13 MB a day per
+instance. **What the durations are**: the server's own, from when its HTTP protocol first saw
+the request to the answer's last byte, so the wait in the event loop's queue is in them. While
+the loop is held a request waits unread, and the process cannot see how long; a request read
+right after a stall counts the whole stall as its wait (`waited_s`, `timed_from: stall`), an
+upper bound, and the summary line of that interval says the loop stalled and how many requests
+were read after it. Left out: time before the request reached the process (Cloud Run's front
+end, the network) and requests never answered. **Cloud Run's request log remains the measure of
+what the client saw.** An interval whose public API 90th percentile is
 over 5 s (with at least 10 requests) records the note `api-slow` against the source `api`
 (`API slow: 90% of requests took over 5 s in five minutes (api)`), a log line sent once while it
 stands, never mail. `make api-latency` prints, from Sentry, per route family and for the public
-API together the requests, median, 90th and 99th percentile, maximum and 5xx and 429 shares,
-split by whether a pipeline run was open, then the slowest requests, the stalls with the top of
-their stacks, and the intervals no instance reported (`HOURS=`, default 24; `DAYS=7` for a week).
-Its query form is believed until its first run against the real Sentry.
+API together the requests, median, 90th and 99th percentile, maximum, 5xx and 429 shares and the
+requests read after a stall, split by whether a pipeline run was open, then the period's stalled
+time, the slowest requests, the stalls with the top of their stacks, and the intervals no
+instance reported (`HOURS=`, default 24; `DAYS=7` for a week). Its query form is believed until
+its first run against the real Sentry.
 
 ## 3. Data rebuild flows
 
@@ -617,8 +626,8 @@ revision starts without them, and changing one is a one-line change to
 | `API_SLOW_S` | `1.0` | A request this slow or slower sends a slow-request line | 30 days of Cloud Run's request log: 649 requests a day over 1 s (3.0%, 0.29% of the 5 GB); below 1 s lies the ordinary work (the public API's 90th percentile with no run open is 0.34 s, and `team_year`'s shoulder of 1,221 requests a day at 0.5 to 1 s); above it, the requests delayed by runs, bursts and new instances. To be lowered to about 0.5 s once the server no longer stalls |
 | `API_SUMMARY_S` | `300` | The summary's interval, aligned to the clock | The tick's period; it resolves runs of 10 s to 17 min and stalls of 1 to 17 min; 970 summary lines a day measured |
 | `API_STALL_S` | `5` | The event loop not running this long with requests in flight is a stall: a `stall-start` line with the request thread's stack | Above any single ordinary read (the public API's 99th percentile is 3.2 s); the nightly freezes lasted 11 to 17 minutes |
-| `API_LINES_PER_DAY` | `5000` | Slow-request lines one process sends in a UTC day at most; past it they are counted (`slow_lines_held`) | Half again the worst day measured (3,370 on Fri 11-20); bounds a runaway at about 3.75 MB a day |
-| `API_STALLS_PER_DAY` | `100` | Stall pairs one process sends in a UTC day at most, besides one pair a minute; past it they are counted (`stall_pairs_held`) | About 6 stall episodes a day were measured; 100 pairs is at most 0.6 MB a day |
+| `API_LINES_PER_DAY` | `5000` | Slow-request lines one process sends in a UTC day at most; past it they are counted (`slow_lines_held`) | Half again the worst day measured (3,370 on Fri 11-20); no caller can make a line longer than about 1.1 KB, so a runaway is at most about 5.6 MB a day |
+| `API_STALLS_PER_DAY` | `100` | Stall pairs one process sends in a UTC day at most, besides one pair a minute; past it they are counted (`stall_pairs_held`) | About 6 stall episodes a day were measured; 100 pairs is at most about 0.34 MB a day |
 
 Other tunables have defaults that hold in production, and nothing
 sets them: `DUCKDB_SYNC_TTL` (30 s), `TBA_CACHE_DIR` (`/tmp/tba-cache`),

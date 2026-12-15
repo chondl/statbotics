@@ -769,8 +769,14 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   `src/failures/api_lines.py`): the middleware `api_lines.ApiLatency` (the
   outermost of `main.py`'s) times every request from when the HTTP protocol read
   its bytes (`src/serving.py`: gunicorn runs `-k src.serving.Worker`, whose
-  protocol puts the moment in the context variable `RECEIVED`) to its answer's
-  last byte, and counts it into a fixed histogram per route family and state
+  protocol puts a `serving.Read` in the context variable `RECEIVED` and counts
+  the request in flight from then, through `serving.HOOK`, which `api_lines`
+  installs) to its answer's last byte. A request first seen while the loop's
+  heartbeat is 0.1 s late, or within `AFTER_STALL_S` after such a stall, was
+  read after a stall: it carries the time since the loop was last seen
+  running as `waited_s`, an upper bound, inside its duration (`timed_from:
+  stall`); summary lines carry `stalled_s`, `stalls`, `read_after_stall`. It
+  counts each request into a fixed histogram per route family and state
   (a run open in the process when it arrived, from `src/failures/open_runs.py`,
   which `failures.run` writes). A request of `API_SLOW_S` (1 s) or more sends a
   slow-request line (the pipeline's own requests excepted), at most
@@ -792,8 +798,10 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   the table from Sentry. Tests read the lines from the `api_lines` fixture and
   set the clocks `api_lines._mono` and `_wall`; `tests/test_startup.py` runs the
   Dockerfile's `CMD` with the real gunicorn and `src.serving.Worker` on the real
-  app (lines at a fake Sentry, SIGTERM, a client gone, the worker timeout, a
-  worker class that cannot load).
+  app (lines at a fake Sentry, SIGTERM, a client gone, a worker class that
+  cannot load). Caller-sent values on a slow line are cut in UTF-8 bytes
+  (`PATH_BYTES`, `CLIENT_BYTES`, `CF_WORKER_BYTES`) and the method is from
+  `METHODS`, so a line stays under `MAX_LINE_BYTES` (tested).
 - **What the run lines and the API latency lines share**: the SDK's log sender
   (separate test hooks, `RUN_LINE_SENDER` and `API_LINE_SENDER`), the drop count
   `sentry.DROPS` (under a lock: four threads count into it) and the flush

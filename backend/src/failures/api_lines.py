@@ -3,11 +3,16 @@ docs/superpowers/specs/2026-12-15-api-latency-lines-design.md): what Sentry
 needs to say how fast the server answers and what slows it.
 
 - A **slow-request line** for every request whose duration is at least
-  ``API_SLOW_S``.
+  ``API_SLOW_S``. The duration runs from when the protocol first saw the
+  request (``src/serving.py``) to its answer's last byte; a request first
+  seen right after a loop stall adds that stall as ``waited_s``, the upper
+  bound of its unseen wait (``timed_from`` ``stall``). Requests count in
+  flight from when the protocol read them.
 - A **latency summary line** per route family and state (a pipeline run open
   in this process when the request arrived, or none) for every interval of
   ``API_SUMMARY_S`` with a request, carrying a fixed histogram whose buckets
-  sum across lines and instances.
+  sum across lines and instances, the interval's stalls (``stalled_s``,
+  ``stalls``) and its requests read after a stall (``read_after_stall``).
 - A **loop-stall line** pair when the event loop, the one thread that answers
   every request, has not run for ``API_STALL_S`` while requests are in
   flight, with that thread's stack.
@@ -41,9 +46,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from src import settings
+from src import serving, settings
 from src.failures import open_runs, sentry
-from src.serving import RECEIVED
+from src.serving import RECEIVED, Read
 
 # The histogram's upper bounds in seconds; a duration above the last is in
 # ``b_inf``. Bounds from the report's figures: they tell 0.15 s from 0.35 s
@@ -69,15 +74,25 @@ _ENTITY = re.compile(r"/v3/([a-z_]+)(/|$)")
 
 # The leading indicator ``api-slow``: an interval whose public API requests,
 # all families together, number at least NOTE_MIN_REQUESTS and have a 90th
-# percentile over NOTE_P90_S (5.7 intervals a day in 30 days; with no run
-# open the interval's 90th percentile has a 99th percentile of 3.7 s).
+# percentile over NOTE_P90_S, the durations counting a stall's wait for the
+# requests read after it (5.7 intervals a day in 30 days of Cloud Run's
+# figures; with no run open the interval's 90th percentile has a 99th
+# percentile of 3.7 s; the reasoning for the server's figure is in the
+# design's "The leading indicator api-slow").
 NOTE_SOURCE = "api"
 NOTE_KIND = "api-slow"
 NOTE_P90_S = 5.0
 NOTE_MIN_REQUESTS = 10
 
-PATH_CHARS = 200
-CLIENT_CHARS = 80
+# What a caller controls on a slow line is cut to a fixed size in UTF-8 bytes
+# (``_cut``), and a method not in METHODS is ``OTHER``, so no caller can
+# inflate a line: a slow line is at most MAX_LINE_BYTES (a test builds the
+# largest one).
+PATH_BYTES = 200
+CLIENT_BYTES = 80
+CF_WORKER_BYTES = 40
+METHODS = ("GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE", "CONNECT")
+MAX_LINE_BYTES = 2048
 INSTANCE_CHARS = 12
 STACK_FRAMES = 40
 # The loop refreshes its heartbeat every BEAT_S; the watchdog reads it every
@@ -86,9 +101,13 @@ BEAT_S = 0.5
 WATCH_S = 1.0
 STALL_GAP_S = 60.0
 # Stalls kept for a slow line's ``loop_stall_s``: those of at least
-# STALL_KEEP_S, the latest STALLS_KEPT.
+# STALL_KEEP_S, the latest STALLS_KEPT. A stall is the heartbeat late by
+# STALL_KEEP_S or more. A request first seen while the heartbeat is that late,
+# or within AFTER_STALL_S after the stall's end (the few loop turns in which
+# connections accepted during it are set up), is read after the stall.
 STALL_KEEP_S = 0.1
 STALLS_KEPT = 128
+AFTER_STALL_S = 0.1
 FRONT_DOORS = {"popcornpenguins.com": "primary", "iterativerefinement.com": "legacy"}
 METADATA_URL = "http://metadata.google.internal/computeMetadata/v1/instance/id"
 METADATA_TIMEOUT_S = 2.0
@@ -113,6 +132,12 @@ def _safely(work: Callable[[], Any]) -> Any:
         sentry._dropped()
         print("sentry: not sent: API latency line")
         return None
+
+
+def _cut(text: str, limit: int) -> str:
+    """``text`` cut to at most ``limit`` bytes of UTF-8, never inside a
+    character."""
+    return text.encode("utf-8")[:limit].decode("utf-8", "ignore")
 
 
 # --- the figures -----------------------------------------------------------------
@@ -155,7 +180,7 @@ def template_of(scope: Dict[str, Any]) -> Optional[str]:
 class Histogram:
     """One family's and state's requests in an interval."""
 
-    __slots__ = ("counts", "n", "c5xx", "c4xx", "c429", "max_s")
+    __slots__ = ("counts", "n", "c5xx", "c4xx", "c429", "max_s", "after_stall", "waited_max_s")
 
     def __init__(self) -> None:
         self.counts = [0] * len(BUCKETS)
@@ -164,10 +189,15 @@ class Histogram:
         self.c4xx = 0
         self.c429 = 0
         self.max_s = 0.0
+        self.after_stall = 0
+        self.waited_max_s = 0.0
 
-    def add(self, seconds: float, status: int) -> None:
+    def add(self, seconds: float, status: int, waited_s: float = 0.0) -> None:
         self.counts[bisect.bisect_left(BOUNDS, seconds)] += 1
         self.n += 1
+        if waited_s > 0:
+            self.after_stall += 1
+            self.waited_max_s = max(self.waited_max_s, waited_s)
         if status >= 500:
             self.c5xx += 1
         elif status >= 400:
@@ -184,6 +214,8 @@ class Histogram:
         self.c4xx += other.c4xx
         self.c429 += other.c429
         self.max_s = max(self.max_s, other.max_s)
+        self.after_stall += other.after_stall
+        self.waited_max_s = max(self.waited_max_s, other.waited_max_s)
 
 
 def percentile(counts: List[int], p: float, max_s: float) -> float:
@@ -251,25 +283,36 @@ def _running(sources: List[str]) -> str:
     return f" while {', '.join(sources[:-1])} and {sources[-1]} were running"
 
 
-def slow_message(method: str, route: str, seconds: float, status: int, sources: List[str], in_flight: int) -> str:
+def slow_message(method: str, route: str, seconds: float, status: int, sources: List[str], in_flight: int,
+                 waited_s: float = 0.0) -> str:
     """``Slow API answer: GET /v3/matches took 18.4 s while cycle-current was
-    running (23 in flight)``; a status other than 2xx is named."""
+    running (23 in flight)``; a status other than 2xx is named. A request read
+    after a stall took ``up to`` its duration, the stall's part named:
+    ``took up to 14.2 s, 14.0 s of it unread behind a stall``."""
     answered = "" if 200 <= status < 300 else f"answered {status}, "
+    took = (f"took up to {_secs(seconds)}, {_secs(waited_s)} of it unread behind a stall" if waited_s > 0
+            else f"took {_secs(seconds)}")
     return (
-        f"Slow API answer: {method} {route} took {_secs(seconds)}{_running(sources)}"
+        f"Slow API answer: {method} {route} {took}{_running(sources)}"
         f" ({answered}{in_flight} in flight)"
     )
 
 
-def summary_message(fam: str, state: str, h: Histogram, interval_s: int) -> str:
+def summary_message(fam: str, state: str, h: Histogram, interval_s: int, stalled_s: float = 0.0) -> str:
     """``API latency: team_year, 412 requests in 5 min, median 0.15 s, 90% 0.42 s,
-    max 1.9 s (no run open)``."""
+    max 1.9 s (no run open)``; with a stall in the interval, ``(no run open;
+    the loop stalled 14 s, 9 requests read after a stall: their times are
+    upper bounds)``."""
     p50 = percentile(h.counts, 0.5, h.max_s)
     p90 = percentile(h.counts, 0.9, h.max_s)
     run = "a run open" if state == "open" else "no run open"
+    stalled = ""
+    if stalled_s >= STALL_KEEP_S or h.after_stall:
+        stalled = (f"; the loop stalled {_secs(stalled_s)}, {h.after_stall:,} request"
+                   f"{'' if h.after_stall == 1 else 's'} read after a stall: their times are upper bounds")
     return (
         f"API latency: {fam}, {h.n:,} request{'' if h.n == 1 else 's'} in {_span(interval_s)},"
-        f" median {_secs(p50)}, 90% {_secs(p90)}, max {_secs(h.max_s)} ({run})"
+        f" median {_secs(p50)}, 90% {_secs(p90)}, max {_secs(h.max_s)} ({run}{stalled})"
     )
 
 
@@ -363,22 +406,28 @@ class Sender:
 
 
 class _Arrival:
-    __slots__ = ("t0", "timed_from", "in_flight", "runs", "runs_at", "first")
+    __slots__ = ("t0", "timed_from", "waited_s", "in_flight", "runs", "runs_at", "first")
 
-    def __init__(self, t0: float, timed_from: str, in_flight: int, runs: List[Tuple[str, str, float]],
-                 runs_at: float, first: bool) -> None:
+    def __init__(self, t0: float, timed_from: str, waited_s: float, in_flight: int,
+                 runs: List[Tuple[str, str, float]], runs_at: float, first: bool) -> None:
         self.t0 = t0
         self.timed_from = timed_from
+        self.waited_s = waited_s
         self.in_flight = in_flight
         self.runs = runs
         self.runs_at = runs_at
         self.first = first
 
 
+# A closed interval: its index, its histograms, and the instance's stalls that
+# ended in it (seconds the heartbeat was late, and how many).
+Closed = Tuple[int, Dict[Tuple[str, str], "Histogram"], float, int]
+
+
 class Latency:
-    """This process's API latency: requests in flight, the open interval's
-    histograms, the heartbeat of the event loop and its stalls, and the
-    sender and watchdog."""
+    """This process's API latency: requests in flight (from when the protocol
+    first saw them), the open interval's histograms, the heartbeat of the
+    event loop and its stalls, and the sender and watchdog."""
 
     def __init__(self, conf: Conf) -> None:
         self.conf = conf
@@ -388,6 +437,15 @@ class Latency:
         self._lock = threading.Lock()
         self._interval: Optional[int] = None
         self._hists: Dict[Tuple[str, str], Histogram] = {}
+        # The stalls since the last interval closed (event loop, under _lock).
+        self._stalled_s = 0.0
+        self._stalls_n = 0
+        # When the loop was last seen running (a beat, or a request first seen
+        # outside a stall), the start of a stall still under way, and the last
+        # stall that ended: (last seen before it, its end). Event loop only.
+        self._last_seen: Optional[float] = None
+        self._stall_from: Optional[float] = None
+        self._after: Optional[Tuple[float, float]] = None
         # The slow lines' ceiling (sender thread only): UTC day, lines sent, held.
         self._slow_day = -1
         self._slow_sent = 0
@@ -404,15 +462,49 @@ class Latency:
 
     # The request path (event loop).
 
+    def seen_at(self, t: float) -> float:
+        """The protocol first saw a request's bytes or connection at ``t`` (on
+        the event loop): the upper bound of its unseen wait. While the
+        heartbeat is STALL_KEEP_S late, a stall is ending in this loop turn,
+        and whatever is first seen now may have waited from when the loop was
+        last seen running (frozen for the whole turn); likewise within
+        AFTER_STALL_S after a stall's end. Otherwise 0, and the loop is seen
+        running at ``t``."""
+        if self.last_beat is None:
+            return 0.0
+        if t - self.last_beat >= BEAT_S + STALL_KEEP_S:
+            if self._stall_from is None:
+                self._stall_from = self.last_beat if self._last_seen is None else self._last_seen
+            return round(t - self._stall_from, 3)
+        if self._after is not None and t - self._after[1] <= AFTER_STALL_S:
+            return round(t - self._after[0], 3)
+        self._last_seen = t
+        return 0.0
+
+    def read_started(self, read: Read) -> None:
+        """A request read and started by the protocol: counted in flight from
+        now, with the requests in flight before it."""
+        read.in_flight = self.in_flight
+        read.counted = True
+        self.in_flight += 1
+
     def arrive(self) -> _Arrival:
         started = _mono()
-        received = RECEIVED.get()
-        if received is None or received > started:
-            t0, timed_from = started, "app"
+        read = RECEIVED.get()
+        own = read is not None and not read.claimed and read.t <= started
+        if read is not None and own:
+            waited = read.waited_s
+            t0, timed_from = read.t - waited, "stall" if waited > 0 else "read"
+            in_flight = read.in_flight if read.counted else self.in_flight
+            counted = read.counted
         else:
-            t0, timed_from = received, "read"
-        arrival = _Arrival(t0, timed_from, self.in_flight, open_runs.snapshot(), open_runs._clock(), self.seen == 0)
-        self.in_flight += 1
+            t0, timed_from, waited, in_flight, counted = started, "app", 0.0, self.in_flight, False
+        arrival = _Arrival(t0, timed_from, waited, in_flight, open_runs.snapshot(), open_runs._clock(),
+                           self.seen == 0)
+        if read is not None and own:
+            read.claimed = True
+        if not counted:
+            self.in_flight += 1
         self.seen += 1
         return arrival
 
@@ -428,22 +520,23 @@ class Latency:
         fam = family(template)
         state = "open" if a.runs else "none"
         idx = int(_wall() // self.conf.summary_s)
-        closed = None
+        closed: Optional[Closed] = None
         with self._lock:
             if self._interval is not None and idx != self._interval and self._hists:
-                closed = (self._interval, self._hists)
-                self._hists = {}
+                closed = (self._interval, self._hists, self._stalled_s, self._stalls_n)
+                self._hists, self._stalled_s, self._stalls_n = {}, 0.0, 0
             self._interval = idx
             h = self._hists.get((fam, state))
             if h is None:
                 h = self._hists[(fam, state)] = Histogram()
-            h.add(seconds, status)
+            h.add(seconds, status, a.waited_s)
         if seconds >= self.conf.slow_s and fam != "pipeline":
             request = self._slow_request(a, scope, template, fam, status, size, seconds, finished)
             self.sender.submit(lambda: self._send_slow(request))
         if closed is None:
             return None
-        return self.sender.submit(lambda: self.send_summary(closed))
+        to_send = closed
+        return self.sender.submit(lambda: self.send_summary(to_send))
 
     def _slow_request(self, a: _Arrival, scope: Dict[str, Any], template: Optional[str], fam: str,
                       status: int, size: int, seconds: float, finished: float) -> Dict[str, Any]:
@@ -453,23 +546,25 @@ class Latency:
         client = ""
         for k, v in scope.get("headers", ()):
             if k == b"cf-worker":
-                cf_worker = v.decode("latin-1")
+                cf_worker = _cut(v.decode("latin-1"), CF_WORKER_BYTES)
             elif k == b"user-agent":
-                client = v.decode("latin-1")[:CLIENT_CHARS]
+                client = _cut(v.decode("latin-1"), CLIENT_BYTES)
         query = scope.get("query_string", b"")
         path = str(scope.get("path", "")) + ("?" + query.decode("latin-1") if query else "")
+        method = str(scope.get("method", ""))
         return {
-            "method": str(scope.get("method", "")),
+            "method": method if method in METHODS else "OTHER",
             "route": template if template is not None else "unmatched",
             "family": fam,
-            "path": path[:PATH_CHARS],
+            "path": _cut(path, PATH_BYTES),
             "status": status,
             "duration_s": round(seconds, 3),
+            "waited_s": round(a.waited_s, 3),
             "response_bytes": size,
             "front_door": FRONT_DOORS.get(cf_worker, "direct" if not cf_worker else "unknown"),
             "cf_worker": cf_worker,
             "client": client,
-            "instance_age_s": int(a.t0 - self.started),
+            "instance_age_s": int(max(0.0, a.t0 - self.started)),
             "first_request": a.first,
             "in_flight": a.in_flight,
             "timed_from": a.timed_from,
@@ -489,13 +584,13 @@ class Latency:
             longest = max(longest, end - max(self.last_beat + BEAT_S, t0))
         return round(max(0.0, longest), 3)
 
-    def take_open(self) -> Optional[Tuple[int, Dict[str, Histogram]]]:
+    def take_open(self) -> Optional[Closed]:
         """The open interval's histograms, for a clean shutdown."""
         with self._lock:
             if self._interval is None or not self._hists:
                 return None
-            closed = (self._interval, self._hists)
-            self._hists = {}
+            closed = (self._interval, self._hists, self._stalled_s, self._stalls_n)
+            self._hists, self._stalled_s, self._stalls_n = {}, 0.0, 0
             return closed
 
     # The heartbeat (event loop).
@@ -519,6 +614,15 @@ class Latency:
             gap = now - self.last_beat - BEAT_S
             if gap >= STALL_KEEP_S:
                 self._stalls.append((now, gap))
+                before = self._stall_from
+                if before is None:
+                    before = self.last_beat if self._last_seen is None else self._last_seen
+                self._after = (before, now)
+                with self._lock:
+                    self._stalled_s += gap
+                    self._stalls_n += 1
+        self._stall_from = None
+        self._last_seen = now
         self.last_beat = now
         self.beaten.set()
         if self._loop is not None:
@@ -545,19 +649,22 @@ class Latency:
         runs = r.pop("_runs")
         attrs = {"event": "slow", **r, **_pipeline_attrs(runs, r.pop("_runs_at")), **_instance_attrs()}
         message = slow_message(r["method"], r["route"], r["duration_s"], r["status"], [x[0] for x in runs],
-                               r["in_flight"])
+                               r["in_flight"], r["waited_s"])
         sentry.api_line(message, attrs)
 
-    def send_summary(self, closed: Tuple[int, Dict[str, Histogram]]) -> None:
+    def send_summary(self, closed: Closed) -> None:
         """A closed interval's lines, one per family and state, then the
         leading indicator, each sent through the SDK at once (bounded by
         RUN_FLUSH_S): Cloud Run gives the process CPU only while a request is
         in flight."""
-        idx, hists = closed
+        idx, hists, stalled_s, stalls_n = closed
         interval_s = self.conf.summary_s
         common = {
             "interval_start": _iso(idx * interval_s),
             "interval_s": interval_s,
+            # The instance's, the same on each of the interval's lines.
+            "stalled_s": round(stalled_s, 3),
+            "stalls": stalls_n,
             **_instance_attrs(),
             "slow_lines_held": self.slow_held,
             "stall_pairs_held": self.watchdog.held,
@@ -579,10 +686,12 @@ class Latency:
                 "p90_s": percentile(h.counts, 0.9, h.max_s),
                 "p99_s": percentile(h.counts, 0.99, h.max_s),
                 "max_s": round(h.max_s, 3),
+                "read_after_stall": h.after_stall,
+                "waited_max_s": round(h.waited_max_s, 3),
                 **dict(zip(BUCKETS, h.counts)),
                 **common,
             }
-            sentry.api_line(summary_message(fam, state, h, interval_s), attrs)
+            sentry.api_line(summary_message(fam, state, h, interval_s, stalled_s), attrs)
         sentry.flush_run_lines()
         if public.n >= NOTE_MIN_REQUESTS and percentile(public.counts, 0.9, public.max_s) > NOTE_P90_S:
             from src import failures
@@ -734,6 +843,19 @@ class Watchdog:
 LATENCY = Latency(Conf.read())
 
 
+class _Hook(serving.Hook):
+    """The protocol's calls (``src/serving.py``), to this process's figures."""
+
+    def seen(self, t: float) -> float:
+        return LATENCY.seen_at(t)
+
+    def started(self, read: Read) -> None:
+        LATENCY.read_started(read)
+
+
+serving.HOOK = _Hook()
+
+
 def reset_for_tests(conf: Optional[Conf] = None) -> Latency:
     global LATENCY
     LATENCY.stop_beat()
@@ -798,3 +920,9 @@ class ApiLatency:
                 done = _safely(lambda: lat.depart(arrival, scope, status, box[1], box[2]))
                 if done is not None:
                     await _bounded(done)
+            else:
+                # arrive failed (printed and counted): a request the protocol
+                # counted at its read leaves the count all the same.
+                read = RECEIVED.get()
+                if read is not None and read.counted and not read.claimed:
+                    lat.in_flight -= 1

@@ -421,8 +421,9 @@ class FakeSentry:
                 if m.group(1) == "count":
                     result[f] = len(members)
                 else:
-                    numbers = [self._value(r, m.group(2)) for r in members]
-                    result[f] = sum(numbers) if m.group(1) == "sum" else max(numbers)
+                    # Lines without the attribute are left out; null when none has it (believed).
+                    numbers = [n for n in (self._value(r, m.group(2)) for r in members) if n is not None]
+                    result[f] = (sum(numbers) if m.group(1) == "sum" else max(numbers)) if numbers else None
             out.append(result)
         return out
 
@@ -762,24 +763,31 @@ class LogTests(Base):
         self.assertEqual(self.fake.stats_queries[0]["query"], ["event:finish source:tick"])
         self.assertEqual(self.fake.stats_queries[0]["statsPeriod"], ["1440m"])
 
-    def summary(self, start, family, state, buckets, max_s, c5xx=0, c429=0):
+    def summary(self, start, family, state, buckets, max_s, c5xx=0, c429=0, after=0, stalled_s=0.0, stalls=0,
+                old=False):
+        """A summary line; ``old``, one sent before the server counted stalls."""
         attrs = {b: 0 for b in ss.BUCKETS} | buckets
+        if not old:
+            attrs |= {"read_after_stall": after, "stalled_s": stalled_s, "stalls": stalls}
         self.fake.add_log_line(f"API latency: {family}", severity="info", event="summary", family=family,
-                               state=state, interval_start=start, interval_s=300,
+                               state=state, interval_start=start, interval_s=300, instance="00c61b117cab",
                                count=sum(buckets.values()), count_5xx=c5xx, count_429=c429, max_s=max_s, **attrs)
 
     def test_api_latency_reads_percentiles_from_the_summed_buckets_and_lists_slowest_stalls_and_gaps(self):
-        self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6, "b_0_25": 4}, 0.2)
-        self.summary("2026-12-15T19:00:00Z", "match", "open", {"b_30": 2}, 25.0)
-        self.summary("2026-12-15T19:05:00Z", "team_year", "none", {"b_0_5": 10}, 0.45, c5xx=1)
+        # One stall of 14 s in the 19:00 interval: both of its lines carry it, counted once.
+        self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6, "b_0_25": 4}, 0.2,
+                     stalled_s=14.0, stalls=1)
+        self.summary("2026-12-15T19:00:00Z", "match", "open", {"b_30": 2}, 25.0, after=2, stalled_s=14.0, stalls=1)
+        self.summary("2026-12-15T19:05:00Z", "team_year", "none", {"b_0_5": 10}, 0.45, c5xx=1, old=True)
         for minute in (5, 10, 15, 30, 35, 40, 45, 50):  # none at 19:20 and 19:25
             self.summary(f"2026-12-15T19:{minute:02d}:00Z", "failure_check", "none", {"b_2": 1}, 1.2)
         self.fake.add_log_line("Slow API answer: GET /v3/team/{team} took 3.8 s (1 in flight)", event="slow",
                                duration_s=3.8, status=200, path="/v3/team/254", pipeline_open="",
-                               in_flight=1, first_request=False)
-        self.fake.add_log_line("Slow API answer: GET /v3/matches took 18.4 s while cycle-current was running",
+                               in_flight=1, first_request=False, waited_s=0.0)
+        self.fake.add_log_line("Slow API answer: GET /v3/matches took up to 18.4 s, 14.0 s of it unread behind"
+                               " a stall while cycle-current was running",
                                event="slow", duration_s=18.4, status=200, path="/v3/matches?year=2026",
-                               pipeline_open="cycle-current", in_flight=23, first_request=True,
+                               pipeline_open="cycle-current", in_flight=23, first_request=True, waited_s=14.0,
                                timestamp="2026-12-15T19:30:00+00:00")
         stack = "src/google/storage.py:120 list_blobs\nsrc/data/router.py:88 gc\nmain.py:1 run\nx.py:2 y"
         self.fake.add_log_line("Server stalled", event="stall-start", stall="ab12cd34", stall_s=6.0,
@@ -798,12 +806,17 @@ class LogTests(Base):
                 rows.setdefault(" ".join(parts[:2]) if parts[0] == "public" else parts[0], parts)
         self.assertEqual(rows["public API"][2], "22")
         self.assertEqual(rows["match"][1:5], ["12", "0.10", "s", "16.0"])
-        self.assertEqual(rows["team_year"][-2:], ["10.0%", "0.0%"])
+        self.assertEqual(rows["team_year"][-3:], ["10.0%", "0.0%", "-"])  # sent before stalls were counted
+        self.assertEqual(rows["match"][-1], "2")
         self.assertIn("match open", out)
         self.assertIn("public API none", out)
+        self.assertEqual(out.splitlines()[1:3], list(ss.LATENCY_MEANING))
+        self.assertIn("Cloud Run's request log remains the measure of what the client saw", out)
+        self.assertIn("loop stalled: 14.0 s in 1 stall (the heartbeat late by 0.1 s or more)", out)
         slow = [line for line in out.splitlines() if "/v3/" in line]
         self.assertTrue(slow[0].strip().startswith("Tue 12-15 11:30 PT"), slow)
-        self.assertIn("18.4 s  200  /v3/matches?year=2026  while cycle-current  23 in flight  first request", slow[0])
+        self.assertIn("up to 18.4 s (14.0 s behind a stall)  200  /v3/matches?year=2026  while cycle-current"
+                      "  23 in flight  first request", slow[0])
         self.assertIn("3.8 s  200  /v3/team/254  1 in flight", slow[1])
         self.assertIn("  Tue 12-15 11:20 PT  14 min  job-blob-collection  src/google/storage.py:120 list_blobs"
                       " | src/data/router.py:88 gc | main.py:1 run", out)
@@ -813,7 +826,8 @@ class LogTests(Base):
         q = self.fake.stats_queries
         self.assertEqual(q[0]["query"], ["event:summary"])
         self.assertIn("sum(tags[b_inf,number])", q[0]["field"])
-        self.assertEqual(q[1]["sort"], ["-tags[duration_s,number]"])
+        self.assertIn("max(tags[stalled_s,number])", q[1]["field"])
+        self.assertEqual(q[2]["sort"], ["-tags[duration_s,number]"])
 
     def test_api_latency_with_no_summary_line_says_so(self):
         code, out = self.run_logs("api-latency", "--days", "7")
@@ -827,8 +841,10 @@ class LogTests(Base):
         code, out = self.run_logs("api-latency", "--hours", "24")
         self.assertEqual(code, 0, out)
         self.assertEqual(out.splitlines()[-1], "gaps: none")
+        # The stalls and the gaps each read every page of intervals.
         cursors = [q.get("cursor") for q in self.fake.stats_queries if q.get("cursor")]
-        self.assertEqual(cursors, [["0:0:0"], ["0:100:0"], ["0:200:0"]])
+        self.assertEqual(cursors, [["0:0:0"], ["0:100:0"], ["0:200:0"]] * 2)
+        self.assertIn("loop stalled: 0.00 s in 0 stalls (the heartbeat late by 0.1 s or more)", out)
 
     def test_logs_arrived_fails_naming_how_many_arrived(self):
         self.fake.add_log_line("Test log line from the server (release 0123456789ab) st-2")
