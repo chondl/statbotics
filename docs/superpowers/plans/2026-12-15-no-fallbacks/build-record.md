@@ -99,3 +99,38 @@ ship log in the primary checkout's `docs/superpowers/rig/deploy/ship-logs/`.
 - Read-back, `gcloud scheduler jobs list --location us-central1 --project statbotics-staging
   --format='table(name,state,schedule,attemptDeadline,httpTarget.uri)'`: all five `ENABLED`,
   `1800s`, `https://statbotics-api-risyqbtj6q-uc.a.run.app/<route>`, no retries.
+
+### Step 13: read-only checks against production (F11.4)
+
+- Tue 12-15 01:29 PT, `make check-prepared`: `8527 listed team(s), 8527 with team/{n}`, `0
+  unsettled event(s) in 2027, 2026`, `check-prepared: ok (10070 files)`.
+- Tue 12-15 01:32 PT, `make ship-check` (without `--commit`, which needs the new release):
+  32 pages `ok`, `workers: rule checked on statbotics.popcornpenguins.com and
+  data-statbotics.popcornpenguins.com`, `commit: not asked`, `SHIP CHECK PASSED`. It took
+  about 5 minutes.
+- Tue 12-15 01:31 PT, `make health-check-live`, first run: `OSError: Project was not passed and
+  could not be determined from the environment` (the Google client finds no project in the
+  application default credentials). The recipe now passes
+  `GOOGLE_CLOUD_PROJECT=$(PROJECT_ID)`.
+- Tue 12-15 01:31 PT, `make health-check-live` again: `health: 4 failing`, exit 1:
+  - `ca_team_without_half year=2027 count=2 examples=12476,7335`: the production snapshot
+    was made with the old table; step 11's table places both, and it reaches production with
+    the seeing ship and the next cycle.
+  - `live_event_past_end_not_completed year=2026 count=10`: offseason events still Ongoing
+    long after their end: 2026catstd, 2026gasuw, 2026kylou, 2026pacra, 2026paphi1, 2026rsr,
+    2026txdri1, 2026txman1, 2026wieau, 2026wvrox. Seven have qualification matches only and
+    no playoff match in TBA; 2026kylou (1 playoff match), 2026rsr (2 playoff matches) and
+    2026wvrox (5 matches) have matches TBA never filled in.
+  - `playoff_team_without_alliance year=2026 count=7`: 9999 at 2026aroz, 10695 at 2026isios,
+    9990, 9991, 9992 at 2026nydix, 10339 and 4186 at 2026sunshow: teams that played a
+    playoff match but are on no alliance in TBA's list (`backup` is empty in every list).
+  - `epa_pre_elim_mismatch year=2026 count=7`: 2405, 4003, 6005, 6090, 6548, 7166, 8608 at
+    2026miwyo, whose playoff matches carry earlier times in TBA than its last qualification
+    matches (finals about 1790294901, qualification 16 to 18 about 1790444400 to
+    1790446200), so the check takes a qualification match played after the "first" playoff.
+- None of the four is an event time zone or a district: the event correction table (time
+  zones only) and the district list need no entry, and nothing was changed for them.
+
+### Step 14: the icon files (F3.6 step 1)
+
+- Tue 12-15 01:36 PT, `make icons-compare`: `275 of 275 match`.
