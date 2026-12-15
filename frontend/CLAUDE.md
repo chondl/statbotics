@@ -182,7 +182,13 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   before it): it is read again. `team/{n}` takes its season part's windows on the
   current-season team page and is settled everywhere else. A season's event list
   `events/{year}` takes the merged windows of the events it holds (`seasonWindows`).
-  Upcoming Matches holds no windows and is always fresh. Every other file (`teams/all`,
+  `team_to_events` holds its windows in `unsettled` (as the events file's), read by the
+  Events page only for a reader with a followed team. The current season's Events page
+  reads the index (`readIndex`) before the trailing close instant, and the trailing
+  season's `events/{year}` only while one of the index's `trailing_windows` holds now; its
+  events being played join the Ongoing group, and a failed read is the status line.
+  Upcoming Matches holds no windows
+  and is always fresh. Every other file (`teams/all`,
   `events/all`, a past season's event files and event list) is settled.
 - A **fresh** copy (now inside a window) is used with no request for 60 s after it was read;
   after that the page waits for current data and draws once. A **settled** copy is drawn at
@@ -206,7 +212,9 @@ The order of one read:
 3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):
    - **fixed**: the live copy `live/{path}.bin` (current season's top-100 file and season
      parts, a held fresh event of a live year) or the file's own address (`home/…`,
-     `icons/…`, `icon_sheets/…`), read with `cache: "no-cache"`; for a live copy any answer
+     `icons/…`, `icon_sheets/…`, and `records/…` (the Records page;
+     `src/api/core/records.ts` decides each view's one source)), read with
+     `cache: "no-cache"`; for a live copy any answer
      but 200 goes on through the index; a file at its own fixed address has no fallback (a
      read without `no-cache` would take the browser's own copy as current);
    - an event of a live year the page holds no copy of is read as if held when data the
@@ -240,6 +248,9 @@ A **live year** is the current season, or the trailing season before Dec 28 00:0
 America/Los_Angeles (the backend's rule in `backend/src/data/trailing.py`). A **hint** is a
 localStorage entry `statbotics.current.v1:{path}` holding, in ms, until when the store's
 copy needs no request; the read function writes it and never trusts it alone.
+
+The reader's place is kept in session storage (`statbotics.place.v1`, `src/home/place.ts`)
+for the visit and never sent anywhere.
 
 **Early reads.** `src/pages/_document.tsx` puts a connection hint to the data address and
 a head script (`earlyScript` in `src/api/earlyReads.ts`, at most 1,200 bytes) in every
@@ -287,7 +298,8 @@ the team too; it reads `team/{n}` (which every team in
 from a file that should exist (the status line) (`readPastTeamYear`), with `readNow`
 (the network only: a stored copy of any age must not answer a question about now). A
 `team/{n}` that cannot be read is the status line on every team page, never "Team not
-found". Every season has a
+found". A listed team whose `team/{n}` holds no season shows its number, name, home and
+"Team N has not played a match yet." (`pagesContent/team/neverPlayed.ts`). Every season has a
 top-100 file
 `team_years/{year}.limit=100.metric=epa`; `prefetchFile` loads a file's bytes into the
 browser's cache without parsing them. A prefetch of a season before the trailing one never
@@ -323,7 +335,8 @@ The site is a static export: `yarn export` (`NODE_ENV=production next build`, th
 - Each dynamic page kind is one HTML file. A rewrite whose target holds square brackets
   answers 307 at Cloudflare, so `postexport.mjs` copies `event/[event_id].html` and the
   like to `out/_shell/…` and `public/_redirects` rewrites to those copies. A new dynamic
-  page needs an entry in both.
+  page needs an entry in both. `records/[board]` is one HTML file (shell
+  `_shell/records-board`).
 - The export fails under `NODE_ENV=development` ("invariant expected app router to be
   mounted"); the script sets production.
 

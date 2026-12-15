@@ -130,6 +130,46 @@ test("match tables: a four-digit score stays in its cell and five-digit team num
   assert.deepEqual(problems, []);
 });
 
+// Leftover 5.6. Team 254 has played in 2027; its 2024 season is given no match, and its
+// file is held while the visitor moves to 2024 with the season menu. Where the content
+// starts must not change when the file arrives: the tab row stays, holding the Overview
+// tab alone. On a first visit the page draws nothing below the title until its data is
+// in, so only a move between seasons shows the row while loading.
+test("team page: nothing moves when the data of a season without matches arrives", async () => {
+  S.data.use("A");
+  const key = `${S.fx.keyOf("A", "team/254/2024")}.bin`;
+  const pg = await S.open(at(800));
+  try {
+    await rewrite(pg, /\/team\/254\/2024\.bin$/, (data) => {
+      data.matches = [];
+      data.team_matches = [];
+    });
+    await pg.load("/team/254", { clock: T0 });
+    const contentTop = () =>
+      pg.page.evaluate(() => {
+        const root = document.querySelector("button[data-tab]").closest(".flex-col.min-w-0");
+        return root.lastElementChild.getBoundingClientRect().top + window.scrollY;
+      });
+    const loading = pg.page.getByText("Loading data, please wait...");
+    const release = S.data.hold(key);
+    const asked = S.data.received((p) => p === key, ACTION_LIMIT_MS);
+    await pg.page.locator("#react-select-year-select-input").fill("2024");
+    await pg.page.keyboard.press("Enter");
+    await asked;
+    await until(() => loading.isVisible(), "the loading line shown");
+    const whileLoading = await contentTop();
+    release();
+    await until(async () => !(await loading.isVisible()), "the 2024 season drawn");
+    assert.equal(await contentTop(), whileLoading, "the content moved when the data arrived");
+    const row = await pg.page.$$eval("button[data-tab]", (bs) =>
+      bs.filter((b) => b.getBoundingClientRect().height > 0).map((b) => b.textContent.trim())
+    );
+    assert.deepEqual(row, ["Overview"], "the tab row of a season with no matches");
+  } finally {
+    await pg.close();
+  }
+});
+
 // Leftover 5.8. A week's line of event types is one line at every width; the longest in
 // the fixtures is "13 district, 9 regional, 3 district championships".
 test("home page: each week's line of event types stays on one line", async () => {

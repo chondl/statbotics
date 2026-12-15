@@ -44,7 +44,9 @@ const Tabs = ({
     numCompletedMatches > 0 && { title: "Figures", content: MemoizedFigureSection },
   ].filter(Boolean);
 
-  return <TabsSection loading={teamYearData === undefined} error={false} tabs={tabs} hideLoneTab />;
+  // The tab row is always drawn, also for a season with no matches (Overview alone), so
+  // nothing moves when the data arrives or the season changes (leftover 5.6).
+  return <TabsSection loading={teamYearData === undefined} error={false} tabs={tabs} />;
 };
 
 export default Tabs;

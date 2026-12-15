@@ -209,7 +209,7 @@ function filesAt(v) {
     const keys = eventKeysOf(row.team);
     if (keys.length) teamToEvents[String(row.team)] = keys;
   }
-  files["team_to_events"] = teamToEvents;
+  files["team_to_events"] = { teams: teamToEvents, unsettled: windows };
 
   const past = markSeason(recorded("team-years-2024"), v);
   files[`team_years/${PAST}`] = past;

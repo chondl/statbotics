@@ -109,7 +109,9 @@ Never add a `/v3/site` route for a page to read.
   team's own events (offseason EPA is sandboxed per event, so a team that plays
   no more events is settled while others still play); each live season's
   `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
-  from, every event but offseason ones. Pages judge every season's files by
+  from, every event but offseason ones; the current season's `team_to_events`
+  (`{teams, unsettled}`) holds the season windows of the events `events/{year}`
+  holds. Pages judge every season's files by
   the windows the file carries and read a live season's file without them as
   missing (the status line); `check_prepared.py`, in `make ship`, fails on
   one. A file published by
@@ -140,6 +142,7 @@ Never add a `/v3/site` route for a page to read.
   run: one index read, one record read and write, a listing of `v2/` (a
   call per 1,000) and of the R2 parts, one Google call per deleted file (32
   at a time) and one R2 call per 1,000.
+- **The pipeline's reads of its own objects are by generation** (`src/google/state_objects.py`): the snapshots, `manifest.json`, everything under `state/`, the TBA cache archives (`tba-cache/`) and `trailing/status.json`. The bucket is publicly readable, and Google's storage may serve a cached older copy of a public object for up to its `max-age` (default `public, max-age=3600`). So each read takes the live generation from a metadata call and downloads that generation (two store calls), and each write is `Cache-Control: no-store` (`state_objects.upload`; the snapshot's copy keeps its temporary object's header). A replaced generation, an answer naming another generation, or a generation older than one this process wrote is `StaleRead`, recorded `read-failed`, never a use of the older bytes. A check in `tests/conftest.py` fails any test that writes such an object without `no-store`; a new object of this kind goes under one of `state_objects.READ_BACK`.
 - R2 is required in production: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are required settings
   (`src/settings.py`), and there is no mode in which the pipeline stops
