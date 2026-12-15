@@ -2,7 +2,7 @@ import { CURR_YEAR } from "../constants";
 import { APITeamMatch } from "../types/api";
 import { TeamYearsData } from "../types/data";
 import { Fetched } from "./core/fetched";
-import { paths } from "./core/paths";
+import { paths, teamMatchesOf } from "./core/paths";
 import { OWN_WINDOWS, SETTLED } from "./core/store";
 import { readFreshOrSettled } from "./storage";
 import { getTeamYear } from "./team";
@@ -16,7 +16,10 @@ export function getYearTeamYears(year: number, limit?: 100): Promise<Fetched<Tea
   );
 }
 
-export async function getTeamYearTeamMatches(year: number, team: number): Promise<APITeamMatch[]> {
-  const result = await getTeamYear(team, year);
-  return result.status === "ok" ? result.data.team_matches ?? [] : [];
+// A team's matches of a season, for the line charts: missing when the file cannot be read.
+export async function getTeamYearTeamMatches(
+  year: number,
+  team: number
+): Promise<Fetched<APITeamMatch[]>> {
+  return teamMatchesOf<APITeamMatch>(await getTeamYear(team, year));
 }

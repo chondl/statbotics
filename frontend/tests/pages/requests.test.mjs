@@ -469,6 +469,56 @@ test("no request leaves the two fake addresses", async () => {
   }
 });
 
+// Search reads teams/all and events/all once it is used (F6.1). Only a real page shows
+// that the search box, not an empty list, is what the visitor sees when one cannot be read.
+test("a missing `teams/all` shows the status line in search", async () => {
+  S.data.use("A");
+  const pg = await S.open();
+  try {
+    await pg.load("/teams", { clock: T0 });
+    const before = await pg.page.evaluate(() => document.body.innerText);
+    assert.ok(!before.includes("Could not load"), "the status line was shown before search was used");
+    S.data.fail(`${k("teams/all")}.bin`);
+    await pg.page.locator("input#react-select-team-select-input").first().fill("254");
+    await pg.page.waitForFunction(() => document.body.innerText.includes("Could not load"), null, {
+      timeout: LIMIT_MS,
+    });
+  } finally {
+    await pg.close();
+  }
+});
+
+// F10.1: a stored copy drawn because the data address cannot be read says so, with the
+// time of the copy in the browser's own language and time zone. Only a real browser
+// shows its own date formatting and its store kept across a reload.
+test("the page shows the not-updated line with the date in the browser's language and time zone", async () => {
+  S.data.use("A");
+  const pg = await S.open({ context: { locale: "en-US", timezoneId: "America/Los_Angeles" } });
+  // Fri Dec 11 2026, 7:41 PM in Los Angeles; 2027aaa is unsettled, so a later load asks.
+  const at = Date.UTC(2026, 11, 12, 3, 41);
+  try {
+    await pg.load("/event/2027aaa", { clock: at });
+    await pg.context.route(`${DATA_ORIGIN}/**`, (route) => route.abort());
+    await pg.setClock(at + 5 * 60_000);
+    await pg.page.reload({ waitUntil: "commit" });
+    const text = await pg.page
+      .waitForFunction(
+        () => {
+          const t = document.body.innerText;
+          return /Could not (update|load)/.test(t) ? t : null;
+        },
+        null,
+        { timeout: LIMIT_MS }
+      )
+      .then((h) => h.jsonValue());
+    assert.match(text, /Could not update this page's data\. Showing a copy from Fri, Dec 11, 7:41\sPM\./);
+    assert.ok(!text.includes("Could not load"), "the status line was shown");
+    assert.ok(text.includes(MARK.A), "the stored copy is not drawn");
+  } finally {
+    await pg.close();
+  }
+});
+
 // Last in the run (requests.test.mjs is the last file): no page any test opened, in any
 // file, asked Google Analytics for anything.
 test("no page asks Google Analytics for anything", () => {

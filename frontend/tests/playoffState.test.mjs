@@ -5,7 +5,6 @@ import { test } from "node:test";
 import {
   allianceRows,
   formatWinEvent,
-  legacyAlliances,
   playoffTabs,
   selectionUnderway,
   waitingLine,
@@ -132,28 +131,4 @@ test("division alliances: the division's name in the first column, four teams", 
   assert.equal(rows[0].label, "Daly");
   assert.deepEqual(rows[0].epas, [100, 50, 40, null]);
   assert.equal(rows[0].total, 190);
-});
-
-test("a file before the round: alliances from the team events' playoff records", () => {
-  const te = (team, alliance, is_captain, wins = 0) => ({
-    team,
-    record: { elim: { alliance, is_captain, wins, losses: 1, ties: 0, count: wins + 1 } },
-  });
-  const legacy = legacyAlliances([
-    te(9, null, null),
-    te(3, "Alliance 2", false),
-    te(1, "Alliance 1", true, 4),
-    te(2, "Alliance 1", false, 4),
-    te(4, "Alliance 2", true, 1),
-  ]);
-  assert.deepEqual(
-    legacy.list.map((a) => [a.number, a.chip, a.teams, a.record]),
-    [
-      [1, "A1", [1, 2], { wins: 4, losses: 1, ties: 0 }],
-      [2, "A2", [4, 3], { wins: 1, losses: 1, ties: 0 }],
-    ]
-  );
-  assert.equal(legacy.division, false);
-  assert.equal(legacyAlliances([te(9, null, null)]), null);
-  assert.equal(legacyAlliances(undefined), null);
 });

@@ -74,8 +74,10 @@ export type EventData = {
   team_events: APITeamEvent[];
   team_matches: APITeamMatch[];
   year: APIYear;
-  // Added in community round 1 (contract 1.3); absent in files written before it.
-  alliances?: EventAlliances | null;
+  // Added in community round 1 (contract 1.3). `alliances` is in every season's event
+  // files (F8.1), null before alliance selection; the other two are absent in files
+  // written before the round.
+  alliances: EventAlliances | null;
   playoff_groups?: PlayoffGroup[] | null;
   round_1_predictions?: Round1Prediction[] | null;
 };

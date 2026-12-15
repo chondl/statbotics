@@ -25,14 +25,8 @@ export type MatchValueColumn = {
   value: (match: APIMatch) => React.ReactNode;
 };
 
-// "2026cancmp Playoff Match 4" on the Noteworthy boards; today's "2026cancmp - sf4-1" for
-// files written before the round.
-const rawMatchTitle = (match: APIMatch) =>
-  match.display_name
-    ? `${match.event} ${match.display_name}`
-    : `${match.event} - ${match.comp_level}${
-        match.comp_level === "qm" ? "" : match.set_number + "-"
-      }${match.match_number}`;
+// "2026cancmp Playoff Match 4" on the Noteworthy boards.
+const rawMatchTitle = (match: APIMatch) => `${match.event} ${match.display_name}`;
 
 // Column shares of the table's flexible part in the computer layout, in percent: the
 // Match column, one alliance, one score cell (Scores, Score Preds and Win Pred are two

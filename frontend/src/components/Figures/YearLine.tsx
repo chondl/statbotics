@@ -6,8 +6,10 @@ import { GiPodium } from "react-icons/gi";
 import Select, { createFilter } from "react-select";
 import WindowedSelect from "react-windowed-select";
 
+import { Fetched } from "../../api/core/fetched";
 import { getTeamYearTeamMatches } from "../../api/teams";
 import { APITeamMatch, APITeamYear } from "../../types/api";
+import DataStatus from "../DataStatus";
 import { classnames, formatTeamNumber } from "../../utils";
 import { multiSelectStyles } from "../multiSelect";
 import LineChart from "./Line";
@@ -28,17 +30,24 @@ const YearLineChart = ({
   const [selectedTeams, setSelectedTeams] = useState<any>([]);
   const [allData, setAllData] = useState<{ [key: string]: APITeamMatch[] | undefined }>({});
 
+  // A team's season file could not be read: the status line above the chart (F6.1).
+  const [missing, setMissing] = useState<Fetched<unknown> | null>(null);
+
   useEffect(() => {
     setSelectedTeams([]);
     setAllData({});
+    setMissing(null);
   }, [year]);
 
   // FUNCTIONS
 
   const fetchData = async (teamNum: number) => {
-    const data = await getTeamYearTeamMatches(year, teamNum);
+    const result = await getTeamYearTeamMatches(year, teamNum);
+    setMissing(result.status === "missing" ? result : null);
+    // not_found (the team has no such season): nothing is drawn for the team.
+    if (result.status !== "ok") return undefined;
 
-    const sortedData: APITeamMatch[] = data
+    const sortedData: APITeamMatch[] = result.data
       .filter((teamMatch: any) => teamMatch.status === "Completed")
       .sort((a: any, b: any) => a.time - b.time);
 
@@ -50,7 +59,7 @@ const YearLineChart = ({
       const team = selected[selected.length - 1].value;
       if (!allData[team]) {
         const newData = await fetchData(team);
-        setAllData({ ...allData, [team]: newData });
+        if (newData) setAllData({ ...allData, [team]: newData });
       }
     }
     setSelectedTeams(selected);
@@ -62,7 +71,7 @@ const YearLineChart = ({
     let allDataCopy = {};
     for (const team of newTeams) {
       const newData = await fetchData(team.value);
-      allDataCopy = { ...allDataCopy, [team.value]: newData };
+      if (newData) allDataCopy = { ...allDataCopy, [team.value]: newData };
     }
     setAllData({ ...allData, ...allDataCopy });
   };
@@ -156,6 +165,7 @@ const YearLineChart = ({
       <div className="md:hidden w-4/5 mx-auto flex flex-row justify-center">
         <TeamSelect className="" />
       </div>
+      <DataStatus result={missing} />
       <div className="flex">
         <LineChart
           data={lineData}

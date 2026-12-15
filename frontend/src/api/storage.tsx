@@ -10,6 +10,7 @@ import { Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
 import { earlyScript, makeEarlyHandover } from "./earlyReads";
+import { noteStoredCopy } from "./storedCopies";
 import { yearFromPath } from "./yearFromPath";
 
 // Every page read is a read of a prepared file at the data address. Nothing here
@@ -102,9 +103,12 @@ export function isLiveYear(year: number): Promise<boolean> {
 // Reads a prepared file by the fresh-or-settled rule (contract 2.3, 4.4): the memo, then
 // the store, then the network. A fresh copy past its minute is not drawn; a settled copy
 // checked after its data settled is drawn at once and checked in the background. When the data address cannot be read,
-// a stored copy of any age is served.
+// a stored copy of any age is served, with its time, and the page says so (storedCopies.ts).
 export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Promise<Fetched<T>> {
-  return handover.track(getStore().readFreshOrSettled<T>(path, freshness));
+  return handover.track(getStore().readFreshOrSettled<T>(path, freshness)).then((result) => {
+    if (result.status === "ok" && result.storedAt !== undefined) noteStoredCopy(result.storedAt);
+    return result;
+  });
 }
 
 // An intent read (intentReads.ts): the destination page's first reads, through the same

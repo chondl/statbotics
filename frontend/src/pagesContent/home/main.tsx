@@ -8,6 +8,7 @@ import { Fetched } from "../../api/core/fetched";
 import { getHomeListing, getHomeLive, visitorPlace } from "../../api/home";
 import DataStatus from "../../components/DataStatus";
 import { HelpOverride } from "../../components/Help/helpContext";
+import StoredCopyNotice from "../../components/StoredCopyNotice";
 import { CURR_YEAR } from "../../constants";
 import { isBeingPlayed, isListed } from "../../dates/beingPlayed";
 import {
@@ -180,6 +181,7 @@ export default function HomeMain() {
       <div className="w-full max-w-[1280px] mx-auto flex-grow p-3 md:p-4 text-gray-800">
         <Intro />
         {(title || L) && <HeadLine title={title} updated={updated} />}
+        <StoredCopyNotice />
         <Contain resetKey={dataKey}>{body}</Contain>
       </div>
     </HelpOverride.Provider>

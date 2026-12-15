@@ -2,7 +2,7 @@ import { APITeamMatch } from "../types/api";
 import { EventData } from "../types/data";
 import { Fetched } from "./core/fetched";
 import { readEventFile } from "./core/pageReads";
-import { unlistedIsNotFound } from "./core/paths";
+import { teamMatchesOf, unlistedIsNotFound } from "./core/paths";
 import { readEventsList } from "./header";
 import { readFreshOrSettled } from "./storage";
 
@@ -15,11 +15,10 @@ export async function getEvent(key: string): Promise<Fetched<EventData>> {
   return unlistedIsNotFound(result, await readEventsList(), (e) => e?.key === key);
 }
 
+// A team's matches at an event, for the line chart: missing when the file cannot be read.
 export async function getTeamEventTeamMatches(
   team: number,
   event: string
-): Promise<APITeamMatch[]> {
-  const result = await getEvent(event);
-  if (result.status !== "ok") return [];
-  return (result.data.team_matches ?? []).filter((tm) => tm.team === team);
+): Promise<Fetched<APITeamMatch[]>> {
+  return teamMatchesOf<APITeamMatch>(await getEvent(event), team);
 }

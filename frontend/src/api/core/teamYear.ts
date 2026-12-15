@@ -7,7 +7,7 @@ import type { Fetched } from "./fetched";
 import type { UnsettledWindow } from "./freshness";
 import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { SETTLED, eventFreshness, ownWindows } from "./store.ts";
+import { LACKS_WINDOWS, SETTLED, eventFreshness, ownWindows } from "./store.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { hasTeamYear, paths } from "./paths.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -17,7 +17,7 @@ import { teamPartStart } from "./teamParts.ts";
 export type SeasonPart = {
   year: TeamYearData["year"];
   start: number;
-  team_years: (APITeamYear & { event_keys?: string[] })[];
+  team_years: (APITeamYear & { event_keys: string[] })[];
   unsettled?: UnsettledWindow[];
 };
 
@@ -26,9 +26,12 @@ type Peek = <T>(path: string) => Promise<{ data: T; fetchedAt: number } | null>;
 
 export const seasonPartFreshness: Freshness<SeasonPart> = { kind: "own", windows: ownWindows };
 
-// team/{n} on the current-season team page: the windows of the team's season part.
+// team/{n} on the current-season team page: the windows of the team's season part. With
+// no part held, or a held part without its windows (which is never drawn), team/{n} is
+// fresh: it is asked again after its minute.
 export function teamFreshness(part: SeasonPart | null | undefined): Freshness<TeamData> {
-  return { kind: "given", windows: ownWindows(part) };
+  const windows = part ? ownWindows(part) : null;
+  return { kind: "given", windows: windows === LACKS_WINDOWS ? null : windows };
 }
 
 // team/{n}'s freshness by the page reading it: the current-season team page uses its
@@ -65,15 +68,17 @@ export async function readCurrentTeamYear(
     if (!eventReads.has(key)) eventReads.set(key, deps.read<EventData>(paths.event(key), eventFreshness));
     return eventReads.get(key);
   };
+  // Every row of a season part carries `event_keys` (the writer's); a held part's copy is
+  // only a head start, so a team it does not hold starts nothing.
   const heldRow = held?.data?.team_years?.find((ty) => ty.team === team);
-  for (const key of heldRow?.event_keys ?? []) readEvent(key);
+  if (heldRow) for (const key of heldRow.event_keys) readEvent(key);
 
   const part = await partP;
   if (part.status !== "ok") return part;
   const row = part.data.team_years.find((ty) => ty.team === team);
   if (!row) return { status: "not_found" };
 
-  const eventResults = await Promise.all((row.event_keys ?? []).map(readEvent));
+  const eventResults = await Promise.all(row.event_keys.map(readEvent));
   const events: EventData[] = [];
   for (const r of eventResults) {
     if (r.status === "missing") return r;

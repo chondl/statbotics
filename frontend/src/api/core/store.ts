@@ -18,19 +18,25 @@ import { HINT_PREFIX } from "../earlyReads.ts";
 export const STORE_VERSION = "v7";
 const OLD_PREFIX = "v6_";
 
+// A file that must carry its windows and does not (F6.3): missing data. It is neither
+// stored nor drawn, and a stored copy without them is never served.
+export const LACKS_WINDOWS = "lacks-windows";
+export type Windows = UnsettledWindow[] | null | typeof LACKS_WINDOWS;
+
 // Where a file's unsettled windows come from (contract 2.3): the file holds them, or the
 // caller supplies them (null: fresh; [] : settled).
 export type Freshness<T> =
-  | { kind: "own"; windows: (data: T) => UnsettledWindow[] | null }
+  | { kind: "own"; windows: (data: T) => Windows }
   | { kind: "given"; windows: UnsettledWindow[] | null };
 
 // A settled file: no windows (contract 2.3, "every other file").
 export const SETTLED: { kind: "given"; windows: UnsettledWindow[] } = { kind: "given", windows: [] };
 
-// The windows a file holds in its `unsettled` field; absent: unknown, so fresh.
-export function ownWindows(data: unknown): UnsettledWindow[] | null {
+// The windows a file holds in its `unsettled` field. The current season's season-wide
+// files always carry it; without it the file lacks its windows.
+export function ownWindows(data: unknown): UnsettledWindow[] | typeof LACKS_WINDOWS {
   const windows = (data as { unsettled?: UnsettledWindow[] | null } | null)?.unsettled;
-  return Array.isArray(windows) ? windows : null;
+  return Array.isArray(windows) ? windows : LACKS_WINDOWS;
 }
 
 // A file whose `unsettled` field gives its windows.
@@ -52,7 +58,7 @@ export const seasonEventsFreshness: Freshness<{
   events?: { start_date?: string | null; end_date?: string | null }[];
 }> = {
   kind: "own",
-  windows: (data) => seasonWindows(Array.isArray(data?.events) ? data.events : []),
+  windows: (data) => (Array.isArray(data?.events) ? seasonWindows(data.events) : LACKS_WINDOWS),
 };
 
 // Live lists whose files hold no windows (Upcoming Matches, and Noteworthy of the current
@@ -104,13 +110,15 @@ type Answer = { result: Fetched<unknown>; fetchedAt: number };
 // intent: started by an intent read.
 type MemoEntry = { promise: Promise<Answer>; done: Answer | null; intent: boolean };
 
-export function windowsOf<T>(freshness: Freshness<T>, data: T): UnsettledWindow[] | null {
-  if (freshness.kind === "given") return freshness.windows;
-  try {
-    return freshness.windows(data);
-  } catch (e) {
-    return null;
-  }
+export function windowsOf<T>(freshness: Freshness<T>, data: T): Windows {
+  return freshness.kind === "given" ? freshness.windows : freshness.windows(data);
+}
+
+// The windows of a copy that has them (it was checked when read).
+function heldWindows<T>(freshness: Freshness<T>, data: T): UnsettledWindow[] | null {
+  const windows = windowsOf(freshness, data);
+  if (windows === LACKS_WINDOWS) throw new Error("a copy without its windows was kept");
+  return windows;
 }
 
 export function makeStore(deps: StoreDeps) {
@@ -130,8 +138,9 @@ export function makeStore(deps: StoreDeps) {
     const season = /^team_years\/(\d{4})(\.|$)/.exec(path);
     const year = season ? Number(season[1]) : path.startsWith("home/") ? deps.currYear : null;
     if (year !== null) {
+      // A past season's files hold no windows; they teach nothing.
       const windows = ownWindows(data);
-      if (windows) seasonWins.set(year, windows);
+      if (windows !== LACKS_WINDOWS) seasonWins.set(year, windows);
       learnPartEvents(data);
       return;
     }
@@ -148,18 +157,17 @@ export function makeStore(deps: StoreDeps) {
   // A season part's `event_windows`: the window of every event its rows name (contract
   // 3.1), computed by the backend's one rule. An event a row names that the map lacks has
   // no valid dates, so it is fresh. A part written before the field existed teaches only
-  // its season windows.
+  // its season windows. Every row of a season part carries `event_keys` (the writer's).
   function learnPartEvents(data: unknown) {
     const part = data as {
       event_windows?: unknown;
-      team_years?: { event_keys?: unknown }[];
+      team_years: { event_keys: string[] }[];
     } | null;
     const map = part?.event_windows;
-    if (!map || typeof map !== "object" || Array.isArray(map)) return;
+    if (!part || !map || typeof map !== "object" || Array.isArray(map)) return;
     const windows = map as { [key: string]: unknown };
-    for (const row of Array.isArray(part?.team_years) ? part.team_years : []) {
-      for (const key of Array.isArray(row?.event_keys) ? row.event_keys : []) {
-        if (typeof key !== "string") continue;
+    for (const row of part.team_years) {
+      for (const key of row.event_keys) {
         const w = windows[key];
         const ok = Array.isArray(w) && w.length === 2 && w.every((x) => typeof x === "number");
         eventWins.set(`event/${key}`, ok ? (w as UnsettledWindow) : null);
@@ -207,7 +215,7 @@ export function makeStore(deps: StoreDeps) {
   // Writes the record and the hint; neither is awaited by the reader of the data.
   function keep<T>(path: string, rec: StoreRecord<T>, freshness: Freshness<T>) {
     const at = deps.now();
-    writeHint(path, currentUntil(windowsOf(freshness, rec.data), rec.checkedAt, at));
+    writeHint(path, currentUntil(heldWindows(freshness, rec.data), rec.checkedAt, at));
     let write: Promise<void>;
     try {
       write = deps.store.set(storeKey(path), rec);
@@ -275,12 +283,12 @@ export function makeStore(deps: StoreDeps) {
       if (rec.address && addressFor(path, deps.currYear, deps.now(), false) === "index") {
         if ((await deps.reader.resolve(path)) === rec.address) {
           const at = deps.now();
-          writeHint(path, currentUntil(windowsOf(freshness, rec.data), at, at));
+          writeHint(path, currentUntil(heldWindows(freshness, rec.data), at, at));
           return;
         }
       }
       const { result, address } = await network<T>(path, false);
-      if (result.status !== "ok") return;
+      if (result.status !== "ok" || windowsOf(freshness, result.data) === LACKS_WINDOWS) return;
       const at = deps.now();
       keep(path, { data: result.data, fetchedAt: at, checkedAt: at, address }, freshness);
     };
@@ -289,11 +297,13 @@ export function makeStore(deps: StoreDeps) {
 
   async function load<T>(path: string, freshness: Freshness<T>): Promise<Answer> {
     cleanOldOnce();
-    const rec = await getRecord<T>(path);
+    const stored = await getRecord<T>(path);
     const t = deps.now();
+    // A stored copy without the windows its file must carry is not used at all.
+    const rec = stored && windowsOf(freshness, stored.data) !== LACKS_WINDOWS ? stored : null;
     let heldFresh: boolean | null = null;
     if (rec) {
-      const windows = windowsOf(freshness, rec.data);
+      const windows = heldWindows(freshness, rec.data);
       heldFresh = isFresh(windows, t);
       // A fresh copy inside its minute, or a settled copy checked after its data last
       // settled: drawn at once. A settled copy is then checked in the background.
@@ -303,16 +313,24 @@ export function makeStore(deps: StoreDeps) {
         return { result: { status: "ok", data: rec.data }, fetchedAt: rec.checkedAt };
       }
     }
-    const { result, address } = await network<T>(path, heldFresh);
+    const read = await network<T>(path, heldFresh);
+    const lacking = read.result.status === "ok" && windowsOf(freshness, read.result.data) === LACKS_WINDOWS;
+    const result: Fetched<T> = lacking ? { status: "missing", path } : read.result;
     if (result.status === "ok") {
       learn(path, result.data);
-      keep(path, { data: result.data, fetchedAt: t, checkedAt: t, address }, freshness);
+      keep(path, { data: result.data, fetchedAt: t, checkedAt: t, address: read.address }, freshness);
       lastCheck.set(path, t);
       return { result, fetchedAt: t };
     }
-    if (rec) {
+    // D1: the data address cannot be read. The stored copy is served with its time, and
+    // the page says it could not update (F10.1). A file without its windows is a defect
+    // at the writer, never answered by an older copy.
+    if (rec && !lacking) {
       log(`Served a stored copy after a failed read: ${path}`);
-      return { result: { status: "ok", data: rec.data }, fetchedAt: rec.checkedAt };
+      return {
+        result: { status: "ok", data: rec.data, storedAt: rec.fetchedAt },
+        fetchedAt: rec.checkedAt,
+      };
     }
     return { result, fetchedAt: t };
   }
@@ -322,7 +340,7 @@ export function makeStore(deps: StoreDeps) {
     const { result, fetchedAt } = entry.done;
     if (result.status !== "ok") return false;
     const t = deps.now();
-    return t < currentUntil(windowsOf(freshness, result.data as T), fetchedAt, t);
+    return t < currentUntil(heldWindows(freshness, result.data as T), fetchedAt, t);
   }
 
   // opts.intent: an intent read (core/intent.ts). A page read that shares an intent read
@@ -374,7 +392,7 @@ export function makeStore(deps: StoreDeps) {
   function rehint<T>(path: string, freshness: Freshness<T>) {
     const done = memo.get(path)?.done;
     if (!done || done.result.status !== "ok") return;
-    const windows = windowsOf(freshness, done.result.data as T);
+    const windows = heldWindows(freshness, done.result.data as T);
     writeHint(path, currentUntil(windows, done.fetchedAt, deps.now()));
   }
 
