@@ -2,8 +2,7 @@
 
 Written Tue 2026-12-15 (Pacific). This is the whole design at the level needed to approve
 it. The build works from one longer file, which you do not need to read:
-[the details](2026-12-15-remaining-features-design-details.md). Two independent reviews
-were made before you saw this; what they changed is listed at the end of the details.
+[the details](2026-12-15-remaining-features-design-details.md).
 
 ## What this work does
 
@@ -26,15 +25,27 @@ marked with the Follow button; the browser keeps them, and followed events are k
 the current season only. The **reader's place** is the city of the Cloudflare data center
 that serves the reader, which the home page already uses. A **prepared file** is a data
 file the pipeline writes to Cloudflare's storage for pages to read. A **board** is one
-record leaderboard; boards sit in three **board groups**. An **event group** is one of
-the Events page's three lists: Ongoing, Upcoming, Completed.
+record leaderboard; boards sit in three **board groups**. The **record files** are the
+small prepared files, new with this work, that the Records page reads (section 4). An
+**event group** is one of the Events page's three lists: Ongoing, Upcoming, Completed.
+
+The **static-files rule** says a page reads only files that Cloudflare serves; it names two
+exceptions that ask the mirror's server, the filtered Noteworthy and Upcoming Matches tabs.
+The **no-fallbacks work** is the separate project, designed on Fri 12-11, that removes code
+which hides a failure and adds three things every later build works under: the **fallback
+rule** (when something expected is absent, find out why and fix what writes it; keeping on
+in a reduced way, a **degradation**, is your decision), the **allowed-fallbacks list**
+(every degradation the code keeps, its size held by a test) and the **review question**
+(does each change fix a cause or hide a symptom). It also lets a page send error reports
+to Sentry, a request of another kind: to an outside service.
 
 ## What you need to do
 
-1. **Approve this design.** Approval decides the three open choices under
-   [Choices for you](#choices-for-you), the four degradations under
+1. **Approve this design.** Approval takes the recommended option of each of the three
+   open choices under [Choices for you](#choices-for-you) unless you name another, keeps
+   the four degradations under
    [Degradations you are deciding to keep](#degradations-you-are-deciding-to-keep) and
-   the one sentence under [Wording to approve](#wording-to-approve).
+   approves the wording under [Wording to approve](#wording-to-approve).
 
 Nothing else. No new account, secret or paid service is involved. The agent that runs the
 build does the deploys, the filling of past seasons' record files and the checks.
@@ -45,10 +56,11 @@ build does the deploys, the filling of past seasons' record files and the checks
 every file under `frontend/` and most of the pipeline's files through its three deploys, so
 building this beside it would put two sessions in the same files. Until then this work
 changes only its own documents, on its own branch (`spec/remaining-features`) in its own
-worktree. The build is then done under the rules no-fallbacks adds: the fallback rule, the
-allowed-fallbacks list and the review question.
+worktree. The build then works under the fallback rule, the allowed-fallbacks list and the
+review question.
 
-The five items do not depend on one another and can go out in separate deploys.
+The five items can go out in separate deploys, with one order to keep: leftover 5.4
+(event coordinates) goes out before or with item 3.
 
 ## 1. Robot photo
 
@@ -113,7 +125,8 @@ applied:
   current season only.
 
 The page uses the home page's two tests (is a followed team registered at this event; how
-far is this event from the reader's place) and not the home page's limit of four.
+far is this event from the reader's place) and not the home page's limit of four events
+shown open.
 
 **Nothing moves after the first draw, and the page never waits for the reader's place.**
 The page works out the order once, when the events file is ready. If the reader's place is
@@ -123,8 +136,10 @@ the place is looked up on every home page load and never kept.
 
 **Speed.** You asked that speed stay the same or get better.
 
-- A reader who follows no team downloads the same files as now. The current season's
-  events file grows by two numbers an event (its coordinates).
+- A reader who follows no team downloads the same files as now, plus, on the first page of
+  a visit, the two small requests to the site's own address that find the reader's place
+  (220 bytes and about 3 KB, measured), new to the Events page; the first draw does not
+  wait for them. The current season's events file grows by two numbers an event.
 - A reader who follows a team downloads one more prepared file, the current season's list
   of each team's events: 19.6 KB for 2027, measured. The file exists already and no page
   reads it; it is requested at the same moment as the events file.
@@ -175,16 +190,17 @@ the phone menu, with 18 boards:
 - **Every board has its own address** that keeps the year, week and region, such as
   `statbotics.popcornpenguins.com/records/biggest-upsets?year=2026&week=3`, so a shared
   link opens what the sender saw.
-- **Filters.** Week, Country, State, District and Comp Level, as on the Noteworthy tab; a
-  filter that does not apply to the open board is hidden. On match and event boards a
-  region is where the event was held; on team boards it is the team's home. Offseason
-  matches count only when Week is set to Offseason.
+- **Filters.** Week, region (Country, State or District) and Comp Level, as on the
+  Noteworthy tab; a filter that does not apply to the open board is hidden. On match and
+  event boards a region is where the event was held; on team boards it is the team's home.
+  Offseason matches count only when Week is set to Offseason.
 - **Left out of the boards.** A match with a disqualified team is left out of Biggest
   upsets, Biggest blowouts and Closest playoff finishes: a disqualified alliance scores
   nothing, and its loss says nothing about the prediction. The placeholder teams 9970 to
   9999, which stand in for unnamed teams at offseason events, are left out of every team
   board, and their matches out of the same three match boards. In 2026 team 9999 is
   entered at 37 events and would otherwise lead Most matches played.
+- **Minimum.** A team is on a team board only after 12 matches in the season.
 
 **What a reader meets at the edges.**
 
@@ -199,22 +215,28 @@ the phone menu, with 18 boards:
 | A board's file cannot be read | The status line the site already uses: "Could not load this page's data" |
 
 **Where the data comes from.** Every board in its default view, the All records view, and
-team, event and region boards narrowed by region read small prepared files, new with this
-work, one per board group for each season. The match boards' file holds only what a row
-shows: about 15 KB for 2026 by estimate, against the Noteworthy file's 166 KB. The
-Noteworthy file itself is not changed, so a page a reader loaded before the deploy keeps
-working; it is deleted once those pages have aged out.
+team, event and region boards narrowed by region read the record files: four for each
+season (one for the All records view and one per board group), and under Choice 2 one
+more for All time. The match boards' file holds only what a row shows: about 15 KB for
+2026 by estimate, against the Noteworthy file's 166 KB. The Noteworthy file itself is not
+changed, so a page a reader loaded before the deploy keeps working; under Choice 1's Move
+it is deleted once those pages have aged out, 7 days after the deploy that removes the
+tab.
 
 **A match board with a week, region or Comp Level chosen asks the mirror's server,** as
-the filtered Noteworthy tab does. This is the same one of the two exceptions to the
-static-files rule, under its new name; the list of exceptions stays at two. Measured
-Tue 12-15 with the server idle, a filtered answer took about 2 seconds.
+the filtered Noteworthy tab does. This is the same one of the static-files rule's two
+exceptions that ask the mirror's server (under Choice 1's Move, under its new name); that
+list stays at two. Measured Tue 12-15 with the server idle, a filtered answer took about 2
+seconds. During a refresh on an event weekend the same answer took 30 to 75 seconds on
+Mon 12-07 and Tue 12-08, and the board shows "Loading…" for that long; see
+[Risks and unknowns](#risks-and-unknowns).
 
 **How it rolls out.** Three steps, all run by the build agent:
 
 1. A deploy in which the pipeline writes the record files. No page shows them yet.
-2. The record files of past seasons, 2002 to 2026, are filled, and checked for every
-   season. This is not run while events are being played.
+2. The record files of past seasons, the 24 seasons from 2002 to 2026 (2021 had none),
+   are filled, and checked for every season. This is not run while events are being
+   played.
 3. A deploy that adds the Records link and, under Choice 1's Move, takes the Noteworthy
    tab away.
 
@@ -236,7 +258,7 @@ table is wider than the screen and scrolls sideways.
 
 - **Move** (recommended). The Noteworthy tab leaves the Matches page. An old link to it
   opens the Highest scores board with the same year and filters. The Matches page for a
-  past season, which would have no tab left, opens Match records for that year. A reader
+  past season, which would have no tab left, opens the Highest scores board for that year. A reader
   finds every record in one place with one look.
 - **Keep both.** Nothing existing moves. The same six boards then live in two places with
   two looks, the Noteworthy tab keeps scrolling sideways on a phone, and the Noteworthy
@@ -278,8 +300,8 @@ fact that was not in front of you then, so the choice is put again.
 
 **As built.** The browser asks The Blue Alliance for each team's photo, using a key that
 is in the site's code. Two pages do it: a team's season page and the match page's Team
-Photos. The static-files rule says a page reads only files that Cloudflare serves, and
-this request is not among its named exceptions. Separately, for team icons, the pipeline
+Photos. This request is not among the static-files rule's named exceptions, nor is it the
+Sentry error report the no-fallbacks work allows. Separately, for team icons, the pipeline
 already downloads from The Blue Alliance each event's media list, the list that is
 believed to hold the same photo addresses, and keeps only the icons.
 
@@ -287,8 +309,10 @@ believed to hold the same photo addresses, and keeps only the icons.
 
 - **The browser asks, as built** (recommended for this batch). Nothing changes in the
   pipeline. The box is kept for every team on a wide screen, photo or not. The request
-  becomes a named exception to the static-files rule, with the sentence under
-  [Wording to approve](#wording-to-approve).
+  becomes a named exception to the static-files rule, of another kind than the two that
+  ask the mirror's server: it asks an outside service. The no-fallbacks work's sentence
+  that a page sends nothing but error reports to an outside service is amended to allow
+  it, with the wording under [Wording to approve](#wording-to-approve).
 - **The pipeline keeps the address.** Each team's season file carries the photo's
   address, or says there is none. The page then keeps the box only for a team that has a
   photo, a team without one keeps the full width, the pages ask The Blue Alliance for
@@ -307,9 +331,10 @@ preferred photos; for which seasons the pipeline has downloaded them.
 ## 5. Smaller leftovers from the December work
 
 The build reports and designs of community round 1, display fixes, page-load performance
-and intent reads name these as left open. Four were confirmed in the code or the live
-data on Tue 12-15; the build confirms the rest before changing anything, and for each
-finds the cause first, under the fallback rule.
+and intent reads (starting a page's download when the visitor is about to follow a link)
+name these as left open. Six were confirmed in the code or the live data on Tue 12-15
+(5.1 to 5.5 and 5.8); the build confirms the other three before changing anything, and for
+each finds the cause first, under the fallback rule.
 
 | # | What a visitor sees as of Tue 12-15 | After |
 |---|---|---|
@@ -320,7 +345,7 @@ finds the cause first, under the fallback rule.
 | 5.5 | The home page's card for a week with nothing listed says how many events that week has only before the season's first event | The line is there all season |
 | 5.6 | In match tables from 2025 on, a four-digit score overlaps the edge of its cell by about 4 pixels at widths near 800 pixels, and a playoff row with three five-digit team numbers touches its neighbour | Neither overlaps or touches at any width |
 | 5.7 | A team with no matches shows the tab row until its data arrives; then the row goes and the contents jump up | Nothing moves when the data arrives |
-| 5.8 | The page of a listed team with no season yet (89 teams, most of them 2027 rookies) says "Team not found" | The page shows the team's number, name and home, and the line "Team 11234 has not played a match yet." |
+| 5.8 | The page of a listed team with no season yet (89 teams by the page-load report's count, not rechecked; most of them 2027 rookies) says "Team not found" | The page shows the team's number, name and home, and the line "Team 11234 has not played a match yet." |
 | 5.9 | On the home page a week's line of event types ("13 district, 9 regional, 1 district championship") can wrap to two lines | It stays on one line |
 
 Three of these carry more than their line suggests:
@@ -353,8 +378,7 @@ Three of these carry more than their line suggests:
 
 ## Degradations you are deciding to keep
 
-Under the fallback rule a degradation, keeping on in a reduced way when something is
-missing, is your decision. This design has four:
+This design has four degradations:
 
 - **The reader's place is not known when the Events page is ready to draw** (the lookup is
   blocked, fails, or has not answered yet). The page orders by follows and dates only,
@@ -372,16 +396,21 @@ missing, is your decision. This design has four:
   nothing to put first on the next visit. The site already keeps this one.
 
 A missing record file or events file is not a degradation: the page shows the status line
-and the ship check fails.
+and the ship check, the check that runs at the end of every deploy, fails.
 
 ## Wording to approve
 
 Under Choice 3's first option this sentence joins the static-files rule in the project's
-instruction file:
+three instruction files:
 
 > **A team's season page and the match page ask The Blue Alliance for robot photos.**
 > `frontend/src/utils.tsx` is the only code that does, and a frontend test keeps it the
 > only one. The pages show no photo when the request fails.
+
+It amends the no-fallbacks work's sentence on outside services to allow the photo request:
+
+> A page may send error reports to Sentry and ask The Blue Alliance for robot photos. It
+> sends nothing else to any outside service.
 
 What a visitor reads is quoted where it appears above: "Following", "Near you", the lines
 in the Records edge table, and "Team 11234 has not played a match yet."
@@ -396,8 +425,8 @@ in the Records edge table, and "Team 11234 has not played a match yet."
   agent's work.
 - **A filtered match board can be slow during an event weekend.** The mirror's server
   shares one process with the refresh; on Mon 12-07 and Tue 12-08 it answered in 30 to 75
-  seconds in the middle of a refresh. Week-by-week views of match boards are a common
-  use, so readers will meet this.
+  seconds in the middle of a refresh. How often readers filter a match board by week is
+  not measured; a reader who does so during a refresh meets this.
 - **Predictions are recomputed, not stored at match time.** Biggest upsets and Win rate
   against expectation use the chance the mirror computes now for each match. It is
   believed equal to what the site showed live, except where a later correction to an
@@ -424,5 +453,5 @@ in the Records edge table, and "Team 11234 has not played a match yet."
 | Noteworthy file | Read by the Noteworthy tab | Under Move: read by no page, and deleted once pages from before the deploy have aged out |
 | Header and phone menu | No Records link | Records, between Matches and Misc |
 | Matches page | Upcoming and Noteworthy tabs | Under Choice 1's Move: Upcoming only |
-| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; does not name the photo request | Under Move: names "a filtered match board on the Records page"; under Choice 3's first option, gains the sentence under Wording to approve |
+| The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; does not name the photo request | Under Move: names "a filtered match board on the Records page"; under Choice 3's first option, gains the sentence under Wording to approve, and the no-fallbacks sentence on outside services allows the photo request |
 | Location tables | Twelve events of 2027 without coordinates | Coordinates for each, from corrections kept in the input of the program that makes the tables |

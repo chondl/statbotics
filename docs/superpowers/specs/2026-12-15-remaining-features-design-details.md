@@ -3,7 +3,8 @@
 Companion to [the design](2026-12-15-remaining-features-design.md). The owner does not
 need this file to approve. It states requirements and their verification; the technique is
 the implementer's unless a line says otherwise. Terms are the design's: followed team,
-followed event, reader's place, prepared file, board, board group, event group.
+followed event, reader's place, prepared file, board, board group, record files, event
+group, static-files rule, no-fallbacks work, fallback rule, degradation.
 
 Figures marked **seen** were read from the code or the live mirror on Tue 2026-12-15;
 figures marked **believed** were not.
@@ -36,7 +37,7 @@ figures marked **believed** were not.
 
 | Principle | Conforms or amends |
 |---|---|
-| Pages read only static files (root `CLAUDE.md`) | Amends, in the same change. Under Choice 1's Move the first exception is renamed to "a filtered match board on the Records page". Under Choice 3's first option the photo request is named as an exception, with the design's sentence. The sweep covers root, `frontend/` and `backend/` `CLAUDE.md`, `frontend/src/api/serverExceptions.ts` (the export `getFilteredNoteworthyMatches`), the assertion on that name in `frontend/tests/guards.test.mjs`, and the help panel `matches.noteworthy`. The count of server exceptions stays two |
+| Pages read only static files (root `CLAUDE.md`) | Amends, in the same change. Under Choice 1's Move the first exception is renamed to "a filtered match board on the Records page". Under Choice 3's first option the photo request is named as an exception of another kind, a request to an outside service, with the design's wording, which also amends the no-fallbacks work's sentence on outside services (Sentry error reports only) to allow it. The sweep covers root, `frontend/` and `backend/` `CLAUDE.md`, `frontend/src/api/serverExceptions.ts` (the export `getFilteredNoteworthyMatches`), the assertion on that name in `frontend/tests/guards.test.mjs`, and the help panel `matches.noteworthy`. The count of server exceptions (those that ask the mirror's server) stays two; the photo request is not one of them |
 | The fallback rule (added by no-fallbacks) | Conforms. Four degradations, each decided by the owner in the design |
 | The release rule: a release can live with what the next release wrote; pages of an earlier build work for 7 days | Conforms. No existing file changes shape: the Noteworthy file is left as it is and new files are added (R4.3) |
 | Tests are fast, each behaviour once at the lowest level | Conforms. Ordering, board rules and layout choices are pure functions tested without a browser |
@@ -130,7 +131,8 @@ and 2027 only; 212 of 2027's 224 events have them (seen).
   anywhere. The comment in `frontend/src/api/home.ts` that says it is never stored is
   corrected.
 - **R3.5** A reader with no followed team requests no file the page does not request as
-  built, apart from the two place requests on the first page of a visit.
+  built, apart from the two place requests on the first page of a visit (220 bytes and
+  3,191 bytes, to the site's own address); the first draw does not wait for them.
 - **R3.6** `team_to_events` for the current season takes the same freshness as the current
   season's events file, so a team registered during the season is found.
 - **R3.7** The label on a card ("Following", "Near you") does not change the card's height
@@ -182,7 +184,8 @@ Requirements:
   and fields an earlier build's Noteworthy tab reads are unchanged.
 - **R4.5** Rollout is the design's three steps. Step 1's deploy writes the record files of
   the current season at its first refresh; the build runs that refresh and does not wait
-  for results to change. Step 2 fills 2002 to 2026, one season first, with the time
+  for results to change. Step 2 fills the 24 seasons from 2002 to 2026 (2021 had none),
+  one season first, with the time
   reported before the rest, and never while an event is being played. Step 3's deploy is
   made only after a check has read every record file of every season from 2002 to the
   current one; the declared list gains the record files in step 3's change, so step 1's
