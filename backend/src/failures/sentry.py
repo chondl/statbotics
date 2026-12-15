@@ -17,10 +17,11 @@ import re
 import sys
 import threading
 import traceback
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple, cast
 from urllib.parse import urlsplit
 
 import sentry_sdk
+from sentry_sdk import logger as sentry_logger
 from sentry_sdk.client import _get_options
 from sentry_sdk.transport import HttpTransport
 from sentry_sdk.utils import event_from_exception
@@ -59,7 +60,7 @@ def scrub(value: Any, secrets: Optional[Tuple[str, ...]] = None) -> Any:
     return value
 
 
-def before_send(event: Dict[str, Any], hint: Any = None) -> Dict[str, Any]:
+def before_send(event: Any, hint: Any = None) -> Any:
     """No request but its path, no user, no secret (F13.3)."""
     event = dict(event)
     event.pop("user", None)
@@ -69,7 +70,7 @@ def before_send(event: Dict[str, Any], hint: Any = None) -> Dict[str, Any]:
     return scrub(event)
 
 
-def _before_send_log(log: Dict[str, Any], hint: Any = None) -> Dict[str, Any]:
+def _before_send_log(log: Any, hint: Any = None) -> Any:
     return scrub(log)
 
 
@@ -86,9 +87,9 @@ class _PrintingTransport(HttpTransport):
 
 def _sdk_send(event: Dict[str, Any]) -> None:
     if event.get("type") == "log":
-        sentry_sdk.logger.warning(event["body"], attributes=event["attributes"])
+        sentry_logger.warning(event["body"], attributes=event["attributes"])
     else:
-        sentry_sdk.capture_event(event)
+        sentry_sdk.capture_event(cast(Any, event))
 
 
 # Every event goes through this; tests replace it (fixture ``sentry_sent``).
@@ -149,10 +150,9 @@ def error(
     subject: Optional[str] = None,
 ) -> None:
     """One Sentry error with the traceback of ``exc`` when given."""
+    event: Dict[str, Any] = {"level": "error"}
     if exc is not None:
-        event, _ = event_from_exception(exc, _OPTIONS)
-    else:
-        event = {"level": "error"}
+        event = dict(event_from_exception(exc, _OPTIONS)[0])
     event["message"] = message
     event["release"] = settings.required("RELEASE_COMMIT")
     event["tags"] = _tags(source, kind, subject)

@@ -42,9 +42,6 @@ Never add a `/v3/site` route for a page to read.
   bytes, so it is written to R2 **before** Google: a failed R2 write leaves
   Google's copy old and the next attempt writes both. Writing Google first
   left the two stores apart for good.
-- A reprocess job made by `make reprocess-year` carries `SERVICE_R2_MIRROR`
-  (the service's `/info` `R2_MIRROR`); `reprocess_year` refuses to start
-  when that is `r2` and the job's own mirror is not.
 - `update_manifest` writes the R2 index after `manifest.json`: team part files
   (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
   then `manifest.bin` (schema 2) last.
@@ -69,8 +66,9 @@ Never add a `/v3/site` route for a page to read.
   threadpool (`run_in_threadpool`), so a slow R2 never holds the event
   loop, and the R2 client times out at 5 s to connect and 20 s to read; a
   failure
-  there is logged `LIVE COPIES FAILED` and shown in `/info`
-  `LIVE_COPIES_ERROR`, never raised, and repeated by the next tick. The clock
+  there is logged `LIVE COPIES FAILED`, recorded in the tick's run of the
+  failure record (see "Failures and Sentry" below), and repeated by the next
+  tick. The clock
   is `site_store._now_ms` (tests set it).
 - **Every team in `teams/all` has its `team/{n}`**, inactive teams included
   (`_team_render_set` in `src/google/storage.py`): any cycle renders a listed team
@@ -83,11 +81,13 @@ Never add a `/v3/site` route for a page to read.
   `tests/data/freshness_vectors.json`. Each season part also carries
   `event_windows`, the window (`event_window`) of every event its rows name, so the
   current-season team page reads each event by one request with no probe.
-- Mode: `r2` with `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
-  `R2_BUCKET`; `off` in production without them; `fake` (in memory,
-  `site_store.FAKE`) in tests and local runs. Tests never reach Google or
-  Cloudflare: `tests/conftest.py` refuses a real Google client and resets the
-  fake mirror for every test.
+- Production always mirrors: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+  `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are required settings
+  (`src/settings.py`). Tests and local runs use in-memory buckets
+  (`site_store.FAKE` for the site bucket, `site_store.PRIVATE_FAKE` for the
+  private bucket). Tests never reach Google or Cloudflare:
+  `tests/conftest.py` refuses a real Google client and resets both fakes for
+  every test.
 - The current season is read as `constants.CURR_YEAR` at call time on the
   publishing path, so tests can set it.
 
@@ -255,7 +255,7 @@ close and year epochs fix all three; the design is
 > `max`, so a year already advanced to an epoch at or above the new
 > `HIST_EPOCH` keeps serving its older render. `/info` reports
 > `HIST_EPOCH_NEXT_MIN`, `max(HIST_EPOCH, max(hist_epochs)) + 1`: bump to at
-> least that value (`null` when the manifest is unreadable). The next
+> least that value (an unreadable manifest makes `/info` answer 500). The next
 > manifest write drops `hist_epochs` entries at or below the global epoch.
 
 A global bump invalidates every year: a past season's page finds no file under
@@ -364,9 +364,10 @@ which needs the announced game. (There is no `CURR_WEEK` constant any more.)
   **Required:** with no matches `score_sd` is 0 and `get_init_epa` divides
   by it. Point EPAs are on an arbitrary scale until real data exists; the
   team order (prior seasons' `norm_epa`) is what is meaningful.
-- Deploy, then `make reprocess-curr-year`: the old year's state snapshot
-  does not carry over, so hourly partial cycles skip (`PARTIAL_SKIPPED` in
-  `/info`) until a full reset writes the new year's snapshot.
+- Deploy. The old year's state snapshot does not carry over: the first gate
+  tick finds no snapshot of the new season, notes `snapshot-absent` and
+  starts a full cycle by itself, which writes it (`make reprocess-curr-year`
+  does the same at once).
 - Nothing to do for the old year. It becomes the **trailing year** and stays
   a live year until **Dec 28 00:00 America/Los_Angeles** of that year (the
   trailing window, a code rule in `src/data/trailing.py`): the gate's first
@@ -383,8 +384,9 @@ which needs the announced game. (There is no `CURR_WEEK` constant any more.)
   (`TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS`) and
   `make verify-trailing YEAR=<old year> EVENT=<event key>`.
 - Districts: compare TBA's `/districts/{YEAR}` with `VALID_DISTRICTS`; an
-  unknown one is flattened to no district and logged as
-  `WARNING: unknown district`.
+  unknown one is flattened to no district on its events, logged as
+  `WARNING: unknown district`, and fails the health check `unknown_district`
+  naming it.
 
 **After the game is announced:**
 - `src/breakdown.py`: real `key_to_name[YEAR]` and `derived_breakdown`.
@@ -473,6 +475,50 @@ written for pages of earlier builds.
 once TBA and FIRST list its events, and check FIRST's California district
 rule (the county line) and both championship rosters against it.
 
+## Failures and Sentry (`src/failures/`)
+
+How the mirror sees work that failed or never ran; the rules are in
+[the requirements](../docs/superpowers/specs/2026-12-11-no-fallbacks-design-requirements.md#how-failures-are-seen)
+and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
+
+- **Every pipeline entry point runs inside `failures.run(source)`** (sources in
+  `src/failures/sources.json`: the tick, the two cycles, the four daily jobs,
+  the reprocess job). In the run, code records what went wrong with
+  `failures.current().fail(kind, subject)` or `.note(kind, subject)`; an
+  exception that leaves the run is `run-failed`, sent to Sentry and
+  re-raised. A run entered inside another on the same thread joins it.
+  Kinds are fixed lists (`KINDS_FAILURE`, `KINDS_NOTE`); a subject is a
+  season, an event key or a prepared file's path (`SUBJECT_PATTERNS`), never
+  error text, so nothing public can hold a key or a host.
+- **The record**: one object per source, `failures/{source}.json`, in the
+  private bucket (`site_store.private()`, R2 bucket `R2_PRIVATE_BUCKET`, no
+  public address), written at a run's end and, for long runs, at its start,
+  conditional on the ETag read (a lost write re-reads and re-applies its own
+  change, 5 tries, then `RecordUnwritable`, which fails the run). A record
+  write that fails fails the run.
+- **The failure check**, `GET /v3/data/failures?since=…`
+  (`src/failures/route.py`): 200, or 503 with each failing source and its
+  reason (`late`, `failed`, `not-finished`, `record-unreadable`); with
+  `since`, what was already failing or late before it is `standing` and does
+  not make it 503. `failures/_started.json` (written once by the ship) is
+  when the record began; `failures/pause.json` holds lateness while a pause
+  window lasts. A source newly failing is one Sentry error, remembered in
+  `failures/_alerted.json`. `/info` shows `RELEASE_COMMIT` and `FAILURES`
+  (each source's record without `change_seen`).
+- **Sentry** (`src/failures/sentry.py`, `sentry-sdk`): `init()` runs at
+  `main.py`'s import (and in `reprocess_year`); with `SENTRY_DSN` empty it
+  starts nothing. A failure first recorded is a Sentry error; while it
+  stands, a log line; a note is always a log line. An error no route
+  catches goes through `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors
+  a day per distinct error per process. Every event loses its request (but
+  the path), its user, the values of `TBA_AUTH_KEY` and the R2 keys, and any
+  R2 storage host; frame variables are never collected. A send that fails is
+  printed `sentry: not sent: …` and never fails a run.
+- **Tests** assert on `failures_seen` (every start, fail, note and clear)
+  and `sentry_sent` (every event), both fixtures in `tests/conftest.py`,
+  which also makes the record's waits 0. Only `test_failures.py` and its
+  neighbours read the stored objects.
+
 ## GCS / Deployment
 
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.
@@ -511,7 +557,15 @@ rule (the county line) and both championship rosters against it.
 - **Event-data health checks** (`src/data/invariants_event.py`, registered by
   `src/data/invariants.py`):
   `live_event_past_end_not_completed`, `played_team_without_record`,
-  `playoff_team_without_alliance`, `epa_pre_elim_mismatch`.
+  `playoff_team_without_alliance`, `epa_pre_elim_mismatch`, and the checks
+  of what TBA names: `unknown_district`, `event_without_valid_dates` (a start
+  or end that is not a calendar date, or an end before the start) and
+  `invalid_time_zone` (a zone that is set and is not an IANA zone; an event
+  with no zone uses the UTC date by design). A failing check logs
+  `HEALTH FAIL invariant …` and records `health-check-failed` with the season
+  in its cycle's run; a check that raises fails the run. `make
+  health-check-live` (`scripts/check_health.py`) runs every check read-only
+  over the live seasons' snapshots in production.
 
 ## Gotchas met while shipping community round 1 (Fri 2026-12-11)
 
@@ -520,14 +574,9 @@ rule (the county line) and both championship rosters against it.
   itself; use it.
 - **A slow test run in an agent container is usually CPU throttling**, not the tests:
   compare CPU time, and read `nr_throttled` in `/sys/fs/cgroup/cpu.stat`.
-- **`/info` does not answer while the server runs a rebuild** (one process). Anything that
-  reads it, such as `make reprocess-year`'s mirror check, can fail then: pass
-  `SERVICE_R2_MIRROR=r2`.
 - **After a deploy that changes the data model, the server rebuilds the trailing season in
   full on its next tick** (the old snapshot is refused). Wait for it before starting
   reprocess jobs.
-- **`make mirror-copy` copies superseded epochs too** (about 236,000 files on Fri 12-11).
-  After a reprocess of every season, only the objects the index names need copying.
 - **Never `pkill -f <pattern>` from a shell command that contains the pattern**: it kills
   the shell running it.
 
