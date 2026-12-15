@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import src.constants as constants
 from src.db.models import Event, Match, TeamYear
+from src.models.epa.init import earlier_team_years, starts_from_earlier_season
 from src.site.records import PLACEHOLDERS, has_breakdown, is_offseason
 from src.types.enums import MatchStatus
 from src.utils.utils import get_match_name
@@ -221,11 +222,19 @@ def season_summary(
 # ------------------------------------------------------- the season boards
 
 
-def is_default_start(ty: TeamYear, default_start: float) -> bool:
-    """The team's starting EPA is the shared default of a team with no
-    earlier season to start from (a rookie, or a team back after missed
-    seasons), not one carried over from its earlier seasons."""
-    return ty.epa_start == default_start
+def from_earlier_season(
+    year: int, earlier_seasons: Dict[int, Dict[int, TeamYear]]
+) -> Callable[[int], bool]:
+    """Whether a team's starting EPA of ``year`` was made from an earlier
+    season of its own, by the EPA model's own inputs: the team years it
+    looks at (``earlier_team_years``) and whether it uses them
+    (``starts_from_earlier_season``). ``earlier_seasons``: the four seasons
+    before ``year``, as the EPA seed holds them (season -> team -> TeamYear)."""
+
+    def started(team: int) -> bool:
+        return starts_from_earlier_season(*earlier_team_years(team, year, earlier_seasons))
+
+    return started
 
 
 def _mid_rank(values: List[float]) -> Dict[float, float]:
@@ -246,20 +255,22 @@ def standing(p: float) -> float:
 
 
 def most_improved(
-    team_years: List[TeamYear], default_start: Callable[[], float]
+    team_years: List[TeamYear], started: Callable[[int], bool]
 ) -> Tuple[List[int], Dict[int, Dict[str, float]]]:
     """Most improved teams: (the order, each ranked team's ``improved``).
 
     The field is the season's teams with MIN_MATCHES season matches whose
-    starting EPA came from an earlier season, placeholders left out. A
-    team's percentile at the start is the mid-rank share of the field with
-    a lower starting EPA (half of those level with it counted), now the
-    same for its current EPA; the score is ``standing(now) -
-    standing(start)``. Equal scores: higher EPA now first. ``default_start``
-    gives the shared default, asked only when a team has MIN_MATCHES."""
-    candidates = [ty for ty in team_years if ty.count >= MIN_MATCHES and ty.team not in PLACEHOLDERS]
-    default = default_start() if candidates else None
-    field = [ty for ty in candidates if not is_default_start(ty, default)]  # type: ignore
+    starting EPA came from an earlier season of their own (``started``,
+    from ``from_earlier_season``), placeholders left out. A team's
+    percentile at the start is the mid-rank share of the field with a lower
+    starting EPA (half of those level with it counted), now the same for its
+    current EPA; the score is ``standing(now) - standing(start)``. Equal
+    scores: higher EPA now first."""
+    field = [
+        ty
+        for ty in team_years
+        if ty.count >= MIN_MATCHES and ty.team not in PLACEHOLDERS and started(ty.team)
+    ]
     start = _mid_rank([ty.epa_start for ty in field])
     now = _mid_rank([ty.epa for ty in field])
     scored = []
@@ -323,10 +334,10 @@ def team_boards(
     year: int,
     team_years: Dict[int, TeamYear],
     records: Dict[int, Dict[str, Any]],
-    default_start: Callable[[], float],
+    started: Callable[[int], bool],
 ) -> Tuple[Dict[str, Dict[str, List[int]]], List[Dict[str, Any]], List[str]]:
     """(``orders``, the TeamRows of every ranked team, the event keys the
-    rows name)."""
+    rows name). ``started``: as for ``most_improved``."""
     recs = {t: r for t, r in records.items() if t not in PLACEHOLDERS}
     eligible = [t for t, r in recs.items() if r["season"]["matches"] >= MIN_MATCHES]
     off_eligible = [
@@ -350,7 +361,7 @@ def team_boards(
     top = [t for t in eligible if quarter and epa[t] >= epa[by_epa[quarter - 1]]]
     streaks = [t for t in eligible if recs[t]["best"] is not None]
     improved_order, improved = most_improved(
-        list(team_years.values()), default_start
+        list(team_years.values()), started
     )
 
     orders: Dict[str, Dict[str, List[int]]] = {

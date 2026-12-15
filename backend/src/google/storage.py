@@ -41,6 +41,7 @@ from src.site.noteworthy import (
     render_noteworthy,
     render_upcoming,
     upcoming_events,
+    upcoming_seasons,
 )
 from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
@@ -680,11 +681,8 @@ def write_objs(
     # trailing season is live, the Upcoming files also hold its matches,
     # read from its published files (leftover 5.2).
     out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs, live=True))
-    out.many(
-        *upcoming_files(
-            objs, prev, trailing.trailing_year() if trailing.trailing_window_open() else None
-        )
-    )
+    others = [y for y in upcoming_seasons() if y != year]
+    out.many(*upcoming_files(objs, prev, others[0] if others else None))
 
     cycle = datetime.now(timezone.utc).isoformat()
     plan = plan_uploads(out.files, prev, cycle)

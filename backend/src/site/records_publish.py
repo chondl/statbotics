@@ -46,6 +46,7 @@ from src.google import site_store
 from src.google.store_calls import read_tables, record, subject_of
 from src.site.records_files import (
     ALL_TIME_PATHS,
+    EarlierSeasons,
     all_time_files,
     paths,
     season_files,
@@ -179,24 +180,30 @@ def publish_all_time(teams: Optional[List[Team]], fresh: Optional[Dict[int, Any]
 
 
 def publish_records(
-    objs: objs_type, teams: Optional[List[Team]], live: bool, all_time: bool = True
+    objs: objs_type,
+    teams: Optional[List[Team]],
+    live: bool,
+    earlier_seasons: EarlierSeasons,
+    all_time: bool = True,
 ) -> None:
     """Write one season's record files and summary; then, when
     ``all_time`` and the All time pair has been started
     (``all_time_started``), rebuild it.
     ``live``: the season is live, so its files carry their windows.
-    ``teams``: as for ``publish_all_time``."""
+    ``teams``: as for ``publish_all_time``. ``earlier_seasons``: the EPA
+    seed the season was computed from (``season_files``)."""
     year = objs[0].year
     names = paths(year) + [summary_key(year)]
     out = _storage().Rendered(None)
-    out.many(names, lambda: season_files(objs, live))
+    out.many(names, lambda: season_files(objs, live, earlier_seasons))
     fresh: Dict[int, Any] = {}
     if summary_key(year) in out.files:
         for path in paths(year):
             _put(path, out.files[path])
         _put_summary(year, out.files[summary_key(year)])
         fresh[year] = orjson.loads(zlib.decompress(out.files[summary_key(year)]))
-        _clear(paths(year))
+        # Every name a failed build recorded, the summary's included.
+        _clear(names)
     if all_time and all_time_started():
         publish_all_time(teams, fresh)
 
@@ -237,13 +244,25 @@ def _read_teams() -> List[Team]:
     return read_tables("teams/all", lambda: duck.get_teams())
 
 
+def read_earlier_seasons(year: int) -> EarlierSeasons:
+    """The EPA seed of ``year`` from the stored tables: the team years of
+    the four seasons before it, read as a recompute reads them
+    (``src.data.main._read_epa_seed``)."""
+    from src.data.main import _read_epa_seed  # src.data.main imports this module
+
+    return _read_epa_seed(year)
+
+
 def fill_season(year: int) -> None:
-    """Rollout step 2, one season: its four record files and summary from
-    the stored tables, without recomputing the season. Leaves
-    ``records/all/teams`` to ``fill_seasons``. Runs as job-reprocess."""
+    """Rollout step 2, one season: its five record files and summary from
+    the stored tables, without recomputing the season. Leaves the All time
+    pair to ``fill_seasons``. Runs as job-reprocess."""
     sentry.init()
     with failures.run("job-reprocess", long=True, season=year):
-        publish_records(read_season(year), [], trailing.is_live_year(year), all_time=False)
+        publish_records(
+            read_season(year), [], trailing.is_live_year(year), read_earlier_seasons(year),
+            all_time=False,
+        )
 
 
 def fill_seasons() -> None:
@@ -257,7 +276,10 @@ def fill_seasons() -> None:
         for year in seasons():
             if year == constants.CURR_YEAR:
                 continue
-            publish_records(read_season(year), teams, trailing.is_live_year(year), all_time=False)
+            publish_records(
+                read_season(year), teams, trailing.is_live_year(year),
+                read_earlier_seasons(year), all_time=False,
+            )
             print(f"RECORDS {year} filled")
         _start_all_time()
         publish_all_time(teams)

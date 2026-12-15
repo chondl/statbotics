@@ -9,7 +9,6 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Type
 import duckdb
 
 from src import settings
-from src.constants import CURR_YEAR
 from src.db.models.main import Model, ModelORM
 from src.db.models.match import Match
 from src.db_duckdb.schema import PARQUET_PREFIX, SPECS, columns, from_row
@@ -564,6 +563,12 @@ def get_upcoming_matches(
     limit: int,
     metric: str,
 ) -> List[Tuple[Match, str]]:
+    """The filtered Upcoming answer: the upcoming matches of the seasons the
+    Upcoming files hold (``noteworthy.upcoming_seasons``: the current
+    season, and the trailing season while its window is open), filtered and
+    ordered, ``limit`` of them."""
+    from src.site.noteworthy import upcoming_seasons  # src.site imports this module
+
     curr_timestamp = int(datetime.now().timestamp()) - 60 * 5
     if minutes == -1:
         minutes = 60 * 24 * 7
@@ -575,24 +580,28 @@ def get_upcoming_matches(
         "m.predicted_time < ?",
         "m.event = e.key",
     ]
-    params: List[Any] = [
-        CURR_YEAR,
-        MatchStatus.UPCOMING.value,
-        curr_timestamp,
-        curr_timestamp + 60 * minutes,
-    ]
     e_where, e_params = _event_filters(country, state, district)
     where += e_where
-    params += e_params
     if elim is not None:
         where.append("m.elim = ?")
-        params.append(elim)
+
+    def season_params(year: int) -> List[Any]:
+        params: List[Any] = [
+            year,
+            MatchStatus.UPCOMING.value,
+            curr_timestamp,
+            curr_timestamp + 60 * minutes,
+        ]
+        params += e_params
+        if elim is not None:
+            params.append(elim)
+        return params
 
     exprs = {
-        "max_epa": "greatest(m.epa_red_score_pred, m.epa_blue_score_pred)",
-        "sum_epa": "(m.epa_red_score_pred + m.epa_blue_score_pred)",
-        "diff_epa": "abs(m.epa_red_score_pred - m.epa_blue_score_pred)",
-        "time": "m.time",
+        "max_epa": "greatest(epa_red_score_pred, epa_blue_score_pred)",
+        "sum_epa": "(epa_red_score_pred + epa_blue_score_pred)",
+        "diff_epa": "abs(epa_red_score_pred - epa_blue_score_pred)",
+        "time": "time",
     }
     order = ""
     if metric in ("max_epa", "sum_epa"):
@@ -603,11 +612,15 @@ def get_upcoming_matches(
     model, orm = SPECS["matches"]
     cols = columns(orm)
     base = _sync()
-    sql = (
-        f"SELECT m.*, e.name AS event_name FROM {_source(base, 'matches', CURR_YEAR)} "
-        f"AS m, {_source(base, 'events', CURR_YEAR)} AS e "
-        f"WHERE {' AND '.join(where)}{order} LIMIT {int(limit)}"
-    )
+    seasons = upcoming_seasons()
+    # One select per season (each season's own tables), stacked by column name.
+    parts = [
+        f"(SELECT m.*, e.name AS event_name FROM {_source(base, 'matches', year)} "
+        f"AS m, {_source(base, 'events', year)} AS e WHERE {' AND '.join(where)})"
+        for year in seasons
+    ]
+    params = [p for year in seasons for p in season_params(year)]
+    sql = f"SELECT * FROM ({' UNION ALL BY NAME '.join(parts)}) AS u{order} LIMIT {int(limit)}"
     cursor = _connection().cursor()
     if not _execute_read(cursor, sql, params):
         return []

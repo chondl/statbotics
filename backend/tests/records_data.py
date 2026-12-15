@@ -121,5 +121,13 @@ def objs(
     )
 
 
+def earlier_for(o: Any) -> Dict[int, Dict[int, TeamYear]]:
+    """An EPA seed in which every team of the season ``o`` has a team year,
+    with a ``norm_epa``, in the season before: every start came from an
+    earlier season."""
+    year = o[0].year
+    return {year - 1: {ty.team: team_year(ty.team, year - 1, norm_epa=1500.0) for ty in o[1].values()}}
+
+
 def teams_rows(nums: List[int]) -> List[Team]:
     return [Team(team=n, name=f"Team {n}", country="USA", state="CA") for n in nums]

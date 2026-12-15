@@ -24,8 +24,7 @@ Nothing here reads a store; src/site/records_publish.py writes the files.
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.data.utils import objs_type, season_event_keys
-from src.models.epa.constants import MEAN_REVERSION
-from src.models.epa.init import get_init_epa
+from src.db.models import TeamYear
 from src.site.freshness import season_windows
 from src.site.records import (
     DEFAULT_SCOPE,
@@ -42,13 +41,13 @@ from src.site.records_regions import (
 )
 from src.site.records_teams import (
     all_time,
+    from_earlier_season,
     parts_of,
     season_summary,
     season_team_records,
     team_boards,
 )
 from src.types.enums import MatchStatus
-from src.utils.utils import r
 
 TEAM_BOARDS = (
     "best_records",
@@ -80,15 +79,15 @@ def paths(year: int) -> List[str]:
     return [f"records/{year}/{name}" for name in SEASON_FILES]
 
 
-def default_start(objs: objs_type) -> float:
-    """The starting EPA every team with no earlier season gets, as
-    ``TeamYear.epa_start`` holds it (src/models/epa/main.py)."""
-    return r(get_init_epa(objs[0], None, None, MEAN_REVERSION).mean[0], 2)
+EarlierSeasons = Dict[int, Dict[int, TeamYear]]
 
 
-def season_files(objs: objs_type, live: bool) -> Dict[str, Any]:
-    """The four record files of one season, and its summary under
-    ``summary_key(year)``."""
+def season_files(objs: objs_type, live: bool, earlier_seasons: EarlierSeasons) -> Dict[str, Any]:
+    """The five record files of one season, and its summary under
+    ``summary_key(year)``. ``earlier_seasons``: the team years of the four
+    seasons before it (season -> team -> TeamYear), the EPA seed the season
+    was computed from; Most improved's field is decided from them
+    (``from_earlier_season``)."""
     year_obj, team_years_by_pk, events, team_events, matches_by_key = objs[:5]
     year = year_obj.year
     matches = list(matches_by_key.values())
@@ -106,7 +105,9 @@ def season_files(objs: objs_type, live: bool) -> Dict[str, Any]:
     boards = record_boards(match_boards(matches, events, year, DEFAULT_SCOPE), events, year)
 
     records = season_team_records(year, events, matches)
-    orders, rows, named = team_boards(year, team_years, records, lambda: default_start(objs))
+    orders, rows, named = team_boards(
+        year, team_years, records, from_earlier_season(year, earlier_seasons)
+    )
     rows_by_team = {row["team"]: row for row in rows}
     event_names = {k: events[k].name for k in named}
     percentiles = year_obj.to_dict()["percentiles"]

@@ -123,7 +123,17 @@ Value = Tuple[Optional[float], Optional[str], Optional[float], Optional[float]]
 
 
 def _sides(m: Match, red: str, blue: str) -> Tuple[Optional[float], Optional[float]]:
-    return getattr(m, red), getattr(m, blue)
+    """Each side's ``red``/``blue`` field. A side whose full score is 0
+    scored 0 in every part, without fouls included: from 2016 the pipeline
+    stores no breakdown for it (``clean_breakdown`` skips a score of 0), so
+    its 0 is taken from the full score. A side that scored and has no
+    breakdown stays unknown (None)."""
+
+    def side(field: str, score: Optional[int]) -> Optional[float]:
+        value = getattr(m, field)
+        return 0 if value is None and score == 0 else value
+
+    return side(red, m.red_score), side(blue, m.blue_score)
 
 
 def board_value(board: str, m: Match, year: int) -> Value:

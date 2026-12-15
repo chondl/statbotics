@@ -13,6 +13,7 @@ boards are drawn from (``render_noteworthy(live=True)``).
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+import src.constants as constants
 from src.db.models import Match
 from src.site.freshness import season_windows
 from src.site.records import DEFAULT_SCOPE, NOTEWORTHY_BOARDS, TOP, match_boards
@@ -59,6 +60,17 @@ def render_noteworthy(objs: Any, live: bool = False) -> Dict[str, Any]:
 # ``max_epa`` and ``sum_epa`` by the larger or the summed predicted score,
 # highest first; ``diff_epa`` by the predicted margin, smallest first. A
 # missing value sorts last, ties by match time.
+def upcoming_seasons() -> List[int]:
+    """The seasons whose upcoming matches the Upcoming files and the
+    filtered Upcoming answer hold (leftover 5.2): the current season, and
+    the trailing season while its window is open."""
+    from src.data import trailing
+
+    if trailing.trailing_window_open():
+        return [constants.CURR_YEAR, trailing.trailing_year()]
+    return [constants.CURR_YEAR]
+
+
 UPCOMING_METRICS = ("predicted_time", "max_epa", "sum_epa", "diff_epa")
 UPCOMING_LIMIT = 20
 UPCOMING_FROM_S = 5 * 60

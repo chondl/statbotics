@@ -13,7 +13,7 @@ import pytest
 import src.constants as constants
 import src.data.main as data_main
 import src.google.storage as storage
-from records_data import event, match, objs, teams_rows
+from records_data import earlier_for, event, match, objs, teams_rows
 from src import failures
 from src.db.models.event import EventORM
 from src.db.models.match import MatchORM
@@ -36,8 +36,12 @@ SEASON_FILES = rf.SEASON_FILES
 @pytest.fixture(autouse=True)
 def _setup(monkeypatch):
     monkeypatch.setattr(constants, "CURR_YEAR", CURR)
-    monkeypatch.setattr(rf, "default_start", lambda objs: -1.0)
     rp._read.clear()
+
+
+def publish(o, teams, live, all_time=True):
+    """``publish_records`` with every team's start from an earlier season."""
+    rp.publish_records(o, teams, live, earlier_for(o), all_time=all_time)
 
 
 @pytest.fixture
@@ -68,7 +72,7 @@ def test_a_past_season_s_record_files_move_no_epoch_and_touch_no_other_file(buck
     bucket.objects["manifest.json"] = manifest.to_json().encode()
     bucket.objects[f"hist/4/events/{PAST}"] = b"old"
     before = dict(bucket.objects)
-    rp.publish_records(season(PAST), teams_rows([1, 2, 3, 4]), live=False)
+    publish(season(PAST), teams_rows([1, 2, 3, 4]), live=False)
     written = {k for k in bucket.objects if bucket.objects[k] != before.get(k)}
     assert written == {f"records/{PAST}/{f}" for f in SEASON_FILES} | {f"state/records/{PAST}"}
     assert set(mirror.objects) == {f"records/{PAST}/{f}.bin" for f in SEASON_FILES}
@@ -80,14 +84,14 @@ def test_a_past_season_s_record_files_move_no_epoch_and_touch_no_other_file(buck
 
 def test_an_unchanged_season_writes_nothing_again(bucket, mirror):
     o = season(PAST)
-    rp.publish_records(o, None, live=False)
+    publish(o, None, live=False)
     uploads, mirrored = len(bucket.uploads), dict(mirror.objects)
-    rp.publish_records(o, None, live=False)
+    publish(o, None, live=False)
     assert len(bucket.uploads) == uploads and mirror.objects == mirrored
 
 
 def test_a_live_season_s_files_carry_their_windows(bucket):
-    rp.publish_records(season(CURR), None, live=True)
+    publish(season(CURR), None, live=True)
     for name in SEASON_FILES:
         assert read(bucket.objects, f"records/{CURR}/{name}")["unsettled"], name
 
@@ -97,7 +101,7 @@ def _fill_every_season(bucket, monkeypatch):
     and summary, then the marker and the All time pair."""
     monkeypatch.setattr(rp, "_read_teams", lambda: teams_rows([1, 2, 3, 4]))
     for year in (2002, PAST, CURR):
-        rp.publish_records(season(year), None, live=year == CURR, all_time=False)
+        publish(season(year), None, live=year == CURR, all_time=False)
     rp._start_all_time()
     rp.publish_all_time(None)
 
@@ -108,7 +112,7 @@ def matches_of(store, key, team):
 
 def test_before_fill_seasons_has_run_a_publish_writes_no_all_time_file(bucket, monkeypatch):
     """The rollout rule: the All time pair is first written by fill_seasons."""
-    rp.publish_records(season(PAST), None, live=False)
+    publish(season(PAST), None, live=False)
     assert not set(rf.ALL_TIME_PATHS) & set(bucket.objects)
     _fill_every_season(bucket, monkeypatch)
     for path in rf.ALL_TIME_PATHS:
@@ -125,7 +129,7 @@ def test_after_fill_seasons_has_run_an_absent_all_time_file_is_written_again_not
     _fill_every_season(bucket, monkeypatch)
     for path in rf.ALL_TIME_PATHS:
         del bucket.objects[path]
-    rp.publish_records(season(PAST), None, live=False)
+    publish(season(PAST), None, live=False)
     assert set(rf.ALL_TIME_PATHS) <= set(bucket.objects)
 
 
@@ -139,12 +143,12 @@ def test_after_fill_seasons_has_run_a_missing_season_summary_is_a_render_failure
     del bucket.objects[rf.ALL_TEAMS_FULL]
     del bucket.objects["state/records/2002"]
     with failures.run("job-reprocess"):
-        rp.publish_records(season(PAST, n=20), None, live=False)
+        publish(season(PAST, n=20), None, live=False)
     assert bucket.objects[rf.ALL_TEAMS] == last and rf.ALL_TEAMS_FULL not in bucket.objects
     for path in rf.ALL_TIME_PATHS:
         assert ("job-reprocess", "fail", "render-failed", path) in failures_seen
     with failures.run("job-reprocess"):
-        rp.publish_records(season(2002), None, live=False)
+        publish(season(2002), None, live=False)
     for path in rf.ALL_TIME_PATHS:
         assert ("job-reprocess", "clear", "render-failed", path) in failures_seen
     assert bucket.objects[rf.ALL_TEAMS] != last and rf.ALL_TEAMS_FULL in bucket.objects
@@ -155,12 +159,34 @@ def test_a_recomputed_past_season_rewrites_its_files_and_all_time(bucket, monkey
     its record files and both All time files."""
     _fill_every_season(bucket, monkeypatch)
     before = {p: bucket.objects[p] for p in rf.ALL_TIME_PATHS}
-    rp.publish_records(season(PAST, n=20), None, live=False)
+    publish(season(PAST, n=20), None, live=False)
     for path in rf.ALL_TIME_PATHS:
         assert bucket.objects[path] != before[path]
         assert matches_of(bucket.objects, path, 1) == 44
     for name in ("teams", "teams_full"):
         assert read(bucket.objects, f"records/{PAST}/{name}")["teams"][0]["matches"] == 20
+
+
+def test_a_failed_build_of_a_season_s_record_files_clears_fully_once_it_builds(
+    bucket, monkeypatch, failures_seen
+):
+    """Every name the failed build recorded, the season's summary included,
+    clears at the next build (render-failed stands until cleared)."""
+    built = rf.season_files
+
+    def broken(*a, **kw):
+        raise ValueError("cannot build")
+
+    monkeypatch.setattr(rp, "season_files", broken)
+    with failures.run("job-reprocess"):
+        publish(season(PAST), None, live=False)
+    failed = {s for src, w, k, s in failures_seen if w == "fail" and k == "render-failed"}
+    assert failed == {f"records/{PAST}/{f}" for f in SEASON_FILES} | {f"state/records/{PAST}"}
+    monkeypatch.setattr(rp, "season_files", built)
+    with failures.run("job-reprocess"):
+        publish(season(PAST), None, live=False)
+    cleared = {s for src, w, k, s in failures_seen if w == "clear" and k == "render-failed"}
+    assert failed <= cleared
 
 
 def test_a_failed_record_write_is_recorded_and_stops(bucket, monkeypatch, failures_seen):
@@ -170,7 +196,7 @@ def test_a_failed_record_write_is_recorded_and_stops(bucket, monkeypatch, failur
     monkeypatch.setattr(rp.site_store, "mirror_put", broken)
     with pytest.raises(OSError):
         with failures.run("job-reprocess"):
-            rp.publish_records(season(PAST), None, live=False)
+            publish(season(PAST), None, live=False)
     assert ("job-reprocess", "fail", "write-failed", f"records/{PAST}/holders") in failures_seen
 
 
@@ -253,15 +279,19 @@ def test_filling_one_season_builds_its_files_from_the_stored_tables(
     bucket, tables, failures_seen, monkeypatch
 ):
     """R4.5 step 2: no recompute, the same files a publish of the season's
-    objects writes."""
-    o = season(PAST)
+    objects writes, Most improved's field decided from the stored earlier
+    seasons (the EPA seed)."""
+    before, o = season(2002), season(PAST)
+    _write_tables(tables, before)
     _write_tables(tables, o)
     rp.fill_season(PAST)
     filled = {f: bucket.objects[f"records/{PAST}/{f}"] for f in SEASON_FILES}
     assert rf.ALL_TEAMS not in bucket.objects
+    assert read(bucket.objects, f"records/{PAST}/teams")["orders"]["most_improved"]["all"]
     fresh = FakeBucket()
     monkeypatch.setattr(storage, "_bucket", lambda: fresh)
-    rp.publish_records(o, None, live=False, all_time=False)
+    seed = {2002: {ty.team: ty for ty in before[1].values()}}
+    rp.publish_records(o, None, False, seed, all_time=False)
     assert {f: fresh.objects[f"records/{PAST}/{f}"] for f in SEASON_FILES} == filled
     assert ("job-reprocess", "start", None, None) in failures_seen
 
@@ -269,7 +299,7 @@ def test_filling_one_season_builds_its_files_from_the_stored_tables(
 def test_filling_every_season_writes_all_time_last(bucket, tables, monkeypatch):
     for year in (2002, PAST):
         _write_tables(tables, season(year))
-    rp.publish_records(season(CURR), None, live=True, all_time=False)
+    publish(season(CURR), None, live=True, all_time=False)
     assert not rp.all_time_started()
     rp.fill_seasons()
     for year in (2002, PAST):

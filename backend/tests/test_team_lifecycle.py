@@ -229,7 +229,7 @@ class PipelineHarness:
         mp.setattr(data_main, "publish_home", fake_publish_home)
 
         # The record files are tested in test_records_files.py.
-        def fake_publish_records(objs, teams, live, all_time=True):
+        def fake_publish_records(objs, teams, live, earlier_seasons, all_time=True):
             self.events.append("records")
 
         mp.setattr(data_main, "publish_records", fake_publish_records)

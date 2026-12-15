@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 import main
 import src.constants as constants
-from records_data import event, match, objs
+from records_data import earlier_for, event, match, objs
 from src.db.models.event import EventORM
 from src.db.models.match import MatchORM
 from src.db_duckdb import main as duck
@@ -32,7 +32,6 @@ def _write(base, table, rows, orm):
 @pytest.fixture
 def season(tmp_path, monkeypatch):
     monkeypatch.setattr(constants, "CURR_YEAR", 2027)
-    monkeypatch.setattr(rf, "default_start", lambda objs: -1.0)
     e1 = event(f"{Y}casj", Y, week=1, state="CA")
     e2 = event(f"{Y}miket", Y, week=2, state="MI", district="fim")
     off = event(f"{Y}off", Y, offseason=True)
@@ -76,7 +75,7 @@ def test_the_filtered_answer_s_records_equal_the_record_file(season):
     body = TestClient(main.app).get(f"/v3/site/noteworthy_matches/{Y}").json()
     import json
 
-    file = json.loads(json.dumps(rf.season_files(season, live=False)[f"records/{Y}/matches"]))
+    file = json.loads(json.dumps(rf.season_files(season, False, earlier_for(season))[f"records/{Y}/matches"]))
     assert body["records"] == file["boards"]
 
 

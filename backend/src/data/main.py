@@ -191,7 +191,7 @@ def process_year(
         publish_home(objs, teams, run=failures.current())
         timer.print(str(year_num) + " Write Home Files")
 
-        publish_records(objs, teams, live=True)
+        publish_records(objs, teams, live=True, earlier_seasons=all_team_years)
         timer.print(str(year_num) + " Write Record Files")
 
         write_snapshot(year_num, objs, teams)
@@ -219,7 +219,7 @@ def process_year(
         timer.print(str(year_num) + " Trailing Publish")
 
         # The record files sit at fixed addresses, outside the index (R4.7).
-        publish_records(objs, None, live=True)
+        publish_records(objs, None, live=True, earlier_seasons=all_team_years)
         timer.print(str(year_num) + " Write Record Files")
 
         write_snapshot(year_num, objs, teams)
@@ -234,7 +234,7 @@ def process_year(
 
         # Outside the year epoch: they move no epoch and rewrite no other file
         # of the season (R4.6, R4.7).
-        publish_records(objs, None, live=False)
+        publish_records(objs, None, live=False, earlier_seasons=all_team_years)
         timer.print(str(year_num) + " Write Record Files")
 
     # Re-pack + upload only dirty TBA cache archives now that the year's
@@ -278,10 +278,14 @@ def _clear_chain_pending(manifest: Any) -> None:
     manifest.chain_pending = False
 
 
-def publish_curr_year(objs: objs_type, teams: List[Team]) -> List[Team]:
+def publish_curr_year(
+    objs: objs_type, teams: List[Team], all_team_years: Dict[int, Dict[int, TeamYear]]
+) -> List[Team]:
     """Full-cycle current-year GCS publish (snapshot, Parquet, site blobs),
     run AFTER post_process so the Team fields it mutates always reach GCS —
     in both DB and db-less modes (DB retirement Phase 1 item 1).
+    ``all_team_years``: the earlier seasons' team years the season's EPA
+    started from (the record files' Most improved field).
 
     Renders with orig baselines None (full render-all): the team-blob change
     gate only gates partial cycles, whose orig_teams baseline is captured at
@@ -323,7 +327,7 @@ def publish_curr_year(objs: objs_type, teams: List[Team]) -> List[Team]:
     publish_home(objs, teams, run=failures.current())
     timer.print(str(constants.CURR_YEAR) + " Write Home Files")
 
-    publish_records(objs, teams, live=True)
+    publish_records(objs, teams, live=True, earlier_seasons=all_team_years)
     timer.print(str(constants.CURR_YEAR) + " Write Record Files")
 
     write_snapshot(constants.CURR_YEAR, objs, teams)
@@ -365,7 +369,7 @@ def _reset_all_years():
     # Full cycles publish the current year AFTER post_process (Phase 1 item 1)
     # so post-processed Team fields reach the snapshot/Parquet/blobs.
     if curr_objs is not None:
-        publish_curr_year(curr_objs, teams)
+        publish_curr_year(curr_objs, teams, all_team_years)
 
     # Catch-all for anything dirtied after the last per-year persist (e.g.
     # the global teams archive written by load_teams on a cold start).
@@ -452,7 +456,7 @@ def _update_curr_year_held(partial: bool, tba_partial: bool):
                 all_team_years[ty.year][ty.team] = ty
         all_team_years[year] = {ty.team: ty for ty in objs[1].values()}
         teams = post_process(teams, all_team_years)
-        publish_curr_year(objs, teams)
+        publish_curr_year(objs, teams, all_team_years)
 
 
 def reprocess_year(year_num: int) -> None:

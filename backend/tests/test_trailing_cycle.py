@@ -656,7 +656,8 @@ def test_close_drops_the_season_s_render_failed_paths_and_clears_their_failures(
     assert stored(bucket).render_failed == [other]
     cleared = {
         s for src, w, k, s in failures_seen
-        if w == "clear" and k == "render-failed" and not s.startswith("records/")
+        if w == "clear" and k == "render-failed"
+        and not s.startswith(("records/", "state/records/"))
     }
     assert cleared == {f"event/{Y}casj", f"team/254/{Y}"}
 
@@ -972,7 +973,7 @@ def test_full_curr_year_publish_clears_chain_pending(bucket, monkeypatch):
     monkeypatch.setattr(home, "prev_season", lambda y: {"last_champions": None, "last_top": []})
     objs = (Year(year=CURR_YEAR), {}, {}, {}, {}, {})
     with failures.run("cycle-current", long=True):
-        data_main.publish_curr_year(objs, [])
+        data_main.publish_curr_year(objs, [], {})
     assert stored(bucket).chain_pending is False
 
 
@@ -997,7 +998,7 @@ def test_inline_chain_clears_chain_pending(pipe, bucket, monkeypatch, trailing_o
 
     def fake_held(partial, tba_partial):
         seen.append((partial, tba_partial))
-        data_main.publish_curr_year((Year(year=CURR_YEAR), {}, {}, {}, {}, {}), [])
+        data_main.publish_curr_year((Year(year=CURR_YEAR), {}, {}, {}, {}, {}), [], {})
 
     monkeypatch.setattr(data_main, "_update_curr_year_held", fake_held)
     monkeypatch.setattr(data_main, "_refresh_teams_held", lambda: {})

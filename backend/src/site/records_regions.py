@@ -97,15 +97,36 @@ def _best_n(tys: List[TeamYear]) -> float:
     return sum(top) / len(top)
 
 
+def region_of(ty: TeamYear) -> Optional[Tuple[str, str, Optional[str]]]:
+    """A played team's region on Best team of each region: its state or
+    province in the USA and Canada, else its country. None when the team's
+    home that season does not name one (no country, or a US or Canadian
+    team with no state): The Blue Alliance left it out (seen: teams 46 in
+    2009 and 3420 in 2010 have no country; no US or Canadian team with a
+    season match lacks its state, 2002 to 2026). Such a team is in no region
+    row, and each build prints it (``RECORDS {year} region: …``)."""
+    if ty.country is None:
+        return None
+    if ty.country in STATE_COUNTRIES:
+        return None if ty.state is None else ("state", ty.country, ty.state)
+    return ("country", ty.country, None)
+
+
+def _unplaced(ty: TeamYear, boards: str) -> None:
+    print(
+        f"RECORDS {ty.year} region: team {ty.team} has no "
+        f"{'country' if ty.country is None else 'state'} that season; left out of {boards}"
+    )
+
+
 def best_team_by_region(team_years: Dict[int, TeamYear]) -> List[Dict[str, Any]]:
     groups: Dict[Tuple[str, str, Optional[str]], List[TeamYear]] = defaultdict(list)
     for ty in _played(team_years):
-        if ty.country is None:
-            continue
-        if ty.country in STATE_COUNTRIES and ty.state is not None:
-            groups[("state", ty.country, ty.state)].append(ty)
+        region = region_of(ty)
+        if region is None:
+            _unplaced(ty, "Best team of each region")
         else:
-            groups[("country", ty.country, None)].append(ty)
+            groups[region].append(ty)
     rows = []
     for (kind, country, state), tys in groups.items():
         best = _best(tys)
@@ -128,7 +149,9 @@ def best_team_by_region(team_years: Dict[int, TeamYear]) -> List[Dict[str, Any]]
 def strongest_countries(team_years: Dict[int, TeamYear]) -> List[Dict[str, Any]]:
     groups: Dict[str, List[TeamYear]] = defaultdict(list)
     for ty in _played(team_years):
-        if ty.country is not None:
+        if ty.country is None:
+            _unplaced(ty, "Strongest countries")
+        else:
             groups[ty.country].append(ty)
     rows = []
     for country, tys in groups.items():

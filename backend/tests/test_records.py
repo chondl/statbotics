@@ -9,7 +9,7 @@ their functions, All time on ``all_time``, and the shapes of the files on
 import pytest
 
 import src.constants as constants
-from records_data import event, match, objs, team_year, teams_rows
+from records_data import earlier_for, event, match, objs, team_year, teams_rows
 from src.site import records_files as rf
 from src.site.records import (
     DEFAULT_SCOPE,
@@ -44,22 +44,26 @@ def keys(ms):
 @pytest.fixture(autouse=True)
 def _year(monkeypatch):
     monkeypatch.setattr(constants, "CURR_YEAR", 2027)
-    monkeypatch.setattr(rf, "default_start", lambda objs: -1.0)
 
 
 def season(year, events, ms, tys=None):
     return objs(year, events, ms, tys)
 
 
+def season_files(o, live):
+    """The record files with every team's start from an earlier season."""
+    return rf.season_files(o, live, earlier_for(o))
+
+
 def boards_of(o, scope=DEFAULT_SCOPE):
     return match_boards(list(o[4].values()), o[2], o[0].year, scope)
 
 
-def team_orders(o, default=-1.0):
+def team_orders(o):
     year = o[0].year
     tys = {ty.team: ty for ty in o[1].values()}
     records = season_team_records(year, o[2], o[4].values())
-    return team_boards(year, tys, records, lambda: default)
+    return team_boards(year, tys, records, lambda team: True)
 
 
 def played_matches(prefix, event_key, year, teams, n, start, won=True, blue=(91, 92, 93), **kw):
@@ -177,6 +181,27 @@ def test_upsets_value_is_the_winner_s_chance_in_percent():
     assert rows[0]["event_name"] == e.name and rows[0]["week"] == 1
 
 
+def test_a_side_that_scored_0_counts_0_without_fouls_and_in_each_part():
+    """From 2016 the pipeline keeps no breakdown for a side that scored 0
+    (seen 24 times in 2026's season matches); its 0 comes from the full
+    score, so the boards' values are numbers. A side that scored with no
+    breakdown stays unknown and sorts last."""
+    e = event(f"{Y}casj", Y)
+    zero = dict(red_no_foul=None, red_auto=None, blue_auto=12)
+    o = season(Y, [e], [
+        match("zero", e.key, Y, [1, 2, 3], [4, 5, 6], 0, 50, 1, **zero),
+        match("unknown", e.key, Y, [1, 2, 3], [4, 5, 6], 40, None, 2, blue_no_foul=None,
+              winner="red"),
+    ])
+    rows = record_boards(boards_of(o), o[2], Y)
+    combined = {r["name"]: r for r in rows["combined_score"]}
+    assert (combined["zero"]["value"], combined["zero"]["red_value"]) == (50, 0)
+    assert [r["name"] for r in rows["combined_score"]] == ["zero", "unknown"]
+    assert combined["unknown"]["value"] is None
+    auto = rows["high_auto_score"][0]
+    assert (auto["name"], auto["value"], auto["red_value"], auto["value_side"]) == ("zero", 12, 0, "blue")
+
+
 def test_a_season_before_2016_uses_full_scores_and_has_no_part_boards():
     y = 2015
     e = event(f"{y}casj", y)
@@ -198,7 +223,7 @@ def test_a_season_without_a_breakdown_offers_no_part_boards():
     ms = played_matches("a", e.key, y, [1, 2, 3], 12, 0)
     o = season(y, [e], ms)
     assert "high_auto_score" in boards_of(o)
-    files = rf.season_files(o, live=False)
+    files = season_files(o, live=False)
     assert "high_auto_score" not in files[f"records/{y}/matches"]["boards"]
     assert "high_auto_score" not in files[f"records/{y}/holders"]["holders"]
     teams = files[f"records/{y}/teams"]
@@ -359,6 +384,27 @@ def test_region_boards_count_played_teams_at_home_and_no_placeholder():
         ("isr", 1, 99.0, 1), (None, 2, 80.0, 2), ("ca", 1, 80.0, 1)]
 
 
+def test_a_team_with_no_country_or_a_us_team_with_no_state_is_in_no_region_row_and_printed(capsys):
+    tys = {
+        1: team_year(1, Y, epa=90.0, count=5, state="CA"),
+        2: team_year(2, Y, epa=99.0, count=5, state=None),  # USA, no state
+        3: team_year(3, Y, epa=95.0, count=5, country=None, state=None),
+        4: team_year(4, Y, epa=50.0, count=5, country="Canada", state=None),
+    }
+    assert [(r["kind"], r["country"], r["state"], r["team"]) for r in best_team_by_region(tys)] == [
+        ("state", "USA", "CA", 1)]
+    printed = capsys.readouterr().out
+    for team, what in ((2, "state"), (3, "country"), (4, "state")):
+        assert f"RECORDS {Y} region: team {team} has no {what} that season" in printed
+    # A US team with no state is still a team of its country; one with no
+    # country is in none.
+    more = {t: team_year(t, Y, epa=float(t), count=3) for t in range(10, 17)}
+    rows = strongest_countries({**tys, **more})
+    assert [(r["country"], r["teams"]) for r in rows] == [("USA", 9)]
+    assert f"RECORDS {Y} region: team 3 has no country that season; left out of Strongest countries" in (
+        capsys.readouterr().out)
+
+
 def test_strongest_countries_need_eight_teams_and_rank_by_the_best_eight():
     tys = {t: team_year(t, Y, epa=float(t), count=3) for t in range(1, 10)}
     rows = strongest_countries(tys)
@@ -409,7 +455,7 @@ def test_a_season_with_no_match_played_has_empty_boards():
     y = 2027
     e = event(f"{y}casj", y)
     ms = [match("u", e.key, y, [1, 2, 3], [4, 5, 6], None, None, 1, status=MatchStatus.UPCOMING)]
-    files = rf.season_files(season(y, [e], ms), live=True)
+    files = season_files(season(y, [e], ms), live=True)
     holders = files[f"records/{y}/holders"]
     assert holders["played"] is False and "unsettled" in holders
     assert all(h["row"] is None and h["count"] == 0 for h in holders["holders"].values())
@@ -427,7 +473,7 @@ def test_the_first_30_file_holds_the_first_30_of_each_full_order_and_only_their_
         for g in range(14)
         for i in range(12)
     ]
-    files = rf.season_files(season(Y, [e1, e2], ms), live=False)
+    files = season_files(season(Y, [e1, e2], ms), live=False)
     slim, full = files[f"records/{Y}/teams"], files[f"records/{Y}/teams_full"]
     assert len(full["orders"]["best_records"]["all"]) == 42
     for board, variants in full["orders"].items():
@@ -445,7 +491,7 @@ def test_the_first_30_file_holds_the_first_30_of_each_full_order_and_only_their_
 def test_a_past_season_s_files_carry_no_windows_and_name_their_events():
     e = event(f"{Y}casj", Y)
     ms = played_matches("a", e.key, Y, [1, 2, 3], 12, 0)
-    files = rf.season_files(season(Y, [e], ms), live=False)
+    files = season_files(season(Y, [e], ms), live=False)
     assert not any("unsettled" in f for f in files.values())
     teams = files[f"records/{Y}/teams"]
     assert teams["event_names"] == {e.key: e.name}
