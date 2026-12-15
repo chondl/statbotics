@@ -78,6 +78,8 @@ export type HomeListing = {
   next: string[];
   next_five: HomeShortEvent[];
   strength: { [key: string]: HomeStrength };
+  // Every week of the season (leftover 5.4), all season long.
+  weeks: HomeWeek[];
   preseason: HomePreseason | null;
 };
 

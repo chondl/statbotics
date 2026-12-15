@@ -374,10 +374,10 @@ test("nothing listed: the events-that-week line, as the approved mockup draws it
   assert.deepEqual(weekFact({ week: 1, start_date: "2027-02-26" }, weeks), ["Week 1", "25 events, this one first"]);
   assert.deepEqual(weekFact({ week: 1, start_date: "2027-02-28" }, weeks), ["Week 1", "25 events"]);
   assert.deepEqual(weekFact({ week: 2, start_date: "2027-03-04" }, weeks), ["Week 2", "1 event, this one first"]);
-  // The weeks come only with the preseason block; without it, or without the event's week, no line.
+  // The listing's weeks hold every week of the season; an event whose week is not among
+  // them, or that has no week, gets no line.
   assert.equal(weekFact({ week: 3, start_date: "2027-03-11" }, weeks), null);
   assert.equal(weekFact({ week: null, start_date: "2027-03-11" }, weeks), null);
-  assert.equal(weekFact({ week: 1, start_date: "2027-02-26" }, null), null);
 });
 
 // ---------- Updated line ----------

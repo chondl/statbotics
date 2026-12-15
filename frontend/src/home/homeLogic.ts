@@ -534,13 +534,13 @@ export function typesText(byType: { [type: string]: number }): string {
 }
 
 // The next event's "events that week" line in the nothing-listed card: "Week 1",
-// "25 events, this one first". The count comes from the listing file's preseason weeks,
-// which the file carries only until the season's first event starts; null without it.
+// "25 events, this one first". The count comes from the listing file's `weeks`, which it
+// carries all season (leftover 5.4); null for an event with no week or a week not listed.
 export function weekFact(
   e: { week: number | null; start_date: string },
-  weeks: HomeWeek[] | null | undefined
+  weeks: HomeWeek[]
 ): [string, string] | null {
-  if (e.week === null || e.week === undefined || !weeks) return null;
+  if (e.week === null || e.week === undefined) return null;
   const w = weeks.find((x) => x.week === e.week);
   if (!w || !isNumber(w.events)) return null;
   const count = `${thousands(w.events)} ${w.events === 1 ? "event" : "events"}`;
