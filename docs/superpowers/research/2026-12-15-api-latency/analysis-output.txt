@@ -579,87 +579,15 @@ Tue 12-15                          n=  23162 p50=  0.122 p90=  0.273 p99=   13.1
   Tue 12-15 04:10:50 cycle-current (full)      106.9s st=200 inst=00e8a4 ua=curl/8.5.0
 
 == First request on each instance, >= 5 s ==
-  Mon 11-16 20:34:44    38.0s /v3/matches st=200
-  Tue 11-17 04:51:31    46.0s /v3/matches st=200
-  Tue 11-17 05:26:23    36.9s /v3/team_events st=200
-  Wed 11-18 19:26:19    39.8s /v3/team_events st=200
-  Wed 11-18 20:34:40    42.5s /v3/team_events st=200
-  Wed 11-18 21:29:24    40.0s /v3/team_events st=200
-  Thu 11-19 09:05:30    41.8s /v3/team_events st=200
-  Fri 11-20 16:54:36    45.1s /v3/team_events st=200
-  Fri 11-20 17:22:21    38.0s /v3/team_events st=200
-  Fri 11-20 17:54:41    34.8s /v3/team_year/3276/2026 st=200
-  Fri 11-20 18:26:35    28.0s /v3/team_year/11270/2026 st=200
-  Sun 11-22 14:59:29    41.0s /v3/team_events st=200
-  Sun 11-22 18:08:02    41.9s /v3/team_year/6859/2027 st=200
-  Tue 11-24 12:30:46    48.3s /v3/matches st=200
-  Tue 11-24 12:37:31    30.9s /v3/team_years st=200
-  Tue 11-24 23:33:18    35.6s /v3/matches st=200
-  Thu 11-26 04:36:43    50.0s /v3/team_events st=200
-  Thu 11-26 15:26:08    32.3s /v3/matches st=200
-  Fri 11-27 07:31:40    41.5s /v3/team_year/10935/2027 st=200
-  Fri 11-27 08:03:21    41.3s /v3/matches st=200
-  Sat 11-28 17:01:26    36.8s /v3/team_year/178/2026 st=200
-  Sat 11-28 20:31:23    33.9s /v3/team_year/9992/2025 st=200
-  Sat 11-28 21:33:59    28.7s /v3/team_events st=200
-  Mon 11-30 12:46:27    44.5s /v3/team_events st=200
-  Mon 11-30 21:33:45    27.8s /v3/matches st=200
-  Tue 12-01 21:34:13    36.9s /v3/matches st=200
-  Wed 12-02 13:53:16    35.8s /v3/team_events st=200
-  Thu 12-03 09:11:50    43.1s /v3/team_events st=200
-  Mon 12-07 05:04:54    45.9s /v3/matches st=200
-  Mon 12-07 05:56:14    40.4s /v3/matches st=200
-  Mon 12-07 06:40:38    51.4s /v3/team_events st=200
-  Mon 12-07 06:43:06    43.5s /v3/team_events st=200
-  Mon 12-07 08:22:34    50.3s /v3/matches st=200
-  Mon 12-07 08:42:17    47.0s /v3/team_events st=200
-  Mon 12-07 15:12:16    37.1s /v3/team_events st=200
-  Tue 12-08 00:37:20    42.6s /v3/team_events st=200
-  Tue 12-08 01:09:33    41.2s /v3/team_years st=200
-  Tue 12-08 02:07:30    30.3s /v3/team_events st=200
-  Tue 12-08 07:04:48    40.3s /v3/team_events st=200
-  Tue 12-08 08:56:40    38.6s /v3/site/team/1197 st=200
-  Tue 12-08 16:00:05    50.9s /v3/matches st=200
-  Tue 12-08 23:40:35    38.6s /v3/team_year/9992/2026 st=200
-  Wed 12-09 00:47:25    37.5s /v3/team_year/9992/2026 st=200
-  Wed 12-09 13:32:12    53.8s /v3/site/team_years/2027 st=200
-  Wed 12-09 16:40:27    38.6s /v3/team_events st=200
-  Wed 12-09 20:33:40    35.4s /v3/matches st=200
-  Wed 12-09 20:43:02    32.8s /v3/matches st=200
-  Thu 12-10 20:31:37    48.3s /v3/team_events st=200
-  Thu 12-10 20:33:37    37.6s /v3/matches st=200
-  Fri 12-11 02:10:38    34.8s /v3/team_events st=200
-  Fri 12-11 02:32:37    24.7s /v3/matches st=200
-  Fri 12-11 03:00:57   100.9s /v3/team_events st=200
-  Fri 12-11 04:54:14    28.5s /v3/team_events st=200
-  Fri 12-11 05:22:48    27.7s /v3/matches st=200
-  Fri 12-11 09:56:14   192.8s /v3/data/reset_curr_year st=200
-  Fri 12-11 17:05:49    34.8s /v3/site/team_years/2008 st=200
-  Fri 12-11 20:01:23    29.8s /v3/team_events st=200
-  Fri 12-11 20:41:38     9.7s /docs st=200
-  Fri 12-11 20:42:12    12.3s /docs st=200
-  Sat 12-12 09:43:35    32.5s /v3/matches st=200
-  Sat 12-12 20:42:18    34.1s /v3/matches st=200
-  Sun 12-13 20:44:15    36.1s /v3/matches st=200
-  Sun 12-13 20:45:11    24.5s /v3/site/update_curr_year st=200
-  Mon 12-14 05:09:42    39.8s /v3/matches st=200
-  Mon 12-14 06:29:27    44.2s /v3/matches st=200
-  Mon 12-14 06:49:43    38.5s /v3/matches st=200
-  Mon 12-14 10:15:09    47.7s /v3/matches st=200
-  Mon 12-14 10:47:56    38.6s /v3/team_years st=200
-  Mon 12-14 11:10:50    35.3s /v3/matches st=200
-  Mon 12-14 12:18:21    52.2s /v3/team_events st=200
-  Mon 12-14 12:38:25    33.5s /v3/team_events st=200
-  Mon 12-14 12:58:18    41.1s /v3/team_events st=200
-  Mon 12-14 13:34:21    28.8s /v3/team_years st=200
-  Mon 12-14 14:13:46    27.0s /v3/team_years st=200
-  Mon 12-14 20:41:40    36.5s /v3/matches st=200
-  Tue 12-15 03:59:35    31.2s /v3/team_year/9067/2026 st=200
-  Tue 12-15 04:12:11    19.4s /v3/team_events st=200
-  Tue 12-15 04:31:21    30.0s /v3/team_year/7769/2024 st=200
-  Tue 12-15 05:50:44    32.4s /v3/matches st=200
-  Tue 12-15 06:31:07    33.3s /v3/team_events st=200
-  Tue 12-15 10:33:45    42.0s /v3/events st=200
+  n=81 p50=38.0s p90=48.3s min=9.7s max=192.8s
+     31 /v3/team_event(s)
+     27 /v3/match(es)
+     15 /v3/team_year(s)
+      3 /v3/site page routes (retired)
+      2 static/other
+      1 cycle-current (full)
+      1 tick
+      1 /v3/event(s)
 
 == 5-minute intervals ==
   summary lines (instance x family x state with >=1 request per 5 min): 29117 = 970/day

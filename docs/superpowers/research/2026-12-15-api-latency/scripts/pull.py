@@ -12,7 +12,7 @@ KINDS = {
         BASE + ' AND logName="projects/statbotics-staging/logs/run.googleapis.com%2Frequests"',
         "csv[no-heading](timestamp,httpRequest.latency,httpRequest.status,"
         "httpRequest.requestMethod,httpRequest.requestUrl,httpRequest.userAgent,"
-        "labels.instanceId,httpRequest.remoteIp,resource.labels.revision_name,"
+        "labels.instanceId,resource.labels.revision_name,"
         "httpRequest.responseSize)",
     ),
     "stdout": (

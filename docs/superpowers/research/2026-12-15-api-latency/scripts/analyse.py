@@ -107,9 +107,10 @@ def load():
     for f in sorted(glob.glob(RAW + "/requests/*.csv")):
         with open(f, newline="") as fh:
             for rec in csv.reader(fh):
-                if len(rec) < 10:
+                # The visitor's address is never pulled (pull.py): nothing here needs it.
+                if len(rec) < 9:
                     continue
-                ts, lat, status, method, url, ua, inst, ip, rev, size = rec[:10]
+                ts, lat, status, method, url, ua, inst, rev, size = rec[:9]
                 try:
                     t = parse_ts(ts)
                     l = float(lat.rstrip("s")) if lat else 0.0
@@ -407,11 +408,15 @@ def main():
         if r[10] == "pipeline" and r[1] >= 60:
             print(f"  {pt(r[0], '%a %m-%d %H:%M:%S')} {r[11]:22s} {r[1]:8.1f}s st={r[2]} inst={r[6][:6]} ua={(r[5] or '')[:22]}")
 
-    # cold-start requests: first per instance, their latency and path
+    # cold-start requests: first per instance, in aggregate (no visitor's request is listed)
     print("\n== First request on each instance, >= 5 s ==")
-    for r in sorted(cold, key=lambda r: r[0]):
-        if r[1] >= 5:
-            print(f"  {pt(r[0], '%a %m-%d %H:%M:%S')} {r[1]:7.1f}s {r[3][:40]} st={r[2]}")
+    slow_cold = sorted(r[1] for r in cold if r[1] >= 5)
+    if slow_cold:
+        print(f"  n={len(slow_cold)} p50={pct(slow_cold, 0.5):.1f}s p90={pct(slow_cold, 0.9):.1f}s "
+              f"min={slow_cold[0]:.1f}s max={slow_cold[-1]:.1f}s")
+        fams = collections.Counter(r[11] for r in cold if r[1] >= 5)
+        for k, v in fams.most_common():
+            print(f"  {v:5d} {k}")
 
     # 5-minute intervals: groups (family x state) per instance, and public API p90 per interval
     print("\n== 5-minute intervals ==")
