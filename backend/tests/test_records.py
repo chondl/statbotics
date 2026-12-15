@@ -416,6 +416,32 @@ def test_a_season_with_no_match_played_has_empty_boards():
     assert all(v == [] for v in files[f"records/{y}/matches"]["boards"].values())
 
 
+def test_the_first_30_file_holds_the_first_30_of_each_full_order_and_only_their_rows():
+    """The team boards' pair: orders cut to 30, rows exactly those named,
+    event names cut to them, the same counts in both files."""
+    e1, e2 = event(f"{Y}casj", Y), event(f"{Y}casf", Y, week=2)
+    groups = [[3 * g + 1, 3 * g + 2, 3 * g + 3] for g in range(14)]
+    ms = [
+        match(f"g{g}-{i}", (e1, e2)[i % 2].key, Y, groups[g], groups[(g + 1) % 14],
+              50 + (g * 7 + i * 13) % 40, 40 + (g * 11 + i * 3) % 50, g * 100 + i)
+        for g in range(14)
+        for i in range(12)
+    ]
+    files = rf.season_files(season(Y, [e1, e2], ms), live=False)
+    slim, full = files[f"records/{Y}/teams"], files[f"records/{Y}/teams_full"]
+    assert len(full["orders"]["best_records"]["all"]) == 42
+    for board, variants in full["orders"].items():
+        for variant, order in variants.items():
+            assert slim["orders"][board][variant] == order[:30], (board, variant)
+            assert slim["counts"][board][variant] == full["counts"][board][variant] == len(order)
+    named = {t for vs in slim["orders"].values() for ts in vs.values() for t in ts}
+    assert [r["team"] for r in slim["teams"]] == [r["team"] for r in full["teams"] if r["team"] in named]
+    events = {r[k] for r in slim["teams"] for k in ("streak_first_event", "streak_last_event")}
+    assert set(slim["event_names"]) == events - {None}
+    assert {k: v for k, v in slim.items() if k not in ("teams", "orders", "counts", "event_names")} == {
+        k: v for k, v in full.items() if k not in ("teams", "orders", "counts", "event_names")}
+
+
 def test_a_past_season_s_files_carry_no_windows_and_name_their_events():
     e = event(f"{Y}casj", Y)
     ms = played_matches("a", e.key, Y, [1, 2, 3], 12, 0)

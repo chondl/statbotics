@@ -23,9 +23,9 @@ _YEAR_PATTERNS = [
     re.compile(r"^icons/(\d{4})/\d+$"),
     # icon_sheets/Y/{start}: fixed sheet indexes, one per season and team part.
     re.compile(r"^icon_sheets/(\d{4})/\d+$"),
-    # records/Y/{name}: a season's fixed record files (records/all/teams has
-    # no year).
-    re.compile(r"^records/(\d{4})/[a-z]+$"),
+    # records/Y/{name}: a season's fixed record files (records/all/teams and
+    # records/all/teams_full have no year).
+    re.compile(r"^records/(\d{4})/[a-z_]+$"),
 ]
 
 

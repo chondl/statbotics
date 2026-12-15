@@ -1,21 +1,27 @@
-"""The five record files (the Records interface, section 2), built from a
-season's pipeline objects and, for All time, from the seasons' summaries.
+"""The record files (the Records interface, section 2, and its section
+"The team boards' files are split in two"), built from a season's pipeline
+objects and, for All time, from the seasons' summaries.
 
 - ``records/{year}/holders``, ``records/{year}/matches``,
-  ``records/{year}/teams``, ``records/{year}/regions``: ``season_files``.
-- ``records/all/teams``: ``all_time_file``, from every season's summary
-  (``season_summary``), which the pipeline keeps at ``state/records/{year}``.
+  ``records/{year}/teams``, ``records/{year}/teams_full``,
+  ``records/{year}/regions``: ``season_files``.
+- ``records/all/teams``, ``records/all/teams_full``: ``all_time_files``,
+  from every season's summary (``season_summary``), which the pipeline
+  keeps at ``state/records/{year}``.
+
+Each team boards' pair is cut by ``split_teams``: the ``_full`` file holds
+every qualifying team, the other the first ``TOP`` of each order.
 
 A live season's files carry ``unsettled`` (``src/site/freshness.py``): the
-holders and matches files the windows of its season events, the teams and
+holders and matches files the windows of its season events, the team and
 regions files those of every event (their Offseason variants change with
-offseason events). ``records/all/teams`` carries the windows of the season
+offseason events). The All time pair carries the windows of the season
 events of every live season. A past season's files carry none.
 
 Nothing here reads a store; src/site/records_publish.py writes the files.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.data.utils import objs_type, season_event_keys
 from src.models.epa.constants import MEAN_REVERSION
@@ -23,6 +29,7 @@ from src.models.epa.init import get_init_epa
 from src.site.freshness import season_windows
 from src.site.records import (
     DEFAULT_SCOPE,
+    TOP,
     has_breakdown,
     match_boards,
     record_boards,
@@ -60,6 +67,9 @@ REGION_BOARDS = (
 # The default view of each board with variants (All records view).
 DEFAULT_VARIANT = {"win_rate_vs_expected": "above"}
 ALL_TEAMS = "records/all/teams"
+ALL_TEAMS_FULL = "records/all/teams_full"
+ALL_TIME_PATHS = [ALL_TEAMS, ALL_TEAMS_FULL]
+SEASON_FILES = ("holders", "matches", "teams", "teams_full", "regions")
 
 
 def summary_key(year: int) -> str:
@@ -67,7 +77,7 @@ def summary_key(year: int) -> str:
 
 
 def paths(year: int) -> List[str]:
-    return [f"records/{year}/{name}" for name in ("holders", "matches", "teams", "regions")]
+    return [f"records/{year}/{name}" for name in SEASON_FILES]
 
 
 def default_start(objs: objs_type) -> float:
@@ -128,6 +138,13 @@ def season_files(objs: objs_type, live: bool) -> Dict[str, Any]:
         if k is not None
     }
 
+    teams_slim, teams_full = split_teams({
+        **every_head,
+        "percentiles": percentiles,
+        "event_names": event_names,
+        "teams": rows,
+        "orders": orders,
+    })
     return {
         f"records/{year}/holders": {
             **season_head,
@@ -135,13 +152,8 @@ def season_files(objs: objs_type, live: bool) -> Dict[str, Any]:
             "holders": holders,
         },
         f"records/{year}/matches": {**season_head, "boards": boards},
-        f"records/{year}/teams": {
-            **every_head,
-            "percentiles": percentiles,
-            "event_names": event_names,
-            "teams": rows,
-            "orders": orders,
-        },
+        f"records/{year}/teams": teams_slim,
+        f"records/{year}/teams_full": teams_full,
         f"records/{year}/regions": {
             **every_head,
             "percentiles": percentiles,
@@ -156,19 +168,41 @@ def _holder(variant: str, rows: List[Dict[str, Any]], count: Optional[int] = Non
     return {"variant": variant, "row": rows[0] if rows else None, "count": len(rows) if count is None else count}
 
 
-def all_time_file(
+def split_teams(full: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """A team boards' file pair (interfaces, "The team boards' files are
+    split in two"): ``full`` holds every qualifying team; the first-30 file
+    holds the first ``TOP`` of every order and only the rows those name,
+    its ``event_names`` cut to them. Both carry ``counts``, each variant's
+    number of qualifying teams. Returns (first-30 file, full file)."""
+    counts = {b: {v: len(ts) for v, ts in vs.items()} for b, vs in full["orders"].items()}
+    orders = {b: {v: ts[:TOP] for v, ts in vs.items()} for b, vs in full["orders"].items()}
+    named = {t for vs in orders.values() for ts in vs.values() for t in ts}
+    rows = [row for row in full["teams"] if row["team"] in named]
+    events = {row[k] for row in rows for k in ("streak_first_event", "streak_last_event")}
+    slim = {
+        **full,
+        "event_names": {k: v for k, v in full["event_names"].items() if k in events},
+        "teams": rows,
+        "orders": orders,
+        "counts": counts,
+    }
+    return slim, {**full, "counts": counts}
+
+
+def all_time_files(
     summaries: List[Dict[str, Any]], teams: Dict[int, Any], live_years: List[int]
 ) -> Dict[str, Any]:
-    """``records/all/teams`` from every season's summary. ``live_years``:
-    the seasons whose windows it carries."""
+    """``records/all/teams`` and ``records/all/teams_full`` from every
+    season's summary. ``live_years``: the seasons whose windows they carry."""
     orders, rows, event_names = all_time(summaries, teams)
     windows = season_windows(
         [e for s in summaries if s["year"] in live_years for e in s["events"]]
     )
-    return {
+    slim, full = split_teams({
         "played": any(s["teams"] for s in summaries),
         "unsettled": windows,
         "event_names": event_names,
         "teams": rows,
         "orders": orders,
-    }
+    })
+    return {ALL_TEAMS: slim, ALL_TEAMS_FULL: full}

@@ -25,5 +25,7 @@
   {"path": "records/2026/matches", "year": 2026},
   {"path": "records/2019/teams", "year": 2019},
   {"path": "records/2002/regions", "year": 2002},
-  {"path": "records/all/teams", "year": null}
+  {"path": "records/2026/teams_full", "year": 2026},
+  {"path": "records/all/teams", "year": null},
+  {"path": "records/all/teams_full", "year": null}
 ]

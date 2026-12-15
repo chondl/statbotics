@@ -8,9 +8,10 @@ rewrites no other file of a past season (R4.6).
 ``publish_records`` runs wherever a season is published (src/data/main.py):
 at every current-season and trailing cycle and at every recompute of a past
 season (the daily sweep, ``reprocess_year``, window close). It writes the
-season's four files, keeps the season's summary at ``state/records/{year}``
-in the pipeline's store, and rebuilds ``records/all/teams`` from every
-season's summary.
+season's five files, keeps the season's summary at ``state/records/{year}``
+in the pipeline's store, and rebuilds the All time pair
+(``records/all/teams``, ``records/all/teams_full``) from every season's
+summary.
 
 ``fill_season`` and ``fill_seasons`` build past seasons' record files from
 the tables the pipeline already stores (Parquet), without recomputing those
@@ -18,12 +19,19 @@ seasons (rollout step 2, R4.5).
 
 A file that cannot be built from the data keeps its last copy, recorded as
 ``render-failed`` (``storage.Rendered``, F1.9); a store read or write that
-fails is recorded with the file's path and raised. ``records/all/teams`` is
-first written by ``fill_seasons``: until it exists a publish leaves it
-alone, and from then on a season with no summary makes it a render failure.
+fails is recorded with the file's path and raised.
+
+The All time pair is first written by ``fill_seasons``, which first writes
+the marker ``ALL_TIME_STARTED`` in the pipeline's store. A publish rebuilds
+the pair when the marker exists, whether or not the pair's files are in
+storage; a season with no summary is then a render failure. Before the
+marker exists a publish leaves the pair alone. The marker, not the files,
+tells the two apart, so a pair file absent after the fill is written again
+(or its build fails, recorded) and never returns a publish to the skip.
 """
 
 import zlib
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import orjson
@@ -36,10 +44,19 @@ from src.db.models import Team
 from src.failures import sentry
 from src.google import site_store
 from src.google.store_calls import read_tables, record, subject_of
-from src.site.records_files import ALL_TEAMS, all_time_file, paths, season_files, summary_key
+from src.site.records_files import (
+    ALL_TIME_PATHS,
+    all_time_files,
+    paths,
+    season_files,
+    summary_key,
+)
 
 RECORDS_CACHE = "public, max-age=60"
 SUMMARY_PREFIX = "state/records/"
+# Written once by fill_seasons; from then on every publish keeps the All
+# time pair (outside SUMMARY_PREFIX, whose names are seasons).
+ALL_TIME_STARTED = "state/records_all_time_started"
 
 # Summaries already read by this process, by season: (generation, summary).
 # Each use lists the summaries first and reads again any whose generation
@@ -115,20 +132,31 @@ def _summaries() -> Dict[int, Dict[str, Any]]:
     return out
 
 
-def _all_teams_started() -> bool:
+def all_time_started() -> bool:
+    """Whether ``fill_seasons`` has started the All time pair: its marker
+    is in the pipeline's store. The pair's own files are not asked."""
     try:
-        return _storage()._bucket().get_blob(ALL_TEAMS) is not None
+        return _storage()._bucket().get_blob(ALL_TIME_STARTED) is not None
     except Exception:
-        record("read-failed", ALL_TEAMS)
+        record("read-failed", ALL_TIME_STARTED)
+        raise
+
+
+def _start_all_time() -> None:
+    body = orjson.dumps({"started": datetime.now(timezone.utc).isoformat()})
+    try:
+        _storage()._bucket().blob(ALL_TIME_STARTED).upload_from_string(body, "application/json")
+    except Exception:
+        record("write-failed", ALL_TIME_STARTED)
         raise
 
 
 class SeasonsMissing(Exception):
-    """A season has no summary to build ``records/all/teams`` from."""
+    """A season has no summary to build the All time pair from."""
 
 
 def publish_all_time(teams: Optional[List[Team]], fresh: Optional[Dict[int, Any]] = None) -> None:
-    """Rebuild ``records/all/teams`` from every season's summary; ``fresh``:
+    """Rebuild the All time pair from every season's summary; ``fresh``:
     summaries this process has just built, which stand in for the stored
     ones of their seasons. ``teams``: the Team rows ``teams/all`` is built
     from (a current-season cycle's own); None reads them from the tables."""
@@ -140,20 +168,22 @@ def publish_all_time(teams: Optional[List[Team]], fresh: Optional[Dict[int, Any]
         if missing:
             raise SeasonsMissing(f"no team records for seasons {missing}")
         live = [y for y in held if trailing.is_live_year(y)]
-        return all_time_file([held[y] for y in seasons()], by_num, live)
+        return all_time_files([held[y] for y in seasons()], by_num, live)
 
     out = _storage().Rendered(None)
-    out.one(ALL_TEAMS, build)
-    if ALL_TEAMS in out.files:
-        _put(ALL_TEAMS, out.files[ALL_TEAMS])
-        _clear([ALL_TEAMS])
+    out.many(ALL_TIME_PATHS, build)
+    if all(p in out.files for p in ALL_TIME_PATHS):
+        for path in ALL_TIME_PATHS:
+            _put(path, out.files[path])
+        _clear(ALL_TIME_PATHS)
 
 
 def publish_records(
     objs: objs_type, teams: Optional[List[Team]], live: bool, all_time: bool = True
 ) -> None:
     """Write one season's record files and summary; then, when
-    ``all_time`` and ``records/all/teams`` has been started, rebuild it.
+    ``all_time`` and the All time pair has been started
+    (``all_time_started``), rebuild it.
     ``live``: the season is live, so its files carry their windows.
     ``teams``: as for ``publish_all_time``."""
     year = objs[0].year
@@ -167,7 +197,7 @@ def publish_records(
         _put_summary(year, out.files[summary_key(year)])
         fresh[year] = orjson.loads(zlib.decompress(out.files[summary_key(year)]))
         _clear(paths(year))
-    if all_time and _all_teams_started():
+    if all_time and all_time_started():
         publish_all_time(teams, fresh)
 
 
@@ -218,8 +248,9 @@ def fill_season(year: int) -> None:
 
 def fill_seasons() -> None:
     """Rollout step 2, every season before the current one (the current
-    season's files are written by its cycles), then ``records/all/teams``
-    from every season's summary. Runs as job-reprocess."""
+    season's files are written by its cycles), then the All time pair from
+    every season's summary, after its marker (``ALL_TIME_STARTED``), so every
+    later publish keeps the pair. Runs as job-reprocess."""
     sentry.init()
     with failures.run("job-reprocess", long=True):
         teams = _read_teams()
@@ -228,5 +259,6 @@ def fill_seasons() -> None:
                 continue
             publish_records(read_season(year), teams, trailing.is_live_year(year), all_time=False)
             print(f"RECORDS {year} filled")
+        _start_all_time()
         publish_all_time(teams)
         print("RECORDS all/teams filled")
