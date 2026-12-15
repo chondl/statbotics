@@ -39,7 +39,7 @@ import src.data.main as data_main
 import src.google.parquet as parquet
 import src.google.snapshot as snapshot
 import src.google.storage as storage
-from src.data import avatars, invariants, trailing
+from src.data import avatars, trailing
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
 from src.google import site_store, team_parts
 from src.google.publish import MANIFEST_OBJECT, Manifest
@@ -343,7 +343,7 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
 # ------------------------------------------------------------------ dates
 
 
-def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
+def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch, capsys):
     bucket = rig
 
     # Date 1, in season: Sat 2026-03-21. 2025's trailing window closed on
@@ -354,7 +354,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     run_current_cycle()
     run_icon_job()
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2024, 2025]}) == []
-    assert invariants.last_results == {}
+    assert "HEALTH FAIL" not in capsys.readouterr().out
     # The week 1 regional is being played: its live copy exists; the
     # October offseason event has none.
     assert "live/event/2026casj.bin" in mirror.objects
@@ -370,7 +370,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     assert check_declared(
         bucket, mirror, {"current": [2027], "trailing": [2026], "past": [2024, 2025]}
     ) == []
-    assert invariants.last_results == {}
+    assert "HEALTH FAIL" not in capsys.readouterr().out
 
     # Date 3, after window close: Tue 2027-01-05. 2026 is a past year.
     at(monkeypatch, datetime(2027, 1, 5, 18, 0, tzinfo=timezone.utc), 2027)
@@ -379,7 +379,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch):
     assert check_declared(
         bucket, mirror, {"current": [2027], "past": [2024, 2025, 2026]}
     ) == []
-    assert invariants.last_results == {}
+    assert "HEALTH FAIL" not in capsys.readouterr().out
     m = Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT]))
     assert m.trailing_year is None
 

@@ -1,18 +1,33 @@
 """Health checks (item 17, contract 3.7): the registry, the log line, the
-manifest size check, and invariants supplied by other units' modules."""
+manifest size check, the checks of F2.4, F6.3 and F6.4, and recording a
+failing check in the failure record (F4.2)."""
 
 import sys
 import types
 
 import pytest
 
+from src import failures
 from src.data import invariants
+from src.data import invariants_event as inv
 from src.data.invariants import InvariantResult
-from src.db.models import Year
+from src.data.utils import create_objs
+from src.db.models import Event, TeamYear, Year
 from src.google import site_store
 from src.google.publish import Manifest
+from src.types.enums import EventStatus, EventType
 
 OBJS = (Year(year=2027), {}, {}, {}, {}, {})
+
+
+def event(key: str, **kw) -> Event:
+    fields = dict(
+        key=key, year=2027, name=key, country="USA", state="CA", district=None,
+        start_date="2027-03-05", end_date="2027-03-07", type=EventType.REGIONAL,
+        week=1, status=EventStatus.UPCOMING, timezone="America/Los_Angeles",
+    )
+    fields.update(kw)
+    return Event(**fields)
 
 
 def test_manifest_too_large():
@@ -28,30 +43,86 @@ def test_manifest_too_large():
     assert result == InvariantResult("manifest_too_large", 1001, ["entries=1001", "limit=1000"])
 
 
-def test_run_logs_failures_and_records_them(capsys):
+def test_check_logs_the_failing_checks_and_records_nothing(capsys, failures_seen):
     def ok(objs, year):
         return [InvariantResult("fine", 0, [])]
 
     def bad(objs, year):
         return [InvariantResult("played_team_without_record", 7, [f"2027cafr:{i}" for i in range(9)])]
 
-    def broken(objs, year):
-        raise KeyError("x")
-
-    out = invariants.run_invariants(OBJS, 2027, [ok, bad, broken])
+    out = invariants.check(OBJS, 2027, [ok, bad])
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("HEALTH FAIL")]
     assert lines == [
         "HEALTH FAIL invariant played_team_without_record year=2027 count=7 "
         "examples=2027cafr:0,2027cafr:1,2027cafr:2,2027cafr:3,2027cafr:4",
-        "HEALTH FAIL invariant broken_error year=2027 count=1 examples=KeyError",
     ]
-    assert out["played_team_without_record"] == {
-        "year": 2027, "count": 7, "examples": [f"2027cafr:{i}" for i in range(5)],
+    assert out == {
+        "played_team_without_record": {
+            "year": 2027, "count": 7, "examples": [f"2027cafr:{i}" for i in range(5)],
+        }
     }
-    assert invariants.last_results == out
+    assert invariants.check(OBJS, 2027, [ok]) == {}
+    assert failures_seen == []
+    assert not hasattr(invariants, "last_results")
 
-    assert invariants.run_invariants(OBJS, 2027, [ok]) == {}
-    assert invariants.last_results == {}
+
+def test_a_check_that_cannot_judge_fails_its_run(failures_seen):
+    def broken(objs, year):
+        raise KeyError("x")
+
+    with pytest.raises(KeyError):
+        with failures.run("cycle-current", long=True):
+            invariants.run_invariants(OBJS, 2027, [broken])
+    assert ("cycle-current", "fail", "run-failed", None) in failures_seen
+
+
+def test_a_failing_health_check_records_health_check_failed_with_the_season(failures_seen, capsys):
+    def bad(objs, year):
+        return [InvariantResult("unknown_district", 1, ["xyz"])]
+
+    with failures.run("cycle-trailing", long=True):
+        assert invariants.run_invariants(OBJS, 2026, [bad])
+    assert ("cycle-trailing", "fail", "health-check-failed", "2026") in failures_seen
+    # All holding records nothing.
+    failures_seen.clear()
+    with failures.run("cycle-current", long=True):
+        assert invariants.run_invariants(OBJS, 2027, [lambda o, y: []]) == {}
+    assert [s for s in failures_seen if s[1] == "fail"] == []
+    # A direct call outside any run (a test driving a cycle) logs only.
+    failures_seen.clear()
+    assert invariants.run_invariants(OBJS, 2027, [bad])
+    assert failures_seen == []
+    assert "HEALTH FAIL invariant unknown_district year=2027" in capsys.readouterr().out
+
+
+def test_an_unknown_district_an_event_without_valid_dates_and_an_invalid_time_zone_each_fail():
+    objs = create_objs(2027)
+    good = event("2027casf", district="ca")
+    objs[2].update({
+        good.key: good,
+        "2027xx1": event("2027xx1", district="zzz"),
+        "2027bad": event("2027bad", start_date="2027-03-xx"),
+        "2027rev": event("2027rev", start_date="2027-03-08", end_date="2027-03-07"),
+        "2027none": event("2027none", end_date=None),
+        "2027tz": event("2027tz", timezone="Mars/Olympus_Mons"),
+        "2027utc": event("2027utc", timezone=None),  # no zone: the UTC date, as designed
+    })
+    objs[1].update({
+        "254": TeamYear(year=2027, team=254, district="ca"),
+        "9999": TeamYear(year=2027, team=9999, district="yyy"),
+        "1": TeamYear(year=2027, team=1, district=None),
+    })
+    assert inv.unknown_district(objs, 2027) == [InvariantResult("unknown_district", 2, ["yyy", "zzz"])]
+    assert inv.event_without_valid_dates(objs, 2027) == [
+        InvariantResult("event_without_valid_dates", 3, ["2027bad", "2027none", "2027rev"])
+    ]
+    assert inv.invalid_time_zone(objs, 2027) == [InvariantResult("invalid_time_zone", 1, ["2027tz"])]
+
+    clean = create_objs(2027)
+    clean[2].update({good.key: good, "2027utc": event("2027utc", timezone=None)})
+    clean[1].update({"254": TeamYear(year=2027, team=254, district="fim")})
+    for check in (inv.unknown_district, inv.event_without_valid_dates, inv.invalid_time_zone):
+        assert [r.count for r in check(clean, 2027)] == [0]
 
 
 @pytest.fixture
@@ -64,6 +135,7 @@ def other_units(monkeypatch):
 
     ev = types.ModuleType("src.data.invariants_event")
     ev.INVARIANTS = [event_check]
+    ev.SHAPE_INVARIANTS = []
     loc = types.ModuleType("src.data.locations")
     loc.location_invariants = location_invariants
     monkeypatch.setitem(sys.modules, "src.data.invariants_event", ev)
@@ -72,7 +144,7 @@ def other_units(monkeypatch):
 
 def test_other_units_invariants_are_found(other_units, capsys):
     site_store.last_index_entries = None
-    out = invariants.run_invariants(OBJS, 2027)
+    out = invariants.check(OBJS, 2027)
     assert set(out) == {"live_event_past_end_not_completed", "listed_event_without_coordinates"}
 
 
@@ -88,6 +160,9 @@ def test_the_real_modules_supply_every_contract_check():
         "played_team_without_record",
         "playoff_team_without_alliance",
         "epa_pre_elim_mismatch",
+        "unknown_district",
+        "event_without_valid_dates",
+        "invalid_time_zone",
         "location_invariants",
     ]
     assert invariants_event.InvariantResult is InvariantResult

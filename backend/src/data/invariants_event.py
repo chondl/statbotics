@@ -6,12 +6,17 @@ publishing side (src/data/invariants.py) registers them, runs them at the end
 of each cycle and logs `HEALTH FAIL invariant {name} …` for a nonzero count.
 """
 
-from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Optional, Set
+import calendar
+import re
+from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
+from typing import Dict, FrozenSet, List, Optional, Set
+from zoneinfo import available_timezones
 
 from src.data import trailing
 from src.data.invariants import Invariant, InvariantResult
 from src.data.utils import objs_type
+from src.tba.constants import VALID_DISTRICTS
 from src.types.enums import EventStatus, MatchStatus
 
 MAX_EXAMPLES = 5
@@ -111,6 +116,63 @@ def epa_pre_elim_mismatch(objs: objs_type, year: int) -> Results:
     return _result("epa_pre_elim_mismatch", failing)
 
 
+def unknown_district(objs: objs_type, year: int) -> Results:
+    """A district TBA names that the code does not know (F2.4): the event
+    reader flattens it to no district, so it shows here through the team
+    years, which carry TBA's abbreviation, and any event that kept one. The
+    examples are the districts, to add to ``VALID_DISTRICTS``."""
+    named = [ty.district for ty in objs[1].values()]
+    named += [e.district for e in objs[2].values()]
+    return _result(
+        "unknown_district",
+        [d for d in named if d is not None and d not in VALID_DISTRICTS],
+    )
+
+
+def _date(value: Optional[str]) -> Optional[date]:
+    """The calendar date ``YYYY-MM-DD`` names, or None when it names none."""
+    m = re.fullmatch(r"(\d{4})-(\d\d)-(\d\d)", value) if isinstance(value, str) else None
+    if m is None:
+        return None
+    y, mo, d = (int(g) for g in m.groups())
+    if not (1 <= mo <= 12 and 1 <= d <= calendar.monthrange(y, mo)[1]):
+        return None
+    return date(y, mo, d)
+
+
+def event_without_valid_dates(objs: objs_type, year: int) -> Results:
+    """An event whose start or end is not a calendar date, or ends before it
+    starts (F6.3): its window, and so its freshness, cannot be judged."""
+    failing = []
+    for event in objs[2].values():
+        start, end = _date(event.start_date), _date(event.end_date)
+        if start is None or end is None or end < start:
+            failing.append(event.key)
+    return _result("event_without_valid_dates", failing)
+
+
+@lru_cache(maxsize=1)
+def _zones() -> FrozenSet[str]:
+    """Every IANA zone name (the system's and the ``tzdata`` package's)."""
+    return frozenset(available_timezones())
+
+
+def _zone_known(name: str) -> bool:
+    return name in _zones()
+
+
+def invalid_time_zone(objs: objs_type, year: int) -> Results:
+    """An event whose time zone is set and is not a known IANA zone (F6.4):
+    pages fall back to the UTC date for it. The fix is an entry in the event
+    correction table. An event with no zone uses the UTC date by design."""
+    failing = [
+        event.key
+        for event in objs[2].values()
+        if event.timezone is not None and not _zone_known(event.timezone)
+    ]
+    return _result("invalid_time_zone", failing)
+
+
 # Found by name by src/data/invariants.py, which runs each at the end of
 # every cycle.
 INVARIANTS: List[Invariant] = [
@@ -118,6 +180,14 @@ INVARIANTS: List[Invariant] = [
     played_team_without_record,
     playoff_team_without_alliance,
     epa_pre_elim_mismatch,
+]
+
+# The checks of what TBA's event data names (F2.4, F6.3, F6.4), found by
+# name with INVARIANTS and run after them.
+SHAPE_INVARIANTS: List[Invariant] = [
+    unknown_district,
+    event_without_valid_dates,
+    invalid_time_zone,
 ]
 
 
