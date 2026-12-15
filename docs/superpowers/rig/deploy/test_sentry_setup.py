@@ -90,6 +90,8 @@ class FakeSentry:
         "POST organizations/{org}/detectors/ with type uptime_domain_failure creates the uptime"
         " monitor; GET shows dataSources[0].queryObj and config; PUT .../detectors/{id}/",
         "POST organizations/{org}/workflows/, PUT .../workflows/{id}/ with the shape GET shows",
+        "a detector's projectId is its project's id as the project answer gives it (a string)",
+        "an email action {'targetType': 'user', 'targetIdentifier': member.user.id} mails that member",
         "stats_v2 with groupBy=project&groupBy=outcome answers groups of {'by': {'project': id,"
         " 'outcome'}, 'totals': {'sum(quantity)': n}}",
         "GET organizations/{org}/events/?dataset=errors answers {'data': [{'title', 'project',"
