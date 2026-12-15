@@ -28,8 +28,8 @@ tracked files are modified in any worktree.
 | API/site server | uvicorn `main:app` | http://127.0.0.1:8000 |
 | Data server (ETL) | uvicorn `main:app` | http://127.0.0.1:8001 |
 
-Bucket name is `site_dev_v1` because the app is run non-PROD
-(`src/google/storage.py`: `BUCKET_NAME = "site_v1" if PROD else "site_dev_v1"`).
+Bucket name is `site_dev_v1` because the app runs with `PROD=False`, where
+`src/settings.py` gives `GCS_BUCKET` its local default.
 
 ### Environment (rig.env)
 
@@ -42,9 +42,10 @@ export PYTHONPATH=/Users/chondl/learn/statbotics/backend
 
 It sets `STORAGE_EMULATOR_HOST=http://localhost:4443` (google-cloud-storage 3.1.0
 honors this — `storage.Client()` auto-uses anonymous creds and hits the emulator,
-verified) plus a dummy `GOOGLE_CLOUD_PROJECT`. **PROD is intentionally unset**
-so the app uses the `site_dev_v1` bucket (`src/google/storage.py`) rather than
-the production one. Db-less needs no flag — there is no database code left to
+verified) plus a dummy `GOOGLE_CLOUD_PROJECT`, and `PROD=False`, so the app
+uses the `site_dev_v1` bucket (the local default in `src/settings.py`) rather
+than the production one. `PROD` must be exactly `True` or `False`: unset, the
+backend refuses to start. Db-less needs no flag — there is no database code left to
 switch on.
 
 ### TBA API key
@@ -237,7 +238,8 @@ Verified Fri 2026-12-11 on an aarch64 Linux container without docker:
   `fake-gcs-server -scheme http -port 4443 -public-host localhost:4443 -backend filesystem -filesystem-root <dir>`,
   then create the bucket with the `curl -X POST …/storage/v1/b?project=test` line from `start.sh`.
   The filesystem backend keeps the bucket across restarts.
-- **Unset `GCS_BUCKET` (and `PROD`, `R2_*`) before every rig command.** The container's
+- **Unset `GCS_BUCKET` (and `R2_*`) before every rig command, and keep `PROD=False`
+  from `rig.env`.** The container's
   environment sets `GCS_BUCKET=statbotics-staging-site`, which overrides `site_dev_v1`:
   with `STORAGE_EMULATOR_HOST` set the reads go to the emulator's (missing) bucket of
   that name, so the API answers 500 and empty lists rather than touching production.
