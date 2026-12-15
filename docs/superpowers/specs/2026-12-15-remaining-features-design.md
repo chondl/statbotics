@@ -334,8 +334,8 @@ season to now, by which the board is ranked.
 **What the mirror holds.** For every team and season, the EPA the team started the season
 with (carried over from its earlier seasons and pulled toward the average) and its EPA
 now. From those, a team's **percentile** at the start and now can be worked out: the share
-of the season's teams it is ahead of. All figures below are 2026, for the 3,100 teams that
-played at least 12 matches.
+of the field it is ahead of. All figures below are 2026; the field is the 2,903 teams that
+played at least 12 matches and had an earlier season to start from.
 
 **Options.**
 
@@ -344,58 +344,68 @@ played at least 12 matches.
   strong teams gain the most points whatever they do. The top ten is the season's best
   teams: HighTide (4414) first, 114 to 357, though it went from the 99.5th percentile to
   the 100th. This does not find improvement.
-- **Percentile points gained.** Now minus start, in percentiles. It finds real climbers:
-  the Mechameleons (9025) lead, 6th to 89th. But it counts every percentile the same, so
-  41st to 50th scores as much as 90th to 99th, and a team that starts near the top cannot
-  place however much it improves.
-- **Standing gained** (recommended). Each percentile is first turned into a **standing**:
-  how many standard deviations from the middle of the field that percentile sits on a
-  bell curve (50th is 0, 84th is +1, 98th is +2, 16th is -1). The score is standing now
-  minus standing at the start. A percentile near either end counts for more than one in
-  the middle, which is the weighting you described:
+- **Percentile points gained.** Now minus start, in percentiles. It finds real climbers,
+  but it counts every percentile the same, so 41st to 50th scores as much as 90th to
+  99th, and a team that starts near the top cannot place however much it improves.
+- **Standing gained, both ends weighted alike.** Each percentile is first turned into a
+  **standing**: how many standard deviations from the middle of the field that percentile
+  sits on a bell curve (50th is 0, 84th is +1, 98th is +2, 16th is -1). The score is
+  standing now minus standing at the start. A climb out of the very bottom then counts as
+  much as a climb into the very top: four of the first five are teams that started below
+  the 2nd percentile and reached the middle, and Ctrl-Alt-Defeat (9470), which went from
+  the 73rd percentile to the 99.5th and reached Einstein, is 19th.
+- **Standing gained, weighted toward the top** (recommended). The same, with every
+  standing above the middle counted one and a half times. A climb into the top counts for
+  more than an equal climb out of the bottom, and a climb out of the bottom still counts.
 
-  | Move | Score |
-  |---|---|
-  | 41st to 50th | +0.23 |
-  | 60th to 80th | +0.59 |
-  | 10th to 30th | +0.76 |
-  | 90th to 99th | +1.04 |
-  | 1st to 10th | +1.04 |
+  | Move | Both ends alike | Weighted toward the top |
+  |---|---|---|
+  | 41st to 50th | +0.23 | +0.23 |
+  | 1st to 10th | +1.04 | +1.04 |
+  | 60th to 80th | +0.59 | +0.88 |
+  | 90th to 99th | +1.04 | +1.57 |
 
-  The 2026 top five under it:
+  The 2026 top ten under it, with each team's place when both ends are weighted alike:
 
-  | Team | Percentile, start to now | EPA, start to now | Score |
-  |---|---|---|---|
-  | 7725 PrepaTec - NUTS & VOLTS | 0.3 to 75 | 0.1 to 79.7 | +3.44 |
-  | 9025 Mechameleons | 6 to 89 | 14.1 to 130.3 | +2.80 |
-  | 10131 Royal Turtles | 26 to 97 | 24.2 to 199.8 | +2.56 |
-  | 8783 Apeiron | 0.4 to 43 | 1.6 to 36.9 | +2.50 |
-  | 8421 CRUSADERS | 1.3 to 57 | 6.9 to 48.6 | +2.39 |
+  | # | Team | Percentile, start to now | EPA, start to now | Score | Place, both ends alike |
+  |---|---|---|---|---|---|
+  | 1 | 7725 PrepaTec - NUTS & VOLTS | 0.3 to 73.4 | 0.1 to 79.7 | +3.69 | 1 |
+  | 2 | 10131 Royal Turtles | 21.3 to 97.1 | 24.2 to 199.8 | +3.64 | 3 |
+  | 3 | 9025 Mechameleons | 6.2 to 88.4 | 14.1 to 130.3 | +3.33 | 2 |
+  | 4 | 9470 Ctrl-Alt-Defeat | 72.7 to 99.5 | 49.1 to 278.9 | +2.99 | 19 |
+  | 5 | 2905 Sultans of Turkiye | 38.5 to 95.7 | 31.9 to 185.6 | +2.87 | 17 |
+  | 6 | 1002 CircuitRunners Robotics | 45.0 to 96.2 | 34.5 to 190.4 | +2.79 | 24 |
+  | 7 | 6773 Max Throttle Mavericks | 21.8 to 90.8 | 24.4 to 145.9 | +2.77 | 12 |
+  | 8 | 10254 Regal Seagulls | 50.4 to 96.1 | 37.0 to 189.0 | +2.62 | 33 |
+  | 9 | 9726 Notus Pirates | 12.0 to 81.5 | 18.7 to 103.6 | +2.52 | 14 |
+  | 10 | 7183 W.A.R. | 39.6 to 92.9 | 32.3 to 160.3 | +2.46 | 34 |
 
-  For comparison, HighTide scores +0.69 and is 510th; team 6238 went from the 82nd to the
-  88th percentile, scores +0.29 and is 1,041st.
+  Apeiron (8783), 0.4th to 41st percentile, is 11th, and CRUSADERS (8421), 1.4th to 55th,
+  is 14th: recognized, behind the climbs into the top. HighTide is 308th and team 6238
+  (82nd to 88.5th percentile) is 864th.
+
+**The weight is a dial.** At one and a half, the 2026 order is the table above. At two,
+Royal Turtles lead, Ctrl-Alt-Defeat is 3rd and Apeiron falls to 42nd. Counting only
+closeness to the top, with no bell curve, puts Ctrl-Alt-Defeat 1st and HighTide 14th, and
+drops PrepaTec to 84th and Apeiron to 444th: the bottom climbers are no longer recognized.
 
 **Three rules that go with any option.**
 
-- **Both percentiles are taken among the same teams:** the season's teams that have
-  played 12 matches so far. Early in a season that is a small field, and it grows.
+- **Both percentiles are taken in the same field:** the season's teams that have played
+  12 matches so far and had an earlier season to start from. Early in a season that is a
+  small field, and it grows.
 - **A team with no earlier season to start from is left out.** A rookie, or a team back
   after a missed season, is given the same starting EPA as every other such team (23.7 in
-  2026, shared by 197 teams), which says nothing about where it was. Under Standing gained
-  the best 2026 rookie, Storm Surge (11415), would otherwise be 10th.
+  2026, shared by 197 teams), which says nothing about where it was.
 - **A region filter narrows the rows, not the field.** Choosing California lists
   California's most improved teams, each still measured against all teams.
 
-**What a reader sees under the recommendation.** The top of the board mixes teams that
-climbed out of the very bottom (0.4th to 43rd percentile) with teams that climbed into
-the top (26th to 97th), because both ends are weighted. If you want only climbs toward
-the top to count for more, say so: the score can be made one-sided, and the bottom
-climbers then drop down the board.
-
-**Recommendation.** Standing gained, with the three rules.
+**Recommendation.** Standing gained, weighted toward the top at one and a half, with the
+three rules.
 
 **Not known.** How the board looks in the first weeks of a season, when few teams have 12
-matches; whether the starting EPA is held for every season back to 2002.
+matches; whether the starting EPA is held for every season back to 2002; whether one and
+a half suits other seasons as it suits 2026.
 
 ## 5. Smaller leftovers from the December work
 

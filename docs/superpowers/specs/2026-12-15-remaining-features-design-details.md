@@ -204,10 +204,11 @@ Corrections to the note:
   default given to a rookie or a returning team), percentile at the start is the mid-rank
   share of teams with a lower starting EPA (`epa.stats.start`), percentile now the same
   for current EPA; each percentile, held between 0.05% and 99.95%, is turned into the
-  standard normal quantile; the score is the difference. Equal scores: higher EPA now
+  standard normal quantile, multiplied by 1.5 when it is above zero; the score is the
+  difference. The 1.5 is one named constant. Equal scores: higher EPA now
   first. No Week filter, no All time, no Offseason. Region filters narrow the rows only.
   Checked on 2026 data Tue 12-15: 3,100 teams with 12 matches, 197 at the default start
-  of 23.7; top three 7725 (+3.44), 9025 (+2.80), 10131 (+2.56).
+  of 23.7; a field of 2,903; top four 7725 (+3.69), 10131 (+3.64), 9025 (+3.33), 9470 (+2.99).
 - Every board is computed in the pipeline. The note's plan to compute some in the browser
   from the 630 KB season file is dropped.
 
