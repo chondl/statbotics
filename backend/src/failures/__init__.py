@@ -1146,12 +1146,15 @@ def count(name: str, n: float = 1) -> None:
             r.figures[name] = r.figures.get(name, 0) + n
 
 
-def gauge(name: str, value: float) -> None:
+def gauge(name: str, value: float, season: Optional[int] = None) -> None:
     """Set the gauge ``name`` (declared in figures.FIGURES) of the run open
-    on this thread; nothing outside a run."""
+    on this thread; nothing outside a run. With ``season``, the value is of
+    that season and is not set in a run of another season: the reprocess
+    job of 2025 chains the current season's re-render inside its run, whose
+    figures (2027's events and matches) are not the job's."""
     figures.check(name, figures.GAUGE)
     r: Optional[Run] = getattr(_local, "run", None)
-    if r is not None:
+    if r is not None and (season is None or r.season is None or r.season == season):
         with r._lock:
             r.figures[name] = value
 

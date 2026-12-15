@@ -150,6 +150,24 @@ def test_the_reprocess_limit_is_the_job_s_task_timeout():
     assert f"--task-timeout {rl.REPROCESS_LIMIT_S}" in recipe
 
 
+def test_a_reprocess_job_s_events_and_matches_are_its_season_s_not_the_chained_re_render_s(
+    run_lines, clock
+):
+    # The job of 2025 re-renders the current season inside its run (the chain):
+    # that season's figures do not replace the job's own.
+    with failures.run("job-reprocess", long=True, season=2025):
+        failures.gauge("events", 180, season=2025)
+        failures.gauge("matches", 17846, season=2025)
+        failures.gauge("events", 12, season=2027)
+        failures.gauge("matches", 0, season=2027)
+    finish = by_event(run_lines, "finish")[0]
+    assert (finish["attributes"]["events"], finish["attributes"]["matches"]) == (180, 17846)
+    # A run of no season (a cycle) takes the figures of the season it built.
+    with failures.run("cycle-current", long=True):
+        failures.gauge("matches", 0, season=2027)
+    assert by_event(run_lines, "finish")[1]["attributes"]["matches"] == 0
+
+
 def test_a_joined_run_sends_no_line_of_its_own(run_lines, clock):
     with failures.run("job-tba-sweep", long=True, season=2019):
         with failures.run("job-reprocess", long=True, season=2019):

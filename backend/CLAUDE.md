@@ -725,7 +725,11 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   always carry it (0 when not counted); call `failures.count("name", n)` or
   `failures.gauge("name", value)` with the literal name in the thread that
   entered the run, never in a pool's worker (the run is per thread; outside
-  a run the call does nothing). `tests/test_run_lines.py` fails on an
+  a run the call does nothing). A gauge of one season is set with
+  `season=` (`process_year`'s `full`, `events`, `matches`): a run of
+  another season ignores it, so the reprocess job's line carries its own
+  season's events and matches, not those of the current-season re-render it
+  chains inside its run. `tests/test_run_lines.py` fails on an
   undeclared or non-literal name and on a declared name no code counts. The
   store figures (`gcs_*`, `r2_*`) are counted by hooks on the two clients
   (`figures.count_gcs` in `storage._bucket`, `figures.count_r2` in
