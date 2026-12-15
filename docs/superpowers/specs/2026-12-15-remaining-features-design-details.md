@@ -177,8 +177,7 @@ Requirements:
   limits, a streak across events and (for All time) across seasons, a season before 2016,
   a season without a breakdown.
 - **R4.3** No existing prepared file changes shape. `noteworthy_matches/{year}` is written
-  as built until the release after the one that removes its last reader has been live for
-  7 days; it is then removed from the pipeline, the declared list and storage in one
+  as built until the deploy that removes its last reader has been live for 7 days; it is then removed from the pipeline, the declared list and storage in one
   change. Under Choice 1's Keep both it stays.
 - **R4.4** The server's filtered answer gains the three new boards as added keys; the keys
   and fields an earlier build's Noteworthy tab reads are unchanged.

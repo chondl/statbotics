@@ -83,7 +83,7 @@ box appears under the rank boxes and pushes the offseason lines and the match li
   the photo's address is known but the picture itself will not load.
 
 **What it costs.** On a wide screen every team's text column is 332 pixels narrower than
-the full width, whether or not the team has a photo. The share of teams with a photo is
+the full width (the 300-pixel box and its 32-pixel margin), whether or not the team has a photo. The share of teams with a photo is
 not known. Choice 3 below is a way to avoid this cost.
 
 ## 2. Teams rows
@@ -113,6 +113,8 @@ applied:
 | Upcoming, Completed | 1. events a followed team is registered at; 2. followed events; 3. the 8 nearest other events, nearest first; 4. every other event in date order, as built |
 
 - Inside steps 1 and 2 the events keep the event group's order as built.
+- When the reader's place is not known, the events after steps 1 and 2 keep the event
+  group's order as built.
 - An event whose coordinates are not known is never one of the nearest; in Ongoing it
   comes after the events that have coordinates.
 - A card placed by step 1 or 2 carries the word "Following"; a card placed by distance
@@ -120,7 +122,7 @@ applied:
   start again.
 - A reader with no follows and no known place sees exactly the order as built.
 - The Table tab keeps its own column sorting and is not changed.
-- **A past season keeps the order as built.** Every one of its events is completed, the
+- **A past season keeps the order as built.** Once a season has closed, every one of its events is completed; the
   mirror holds event coordinates for 2026 and 2027 only, and followed events exist for the
   current season only.
 
@@ -216,19 +218,22 @@ the phone menu, with 18 boards:
 
 **Where the data comes from.** Every board in its default view, the All records view, and
 team, event and region boards narrowed by region read the record files: four for each
-season (one for the All records view and one per board group), and under Choice 2 one
-more for All time. The match boards' file holds only what a row shows: about 15 KB for
+season (one for the All records view and one per board group), and, if you include All time on three boards (Choice 2 below), one more for All time. The match boards' file holds only what a row shows: about 15 KB for
 2026 by estimate, against the Noteworthy file's 166 KB. The Noteworthy file itself is not
-changed, so a page a reader loaded before the deploy keeps working; under Choice 1's Move
-it is deleted once those pages have aged out, 7 days after the deploy that removes the
-tab.
+changed, so a page a reader loaded before the deploy keeps working; if you choose to move the
+Noteworthy tab's boards to the Records page and take the tab away (Choice 1 below, the
+option named Move), it is deleted 7 days after the deploy that removes the tab, when
+those pages have aged out.
 
 **A match board with a week, region or Comp Level chosen asks the mirror's server,** as
-the filtered Noteworthy tab does. This is the same one of the static-files rule's two
-exceptions that ask the mirror's server (under Choice 1's Move, under its new name); that
-list stays at two. Measured Tue 12-15 with the server idle, a filtered answer took about 2
-seconds. During a refresh on an event weekend the same answer took 30 to 75 seconds on
-Mon 12-07 and Tue 12-08, and the board shows "Loading…" for that long; see
+the filtered Noteworthy tab does. It uses the same request, so the static-files rule's list of
+exceptions that ask the mirror's server stays at two under either option of Choice 1:
+under Move the exception is renamed for the Records page; under Keep both the one
+exception serves both the Noteworthy tab and the Records page. Measured Tue 12-15 with the server idle, a filtered answer took about 2
+seconds. In the middle of a refresh, measured on Mon 12-07 and Tue 12-08, the same answer
+took 30 to 75 seconds, and the board shows "Loading…" for that long. Refreshes run most
+often while events are being played, so that is when a reader is most likely to meet it;
+see
 [Risks and unknowns](#risks-and-unknowns).
 
 **How it rolls out.** Three steps, all run by the build agent:
@@ -261,8 +266,8 @@ table is wider than the screen and scrolls sideways.
   past season, which would have no tab left, opens the Highest scores board for that year. A reader
   finds every record in one place with one look.
 - **Keep both.** Nothing existing moves. The same six boards then live in two places with
-  two looks, the Noteworthy tab keeps scrolling sideways on a phone, and the Noteworthy
-  file is kept for good.
+  two looks, the Noteworthy tab keeps scrolling sideways on a phone, the Noteworthy file
+  is kept for good, and one exception to the static-files rule serves two pages.
 
 **Recommendation.** Move.
 
@@ -353,6 +358,8 @@ Three of these carry more than their line suggests:
 - **5.2 must not slow the Events page.** A reader downloads nothing more than now in any
   week when no event of the previous season is being played. It cannot be seen on the
   live site again before November 2027, so it is proved by a test on made-up dates.
+  Such an event is placed in the Ongoing event group by the same order as the current
+  season's events.
 - **5.3 will come back** for 2027's offseason events unless its cause is fixed. The cause
   is in how the pipeline sets an event's status from its matches. The mirror already has
   a check for an event that reads "Ongoing" past its dates; it did not catch these, and
@@ -381,8 +388,8 @@ Three of these carry more than their line suggests:
 This design has four degradations:
 
 - **The reader's place is not known when the Events page is ready to draw** (the lookup is
-  blocked, fails, or has not answered yet). The page orders by follows and dates only,
-  with no "Near you" cards. The home page already keeps the degradation for a lookup that
+  blocked, fails, or has not answered yet). The page puts follows first and leaves every
+  other event in the order as built, with no "Near you" cards. The home page already keeps the degradation for a lookup that
   fails.
 - **The list of each team's events cannot be read.** For a reader who follows a team, the
   Events page draws without step 1 of the order, and the failure is reported to Sentry as
@@ -423,7 +430,8 @@ in the Records edge table, and "Team 11234 has not played a match yet."
   build fills one past season first and reports how long it took before filling the other
   23. If each season must be recomputed from the start, the filling is hours of the build
   agent's work.
-- **A filtered match board can be slow during an event weekend.** The mirror's server
+- **A filtered match board is slow whenever a refresh is running, most often while events
+  are being played.** The mirror's server
   shares one process with the refresh; on Mon 12-07 and Tue 12-08 it answered in 30 to 75
   seconds in the middle of a refresh. How often readers filter a match board by week is
   not measured; a reader who does so during a refresh meets this.
@@ -434,7 +442,9 @@ in the Records edge table, and "Team 11234 has not played a match yet."
 - **Disqualification lists come from The Blue Alliance.** 367 matches of 2026 carry one;
   that every event fills them is believed. If one does not, a match with a disqualified
   alliance scoring nothing could lead Biggest upsets.
-- **The 15 KB and 150 KB file sizes are estimates.** The build measures each.
+- **The 15 KB and 150 KB file sizes are estimates, and the other three record files of a
+  season (the All records view's, the team boards' and the event and region boards') have
+  no estimate.** The build measures each and reports it before step 3 of the rollout.
 - **The first page of a visit may have no "Near you" cards** if the events file is already
   in the browser and so is ready before the place lookup answers. The next page of the
   visit has them.
