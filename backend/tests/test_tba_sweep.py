@@ -238,6 +238,54 @@ def test_failed_reprocess_keeps_old_etag_for_retry(gcs, monkeypatch):
     assert result["next_year"] == 2020
 
 
+def test_a_reprocess_that_published_but_failed_a_health_check_records_its_etags(
+    gcs, monkeypatch, failures_seen
+):
+    """Seeing-ship review, finding 3: a health check failure is recorded and
+    the season stays failing, but the reprocess published, so its etags are
+    recorded and the next visit does not reprocess the season again."""
+    from src import failures
+
+    _seed_year(2019)
+    tba_cache.set_sweep_cursor(2019)
+    changed_url = "event/2019aaa/matches"
+    FakeTBA(monkeypatch, {changed_url: (["fresh"], 'W/"new"')})
+
+    def publishes_and_fails_a_check(year):
+        failures.current().fail("health-check-failed", str(year))
+
+    monkeypatch.setattr(data_main, "reprocess_year", publishes_and_fails_a_check)
+
+    result = sweep.revalidate_tba()
+
+    assert result["reprocessed"] is True
+    assert tba_cache.stored_etag(changed_url) == 'W/"new"'
+    assert "reprocess:2019" not in result.get("errors", [])
+    assert result["failed"] is True  # the route answers 500: the check failed
+    assert ("job-tba-sweep", "fail", "health-check-failed", "2019") in failures_seen
+
+
+def test_a_reprocess_that_recorded_another_failure_keeps_the_old_etags(gcs, monkeypatch):
+    from src import failures
+
+    _seed_year(2019)
+    tba_cache.set_sweep_cursor(2019)
+    changed_url = "event/2019aaa/matches"
+    FakeTBA(monkeypatch, {changed_url: (["fresh"], 'W/"new"')})
+
+    def fails_a_check_and_a_write(year):
+        failures.current().fail("health-check-failed", str(year))
+        failures.current().fail("write-failed", "2019")
+
+    monkeypatch.setattr(data_main, "reprocess_year", fails_a_check_and_a_write)
+
+    result = sweep.revalidate_tba()
+
+    assert result["reprocessed"] is False
+    assert "reprocess:2019" in result["errors"]
+    assert tba_cache.stored_etag(changed_url) == 'W/"' + changed_url + '"'
+
+
 def test_tba_error_is_loud_but_never_corrupts(gcs, reprocess_calls, monkeypatch):
     _seed_year(2019)
     tba_cache.set_sweep_cursor(2019)

@@ -128,14 +128,25 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
             # The reprocess joins this run: a failure it records, or an
             # exception it raises, fails the sweep for the season, and the
             # season stays failing until it reprocesses successfully. Its
-            # etags stay unrecorded, so the next visit retries.
-            failed_before = run.failed
+            # etags stay unrecorded, so the next visit retries. A health
+            # check failure is the exception: it is recorded after the
+            # publish (invariants.run_invariants), so the reprocess did its
+            # work and its etags are recorded; the season stays failing, and
+            # reprocessing it again at every visit would change nothing.
+            counts_before = {k: e["count"] for k, e in run.failures.items()}
+            raised = False
             try:
                 data_main.reprocess_year(year)
             except Exception:
                 traceback.print_exc()
                 run.fail("run-failed", str(year))
-            if run.failed and not failed_before:
+                raised = True
+            work_failed = raised or any(
+                e["count"] > counts_before.get(k, 0)
+                for k, e in run.failures.items()
+                if k[0] != "health-check-failed"
+            )
+            if work_failed:
                 errors.append(f"reprocess:{year}")
             else:
                 for url, new_etag in changed:
