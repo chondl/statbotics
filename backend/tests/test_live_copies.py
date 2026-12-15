@@ -229,6 +229,30 @@ def test_a_failed_copy_stops_the_cycle_keeps_the_record_entry_and_the_next_sync_
     assert record(mirror)["event/2027aaa"] == m2.blobs["event/2027aaa"]
 
 
+def test_a_failed_delete_keeps_the_record_entries_and_raises_live_copies_behind(
+    rig, mirror, trailing_open, monkeypatch
+):
+    """The delete handler of sync_live_copies (F1.5): the copies of events
+    that left the live set stay in the record, with behind_since, and the
+    sync raises, so a cycle stops and the next sync deletes them again."""
+    m = publish(rig, season_files())
+    Clock.now = AFTER_AAA
+    real_delete = mirror.delete
+
+    def refuse(keys):
+        raise RuntimeError("R2 unavailable")
+
+    monkeypatch.setattr(mirror, "delete", refuse)
+    with pytest.raises(site_store.LiveCopiesBehind, match="delete of 2 live copies") as behind:
+        site_store.sync_live_copies(m)
+    assert behind.value.since_ms == AFTER_AAA
+    assert {"event/2027aaa", "event/2026ccc"} <= set(record(mirror))
+    assert full_record(mirror)["behind_since"] == AFTER_AAA
+    monkeypatch.setattr(mirror, "delete", real_delete)
+    assert site_store.sync_live_copies(m) == {"copied": 0, "deleted": 2}
+    assert set(record(mirror)) == {TOP, *PARTS}
+
+
 def full_record(mirror):
     return json.loads(zlib.decompress(mirror.objects[site_store.RECORD_KEY]))
 

@@ -41,7 +41,7 @@ const ENV_EXEMPT = "frontend/next.config.js";
 
 // Each status's count among this guard's entries. The coordinator sets these at each merge
 // from the units' reported counts; a unit never edits them.
-const PINNED = { kept: 27, baseline: 5, unfixed: 12 };
+const PINNED = { kept: 26, baseline: 5, unfixed: 12 };
 
 const SOURCE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
