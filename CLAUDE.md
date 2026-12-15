@@ -65,6 +65,15 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 - **Merge your own PRs.** Do not wait for the user to review or merge. Open the
   PR, verify it, merge it (`gh pr merge <n> --repo chondl/statbotics --merge
   --delete-branch`), then pull the primary checkout so it does not drift.
+- **A weekly job commits to `cph-staging` by itself.** Every Monday at 06:17 PT
+  the GitHub workflow `.github/workflows/location-tables.yml` remakes the
+  location tables and, when one changed, merges a pull request titled
+  "Location tables changed at FIRST" (branch `bot/location-tables`, files under
+  `backend/src/data/locations/`) without review. It does not ship. So commits
+  on `cph-staging` that no session made, and a difference between
+  `cph-staging` and what is deployed, are expected: the next `make ship`
+  carries them out. Details in [backend/CLAUDE.md](backend/CLAUDE.md), "Teams
+  and location".
 - **You own correctness in production.** After deploying, adequately test the
   feature against the live mirror (API + a real browser load where relevant) —
   deploying the revision is not "done"; observing the feature work is.

@@ -3,7 +3,7 @@
 The live site measured again after the performance build shipped (Fri 2026-12-11 20:02
 PT) and after its fix batch, Ship 3 (Fri 12-11 23:14 PT), with the harness of the
 [report](page-load-performance.md)'s before-figures, against them and the derived load
-times.
+times; and intent reads after Ship 4 (Sat 12-12 09:44 PT), section 7.
 
 **Read first:** the [report](page-load-performance.md) (terms, before-figures, derived
 times). **This document:** the after-figures, the verdict, the differences from derived,
@@ -272,3 +272,35 @@ record, and their page says "Team not found". Commands and checks: details, 8.
   on a slow phone is not known.
 - Icon sheet decode; the render when a hidden tab is first opened; desktop Chrome on the
   laptop; cost to serve and bucket reads after the build.
+
+## 7. Intent reads (Ship 4)
+
+**Ship 4** (Sat 12-12 09:44 PT, build `KjNTR9B5bPxvcMOBeNNm3`) adds **intent reads**: when
+a mouse rests 80 ms on an in-site link to a team, event or match page, presses it, or a tap
+is released on it, that page's first data read starts
+([design](../../specs/2026-12-12-intent-reads-design.md)). Measured for the case a trace of
+real use showed (Sat 12-12 07:25 PT): first visits to past-season team and event pages,
+Sat 12-12 09:51 to 10:00 PT, `direct`, all from San Jose, a new browser context per move,
+2012 to 2019 pages used before by no campaign; three interleaved arms of 12 moves per page
+kind: click at once; rest the pointer 150 ms, then click; rest 300 ms, then click. All 72
+data responses were cache misses (`MISS`). Click to content drawn, median (maximum), ms:
+
+| page kind | trace | click at once | rest 150 ms | rest 300 ms |
+|---|---|---|---|---|
+| team (trace: 9 moves) | 261 (461) | 278 (597) | 153 (480) | 64 (101) |
+| event (trace: 3 moves) | 244 (511) | 274 (782) | 201 (591) | 70 (326) |
+| data arrived before the click | | 0 of 24 | 0 of 24 | 18 of 24 |
+
+- **Click at once** matches the trace: the press starts the read only milliseconds before
+  the click, and the miss (138 to 724 ms; median about 200) is most of the time.
+- **Rest 150 ms:** the dwell takes 80 ms of it, so the read starts about 80 ms before the
+  click. It bought 125 ms (team) and 73 ms (event) at the median, 117 and 191 ms at the
+  maximum; no data had arrived by the click, and 4 of the 24 moves still took over 250 ms.
+- **Rest 300 ms:** the read starts about 230 ms before the click. Medians 64 and 70 ms,
+  the time to draw a page whose data is held; the 6 moves whose miss outlasted the rest
+  waited for its end (at most 326 ms).
+- **Not bought:** a click without an 80 ms rest, a tap (its release comes milliseconds
+  before its click), a miss longer than the rest. How long visitors rest before clicking
+  was not measured; the `phone` profile was not run.
+- **Live behaviour** (Sat 12-12 09:45 PT): one request per hover-then-click; sweeps, wheel
+  steps and touch scrolls start nothing; a scroll in the dwell no longer ends it. Details, 9.
