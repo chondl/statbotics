@@ -11,6 +11,9 @@ from fastapi.testclient import TestClient
 import src.constants as constants
 import src.data.router as dr
 from src.db.models import Event, Year
+from src.google import storage
+from src.google.publish import Manifest
+from src.google.snapshot import Loaded
 from src.types.enums import EventStatus, EventType
 
 NOW = datetime(2027, 3, 20, 18, 0, tzinfo=timezone.utc)
@@ -45,7 +48,7 @@ def snapshot_with(start, end):
         key=f"{year}casj", year=year, name="x", time=0, start_date=start, end_date=end,
         type=EventType.REGIONAL, week=1, status=EventStatus.UPCOMING,
     )
-    return ((Year(year=year), {}, {ev.key: ev}, {}, {}, {}), [])
+    return Loaded((Year(year=year), {}, {ev.key: ev}, {}, {}, {}), [])
 
 
 @pytest.fixture
@@ -58,6 +61,7 @@ def gate(monkeypatch):
     monkeypatch.setattr(dr, "chain_gate_pending", lambda: False)
     monkeypatch.setattr(dr.requests, "get", lambda url, **kw: None)
     monkeypatch.setattr(dr.home, "stamp_checked", lambda: stamps.append(1))
+    monkeypatch.setattr(storage, "read_manifest", lambda bucket=None: Manifest())
 
     def check(year, events, etags):
         probes.append(year)

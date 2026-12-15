@@ -44,6 +44,7 @@ cloudflare-calibration.md):
 
 import hashlib
 import os
+import re
 import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
@@ -268,10 +269,9 @@ _r2_lock = threading.Lock()
 
 def reset_fake() -> FakeMirror:
     """A fresh in-memory mirror (tests)."""
-    global FAKE, last_index_entries, live_copies_error
+    global FAKE, last_index_entries
     FAKE = FakeMirror()
     last_index_entries = None
-    live_copies_error = None
     return FAKE
 
 
@@ -423,9 +423,6 @@ RECORD_RETRIES = 5
 # wrote the record meanwhile): never equal to a versioned key.
 UNKNOWN_VERSION = "unknown"
 
-# The last failure of a sync (None after a sync that succeeded).
-live_copies_error: Optional[str] = None
-
 
 def live_key(path: str) -> str:
     return LIVE_PREFIX + path + SUFFIX
@@ -553,7 +550,6 @@ def sync_live_copies(
     A failed copy or delete raises MirrorWriteError after the record is
     written for everything that succeeded, so the failed path keeps its old
     record entry and the next sync repeats it."""
-    global live_copies_error
     backend = _backend()
     if backend is None:
         return {"copied": 0, "deleted": 0}
@@ -603,24 +599,29 @@ def sync_live_copies(
         if failure:
             failures.append(failure)
     if failures:
-        live_copies_error = "; ".join(failures[:3])
-        raise MirrorWriteError(f"live copies failed: {live_copies_error}")
-    live_copies_error = None
+        raise MirrorWriteError(f"live copies failed: {'; '.join(failures[:3])}")
     return {"copied": copied, "deleted": deleted}
+
+
+def _live_copies_failed(e: BaseException) -> None:
+    """A sync that failed: logged, and recorded in the running entry point's
+    run of the failure record as ``live-copy-behind`` (subject ``live``);
+    the next sync repeats what failed."""
+    from src import failures  # failures reads the private bucket through this module
+
+    print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
+    failures.current().fail("live-copy-behind", "live")
 
 
 def sync_live_copies_logged(manifest: Any, bucket: Any = None) -> None:
     """sync_live_copies where its failure must not undo the caller's work
-    (after an index write, at a gate call): logged and kept in
-    ``live_copies_error``; the next sync repeats what failed."""
-    global live_copies_error
+    (after an index write): recorded, not raised (_live_copies_failed)."""
     try:
         result = sync_live_copies(manifest, bucket=bucket)
         if result["copied"] or result["deleted"]:
             print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
     except Exception as e:
-        live_copies_error = f"{type(e).__name__}: {e}"
-        print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
+        _live_copies_failed(e)
 
 
 def sync_live_copies_at_gate(read_manifest: Callable[[], Any]) -> None:
@@ -629,9 +630,8 @@ def sync_live_copies_at_gate(read_manifest: Callable[[], Any]) -> None:
     least as new as every sync that record reflects; and if another process
     syncs a newer index in between, it rewrites the record, so this sync's
     conditional record write loses and marks what it touched unknown rather
-    than recording an older version. Never raises: failures are logged and
-    kept in ``live_copies_error``, as in sync_live_copies_logged."""
-    global live_copies_error
+    than recording an older version. A failure is recorded, not raised, as
+    in sync_live_copies_logged."""
     backend = _backend()
     if backend is None:
         return
@@ -644,8 +644,7 @@ def sync_live_copies_at_gate(read_manifest: Callable[[], Any]) -> None:
         if result["copied"] or result["deleted"]:
             print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
     except Exception as e:
-        live_copies_error = f"{type(e).__name__}: {e}"
-        print(f"LIVE COPIES FAILED: {type(e).__name__}: {e}")
+        _live_copies_failed(e)
 
 
 def put_image(key: str, data: bytes, bucket: Any = None) -> bool:
@@ -701,6 +700,46 @@ def gc_team_parts(referenced: Set[str], cutoff: datetime, dry_run: bool) -> Dict
         except Exception as e:
             raise MirrorWriteError(f"R2 delete failed: {type(e).__name__}: {e}") from e
         backend.written_parts.difference_update(k[: -len(SUFFIX)] for k in stale)
+    return {"scanned": len(listed), "deleted": len(stale)}
+
+
+# TBA evidence (interfaces 2, F2.5) in the private bucket:
+# ``evidence/tba/{YYYY-MM-DD}/{path}.{sha256 first 12}.json``.
+EVIDENCE_PREFIX = "evidence/tba/"
+_EVIDENCE_SUFFIX = re.compile(r"\.[0-9a-f]{12}\.json$")
+_SEASON_SEGMENT = re.compile(r"\d{4}(?:[a-z0-9]+)?")
+_DATE = re.compile(r"(\d{4})-\d{2}-\d{2}")
+
+
+def evidence_season(key: str) -> Optional[int]:
+    """An evidence object's season: the year of the first event key or
+    ``{year}`` segment of its TBA path, else the year of its date. None for
+    a key of another shape (kept, and named by the blob collection)."""
+    if not key.startswith(EVIDENCE_PREFIX):
+        return None
+    day, _, path = key[len(EVIDENCE_PREFIX) :].partition("/")
+    for segment in _EVIDENCE_SUFFIX.sub("", path).split("/"):
+        if _SEASON_SEGMENT.fullmatch(segment):
+            return int(segment[:4])
+    date = _DATE.fullmatch(day)
+    return int(date.group(1)) if date else None
+
+
+def gc_evidence(live_seasons: Set[int], dry_run: bool) -> Dict[str, int]:
+    """Delete the TBA evidence of every season that is not live (its season
+    has closed). Returns counts; a key of an unknown shape is kept and
+    printed."""
+    bucket = private()
+    listed = [k for k, _ in bucket.list(EVIDENCE_PREFIX)]
+    stale = []
+    for key in listed:
+        season = evidence_season(key)
+        if season is None:
+            print(f"GC evidence: kept {key}, its season is not known")
+        elif season not in live_seasons:
+            stale.append(key)
+    if stale and not dry_run:
+        bucket.delete(stale)
     return {"scanned": len(listed), "deleted": len(stale)}
 
 

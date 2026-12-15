@@ -22,6 +22,7 @@ from src.constants import CURR_YEAR
 from src.db.models import ETag
 from src.google import storage
 from src.google.publish import Manifest
+from src.google.snapshot import Absent, Loaded, Refused, Unreadable
 from src.types.enums import EventStatus
 
 TY = CURR_YEAR - 1
@@ -50,7 +51,7 @@ def snapshot_for(events, etags):
         {},
         {t.path: t for t in etags},
     )
-    return (objs, [])
+    return Loaded(objs, [])
 
 
 TY_EVENT = mk_event(f"{TY}iri")
@@ -73,7 +74,8 @@ class Rig:
         self.mp = monkeypatch
 
         monkeypatch.setattr(dr.requests, "get", lambda url, **kw: self.calls.append(url))
-        monkeypatch.setattr(dr, "read_snapshot", lambda year: self.snapshots.get(year))
+        monkeypatch.setattr(dr.home, "stamp_checked", lambda: False)
+        monkeypatch.setattr(dr, "read_snapshot", lambda year: self.snapshots.get(year, Absent()))
         monkeypatch.setattr(storage, "read_manifest", lambda bucket=None: self.read_manifest())
         # Current year: no new data (the trailing probe is under test).
         real_check = dr.check_year_partial_tba
@@ -148,9 +150,21 @@ def test_gate_bootstraps_when_manifest_absent(rig, trailing_open):
     assert rig.gate()["trailing"] == "full"
 
 
-def test_gate_full_when_trailing_snapshot_unreadable(rig, trailing_open):
-    del rig.snapshots[TY]
+def test_gate_full_when_trailing_snapshot_refused(rig, trailing_open, failures_seen):
+    rig.snapshots[TY] = Refused("snapshot schema 3 != expected 2")
     assert rig.gate()["trailing"] == "full"
+    assert ("tick", "note", "snapshot-refused", str(TY)) in failures_seen
+    del rig.snapshots[TY]  # absent
+    assert rig.gate()["trailing"] == "full"
+
+
+def test_gate_fails_the_tick_when_trailing_snapshot_unreadable(rig, trailing_open, failures_seen):
+    rig.snapshots[TY] = Unreadable("ServiceUnavailable")
+    resp = rig.client.get("/v3/site/update_curr_year")
+    assert resp.status_code == 500
+    assert resp.json()["trailing"] is None
+    assert ("tick", "fail", "snapshot-unreadable", str(TY)) in failures_seen
+    assert rig.calls == []
 
 
 def test_gate_partial_on_events_list_etag_change(rig, trailing_open):
@@ -204,18 +218,22 @@ def test_gate_idle_after_close_done(rig):
     assert rig.calls == []
 
 
-def test_gate_trailing_runs_when_current_snapshot_unreadable(rig, trailing_open):
+def test_gate_full_current_cycle_and_trailing_when_current_snapshot_absent(rig, trailing_open):
     del rig.snapshots[CURR_YEAR]
-    rig.manifest = Manifest(trailing_year=None)
+    rig.manifest = Manifest(trailing_year=None, chain_pending=True)
     body = rig.gate()
     assert body == {
-        "status": "skipped",
-        "reason": "snapshot-unreadable",
+        "status": "backgrounded",
+        "reason": "snapshot-absent",
         "trailing": "full",
         "chain": False,
     }
-    assert len(rig.calls) == 1
-    assert rig.calls[0].endswith("/v3/data/update_trailing_year?full=1")
+    # The full current-season cycle first, then the trailing one; no second
+    # reset_curr_year for chain_pending (the full cycle clears it).
+    assert [c.rsplit("/v3/", 1)[1] for c in rig.calls] == [
+        "data/reset_curr_year",
+        "data/update_trailing_year?full=1",
+    ]
 
 
 def test_gate_backgrounds_both(rig, monkeypatch, trailing_open):
@@ -226,17 +244,21 @@ def test_gate_backgrounds_both(rig, monkeypatch, trailing_open):
     assert rig.calls[1].endswith("/v3/data/update_trailing_year?full=0")
 
 
-def test_gate_survives_manifest_read_error(rig, capsys):
+def test_gate_records_a_manifest_read_error(rig, failures_seen):
     rig.manifest = storage.ManifestReadError("boom")
-    body = rig.gate()
-    assert body == {"status": "skipped", "trailing": None, "chain": False}
+    resp = rig.client.get("/v3/site/update_curr_year")
+    assert resp.status_code == 500
+    assert resp.json() == {"status": "error", "trailing": None, "chain": False}
     assert rig.calls == []
-    assert "boom" in capsys.readouterr().out
+    fails = [(k, s) for src, w, k, s in failures_seen if w == "fail"]
+    assert ("read-failed", str(TY)) in fails  # the trailing probe
+    assert ("read-failed", str(CURR_YEAR)) in fails  # the chain probe
 
 
-def test_gate_survives_manifest_read_error_while_open(rig, trailing_open):
+def test_gate_records_a_manifest_read_error_while_open(rig, trailing_open):
     rig.manifest = storage.ManifestReadError("boom")
-    assert rig.gate()["trailing"] is None
+    resp = rig.client.get("/v3/site/update_curr_year")
+    assert resp.status_code == 500 and resp.json()["trailing"] is None
 
 
 # ------------------------------------------------ chain_pending, busy, errors
@@ -301,7 +323,8 @@ def test_gate_runs_trailing_when_current_probe_raises(rig, monkeypatch, trailing
     resp = rig.client.get("/v3/site/update_curr_year")
     assert resp.status_code == 500
     body = resp.json()
-    assert body["status"] == "error" and "current-year probe failed" in body["error"]
+    # The answer names the error's type only; its text is in the log.
+    assert body["status"] == "error" and body["error"] == "RuntimeError"
     assert body["trailing"] == "full"
     # The trailing self-call still ran (background tasks ride the 500).
     assert len(rig.calls) == 1
@@ -333,12 +356,6 @@ def test_curr_year_endpoints_report_busy(monkeypatch):
     assert client.get("/v3/data/update_curr_year").json() == {"status": "success"}
     assert client.get("/v3/data/reset_curr_year").json() == {"status": "success"}
     assert ran == ["curr", "curr", "teams"]
-
-
-def test_reset_curr_year_busy_when_refresh_teams_busy(monkeypatch):
-    monkeypatch.setattr(dr, "update_curr_year", lambda **kw: None)
-    monkeypatch.setattr(dr, "refresh_teams", lambda: {"status": "busy"})
-    assert data_client().get("/v3/data/reset_curr_year").json() == {"status": "busy"}
 
 
 def test_update_curr_year_returns_busy_sentinel(monkeypatch):

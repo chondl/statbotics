@@ -31,7 +31,7 @@ from src.db.models.team_year import TeamYearORM
 from src.db.models.year import YearORM
 from src.db_duckdb.schema import columns, from_row
 from src.google.parquet import parquet_logical
-from src.google.snapshot import read_snapshot
+from src.google.snapshot import Loaded, read_snapshot
 from src.google.storage import ManifestReadError, _bucket, read_manifest
 from src.models.template import Model
 from src.types.enums import EventType, MatchStatus, MatchWinner
@@ -150,8 +150,8 @@ def load_year(year: int) -> objs_type:
     """Pipeline objects for a year. Prefers the state snapshot (current year
     only); falls back to the published Parquet tables for historical years."""
     loaded = read_snapshot(year)
-    if loaded is not None:
-        return loaded[0]
+    if isinstance(loaded, Loaded):
+        return loaded.objs
 
     specs = [
         ("team_years", TeamYear, TeamYearORM),

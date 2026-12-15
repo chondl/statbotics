@@ -160,25 +160,170 @@ def test_read_snapshot_happy_path(monkeypatch):
     objs, teams = make_snapshot()
     patch_bucket(monkeypatch, snap.serialize(objs, teams))
     got = snap.read_snapshot(2026)
-    assert got is not None
-    assert_snapshot_equal(got, (objs, teams))
+    assert isinstance(got, snap.Loaded)
+    assert_snapshot_equal((got.objs, got.teams), (objs, teams))
 
 
-def test_read_snapshot_rejects_corrupt_bytes(monkeypatch):
-    patch_bucket(monkeypatch, ZSTD_MAGIC + b"\x00garbage")
-    assert snap.read_snapshot(2026) is None
+@pytest.mark.parametrize(
+    "raw",
+    [
+        ZSTD_MAGIC + b"\x00garbage",
+        b"not a snapshot",
+        new_format_blob(schema=3),
+        new_format_blob(fingerprint="0" * 16),
+    ],
+    ids=["corrupt", "unknown-format", "wrong-schema", "wrong-fingerprint"],
+)
+def test_read_snapshot_refuses_what_it_cannot_load(monkeypatch, raw):
+    patch_bucket(monkeypatch, raw)
+    assert isinstance(snap.read_snapshot(2026), snap.Refused)
 
 
-def test_read_snapshot_rejects_unknown_format(monkeypatch):
-    patch_bucket(monkeypatch, b"not a snapshot")
-    assert snap.read_snapshot(2026) is None
+def test_read_snapshot_absent_and_unreadable(monkeypatch):
+    bucket = FakeBucket()
+    monkeypatch.setattr(snap, "_bucket", lambda: bucket)
+    assert snap.read_snapshot(2026) == snap.Absent()
+
+    def download_fails(blob):
+        raise ConnectionError("storage did not answer")
+
+    bucket.objects[snap.snapshot_key(2026)] = b"anything"
+    bucket.before_download.append(download_fails)
+    assert snap.read_snapshot(2026) == snap.Unreadable("ConnectionError")
 
 
-def test_read_snapshot_rejects_wrong_schema(monkeypatch):
-    patch_bucket(monkeypatch, new_format_blob(schema=3))
-    assert snap.read_snapshot(2026) is None
+@pytest.mark.parametrize("state", ["absent", "unreadable", "refused"])
+def test_a_partial_trailing_cycle_by_the_snapshot_s_state(state, monkeypatch, failures_seen, trailing_open):
+    """Absent or refused escalates to a full trailing cycle [D8]; unreadable
+    fails, recorded, and the cycle does not run."""
+    import src.data.main as data_main
+    from src.data import trailing
+
+    given = STATES[state]
+    ran = []
+    monkeypatch.setattr(data_main, "DISABLE_GCS", False)
+    monkeypatch.setattr(data_main, "read_snapshot", lambda y: given)
+    monkeypatch.setattr(data_main, "write_trailing_status", lambda status: None)
+    monkeypatch.setattr(data_main, "load_teams_tba", lambda cache=True: [])
+    monkeypatch.setattr(data_main, "process_year", lambda *a, **k: ran.append(a[1]))
+    monkeypatch.setattr(data_main, "stamp_trailing_bootstrap", lambda year: None)
+    monkeypatch.setattr(data_main, "chain_pending_now", lambda: False)
+    result = data_main.update_trailing_year(full=False)
+    ty = str(trailing.trailing_year())
+    if state == "unreadable":
+        assert result["failed"] is True and result["status"] == "error"
+        assert ran == []
+        assert ("cycle-trailing", "fail", "snapshot-unreadable", ty) in failures_seen
+    else:
+        assert result["status"] == "success" and result["full"] is True
+        assert ran == [False]  # process_year(partial=False): a full cycle
+        assert ("cycle-trailing", "note", f"snapshot-{state}", ty) in failures_seen
 
 
-def test_read_snapshot_rejects_wrong_fingerprint(monkeypatch):
-    patch_bucket(monkeypatch, new_format_blob(fingerprint="0" * 16))
-    assert snap.read_snapshot(2026) is None
+# ------------------------------------------- the three states at each caller
+#
+# The details' table "The snapshot's three states" (F4.6), one row per state
+# and one column per caller. Each caller's outcome is read from what it
+# scheduled or ran and from the failure record's test hook.
+
+
+def _gate_client(monkeypatch, calls):
+    import src.data.router as dr
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.google import storage
+    from src.google.publish import Manifest
+
+    monkeypatch.setattr(dr.requests, "get", lambda url, **kw: calls.append(url))
+    monkeypatch.setattr(dr, "check_year_partial_tba", lambda y, e, t: False)
+    monkeypatch.setattr(dr.home, "stamp_checked", lambda: False)
+    monkeypatch.setattr(storage, "read_manifest", lambda b=None: Manifest())
+    app = FastAPI()
+    app.include_router(dr.site_router, prefix="/v3/site")
+    return dr, TestClient(app)
+
+
+STATES = {
+    "absent": snap.Absent(),
+    "unreadable": snap.Unreadable("ServiceUnavailable"),
+    "refused": snap.Refused("snapshot schema 3 != expected 2"),
+}
+
+
+@pytest.mark.parametrize("state", list(STATES))
+def test_each_of_the_three_states_gives_its_outcome_at_each_caller(
+    state, monkeypatch, failures_seen, trailing_open
+):
+    import src.constants as constants
+    import src.data.main as data_main
+    from src import failures
+    from src.data import trailing
+    from src.google.publish import Manifest
+
+    given = STATES[state]
+    curr, ty = constants.CURR_YEAR, trailing.trailing_year()
+    loaded = snap.Loaded((None, {}, {}, {}, {}, {}), [])
+
+    def recorded(source):
+        return [(w, k, s) for src, w, k, s in failures_seen if src == source and w != "start"]
+
+    # The gate, current season (the trailing season's snapshot loads).
+    calls = []
+    dr, client = _gate_client(monkeypatch, calls)
+    monkeypatch.setattr(dr, "read_snapshot", lambda y: given if y == curr else loaded)
+    monkeypatch.setattr(dr, "chain_gate_pending", lambda: False)
+    monkeypatch.setattr(
+        dr.gcs_storage, "read_manifest", lambda b=None: Manifest(trailing_year=ty)
+    )
+    resp = client.get("/v3/site/update_curr_year")
+    if state == "unreadable":
+        assert resp.status_code == 500
+        assert recorded("tick") == [("fail", "snapshot-unreadable", str(curr))]
+        assert calls == []
+    else:
+        assert resp.status_code == 200
+        assert resp.json()["reason"] == f"snapshot-{state}"
+        assert recorded("tick") == [("note", f"snapshot-{state}", str(curr))]
+        assert [c.rsplit("/v3/", 1)[1] for c in calls] == ["data/reset_curr_year"]
+
+    # The gate, trailing season (the current season's snapshot loads).
+    failures_seen.clear()
+    calls.clear()
+    monkeypatch.setattr(dr, "read_snapshot", lambda y: given if y == ty else loaded)
+    resp = client.get("/v3/site/update_curr_year")
+    if state == "unreadable":
+        assert resp.status_code == 500
+        assert recorded("tick") == [("fail", "snapshot-unreadable", str(ty))]
+        assert calls == []
+    else:
+        assert resp.status_code == 200 and resp.json()["trailing"] == "full"
+        assert recorded("tick") == [("note", f"snapshot-{state}", str(ty))]
+        assert [c.rsplit("/v3/", 1)[1] for c in calls] == ["data/update_trailing_year?full=1"]
+
+    # A partial current-season cycle: it never runs from anything but a
+    # loaded snapshot.
+    failures_seen.clear()
+    ran = []
+    monkeypatch.setattr(data_main, "DISABLE_GCS", False)
+    monkeypatch.setattr(data_main, "read_snapshot", lambda y: given)
+    monkeypatch.setattr(data_main, "process_year", lambda *a, **k: ran.append(a))
+    with failures.run("cycle-current", long=True):
+        assert data_main.update_curr_year(partial=True, tba_partial=True) is None
+    assert ran == []
+    kind = "fail" if state == "unreadable" else "note"
+    assert recorded("cycle-current") == [(kind, f"snapshot-{state}", str(curr))]
+
+    # The team refresh: fails, recorded, in every state.
+    failures_seen.clear()
+    monkeypatch.setattr(data_main, "load_teams_tba", lambda cache=True: [])
+    with failures.run("job-team-refresh", long=True) as run:
+        assert data_main.refresh_teams() == {"teams_updated": 0}
+    assert run.failed
+    if state == "unreadable":
+        assert recorded("job-team-refresh") == [("fail", "snapshot-unreadable", str(curr))]
+    else:
+        assert recorded("job-team-refresh") == [
+            ("note", f"snapshot-{state}", str(curr)),
+            ("fail", "run-failed", str(curr)),
+        ]

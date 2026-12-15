@@ -26,6 +26,7 @@ import orjson
 
 import src.data.main as data_main
 import src.google.storage as storage
+from src import failures
 from src.constants import HIST_EPOCH
 from src.data.utils import create_objs
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
@@ -345,14 +346,27 @@ def test_dbless_prior_year_seeding_reads_backend(monkeypatch):
         return objs
 
     monkeypatch.setattr(data_main, "process_year_epa", spy_epa)
-    data_main.seed_incomplete = False
 
     teams = [Team(team=254, name="The Cheesy Poofs", rookie_year=1999)]
-    data_main.process_year(YEAR, False, False, True, teams, create_objs(YEAR), None)
+    with failures.run("cycle-current", long=True) as run:
+        data_main.process_year(YEAR, False, False, True, teams, create_objs(YEAR), None)
 
     assert requested_years == list(range(YEAR - 4, YEAR))
     assert seeded and seeded[0][YEAR - 1][254] is prior
-    assert data_main.seed_incomplete is False
+    assert not run.failed
+
+
+def test_a_seed_with_no_prior_year_data_is_a_failed_read(monkeypatch, failures_seen):
+    """No prior-year team_years for an EPA seed: every team would regress to
+    the rookie mean, so the cycle's run records the failed read."""
+    monkeypatch.setattr(data_main, "DISABLE_GCS", True)
+    _stub_stages(monkeypatch)
+    monkeypatch.setattr(data_main, "get_team_years_db", lambda year=None, **kw: [])
+    teams = [Team(team=254, name="The Cheesy Poofs", rookie_year=1999)]
+    with failures.run("cycle-current", long=True) as run:
+        data_main.process_year(YEAR, False, False, True, teams, create_objs(YEAR), None)
+    assert run.failed
+    assert ("cycle-current", "fail", "read-failed", str(YEAR)) in failures_seen
 
 
 # ------------------------- reprocess_year (db-less) ---------------------------

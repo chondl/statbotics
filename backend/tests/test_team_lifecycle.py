@@ -25,7 +25,9 @@ import pyarrow.parquet as pq
 
 import src.data.main as data_main
 import src.google.storage as storage
+from src import failures
 from src.constants import CURR_YEAR
+from src.google.snapshot import Absent, Loaded
 from src.data.teams import derive_team_districts, prune_teams
 from src.db.models import Team, TeamEvent, TeamYear
 from src.google.parquet import parquet_logical
@@ -219,13 +221,19 @@ class PipelineHarness:
 
         mp.setattr(data_main, "write_snapshot", fake_write_snapshot)
         mp.setattr(data_main, "write_objs_storage", fake_write_objs_storage)
-        mp.setattr(data_main, "read_snapshot", lambda year: None)
+        mp.setattr(data_main, "read_snapshot", lambda year: Absent())
+        # The home files are tested in test_home_files.py.
+        mp.setattr(data_main, "publish_home_best_effort", lambda objs, teams: None)
 
     def run_full_cycle(self):
-        data_main.update_curr_year(partial=False, tba_partial=False)
+        with failures.run("cycle-current", long=True) as run:
+            data_main.update_curr_year(partial=False, tba_partial=False)
+        return run
 
     def run_partial_cycle(self):
-        data_main.update_curr_year(partial=True, tba_partial=True)
+        with failures.run("cycle-current", long=True) as run:
+            data_main.update_curr_year(partial=True, tba_partial=True)
+        return run
 
     def published_teams(self) -> List[Team]:
         assert len(self.storage_calls) == 1
@@ -310,23 +318,22 @@ def test_full_cycle_dbless_team_years_failure_skips_publish(monkeypatch):
     # would clobber good blobs and the snapshot — so nothing is published.
     h = PipelineHarness(monkeypatch)
     monkeypatch.setattr(data_main, "get_team_years_db", _raise)
-    monkeypatch.setattr(data_main, "publish_skipped", False)
-    h.run_full_cycle()
+    run = h.run_full_cycle()
 
     # publish_curr_year never ran: prior published artifacts (snapshot,
     # Parquet, site blobs in the fake GCS recorders) are untouched.
     assert h.snapshot_calls == []
     assert h.storage_calls == []
-    # Degradation is loud: surfaced via /info PUBLISH_SKIPPED.
-    assert data_main.publish_skipped is True
+    # The failed read is recorded in the cycle's run.
+    assert run.failed
+    assert ("cycle-current", "fail", "read-failed", str(YEAR)) in failures.OBSERVED
 
 
-def test_full_cycle_dbless_successful_publish_clears_skip_flag(monkeypatch):
+def test_full_cycle_dbless_successful_publish_records_nothing(monkeypatch, failures_seen):
     h = PipelineHarness(monkeypatch)
-    monkeypatch.setattr(data_main, "publish_skipped", True)
-    h.run_full_cycle()
+    run = h.run_full_cycle()
     assert len(h.storage_calls) == 1
-    assert data_main.publish_skipped is False
+    assert not run.failed
 
 
 def test_full_cycle_dbless_storage_failure_leaves_snapshot_behind(monkeypatch):
@@ -368,38 +375,33 @@ def test_duckdb_team_event_teams_empty_glob_raises(monkeypatch, tmp_path):
 # ------------ partial-cycle snapshot-miss guard (db-less clobber) -------------
 
 
-def test_partial_cycle_dbless_snapshot_miss_skips_cycle(monkeypatch):
-    # Db-less, a partial cycle whose snapshot read fails must SKIP the cycle
-    # entirely: the fallback objs would be EMPTY (create_objs), and the TBA
-    # tier logic skips out-of-window completed events with fresh manifest
-    # validations — so the cycle would publish near-empty objs over good
-    # snapshot/blobs/Parquet. Nothing processed, nothing written.
-    h = PipelineHarness(monkeypatch)  # read_snapshot -> None
-    monkeypatch.setattr(data_main, "partial_skipped", False)
+def test_partial_cycle_dbless_snapshot_miss_skips_cycle(monkeypatch, failures_seen):
+    # A partial cycle without a loaded snapshot must not run: objs from
+    # nothing would be EMPTY (create_objs), and the TBA tier logic skips
+    # out-of-window completed events with fresh manifest validations, so the
+    # cycle would publish near-empty objs over good snapshot/blobs/Parquet.
+    # Nothing processed, nothing written; the state is recorded.
+    h = PipelineHarness(monkeypatch)  # read_snapshot -> Absent
     h.run_partial_cycle()
 
     assert "tba" not in h.events  # no TBA processing at all
     assert h.snapshot_calls == []  # fake GCS untouched
     assert h.storage_calls == []
-    # Degradation is loud: surfaced via /info PARTIAL_SKIPPED.
-    assert data_main.partial_skipped is True
+    assert ("cycle-current", "note", "snapshot-absent", str(YEAR)) in failures_seen
 
 
-def test_partial_cycle_dbless_snapshot_hit_runs_and_clears_flag(monkeypatch):
-    # The next successful snapshot read resumes normal operation and clears
-    # the skip flag.
+def test_partial_cycle_dbless_snapshot_hit_runs(monkeypatch):
     from src.data.utils import create_objs
 
     h = PipelineHarness(monkeypatch)
-    snap = (create_objs(YEAR), deepcopy(h.start_teams))
+    snap = Loaded(create_objs(YEAR), deepcopy(h.start_teams))
     monkeypatch.setattr(data_main, "read_snapshot", lambda year: deepcopy(snap))
-    monkeypatch.setattr(data_main, "partial_skipped", True)
-    h.run_partial_cycle()
+    run = h.run_partial_cycle()
 
     assert "tba" in h.events
     assert len(h.snapshot_calls) == 1
     assert len(h.storage_calls) == 1
-    assert data_main.partial_skipped is False
+    assert not run.failed
     # Blobs/manifest first, snapshot last (gate-baseline invariant).
     assert h.events.index("storage") < h.events.index("snapshot")
 
@@ -414,7 +416,7 @@ def test_partial_cycle_dbless_storage_failure_leaves_snapshot_behind(monkeypatch
     from src.data.utils import create_objs
 
     h = PipelineHarness(monkeypatch)
-    snap = (create_objs(YEAR), deepcopy(h.start_teams))
+    snap = Loaded(create_objs(YEAR), deepcopy(h.start_teams))
     monkeypatch.setattr(data_main, "read_snapshot", lambda year: deepcopy(snap))
     monkeypatch.setattr(data_main, "write_objs_storage", _raise)
     with pytest.raises(RuntimeError):
@@ -496,9 +498,9 @@ class RefreshHarness:
             data_main,
             "read_snapshot",
             lambda year: (
-                (snap_objs, deepcopy(self.snapshot_teams))
+                Loaded(snap_objs, deepcopy(self.snapshot_teams))
                 if snapshot_available
-                else None
+                else Absent()
             ),
         )
 
@@ -538,15 +540,14 @@ def test_refresh_teams_dbless_republishes_exactly_affected(monkeypatch):
     assert {t.team: t.name for t in snap_teams}[254] == "The Cheesy Poofs"
 
 
-def test_refresh_teams_dbless_no_snapshot_falls_back_to_parquet(monkeypatch):
-    # Snapshot unreadable: the Parquet-backed reads are the basis; blobs and
-    # Parquet are still republished, only the snapshot write is skipped.
+def test_refresh_teams_without_a_snapshot_fails_and_publishes_nothing(monkeypatch):
+    # No snapshot: the refresh does not run from another basis; it fails,
+    # recorded, and the next day's run repeats it (F4.6).
     h = RefreshHarness(monkeypatch, snapshot_available=False)
-    result = data_main.refresh_teams()
-    assert result["teams_updated"] == 1
-    assert len(h.publish_calls) == 1
-    assert h.publish_calls[0]["changed"] == {254}
-    assert h.snapshot_writes == []
+    with failures.run("job-team-refresh", long=True) as run:
+        assert data_main.refresh_teams() == {"teams_updated": 0}
+    assert run.failed
+    assert h.publish_calls == [] and h.snapshot_writes == []
 
 
 def test_refresh_teams_sets_the_location_table_half_and_postal_code(monkeypatch):

@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 import src.constants as constants
 import src.data.router as dr
 import src.google.storage as storage
+from src import failures
 from src.data.pipeline_lock import PIPELINE_LOCK
 from src.google import site_store
 from src.google.publish import Manifest, content_hash, versioned_key
@@ -202,7 +203,7 @@ def test_the_sync_is_skipped_while_pipeline_lock_is_held(rig, mirror, gate):
 
 
 def test_a_failed_copy_raises_keeps_the_record_entry_and_the_next_run_repeats_it(
-    rig, mirror, trailing_open, capsys
+    rig, mirror, trailing_open, capsys, failures_seen
 ):
     m1 = publish(rig, season_files())
 
@@ -211,17 +212,19 @@ def test_a_failed_copy_raises_keeps_the_record_entry_and_the_next_run_repeats_it
             raise RuntimeError("R2 unavailable")
 
     mirror.before_put.append(fail)
-    m2 = publish(rig, {"event/2027aaa": {"v": 2}})
-    # The index is committed; the failure is logged, not raised, there.
+    with failures.run("cycle-current", long=True) as run:
+        m2 = publish(rig, {"event/2027aaa": {"v": 2}})
+    # The index is committed; the failure is logged and recorded, not
+    # raised, there.
     assert "LIVE COPIES FAILED" in capsys.readouterr().out
+    assert run.failed
+    assert ("cycle-current", "fail", "live-copy-behind", "live") in failures_seen
     assert record(mirror)["event/2027aaa"] == m1.blobs["event/2027aaa"]
     with pytest.raises(site_store.MirrorWriteError, match="live/event/2027aaa.bin"):
         site_store.sync_live_copies(m2)
     assert record(mirror)["event/2027aaa"] == m1.blobs["event/2027aaa"]
-    assert "live/event/2027aaa.bin" in site_store.live_copies_error  # /info LIVE_COPIES_ERROR
     mirror.before_put.remove(fail)
     assert site_store.sync_live_copies(m2) == {"copied": 1, "deleted": 0}
-    assert site_store.live_copies_error is None
     assert record(mirror)["event/2027aaa"] == m2.blobs["event/2027aaa"]
 
 
@@ -367,8 +370,8 @@ def test_the_gate_reads_the_record_before_the_index(rig, mirror, gate, monkeypat
     assert live_bytes(mirror, path) == mirror.objects[m2.blobs[path] + ".bin"]
 
 
-def test_a_failed_record_read_at_the_gate_is_logged_and_reported_not_raised(
-    rig, mirror, gate, capsys
+def test_a_failed_record_read_at_the_gate_is_logged_and_recorded_not_raised(
+    rig, mirror, gate, capsys, failures_seen
 ):
     publish(rig, season_files(with_trailing=False))
 
@@ -376,9 +379,10 @@ def test_a_failed_record_read_at_the_gate_is_logged_and_reported_not_raised(
         raise TimeoutError("R2 read timed out")
 
     mirror.get_tagged = fail
-    assert gate.get("/v3/site/update_curr_year").json()["reason"] == "idle"
+    resp = gate.get("/v3/site/update_curr_year")
+    assert resp.status_code == 500 and resp.json()["reason"] == "idle"
     assert "LIVE COPIES FAILED" in capsys.readouterr().out
-    assert "R2 read timed out" in site_store.live_copies_error
+    assert ("tick", "fail", "live-copy-behind", "live") in failures_seen
 
 
 def test_the_gate_syncs_off_the_event_loop(rig, mirror, gate, monkeypatch):

@@ -5,6 +5,9 @@ from fastapi.testclient import TestClient
 
 import src.data.router as dr
 from src.constants import CURR_YEAR
+from src.google import storage
+from src.google.publish import Manifest
+from src.google.snapshot import Loaded, Unreadable
 
 
 def make_client(monkeypatch, last_probe=float("-inf"), inflight=False):
@@ -15,6 +18,7 @@ def make_client(monkeypatch, last_probe=float("-inf"), inflight=False):
     # The trailing half of the gate is covered by test_trailing_gate.py.
     monkeypatch.setattr(dr, "trailing_gate_action", lambda: None)
     monkeypatch.setattr(dr, "chain_gate_pending", lambda: False)
+    monkeypatch.setattr(storage, "read_manifest", lambda bucket=None: Manifest())
     app = FastAPI()
     app.include_router(dr.site_router, prefix="/v3/site")
     return TestClient(app), calls
@@ -67,12 +71,13 @@ def test_malformed_key_rejected(monkeypatch):
 # ---------------- /v3/site/update_curr_year snapshot probe branch -------------
 
 
-def test_site_update_dbless_snapshot_miss_skips_probe(monkeypatch):
-    # An unreadable snapshot must degrade to "assume no new data": skip
-    # without probing TBA (an empty etag baseline would always report new
-    # data) and without triggering a partial cycle (which the pipeline's
-    # snapshot-miss guard would skip anyway).
-    monkeypatch.setattr(dr, "read_snapshot", lambda year: None)
+def test_site_update_unreadable_snapshot_fails_the_tick_without_probing(
+    monkeypatch, failures_seen
+):
+    # Probing TBA with an empty etag baseline would always report new data:
+    # the tick fails, recorded, probes nothing and starts no cycle; the next
+    # tick tries again.
+    monkeypatch.setattr(dr, "read_snapshot", lambda year: Unreadable("ServiceUnavailable"))
     monkeypatch.setattr(
         dr,
         "check_year_partial_tba",
@@ -80,31 +85,30 @@ def test_site_update_dbless_snapshot_miss_skips_probe(monkeypatch):
             AssertionError("must not probe TBA with an empty etag baseline")
         ),
     )
-    monkeypatch.setattr(dr.data_main, "partial_skipped", False)
     client, calls = make_client(monkeypatch)
     resp = client.get("/v3/site/update_curr_year")
-    assert resp.status_code == 200
+    assert resp.status_code == 500
     assert resp.json() == {
-        "status": "skipped",
+        "status": "error",
         "reason": "snapshot-unreadable",
         "trailing": None,
         "chain": False,
     }
-    # A persistent snapshot failure must be visible at /info, not hidden
-    # behind an ordinary-looking skip.
-    assert dr.data_main.partial_skipped is True
+    assert ("tick", "fail", "snapshot-unreadable", str(CURR_YEAR)) in failures_seen
     assert calls == []
 
 
-def test_site_update_dbless_snapshot_hit_probes_and_backgrounds(monkeypatch):
+def test_site_update_dbless_snapshot_hit_probes_and_backgrounds(monkeypatch, failures_seen):
     snap_objs = ("year", {}, {}, {}, {}, {})
-    monkeypatch.setattr(dr, "read_snapshot", lambda year: (snap_objs, []))
+    monkeypatch.setattr(dr, "read_snapshot", lambda year: Loaded(snap_objs, []))
     monkeypatch.setattr(dr, "check_year_partial_tba", lambda y, e, t: True)
     client, calls = make_client(monkeypatch)
     resp = client.get("/v3/site/update_curr_year")
     assert resp.json() == {"status": "backgrounded", "trailing": None, "chain": False}
     assert len(calls) == 1
     assert calls[0].endswith("/v3/data/update_curr_year")
+    # The gate runs in the tick's run.
+    assert failures_seen[0] == ("tick", "start", None, None)
 
 
 def test_ping_accepts_trailing_key_while_open(monkeypatch, trailing_open):

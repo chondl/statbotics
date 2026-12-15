@@ -2,13 +2,16 @@ import hashlib
 import json
 import os
 import pickle
+import traceback
 import zlib
+from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple, Type
+from typing import Any, Dict, List, Optional, Tuple, Type, Union
 from uuid import uuid4
 
 import attr
 import zstandard
+from google.api_core.exceptions import NotFound
 from sqlalchemy import inspect
 from sqlalchemy.sql.sqltypes import Enum as SQLEnum
 
@@ -137,13 +140,53 @@ def write_snapshot(year: int, objs: objs_type, teams: List[Team]) -> None:
     bucket.blob(tmp_key).delete()
 
 
-def read_snapshot(year: int) -> Optional[Tuple[objs_type, List[Team]]]:
+@dataclass(frozen=True)
+class Absent:
+    """No snapshot object for the season."""
+
+
+@dataclass(frozen=True)
+class Unreadable:
+    """The snapshot's download failed; ``error`` is the exception's type."""
+
+    error: str
+
+
+@dataclass(frozen=True)
+class Refused:
+    """The snapshot was read and this code refuses it (format, schema or
+    model fingerprint); ``reason`` says which."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class Loaded:
+    objs: objs_type
+    teams: List[Team]
+
+
+SnapshotState = Union[Absent, Unreadable, Refused, Loaded]
+
+
+def read_snapshot(year: int) -> SnapshotState:
+    """The season's snapshot in one of its three states, or loaded (F4.6).
+    Each caller acts on the state; none of them reads an absent, unreadable
+    or refused snapshot as no data."""
     try:
-        raw = _bucket().blob(snapshot_key(year)).download_as_bytes()
-    except Exception:
-        return None
-    try:
-        return deserialize(raw)
+        raw: Optional[bytes] = _bucket().blob(snapshot_key(year)).download_as_bytes()
+    except NotFound:
+        raw = None
     except Exception as e:
-        print(f"snapshot unreadable, falling back to DB path: {e}")
-        return None
+        traceback.print_exc()
+        print(f"SNAPSHOT {year} unreadable: the download failed ({type(e).__name__})")
+        return Unreadable(type(e).__name__)
+    if raw is None:
+        print(f"SNAPSHOT {year} absent")
+        return Absent()
+    try:
+        objs, teams = deserialize(raw)
+    except Exception as e:
+        print(f"SNAPSHOT {year} refused: {e}")
+        return Refused(str(e))
+    return Loaded(objs, teams)
