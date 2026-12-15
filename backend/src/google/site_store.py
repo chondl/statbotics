@@ -1,15 +1,15 @@
-"""The Cloudflare R2 mirror of the site's prepared files (amendment A2).
+"""The site bucket in Cloudflare R2, which holds every prepared file a page reads
+(amendment A2), and the private bucket.
 
-Google's storage stays the pipeline's store and keeps every object it holds
-today. Every object a page reads (``v2/…`` site blobs, ``hist/…``,
-``home/…``, ``icons/…``) is also written to R2 at the point it is written to
+Google's storage stays the pipeline's store. The ``v2/…`` site blobs,
+``hist/…`` and ``home/…`` are written to R2 at the point they are written to
 Google's storage, under the same key plus ``.bin``
-(``v2/event/2026casj.3f9a0c1b2d4e.bin``). Parquet objects are not mirrored.
-The R2 index is ``manifest.bin`` (schema 2, ``team_parts`` split, see
-``team_parts.py``), written after Google's ``manifest.json``; team part files
-exist only in R2.
+(``v2/event/2026casj.3f9a0c1b2d4e.bin``); Parquet objects are not. Icon
+sheets are written to both (``put_image``). Icon files, live copies and team
+part files exist only in R2 (``icons.py``, ``team_parts.py``). The R2 index is ``manifest.bin`` (schema
+2, ``team_parts`` split), written after Google's ``manifest.json``.
 
-Two modes, and no mode with the mirror off (F5.6):
+Two modes, and none without R2 (F5.6):
 
 - ``r2``: ``R2_ACCOUNT_ID``, ``R2_ACCESS_KEY_ID``, ``R2_SECRET_ACCESS_KEY`` and
   ``R2_BUCKET`` are all set; the S3 API at
