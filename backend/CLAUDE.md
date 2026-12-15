@@ -90,9 +90,20 @@ Never add a `/v3/site` route for a page to read.
   with no published `team/{n}`, and a full current-year cycle renders every listed
   team (the digest skip uploads only changes). The rehearsal checks it against the
   published `teams/all`, and `check_prepared.py` on the live data.
-- **Season windows**: the current season's `team_years/{CURR_YEAR}`, its
-  top-100 file, its season parts and both home files carry `unsettled`
-  (`season_windows`); the frontend checks the same rule against
+- **Windows in the files** (F6.3): every file a page judges by its own windows
+  carries them as `unsettled` while its season is live, and no past season's
+  file does (its bytes and year epoch stay put). The season windows
+  (`season_windows`, every event of the season) are in each live season's
+  `team_years/{year}` and top-100 file, the current season's season parts and
+  both home files; each trailing `team/{n}/{year}` holds the windows of the
+  team's own events (offseason EPA is sandboxed per event, so a team that plays
+  no more events is settled while others still play); each live season's
+  `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
+  from, every event but offseason ones. A page reads a live season's file without
+  them as missing, and `check_prepared.py` fails on one. A file published by
+  code older than its windows gets them at the next publish of its season: `make
+  reprocess-year YEAR=<trailing year>` (a full trailing cycle) or `make
+  reprocess-curr-year`. The frontend checks the window rule against
   `tests/data/freshness_vectors.json`. Each season part also carries
   `event_windows`, the window (`event_window`) of every event its rows name, so the
   current-season team page reads each event by one request with no probe.

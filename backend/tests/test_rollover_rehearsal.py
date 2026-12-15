@@ -409,8 +409,10 @@ def season_wide_file(bucket: FakeBucket, path: str) -> Dict[str, Any]:
 def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch):
     """F6.3: while a season is live, its season list, its top-100 file, its
     season parts (current season) and the home files carry the season
-    windows as ``unsettled``, so a page can tell fresh from settled; a past
-    season's files carry none (their bytes, and the year epoch, stay put)."""
+    windows as ``unsettled``, each trailing team-year file the windows of the
+    team's own events and each Noteworthy file those of the events it is drawn
+    from, so a page can tell fresh from settled; a past season's files carry
+    none (their bytes, and the year epoch, stay put)."""
     bucket = rig
     # Sun 2026-11-01: 2027 is current, 2026 the trailing season, 2025 past.
     at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
@@ -426,19 +428,25 @@ def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch
     live = [f"team_years/{y}" for y in (2027, 2026)]
     live += [f"team_years/{y}.limit=100.metric=epa" for y in (2027, 2026)]
     live += [f"team_years/2027.part={s}" for s in DECLARED["team_part_starts"]]
+    # Every fixture team plays both events, so its own events' windows are the season's.
+    live += [f"team/{t.team}/2026" for t in TEAMS]
     for path in live:
-        year = int(path[len("team_years/") :][:4])
+        year = year_from_path(path)
         assert season_wide_file(bucket, path).get("unsettled") == windows_of(year), path
     for path in ("home/listing", "home/live"):
         assert season_wide_file(bucket, path)["unsettled"] == windows_of(2027), path
-    past = json.loads(
-        zlib.decompress(
-            bucket.objects[
-                f"hist/{effective_hist_epoch(Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT])), 2025)}/team_years/2025"
-            ]
-        )
+    # Noteworthy is drawn from every event but offseason ones: the regional's window.
+    for year in (2027, 2026):
+        casj = season_source(year)[2][f"{year}casj"]
+        assert season_wide_file(bucket, f"noteworthy_matches/{year}")["unsettled"] == [
+            list(event_window(casj.start_date, casj.end_date))
+        ]
+    epoch = effective_hist_epoch(
+        Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT])), 2025
     )
-    assert "unsettled" not in past
+    for path in ("team_years/2025", "team/254/2025", "noteworthy_matches/2025"):
+        past = json.loads(zlib.decompress(bucket.objects[f"hist/{epoch}/{path}"]))
+        assert "unsettled" not in past, path
 
 
 def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):

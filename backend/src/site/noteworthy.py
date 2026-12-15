@@ -9,11 +9,14 @@ matches of the year at events other than offseason events, top 30 per
 board, ties by match time. Scores are ``*_no_foul`` from 2016 (``*_score``
 before), the losing score is always ``*_score``, and a missing value sorts
 last (DuckDB's ``greatest``/``least`` skip NULLs; ``+`` with a NULL is NULL).
+A live season's file also carries ``unsettled``, the windows of the events the
+boards are drawn from (``render_noteworthy(live=True)``).
 """
 
 from typing import Any, Callable, Dict, List, Optional
 
 from src.db.models import Match
+from src.site.freshness import season_windows
 from src.types.enums import EventType, MatchStatus
 
 TOP = 30
@@ -72,10 +75,19 @@ def noteworthy_matches(objs: Any) -> Dict[str, List[Match]]:
     return out
 
 
-def render_noteworthy(objs: Any) -> Dict[str, List[dict]]:
+def render_noteworthy(objs: Any, live: bool = False) -> Dict[str, Any]:
     """``noteworthy_matches/{year}``'s payload: today's keys, Match.to_dict
-    rows."""
-    return {board: [m.to_dict() for m in ms] for board, ms in noteworthy_matches(objs).items()}
+    rows. ``live`` (the current season, and the trailing season while it is
+    live): the windows of the events the boards are drawn from, every event
+    but offseason ones, as ``unsettled`` (F6.3), so a page reads the file
+    fresh only while one of them is open. A past season's file carries none."""
+    out: Dict[str, Any] = {
+        board: [m.to_dict() for m in ms] for board, ms in noteworthy_matches(objs).items()
+    }
+    if live:
+        drawn_from = [e for e in objs[2].values() if e.type != EventType.OFFSEASON]
+        out["unsettled"] = season_windows(drawn_from)
+    return out
 
 
 # The current season's four Upcoming files, ``upcoming_matches.limit=20.

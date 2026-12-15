@@ -600,7 +600,7 @@ def write_objs(
 
     # noteworthy_matches/{year} and the four Upcoming files, from the
     # cycle's own objects (F1.8): no read that can fail.
-    out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs))
+    out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs, live=True))
     upcoming_paths = {
         m: f"upcoming_matches.limit={UPCOMING_LIMIT}.metric={m}"
         for m in ("predicted_time", "max_epa", "sum_epa", "diff_epa")
@@ -904,9 +904,14 @@ def render_site_blobs(
                                                objects, not DuckDB)
 
     ``live`` (the trailing publish, while the trailing season is a live
-    season): the season list and its top-100 file carry the season windows
-    as ``unsettled`` (F6.3), as the current season's do. A past season's
-    files carry none, so their bytes, and its year epoch, do not move.
+    season): every file a page judges by its windows carries them as
+    ``unsettled`` (F6.3): the season list and its top-100 file the season
+    windows, as the current season's do; each ``team/{num}/{year}`` the
+    windows of the team's own events (offseason EPA is sandboxed per event,
+    so nothing else changes a team's season file, and a team that plays no
+    more events is settled while others still play); the Noteworthy file
+    those of the events it is drawn from. A past season's files carry none,
+    so their bytes, and its year epoch, do not move.
 
     ``out`` (the trailing publish): files are built through it, so one that
     cannot be built keeps its last copy (F1.9); without it a builder that
@@ -956,7 +961,7 @@ def render_site_blobs(
         ([f"events/{year}"], lambda: {f"events/{year}": _read_events(year_obj, events)}),
         (
             [f"noteworthy_matches/{year}"],
-            lambda: {f"noteworthy_matches/{year}": render_noteworthy(objs)},
+            lambda: {f"noteworthy_matches/{year}": render_noteworthy(objs, live=live)},
         ),
     ]
     for event in events:
@@ -974,6 +979,17 @@ def render_site_blobs(
                 },
             )
         )
+    events_by_key = {e.key: e for e in events}
+
+    def team_year_file(ty: Any, team_obj: Team) -> Dict[str, Any]:
+        own_events = team_events_by_team.get(ty.team, [])
+        page = _read_team_year(
+            year_obj, team_obj, ty, own_events, matches_by_team.get(ty.team, [])
+        )
+        if live:
+            page["unsettled"] = season_windows([events_by_key[te.event] for te in own_events])
+        return page
+
     for ty in team_years:
         team_obj = teams_by_num.get(ty.team)
         if team_obj is None:
@@ -983,13 +999,7 @@ def render_site_blobs(
             (
                 [path],
                 lambda path=path, ty=ty, team_obj=team_obj: {
-                    path: _read_team_year(
-                        year_obj,
-                        team_obj,
-                        ty,
-                        team_events_by_team.get(ty.team, []),
-                        matches_by_team.get(ty.team, []),
-                    )
+                    path: team_year_file(ty, team_obj)
                 },
             )
         )
