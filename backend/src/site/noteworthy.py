@@ -13,11 +13,12 @@ A live season's file also carries ``unsettled``, the windows of the events the
 boards are drawn from (``render_noteworthy(live=True)``).
 """
 
-from typing import Any, Callable, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from src.db.models import Match
 from src.site.freshness import season_windows
-from src.types.enums import EventType, MatchStatus
+from src.types.enums import EventStatus, EventType, MatchStatus
 
 TOP = 30
 
@@ -115,27 +116,83 @@ def _upcoming_value(m: Match, metric: str) -> Optional[float]:
     return None if red is None or blue is None else abs(red - blue)
 
 
-def render_upcoming(objs: Any, now_s: float) -> Dict[str, List[dict]]:
+def _upcoming_value_of(row: Dict[str, Any], metric: str) -> Optional[float]:
+    """``_upcoming_value`` of a published ``Match.to_dict`` row."""
+    red, blue = row["pred"]["red_score"], row["pred"]["blue_score"]
+    if metric == "predicted_time":
+        return row["predicted_time"]
+    if metric == "max_epa":
+        return _greatest(red, blue)
+    if metric == "sum_epa":
+        return _sum(red, blue)
+    return None if red is None or blue is None else abs(red - blue)
+
+
+def upcoming_events(events: List[Dict[str, Any]], now_s: float) -> List[str]:
+    """The keys of a published events list (``events/{year}``'s rows) whose
+    matches can be in an Upcoming file at ``now_s``: an event not yet
+    completed that starts no later than the day after the files' span ends.
+    A completed event has no match left to play."""
+    last = datetime.fromtimestamp(now_s + UPCOMING_SPAN_S + 86400, tz=timezone.utc).date()
+    return [
+        e["key"]
+        for e in events
+        if e["status"] in (EventStatus.UPCOMING.value, EventStatus.ONGOING.value)
+        and isinstance(e["start_date"], str)
+        and e["start_date"] <= last.isoformat()
+    ]
+
+
+def render_upcoming(
+    objs: Any, now_s: float, others: Sequence[Tuple[Dict[str, Any], str]] = ()
+) -> Dict[str, List[dict]]:
     """Each Upcoming file's payload by metric: ``{"match", "event_name"}``
-    rows, as the site route answered."""
+    rows, as the site route answered. ``others``: the other live season's
+    matches, as its published event files hold them, with their event's
+    name (leftover 5.2: while the trailing season is live, its events being
+    played belong in the same files); both seasons' matches are ranked
+    together by the same rule."""
     events = objs[2]
     start = int(now_s) - UPCOMING_FROM_S
-    pool = [
-        m
+
+    def in_span(status: Any, predicted: Optional[float]) -> bool:
+        return (
+            status == MatchStatus.UPCOMING.value
+            and predicted is not None
+            and start < predicted < start + UPCOMING_SPAN_S
+        )
+
+    # (value of each metric, match time, the row): own Match objects are
+    # turned into rows only once chosen.
+    pool: List[Tuple[Callable[[str], Optional[float]], int, Callable[[], dict]]] = [
+        (
+            lambda metric, m=m: _upcoming_value(m, metric),
+            m.time,
+            lambda m=m: {"match": m.to_dict(), "event_name": events[m.event].name},
+        )
         for m in objs[4].values()
-        if m.status == MatchStatus.UPCOMING
-        and m.predicted_time is not None
-        and start < m.predicted_time < start + UPCOMING_SPAN_S
-        and m.event in events
+        if in_span(_enum_value(m.status), m.predicted_time) and m.event in events
+    ]
+    pool += [
+        (
+            lambda metric, row=row: _upcoming_value_of(row, metric),
+            row["time"],
+            lambda row=row, name=name: {"match": row, "event_name": name},
+        )
+        for row, name in others
+        if in_span(row["status"], row["predicted_time"])
     ]
     out: Dict[str, List[dict]] = {}
     for metric in UPCOMING_METRICS:
         highest_first = metric in ("max_epa", "sum_epa")
 
-        def key(m: Match, metric: str = metric, highest_first: bool = highest_first) -> Any:
-            v = _upcoming_value(m, metric)
-            return (v is None, -(v or 0) if highest_first else (v or 0), m.time)
+        def key(c: Any, metric: str = metric, highest_first: bool = highest_first) -> Any:
+            v = c[0](metric)
+            return (v is None, -(v or 0) if highest_first else (v or 0), c[1])
 
-        rows = sorted(pool, key=key)[:UPCOMING_LIMIT]
-        out[metric] = [{"match": m.to_dict(), "event_name": events[m.event].name} for m in rows]
+        out[metric] = [c[2]() for c in sorted(pool, key=key)[:UPCOMING_LIMIT]]
     return out
+
+
+def _enum_value(value: Any) -> Any:
+    return getattr(value, "value", value)

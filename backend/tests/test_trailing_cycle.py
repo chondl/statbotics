@@ -577,6 +577,7 @@ def test_close_not_needed_when_done(pipe, bucket):
 def assert_retired(bucket, rendered_paths) -> Manifest:
     m = stored(bucket)
     assert m.trailing_year is None
+    assert m.trailing_windows == {}
     assert [
         k for k in m.blobs
         if tp.year_from_path(k) == Y and not k.startswith("parquet/")
@@ -594,6 +595,8 @@ def test_close_retires_year(pipe, bucket, monkeypatch, capsys):
     # Stale hist blobs from before the trailing window (the incident).
     bucket.put(historical_key(HIST_EPOCH, f"events/{Y}"), b"stale")
     bootstrap_open(monkeypatch)
+    # An event still unsettled at the last trailing publish (leftover 5.2).
+    storage.update_manifest(lambda m: setattr(m, "trailing_windows", {f"{Y}cc": [1, 2]}))
     pipe.source = make_source(casj_score=150)
     pipe.tba_calls.clear()
     pipe.load_teams_calls.clear()

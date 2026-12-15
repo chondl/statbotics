@@ -862,6 +862,7 @@ def _close_trailing_year_held() -> Dict[str, Any]:
 
         def clear(m: Any) -> None:
             m.trailing_year = None
+            m.trailing_windows = {}
             # The past-year render above built every file of the season (a
             # builder that raises stops it), and none is built again: the
             # season's paths leave the index's render_failed list.

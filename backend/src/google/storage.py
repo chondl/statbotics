@@ -15,6 +15,7 @@ from google.cloud import storage
 from src import failures, settings
 from src.constants import HIST_EPOCH
 from src.failures import figures
+from src.data import trailing
 from src.data.backend import get_events as get_events_db
 from src.data.backend import get_team_years as get_team_years_db
 from src.data.utils import nan_safe_eq, objs_type
@@ -34,7 +35,12 @@ from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_st
 from src.site.event import _read_all_events, _read_event, _read_events
 from src.site.freshness import event_window, season_windows
 from src.types.enums import EventType
-from src.site.noteworthy import UPCOMING_LIMIT, render_noteworthy, render_upcoming
+from src.site.noteworthy import (
+    UPCOMING_LIMIT,
+    render_noteworthy,
+    render_upcoming,
+    upcoming_events,
+)
 from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
 
@@ -467,6 +473,55 @@ class Rendered:
             failures.current().clear("render-failed", subject_of(path))
 
 
+UPCOMING_PATHS = {
+    m: f"upcoming_matches.limit={UPCOMING_LIMIT}.metric={m}"
+    for m in ("predicted_time", "max_epa", "sum_epa", "diff_epa")
+}
+
+
+def _read_published(prev: Manifest, logical: str) -> Any:
+    """A prepared file as the index names it; a read that fails is recorded
+    (``read-failed``) and stops the publish (F1.1)."""
+    try:
+        return orjson.loads(zlib.decompress(_bucket().blob(prev.blobs[logical]).download_as_bytes()))
+    except Exception:
+        record("read-failed", logical)
+        raise
+
+
+def other_season_upcoming(
+    prev: Optional[Manifest], year: Optional[int], now_s: float
+) -> List[Tuple[Dict[str, Any], str]]:
+    """The upcoming matches of the other live season ``year`` (None when it is
+    not live), with their event names, from its published files: its events
+    list, then the event file of each event whose matches can be in an
+    Upcoming file (``upcoming_events``). A week with no such event reads
+    only the events list. A season with no events list published yet has no
+    match to add."""
+    if year is None or prev is None or f"events/{year}" not in prev.blobs:
+        return []
+    events = _read_published(prev, f"events/{year}")["events"]
+    out: List[Tuple[Dict[str, Any], str]] = []
+    for key in upcoming_events(events, now_s):
+        page = _read_published(prev, f"event/{key}")
+        out += [(m, page["event"]["name"]) for m in page["matches"]]
+    return out
+
+
+def upcoming_files(
+    objs: objs_type, prev: Optional[Manifest], other_year: Optional[int]
+) -> Tuple[List[str], Callable[[], Dict[str, Any]]]:
+    """The four Upcoming files' paths and builder: this season's upcoming
+    matches with those of ``other_year``, the other live season (leftover
+    5.2). The other season's files are read here, before building, so a
+    failed read stops the publish rather than keeping the files' last copy."""
+    now_s = time.time()
+    others = other_season_upcoming(prev, other_year, now_s)
+    return list(UPCOMING_PATHS.values()), lambda: {
+        UPCOMING_PATHS[m]: rows for m, rows in render_upcoming(objs, now_s, others).items()
+    }
+
+
 def _read_prev_manifest() -> Optional[Manifest]:
     """The live manifest a publish plans from; a read that fails is
     recorded and stops the publish: the event and team gates would
@@ -600,17 +655,14 @@ def write_objs(
             )
 
     # noteworthy_matches/{year} and the four Upcoming files, from the
-    # cycle's own objects (F1.8): no read that can fail.
+    # cycle's own objects (F1.8): no read of the API's tables. While the
+    # trailing season is live, the Upcoming files also hold its matches,
+    # read from its published files (leftover 5.2).
     out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs, live=True))
-    upcoming_paths = {
-        m: f"upcoming_matches.limit={UPCOMING_LIMIT}.metric={m}"
-        for m in ("predicted_time", "max_epa", "sum_epa", "diff_epa")
-    }
     out.many(
-        list(upcoming_paths.values()),
-        lambda: {
-            upcoming_paths[m]: rows for m, rows in render_upcoming(objs, time.time()).items()
-        },
+        *upcoming_files(
+            objs, prev, trailing.trailing_year() if trailing.trailing_window_open() else None
+        )
     )
 
     cycle = datetime.now(timezone.utc).isoformat()
