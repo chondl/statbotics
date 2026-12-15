@@ -5,8 +5,10 @@ missing or failing, and that neither the audit nor the design decided. Each was 
 before this build. The failing ship leaves every one of them working exactly as it does in
 production today; none is a designed degradation until the owner decides. The nine sites in
 `frontend/src/api` are on the allowed-fallbacks list
-(`backend/tests/data/allowed_fallbacks.json`) as `unfixed`, with `"awaiting": "the owner's
-decision"` and a one-line `condition`; the other six are not shapes the fallback guards flag,
+(`backend/tests/data/allowed_fallbacks.json`) as `unfixed`, with a one-line `condition` and
+an `awaiting` that names the item's section of this document
+(`docs/superpowers/plans/2026-12-15-no-fallbacks/undecided-degradations.md#1-a-prefetch-that-fails-on-the-network`
+and so on), which the Python guard checks against its headings; the other six are not shapes the fallback guards flag,
 so they are on no list and are recorded only here.
 
 For each item there are two options:
