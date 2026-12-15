@@ -236,6 +236,14 @@ _run_clock: Callable[[], float] = time.monotonic
 # it to a new list per test.
 OBSERVED: Optional[List[Tuple[str, str, Optional[str], Optional[str]]]] = None
 
+# Called with the run at every run's entry, joined runs excepted, whatever
+# its source. The reader of TBA registers one (src/tba/main.py): a settled
+# path's ``tba-gone`` clears at the next run of any source.
+OPEN_HOOKS: List[Callable[["Run"], None]] = []
+# Failures this process has cleared from every source's record with
+# ``once=True`` (``Run.clear_everywhere``): not read for again.
+_CLEARED_ELSEWHERE: Set[Tuple[str, Optional[str]]] = set()
+
 
 def _observe(source: str, call: str, kind: Optional[str], subject: Optional[str]) -> None:
     if OBSERVED is not None:
@@ -551,6 +559,8 @@ class Run:
         self.failures: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
         self.notes: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
         self.cleared: Set[Tuple[str, Optional[str]]] = set()
+        self.cleared_elsewhere: Set[Tuple[str, Optional[str]]] = set()
+        self._once_elsewhere: Set[Tuple[str, Optional[str]]] = set()
         self.change_seen: Dict[str, str] = {}
         self._stored: Optional[Set[Tuple[str, Optional[str]]]] = None
         self._sent: Set[Tuple[str, Optional[str]]] = set()
@@ -696,6 +706,7 @@ class Run:
         _observe(self.source, "fail", kind, subject)
         self._add(self.failures, kind, subject)
         self.cleared.discard((kind, subject))
+        self.cleared_elsewhere.discard((kind, subject))
         self.failed = True
         if kind not in NOT_THE_SEASON:
             self.season_failed = True
@@ -810,6 +821,43 @@ class Run:
         self.notes.pop((kind, subject), None)
         self.cleared.add((kind, subject))
 
+    def clear_everywhere(self, kind: str, subject: Optional[str] = None, *, once: bool = False) -> None:
+        """Clear a failure in this run and, after its end write, in every
+        other source's record that holds it: for a failure about the world,
+        not the source (``tba-gone``: TBA answers the path again, or a
+        person settled it), which a source that no longer reads its subject
+        could never clear. ``once``: this process clears it elsewhere once
+        (a failure no run records any more, such as a settled path's)."""
+        self.clear(kind, subject)
+        key = (kind, subject)
+        if not (once and key in _CLEARED_ELSEWHERE):
+            self.cleared_elsewhere.add(key)
+            if once:
+                self._once_elsewhere.add(key)
+
+    def _write_elsewhere(self) -> None:
+        """Remove the failures cleared everywhere from every other source's
+        record, written only where one is held (a read of each record, no
+        read at all when the run cleared none)."""
+        gone = set(self.cleared_elsewhere)
+        if not gone:
+            return
+        for name in sorted(SOURCES):
+            if name == self.source:
+                continue
+
+            def apply(current: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+                if current is None:
+                    return None
+                kept = [e for e in current["failures"] if (e["kind"], e["subject"]) not in gone]
+                if len(kept) == len(current["failures"]):
+                    return None
+                current["failures"] = kept
+                return current
+
+            _write(_key(name), lambda raw, name=name: _parse_record(raw, name), apply)
+        _CLEARED_ELSEWHERE.update(self._once_elsewhere)
+
     def _escaped_subject(self) -> Optional[str]:
         return None if self.season is None else str(self.season)
 
@@ -896,6 +944,7 @@ _local = threading.local()
 def reset_for_tests() -> None:
     with _pace_lock:
         _last_put.clear()
+    _CLEARED_ELSEWHERE.clear()
 
 
 @contextmanager
@@ -911,6 +960,8 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         yield outer
         return
     r = Run(source, long, season)
+    for hook in OPEN_HOOKS:
+        hook(r)
     _emit(r._start_line, flush=long)
     stopped_by: Optional[BaseException] = None
     try:
@@ -926,6 +977,7 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
                 r._close(exc)
                 r._send_held()
                 r._write_end(normal=False)
+                r._write_elsewhere()
             except Exception as record_error:
                 # The record could not be read or written. The run's own error
                 # stays the one raised, reported under the route cap unless
@@ -948,6 +1000,7 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         _unwritable_on_error(lambda: r._close(None))
         r._send_held()
         _unwritable_on_error(lambda: r._write_end(normal=True))
+        _unwritable_on_error(r._write_elsewhere)
     except BaseException as e:
         stopped_by = e
         raise

@@ -569,21 +569,26 @@ path is asked again at its next read. A 404 for a path the mirror holds (its
 stored answer exists: TBA deleted or renamed an event, say) keeps the stored
 answer and everything published from it, and is the failure `tba-gone`
 naming the path, in the record of the source that met it (the sweep for a
-past season, a cycle or the team refresh for a live one). It is one Sentry
+past season, the tick, a cycle or the team refresh for a live one). It is one Sentry
 error, then a log line at every later read, and the failure check answers
 503 (`failed`, with `tba-gone` and the path) for as long as it stands; it
 does not make its season fail, so the sweep's other failures for that
-season clear as usual. It clears in one of two ways:
+season clear as usual. It clears from every source's record, whichever
+source recorded it, in one of two ways:
 
-- TBA answers the path again (data or a 304) at that source's next read of
-  it: the sweep's next visit of the season, a cycle's next read.
+- TBA answers the path again (data or a 304) to any source that reads it:
+  the sweep's next visit of the season, a cycle's or the tick's next read.
+  A path no source asks any more (the tick stops probing a completed event,
+  a trailing cycle reads nothing once the trailing window has closed, until
+  the sweep visits that season) waits for the sweep's visit of its season;
+  for a current-season path that is after the season has left the trailing
+  window, so settle it instead.
 - A person settles it: add `{"path": …, "decided": "YYYY-MM-DD", "why": …}`
   to `backend/src/tba/settled_paths.json` in a pull request and ship it.
   From then on the sweep no longer asks the path, a 404 for it is no
-  failure, and its stored answer stays published; the sweep's next run (any
-  season) clears it from the sweep's record, and a cycle's next read of the
-  path clears it from the cycle's record. Removing the event from the site
-  instead is a separate change, not made by settling.
+  failure, and its stored answer stays published; the first run of any
+  source after the ship clears it from every source's record. Removing the
+  event from the site instead is a separate change, not made by settling.
 
 A first 404 for something never held (an event with no alliances yet) is an
 ordinary "no such thing".
