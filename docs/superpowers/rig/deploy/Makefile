@@ -373,6 +373,43 @@ reprocess-year: require-YEAR ## Reprocess ONE historical year end-to-end, then c
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
 	$(GC) run jobs execute $(JOB_NAME) --region $(REGION) --wait
 
+# Record files of past seasons as a Cloud Run job: YEAR=<season> runs
+# src.site.records_publish.fill_season(<season>) (its five record files and its
+# summary state/records/<season>); YEAR=all runs fill_seasons() (every season
+# but the current one, then the marker state/records_all_time_started and the
+# All time pair records/all/{teams,teams_full}). Both run inside
+# failures.run("job-reprocess", long=True), read the season tables from the
+# stored Parquet named by manifest.json, and recompute nothing.
+#
+# No pause: the fill takes no pipeline lock and writes neither manifest.json,
+# manifest.bin nor any year epoch; it writes only fixed-address record files
+# (site_store.put_fixed, skipped when unchanged) and its own state objects.
+# So the scheduled jobs keep running and the failure check sees no pause
+# window. The one overlap: a daily sweep that recomputes a past season after
+# the fill has read that season's tables and before it writes, whose record
+# files the fill then overwrites from the older tables; the trailing season's
+# next cycle rewrites its own, a past season's wait for its next recompute
+# (or `make fill-records YEAR=<season>` again).
+FILL_JOB_NAME = statbotics-fill-records-$(YEAR)
+FILL_DRIVER = import src.db.models, src.site.records_publish as rp; $(if $(filter all,$(YEAR)),rp.fill_seasons(),rp.fill_season($(YEAR))); print('FILL_RECORDS_$(YEAR)_COMPLETE')
+
+.PHONY: fill-records
+fill-records: require-YEAR ## Write past seasons' record files from the stored tables, as a Cloud Run job. Usage: make fill-records YEAR=2019 | YEAR=all
+	@set -e; \
+	case "$(YEAR)" in all|[12][0-9][0-9][0-9]) ;; *) echo "ERROR: YEAR must be a season (e.g. 2019) or all, not '$(YEAR)'" >&2; exit 1;; esac; \
+	$(REQUIRE_JOB_SETTINGS); \
+	echo "Filling record files for $(YEAR) as a Cloud Run job..."; \
+	if $(GC) run jobs describe $(FILL_JOB_NAME) --region $(REGION) >/dev/null 2>&1; then \
+	  $(GC) run jobs delete $(FILL_JOB_NAME) --region $(REGION) --quiet; \
+	fi; \
+	$(GC) run jobs create $(FILL_JOB_NAME) \
+	  --image $(IMAGE_API) --region $(REGION) \
+	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" \
+	  --set-secrets "$(JOB_SECRETS)" \
+	  --command python --args "^@@@^-c@@@$(FILL_DRIVER)" \
+	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
+	$(GC) run jobs execute $(FILL_JOB_NAME) --region $(REGION) --wait
+
 # --------------------------------- SCHEDULER ---------------------------------
 # The five Cloud Scheduler jobs are the sources table's (sources.json): name,
 # schedule, route, each on the server's run.app address, deadline 1800 s, no
