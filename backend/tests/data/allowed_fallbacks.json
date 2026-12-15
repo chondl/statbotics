@@ -12,6 +12,7 @@
 {"status": "baseline", "file": "backend/src/data/router.py", "function": "_schedule_chain", "snippet": "except Exception as e:", "kind": "handler"},
 {"status": "baseline", "file": "backend/src/data/router.py", "function": "_schedule_trailing", "snippet": "except Exception as e:", "kind": "handler"},
 {"status": "baseline", "file": "backend/src/data/router.py", "function": "_stamp_home_checked", "snippet": "except Exception as e:", "kind": "handler"},
+{"status": "kept", "file": "backend/src/data/router.py", "function": "update_curr_year_site_endpoint", "snippet": "except failures.RecordUnwritable as e:", "kind": "handler", "condition": "the tick's record write fails after its probes ran (a run whose record write fails fails)", "visible": "the tick answers 500 and turns late in the failure check; the traceback is in the server's log; the cycle a probe scheduled still starts", "test": "backend/tests/test_route_failures.py::test_a_tick_whose_record_write_fails_answers_5xx_and_still_starts_its_cycle", "decided_in": "docs/superpowers/specs/2026-12-11-no-fallbacks-design-requirements.md#how-failures-are-seen"},
 {"status": "baseline", "file": "backend/src/data/sweep.py", "function": "_revalidate_tba_held", "snippet": "except Exception:", "kind": "handler"},
 {"status": "baseline", "file": "backend/src/data/sweep.py", "function": "_revalidate_tba_held", "snippet": "except Exception:", "kind": "handler"},
 {"status": "baseline", "file": "backend/src/db_duckdb/main.py", "function": "_sync", "snippet": "except Exception:", "kind": "handler"},

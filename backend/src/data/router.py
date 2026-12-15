@@ -393,12 +393,24 @@ def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: boo
     # the tick's run; the next tick runs.
     if PIPELINE_LOCK.locked():
         return dict(GATE_BUSY)
-    with failures.run("tick") as run:
-        result = _gate(background_tasks, force)
+    # Raising would drop the background tasks (Starlette runs them only after
+    # a response is sent), so a failed tick answers 500 with them attached:
+    # the cycle a probe scheduled must not wait for the next probe behind one
+    # probe's failure or the record's.
+    result: Dict[str, Any] = {}
+    try:
+        with failures.run("tick") as run:
+            result = _gate(background_tasks, force)
+    except failures.RecordUnwritable as e:
+        # The tick's end write failed: the tick fails (it answers 500 and
+        # turns late in the failure check); its traceback is in the log.
+        traceback.print_exc()
+        return JSONResponse(
+            status_code=500,
+            content={**result, "status": "error", "error": type(e).__name__},
+            background=background_tasks,
+        )
     if run.failed:
-        # Raising would drop the background tasks (Starlette runs them only
-        # after a response is sent), so answer 500 with them attached: the
-        # gate's other halves must not starve behind one probe's failure.
         return JSONResponse(
             status_code=500, content={**result, "status": "error"}, background=background_tasks
         )

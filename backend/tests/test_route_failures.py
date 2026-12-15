@@ -104,6 +104,25 @@ def test_a_tick_whose_gate_probe_or_sync_failed_answers_5xx(
     assert fails(failures_seen, "tick") == [("live-copy-behind", "live")]
 
 
+def test_a_tick_whose_record_write_fails_answers_5xx_and_still_starts_its_cycle(
+    client, quiet_gate, monkeypatch, private
+):
+    """Seeing-ship review, finding 7: the tick's end write raising
+    RecordUnwritable left the route before its background tasks ran, so the
+    cycle it had scheduled was dropped until the next probe."""
+    sent = []
+    monkeypatch.setattr(dr.requests, "get", lambda url, **kw: sent.append(url))
+    monkeypatch.setattr(dr, "check_year_partial_tba", lambda y, e, t: True)
+
+    def refuse(key):
+        raise ConnectionError("the private bucket is down")
+
+    private.before_put.append(refuse)
+    resp = client.get("/v3/site/update_curr_year")
+    assert resp.status_code == 500 and resp.json()["status"] == "error"
+    assert [u for u in sent if u.endswith("/v3/data/update_curr_year")]
+
+
 # ---------------------------------------------------------------- the sweep
 
 
