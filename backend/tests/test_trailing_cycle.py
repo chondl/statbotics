@@ -587,6 +587,43 @@ def test_close_retires_year(pipe, bucket, monkeypatch, capsys):
     assert data_main.close_trailing_year()["status"] == "not_needed"
 
 
+def test_close_drops_the_season_s_render_failed_paths_and_clears_their_failures(
+    pipe, bucket, monkeypatch, failures_seen
+):
+    """Failing-ship review, finding 5: no file of a closed season is built
+    again, so its entries leave the index's render_failed list and their
+    failures clear; another season's entry stays."""
+    bootstrap_open(monkeypatch)
+    other = f"event/{Y + 1}casj"
+
+    def listed(m):
+        m.render_failed = sorted([f"event/{Y}casj", f"team/254/{Y}", other])
+
+    storage.update_manifest(listed)
+    data_main.close_trailing_year()
+    assert stored(bucket).render_failed == [other]
+    cleared = {s for src, w, k, s in failures_seen if w == "clear" and k == "render-failed"}
+    assert cleared == {f"event/{Y}casj", f"team/254/{Y}"}
+
+
+def test_close_records_a_failed_index_read_as_read_failed_and_writes_nothing(
+    pipe, bucket, monkeypatch, failures_seen
+):
+    """Failing-ship review, finding 6: the index read of window close
+    records read-failed naming the index, like every other publish path."""
+    seed(bucket, Manifest(hist_epoch=HIST_EPOCH, trailing_year=Y))
+    bucket.uploads.clear()
+
+    def unreadable(bucket=None):
+        raise storage.ManifestReadError("boom")
+
+    monkeypatch.setattr(storage, "read_manifest", unreadable)
+    with pytest.raises(storage.ManifestReadError):
+        data_main.close_trailing_year()
+    assert ("cycle-trailing", "fail", "read-failed", "manifest") in failures_seen
+    assert bucket.uploads == [] and pipe.tba_calls == []
+
+
 def test_close_chains_when_team_years_change(pipe, bucket, monkeypatch):
     seed(bucket, Manifest(hist_epoch=HIST_EPOCH))
     bootstrap_open(monkeypatch)

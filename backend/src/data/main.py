@@ -33,9 +33,9 @@ from src.data.wins import winrate
 from src.db.models import Team, TeamYear
 from src.google.parquet import build_parquet_uploads, write_parquet
 from src.google.snapshot import Absent, Loaded, Unreadable, read_snapshot, write_snapshot
-from src.google.store_calls import read_tables
+from src.google.store_calls import read_tables, subject_of
 from src.google.storage import publish_team_artifacts, render_site_blobs
-from src.google.storage import read_manifest, update_manifest
+from src.google.storage import _read_prev_manifest, update_manifest
 from src.google.storage import write_objs as write_objs_storage
 from src.google.trailing_publish import (
     chain_pending_now,
@@ -819,8 +819,9 @@ def _close_trailing_year_held() -> Dict[str, Any]:
         print(f"TRAILING {year} CLOSE not_needed secs={_secs(start)}")
         return {"status": "not_needed", "year": year, "reason": "gcs-disabled"}
 
-    # A ManifestReadError propagates: without the manifest, nothing is known.
-    manifest = None if trailing.trailing_window_open() else read_manifest()
+    # A ManifestReadError is recorded (read-failed, manifest) and propagates:
+    # without the manifest, nothing is known.
+    manifest = None if trailing.trailing_window_open() else _read_prev_manifest()
     if not close_would_act(manifest, year):
         print(f"TRAILING {year} CLOSE not_needed secs={_secs(start)}")
         return {"status": "not_needed", "year": year}
@@ -844,10 +845,20 @@ def _close_trailing_year_held() -> Dict[str, Any]:
         teams = load_teams_tba(cache=False)
         process_year(year, False, False, False, teams, create_objs(year), None)
 
+        dropped: Set[str] = set()
+
         def clear(m: Any) -> None:
             m.trailing_year = None
+            # The past-year render above built every file of the season (a
+            # builder that raises stops it), and none is built again: the
+            # season's paths leave the index's render_failed list.
+            gone = {p for p in m.render_failed if year_from_path(p) == year}
+            dropped.update(gone)
+            m.render_failed = sorted(set(m.render_failed) - gone)
 
         chain = update_manifest(clear).chain_pending
+        for path in sorted(dropped):
+            failures.current().clear("render-failed", subject_of(path))
     except Exception as e:
         status.update(state="error", finished=_now_iso(), error=type(e).__name__)
         write_trailing_status(status)
