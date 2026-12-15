@@ -44,8 +44,9 @@ One Sentry log line, level `info`, for each request whose duration is at least t
 ### The threshold
 
 **The setting `API_SLOW_S`, default `1.0` seconds**, read through the tunables of
-`src/settings.py`, so it changes by setting the service's environment variable, without a code
-change. It is meant to move: down to about 0.5 s once the server no longer stalls, so the lines
+`src/settings.py` once at the process's start and set on the service by every ship's roll from
+the rig's `ship.env`, so it changes by a one-line change there and a ship, without a code change
+(see [Settings](#settings)). It is meant to move: down to about 0.5 s once the server no longer stalls, so the lines
 then show the remaining tail.
 
 Why 1 second, from 30 days of requests (per day, all non-pipeline requests, 21,964 a day on
