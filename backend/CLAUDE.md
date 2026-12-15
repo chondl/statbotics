@@ -95,7 +95,13 @@ Never add a `/v3/site` route for a page to read.
   file does (its bytes and year epoch stay put). The season windows
   (`season_windows`, every event of the season) are in each live season's
   `team_years/{year}` and top-100 file, the current season's season parts and
-  both home files; each trailing `team/{n}/{year}` holds the windows of the
+  both home files. Offseason events stay in those windows because they change
+  the files: both embed the season (`year`), whose prediction accuracy
+  (`year.metrics`, `src/data/epa/metrics.py`) counts every completed match and
+  whose EPA percentiles (`year.percentiles`) take every team year, a team seen
+  only offseason included; the current season's rows also name the next event,
+  offseason ones included (`competing`). No team's row changes for the trailing
+  season (`tests/test_offseason_season_files.py`); each trailing `team/{n}/{year}` holds the windows of the
   team's own events (offseason EPA is sandboxed per event, so a team that plays
   no more events is settled while others still play); each live season's
   `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
