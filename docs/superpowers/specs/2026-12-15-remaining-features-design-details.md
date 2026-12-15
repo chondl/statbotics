@@ -255,6 +255,41 @@ later document or pull request mentions a fix and the code was not traced. Paths
 - **R5.7** 5.8 shows the wording in the design. A team number that is not listed at all
   keeps "Team not found".
 
+## 6. Head starts for the next page
+
+Code as built (seen): intent reads (`frontend/src/api/core/intent.ts`,
+`frontend/src/api/intentReads.ts`) cover links to team, event and match pages, with their
+bounds: one per destination per minute, at most 6 requests in flight, none under save-data
+or a 2g connection. What a page reads first is one function per page kind in
+`frontend/src/api/core/pageReads.ts`. `prefetchFile` (`frontend/src/api/core/store.ts`)
+loads a file's bytes into the browser's cache without parsing them; the Teams page uses it
+for the full season. Sizes seen Tue 12-15: `events/2027` 13,237 bytes, `events/2026`
+54,473; `team_years/2027.limit=100.metric=epa` 10,849, 2026's 18,720; `home/listing`
+1,969 and `home/live` 392; `team_to_events` 19,632; `team_years/2027` 407,339.
+
+- **R6.1** The idle set is the design's table. It starts only after the first page's
+  content is drawn and the browser reports an idle moment with no page read in flight,
+  once per visit (per tab), and never under save-data or a 2g connection.
+- **R6.2** A file of the idle set is not parsed or stored a second time by the head start:
+  it uses the byte-only path, and the page that later needs the file reads it by the one
+  read function with its own freshness, as intent reads do. A file the store holds as
+  current is not requested.
+- **R6.3** The list of files a head start asks for, for each header page, comes from the
+  same one function per page kind that the page's own fetcher uses, extended to Home,
+  Teams, Events, Matches and Records. The idle set is a named subset of those lists, kept
+  in one place; no second table of paths.
+- **R6.4** Header links get intent reads under the existing bounds and the existing test
+  that a fetcher decides its reads nowhere else.
+- **R6.5** The reader's place found by the idle set is the one kept for the visit (R3.4).
+- **R6.6** A head start that fails is not a degradation: nothing is shown, and the page
+  that later needs the file reads it itself and shows the status line if that read fails.
+  The failure is reported as any failed read is.
+- **R6.7** Verification: unit tests of which files the idle set and each header link ask
+  for, in each state (follows or none, save-data, file already current); the harness on
+  the second page of a visit before and after (Home to Events, Home to Teams, a team page
+  to Records) and on the first page's time to content, which must not be slower beyond
+  the spread between runs. The build reports the idle set's measured total.
+
 ## New entities and identifiers
 
 The record files are a new family of prepared files under one prefix, `records/`. Like

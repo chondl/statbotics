@@ -6,7 +6,7 @@ it. The build works from one longer file, which you do not need to read:
 
 ## What this work does
 
-Five changes to the mirror (the site at statbotics.popcornpenguins.com):
+Six changes to the mirror (the site at statbotics.popcornpenguins.com):
 
 1. **Robot photo.** A team's season page no longer moves when the robot photo arrives.
 2. **Teams rows.** The Teams page shows 50 teams at first, where it shows 10 as of
@@ -18,7 +18,10 @@ Five changes to the mirror (the site at statbotics.popcornpenguins.com):
 5. **Smaller leftovers.** Nine small faults that the December work's own reports name as
    left open.
 
-Items 1, 2, 3 and 5 are small. Item 4 is larger than all the others together.
+6. **Head starts.** The pages reached from the header open faster on a visitor's second
+   page view, because their small files are downloaded while the visitor reads the first.
+
+Items 1, 2, 3, 5 and 6 are small. Item 4 is larger than all the others together.
 
 Terms used throughout. A **followed team** and a **followed event** are the ones a reader
 marked with the Follow button; the browser keeps them, and followed events are kept for
@@ -58,7 +61,7 @@ changes only its own documents, on its own branch (`spec/remaining-features`) in
 worktree. The build then works under the fallback rule, the allowed-fallbacks list and the
 review question.
 
-The five items can go out in separate deploys, with one order to keep: leftover 5.4
+The six items can go out in separate deploys, with one order to keep: leftover 5.4
 (event coordinates) goes out before or with item 3.
 
 ## 1. Robot photo
@@ -385,6 +388,57 @@ Three of these carry more than their line suggests:
 - *Two limits of intent reads* (no head start for a team link without a season; Safari and
   Firefox ignore the reader's data-saving setting). No visitor sees either as a fault.
 
+## 6. Head starts for the next page
+
+A **head start** is a file downloaded before the page that needs it is opened, so that
+page draws without waiting for it.
+
+**As built.** A visitor who rests on or touches a link to a team, an event or a match gets
+a head start on that page's data. The pages reached from the header (Home, Teams, Events,
+Matches) get none: the first visit to each waits for its file.
+
+**The design.** Two additions.
+
+- **The idle set.** After the first page of a visit has drawn and the browser is idle, the
+  site downloads a few small files of the current season that the header's pages open
+  with. It downloads them once a visit, without unpacking them, so a phone does almost no
+  work; a file the browser already holds and that is still current is not asked for again.
+
+  | File | For | Size, preseason (measured Tue 12-15) | Size in season (2026's files) |
+  |---|---|---|---|
+  | Events file | Events page | 13 KB | 54 KB |
+  | Top-100 teams file | Teams page | 11 KB | 19 KB |
+  | Home page's two files | Home page | 2.4 KB | not measured |
+  | The two requests that find the reader's place | Home page, Events order | 3.4 KB | the same |
+  | Record holders file (item 4) | Records, All records view | about 3 KB, estimate | about 3 KB, estimate |
+  | Each team's events, only for a reader who follows a team | Events order | 20 KB | not measured |
+
+  That is about 33 KB before the season and about 80 KB during it, and 20 KB more for a
+  reader who follows a team.
+- **Head starts from the header.** Resting on or touching a header link (Home, Teams,
+  Events, Matches, Records) starts that page's first files, by the same rule the site
+  uses for team, event and match links. This covers what the idle set leaves out for its
+  size: the full season's team list (407 KB for 2027) and any season other than the
+  current one.
+
+**What it changes elsewhere.** The reader's place is normally known before the Events page
+is opened, so the first Events page of a visit has its "Near you" cards. A reader who
+follows a team no longer waits for the list of each team's events.
+
+**What it costs.** Every visit downloads the idle set, whether or not the visitor opens
+another page. The files are served from Cloudflare's cache, so the cost is the visitor's
+bandwidth and nothing at the mirror's server. A visitor whose browser asks to save data,
+or who is on a very slow connection, gets no head starts, as built.
+
+**What it does not do.** During an event a file downloaded a minute earlier may be out of
+date by the click. The page then checks for a newer copy as it does now, so a head start
+saves the download and not always that check.
+
+**How it is judged.** The page-load harness measures the second page of a visit (Home to
+Events, Home to Teams, a team page to Records) before and after, and the first page's
+time to content, which must not get slower: the idle set starts only after the first
+page's content is drawn.
+
 ## Degradations you are deciding to keep
 
 This design has four degradations:
@@ -435,6 +489,8 @@ in the Records edge table, and "Team 11234 has not played a match yet."
 - **The 15 KB and 150 KB file sizes are estimates, and the other three record files of a
   season (the All records view's, the team boards' and the event and region boards') have
   no estimate.** The build measures each and reports it before step 3 of the rollout.
+- **The idle set's size in season is partly unmeasured**, and how many visitors open a
+  second page is not known, so the share of the idle set that is wasted is not known.
 - **The first page of a visit may have no "Near you" cards** if the events file is already
   in the browser and so is ready before the place lookup answers. The next page of the
   visit has them.
@@ -454,4 +510,5 @@ in the Records edge table, and "Team 11234 has not played a match yet."
 | Header and phone menu | No Records link | Records, between Matches and Misc |
 | Matches page | Upcoming and Noteworthy tabs | Under Choice 1's Move: Upcoming only |
 | The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Under Move: names "a filtered match board on the Records page". Under Choice 3's second option: allows only the picture from the image host, not the request to The Blue Alliance |
+| Head starts | For team, event and match links only | Also the idle set after the first page of a visit, and the header's links |
 | Location tables | Twelve events of 2027 without coordinates | Coordinates for each, from corrections kept in the input of the program that makes the tables |
