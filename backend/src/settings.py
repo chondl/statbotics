@@ -46,6 +46,8 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "PUBLISH_READ_RETRY_S": "5,10,20",
     "SENTRY_ERRORS_PER_DAY": "10",
     "SENTRY_ERRORS_PER_RUN": "20",
+    # Seconds between the progress lines of an open run (the run lines design).
+    "RUN_PROGRESS_S": "60",
 }
 
 LOCAL_DEFAULTS: Dict[str, str] = {

@@ -2,8 +2,11 @@
 
 > **Built since (Tue 12-15):** the stream the owner chose, a log line at the start and at the
 > finish of every pipeline run, ticks included, on the branch `feat/pipeline-run-lines`; it
-> reaches production at the next ship. What each line carries, the leading indicators and the
-> cost as built (about 590 lines and 0.47 MB a day, 0.28% of the 5 GB) are in
+> reaches production at the next ship. The second feedback release (`release/feedback-2`) adds
+> a progress line every minute while a run is open, so a run killed at its limit leaves its
+> figures so far: about 20 to 50 more lines on a quiet day, about 200 on a heavy rebuild day.
+> What each line carries, the leading indicators and the cost as built (about 590 lines and
+> 0.47 MB a day, 0.28% of the 5 GB, before the progress lines) are in
 > [the run lines design](../../specs/2026-12-15-pipeline-run-lines-design.md). This page
 > describes the mirror before that ship.
 
@@ -140,6 +143,7 @@ came to 495,543 bytes), because of the many attributes Cloudflare attaches.
 | Stream | Lines a day | Size a month | Share of 5 GB |
 |---|---|---|---|
 | Pipeline run start and finish, every source, ticks included (**built**: see the note at the top) | about 600 | about 7 MB; 14 MB as built | about 0.13%; 0.28% as built |
+| Progress lines, one a minute while a run is open (**built** in the second feedback release) | 20 to 50; about 200 on a heavy rebuild day | under 2 MB | under 0.04% |
 | Pipeline run start and finish, ticks left out | 10 to 100 | under 1.5 MB | under 0.03% |
 | One line per API request, from the server | 14,000 to 30,000 | 160 to 340 MB | 3% to 7% |
 | The proxy Worker's export as it runs today | 8,700 to 18,500 | 400 to 840 MB | 8% to 17% |

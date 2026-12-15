@@ -565,6 +565,178 @@ def test_a_line_that_cannot_be_built_changes_nothing_the_run_does(
     assert failures.public_record()["job-icon-update"]["last_finished"] == "2026-12-16T03:00:00Z"
 
 
+# --- progress lines -------------------------------------------------------------------
+
+
+class Ticker:
+    """The interval between progress lines, driven by the test: a progress
+    thread waits in ``wait`` until ``tick`` lets one interval pass, and
+    ``tick`` returns once that thread is back waiting (its line sent) or has
+    ended. No test waits a real interval."""
+
+    def __init__(self) -> None:
+        self.cond = threading.Condition()
+        self.allowed = 0
+        self.waits = 0
+        self.seconds = None
+
+    def wait(self, stop, seconds):
+        with self.cond:
+            self.seconds = seconds
+            self.waits += 1
+            self.cond.notify_all()
+            while self.allowed == 0 and not stop.is_set():
+                self.cond.wait(0.005)
+            if stop.is_set():
+                return True
+            self.allowed -= 1
+            return False
+
+    def started(self) -> None:
+        """Returns once a progress thread waits for its first interval."""
+        with self.cond:
+            assert self.cond.wait_for(lambda: self.waits >= 1, HANG_S)
+
+    def tick(self) -> None:
+        with self.cond:
+            before = self.waits
+            self.allowed += 1
+            self.cond.notify_all()
+            assert self.cond.wait_for(lambda: self.waits > before, HANG_S), "no progress line came back"
+
+
+@pytest.fixture
+def ticker(monkeypatch):
+    t = Ticker()
+    monkeypatch.setattr(failures, "_progress_wait", t.wait)
+    return t
+
+
+def test_a_long_run_sends_a_progress_line_each_interval_with_its_figures_so_far(
+    run_lines, clock, ticker
+):
+    with failures.run("cycle-current", long=True) as run:
+        ticker.started()
+        assert ticker.seconds == 60.0, "the interval is the setting RUN_PROGRESS_S"
+        failures.gauge("full", 1)
+        failures.count("files_built", 300)
+        failures.count("files_written", 120)
+        clock.t += 60
+        ticker.tick()
+        failures.count("files_built", 600)
+        failures.count("files_written", 180)
+        run.note("tba-limited", "2027casf")
+        clock.t += 60
+        ticker.tick()
+    events = [line["attributes"]["event"] for line in run_lines]
+    assert events == ["start", "progress", "progress", "finish"]
+    first, second = by_event(run_lines, "progress")
+    assert first["body"] == "cycle-current running for 60 s: full, 120 files written of 300 built"
+    assert second["body"] == "cycle-current running for 120 s: full, 300 files written of 900 built"
+    a = second["attributes"]
+    assert (a["outcome"], a["duration_s"], a["limit_share"], a["files_built"]) == (
+        "running", 120.0, 0.1, 900
+    )
+    assert (a["notes"], a["note_kinds"], a["run"]) == (1, "tba-limited:1", run_lines[0]["attributes"]["run"])
+    # The progress line carries every attribute of the finish line, with its own marker.
+    finish = run_lines[-1]["attributes"]
+    assert set(finish) - set(a) == set()
+    assert first["level"] == "info"
+
+
+def test_a_run_shorter_than_the_interval_sends_no_progress_line(run_lines, clock, ticker):
+    with failures.run("job-team-refresh", long=True):
+        ticker.started()
+        clock.t += 59
+    assert [line["attributes"]["event"] for line in run_lines] == ["start", "finish"]
+
+
+def test_a_run_that_raises_stops_its_progress_and_still_sends_its_finish_line(
+    run_lines, clock, ticker
+):
+    thread = {}
+    with pytest.raises(ConnectionError):
+        with failures.run("job-icon-update", long=True):
+            ticker.started()
+            thread["t"] = next(t for t in threading.enumerate() if t.name == "run-progress-job-icon-update")
+            clock.t += 60
+            ticker.tick()
+            raise ConnectionError("the store is down")
+    thread["t"].join(HANG_S)
+    assert not thread["t"].is_alive(), "the progress thread outlived its run"
+    assert [line["attributes"]["event"] for line in run_lines] == ["start", "progress", "finish"]
+    assert run_lines[-1]["attributes"]["outcome"] == "stopped"
+
+
+def test_a_progress_line_sentry_does_not_take_never_holds_a_run_nor_piles_up_threads(
+    run_lines, clock, ticker, monkeypatch, capsys
+):
+    release = threading.Event()
+    hung = []
+
+    def sender(event):
+        if event["attributes"]["event"] == "progress":
+            hung.append(threading.current_thread().name)
+            release.wait(HANG_S)
+        run_lines.append(event)
+
+    monkeypatch.setattr(sentry, "RUN_LINE_SENDER", sender)
+    try:
+        with failures.run("job-team-refresh", long=True):
+            ticker.started()
+            clock.t += 60
+            with ticker.cond:
+                ticker.allowed += 1
+                ticker.cond.notify_all()
+            # The run goes on and ends while its progress line hangs in the send.
+            deadline = threading.Event()
+            for _ in range(int(HANG_S / 0.005)):
+                if hung:
+                    break
+                deadline.wait(0.005)
+            assert hung
+        before = sentry.DROPS
+        # A second run meanwhile: its progress line is dropped, not a second hung thread.
+        ticker.waits = 0
+        with failures.run("job-icon-update", long=True):
+            ticker.started()
+            clock.t += 60
+            ticker.tick()
+        assert len(hung) == 1
+        assert sentry.DROPS == before + 1
+        assert "not sent: progress line" in capsys.readouterr().out
+        assert [line["attributes"]["event"] for line in run_lines] == ["start", "finish", "start", "finish"]
+    finally:
+        release.set()
+
+
+def test_progress_lines_count_toward_the_day_s_ceiling(run_lines, clock, ticker, monkeypatch):
+    monkeypatch.setattr(sentry, "RUN_LINES_PER_DAY", 3)
+    with failures.run("cycle-current", long=True):
+        ticker.started()
+        for _ in range(3):
+            clock.t += 60
+            ticker.tick()
+    assert [line["attributes"]["event"] for line in run_lines] == ["start", "progress", "progress"]
+    assert sentry.RUN_LINES_HELD == 2
+
+
+def test_figures_read_by_a_progress_line_are_never_half_of_one_change(run_lines, clock, ticker):
+    # The run's thread counts two figures together under the run's lock while
+    # progress lines are built from another thread: each line sees both or neither.
+    with failures.run("cycle-current", long=True) as run:
+        ticker.started()
+        for i in range(200):
+            with run._lock:
+                run.figures["files_built"] = run.figures.get("files_built", 0) + 1
+                run.figures["files_written"] = run.figures.get("files_written", 0) + 1
+            if i % 20 == 0:
+                ticker.tick()
+    for line in by_event(run_lines, "progress"):
+        a = line["attributes"]
+        assert a["files_built"] == a["files_written"]
+
+
 # --- the last line leaves the process -------------------------------------------------
 
 

@@ -570,15 +570,20 @@ class Run:
         self.outcome: Optional[str] = None
         self.closing: Dict[str, Any] = {}
         self.instance_age_s, self.cold = run_lines.started_one()
+        # Held while the run's thread changes its figures, failures or notes,
+        # and while a progress line copies them from its own thread: the copy
+        # is the run as it stood at one moment, never half of one change.
+        self._lock = threading.Lock()
 
     def _add(self, entries: Dict[Tuple[str, Optional[str]], Dict[str, Any]], kind: str, subject: Optional[str]) -> None:
         at = iso(now())
-        e = entries.get((kind, subject))
-        if e is None:
-            entries[(kind, subject)] = {"kind": kind, "subject": subject, "first": at, "last": at, "count": 1}
-        else:
-            e["last"] = at
-            e["count"] += 1
+        with self._lock:
+            e = entries.get((kind, subject))
+            if e is None:
+                entries[(kind, subject)] = {"kind": kind, "subject": subject, "first": at, "last": at, "count": 1}
+            else:
+                e["last"] = at
+                e["count"] += 1
 
     def _standing(self) -> Set[Tuple[str, Optional[str]]]:
         """The failures the stored object already holds (visible, or kept for
@@ -728,8 +733,18 @@ class Run:
         exception left it)."""
         if self.outcome is not None:
             return
-        seconds = max(0.0, _run_clock() - self._t0)
         figures.close_store_figures(self._store)
+        attrs = self._measure()
+        for kind in run_lines.trends(self.source, attrs):
+            self._trend(kind)
+        self.closing = attrs
+        self.stopped_by = None if stopped_by is None else type(stopped_by).__name__
+        self.outcome = "stopped" if stopped_by is not None else ("failed" if self.failed else "ok")
+
+    def _measure(self) -> Dict[str, Any]:
+        """The run's time, the process's figures, the stores' and the work
+        figures counted so far (the finish and progress lines)."""
+        seconds = max(0.0, _run_clock() - self._t0)
         limit = run_lines.limit_s(SOURCES[self.source])
         attrs: Dict[str, Any] = {
             "duration_s": round(seconds, 1),
@@ -744,12 +759,43 @@ class Run:
             attrs["mem_limit_mb"] = mem_limit
             attrs["mem_share"] = round(attrs["rss_peak_mb"] / mem_limit, 3)
         attrs.update(self._store.as_attributes())
-        attrs.update(run_lines.figure_attributes(self.source, self.figures))
-        for kind in run_lines.trends(self.source, attrs):
-            self._trend(kind)
-        self.closing = attrs
-        self.stopped_by = None if stopped_by is None else type(stopped_by).__name__
-        self.outcome = "stopped" if stopped_by is not None else ("failed" if self.failed else "ok")
+        with self._lock:
+            counted = dict(self.figures)
+        attrs.update(run_lines.figure_attributes(self.source, counted))
+        return attrs
+
+    def _progress_line(self) -> None:
+        """A progress line: the finish line's attributes as the run stands,
+        with ``event`` ``progress`` and ``outcome`` ``running``. It records
+        nothing: no note, no outcome."""
+        measured = self._measure()
+        with self._lock:
+            failures_n = sum(int(e["count"]) for e in self.failures.values())
+            notes_n = sum(int(e["count"]) for e in self.notes.values())
+            failure_kinds = run_lines.kinds_text(self.failures)
+            note_kinds = run_lines.kinds_text(self.notes)
+            counted = dict(self.figures)
+        attrs: Dict[str, Any] = {
+            "source": self.source,
+            "event": "progress",
+            "run": self.id,
+            "trigger": self.trigger,
+            "outcome": "running",
+            "failures": failures_n,
+            "notes": notes_n,
+            "failure_kinds": failure_kinds,
+            "note_kinds": note_kinds,
+            "errors_sent": self._errors_sent,
+            "sentry_drops": sentry.DROPS,
+            "run_lines_held": sentry.RUN_LINES_HELD,
+            **measured,
+        }
+        if self.season is not None:
+            attrs["season"] = self.season
+        message = run_lines.progress_message(
+            self.source, float(measured["duration_s"]), counted, self.season
+        )
+        sentry.run_line(message, attrs)
 
     def _start_line(self) -> None:
         attrs: Dict[str, Any] = {
@@ -806,8 +852,9 @@ class Run:
     def clear(self, kind: str, subject: Optional[str] = None) -> None:
         _check(kind, KINDS_FAILURE + KINDS_NOTE, subject)
         _observe(self.source, "clear", kind, subject)
-        self.failures.pop((kind, subject), None)
-        self.notes.pop((kind, subject), None)
+        with self._lock:
+            self.failures.pop((kind, subject), None)
+            self.notes.pop((kind, subject), None)
         self.cleared.add((kind, subject))
 
     def _escaped_subject(self) -> Optional[str]:
@@ -912,6 +959,7 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         return
     r = Run(source, long, season)
     _emit(r._start_line, flush=long)
+    progress = _Progress(r)
     stopped_by: Optional[BaseException] = None
     try:
         if long:
@@ -953,8 +1001,59 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         raise
     finally:
         _local.run = None
+        progress.stop()
         figures.close_store_figures(r._store)
         _emit(lambda: r._finish_line(stopped_by), flush=True)
+
+
+# The wait between two progress lines; tests replace it to drive the interval
+# themselves. True when the run has closed (``stop`` set) instead.
+def _progress_wait(stop: threading.Event, seconds: float) -> bool:
+    return stop.wait(seconds)
+
+
+# Whether a progress line is being sent, in any run of the process. While one
+# is (a Sentry that does not answer), every other run's progress line is
+# dropped and counted, so a hung Sentry holds at most one progress thread in a
+# send however many runs pass meanwhile.
+_progress_sending = threading.Lock()
+
+
+class _Progress:
+    """The progress lines of one open run: a daemon thread that sends one
+    each RUN_PROGRESS_S while the run is open, flushed at once like the start
+    line, so a run stopped or killed at its limit leaves its figures so far.
+    It reads the run under the run's lock and takes no other lock of the
+    pipeline; it changes nothing the run does or records; ``stop`` (in the
+    run's ``finally``, so also when the run raises) ends it without waiting
+    for it. A run shorter than the interval sends none."""
+
+    def __init__(self, run_: Run) -> None:
+        from src import settings
+
+        self._run = run_
+        self._stop = threading.Event()
+        self._seconds = float(settings.tunable("RUN_PROGRESS_S"))
+        self._thread = threading.Thread(
+            target=self._loop, name=f"run-progress-{run_.source}", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not _progress_wait(self._stop, self._seconds):
+            if self._stop.is_set():
+                return
+            if not _progress_sending.acquire(blocking=False):
+                sentry._dropped()
+                print("sentry: not sent: progress line (a progress line is still being sent)")
+                continue
+            try:
+                _emit(self._run._progress_line, flush=True)
+            finally:
+                _progress_sending.release()
 
 
 def _emit(line: Callable[[], None], flush: bool) -> None:
@@ -980,7 +1079,8 @@ def count(name: str, n: float = 1) -> None:
     figures.check(name, figures.COUNT)
     r: Optional[Run] = getattr(_local, "run", None)
     if r is not None:
-        r.figures[name] = r.figures.get(name, 0) + n
+        with r._lock:
+            r.figures[name] = r.figures.get(name, 0) + n
 
 
 def gauge(name: str, value: float) -> None:
@@ -989,7 +1089,8 @@ def gauge(name: str, value: float) -> None:
     figures.check(name, figures.GAUGE)
     r: Optional[Run] = getattr(_local, "run", None)
     if r is not None:
-        r.figures[name] = value
+        with r._lock:
+            r.figures[name] = value
 
 
 def skipped(source: str, reason: str = "pipeline-busy") -> None:
