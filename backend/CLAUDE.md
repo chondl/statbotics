@@ -168,6 +168,13 @@ Never add a `/v3/site` route for a page to read.
   summaries are written from the stored Parquet by `make fill-records`
   (`fill_season`, `fill_seasons`). The record files are not in the declared list
   (`tests/data/prepared_files.json`); they join it when the Records page ships.
+  Most improved teams ranks only teams whose starting EPA the model made from an
+  earlier season of the team's own (`starts_from_earlier_season` in
+  `src/models/epa/init.py`, the model's own choice of earlier seasons). Region
+  boards leave out, and print (`RECORDS {year} region: …`), a team with no
+  country or, in the USA and Canada, no state. The server's filtered Upcoming
+  answer reads the seasons of `noteworthy.upcoming_seasons()`, the same as the
+  Upcoming files' writer.
 - **The four Upcoming files** (`upcoming_matches.limit=20.metric={predicted_time,
   max_epa,sum_epa,diff_epa}`) hold both live seasons' upcoming matches while the
   trailing season is live, ranked together, whichever season's publish wrote
