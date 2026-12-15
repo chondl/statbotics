@@ -322,6 +322,15 @@ early-warning note's line is titled by the report rule, e.g.
 read `Test log line from the server (release …)` and `Test log line from the
 deploy rig (release …)`, each followed by `make sentry-test`'s mark.
 
+**The Sentry targets.** `make sentry-test` sends one test error and one test log line from
+the server (a one-off job) and from the rig, each ending in the mark `SENTRY_TEST_MARK`
+(default `st-<UTC time>`), then reads both log lines back by it and fails when either has
+not arrived; a line is readable about a minute after it was accepted. `make sentry-recent
+MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log lines, and
+`make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's logs to the
+server project, changing nothing else of the Worker (it needs the Cloudflare token with
+Workers Observability and Workers Scripts write).
+
 **Run lines.** Every pipeline run sends Sentry a log line at its start and at its finish,
 ticks included, and a run skipped because the pipeline lock was held sends one; the finish
 line carries the outcome, the time against the run's limit and what the run did

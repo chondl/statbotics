@@ -626,13 +626,13 @@ class UsageTests(Base):
         self.assertIn("no projects", out)
 
     def test_recent_prints_title_project_release_and_last_seen(self):
-        self.fake.events = [{"title": "server test error", "project": "statbotics-server",
+        self.fake.events = [{"title": "Test report from the server (release 0123456789ab)", "project": "statbotics-server",
                              "release": "0123456789ab" + "c" * 28, "last_seen()": "2026-12-15T19:41:07+00:00",
                              "count()": 2}]
         code, out = self.run_cmd("recent", "--minutes", "30")
         self.assertEqual(code, 0, out)
         self.assertEqual(out.splitlines(), [
-            "Tue 12-15 11:41 PT  statbotics-server  0123456789ab  server test error (2)",
+            "Tue 12-15 11:41 PT  statbotics-server  0123456789ab  Test report from the server (release 0123456789ab) (2)",
         ])
         [q] = self.fake.stats_queries
         self.assertEqual(q["statsPeriod"], ["30m"])
@@ -676,14 +676,14 @@ class LogTests(Base):
 
     def test_logs_arrived_waits_out_sentrys_ingestion_delay(self):
         # Readable only from the third read, as a line is about a minute after it was accepted.
-        self.fake.add_log_line("server test log line st-1", readable_from=2)
-        self.fake.add_log_line("rig test log line st-1", readable_from=2)
-        self.fake.add_log_line("rig test log line st-0")  # an earlier test's
+        self.fake.add_log_line("Test log line from the server (release 0123456789ab) st-1", readable_from=2)
+        self.fake.add_log_line("Test log line from the deploy rig (release 0123456789ab) st-1", readable_from=2)
+        self.fake.add_log_line("Test log line from the deploy rig (release 0123456789ab) st-0")  # an earlier test's
         code, out = self.run_logs("logs-arrived", "--mark", "st-1", "--expect", "2")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.slept, [ss.LOG_POLL_S] * 2)
         self.assertEqual(out.splitlines()[-1], "sentry-logs-arrived: 2 of 2 log lines marked st-1 arrived")
-        self.assertIn("server test log line st-1", out)
+        self.assertIn("Test log line from the server (release 0123456789ab) st-1", out)
         self.assertNotIn("st-0", out)
         self.assertEqual(self.fake.stats_queries[0]["query"], ["message:*st-1*"])
 
@@ -716,7 +716,7 @@ class LogTests(Base):
         self.assertEqual(self.fake.stats_queries[0]["statsPeriod"], ["1440m"])
 
     def test_logs_arrived_fails_naming_how_many_arrived(self):
-        self.fake.add_log_line("server test log line st-2")
+        self.fake.add_log_line("Test log line from the server (release 0123456789ab) st-2")
         code, out = self.run_logs("logs-arrived", "--mark", "st-2", "--expect", "2")
         self.assertEqual(code, 1)
         self.assertEqual(len(self.slept), ss.LOG_WAIT_S // ss.LOG_POLL_S)

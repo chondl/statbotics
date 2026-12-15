@@ -79,14 +79,14 @@ class Workflow(unittest.TestCase):
 class LogLine(unittest.TestCase):
     def test_a_log_line_envelope_has_the_shape_sentry_accepted(self):
         """As the server's SDK 2.78.0 sent it and Sentry accepted it (Tue 12-15 07:30 PT)."""
-        body = sr.log_envelope(sr.log_line("rig test log line m1", COMMIT, {"kind": "test"}))
+        body = sr.log_envelope(sr.log_line("Test log line from the deploy rig m1", COMMIT, {"kind": "test"}))
         header, item, payload = [json.loads(x) for x in body.decode().splitlines()]
         self.assertEqual(set(header), {"sent_at"})
         self.assertEqual(item, {"type": "log", "item_count": 1,
                                 "content_type": "application/vnd.sentry.items.log+json"})
         self.assertEqual(payload["version"], 2)
         [line] = payload["items"]
-        self.assertEqual((line["level"], line["body"]), ("warn", "rig test log line m1"))
+        self.assertEqual((line["level"], line["body"]), ("warn", "Test log line from the deploy rig m1"))
         self.assertIsInstance(line["timestamp"], float)
         self.assertEqual(line["attributes"]["kind"], {"value": "test", "type": "string"})
         self.assertEqual(line["attributes"]["sentry.release"], {"value": COMMIT, "type": "string"})
