@@ -230,6 +230,18 @@ def test_a_request_with_no_answer_is_an_outage(monkeypatch):
         tba_main._get_tba("events/2027")
 
 
+def test_a_reader_finds_the_run_open_on_its_thread_and_none_outside_one(failures_seen):
+    """The seam between the TBA readers and the failure record: ``open_run``
+    relies on ``failures.current()`` raising ``RuntimeError`` outside a run."""
+    with pytest.raises(RuntimeError):
+        failures.current()
+    assert tba_main.open_run() is None
+    with failures.run("job-team-refresh") as run:
+        assert tba_main.open_run() is run
+        tba_main.clear_unreadable("2027casf")
+    assert ("job-team-refresh", "clear", "tba-unreadable", "2027casf") in failures_seen
+
+
 def test_no_tba_key_in_the_backend_s_source():
     src = Path(__file__).resolve().parents[1] / "src"
     literal = re.compile(r"""["'][A-Za-z0-9]{64}["']""")

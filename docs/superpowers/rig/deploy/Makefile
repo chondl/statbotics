@@ -348,6 +348,8 @@ REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year(
 
 # The settings a job must hold: exactly `python3 -m src.settings --list job`
 # (a test compares them), plain values in JOB_ENV and secrets in JOB_SECRETS.
+# A job of `:latest` also gets RELEASE_COMMIT=$(RELEASE), the release
+# `sentry.init` stamps on its events (the reprocess job and `sentry-test`).
 JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)
 JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest
 REQUIRE_JOB_SETTINGS = test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
@@ -372,7 +374,7 @@ reprocess-year: require-YEAR ## Reprocess ONE historical year end-to-end, then c
 	fi; \
 	$(GC) run jobs create $(JOB_NAME) \
 	  --image $(IMAGE_API) --region $(REGION) \
-	  --set-env-vars "^|^$(JOB_ENV)$(if $(REFRESH_TBA),|REFRESH_TBA=$(REFRESH_TBA))" \
+	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)$(if $(REFRESH_TBA),|REFRESH_TBA=$(REFRESH_TBA))" \
 	  --set-secrets "$(JOB_SECRETS)" \
 	  --command python --args "^@@@^-c@@@$(REPROCESS_DRIVER)" \
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
@@ -576,7 +578,7 @@ icons-compare: ## Compare Google's icons/ MD5s with the site bucket's ETags; pri
 	python3 $(RIG_DIR)/icons_compare.py
 
 health-check-live: ## Run every health check over the live seasons' published snapshots (read-only; ADC)
-	cd $(MAIN_DIR)/backend && PROD=False GCS_BUCKET=$(BUCKET_NAME) uv run --no-project --python 3.11 \
+	cd $(MAIN_DIR)/backend && PROD=False GCS_BUCKET=$(BUCKET_NAME) GOOGLE_CLOUD_PROJECT=$(PROJECT_ID) uv run --no-project --python 3.11 \
 	  --with-requirements requirements.txt python scripts/check_health.py
 
 # ------------------------------ FAILURE RECORD --------------------------------

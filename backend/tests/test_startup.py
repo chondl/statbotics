@@ -83,6 +83,33 @@ def test_the_start_command_refuses_without_prod(tmp_path):
     assert not mark.exists()
 
 
+def test_a_reprocess_job_starts_with_only_the_job_settings_and_the_release():
+    """What a reprocess job does before its work, in production mode: the
+    Makefile's driver imports and ``sentry.init`` with exactly the settings
+    ``make reprocess-year`` gives it (``--list job`` plus ``RELEASE_COMMIT``,
+    which ``sentry.init`` stamps on every event). Only a real process shows
+    that no module asks at import for a setting a job does not hold."""
+    from src import settings
+
+    env = {n: f"value-of-{n}" for n in settings.REQUIRED_JOB}
+    env.update(
+        PROD="True",
+        RELEASE_COMMIT="0123456789abcdef" * 2 + "01234567",
+        # Parses as a DSN; nothing is sent, so nothing reaches it.
+        SENTRY_DSN="https://public@127.0.0.1:9/1",
+        PATH=os.environ.get("PATH", "/usr/bin:/bin"),
+    )
+    code = (
+        "import src.db.models, src.data.main as dm; "
+        "from src.failures import sentry; sentry.init(); print('started')"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=BACKEND, env=env, capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.strip() == "started"
+
+
 def test_the_start_command_runs_gunicorn_when_every_setting_is_held(tmp_path):
     done, mark = _start(tmp_path, _production())
     assert done.returncode == 0, done.stdout + done.stderr

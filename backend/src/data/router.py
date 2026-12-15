@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse
 
 import src.constants as constants
 from src import failures
-from src.constants import BACKEND_URL
 from src.data import avatars
 from src.data import main as data_main
 from src.data import trailing
@@ -162,19 +161,19 @@ def close_trailing_year_endpoint():
 
 
 def update_curr_year_background():
-    requests.get(f"{BACKEND_URL}/v3/data/update_curr_year")
+    requests.get(f"{constants.backend_url()}/v3/data/update_curr_year")
 
 
 def update_trailing_year_background(full: bool):
-    requests.get(f"{BACKEND_URL}/v3/data/update_trailing_year?full={int(full)}")
+    requests.get(f"{constants.backend_url()}/v3/data/update_trailing_year?full={int(full)}")
 
 
 def close_trailing_year_background():
-    requests.get(f"{BACKEND_URL}/v3/data/close_trailing_year")
+    requests.get(f"{constants.backend_url()}/v3/data/close_trailing_year")
 
 
 def reset_curr_year_background():
-    requests.get(f"{BACKEND_URL}/v3/data/reset_curr_year")
+    requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year")
 
 
 def chain_gate_pending() -> bool:
@@ -484,7 +483,7 @@ def _ping_probe():
     try:
         # Bounded timeout so a hung probe can never wedge _ping_inflight (and
         # thus disable the fast path) permanently: (connect, read) seconds.
-        requests.get(f"{BACKEND_URL}/v3/site/update_curr_year", timeout=(5, 30))
+        requests.get(f"{constants.backend_url()}/v3/site/update_curr_year", timeout=(5, 30))
     finally:
         _ping_inflight = False
 

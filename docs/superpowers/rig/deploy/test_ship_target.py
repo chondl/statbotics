@@ -100,14 +100,14 @@ class MakeCase(unittest.TestCase):
     def answer(self, cmd, pattern, out="", code=0):
         self.answers.insert(0, [cmd, pattern, out, code])
 
-    def make(self, target, *overrides):
+    def make(self, target, *overrides, fake_env="R2_SECRET_ACCESS_KEY"):
         with open(os.path.join(self.tmp, "answers.json"), "w") as f:
             json.dump(self.answers, f)
         # A suite run by `make test-deploy` must not hand its make's flags (such as -w,
         # which prints "Entering directory") to the make under test.
         inherited = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
         env = dict(inherited, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
-                   FAKE_ANSWERS=os.path.join(self.tmp, "answers.json"), FAKE_ENV="R2_SECRET_ACCESS_KEY",
+                   FAKE_ANSWERS=os.path.join(self.tmp, "answers.json"), FAKE_ENV=fake_env,
                    TBA_AUTH_KEY=TBA_KEY, POPCORNPENGUINS_CLOUDFLARE_API_TOKEN=CF_TOKEN,
                    POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID="ACCOUNT_ID")
         args = ["make", "-s", "-C", HERE, target, f"DEPLOY_DIR={self.checkout}", f"BACKEND_DIR={BACKEND}",
@@ -343,7 +343,9 @@ class Scheduler(MakeCase):
         self.assertEqual(rc, 0, out + err)
         create = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]][0]
         names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
-        self.assertEqual(sorted(names), sorted(settings_list("job")))
+        # RELEASE_COMMIT is not a job setting, but sentry.init stamps it on the job's events.
+        self.assertEqual(sorted(names), sorted(set(settings_list("job")) | {"RELEASE_COMMIT"}))
+        self.assertIn(f"RELEASE_COMMIT={COMMIT}", create[create.index("--set-env-vars") + 1])
         self.assertIn("statbotics-reprocess-2025", create)
 
 
@@ -419,6 +421,19 @@ class Archives(MakeCase):
         self.assertEqual(self.calls("site_static")[-1]["args"],
                          ["copy", "--from", "gs://statbotics-staging-site/site-builds",
                           "--to", "r2://statbotics-private/site-builds"])
+
+
+class ReadOnlyChecks(MakeCase):
+    def test_health_check_live_runs_the_script_in_local_mode_on_the_pipeline_s_bucket(self):
+        # Local mode (PROD=False) needs no R2 key or Sentry address and writes nothing;
+        # GCS_BUCKET names production's pipeline bucket, read with the caller's credentials.
+        fakes.fake_bin(self.bin, "uv")
+        rc, out, err = self.make("health-check-live", fake_env="PROD,GCS_BUCKET")
+        self.assertEqual(rc, 0, out + err)
+        (call,) = self.calls("uv")
+        self.assertEqual(call["args"][-2:], ["python", "scripts/check_health.py"])
+        want = {"PROD": "False", "GCS_BUCKET": "statbotics-staging-site"}
+        self.assertEqual(call["env"], {k: hashlib.sha256(v.encode()).hexdigest() for k, v in want.items()})
 
 
 class Removed(unittest.TestCase):

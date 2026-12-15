@@ -11,7 +11,7 @@ import requests
 
 import src.constants as constants
 from src import failures
-from src.constants import BACKEND_URL, DISABLE_GCS
+from src.constants import DISABLE_GCS
 from src.failures import sentry
 from src.data import trailing
 from src.data.pipeline_lock import try_hold
@@ -671,7 +671,7 @@ def _schedule_reset_curr_year() -> None:
 
     def call() -> None:
         try:
-            requests.get(f"{BACKEND_URL}/v3/data/reset_curr_year", timeout=(5, 5))
+            requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", timeout=(5, 5))
         except requests.exceptions.ReadTimeout:
             pass
         except Exception:

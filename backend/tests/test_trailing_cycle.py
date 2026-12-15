@@ -361,7 +361,7 @@ def test_chain_is_its_own_request(monkeypatch):
     data_main._schedule_reset_curr_year()
     assert done.wait(5)
     assert calls == [
-        (f"{data_main.BACKEND_URL}/v3/data/reset_curr_year", (5, 5), True)
+        (f"{data_main.constants.backend_url()}/v3/data/reset_curr_year", (5, 5), True)
     ]
 
 

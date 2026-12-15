@@ -5,7 +5,9 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
+import r2_api
 import ship_check as sc
+import test_fakes
 
 SITE = "https://site.test"
 HTML_CC = "public, max-age=14400"
@@ -277,11 +279,18 @@ class Commit(unittest.TestCase):
 
 class Archive(unittest.TestCase):
     def test_the_previous_build_is_read_from_an_r2_archive(self):
-        archive = mock.Mock()
-        archive.read_builds.return_value = TWO
-        with mock.patch.object(sc.site_static, "open_archive", return_value=archive, create=True) as opened:
+        # The real site_static.open_archive and r2_api, with only Cloudflare's interface faked.
+        model = test_fakes.CloudflareModel(["statbotics-private"])
+        model.buckets["statbotics-private"]["site-builds/builds.json"] = (json.dumps(TWO).encode(), "application/json")
+        real = r2_api.R2Api
+
+        def faked(bucket, token, account, **kw):
+            return real(bucket, token, account, opener=test_fakes.opener(model))
+        env = {r2_api.TOKEN_VAR: "planted-token", r2_api.ACCOUNT_VAR: "ACCOUNT_ID"}
+        with mock.patch.dict("os.environ", env), mock.patch.object(r2_api, "R2Api", faked):
             self.assertEqual(sc.read_builds("r2://statbotics-private/site-builds"), TWO)
-        opened.assert_called_once_with("r2://statbotics-private/site-builds")
+        self.assertEqual([(r[0], r[1].rsplit("/objects/", 1)[-1]) for r in model.requests],
+                         [("GET", "site-builds%2Fbuilds.json")])
 
 
 if __name__ == "__main__":
