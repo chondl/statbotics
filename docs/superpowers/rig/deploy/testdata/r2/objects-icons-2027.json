@@ -1,0 +1,44 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [],
+  "result": [
+   {
+    "custom_metadata": {},
+    "etag": "b2382248b2f91dca6658caa62ec49b6b",
+    "http_metadata": {
+     "cacheControl": "public, max-age=86400",
+     "contentType": "application/octet-stream"
+    },
+    "key": "icons/2027/0.bin",
+    "last_modified": "2026-12-11T11:40:33.199Z",
+    "size": 390167,
+    "storage_class": "Standard"
+   },
+   {
+    "custom_metadata": {},
+    "etag": "ae8dc8f0e3a9bf278db8af4bb741f723",
+    "http_metadata": {
+     "cacheControl": "public, max-age=86400",
+     "contentType": "application/octet-stream"
+    },
+    "key": "icons/2027/1000.bin",
+    "last_modified": "2026-12-11T11:40:33.730Z",
+    "size": 314865,
+    "storage_class": "Standard"
+   }
+  ],
+  "result_info": {
+   "cursor": "1-JTdCJTIydiUyMiUzQTElMkMlMjJzdGFydEFmdGVyJTIyJTNBJTIyaWNvbnMlMkYyMDI3JTJGMTAwMC5iaW4lMjIlMkMlMjJ1dWlkJTIyJTNBJTIyN2U1ZDliMTg1NmI1Yzk4NWI4OGUzNTkyZTM5ODVhYWYlMjIlN0Q=",
+   "is_truncated": true,
+   "per_page": 2
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store",
+  "content-type": "application/json; charset=UTF-8"
+ },
+ "request": "GET /client/v4/accounts/ACCOUNT_ID/r2/buckets/statbotics-site/objects?prefix=icons%2F2027%2F&per_page=2",
+ "status": 200
+}

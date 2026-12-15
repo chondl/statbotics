@@ -1,0 +1,14 @@
+{
+ "body": {
+  "_unparsed_bytes": 0
+ },
+ "headers": {
+  "content-length": "0",
+  "content-type": "text/html; charset=utf-8",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "38"
+ },
+ "request": "GET /api/0/organizations/christopher-hondl/alert-rules/",
+ "status": 404
+}

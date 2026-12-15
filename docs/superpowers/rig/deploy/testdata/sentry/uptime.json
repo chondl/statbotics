@@ -1,0 +1,12 @@
+{
+ "body": [],
+ "headers": {
+  "content-length": "2",
+  "content-type": "application/json",
+  "x-sentry-rate-limit-concurrentlimit": "25",
+  "x-sentry-rate-limit-limit": "40",
+  "x-sentry-rate-limit-remaining": "38"
+ },
+ "request": "GET /api/0/organizations/christopher-hondl/uptime/",
+ "status": 200
+}

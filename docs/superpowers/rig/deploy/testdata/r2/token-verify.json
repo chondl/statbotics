@@ -1,0 +1,25 @@
+{
+ "body": {
+  "errors": [],
+  "messages": [
+   {
+    "code": 10000,
+    "message": "This API Token is valid and active",
+    "type": null
+   }
+  ],
+  "result": {
+   "id": "TOKEN_ID",
+   "status": "active"
+  },
+  "success": true
+ },
+ "headers": {
+  "cache-control": "no-store, no-cache, must-revalidate, post-check=0, pre-check=0",
+  "content-type": "application/json",
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "SAMEORIGIN"
+ },
+ "request": "GET /client/v4/user/tokens/verify",
+ "status": 200
+}
