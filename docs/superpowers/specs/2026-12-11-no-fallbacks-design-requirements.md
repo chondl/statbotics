@@ -425,7 +425,8 @@ carry only source, kind, subject and times; a subject must match the pattern of 
 file's path, an event key or a season year. The full error and its traceback go to Sentry,
 which only the owner's account can read, and to the server's own log. No key, token, request
 header, cookie or visitor network address goes to either; a request's path and query string
-do (F13.3).
+do, and the proxy Worker's exported log lines carry the visitor's user agent, `accept`
+headers and place (F13.3).
 
 **TBA's answers.** Whether an answer from TBA is a note or a failure depends on what it says;
 [F2](#f2-tbas-answers-are-read-for-what-they-say-p7) gives the rule.
@@ -460,7 +461,12 @@ requirements below are shaped by that.
   personal data and no secret: the public API takes no key or token in a query string, and
   the TBA key travels only in a header of the server's own requests to TBA. A secret value
   is removed wherever it appears, a query string included, and so is a storage address's
-  host and query string (which could only be a request signature). A test's failing fake
+  host and query string (which could only be a request signature). The proxy Worker's log
+  lines, which Cloudflare's own export sends (F13.8), also carry the visitor's user agent,
+  the `accept`, `accept-encoding` and `accept-language` request headers, and the city,
+  region, country and time zone Cloudflare places the visitor in, with its data centre: none
+  is a secret or a network address, and they tell which clients and places a fault meets
+  (owner, Tue 2026-12-15). A test's failing fake
   raises an error that holds a Cloudflare R2 host and the TBA key, and neither reaches
   Sentry, the failure check's answer or `/info`.
 - **F13.4** **Ships.** A step or check of `make ship` that fails goes to Sentry with the
@@ -509,8 +515,9 @@ requirements below are shaped by that.
   reports are sent to are plain settings, checked in with the rig's other settings; the pages'
   one is public by nature.
 - **F13.8** **The API's proxy Worker.** An exception in `statbotics-proxy` reaches Sentry
-  through Cloudflare's own export of Worker logs, which the coordinator turns on after the
-  seeing ship. Cloudflare documents Sentry as a destination; it has not been tried here.
+  through Cloudflare's own export of Worker logs, turned on by `make proxy-logs-export`
+  (`proxy_logs.py`), which changes nothing else of the Worker. Its lines carry what F13.3
+  lists for them, query strings included.
 - **F13.9** **GitHub workflows.** The repository has two: the weekly location workflow, which
   remakes the location tables every Monday and merges its own change, and upstream's lint
   check, which runs only for upstream's `master` and so never for the mirror's branch.
@@ -747,6 +754,40 @@ data it can, and once an event is settled goes with that data, and shows it with
 - **F14.4** An event still Ongoing once it has settled fails `live_event_past_end_not_completed`
   (the mirror's own mistake). An in-season event still Ongoing a day after its end fails it as
   before; an off-season one is judged once it settles.
+
+### F15. The browser's own storage and the prefetch
+
+A designed degradation, decided by the owner on Tue 2026-12-15. A page keeps copies of the
+files it read in the browser's store (IndexedDB) and hints in localStorage, and asks for some
+files ahead of need (a prefetch). All of it only makes pages faster: the read of a prepared
+file still ends in data, the not-updated line or the status line (F6). When the visitor's
+browser refuses its storage (private browsing, a full disk, site data blocked) or a prefetch
+fails, the page carries on without the speed-up. Raising would turn a browser's refusal into a
+broken page for data that can be read; reporting each to Sentry would spend the pages' report
+allowance on conditions the mirror cannot fix. So none is reported, and each is kept and
+tested where it happens:
+
+- **F15.1** A prefetch that fails, on the network (`makeReader.prefetch`) or before it
+  (`makeStore.prefetchFile`), is dropped: the later read of the file asks again and ends in
+  data or the status line.
+- **F15.2** An index that cannot be used during the background check of a settled stored copy
+  answers "unknown" (`makeReader.resolve`): the check reads the file itself.
+- **F15.3** A store that cannot be read (`makeStore.getRecord`) is read as empty: the page reads
+  the network. The visitor loses the instant draw, and, when the data address also fails, the
+  stored copy (the status line instead of the not-updated line).
+- **F15.4** A store that refuses a write, at once or later (`makeStore.keep`; the later refusal
+  is a console line), keeps no copy: the read's result is unchanged, and the next visit has no
+  stored copy of that file.
+- **F15.5** A localStorage that is full or blocked keeps no hint (`makeStore.writeHint`), and one
+  whose mere access the browser refuses gives none at all (`localStorageOrNull`): the head
+  script starts fewer early reads, so pages are drawn later, with nothing missing.
+- **F15.6** Old `v6_` entries that cannot be deleted (`makeStore.cleanOldOnce`) stay until a
+  later visit; they are never read.
+
+Where each stays visible: the page itself is unchanged except for speed; a failure of the data
+address behind any of them still shows the status line and reports it (F13.6). The tests are
+in `frontend/tests/store.test.mjs`, `frontend/tests/fetchers.test.mjs` and
+`frontend/tests/safeStorage.test.mjs`, one per site.
 
 ## Part 2: stopping new ones
 

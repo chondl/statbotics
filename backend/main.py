@@ -163,7 +163,9 @@ async def report_route_error(request: Request, exc: Exception) -> JSONResponse:
     """An error no route caught goes to Sentry (capped per distinct error a
     day, F13.2) and the caller gets a 500. The traceback stays in the
     server's log: Starlette logs the exception after this answer."""
-    path = request.url.path  # the path alone: no query string (F13.3)
+    # The title and subject name the path alone, so one route is one issue whatever its
+    # query; the event's request keeps the query string (F13.3).
+    path = request.url.path
     sentry.route_error(exc, title=f"API request failed: {path}", part="server", subject=path)
     return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
 

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { readJson, writeJson } from "../src/utils/safeStorage.ts";
+import { localStorageOrNull, readJson, writeJson } from "../src/utils/safeStorage.ts";
 
 function memoryStorage() {
   const m = new Map();
@@ -35,4 +35,17 @@ test("absent, unparsable, unavailable and failing storage give the fallback", ()
   assert.equal(readJson(broken, "k", 7), 7);
   assert.equal(writeJson(null, "k", 1), false);
   assert.equal(writeJson(broken, "k", 1), false);
+});
+
+test("localStorage blocked by the browser: its mere access throws, and the page gets null", () => {
+  const blocked = {
+    get localStorage() {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    },
+  };
+  assert.equal(localStorageOrNull(blocked), null);
+  const s = memoryStorage();
+  assert.equal(localStorageOrNull({ localStorage: s }), s);
+  // No window (the export's build): null.
+  assert.equal(localStorageOrNull(), null);
 });

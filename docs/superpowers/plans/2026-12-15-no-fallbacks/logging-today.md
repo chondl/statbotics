@@ -61,14 +61,12 @@ The evidence:
 
 ### What still needs someone
 
-- **The Worker's export sends more than F13.3 allows.** Each exported line carries the
-  visitor's user agent, three request headers (`accept`, `accept-encoding`,
-  `accept-language`), the city, region, country and time zone Cloudflare places the
-  visitor in, and the Cloudflare data centre. It carries no network address. F13.3 says no
-  request header reaches Sentry. Whether to keep the export as it is, turn it off, or find
-  a Cloudflare setting that leaves those fields out is the owner's decision.
-- **Shipping.** The changes are on the branch `fix/sentry-logs`. They reach production at
-  the next ship, after which `make sentry-test` proves log delivery from the server
+- **The Worker's export** carries, on each line, the visitor's user agent, three request
+  headers (`accept`, `accept-encoding`, `accept-language`), the city, region, country and
+  time zone Cloudflare places the visitor in, and the Cloudflare data centre; no network
+  address. The owner allowed these fields on Tue 12-15, and F13.3 now lists them.
+- **Shipping.** The changes ship in the release of Tue 12-15 (branch
+  `release/feedback-1`), after which `make sentry-test` proves log delivery from the server
   itself.
 
 ## What the mirror sends as a log line today, and when
