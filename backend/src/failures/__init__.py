@@ -47,6 +47,7 @@ KINDS_NOTE = (
     "tba-unavailable",
     "tba-limited",
     "evidence-refused",
+    "health-check-noted",
 )
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
 SUBJECT_PATTERNS = (r"\d{4}", r"\d{4}[a-z0-9]+", r"[a-z_]+(/[A-Za-z0-9_.=\-]+)*")
@@ -66,7 +67,11 @@ RETRY_WAIT_S: float = 1.0
 # limit is one write a second per object, believed); tests set 0.
 MIN_WRITE_GAP_S: float = 1.0
 # Notes dropped this long after they last occurred.
-NOTE_DROP = {"tba-unavailable": timedelta(days=7), "tba-limited": timedelta(days=7)}
+NOTE_DROP = {
+    "tba-unavailable": timedelta(days=7),
+    "tba-limited": timedelta(days=7),
+    "health-check-noted": timedelta(days=7),
+}
 # A failure that stays until it is cleared, whatever its source's window.
 UNTIL_CLEARED = ("render-failed",)
 # How long a stored failure, and an entry of ``_alerted.json``, is kept after

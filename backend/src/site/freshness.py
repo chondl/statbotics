@@ -3,7 +3,9 @@
 
 An event is unsettled from 14 hours before its start date (00:00 UTC) until
 84 hours after its end date (00:00 UTC): the gate's own widening for every
-time zone (-14 h, +24 h + 12 h) plus 48 hours of settling. A season's windows
+time zone (-14 h, +24 h + 12 h) plus 48 hours of settling. After its window
+it is settled, and from then on it is Completed (``src/data/tba.py``
+``settle``). A season's windows
 are its events' windows, sorted and merged where they touch or overlap; a
 season-wide file carries them as ``unsettled`` so a page can tell, with no
 extra request, whether the file may still change.
@@ -46,6 +48,14 @@ def event_window(start_date: Any, end_date: Any) -> Optional[Tuple[int, int]]:
     if start is None or end is None:
         return None
     return start - BEFORE_START_MS, end + AFTER_END_MS
+
+
+def is_settled(start_date: Any, end_date: Any, now_ms: int) -> bool:
+    """Whether the event has settled at ``now_ms``: its unsettled window has
+    ended. An event without two valid dates never settles (it fails the
+    health check ``event_without_valid_dates``)."""
+    window = event_window(start_date, end_date)
+    return window is not None and now_ms >= window[1]
 
 
 def _field(event: Any, name: str) -> Any:

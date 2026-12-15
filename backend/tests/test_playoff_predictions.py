@@ -92,12 +92,21 @@ class _Selection(datetime):
         return datetime(2026, 12, 20, 12, 0)
 
 
+class _Recorded(datetime):
+    """The cycle's own clock: the recording's moment, before the event
+    settled (a settled event is Completed and has no Win Event)."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return datetime(2026, 12, 8, 2, 11)
+
+
 def test_win_event_published_after_selection(monkeypatch, tmp_path, trailing_open):
     """2026isios at 02:11 Tue 12-08 (recorded): every alliance formed, Round 1
     scheduled, nothing played. The whole cycle (ingest, averages, records,
     EPA) publishes Win Event and the Round 1 predictions."""
     monkeypatch.setattr(read_tba, "datetime", _Selection)
-    monkeypatch.setattr(data_tba, "datetime", _Selection)
+    monkeypatch.setattr(data_tba, "datetime", _Recorded)
     fake = FakeTBA.install(monkeypatch, tmp_path)
     fake.answer("events/2026", [e for e in load("events/2026") if e["key"] == "2026isios"])
     matches = rec("2026isios", "matches-simple-20261208T021105")

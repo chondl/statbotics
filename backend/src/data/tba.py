@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta
+import calendar
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional, Set, Tuple, TypeVar, Union
 
 import src.tba.main as tba_main
@@ -20,7 +21,7 @@ from src.tba.read_tba import get_events as get_events_tba
 from src.tba.read_tba import get_raw_offseason_events as get_raw_offseason_events_tba
 from src.tba.read_tba import get_teams as get_teams_tba
 from src.tba.read_tba import probe_offseason_event as probe_offseason_event_tba
-from src.site.freshness import event_window
+from src.site.freshness import event_window, is_settled
 from src.types.enums import CompLevel, EventStatus, MatchStatus, MatchWinner
 from src.utils.utils import get_team_event_key, get_team_year_key
 
@@ -123,6 +124,43 @@ def get_event_status(matches: List[MatchDict], year: int) -> EventStatus:
     elif num_matches == 0:
         return EventStatus.INVALID
     return event_status
+
+
+def settle(status: EventStatus, settled: bool) -> EventStatus:
+    """Once an event is settled (its unsettled window has ended,
+    ``freshness.is_settled``), an event that played is Completed, whatever its
+    playoff results: TBA may never fill in an off-season event's playoffs, and
+    the mirror goes with the data it has (owner decision, the requirements'
+    "Settled events"). An event that played no match stays as it is."""
+    if settled and status == EventStatus.ONGOING:
+        return EventStatus.COMPLETED
+    return status
+
+
+def _now_ms() -> int:
+    """This module's clock (``datetime``, which tests replace), in ms. A
+    naive time is read as UTC."""
+    return calendar.timegm(datetime.now(timezone.utc).utctimetuple()) * 1000
+
+
+def settle_events(
+    event_objs: Dict[str, Event], team_event_objs: Dict[str, TeamEvent]
+) -> None:
+    """``settle`` every event and its team events: the one place an event's
+    status changes when it settles, so a partial cycle that passes an event
+    over completes it too."""
+    now_ms = _now_ms()
+    settled: Dict[str, EventStatus] = {}
+    for event_obj in event_objs.values():
+        status = settle(
+            event_obj.status, is_settled(event_obj.start_date, event_obj.end_date, now_ms)
+        )
+        if status != event_obj.status:
+            event_obj.status = status
+            settled[event_obj.key] = status
+    for te in team_event_objs.values():
+        if te.event in settled:
+            te.status = settled[te.event]
 
 
 """
@@ -587,6 +625,8 @@ def process_year(
             # elim_alliance / is_captain come from event_obj.alliances in
             # src/data/playoffs.py, every cycle.
             team_event_objs_dict[team_event_key] = curr_te
+
+    settle_events(event_objs_dict, team_event_objs_dict)
 
     if not partial:
         # update is_first_event after iterating through all events
