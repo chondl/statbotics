@@ -42,14 +42,12 @@ const columnHelper = createColumnHelper<AllianceInsights>();
 const DASH = "–";
 const oneDecimal = (v: number | null) => (v === null ? null : round(v, 1));
 
-// Each team's EPA after qualifications, which the playoff predictions use. Files written
-// before the round keep today's figure, the team's latest EPA.
+// Each team's EPA after qualifications, which the playoff predictions use (`pre_elim`, in
+// every season's event files).
 function epaByTeam(data: EventData): { [team: number]: number | null } {
-  const reprocessed = data.alliances !== undefined;
   const out: { [team: number]: number | null } = {};
-  data?.team_events?.forEach((te) => {
-    const latest = te?.epa?.breakdown?.total_points ?? te?.epa?.total_points ?? null;
-    out[te.team] = reprocessed ? te?.epa?.stats?.pre_elim ?? latest : latest;
+  data.team_events.forEach((te) => {
+    out[te.team] = te.epa.stats.pre_elim;
   });
   return out;
 }

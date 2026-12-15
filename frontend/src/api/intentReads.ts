@@ -40,7 +40,12 @@ export function installIntentReads(): void {
       (navigator as unknown as { connection?: { saveData?: boolean; effectiveType?: string } })
         .connection,
     read: startIntentRead,
-    warn: (message, error) => console.warn(message, error),
+    // Once per visit: to the console, and to the window as an uncaught error, which the
+    // page's error reports send to Sentry.
+    warn: (message, error) => {
+      console.warn(message, error);
+      (window as unknown as { reportError?: (e: unknown) => void }).reportError?.(error);
+    },
   });
 
   // Where the mouse or pen was at its last event: an event at the same place is a link that

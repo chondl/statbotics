@@ -46,12 +46,10 @@ export function teamPageReadable(team: number, year: number, currYear: number): 
   return !isNaN(team) && year >= 2002 && year <= currYear;
 }
 
+// An address segment that can name a season or a key: letters, digits, "_" and "-" only.
+// Any other segment (an encoded character included) names no data page.
 function decode(segment: string): string | null {
-  try {
-    return decodeURIComponent(segment);
-  } catch (e) {
-    return null;
-  }
+  return /^[A-Za-z0-9_-]+$/.test(segment) ? segment : null;
 }
 
 // The data page an in-site address shows, or null for any other page. Team pages of a
@@ -114,7 +112,7 @@ export function readTeamPage(
 // (pagesContent/team/main.tsx): the team's last season, when that is another one.
 export function lastSeasonOf(team: Fetched<TeamData>, year: number): number | null {
   if (team.status !== "ok") return null;
-  const years = team.data.team_years ?? [];
+  const years = team.data.team_years;
   const last = years.length ? Math.max(...years.map((ty) => ty.year)) : null;
   return last && last !== year ? last : null;
 }

@@ -131,7 +131,9 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
 - A file's **unsettled windows** say when its data can change. An event file's window is
   its own dates, from 14 h before its start date to 84 h after its end date (UTC); a
   missing or malformed date counts as fresh. The current season's top-100 file, season
-  list, season parts and the two home files hold their windows in an `unsettled` field.
+  list, season parts and the two home files hold their windows in an `unsettled` field;
+  one without it is missing data (`LACKS_WINDOWS` in `store.ts`), neither stored nor
+  drawn, and so is a season's event list without its `events`.
   `team/{n}` takes its season part's windows on the current-season team page and is
   settled everywhere else. A season's event list `events/{year}` takes the merged windows
   of the events it holds (`seasonWindows`). Upcoming Matches and the current season's
@@ -182,7 +184,12 @@ The order of one read:
 
    A network answer reaches the page at once; the store record and the hint are written
    without being awaited. When the data address cannot be read, a stored copy of any age
-   is served; otherwise the result is `missing`.
+   is served with its time (`storedAt`), and the page shows "Could not update this page's
+   data. Showing a copy from …" where the status line would be
+   (`src/api/storedCopies.ts`, `src/components/StoredCopyNotice.tsx`); otherwise the
+   result is `missing`. An index without `hist_epoch` gives a past season no address:
+   `missing`. Search, Compare and the line charts read `Fetched` results and show the
+   status line, never an empty list.
 
 A **live year** is the current season, or the trailing season before Dec 28 00:00
 America/Los_Angeles (the backend's rule in `backend/src/data/trailing.py`). A **hint** is a

@@ -21,7 +21,7 @@ import { EventData } from "../../../types/data";
 import TabLoading from "../../shared/tabLoading";
 import TabsSection from "../../shared/tabs";
 import InsightsTable from "./insightsTable";
-import { legacyAlliances, playoffTabs } from "./playoffState";
+import { playoffTabs } from "./playoffState";
 
 // The later tabs' code loads when the tab is first opened; the Simulation and SOS tabs
 // start their workers then.
@@ -112,9 +112,8 @@ const Tabs = ({ eventId, year, data }: { eventId: string; year: number; data: Ev
     [data, year]
   );
 
-  // The event file's alliance list; for a file written before the round, the team events'
-  // playoff records when they name alliances.
-  const alliances = useMemo(() => data?.alliances ?? legacyAlliances(data?.team_events), [data]);
+  // The event file's alliance list (null before alliance selection).
+  const alliances = data?.alliances ?? null;
 
   const MemoizedAlliancesSection = useMemo(
     () => <AlliancesSection year={year} eventId={eventId} data={data} alliances={alliances} />,
