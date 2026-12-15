@@ -6,6 +6,7 @@ The record lives in the private bucket (the ``private`` fixture, a fresh
 
 import json
 import os
+import re
 import secrets
 import threading
 from datetime import datetime, timedelta, timezone
@@ -178,6 +179,27 @@ def test_the_kinds_lists_are_the_interface_ones():
     assert "run-failed" in failures.KINDS_FAILURE
     assert "evidence-refused" in failures.KINDS_NOTE
     assert not set(failures.KINDS_FAILURE) & set(failures.KINDS_NOTE)
+
+
+def test_the_design_s_kinds_table_holds_every_kind_and_says_failure_or_note():
+    """The kinds table of the design details and the code's two lists name the same
+    kinds, each a failure or a note in both."""
+    details = (
+        Path(__file__).resolve().parents[2]
+        / "docs/superpowers/specs/2026-12-11-no-fallbacks-design-details.md"
+    ).read_text(encoding="utf-8")
+    table = details.split("### Kinds", 1)[1].split("\n### ", 1)[0]
+    found = {}
+    for row in table.splitlines():
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        if not row.startswith("| `") or len(cells) < 3:
+            continue
+        what = "failure" if cells[-1].startswith("failure") else "note"
+        for kind in re.findall(r"`([a-z-]+)`", cells[0]):
+            found[kind] = what
+    expected = {k: "failure" for k in failures.KINDS_FAILURE}
+    expected.update({k: "note" for k in failures.KINDS_NOTE})
+    assert found == expected
 
 
 # --- what a run writes -------------------------------------------------------

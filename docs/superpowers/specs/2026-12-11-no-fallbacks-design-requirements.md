@@ -421,7 +421,8 @@ uptime monitor stays quiet; an expired window is ignored, and the tick's own lat
 jobs still paused.
 
 **What is public and what is not.** The failure check's answer and `/info` are public. They
-carry only source, kind, subject and times; a subject must match the pattern of a prepared
+carry only source, kind, subject and times, and each source's last run's outcome (`ok`,
+`failed`, `stopped`) and duration; a subject must match the pattern of a prepared
 file's path, an event key or a season year. The full error and its traceback go to Sentry,
 which only the owner's account can read, and to the server's own log. No key, token, request
 header, cookie or visitor network address goes to either; a request's path and query string
