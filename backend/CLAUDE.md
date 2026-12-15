@@ -683,7 +683,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
 
   | Source | Figures |
   |---|---|
-  | every source | `duration_s`, `limit_s`, `limit_share`, `outcome`, `failures`, `notes`, `failure_kinds`, `note_kinds`, `errors_sent`, `gcs_calls`, `gcs_faults`, `gcs_slowest_s`, `r2_calls`, `r2_retries`, `r2_slowest_s`, `rss_peak_mb`, `mem_limit_mb`, `mem_share`, `instance_age_s`, `cold`, `sentry_drops`, `run_lines_held` |
+  | every source | `duration_s`, `limit_s`, `limit_share`, `outcome`, `failures`, `notes`, `failure_kinds`, `note_kinds`, `errors_sent`, `gcs_calls`, `gcs_faults`, `gcs_slowest_s`, `r2_calls`, `r2_retries`, `r2_slowest_s`, `rss_peak_mb`, `mem_limit_mb`, `mem_share`, `instance_age_s`, `cold`, `sentry_drops`, `run_lines_held`; `unread`, the process figures that could not be read (`run_lines.process_figures`: left out, named here and in the message, never failing the run) |
   | `tick` | `probes`, `probes_changed`, `scheduled`, `idle`, `live_copied`, `live_deleted` |
   | cycles | `full`, `events`, `matches`, `files_built`, `files_unchanged`, `files_written`, `bytes_written`, `index_entries`, `snapshot_bytes`, `health_checks`, `health_checks_failed`, `live_copied`, `live_deleted` |
   | `job-blob-collection` | `objects_listed`, `objects_referenced`, `objects_in_grace`, `objects_stale`, `objects_deleted`, `backlog_left`, `bytes_freed`, `team_parts_deleted`, `evidence_deleted` |

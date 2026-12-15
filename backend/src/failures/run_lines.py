@@ -10,9 +10,11 @@ network: the process facts are the clock, ``getrusage`` and one cgroup file
 read once.
 """
 
+import os
+import re
 import resource
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from src.failures import figures
 
@@ -62,33 +64,98 @@ def started_one() -> Tuple[int, bool]:
     return int(time.monotonic() - _PROCESS_T0), _runs_started == 1
 
 
-def rss_peak_mb() -> int:
-    """This process's peak resident memory (Linux reports KiB)."""
-    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
+class Unread:
+    """A process figure that could not be read: left out of the finish line,
+    which names it in ``unread`` and its message, so the gap is seen in the
+    line itself. Never a run's failure: a run line never changes what a run
+    does (the design, "What a line never does")."""
+
+    def __repr__(self) -> str:
+        return "UNREAD"
+
+
+UNREAD = Unread()
+
+
+def _not_read(name: str, why: str) -> None:
+    print(f"RUN FIGURE {name} not read: {why}")
+
+
+def rss_peak_mb() -> Union[int, Unread]:
+    """This process's peak resident memory (Linux reports KiB), or UNREAD
+    when the system does not give it."""
+    try:
+        usage = resource.getrusage(resource.RUSAGE_SELF)
+    except OSError as e:
+        _not_read("rss_peak_mb", f"getrusage: {type(e).__name__}")
+        return UNREAD
+    return int(usage.ru_maxrss / 1024)
 
 
 _CGROUP_FILES = ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes")
-_limit: List[Optional[int]] = []
+_limit: List[Union[int, None, Unread]] = []
+_DIGITS = re.compile(rb"[0-9]+")
 
 
-def _read_limit(path: str) -> Optional[int]:
+def _read_limit(path: str) -> Union[int, None, Unread]:
+    """The limit one cgroup file names in MiB; None for no limit (v2's
+    ``max``, v1's huge number); UNREAD for a file that exists and cannot be
+    read or does not hold a limit."""
     try:
-        with open(path) as f:
-            text = f.read().strip()
-    except FileNotFoundError:
+        with open(path, "rb") as f:
+            raw = f.read().strip()
+    except OSError as e:
+        _not_read("mem_limit_mb", f"{path}: {type(e).__name__}")
+        return UNREAD
+    if raw == b"max":
         return None
-    if not text.isdigit() or int(text) >= 1 << 60:
-        return None  # "max", or cgroup v1's "no limit"
-    return int(text) // (1024 * 1024)
+    if not _DIGITS.fullmatch(raw):
+        _not_read("mem_limit_mb", f"{path}: not a number of bytes")
+        return UNREAD
+    n = int(raw)
+    if n >= 1 << 60:
+        return None
+    return n // (1024 * 1024)
 
 
-def mem_limit_mb() -> Optional[int]:
-    """The container's memory limit, read once; None where no cgroup file
-    names one (the line then carries no limit and no share)."""
+def _find_limit() -> Union[int, None, Unread]:
+    for path in _CGROUP_FILES:
+        if os.path.exists(path):
+            return _read_limit(path)
+    _not_read("mem_limit_mb", "no cgroup memory file")
+    return UNREAD
+
+
+def mem_limit_mb() -> Union[int, None, Unread]:
+    """The container's memory limit in MiB, read once from the first cgroup
+    file that exists; None where it names no limit (the line then carries no
+    limit and no share); UNREAD where none could be read."""
     if not _limit:
-        found = [m for m in (_read_limit(p) for p in _CGROUP_FILES) if m is not None]
-        _limit.append(found[0] if found else None)
+        _limit.append(_find_limit())
     return _limit[0]
+
+
+def process_figures() -> Dict[str, Any]:
+    """The process's figures for a finish line: ``rss_peak_mb``, and
+    ``mem_limit_mb`` with ``mem_share`` where the cgroup names a limit; a
+    figure that could not be read is left out and named in ``unread``."""
+    out: Dict[str, Any] = {}
+    unread: List[str] = []
+    rss = rss_peak_mb()
+    if isinstance(rss, Unread):
+        unread.append("rss_peak_mb")
+    else:
+        out["rss_peak_mb"] = rss
+    limit = mem_limit_mb()
+    if isinstance(limit, Unread):
+        unread.append("mem_limit_mb")
+    elif limit is not None:
+        out["mem_limit_mb"] = limit
+        if not isinstance(rss, Unread):
+            out["mem_share"] = round(rss / limit, 3)
+    if unread:
+        out["unread"] = ",".join(unread)
+    return out
 
 
 # --- the message -----------------------------------------------------------------

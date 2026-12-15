@@ -748,12 +748,10 @@ class Run:
             "limit_share": round(seconds / limit, 3),
             "instance_age_s": self.instance_age_s,
             "cold": self.cold,
-            "rss_peak_mb": run_lines.rss_peak_mb(),
+            # A figure that cannot be read is left out and named in
+            # ``unread``; it never fails or changes the run.
+            **run_lines.process_figures(),
         }
-        mem_limit = run_lines.mem_limit_mb()
-        if mem_limit is not None:
-            attrs["mem_limit_mb"] = mem_limit
-            attrs["mem_share"] = round(attrs["rss_peak_mb"] / mem_limit, 3)
         attrs.update(self._store.as_attributes())
         attrs.update(run_lines.figure_attributes(self.source, self.figures))
         for kind in run_lines.trends(self.source, attrs):
@@ -811,6 +809,8 @@ class Run:
             sorted({k for k, _ in self.notes}),
             self.stopped_by,
         )
+        if "unread" in self.closing:
+            message += f" (figures not read: {self.closing['unread']})"
         print(f"RUN {message}")
         sentry.run_line(message, attrs)
 
