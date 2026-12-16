@@ -29,7 +29,15 @@ resolved as a page resolves them from the index `manifest.bin`:
 It fails on what it cannot judge: an event with unreadable dates is a miss, and an index
 without `hist_epoch` is a miss (no past season's file is resolved by a guessed epoch).
 Prints one line per miss; the last line is `check-prepared: ok (N files)` or
-`check-prepared: N misses`, and the exit status is 1 on any miss. Usage:
+`check-prepared: N misses`, and the exit status is 1 on any miss.
+
+Reads go through `http_reads.Reader`: paced (`--rate` reads a second at most, `--workers` at
+once), and a read that times out or answers 429/5xx is tried again (`--tries` in all, after
+the waits `--waits`), so one slow read does not fail the check, while an absent file answers
+404 at its first try and is a miss. A file that gives no answer at its last try stops the
+check: `check-prepared: failed: <url>: no answer after N tries, timed out each time (…)`. A
+file that does not decode stops it too, naming the file. The line before the last counts the
+reads, the requests sent, the retries and the slowest read. Usage:
 
   check_prepared.py --data-url https://data-statbotics.popcornpenguins.com --curr 2027
 
@@ -40,12 +48,12 @@ import calendar
 import json
 import re
 import sys
-import urllib.error
-import urllib.request
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
+
+import http_reads
 
 TEAM_PART_STARTS = [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000]
 FIRST_YEAR = 2002
@@ -97,18 +105,31 @@ def trailing_close_ms(trailing_year):
     return int(datetime(trailing_year, 12, 28, 8, tzinfo=timezone.utc).timestamp() * 1000)
 
 
-def http_get(url, method="GET"):
-    """(status, headers with lower-case names, body bytes). No answer at all raises."""
-    req = urllib.request.Request(url, method=method, headers={"User-Agent": "check-prepared"})
+# The reads' settings (the measurements behind them: DEPLOY.md, "The checks inside make ship").
+TRIES = 4
+WAITS_S = "2,5,10"
+TIMEOUT_S = 30.0
+RATE = 100.0
+WORKERS = 8
+
+
+class Undecodable(Exception):
+    """A file that answered but does not decode (zlib, then JSON); names the file."""
+
+
+def decode(body, where="a file"):
+    """The JSON a prepared file holds; one that does not decode raises Undecodable naming it."""
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, {k.lower(): v for k, v in e.headers.items()}, b""
+        return json.loads(zlib.decompress(body))
+    except (zlib.error, ValueError) as e:
+        raise Undecodable(f"{where} answered 200 but does not decode ({type(e).__name__}: {e})") from e
 
 
-def decode(body):
-    return json.loads(zlib.decompress(body))
+def said(status):
+    """What an answer was, for a miss line: a passing fault at every try reads as such."""
+    if status in http_reads.RETRY_STATUSES:
+        return f"answers {status} at every try (a fault at Cloudflare or R2, not an absent file)"
+    return f"answers {status}"
 
 
 def spread(items, n):
@@ -123,10 +144,11 @@ def last_line(misses, judged):
     return f"check-prepared: {len(misses)} misses" if misses else f"check-prepared: ok ({judged} files)"
 
 
-def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, workers=16, sample=SAMPLE):
+def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, workers=WORKERS, sample=SAMPLE):
     """Run every check; return (misses, the number of files judged present).
 
-    Each miss is also printed through `say`."""
+    `get(url, method)` answers (status, headers, body) or raises (http_reads.NoAnswer), which
+    stops the check. Each miss is also printed through `say`."""
     misses = []
     judged = [0]
 
@@ -142,25 +164,29 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
         return f"{u}?origin={now_ms}"
 
     def ask(items, method):
-        with ThreadPoolExecutor(workers) as pool:
+        # A read that raises stops the check at once: the reads not yet started are dropped.
+        pool = ThreadPoolExecutor(workers)
+        try:
             return list(pool.map(lambda u: get(u, method), items))
+        finally:
+            pool.shutdown(cancel_futures=True)
 
     def want(urls, method="GET", status=200):
         """Ask for each URL in parallel; a miss for each answer that is not `status`."""
         answers = ask(urls, method)
         for u, (got, _, _) in zip(urls, answers):
             if got != status:
-                miss(u, f"answers {got}, want {status}")
+                miss(u, f"{said(got)}, want {status}")
             else:
                 judged[0] += 1
         return answers
 
     status, _, body = get(url("manifest"))
     if status != 200:
-        miss(url("manifest"), f"answers {status}; nothing else can be checked")
+        miss(url("manifest"), f"{said(status)}, want 200; nothing else can be checked")
         return misses, judged[0]
     judged[0] += 1
-    index = decode(body)
+    index = decode(body, url("manifest"))
     blobs = index.get("blobs") or {}
     trailing = index.get("trailing_year")
     live_index = {curr} | ({int(trailing)} if trailing is not None else set())
@@ -186,7 +212,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
     part_blobs = {}
     for u, (st, _, b) in zip(part_urls, want(part_urls)):
         if st == 200:
-            part = decode(b)
+            part = decode(b, u)
             part_blobs[int(part["start"])] = part.get("blobs") or {}
 
     def team_start(n):
@@ -212,13 +238,20 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
         """A file a page judges by its own windows: without them it is missing data."""
         return path in ALWAYS_WINDOWED or (year in live_index and WINDOWED.fullmatch(path) is not None)
 
-    def has_windows(u, body):
-        data = decode(body)
+    def republish(year):
+        """The command whose publish writes a live season's files again: the current
+        season's (and the yearless files', which every publish writes) or the trailing one's."""
+        return "make reprocess-curr-year" if year is None or year == curr else f"make reprocess-year YEAR={year}"
+
+    def has_windows(u, body, year):
+        data = decode(body, u)
         if not isinstance(data, dict) or not isinstance(data.get("unsettled"), list):
-            miss(u, "a live season's file without its windows (`unsettled`): pages read it as missing")
+            miss(u, "a live season's file without its windows (`unsettled`): pages read it as missing; "
+                 f"a publish of its season writes them ({republish(year)})")
 
     # Every file of the declared list that is not one per listed entity.
     fixed_files, windowed_files, sheet_indexes, entity_entries = [], [], [], []
+    windowed_year = {}  # a windowed file's URL: its season (None for a yearless file)
     for entry in declared["files"]:
         path = entry["path"]
         if path == "manifest.json":
@@ -240,12 +273,15 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                         miss(p, why)
                     elif key and p.startswith("icon_sheets/"):
                         sheet_indexes.append(url(key))
+                    elif key and needs_windows(p, y):
+                        windowed_files.append(url(key))
+                        windowed_year[url(key)] = y
                     elif key:
-                        (windowed_files if needs_windows(p, y) else fixed_files).append(url(key))
+                        fixed_files.append(url(key))
     want(fixed_files, method="HEAD")
     for u, (st, _, b) in zip(windowed_files, want(windowed_files)):
         if st == 200:
-            has_windows(u, b)
+            has_windows(u, b, windowed_year[u])
 
     # Sheet indexes are read twice, each copy naming its sheet image: the copy Cloudflare
     # serves a visitor (cached up to a day, and a browser keeps it a day more) and R2's
@@ -256,7 +292,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
         for u, (st, _, b) in zip(copies, want(copies)):
             if st != 200:
                 continue
-            name = decode(b).get("sheet")
+            name = decode(b, u).get("sheet")
             if not name:
                 miss(u, "names no sheet")
                 continue
@@ -272,14 +308,14 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             return None
         st, _, b = get(url(key))
         if st != 200:
-            miss(url(key), f"answers {st}")
+            miss(url(key), f"{said(st)}, want 200")
             return None
         judged[0] += 1
-        return decode(b)
+        return decode(b, url(key))
 
     teams = listed("teams/all")
     events = listed("events/all")
-    team_keys, event_keys, season_keys, live_season_keys = [], [], [], set()
+    team_keys, event_keys, season_keys, live_season_keys = [], [], [], {}
     if teams is not None:
         numbers = sorted({int(t["team"]) for t in teams})
         absent = []
@@ -319,7 +355,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                                   if TEAM_SEASON.fullmatch(p) and p.endswith(f"/{y}"))
                     season_keys += keys
                     if y in live_index:
-                        live_season_keys.update(keys)
+                        live_season_keys.update({k: y for k in keys})
                 elif kind == "hist" and hist_epoch is not None:
                     season_keys.append(f"hist/{epoch(y)}/team/{SAMPLE_TEAM}/{y}")
 
@@ -333,11 +369,11 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
     chosen_urls = [url(k) for k in chosen]
     for k, u, (st, _, b) in zip(chosen, chosen_urls, ask(chosen_urls, "GET")):
         if st != 200:
-            miss(u, f"answers {st}, want 200")
+            miss(u, f"{said(st)}, want 200")
             continue
         if k in live_season_keys:
-            has_windows(u, b)
-        decode(b)  # a file that does not decode raises: the check cannot judge it
+            has_windows(u, b, live_season_keys[k])
+        decode(b, u)  # a file that does not decode stops the check, naming it
         judged[0] += 1
 
     # Events of the live seasons: unsettled ones have live copies, a settled one answers 404.
@@ -350,7 +386,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
         st, _, b = get(url(key))
         if st != 200:
             continue
-        for e in decode(b).get("events", []):
+        for e in decode(b, url(key)).get("events", []):
             w = event_window(e.get("start_date"), e.get("end_date"))
             if w is None:
                 miss(f"event/{e.get('key')}", f"unreadable dates {e.get('start_date')!r} to "
@@ -381,13 +417,29 @@ def main(argv=None):
     ap.add_argument("--curr", type=int, required=True)
     ap.add_argument("--first-year", type=int, default=FIRST_YEAR)
     ap.add_argument("--declared", default=str(DECLARED_PATH), help="the declared list of prepared files")
+    ap.add_argument("--tries", type=int, default=TRIES, help="tries of a read that times out or answers 429/5xx")
+    ap.add_argument("--waits", default=WAITS_S, help="seconds to wait before each next try, comma-separated")
+    ap.add_argument("--timeout", type=float, default=TIMEOUT_S, help="seconds a try waits for its answer")
+    ap.add_argument("--rate", type=float, default=RATE, help="reads started a second at most (0: no pacing)")
+    ap.add_argument("--workers", type=int, default=WORKERS, help="reads at once at most")
     a = ap.parse_args(argv)
-    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    return run(a, http_reads.Reader(tries=a.tries, waits=[float(w) for w in a.waits.split(",") if w],
+                                    timeout_s=a.timeout, rate=a.rate))
+
+
+def run(a, reader, now=lambda: datetime.now(timezone.utc)):
+    """The check with its reads through `reader`; prints the reads' summary, then the last line."""
+    now_ms = int(now().timestamp() * 1000)
     try:
-        misses, judged = check(http_get, a.data_url.rstrip("/"), a.curr, now_ms,
-                               load_declared(a.declared), first_year=a.first_year)
-    except (urllib.error.URLError, TimeoutError) as e:
-        sys.exit(f"check-prepared: could not finish: no answer from the data address ({e})")
+        misses, judged = check(reader, a.data_url.rstrip("/"), a.curr, now_ms,
+                               load_declared(a.declared), first_year=a.first_year, workers=a.workers)
+    except http_reads.NoAnswer as e:
+        print(reader.summary("check-prepared"))
+        sys.exit(f"check-prepared: failed: {e}")
+    except Undecodable as e:
+        print(reader.summary("check-prepared"))
+        sys.exit(f"check-prepared: failed: {e}")
+    print(reader.summary("check-prepared"))
     print(last_line(misses, judged))
     sys.exit(1 if misses else 0)
 
