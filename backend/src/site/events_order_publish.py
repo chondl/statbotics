@@ -19,10 +19,13 @@ The files sit at fixed addresses, like the record files: written with
 ``site_store.put_fixed`` (R2 first, skipped when unchanged), never through
 the index or a season's year epoch, so writing them advances no epoch and
 rewrites no other file of a past season. ``publish_events_order`` runs at
-every publish of a season that is not the current one (src/data/main.py):
-each trailing cycle and each recompute of a past season (the daily sweep,
-``reprocess_year``, window close). The current season keeps its own files:
-``team_to_events`` through the index, ``lat``/``lng`` on its events file.
+every publish of a season (src/data/main.py): each trailing cycle, each
+recompute of a past season (the daily sweep, ``reprocess_year``) and, after
+its index write, window close. It runs at each current-season cycle too,
+though the current season's page reads its own files (``team_to_events``
+through the index, ``lat``/``lng`` on its events file): so the files exist,
+with their windows, the moment the season becomes the trailing one at the
+rollover, before the new build's first trailing cycle.
 
 ``fill_season`` and ``fill_seasons`` build past seasons' files from the
 tables the pipeline already stores (Parquet), without recomputing those

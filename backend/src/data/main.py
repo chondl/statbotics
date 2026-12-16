@@ -200,6 +200,11 @@ def process_year(
         publish_records(objs, teams, live=True, earlier_seasons=all_team_years)
         timer.print(str(year_num) + " Write Record Files")
 
+        # No page reads the current season's Events order files; they are
+        # written so they exist the moment the season becomes the trailing one.
+        publish_events_order(objs, live=True)
+        timer.print(str(year_num) + " Write Events Order Files")
+
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
@@ -343,6 +348,9 @@ def publish_curr_year(
 
     publish_records(objs, teams, live=True, earlier_seasons=all_team_years)
     timer.print(str(constants.CURR_YEAR) + " Write Record Files")
+
+    publish_events_order(objs, live=True)
+    timer.print(str(constants.CURR_YEAR) + " Write Events Order Files")
 
     write_snapshot(constants.CURR_YEAR, objs, teams)
     timer.print(str(constants.CURR_YEAR) + " Write Snapshot")
