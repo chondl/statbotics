@@ -1,94 +1,138 @@
 # No fallbacks: what is still open, and two rules to keep at hand
 
 This page lists what is still open after the build of the
-[no-fallbacks design](../../specs/2026-12-11-no-fallbacks-design.md) and the owner's feedback
-of Tue 12-15, and keeps two rules shipped that day that a reader of the open items needs: the
-match order rule and what the API latency lines measure. What was done, deploy by deploy and
-request by request, and the decisions that wait for the owner, are in
-[the feedback report](feedback-report.md); the steps taken, with their commands and result
-lines, are in the [build record](build-record.md). All times are Pacific.
+[no-fallbacks design](../../specs/2026-12-11-no-fallbacks-design.md), the owner's feedback of
+Tue 12-15 and the owner's decisions of Wed 12-16 (feedback round 3), and keeps two rules that a
+reader of the open items needs: the match order rule and what the API latency lines measure.
+What was done in the feedback round of Tue 12-15, deploy by deploy, is in
+[the feedback report](feedback-report.md), the record of that round; the steps taken, with
+their commands and result lines, are in the [build record](build-record.md). All times are
+Pacific.
 
-Production runs the follow-up (release `390d328c5146`, Tue 12-15 19:22 PT); every deploy of
-Tue 12-15 and how its ship ended is in
-[the feedback report](feedback-report.md#what-is-live-and-whether-it-is-healthy).
+Production runs release `1bd565738341` (Tue 12-15 22:42 PT). The release of feedback round 3
+(branch `release/feedback-3`) is the next deploy; it carries what the section
+[Settled in feedback round 3](#settled-in-feedback-round-3) lists.
+
+## Settled in feedback round 3
+
+The owner decided these on Wed 12-16; they are no longer open.
+
+- **The match order rule** is settled as shipped in feedback release 2 (the rule is
+  [below](#the-match-order-rule)).
+- **The nine seasons 2006, 2007, 2008, 2017, 2018, 2019, 2024, 2025 and 2026 are republished**
+  under the match order rule. REPUBLISH-RESULT
+- **The store race replaces the 2-second store wait.** A page reads the browser's store and,
+  if the store has not answered within a head start of 100 ms (`STORE_HEAD_START_MS`), starts
+  the network read too; the first usable answer is drawn. The 100 ms was chosen from
+  measurements in the page suite's browser: at 20 ms nearly every large stored file on a
+  throttled device would also be downloaded. A store silent for 2 s (`STORE_SILENT_MS`) is
+  still reported. Requirements F15.3 has the rule and the figures.
+- **The match page's YouTube player is an exception of the tenet**, with no change for a
+  visitor; the root `CLAUDE.md` states it and a frontend guard keeps the player to the match
+  page's video.
+- **The proxy Worker exports only its exceptions** to Sentry, live since Tue 12-15 23:58 PT
+  (`make proxy-logs-export`). Until then it sent one line per API request: 24,397 lines and
+  37.1 MB from Tue 12-15 07:31 PT, about 94% of all log lines and, at that rate, about 32% of
+  the month's 5 GB. An exception line carries no request header, address or place (F13.8).
+- **API client errors are the client's.** A request for something the mirror does not hold
+  answers 404, a `metric` that is no column 400, a bad parameter 422; none is a Sentry issue.
+  Of the 1,605 answers 5xx in the week to Tue 12-15, 1,554 become 4xx; the 51 left are the
+  failure check's 503s while a source failed, the blob collection's 503s and 504s at Cloud
+  Run's limit, one failed trailing cycle and one 502 at Cloud Run's request limit. A real
+  exception in a request is now a Sentry issue per route pattern and cause.
+- **The checks inside `make ship` no longer fail a healthy release.** The ship check waits,
+  bounded (180 s each), for `/info` and then the home page to name the new commit, and judges
+  each page once it has drawn; the prepared-files check retries a slow or refused read and
+  paces its reads (1,429 requests in 39 s on Wed 12-16); no check ends in an error trace.
+  DEPLOY.md §1, "The checks inside make ship", has the bounds and their evidence.
+- **Sentry's issue list means something wrong now.** Every issue open on Wed 12-16 was
+  reviewed and fixed or resolved with a comment; `make sentry-open` lists what is left. A ship
+  step that passes resolves its own `Deploy failed at <step>` issue, test reports are archived
+  for good, status lines are grouped by kind of file, and crawlers send no reports
+  ([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)).
 
 ## Decisions that wait for the owner
 
-Each is set out, with what happens as shipped on Tue 12-15, the options and a recommendation, in the feedback
-report:
-
-1. [Which seasons to republish for the match order](feedback-report.md#which-seasons-to-republish-for-the-match-order)
-   (the rule is [below](#the-match-order-rule)).
-2. [The 2-second store wait](feedback-report.md#the-2-second-store-wait): shipped in the
-   follow-up because the alternative was a page that can hang, not yet confirmed.
-3. [The match page's YouTube player](feedback-report.md#the-match-pages-youtube-player) against
-   the tenet's wording.
-4. [The pipeline's state files are publicly readable](feedback-report.md#the-pipelines-state-files-are-publicly-readable).
-5. [Four degradations still undecided](undecided-degradations.md).
+- [Four degradations still undecided](undecided-degradations.md); each behaves as before this
+  work.
 
 Three server changes are not open but deferred by the owner to a later session:
-[Deferred by the owner](feedback-report.md#deferred-by-the-owner).
+[Deferred by the owner](feedback-report.md#deferred-by-the-owner). One of them, loading the
+tables before an instance takes requests, is what removes the stall of each deploy's new
+instance (below).
 
 ## Faults found that are not fixed
 
-- **The prepared-files check has no retry and no pacing.** One read of the data address that
-  times out (30 s) stops the whole check. Between 17:48 and 18:00 PT on Tue 12-15 single reads
-  took 4 to 30 s during the check while the same files read one at a time took under 1 s; the
-  check failed five times in that span (it passed at 17:05 and 17:53 PT), one of them in
-  feedback release 2's ship. Cloudflare
-  slowing repeated bursts (seven runs of about ten thousand requests in 15 minutes) is a guess,
-  not verified.
-- **Each deploy's new server instance stalls for 16 to 20 seconds on its first requests.** The latency lines show it after four deploys on Tue 12-15 (17:53, 19:56, 21:44 and 22:02 PT): the serving thread sits in a network read with no pipeline run open. At 22:02 PT the `/info` answer took 23.7 seconds with 15 requests waiting behind it, and about a dozen API requests took about 20 seconds each. The ship check reads `/info` with a 30-second limit and no retry, so it sometimes lands inside the stall and ends the deploy as failed with an error trace; that happened to the other session's deploy at 22:02 PT. Loading the tables before an instance takes requests, one of the server changes deferred to a later session, is what removes the stall; a bounded wait in the ship check would stop the false failure.
-- **The ship check can read the home page before the new build is served.** It read the
-  previous release's marker seconds after the follow-up's upload and failed a healthy deploy.
-  It needs to wait, for a bounded time, for the new release.
-- **About 4% of public API requests answer 500 in a few milliseconds** (Tue 12-15 evening):
-  `/v3/year/2021`, `/v3/team_year/{n}/{2019..2021}`, and match routes of `2017crc` and
-  `2018iri`. The revisions before feedback release 2 answered the same routes 500 all day, so
-  it is older than this work.
-- **The proxy Worker's lines crowd the recent-logs view.** Its export sends one line per
-  proxied API request, enough to push every other line out of the 100 that
-  `make sentry-recent-logs` shows.
-- **The proxy Worker's export could use most of Sentry's log allowance in event season.** It
-  uses 8% to 17% of the month's 5 GB in December and would reach 40% to 85% at five times
-  December's traffic ([the logging page](logging-today.md)); the log volume used has not been
-  read. Before the season the export is the stream to cut back.
-- **Four improvements to the store wait**, owed only if the owner confirms the bound: listed in
-  [the decision](feedback-report.md#the-2-second-store-wait).
+- **The pipeline's bucket stays publicly readable until the old blob addresses are retired.**
+  By the owner's decision of Wed 12-16 00:10 PT, `statbotics-staging-site` (every object,
+  `state/` included) stays readable by anyone until decommissioning step 8 retires the two
+  `blobs-statbotics` addresses, which still answer from it (2 to 106 requests a day from Sat
+  12-12 to Tue 12-15). That step, `deploy.sh blobs-retire`, then makes the bucket private:
+  public access prevention enforced and the `allUsers` binding removed. The decommissioning
+  comes no earlier than Fri 12-18 20:01 PT. No code of the mirror reads the bucket without
+  credentials; `make ship` does not change its access.
+- **Each deploy's new server instance stalls for 16 to 20 seconds on its first requests.** The
+  latency lines showed it after four deploys on Tue 12-15: the serving thread sits in a network
+  read with no pipeline run open, and requests queue behind it. The ship check now waits it out
+  instead of failing; visitors' API requests in those seconds still wait. Loading the tables
+  before an instance takes requests (deferred) removes it.
+- **SERVER-7, a write R2 refused at the same key, is open until the fix is seen in
+  production.** On Tue 12-15 12:59 PT a full update of 2026 stopped with `write-failed
+  event/2026ncpem` ("Reduce your concurrent request rate for the same object"). R2 takes one
+  write a second to a key. `R2Mirror.put` now writes again after 1.5 s when R2 answers 429, three
+  writes in all. The two accounts of the answer differ: Sentry's event reads as a 503 after the
+  client's own retries, the fix's reading is a 429 the client does not retry; which one R2 sent
+  is not established, and if it was a 503 the fix does not cover it. The pipeline's other R2
+  writes (`copy_object` for the live copies, `delete_objects`) do not retry a same-key refusal,
+  and a failed call's `r2_retries` on the run line under-counts its retries.
+- **SERVER-D, the 2006 reprocess of Tue 12-15 23:51 PT, stopped** because The Blue Alliance did
+  not answer for a 2027 team list in the chained current-season re-render. It is resolved once
+  a 2006 reprocess finishes `ok` (the republish above).
+- **The API's new client errors are not yet seen in production**: after the deploy, a few of
+  the week's 500s (`/v3/year/2021`, `/v3/match/2018iri_qm14`) should answer 404 with a detail,
+  and `make api-latency` should show the 4xx share. A plural query for a season with no tables
+  (`/v3/team_years?year=2021`) answers 200 with an empty list, and the Upcoming route's default
+  metric `predicted_time` orders nothing; both are left as they are.
+- **The store race is measured in a desktop browser with its processor throttled.** A real
+  phone's storage may be slower; the store-silent count in Sentry is the field measure. The
+  head start is one constant (`STORE_HEAD_START_MS` in `frontend/src/api/core/store.ts`) if
+  20 ms is wanted regardless of the duplicate downloads.
+- **The API latency lines on an idle instance are not yet seen in production.** Cloud Run
+  gives an idle instance no processor; the lines do not count that as a stall, but from Tue
+  12-15 17:50 to 23:40 PT no instance sat idle for a whole five-minute interval and then took
+  requests. A quiet night would show it: a request after a minute or more of no traffic with
+  `waited_s` 0 and no stall line. Summary lines carrying the watchdog's frozen time per
+  interval (`frozen_s`, beside `stalled_s`) would show it whenever it happens; not built.
+- **The proxy Worker's exception lines carry no request address.** Logging the method and
+  address before rethrowing would add them; it is a change to the production Worker, not
+  made. The legacy zone's Worker, in the other account, exports nothing.
 - **The Records boards order tied matches among completed matches only**, which can differ from
   the season's order during an event (minor; left by its review).
-- **A large publish can collide with its own retry.** On Tue 12-15 12:59 PT a full update of
-  2026 stopped with `write-failed event/2026ncpem`: R2 refused a write with "Reduce your
-  concurrent request rate for the same object". Only one instance was running and the upload
-  plan holds each file once. The R2 client retries a write up to five times after a 20-second
-  read timeout, so the likeliest cause is a retry arriving while R2 was still finishing the
-  first attempt; not reproduced. The next run published. Options: treat that refusal as
-  retryable after a pause, or make the write safe to repeat.
 - **A job that outlasts Cloud Scheduler's limit still records nothing wrong in the failure
   record.** The run lines show it: a start line with no finish line.
 - **A republish whose health check fails** is one Sentry issue and the job's own record, which
   `/info` does not show (2025's on Tue 12-15).
 - **A health check that itself crashes during a full current-season update stops that update
-  and does not clear by itself.** Unchanged by this work.
-- **The API latency lines on an idle instance are not yet seen in production.** Cloud Run gives
-  an idle instance no CPU; the lines were corrected before shipping not to count that as a
-  stall, but traffic never left the instance idle long enough (the longest gap was 20.5 s) to
-  show it.
-- **Deploys can be slow to go live:** feedback release 1 took 1,240 s on a busy machine; this
-  session's other deploys of Tue 12-15 took 227 to 450 s.
+  and does not clear by itself.**
+- **The Simulation tab reads match schedules from GitHub**
+  (`raw.githubusercontent.com`, `frontend/src/pagesContent/event/[event_id]/worker.ts`), a
+  request to an outside service the tenet's wording does not name; the page suite already
+  allows it.
+- **Deploys can be slow to go live:** feedback release 1 took 1,240 s on a busy machine; other
+  deploys of Tue 12-15 took 227 to 450 s.
 
 ## The match order rule
 
-Since feedback release 2 (owner, Tue 12-15) the season's order is computed where it is needed
-and never stored: a match's `time` stays The Blue Alliance's scheduled time, or the stand-in
-production gives a match with none, and that is what the API and the files publish. Within an
-event the schedule decides what it knows: qualification matches by match number, rounds in
-turn, a set's matches by match number, and in the 8-alliance double elimination bracket the
-sets in set order. The Blue Alliance's times decide the rest. The matches whose times form the
-longest run that agrees with that order, inside the event's frame (its dates widened by three
-days, inside its season's year), keep their place; every other match is placed just after the
-kept match before it, so one wrong time moves only itself and no match leaves its event's
-frame.
+Since feedback release 2 (owner, Tue 12-15; settled Wed 12-16) the season's order is computed
+where it is needed and never stored: a match's `time` stays The Blue Alliance's scheduled time,
+or the stand-in production gives a match with none, and that is what the API and the files
+publish. Within an event the schedule decides what it knows: qualification matches by match
+number, rounds in turn, a set's matches by match number, and in the 8-alliance double
+elimination bracket the sets in set order. The Blue Alliance's times decide the rest. The
+matches whose times form the longest run that agrees with that order, inside the event's frame
+(its dates widened by three days, inside its season's year), keep their place; every other
+match is placed just after the kept match before it, so one wrong time moves only itself and no
+match leaves its event's frame.
 
 A question of sequence uses the season's order (the EPA replay, the health checks, a team's
 runs of wins on the Records boards); a question of clock time uses `time` (the API, the pages'
@@ -117,12 +161,15 @@ slow requests. What they can say:
   others names them.
 - **Where the serving thread waits during a stall**: the stall line carries its stack, one
   frame per attribute so that Sentry's scrubber cannot blank it whole.
+- **Each route family's 4xx and 5xx shares**: client errors, which send nothing to Sentry, and
+  server errors, each of which is also a Sentry issue.
 
 What they cannot say:
 
 - **Time before a request reaches the process**: Cloud Run's front end, the network, an
   instance not yet listening. Cloud Run's request log remains the measure of what the client
-  saw.
+  saw, and of the 5xx answers Cloud Run makes itself (502 at the request limit, 503 when no
+  instance answers).
 - **Requests never answered**, such as the queue of a worker killed by gunicorn's timeout; the
   stall start line, flushed when it is sent, still says the thread was held and where.
 - **The exact wait of each request read after a stall**: only its bound.
@@ -139,5 +186,6 @@ whether to move it.
 - **The Sentry organisation's name is in checked-in settings and test data,** as the setting
   that says where reports go. It is derived from the account holder's name.
 - **Sentry's billing month starts on the 14th,** so the 5,000 errors reset mid-month.
-- **This round's worktrees and branches are still in place** under `.worktrees/nf-*`, all
-  merged; they are to be removed.
+- **A release whose pages need something new of a prepared file ships in two releases**: the
+  writer first, then its republish, then the pages. The ship uploads the pages before the
+  prepared-files check, with no publish between them (DEPLOY.md §1).
