@@ -541,21 +541,64 @@ async function runUntilStarted(pg) {
   return collectorStart(pg);
 }
 
-test("the collector starts because the page marked its content drawn, on every kind of page the suite covers", async () => {
-  // Review finding 5: the waits of the tests above outlast the bound, so they pass on a
-  // page that never marks. Here the page's time never reaches the bound: "drawn" can only
-  // come from the page's <ContentDrawn />.
+// Every page route of the export, by its file under src/pages, at an address of the fixture;
+// a page file with no address here fails the test below, so a new page is visited too. The
+// team page's two "Team not found" answers that read nothing (a team that is not a number, a
+// season outside the seasons) are pages of their own (re-review finding 8).
+const ROUTES = {
+  "404.tsx": ["/no-such-page"],
+  "blog/epa/index.tsx": ["/blog/epa"],
+  "blog/index.tsx": ["/blog"],
+  "blog/intro/index.tsx": ["/blog/intro"],
+  "blog/models/index.tsx": ["/blog/models"],
+  "blog/sos/index.tsx": ["/blog/sos"],
+  "blog/v2/index.tsx": ["/blog/v2"],
+  "compare/index.tsx": ["/compare"],
+  "docs/api.tsx": ["/docs/api"],
+  "docs/python.tsx": ["/docs/python"],
+  "docs/rest.tsx": ["/docs/rest"],
+  "event/[event_id].tsx": ["/event/2027aaa"],
+  "events/index.tsx": ["/events"],
+  "index.tsx": ["/"],
+  "matches/index.tsx": ["/matches"],
+  "match/[match_id].tsx": ["/match/2027aaa_qm1"],
+  "teams/index.tsx": ["/teams"],
+  "team/[team]/index.tsx": ["/team/254", "/team/abc"],
+  "team/[team]/[year].tsx": ["/team/254/2024", "/team/254/1990"],
+};
+
+function pageRoutes(dir, rel = "") {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const p = `${dir}/${name}`;
+    const r = rel ? `${rel}/${name}` : name;
+    if (statSync(p).isDirectory()) out.push(...pageRoutes(p, r));
+    else if (name.endsWith(".tsx") && !/^_(app|document)\.tsx$/.test(name)) out.push(r);
+  }
+  return out;
+}
+
+test("the collector starts because the page marked its content drawn, on every page route", async () => {
+  // Review finding 5 and re-review finding 4: the waits of the tests above outlast the
+  // bound, so they pass on a page that never marks. Here the page's time never reaches the
+  // bound: "drawn" can only come from the page's <ContentDrawn />. The static check
+  // (contentDrawn.test.mjs) is the first net; this shows each page's real content marks.
+  const files = pageRoutes(new URL("../../src/pages", import.meta.url).pathname).sort();
+  assert.deepEqual(files, Object.keys(ROUTES).sort(), "every page file has its address in ROUTES");
   S.data.use("A");
-  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa", "/match/2027aaa_qm1"]) {
-    const pg = await S.open();
-    try {
-      await pg.setClock(T0);
-      await pg.context.clock.pauseAt(T0 + 1000);
-      await pg.load(path, { settle: false });
+  // One browser page, a new document per address (the collector, its start and the bound
+  // are per document); the page probe knows only the data pages' content, so each address
+  // is loaded plainly and read for the start alone.
+  const pg = await S.open();
+  try {
+    await pg.setClock(T0);
+    await pg.context.clock.pauseAt(T0 + 1000);
+    for (const path of Object.values(ROUTES).flat()) {
+      await pg.page.goto(`${SITE_ORIGIN}${path}`, { waitUntil: "load" });
       assert.equal(await runUntilStarted(pg), "drawn", path);
-    } finally {
-      await pg.close();
     }
+  } finally {
+    await pg.close();
   }
 });
 
@@ -620,7 +663,7 @@ test("a missing file's status line reaches the fake Sentry with its path", async
   const pg = await S.open();
   const path = `team/${GONE_TEAM}`;
   try {
-    const report = S.sentry.received((e) => e.tags?.subject === path, LIMIT_MS + 15000);
+    const report = S.sentry.received((e) => e.tags?.subject === path, LIMIT_MS + 15000, S.sentry.mark());
     await pg.setClock(T0);
     await pg.page.goto(`${SITE_ORIGIN}/${path}?from=search#top`, { waitUntil: "commit" });
     const { event, cookie } = await report;
@@ -670,7 +713,7 @@ test("the Matches tabs' status lines reach the fake Sentry with the file's path 
     const pg = await S.open();
     try {
       const mark = S.sentry.mark();
-      const report = S.sentry.received((e) => e.tags?.subject === c.path, LIMIT_MS + 15000);
+      const report = S.sentry.received((e) => e.tags?.subject === c.path, LIMIT_MS + 15000, mark);
       await pg.setClock(T0);
       await pg.page.goto(`${SITE_ORIGIN}${c.url}`, { waitUntil: "commit" });
       const { event } = await report.catch((e) => {
@@ -732,7 +775,7 @@ test("a robot photo The Blue Alliance does not answer leaves the team page drawn
 // head script's early index, the store and the reader's request at the fresh address reach
 // the data address past the browser's own cache, and the page draws the current file with
 // no status line and no report.
-test("a page given an old copy of the index reads the file the index at a fresh address names, with no report", async () => {
+test("a page given an old copy of the index reads the file the index at a fresh address names, and reports the recovery", async () => {
   const ev = "event/2027bbb";
   S.data.use("collected");
   S.data.clientCopyOfIndex("A");
@@ -766,7 +809,13 @@ test("a page given an old copy of the index reads the file the index at a fresh 
     const others = S.sentry
       .since(mark)
       .filter((r) => !JSON.stringify(r.event.exception ?? "").includes("sentinel"));
-    assert.deepEqual(others.map((r) => r.event.message ?? r.event.exception), [], "reports");
+    // No status line, and one warning saying the page was read through a stale index
+    // (re-review finding 2), so a fault that hands browsers an old index is heard.
+    assert.deepEqual(
+      others.map((r) => [r.event.message?.split("\n")[0], r.event.level, r.event.tags?.kind, r.event.tags?.index_from]),
+      [[`Page read through a stale index: ${ev} recovered`, "warning", "stale-index-recovered", "network"]],
+      "reports"
+    );
   } finally {
     await pg.close();
   }

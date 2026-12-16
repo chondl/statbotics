@@ -100,10 +100,13 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   const missing = resultAt(missingByKey, keyOf(year))?.result ?? null;
 
   if (!missing && !teamYearData && !fallbackTeamYearData) {
-    // Shown while the team is read too; only a known answer is the page's content.
+    // Shown while the team is read too; only a known answer is the page's content: a team
+    // read and naming no season, or an address no read can answer (not a number, a season
+    // outside the seasons), which reads nothing.
+    const known = knownNotFound === team || !teamPageReadable(team, year, CURR_YEAR);
     return (
       <>
-        {knownNotFound === team && <ContentDrawn />}
+        {known && <ContentDrawn />}
         <NotFound type="Team" />
       </>
     );
