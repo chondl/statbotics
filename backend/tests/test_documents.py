@@ -218,12 +218,21 @@ def test_the_root_claude_md_says_how_to_check_that_the_mirror_runs_well():
     m = re.search(r"^### Checking that the mirror runs well\s*$(.*?)(?=^#|\Z)", operating, re.M | re.S)
     assert m, "no paragraph 'Checking that the mirror runs well' under 'Deploying & operating'"
     paragraph = _flat(m.group(1))
-    for note in run_lines.TRENDS + failures.API_TRENDS + ("match-times-placed", "health-check-noted"):
+    for note in run_lines.TRENDS + failures.API_TRENDS + ("health-check-noted",):
+        assert note in failures.KINDS_NOTE, note
         assert f"`{note}`" in paragraph, note
+    import inspect
+
+    from src.data import invariants_event
     from src.data.invariants_event import INVARIANTS
 
     assert "match_order" in [check.__name__ for check in INVARIANTS]
-    for named in ("`health-check-failed`", "`match_order`", "`MATCH TIMES PLACED`"):
+    assert "health-check-failed" in failures.KINDS_FAILURE
+    # The log line the paragraph names is the one the check prints.
+    assert 'print(f"MATCH ORDER {event_key} times_not_kept={n}")' in inspect.getsource(
+        invariants_event.match_order
+    )
+    for named in ("`health-check-failed`", "`match_order`", "`MATCH ORDER <event> times_not_kept=<n>`"):
         assert named in paragraph, named
     for command in ("make failure-check", "make info", "make sentry-recent", "make runs",
                     "make sentry-recent-logs", "make api-latency"):

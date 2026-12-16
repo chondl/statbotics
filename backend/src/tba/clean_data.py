@@ -7,6 +7,7 @@ from src.tba.constants import (
     USA_MAPPING,
     VALID_DISTRICTS,
 )
+from src.types.enums import CompLevel
 
 
 def clean_state(state: str) -> Optional[str]:
@@ -38,6 +39,25 @@ def clean_district(district: Optional[str]) -> Optional[str]:
             print(f"WARNING: unknown district {district!r} treated as None")
         return None
     return district
+
+
+def get_match_time(
+    comp_level: CompLevel, set_number: int, match_number: int, event_time: int
+) -> int:
+    match_time = event_time  # start value
+    if comp_level == CompLevel.QUAL:
+        match_time += match_number
+    elif comp_level == CompLevel.EIGHTH:
+        match_time += 200 + 10 * set_number + match_number
+    elif comp_level == CompLevel.QUARTER:
+        match_time += 300 + 10 * set_number + match_number
+    elif comp_level == CompLevel.SEMI:
+        match_time += 400 + 10 * set_number + match_number
+    elif comp_level == CompLevel.FINAL:
+        match_time += 500 + match_number
+    else:
+        raise ValueError("Invalid comp_level: " + comp_level)
+    return match_time
 
 
 # B/C/D teams (frc604B) are second robots a team brings to offseason events.

@@ -48,6 +48,8 @@ The Rocket City Regional of 2025, which failed `epa_pre_elim_mismatch` in produc
 | `event/2019isde3/matches` | The simple form: qualification matches 33 to 57 timed twelve hours late |
 | `event/2006nh/matches` | The simple form: every playoff match timed 1900-01-01 |
 | `event/2024lake/matches` | The simple form: qm13 replayed two hours after its slot; one record, the slot's `time`, the replay's result |
+| `event/2024new/matches`, `event/2024cmptx/matches` | The simple form: the Newton division and Einstein, three teams in both (one wrong time must not move the division after Einstein) |
+| `event/2026azrl/matches` | The simple form: an off-season double elimination played as two-match series, round by round |
 
 ## Recorded during the event: `recordings/2026isios/`
 

@@ -28,6 +28,7 @@ from collections import defaultdict
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.data import trailing
+from src.data.match_order import in_event_order
 from src.data.utils import objs_type
 from src.db.models import Event, Match, TeamEvent
 from src.tba.constants import PLACEHOLDER_TEAMS
@@ -481,7 +482,7 @@ def fielded_teams(
     """The three robots an alliance is predicted to field: those of its
     latest played playoff match, else captain, pick 1 and pick 2 (the backup
     robot in place of the one it replaced)."""
-    for m in sorted(matches, key=lambda m: (m.time or 0, m.key), reverse=True):
+    for m in reversed(in_event_order(matches)):  # latest played first
         if not m.elim or m.status != MatchStatus.COMPLETED:
             continue
         for teams in (m.get_red(), m.get_blue()):
@@ -609,7 +610,7 @@ def apply_to_team_events(
         if backup and backup.get("in") is not None:
             by_team.setdefault(backup["in"], (names[i], False))
     t2a = team_to_alliance(event.alliances)
-    for m in sorted(matches, key=lambda m: (m.time or 0, m.key)):
+    for m in in_event_order(matches, event):
         if not m.elim or m.status != MatchStatus.COMPLETED:
             continue
         for side in (m.get_red(), m.get_blue()):

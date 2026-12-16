@@ -13,9 +13,7 @@ def match(key, elim, pre=None, post=None):
     return Match(
         key=key, year=2027, event="2027x", elim=elim,
         comp_level=CompLevel.FINAL if elim else CompLevel.QUAL, set_number=1,
-        # 2027-03-01 00:00 UTC and a second later: inside the season's year
-        # (the check match_order).
-        match_number=1, time=1803859201 if elim else 1803859200, status=MatchStatus.COMPLETED,
+        match_number=1, time=2 if elim else 1, status=MatchStatus.COMPLETED,
         red_1=1, red_2=2, red_3=3, blue_1=4, blue_2=5, blue_3=6, red_dq="",
         red_surrogate="", blue_dq="", blue_surrogate="", winner="red",
         pre_epas={str(t): {"epa": pre} for t in range(1, 7)} if pre else None,

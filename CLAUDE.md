@@ -94,15 +94,16 @@ latency lines (`make api-latency`: the API's latency table, slow-request and
 loop-stall lines); and the leading-indicator notes `run-slow`, `memory-high`,
 `store-retrying` and `collection-backlog` (in `/info`'s failure record and in
 the run lines) and `api-slow` (in `/info`'s failure record, source `api`). Read too the
-data notes `match-times-placed` (an event some of whose TBA match times the
-match-order rule did not use; the log line `MATCH TIMES PLACED` gives the
-counts) and `health-check-noted`, and any `health-check-failed`, whose
-`HEALTH FAIL` line names the check (`match_order` among them). For
+data note `health-check-noted` (an event a health check names, such as one
+some of whose TBA match times the season's order did not keep: the check
+`match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
+the count) and any `health-check-failed`, whose `HEALTH FAIL` line names the
+check (`match_order` among them). For
 each note that stands, find its cause and fix it, or propose the change needed
 before it becomes a failure. By the owner's decision the notes send no mail,
 so this check is how they are heard. A test (`backend/tests/test_documents.py`)
-keeps this paragraph naming the five leading-indicator notes, the two data
-notes, the check `match_order` and the commands.
+keeps this paragraph naming the five leading-indicator notes, the data note,
+the check `match_order` and the commands.
 
 ## Tenet: pages read only static files
 

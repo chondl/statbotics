@@ -22,11 +22,9 @@ list says they read, at each point of the season's turn.
 """
 
 import base64
-import calendar
 import gzip
 import io
 import json
-import time
 import zlib
 from copy import deepcopy
 from datetime import datetime, timezone
@@ -103,9 +101,7 @@ def season_source(y: int):
             status=MatchStatus.COMPLETED, winner=MatchWinner.RED,
             red_1=254, red_2=1678, blue_1=6238, blue_2=118, red_dq="",
             red_surrogate="", blue_dq="", blue_surrogate="", red_score=100,
-            blue_score=90, red_no_foul=95, blue_no_foul=85,
-            # On the event's first day (the health check match_order).
-            time=calendar.timegm(time.strptime(events[ev].start_date, "%Y-%m-%d")) + 36000,
+            blue_score=90, red_no_foul=95, blue_no_foul=85, time=events[ev].time + 10,
             # The EPA replay predicts every match (stubbed here, so given).
             epa_win_prob=0.6, epa_winner=MatchWinner.RED,
         )
@@ -457,6 +453,39 @@ def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch
     for path in ("team_years/2025", "team/254/2025", "noteworthy_matches/2025"):
         past = json.loads(zlib.decompress(bucket.objects[f"hist/{epoch}/{path}"]))
         assert "unsettled" not in past, path
+
+
+def _match_times(value: Any, out: Dict[str, List[Any]]) -> None:
+    """Every published match row's ``time``, by match key (``key`` of a match
+    row, ``match`` of a team's match row)."""
+    if isinstance(value, dict):
+        key = value.get("match") if "match" in value else value.get("key")
+        if isinstance(key, str) and "_qm" in key and "time" in value:
+            out.setdefault(key, []).append(value["time"])
+        for v in value.values():
+            _match_times(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            _match_times(v, out)
+
+
+def test_every_published_match_time_is_the_stored_time(rig, mirror, monkeypatch):
+    """The season's order is computed, never stored or published: every
+    match row of every file a page reads, in a past, the trailing and the
+    current season, carries the match's stored ``time`` (here a time outside
+    the event's dates, which the order would place)."""
+    at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    run_past_reprocess(2025)
+    run_current_cycle()
+    assert data_main.update_trailing_year(full=True)["status"] == "success"
+    run_current_cycle()
+    stored = {m.key: m.time for y in (2025, 2026, 2027) for m in season_source(y)[4].values()}
+    seen: Dict[str, List[Any]] = {}
+    for key, body in mirror.objects.items():
+        if key.endswith(".bin") and not key.startswith(("icons/", "icon_sheets/")):
+            _match_times(json.loads(zlib.decompress(body)), seen)
+    assert set(seen) == set(stored)
+    assert {k: set(ts) for k, ts in seen.items()} == {k: {t} for k, t in stored.items()}
 
 
 def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):

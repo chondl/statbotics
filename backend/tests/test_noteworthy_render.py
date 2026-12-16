@@ -8,9 +8,11 @@ from src.types.enums import CompLevel, EventStatus, EventType, MatchStatus
 
 
 def match(key, event, year, red, blue, time, status=MatchStatus.COMPLETED, **kw):
+    # The match number follows the time, as a schedule's does: ties on a board
+    # go to the earlier match in the season's order (src/data/match_order.py).
     return Match(
         key=key, year=year, event=event, comp_level=CompLevel.QUAL, set_number=1,
-        match_number=1, status=status, red_1=1, red_2=2, blue_1=3, blue_2=4,
+        match_number=time, status=status, red_1=1, red_2=2, blue_1=3, blue_2=4,
         red_dq="", red_surrogate="", blue_dq="", blue_surrogate="",
         red_score=red, blue_score=blue, time=time, **kw,
     )
