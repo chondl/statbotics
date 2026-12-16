@@ -143,12 +143,12 @@ function storeWorld({ prefetchFails = false } = {}) {
   const reader = {
     readWithAddress: async (p) => {
       calls.push(`read ${p}`);
-      return { result: { status: "ok", data: { unsettled: [] } }, address: `${p}@1` };
+      return { result: { status: "ok", data: { unsettled: [], weeks: [] } }, address: `${p}@1` };
     },
     resolve: async (p) => `${p}@1`,
     readLive: async (p) => {
       calls.push(`live ${p}`);
-      return { status: "ok", data: { unsettled: IN_SEASON } };
+      return { status: "ok", data: { unsettled: IN_SEASON, weeks: [] } };
     },
     readProbe: async () => assert.fail("no probe"),
     manifest: async () => ({}),
@@ -172,7 +172,7 @@ function storeWorld({ prefetchFails = false } = {}) {
     idle: () => undefined,
   });
   const keep = (path, unsettled, checkedAt) =>
-    idb.set(`v7_${path}`, { data: { unsettled }, fetchedAt: checkedAt, checkedAt, address: null });
+    idb.set(`v7_${path}`, { data: { unsettled, weeks: [] }, fetchedAt: checkedAt, checkedAt, address: null });
   return { calls, idb, store, clock, keep };
 }
 

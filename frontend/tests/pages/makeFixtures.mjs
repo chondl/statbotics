@@ -267,6 +267,9 @@ function filesAt(v) {
   const listing = recorded("home-listing");
   listing.preseason.counts.rookies = ROOKIES[v];
   listing.unsettled = windows;
+  // The pipeline writes the season's weeks at the top level all season (leftover 5.4); the
+  // recording predates that and holds them only in its preseason part.
+  listing.weeks = listing.preseason.weeks;
   files["home/listing"] = listing;
   const live = recorded("home-live");
   live.checked_at = `2026-12-12T19:5${v === "A" ? 0 : 5}:00+00:00`;

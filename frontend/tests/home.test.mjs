@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { homeFile, homePaths } from "../src/api/core/pageReads.ts";
+import { LACKS_WINDOWS } from "../src/api/core/store.ts";
 import { isBeingPlayed, isListed } from "../src/dates/beingPlayed.ts";
 import {
   clock,
@@ -378,6 +380,18 @@ test("nothing listed: the events-that-week line, as the approved mockup draws it
   // them, or that has no week, gets no line.
   assert.equal(weekFact({ week: 3, start_date: "2027-03-11" }, weeks), null);
   assert.equal(weekFact({ week: null, start_date: "2027-03-11" }, weeks), null);
+});
+
+// Review M1: a listing without `weeks` (stored by a build before the writer had them) is
+// missing data, as a file without its windows is: the store neither draws nor keeps it,
+// so a stored one is read again and an answer without them is the status line.
+test("a home listing without its weeks is judged as lacking its windows", () => {
+  const listing = homeFile(homePaths.listing).freshness;
+  assert.equal(listing.windows({ unsettled: [[1, 2]] }), LACKS_WINDOWS);
+  assert.deepEqual(listing.windows({ unsettled: [[1, 2]], weeks: [] }), [[1, 2]]);
+  assert.equal(listing.windows({ weeks: [] }), LACKS_WINDOWS);
+  // The live file has no weeks and needs none.
+  assert.deepEqual(homeFile(homePaths.live).freshness.windows({ unsettled: [] }), []);
 });
 
 // ---------- Updated line ----------

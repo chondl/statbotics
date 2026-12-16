@@ -10,7 +10,15 @@ import { eventKeyOfMatch, paths, teamYearIsBuilt } from "./paths.ts";
 import { recordsFreshness, recordsSource } from "./records.ts";
 import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { LIVE_LIST, OWN_WINDOWS, SEASON_FILE, SETTLED, eventFreshness, seasonEventsFreshness } from "./store.ts";
+import {
+  LIVE_LIST,
+  OWN_WINDOWS,
+  SEASON_FILE,
+  SETTLED,
+  eventFreshness,
+  homeListingFreshness,
+  seasonEventsFreshness,
+} from "./store.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { TEAM_EVENTS_PATH, teamEventsFreshness } from "./teamEvents.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
@@ -40,7 +48,7 @@ export const homePaths = { listing: "home/listing", live: "home/live" };
 
 // A home file: it holds its windows in `unsettled`.
 export function homeFile(path: string): FileRead {
-  return { path, freshness: OWN_WINDOWS };
+  return { path, freshness: path === homePaths.listing ? homeListingFreshness : OWN_WINDOWS };
 }
 
 // A season's team list (limit 100: its top-100 file, which every season has), judged by

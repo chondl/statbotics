@@ -73,6 +73,15 @@ export const seasonEventsFreshness: Freshness<{
   windows: (data) => (Array.isArray(data?.events) ? seasonWindows(data.events) : LACKS_WINDOWS),
 };
 
+// The home listing: its own windows, and its `weeks`, which the writer gives it all season
+// (leftover 5.4). A listing without them was written before they existed (a copy stored
+// by an earlier build, still current by its windows) and is missing data, as a season's
+// event list without its `events` is: never drawn or kept, read again.
+export const homeListingFreshness: Freshness<{ weeks?: unknown; unsettled?: UnsettledWindow[] | null }> = {
+  kind: "own",
+  windows: (data) => (Array.isArray(data?.weeks) ? ownWindows(data) : LACKS_WINDOWS),
+};
+
 // A live list whose files hold no windows (Upcoming Matches): fresh, since no file the
 // page holds says when the season's events are settled.
 export const LIVE_LIST: { kind: "given"; windows: null } = { kind: "given", windows: null };

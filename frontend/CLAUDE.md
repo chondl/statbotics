@@ -176,7 +176,9 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   them while the file's season is live and never into a past season's file. One rule,
   with no special case for the current season: a live season's file without windows is
   missing data (`LACKS_WINDOWS`), neither stored nor drawn, and so is a season's event
-  list without its `events`; a season file without them that the index names past
+  list without its `events`, and the home listing without its `weeks`
+  (`homeListingFreshness`: a copy stored by an earlier build is read again); a season
+  file without them that the index names past
   (neither the current season nor its `trailing_year`) is recorded settled
   (`unsettled: []`, `recordPast`). So a trailing team page whose windows are all closed is
   drawn from its stored copy at once, and one with an open window (an offseason event)

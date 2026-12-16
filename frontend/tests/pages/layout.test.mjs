@@ -12,15 +12,6 @@ const S = await suite();
 const ACTION_LIMIT_MS = 10000;
 const at = (width) => ({ context: { viewport: { width, height: 900 } } });
 
-async function until(cond, what) {
-  const end = Date.now() + ACTION_LIMIT_MS;
-  while (Date.now() < end) {
-    if (await cond()) return;
-    await new Promise((r) => setTimeout(r, 50));
-  }
-  assert.fail(`${what} did not happen within ${ACTION_LIMIT_MS} ms`);
-}
-
 // Answers the page's requests for an R2 key matching `match` with the fake's object as
 // `change` rewrites it: the state a case needs, built here without touching the fixtures.
 async function rewrite(pg, match, change) {
@@ -114,10 +105,9 @@ test("match tables: a four-digit score stays in its cell and five-digit team num
       await pg.load(path, { clock: T0 });
       if (tab) {
         await pg.page.locator("button[data-tab]", { hasText: tab }).first().click();
-        await until(
-          () => pg.page.evaluate((n) => document.body.innerText.includes(n), numbers[0]),
-          `${where}: the tab drawn`
-        );
+        await pg.page.waitForFunction((n) => document.body.innerText.includes(n), numbers[0], {
+          timeout: ACTION_LIMIT_MS,
+        });
       }
       const { width: tableWidth, found } = await pg.page.evaluate(crowding);
       const shown = await pg.page.evaluate(() => document.body.innerText);
@@ -156,10 +146,10 @@ test("team page: nothing moves when the data of a season without matches arrives
     await pg.page.locator("#react-select-year-select-input").fill("2024");
     await pg.page.keyboard.press("Enter");
     await asked;
-    await until(() => loading.isVisible(), "the loading line shown");
+    await loading.waitFor({ state: "visible", timeout: ACTION_LIMIT_MS });
     const whileLoading = await contentTop();
     release();
-    await until(async () => !(await loading.isVisible()), "the 2024 season drawn");
+    await loading.waitFor({ state: "hidden", timeout: ACTION_LIMIT_MS });
     assert.equal(await contentTop(), whileLoading, "the content moved when the data arrived");
     const row = await pg.page.$$eval("button[data-tab]", (bs) =>
       bs.filter((b) => b.getBoundingClientRect().height > 0).map((b) => b.textContent.trim())

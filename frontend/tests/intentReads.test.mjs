@@ -535,7 +535,7 @@ test("an intent read and then the page's own read make each request once", async
 
 test("a header link's intent read and then the page's own reads make each request once", async () => {
   const fillHeader = (w) => {
-    w.live.set("home/listing", { unsettled: OPEN });
+    w.live.set("home/listing", { unsettled: OPEN, weeks: [] });
     w.live.set("home/live", { unsettled: OPEN });
     w.live.set(`team_years/${CURR}.limit=100.metric=epa`, { team_years: [], unsettled: OPEN });
     w.index.set(`events/${CURR}`, { events: [{ key: "2027aaa", start_date: "2027-03-05", end_date: "2027-03-07" }] });

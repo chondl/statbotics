@@ -18,7 +18,9 @@ import {
   teamYearIsBuilt,
   unlistedIsNotFound,
 } from "../src/api/core/paths.ts";
+import { recordsPaths } from "../src/api/core/records.ts";
 import { liveKey, resolvePath } from "../src/api/core/resolve.ts";
+import { TEAM_EVENTS_PATH } from "../src/api/core/teamEvents.ts";
 import { TEAM_PART_STARTS, teamPartStart } from "../src/api/core/teamParts.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
 
@@ -590,8 +592,9 @@ test("every path a fetcher builds is a declared file that exists for its season 
     built.push(paths.yearEvents(year), paths.event(`${year}casj`));
     built.push(paths.yearTeamYears(year, undefined, CURR), paths.yearTeamYears(year, 100, CURR));
     if (!teamYearIsBuilt(year, CURR)) built.push(paths.teamYear(TEAM, year));
+    for (const name of ["holders", "matches", "teams", "teamsFull", "regions"]) built.push(recordsPaths[name](year));
   }
-  built.push(paths.team(TEAM));
+  built.push(paths.team(TEAM), recordsPaths.allTeams(), recordsPaths.allTeamsFull(), TEAM_EVENTS_PATH);
   for (const path of built) {
     const d = declaredFor(path);
     assert.ok(d, `${path} is not in the declared list`);

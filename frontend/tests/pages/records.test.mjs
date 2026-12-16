@@ -61,17 +61,12 @@ test("a season with no match played: the edge line, and no auto, teleop or endga
   }
 });
 
-test("one board of each group draws from its one file", async () => {
+// Which file each view reads is tested once, without a browser (recordsReads.test.mjs);
+// here one board address shows what only the export can: the shell and rewrite serve
+// /records/{board} and the page reads its file at the fixed address.
+test("a board address is served by its shell and draws from its one file", async () => {
   S.data.use("A");
-  for (const [path, file, shows] of [
-    ["/records/biggest-upsets?year=2026", "records/2026/matches", "Showing 10 of 30."],
-    // The line's total is the ranking's count from the first-30 file.
-    ["/records/win-rate-against-expectation?year=2026", "records/2026/teams", "Showing 10 of 31."],
-    // With a region, the file of every qualifying team, and never the first-30 file too.
-    ["/records/win-streaks?year=2026&state=MI", "records/2026/teams_full", "Showing "],
-    ["/records/most-unpredictable-events?year=2026", "records/2026/regions", "Showing 10 of 14."],
-    ["/records/win-streaks?year=all", "records/all/teams", "Showing 10 of 15."],
-  ]) {
+  for (const [path, file, shows] of [["/records/biggest-upsets?year=2026", "records/2026/matches", "Showing 10 of 30."]]) {
     const pg = await S.open();
     try {
       assert.deepEqual(await open(pg, path), [file], path);
