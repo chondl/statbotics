@@ -1,5 +1,14 @@
 # Feedback round 3: what was done
 
+> **Note, Wed 12-16.** The owner has decided this report's four choices, and the report below
+> is kept as written. The head start now goes by the kind of file (20, 100 and 150 ms), not
+> 100 ms for every file. The schedule templates stay on GitHub, and the tenet names the read.
+> The seasons 2009 to 2016, 2020, 2022 and 2023 are not republished. Sentry's filters for
+> missing chunks and hydration errors are off, and old builds' files stay served for 7 days
+> after each build's successor ships. The
+> [open-items page](open-items-for-the-owner.md#decided-in-feedback-round-4) sets out each
+> decision.
+
 Feedback round 3 is the owner's feedback of Tue 12-15 at about 23:45 PT, ten items. Nine were
 done, and every code change among them was reviewed and shipped in one release: pull request
 111, release `f7f6a16b6ab5`, merged Wed 12-16 01:46 PT and live at Wed 12-16 01:50 PT. Its

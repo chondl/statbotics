@@ -151,18 +151,24 @@ starts from it.
   mirror's server, which also runs the rebuild.
 
 Outside the mirror, a page reaches only Sentry, The Blue Alliance (with the image host it
-names) and, on the match page, YouTube's player (the player added by the owner on Wed
-2026-12-16, with no change for a visitor):
+names), on the match page YouTube's player, and on the event page Cheesy Arena's match
+schedule templates on GitHub (both added by the owner on Wed 2026-12-16, with no change for
+a visitor):
 
 > **A page may send error reports to Sentry, may fetch a team's robot photo from The
-> Blue Alliance and the image host it names, and the match page may show the match's video
-> in YouTube's embedded player. It sends nothing else to any outside service.** The page
-> collector (`frontend/src/api/errorReports.ts`) is the only code that sends error reports;
-> it reads no data from Sentry, and before the page's content is drawn it does nothing but
-> keep an error for later. The robot photo helper (`frontend/src/utils.tsx`) is the only
-> code that reads from The Blue Alliance. The match page's video
-> (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code that loads
-> YouTube's player, which loads its own scripts and the video from YouTube and Google. A
+> Blue Alliance and the image host it names, the match page may show the match's video
+> in YouTube's embedded player, and the event page's Simulation and SOS tabs may read match
+> schedule templates from Cheesy Arena on GitHub. It sends nothing else to any outside
+> service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
+> sends error reports; it reads no data from Sentry, and before the page's content is drawn
+> it does nothing but keep an error for later. The robot photo helper
+> (`frontend/src/utils.tsx`) is the only code that reads from The Blue Alliance. The match
+> page's video (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code
+> that loads YouTube's player, which loads its own scripts and the video from YouTube and
+> Google. The event page's worker (`frontend/src/pagesContent/event/[event_id]/worker.ts`)
+> is the only code that reads the schedule templates, from
+> `raw.githubusercontent.com/Team254/cheesy-arena`; they are not in the store of prepared
+> files because Cheesy Arena's licence does not clearly allow redistributing them. A
 > frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
 The guards: the declared list of prepared files

@@ -504,18 +504,29 @@ requirements below are shaped by that.
   image host the answer names. So is the match page's video, which it shows in YouTube's
   embedded player (`https://www.youtube.com/embed/{id}`), and the player loads its own scripts
   and the video from YouTube and Google (owner, Wed 2026-12-16: the player stays, with no
-  change for a visitor). So the tenet "pages read only static files" gains this exception,
-  exactly:
+  change for a visitor). So are the match schedule templates the event page's Simulation and
+  SOS tabs read, when they simulate a schedule, from Cheesy Arena on GitHub
+  (`https://raw.githubusercontent.com/Team254/cheesy-arena/main/schedules/{teams}_{matches}.csv`,
+  in the tabs' worker). They are not in the store of prepared files because Cheesy Arena's
+  licence allows redistribution only to contribute to Cheesy Arena, so publishing them from
+  the mirror's public bucket is not clearly allowed (owner, Wed 2026-12-16: keep reading
+  GitHub, with no change for a visitor). So the tenet "pages read only static files" gains
+  this exception, exactly:
 
   > **A page may send error reports to Sentry, may fetch a team's robot photo from The
-  > Blue Alliance and the image host it names, and the match page may show the match's video
-  > in YouTube's embedded player. It sends nothing else to any outside service.** The page
-  > collector (`frontend/src/api/errorReports.ts`) is the only code that sends error reports;
-  > it reads no data from Sentry, and before the page's content is drawn it does nothing but
-  > keep an error for later. The robot photo helper (`frontend/src/utils.tsx`) is the only
-  > code that reads from The Blue Alliance. The match page's video
-  > (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code that loads
-  > YouTube's player, which loads its own scripts and the video from YouTube and Google. A
+  > Blue Alliance and the image host it names, the match page may show the match's video
+  > in YouTube's embedded player, and the event page's Simulation and SOS tabs may read match
+  > schedule templates from Cheesy Arena on GitHub. It sends nothing else to any outside
+  > service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
+  > sends error reports; it reads no data from Sentry, and before the page's content is drawn
+  > it does nothing but keep an error for later. The robot photo helper
+  > (`frontend/src/utils.tsx`) is the only code that reads from The Blue Alliance. The match
+  > page's video (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code
+  > that loads YouTube's player, which loads its own scripts and the video from YouTube and
+  > Google. The event page's worker (`frontend/src/pagesContent/event/[event_id]/worker.ts`)
+  > is the only code that reads the schedule templates, from
+  > `raw.githubusercontent.com/Team254/cheesy-arena`; they are not in the store of prepared
+  > files because Cheesy Arena's licence does not clearly allow redistributing them. A
   > frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
   Ad blockers commonly block Sentry's address, and the usual way round them is a Worker of
@@ -551,7 +562,10 @@ requirements below are shaped by that.
   with F13.5's values; the cron monitor with the location workflow's schedule; and mail to
   the owner on a new issue and on either monitor; Sentry's spike protection switched on for
   both projects; and Sentry's filters for web crawlers, browser extensions and old browsers
-  switched on for the pages project. The command prints what it found and what
+  switched on for the pages project, and its filters for a script file that could not load
+  and for React's hydration errors switched off there (owner, Wed 2026-12-16; why, in
+  [the issue hygiene design](2026-12-16-sentry-issue-hygiene-design.md)). The command prints
+  what it found and what
   it changed, and fails naming anything Sentry's interface would not let it set, which the
   coordinator then reports to the owner. That Sentry's interface can create an uptime
   monitor is seen in Sentry's own tooling, not in its published reference.

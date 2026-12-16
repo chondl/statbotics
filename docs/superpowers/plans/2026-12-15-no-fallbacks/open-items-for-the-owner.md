@@ -1,9 +1,10 @@
 # No fallbacks: what is still open, and two rules to keep at hand
 
 This page lists what is still open after the build of the
-[no-fallbacks design](../../specs/2026-12-11-no-fallbacks-design.md) and the owner's two
-feedback rounds since: the morning feedback round of Tue 12-15 and feedback round 3 (the
-owner's feedback of Tue 12-15 at about 23:45 PT). It also keeps two rules that a reader of the
+[no-fallbacks design](../../specs/2026-12-11-no-fallbacks-design.md) and the owner's
+feedback rounds since: the morning feedback round of Tue 12-15, feedback round 3 (the
+owner's feedback of Tue 12-15 at about 23:45 PT) and feedback round 4 (the owner's answers to
+round 3's report, Wed 12-16). It also keeps two rules that a reader of the
 open items needs: the match order rule and what the API latency lines measure. All times are
 Pacific.
 
@@ -12,8 +13,8 @@ How the documents divide the work:
 - [The feedback report](feedback-report.md) is the record of the morning feedback round,
   deploy by deploy.
 - [The report on feedback round 3](feedback-3-report.md) owns what was done in round 3, with
-  its evidence, and the four choices that round leaves for the owner. Read it before this page
-  for anything about round 3.
+  its evidence. The four choices it left for the owner were decided on Wed 12-16 (below).
+  Read it before this page for anything about round 3.
 - This page owns what stays open (the choices waiting, the faults not fixed) and the two rules.
 - The steps taken, with their commands and result lines, are in the
   [build record](build-record.md).
@@ -31,11 +32,8 @@ longer open. Each is set out in the report on round 3.
 - **The nine seasons 2006, 2007, 2008, 2017, 2018, 2019, 2024, 2025 and 2026 are
   republished** under the match order rule; every season's largest change equals the
   predicted figure ([the republish](feedback-3-report.md#the-republish)).
-- **The store race replaces the store wait** (`STORE_WAIT_MS`, 2 s), with a head start of
-  100 ms (`STORE_HEAD_START_MS`), built and live under the owner's instruction to adjust the
-  20 ms example as necessary; the owner can ask for another value
-  ([the head start](feedback-3-report.md#the-store-races-head-start)). The rule and the figures
-  are in
+- **The store race replaces the store wait** (`STORE_WAIT_MS`, 2 s). Its head start is set by
+  the kind of file since feedback round 4 (below). The rule and the figures are in
   [the requirements, F15](../../specs/2026-12-11-no-fallbacks-design-requirements.md#f15-the-browsers-own-storage-and-the-prefetch).
 - **The match page's YouTube player is an exception of the tenet**, with no change for a
   visitor; the [root CLAUDE.md](../../../../CLAUDE.md#tenet-pages-read-only-static-files)
@@ -51,13 +49,47 @@ longer open. Each is set out in the report on round 3.
   ([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md), which
   owns the process).
 
+## Decided in feedback round 4
+
+The owner decided round 3's four choices on Wed 12-16; they are no longer open.
+
+- **Seasons 2009 to 2016, 2020, 2022 and 2023 are not republished.** Each stays as published until the daily sweep next republishes it, which happens when The
+  Blue Alliance changes something in that season
+  ([the choice as it was set out](feedback-3-report.md#whether-to-republish-2009-to-2016-2020-2022-and-2023)).
+- **The schedule templates stay on GitHub, and the tenet names the read.** The event page's
+  Simulation and SOS tabs read Cheesy Arena's match schedule templates from
+  `raw.githubusercontent.com/Team254/cheesy-arena`, in the visitor's browser, with no change
+  for a visitor. They are not moved into the store of prepared files because Cheesy Arena's
+  licence allows redistribution only to contribute to Cheesy Arena, so publishing them from
+  the mirror's public bucket is not clearly allowed. The
+  [root CLAUDE.md](../../../../CLAUDE.md#tenet-pages-read-only-static-files) names the read
+  among the tenet's exceptions, and a frontend guard keeps it to the tabs' worker
+  (`frontend/src/pagesContent/event/[event_id]/worker.ts`).
+- **Sentry's inbound filters for missing chunks and hydration errors are off** in the pages
+  project, since Wed 12-16 07:12 PT, and `make sentry-setup` keeps them off and reports either
+  one found on. The hydration filter had dropped 13 events, real faults of three blog pages,
+  which are now fixed; the missing-chunk filter had dropped none. Old builds' files stay
+  served: every ship uploads every retained build's `_next/static/` files beside its own, and
+  a build is retained until 7 days after its successor shipped. The ship check asks every file
+  of every retained build. A lazily loaded part or worker whose code is not served shows "Could
+  not load this part of the page. Reload the page to load it again." and is reported
+  ([DEPLOY.md §10, "The carry period"](../../rig/deploy/DEPLOY.md#10-static-site)).
+- **The store race's head start goes by the kind of file**: 20 ms for most files (all at most
+  435 KB of JSON), 100 ms for an event file, Noteworthy and the Records page's `teams_full`
+  files, and 150 ms for the season list `team_years/{year}` (3.2 to 3.8 MB of JSON). Measured
+  on the production files in a desktop browser with its processor throttled 4x, no read
+  outlasted its kind's head start; at 6x every kind outlasts it on a share of reads (a quarter
+  to a third of the reads of the 300 to 450 KB files pass 20 ms), and each such read also
+  downloads the file. Storing the large files compressed was measured and not built: it made
+  the visitor wait 2 to 3 times as long for the parsed data, to save about 0.5 MB of disk per
+  season list.
+
 ## Choices that wait for the owner
 
 - [Four degradations still undecided](undecided-degradations.md); each behaves as before this
   work.
-- Four choices from round 3: the store race's head start, the Simulation tab's schedules from
-  GitHub, the seasons not republished, and Sentry's filters for missing chunks and hydration
-  errors ([Choices for the owner](feedback-3-report.md#choices-for-the-owner)).
+- [Nothing protects an old tab from a prepared file whose shape changes](#an-old-tab-and-a-prepared-file-whose-shape-changes).
+- [A tab older than the 7-day period raises issues at Sentry](#a-tab-older-than-the-7-day-period).
 
 Three server changes are not open but deferred by the owner to a later session:
 [Deferred by the owner](feedback-report.md#deferred-by-the-owner). One of them, loading the
@@ -115,17 +147,80 @@ instance (below).
   `/info` does not show (2025's on Tue 12-15).
 - **A health check that itself crashes during a full current-season update stops that update
   and does not clear by itself.**
-- **The Simulation tab reads match schedules from GitHub**
-  (`raw.githubusercontent.com`, `frontend/src/pagesContent/event/[event_id]/worker.ts`), a
-  request to an outside service the tenet's wording does not name; the page suite already
-  allows it. The owner's choice:
-  [the Simulation tab](feedback-3-report.md#the-simulation-tab-reads-schedules-from-github).
 - **Deploys can be slow to go live:** feedback release 1 took 1,240 s on a busy machine; other
   deploys of Tue 12-15 took 227 to 450 s.
 - **Five untracked files sit in the deploy checkout** (`5`, `build_offseason_table.py`,
   `chezy-champs-2023-reference.md`, `chezy-champs-2024-reference.md`,
   `chezy-champs-2025-reference.md`). The work of round 3 did not create them and left them
   alone.
+
+## An old tab and a prepared file whose shape changes
+
+**What it is.** A tab keeps running the build it was opened on, for days if the visitor
+leaves it open, while the prepared files it reads are written by newer pipelines. Its
+addresses are safe at any age:
+
+- versioned files are named by the hash of their bytes and only by the index, which the page
+  reads again after 60 s;
+- a file the index stops naming survives for `BLOB_GRACE` (8 h 2 min);
+- a 404 through an index makes the page read the index again at a fresh address
+  (`stale-index-recovered`);
+- past seasons resolve by their year epoch;
+- the browser's store is keyed `v7_`, so new code never reads an older build's stored copies.
+
+What does not protect it is the shape of the data.
+
+**What the code does today.** No build checks a data format. The index type has `schema?`,
+but nothing reads it. Fixed-address files and live copies are overwritten in place, and new
+versioned files take the newer pipeline's shape. If a newer pipeline renames, removes or
+redefines a field, an old tab's code misreads it for up to the carry period (7 days after its
+build's successor shipped), with a TypeError or a wrong drawing. The same holds for an old
+tab and a new tab of one browser that share a `v7_` stored copy. Nothing is built for this.
+
+**Options.**
+
+- **(a) Fields are only added.** A rule that a prepared file changes only by adding fields;
+  a field is removed or renamed only after the carry period has passed since the last build
+  that reads it. A test over the declared list's shapes backs it. This needs shape snapshots,
+  which the declared list does not hold today. A visitor sees nothing.
+- **(b) A format number in the index.** The index's `schema` carries a number each build
+  knows; a tab whose build expects an older number reloads into the newest build and sends a
+  log line. A visitor with an old tab sees it reload once. The reload is a degradation, so
+  it is the owner's call.
+- **(c) Keep today's state.** A visitor with an old tab may see an error or a wrong drawing
+  after a change of shape, until they reload.
+
+**Recommendation.** (a).
+
+**Not known.** How often the pipeline changed a file's shape in past rounds.
+
+## A tab older than the 7-day period
+
+**What it is.** A tab left open longer than the carry period finds its build's files gone
+(the period: a build is retained until 7 days after its successor shipped).
+
+**What the code does today.** A move to a page whose code the tab has not loaded reloads the
+tab into the newest build (Next's own behaviour, not reported). A lazily loaded part or
+worker shows "Could not load this part of the page. Reload the page to load it again." and
+sends a `caught-error` to Sentry, one issue per cause by Sentry's grouping of
+`ChunkLoadError`. Under the
+[issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md) an issue is
+something wrong now, which a tab more than 7 days old is not, so such an issue is noise.
+
+**Options.**
+
+- **(a) Resolve such an issue with a comment** when it comes. Nothing changes in the code; a
+  person or agent spends a step on each.
+- **(b) The build's time as a seventh build setting.** A missing part in a build older than
+  the period then sends a log line instead of an issue, and still shows the status line. A
+  visitor sees the same as today.
+- **(c) Reload the page automatically** on a missing part. A visitor's old tab reloads into
+  the newest build and loses its in-page state. It is a degradation.
+
+**Recommendation.** (b).
+
+**Not known.** Whether Sentry's grouping splits one cause across builds, because frame names
+carry the build's hashes; how often a tab stays open more than 7 days.
 
 ## The match order rule
 
