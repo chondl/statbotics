@@ -766,6 +766,12 @@ them, both before the seeing
 ship, and the coordinator runs the ship check and check-prepared read-only before it, fixing
 what they report; the blob collection's fix ships in the seeing ship.
 
+- **F11.5** Each server process downloads the API's tables into a temporary folder named
+  by its process id and removes it when it exits. The next process to make its folder
+  removes every such folder whose process id no process holds. A process id held by a
+  process this one may not signal (another user's, on a shared machine) is held all the
+  same: its folder stays.
+
 ### F14. Settled events
 
 A designed degradation, decided by the owner on Tue 2026-12-15. Off-season events are

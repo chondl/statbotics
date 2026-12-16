@@ -105,6 +105,26 @@ def test_a_live_pid_is_known_from_one_no_process_has():
     assert duck._live_pid(NEVER_A_PROCESS) is None
 
 
+def test_a_folder_whose_process_this_one_may_not_signal_is_kept(tmp_path, monkeypatch):
+    # On a shared machine the pid of a folder can belong to another user's process: the
+    # signal is refused, and the process is running all the same.
+    others = 4242
+
+    def kill(pid, sig):
+        if pid == others:
+            raise PermissionError(1, "Operation not permitted")
+        raise ProcessLookupError(3, "No such process")
+
+    monkeypatch.setattr(duck.os, "kill", kill)
+    monkeypatch.setattr(duck.atexit, "register", lambda *a, **k: None)
+    monkeypatch.setattr(duck.tempfile, "tempdir", str(tmp_path))
+    kept = f"{duck.CACHE_PREFIX}{others}_abcdefgh"
+    (tmp_path / kept / "gen_1").mkdir(parents=True)
+    assert duck._live_pid(others) == others
+    root = duck._make_cache_root()
+    assert sorted(os.listdir(tmp_path)) == sorted([kept, os.path.basename(root)])
+
+
 def test_the_first_read_makes_the_folder_that_is_removed(tmp_path, monkeypatch):
     made = []
     monkeypatch.setattr(duck, "_make_cache_root", lambda: made.append(1) or str(tmp_path))

@@ -57,11 +57,14 @@ def _make_cache_root() -> str:
 
 
 def _live_pid(pid: int) -> Optional[int]:
-    """`pid` while a process has it; None when no process does."""
+    """`pid` while a process has it; None when no process does. A process this one may not
+    signal (another user's) still has the pid, so its folder is left alone."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return None
+    except PermissionError:
+        return pid
     return pid
 
 
