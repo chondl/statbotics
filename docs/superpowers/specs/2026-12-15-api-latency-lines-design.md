@@ -223,8 +223,11 @@ event loop refreshes every half second, and keeps its own heartbeat (Terms, "sta
   `stall-start`, with `stall` (an id the end line repeats), `stall_s` (how long it has seen the
   loop held), `in_flight`,
   `pipeline_open`, `pipeline_run`, `pipeline_open_s`, the instance attributes, and **the serving
-  thread's current stack** (`stack`, from `sys._current_frames()`, innermost frame first, at most
-  40 frames, file and line and function only, no variables, scrubbed; `frames` counts them), then
+  thread's current stack** (from `sys._current_frames()`, innermost frame first, at most
+  40 frames, file and line and function only, no variables, scrubbed; `frames` counts them), each
+  frame its own attribute, `stack_00` the innermost: Sentry's server-side data scrubber replaces a
+  whole value containing a word such as `auth`, `secret` or `credentials` with `[Filtered]`, so a
+  frame in `google/auth/…` costs that frame alone, not the stack, then
   flushes it at once. Sent while the stall lasts, it survives a worker that is killed at the end.
   Message: `Server stalled: its request thread has not run for 6 s while job-blob-collection was
   running (3 in flight)`.

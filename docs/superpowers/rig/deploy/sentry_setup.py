@@ -778,7 +778,8 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
     stalls = {}
     for event in ("stall-start", "stall-end"):
         status, body = _log_rows(api, org, minutes, query=f"event:{event}",
-                                 fields=["timestamp", "stall", _num("stall_s"), "pipeline_open", "stack"])
+                                 fields=["timestamp", "stall", _num("stall_s"), "pipeline_open", *STALL_TOP,
+                                         "stack"])
         if status != 200:
             report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
             return 1
@@ -793,11 +794,16 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
             start = s["stall-start"]
             length = (_span(float(s["stall-end"][_num("stall_s")])) if "stall-end" in s
                       else "no end line (worker killed, or still stalled)")
-            frames = " | ".join((start["stack"] or "").splitlines()[:3])
+            top = [start[k] for k in STALL_TOP if start.get(k) is not None]
+            # A line sent before the frames were apart (until Tue 12-15) carries `stack`.
+            frames = " | ".join(top or (start["stack"] or "").splitlines()[:3])
             run = start["pipeline_open"] or "no run"
             report.say(f"  {pacific(start['timestamp'])}  {length}  {run}  {frames}")
     return _gaps(api, org, minutes, now, report)
 
+
+# The top three frames of a stall line, each its own attribute (api_lines.stack_attributes).
+STALL_TOP = ["stack_00", "stack_01", "stack_02"]
 
 # How long `logs-arrived` reads, and how often.
 LOG_WAIT_S = 300

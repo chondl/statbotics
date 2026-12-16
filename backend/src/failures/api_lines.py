@@ -761,6 +761,19 @@ def stack_of(thread_id: Optional[int]) -> List[str]:
     return out
 
 
+def stack_attributes(frames: List[str]) -> Dict[str, Any]:
+    """A stack as a line's attributes: each frame its own attribute, ``stack_00``
+    innermost, and ``frames``, their count. Sentry's server-side data scrubber
+    replaces a whole value that contains a word such as ``auth``, ``secret`` or
+    ``credentials`` with ``[Filtered]`` (a frame in ``google/auth/…`` holds one), so
+    one joined stack was lost whole to one such frame (the stall of Tue 12-15
+    17:53 PT); apart, such a frame costs itself alone. Secrets are still removed
+    from every frame by ``sentry.scrub``."""
+    attrs: Dict[str, Any] = {f"stack_{i:02d}": frame for i, frame in enumerate(frames)}
+    attrs["frames"] = len(frames)
+    return attrs
+
+
 _LIBRARY = re.compile(r"^.*/(?:site-packages|lib/python3\.\d+)/")
 
 
@@ -897,8 +910,7 @@ class Watchdog:
             "in_flight": in_flight,
             **_pipeline_attrs(runs, open_runs._clock()),
             **_instance_attrs(),
-            "stack": "\n".join(frames),
-            "frames": len(frames),
+            **stack_attributes(frames),
             "stalls_folded": self.folded,
             "stall_pairs_held": self.held,
         }
