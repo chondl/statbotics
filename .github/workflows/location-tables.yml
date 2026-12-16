@@ -6,6 +6,12 @@
 # itself. Nobody reviews that pull request. The merged table reaches the site
 # at the next `make ship`; this workflow does not ship.
 #
+# Only the live seasons (the current season and the one before it) are
+# remade. The tables of 2012 to 2025 (event coordinates alone, for a past
+# season's Events page) were made once and are never remade: a settled
+# season's events do not change. The location tests still check each of them
+# equals its recorded answers remade.
+#
 # The answers the script read are kept beside the tables; they change every
 # week (fetch dates), so they ride along only when a table changes.
 #

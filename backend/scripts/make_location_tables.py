@@ -5,7 +5,10 @@ SoCal) and every event's coordinates.
     python backend/scripts/make_location_tables.py --live          # live seasons
     python backend/scripts/make_location_tables.py 2026 --from-evidence
 
-Run at season preparation, and weekly by .github/workflows/location-tables.yml.
+Run at season preparation, and weekly by .github/workflows/location-tables.yml
+for the live seasons. A season from 2012 (FIRST_PLACES_YEAR) to 2025 has no
+California half: its table holds every event's coordinates and no team, and
+it was made once and is not remade (a settled season's events do not change).
 Development side only: the running mirror never fetches FIRST; it reads the
 tables this script writes (backend/src/data/locations/{year}.json, read by
 src/data/locations.py).
@@ -72,8 +75,15 @@ TBA_API = "https://www.thebluealliance.com/api/v3/"
 
 SOURCE = "es02.firstinspires.org teams/_search, events/_search; Census ZCTA 2020"
 
-# The first season California was a FIRST district.
+# The first season California was a FIRST district. A season before it has
+# no half: its table holds event coordinates alone (no team), and neither
+# FIRST's California team search nor TBA's California district list is read.
 FIRST_HALF_YEAR = 2026
+# The first season FIRST's event search places (it lists 149 FRC events of
+# 2012). Seasons from 2012 to the season before FIRST_HALF_YEAR were made once
+# (Wed 2026-12-16) and are never remade: a settled season's events do not
+# change. The weekly workflow remakes the live seasons' tables alone (--live).
+FIRST_PLACES_YEAR = 2012
 
 # Southern California counties (FIPS): San Luis Obispo, Kern, San Bernardino
 # and every county south of their northern borders.
@@ -460,13 +470,15 @@ def build_table(
     tba_teams: Optional[List[Dict[str, Any]]] = None,
     corrections: Optional[Dict[str, Tuple[float, float]]] = None,
 ) -> Dict[str, Any]:
-    """The season's table. ``tba_teams`` is TBA's California district team
-    list; it is None only for an evidence set recorded before the builder
-    read it (see read_evidence). ``corrections`` places events neither FIRST
-    nor a city search places (load_corrections); a correction never replaces
-    a point the sources give, and one naming an event TBA does not list
-    raises ShapeError."""
-    teams = check_teams(teams_answer, year)
+    """The season's table. ``teams_answer`` is FIRST's California team
+    search; None for a season before FIRST_HALF_YEAR, whose table lists no
+    team. ``tba_teams`` is TBA's California district team list; it is None
+    for a season before FIRST_HALF_YEAR and for an evidence set recorded
+    before the builder read it (see read_evidence). ``corrections`` places
+    events neither FIRST nor a city search places (load_corrections); a
+    correction never replaces a point the sources give, and one naming an
+    event TBA does not list raises ShapeError."""
+    teams = [] if teams_answer is None else check_teams(teams_answer, year)
     first_events = check_events(events_answer, year)
     events = [trim_tba_event(e) for e in check_tba_events(tba_events)]
     first_codes = {d["event_code"].lower(): d for d in first_events}
@@ -595,14 +607,18 @@ def fetch_evidence(
     tba: Callable[[int], Any] = tba_events,
     tba_teams: Callable[[int], Any] = tba_ca_teams,
 ) -> Dict[str, Any]:
-    """Fetch every answer the table needs, as the evidence files hold them."""
+    """Fetch every answer the table needs, as the evidence files hold them.
+    A season before FIRST_HALF_YEAR has no half: its events' answers alone."""
+    halves = year >= FIRST_HALF_YEAR
     teams_q = f"profile_year:{year} AND team_type:FRC AND team_stateprov:CA"
     events_q = f"event_season:{year} AND event_type:FRC"
-    teams = {
-        "fetched_at": _now(),
-        "query": teams_q,
-        "answer": search("teams", teams_q, SEARCH_SIZE, TEAM_FIELDS),
-    }
+    teams = None
+    if halves:
+        teams = {
+            "fetched_at": _now(),
+            "query": teams_q,
+            "answer": search("teams", teams_q, SEARCH_SIZE, TEAM_FIELDS),
+        }
     events = {
         "fetched_at": _now(),
         "query": events_q,
@@ -633,6 +649,14 @@ def fetch_evidence(
                 "events", queries["events"], CITY_SEARCH_SIZE, CITY_EVENT_FIELDS
             )
 
+    cities = {"fetched_at": _now(), "answers": answers}
+    if teams is None:
+        return {
+            "events-search.json": events,
+            "tba-events.json": tba_doc,
+            "cities-search.json": cities,
+        }
+
     team_answer = [trim_tba_team(t) for t in check_tba_teams(tba_teams(year))]
     team_doc = {
         "fetched_at": _now(),
@@ -654,7 +678,6 @@ def fetch_evidence(
                 "events", queries["events"], CITY_SEARCH_SIZE, CITY_EVENT_FIELDS
             )
 
-    cities = {"fetched_at": _now(), "answers": answers}
     return {
         "teams-search.json": teams,
         "events-search.json": events,
@@ -696,7 +719,7 @@ def table_from_evidence(
     team_doc = evidence[TBA_TEAMS_FILE] if TBA_TEAMS_FILE in evidence else None
     return build_table(
         year,
-        evidence["teams-search.json"]["answer"],
+        evidence["teams-search.json"]["answer"] if year >= FIRST_HALF_YEAR else None,
         evidence["events-search.json"]["answer"],
         evidence["tba-events.json"]["answer"],
         evidence["cities-search.json"]["answers"],
@@ -718,8 +741,10 @@ TBA_TEAMS_FILE = "tba-teams.json"
 
 def read_evidence(tables_dir: Path, year: int) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
-    names = ["teams-search.json", "events-search.json", "tba-events.json", "cities-search.json"]
-    if (evidence_dir(tables_dir, year) / TBA_TEAMS_FILE).exists():
+    names = ["events-search.json", "tba-events.json", "cities-search.json"]
+    if year >= FIRST_HALF_YEAR:
+        names.append("teams-search.json")
+    if year >= FIRST_HALF_YEAR and (evidence_dir(tables_dir, year) / TBA_TEAMS_FILE).exists():
         names.append(TBA_TEAMS_FILE)
     for name in names:
         with open(evidence_dir(tables_dir, year) / name, encoding="utf-8") as f:
@@ -771,8 +796,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Build every table before writing any: a shape error writes nothing.
     built: List[Tuple[int, Dict[str, Any], Optional[Dict[str, Any]]]] = []
     for year in sorted(set(years)):
-        if year < FIRST_HALF_YEAR:
-            parser.error(f"no location table before {FIRST_HALF_YEAR}")
+        if year < FIRST_PLACES_YEAR:
+            parser.error(f"no location table before {FIRST_PLACES_YEAR}")
         if args.from_evidence:
             evidence = read_evidence(args.tables_dir, year)
             built.append((year, table_from_evidence(year, evidence, zcta), None))

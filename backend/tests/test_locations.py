@@ -56,9 +56,13 @@ def _objs(year, team_years, events):
     return objs
 
 
-def test_no_table_before_2026():
-    assert locations.load_locations(2025) is None
-    assert locations.load_locations(2019) is None
+def test_no_table_before_2012_and_no_team_before_2026():
+    """2012 to 2025: event coordinates alone (a past season's Near you)."""
+    assert locations.load_locations(2011) is None
+    loc = locations.load_locations(2019)
+    assert loc is not None and loc.teams == {}
+    assert locations.event_place(loc, "2019casj") is not None
+    assert all(e["ca_half"] is None for e in loc.events.values())
 
 
 def test_reads_halves_and_places_from_the_2026_table():

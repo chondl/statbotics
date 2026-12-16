@@ -1,0 +1,912 @@
+{
+ "events": {
+  "2015abca": {
+   "ca_half": null,
+   "lat": 51.04,
+   "lng": -114.18
+  },
+  "2015arc": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015arfa": {
+   "ca_half": null,
+   "lat": 34.68,
+   "lng": -92.27
+  },
+  "2015auddu": {
+   "ca_half": null,
+   "lat": -33.796,
+   "lng": 151.1138
+  },
+  "2015ausy": {
+   "ca_half": null,
+   "lat": -33.8396,
+   "lng": 151.0545
+  },
+  "2015azch": {
+   "ca_half": null,
+   "lat": 33.24,
+   "lng": -111.87
+  },
+  "2015azpx": {
+   "ca_half": null,
+   "lat": 33.51,
+   "lng": -112.12
+  },
+  "2015azsc": {
+   "ca_half": null,
+   "lat": 34.6057,
+   "lng": -112.321
+  },
+  "2015bc": {
+   "ca_half": null,
+   "lat": 42.262,
+   "lng": -71.798
+  },
+  "2015bt": {
+   "ca_half": null,
+   "lat": 42.4152,
+   "lng": -71.0053
+  },
+  "2015cabb": {
+   "ca_half": null,
+   "lat": 32.9091,
+   "lng": -117.1197
+  },
+  "2015cacc": {
+   "ca_half": null,
+   "lat": 38.3009,
+   "lng": -76.5203
+  },
+  "2015cacg": {
+   "ca_half": null,
+   "lat": 38.3009,
+   "lng": -76.5203
+  },
+  "2015cafc": {
+   "ca_half": null,
+   "lat": 33.87,
+   "lng": -117.85
+  },
+  "2015cafc2": {
+   "ca_half": null,
+   "lat": 33.87,
+   "lng": -117.85
+  },
+  "2015calb": {
+   "ca_half": null,
+   "lat": 33.77,
+   "lng": -118.19
+  },
+  "2015cama": {
+   "ca_half": null,
+   "lat": 36.95,
+   "lng": -120.07
+  },
+  "2015carm": {
+   "ca_half": null,
+   "lat": 33.76,
+   "lng": -116.42
+  },
+  "2015cars": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015carv": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015casa": {
+   "ca_half": null,
+   "lat": 38.55,
+   "lng": -121.74
+  },
+  "2015casd": {
+   "ca_half": null,
+   "lat": 32.76,
+   "lng": -117.2
+  },
+  "2015casj": {
+   "ca_half": null,
+   "lat": 37.34,
+   "lng": -121.88
+  },
+  "2015cave": {
+   "ca_half": null,
+   "lat": 34.27,
+   "lng": -119.21
+  },
+  "2015cc": {
+   "ca_half": null,
+   "lat": 37.2828,
+   "lng": -121.8572
+  },
+  "2015cmp": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015code": {
+   "ca_half": null,
+   "lat": 39.67,
+   "lng": -104.96
+  },
+  "2015crc": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2015cthar": {
+   "ca_half": null,
+   "lat": 41.76,
+   "lng": -72.69
+  },
+  "2015ctsc": {
+   "ca_half": null,
+   "lat": 41.6078,
+   "lng": -72.7701
+  },
+  "2015ctss": {
+   "ca_half": null,
+   "lat": 41.9818,
+   "lng": -72.6509
+  },
+  "2015cttd": {
+   "ca_half": null,
+   "lat": 38.9121,
+   "lng": -94.4001
+  },
+  "2015ctwat": {
+   "ca_half": null,
+   "lat": 41.57,
+   "lng": -73.03
+  },
+  "2015cur": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015dcwa": {
+   "ca_half": null,
+   "lat": 38.83,
+   "lng": -77.33
+  },
+  "2015flfo": {
+   "ca_half": null,
+   "lat": 26.12,
+   "lng": -80.12
+  },
+  "2015flmm": {
+   "ca_half": null,
+   "lat": 26.1301,
+   "lng": -80.1719
+  },
+  "2015flor": {
+   "ca_half": null,
+   "lat": 28.6,
+   "lng": -81.2
+  },
+  "2015flpp": {
+   "ca_half": null,
+   "lat": 28.0745,
+   "lng": -80.658
+  },
+  "2015flrc": {
+   "ca_half": null,
+   "lat": 27.9926,
+   "lng": -82.4608
+  },
+  "2015gadu": {
+   "ca_half": null,
+   "lat": 33.76,
+   "lng": -84.39
+  },
+  "2015gagr": {
+   "ca_half": null,
+   "lat": 33.9991,
+   "lng": -84.5053
+  },
+  "2015gal": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015gape": {
+   "ca_half": null,
+   "lat": 32.45,
+   "lng": -83.73
+  },
+  "2015gaxb": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2015glbbb": {
+   "ca_half": null,
+   "lat": 43.6305,
+   "lng": -84.2747
+  },
+  "2015hiho": {
+   "ca_half": null,
+   "lat": 21.31,
+   "lng": -157.82
+  },
+  "2015hop": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015ilch": {
+   "ca_half": null,
+   "lat": 41.87,
+   "lng": -87.65
+  },
+  "2015ilil": {
+   "ca_half": null,
+   "lat": 40.84,
+   "lng": -89.58
+  },
+  "2015ilrr": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2015incm": {
+   "ca_half": null,
+   "lat": 39.7898,
+   "lng": -86.1307
+  },
+  "2015incmp": {
+   "ca_half": null,
+   "lat": 39.77,
+   "lng": -85.97
+  },
+  "2015inind": {
+   "ca_half": null,
+   "lat": 39.9,
+   "lng": -86.01
+  },
+  "2015inkok": {
+   "ca_half": null,
+   "lat": 40.49,
+   "lng": -86.14
+  },
+  "2015inwla": {
+   "ca_half": null,
+   "lat": 40.36,
+   "lng": -86.87
+  },
+  "2015ios": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2015iri": {
+   "ca_half": null,
+   "lat": 39.7898,
+   "lng": -86.1307
+  },
+  "2015iroc": {
+   "ca_half": null,
+   "lat": 38.8728,
+   "lng": -77.6605
+  },
+  "2015ista": {
+   "ca_half": null,
+   "lat": 32.0853,
+   "lng": 34.7818
+  },
+  "2015lake": {
+   "ca_half": null,
+   "lat": 30.02,
+   "lng": -90.24
+  },
+  "2015mabos": {
+   "ca_half": null,
+   "lat": 42.34,
+   "lng": -71.09
+  },
+  "2015manda": {
+   "ca_half": null,
+   "lat": 41.64,
+   "lng": -70.99
+  },
+  "2015marc": {
+   "ca_half": null,
+   "lat": 41.9245,
+   "lng": -83.3917
+  },
+  "2015marea": {
+   "ca_half": null,
+   "lat": 42.52,
+   "lng": -71.1
+  },
+  "2015maspr": {
+   "ca_half": null,
+   "lat": 42.1,
+   "lng": -72.58
+  },
+  "2015mdbb": {
+   "ca_half": null,
+   "lat": 39.4284,
+   "lng": -76.7698
+  },
+  "2015mdcp": {
+   "ca_half": null,
+   "lat": 38.99,
+   "lng": -76.95
+  },
+  "2015melew": {
+   "ca_half": null,
+   "lat": 44.09,
+   "lng": -70.18
+  },
+  "2015mems": {
+   "ca_half": null,
+   "lat": 44.5449,
+   "lng": -69.722
+  },
+  "2015mesh": {
+   "ca_half": null,
+   "lat": 43.6208,
+   "lng": -70.2911
+  },
+  "2015mibed": {
+   "ca_half": null,
+   "lat": 41.78,
+   "lng": -83.57
+  },
+  "2015mibg": {
+   "ca_half": null,
+   "lat": 42.5738,
+   "lng": -83.2937
+  },
+  "2015micen": {
+   "ca_half": null,
+   "lat": 42.48,
+   "lng": -83.02
+  },
+  "2015micmp": {
+   "ca_half": null,
+   "lat": 42.9769,
+   "lng": -85.6597
+  },
+  "2015miesc": {
+   "ca_half": null,
+   "lat": 45.74,
+   "lng": -87.09
+  },
+  "2015mifla": {
+   "ca_half": null,
+   "lat": 42.1,
+   "lng": -83.28
+  },
+  "2015migul": {
+   "ca_half": null,
+   "lat": 42.37,
+   "lng": -85.44
+  },
+  "2015mihow": {
+   "ca_half": null,
+   "lat": 42.62,
+   "lng": -83.91
+  },
+  "2015miken": {
+   "ca_half": null,
+   "lat": 42.8736,
+   "lng": -85.6251
+  },
+  "2015miket": {
+   "ca_half": null,
+   "lat": 43.03,
+   "lng": -83.74
+  },
+  "2015milan": {
+   "ca_half": null,
+   "lat": 42.58,
+   "lng": -84.43
+  },
+  "2015miliv": {
+   "ca_half": null,
+   "lat": 42.36,
+   "lng": -83.37
+  },
+  "2015mimid": {
+   "ca_half": null,
+   "lat": 43.63,
+   "lng": -84.27
+  },
+  "2015misjo": {
+   "ca_half": null,
+   "lat": 42.06,
+   "lng": -86.47
+  },
+  "2015misou": {
+   "ca_half": null,
+   "lat": 42.47,
+   "lng": -83.29
+  },
+  "2015mista": {
+   "ca_half": null,
+   "lat": 43.9771,
+   "lng": -83.9346
+  },
+  "2015mitry": {
+   "ca_half": null,
+   "lat": 42.59,
+   "lng": -83.12
+  },
+  "2015mitvc": {
+   "ca_half": null,
+   "lat": 44.75,
+   "lng": -85.59
+  },
+  "2015miwat": {
+   "ca_half": null,
+   "lat": 42.64,
+   "lng": -83.35
+  },
+  "2015miwmi": {
+   "ca_half": null,
+   "lat": 42.97,
+   "lng": -85.93
+  },
+  "2015mm": {
+   "ca_half": null,
+   "lat": 40.4162,
+   "lng": -74.6954
+  },
+  "2015mndu": {
+   "ca_half": null,
+   "lat": 46.76,
+   "lng": -92.11
+  },
+  "2015mndu2": {
+   "ca_half": null,
+   "lat": 46.76,
+   "lng": -92.11
+  },
+  "2015mngggt": {
+   "ca_half": null,
+   "lat": 46.8374,
+   "lng": -92.2
+  },
+  "2015mnmi": {
+   "ca_half": null,
+   "lat": 44.97,
+   "lng": -93.23
+  },
+  "2015mnmi2": {
+   "ca_half": null,
+   "lat": 44.97,
+   "lng": -93.23
+  },
+  "2015mnsc": {
+   "ca_half": null,
+   "lat": 44.9964,
+   "lng": -93.2999
+  },
+  "2015mobp": {
+   "ca_half": null,
+   "lat": 37.78,
+   "lng": -90.42
+  },
+  "2015mogw": {
+   "ca_half": null,
+   "lat": 38.8061,
+   "lng": -90.3434
+  },
+  "2015mokc": {
+   "ca_half": null,
+   "lat": 39.12,
+   "lng": -94.53
+  },
+  "2015mosc": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2015mosl": {
+   "ca_half": null,
+   "lat": 38.63,
+   "lng": -90.21
+  },
+  "2015mrcmp": {
+   "ca_half": null,
+   "lat": 40.6,
+   "lng": -75.36
+  },
+  "2015mttd": {
+   "ca_half": null,
+   "lat": 36.9662,
+   "lng": -120.0361
+  },
+  "2015mxmc": {
+   "ca_half": null,
+   "lat": 19.3958,
+   "lng": -99.1125
+  },
+  "2015ncre": {
+   "ca_half": null,
+   "lat": 35.8,
+   "lng": -78.69
+  },
+  "2015ncth": {
+   "ca_half": null,
+   "lat": 36.3528,
+   "lng": -79.6182
+  },
+  "2015necmp": {
+   "ca_half": null,
+   "lat": 42.27,
+   "lng": -71.81
+  },
+  "2015new": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015nhbb": {
+   "ca_half": null,
+   "lat": 43.47,
+   "lng": -71.24
+  },
+  "2015nhdur": {
+   "ca_half": null,
+   "lat": 43.13,
+   "lng": -70.97
+  },
+  "2015nhmm": {
+   "ca_half": null,
+   "lat": 42.863,
+   "lng": -71.517
+  },
+  "2015nhnas": {
+   "ca_half": null,
+   "lat": 42.72,
+   "lng": -71.49
+  },
+  "2015nhwz": {
+   "ca_half": null,
+   "lat": 42.863,
+   "lng": -71.517
+  },
+  "2015njbe": {
+   "ca_half": null,
+   "lat": 40.4467,
+   "lng": -74.489
+  },
+  "2015njbri": {
+   "ca_half": null,
+   "lat": 40.59,
+   "lng": -74.61
+  },
+  "2015njdd": {
+   "ca_half": null,
+   "lat": 39.7,
+   "lng": -75.44
+  },
+  "2015njfla": {
+   "ca_half": null,
+   "lat": 40.85,
+   "lng": -74.7
+  },
+  "2015njmm": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2015njnbr": {
+   "ca_half": null,
+   "lat": 40.44,
+   "lng": -74.48
+  },
+  "2015njtab": {
+   "ca_half": null,
+   "lat": 39.82,
+   "lng": -74.69
+  },
+  "2015nvlv": {
+   "ca_half": null,
+   "lat": 36.17,
+   "lng": -115.12
+  },
+  "2015nyli": {
+   "ca_half": null,
+   "lat": 40.7,
+   "lng": -73.62
+  },
+  "2015nyny": {
+   "ca_half": null,
+   "lat": 40.75,
+   "lng": -73.99
+  },
+  "2015nyro": {
+   "ca_half": null,
+   "lat": 43.08,
+   "lng": -77.63
+  },
+  "2015nyrr": {
+   "ca_half": null,
+   "lat": 43.1519,
+   "lng": -77.6001
+  },
+  "2015nytr": {
+   "ca_half": null,
+   "lat": 42.74,
+   "lng": -73.6
+  },
+  "2015nytv": {
+   "ca_half": null,
+   "lat": 40.7653,
+   "lng": -73.9793
+  },
+  "2015ohci": {
+   "ca_half": null,
+   "lat": 39.14,
+   "lng": -84.47
+  },
+  "2015ohcl": {
+   "ca_half": null,
+   "lat": 41.49,
+   "lng": -81.67
+  },
+  "2015ohmv": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2015ohri": {
+   "ca_half": null,
+   "lat": 40.1004,
+   "lng": -83.1158
+  },
+  "2015ohst": {
+   "ca_half": null,
+   "lat": 39.8244,
+   "lng": -84.2037
+  },
+  "2015okok": {
+   "ca_half": null,
+   "lat": 35.47,
+   "lng": -97.51
+  },
+  "2015onffj": {
+   "ca_half": null,
+   "lat": 43.6888,
+   "lng": -79.4071
+  },
+  "2015onffs": {
+   "ca_half": null,
+   "lat": 43.6888,
+   "lng": -79.4071
+  },
+  "2015onnb": {
+   "ca_half": null,
+   "lat": 46.31,
+   "lng": -79.46
+  },
+  "2015onsc": {
+   "ca_half": null,
+   "lat": 43.241,
+   "lng": -79.8498
+  },
+  "2015onto": {
+   "ca_half": null,
+   "lat": 43.93,
+   "lng": -78.91
+  },
+  "2015onto2": {
+   "ca_half": null,
+   "lat": 43.66,
+   "lng": -79.38
+  },
+  "2015onwa": {
+   "ca_half": null,
+   "lat": 43.46,
+   "lng": -80.54
+  },
+  "2015onwi": {
+   "ca_half": null,
+   "lat": 42.3,
+   "lng": -83.06
+  },
+  "2015orore": {
+   "ca_half": null,
+   "lat": 45.34,
+   "lng": -122.56
+  },
+  "2015orphi": {
+   "ca_half": null,
+   "lat": 44.54,
+   "lng": -123.4
+  },
+  "2015orwil": {
+   "ca_half": null,
+   "lat": 45.3,
+   "lng": -122.76
+  },
+  "2015padre": {
+   "ca_half": null,
+   "lat": 39.95,
+   "lng": -75.32
+  },
+  "2015pahat": {
+   "ca_half": null,
+   "lat": 40.18,
+   "lng": -75.15
+  },
+  "2015paphi": {
+   "ca_half": null,
+   "lat": 40.08,
+   "lng": -75.19
+  },
+  "2015papi": {
+   "ca_half": null,
+   "lat": 40.06,
+   "lng": -79.89
+  },
+  "2015parr": {
+   "ca_half": null,
+   "lat": 40.1908,
+   "lng": -75.2066
+  },
+  "2015pncmp": {
+   "ca_half": null,
+   "lat": 45.34,
+   "lng": -122.56
+  },
+  "2015qcmo": {
+   "ca_half": null,
+   "lat": 45.53,
+   "lng": -73.62
+  },
+  "2015rismi": {
+   "ca_half": null,
+   "lat": 41.85,
+   "lng": -71.49
+  },
+  "2015rsr": {
+   "ca_half": null,
+   "lat": 30.4095,
+   "lng": -91.0925
+  },
+  "2015scmb": {
+   "ca_half": null,
+   "lat": 33.72,
+   "lng": -78.84
+  },
+  "2015scri": {
+   "ca_half": null,
+   "lat": 34.0806,
+   "lng": -80.9431
+  },
+  "2015tes": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2015tnkn": {
+   "ca_half": null,
+   "lat": 35.96,
+   "lng": -83.92
+  },
+  "2015txda": {
+   "ca_half": null,
+   "lat": 32.88,
+   "lng": -96.94
+  },
+  "2015txho": {
+   "ca_half": null,
+   "lat": 29.75,
+   "lng": -95.36
+  },
+  "2015txlu": {
+   "ca_half": null,
+   "lat": 33.58,
+   "lng": -101.84
+  },
+  "2015txrb": {
+   "ca_half": null,
+   "lat": 32.7016,
+   "lng": -97.368
+  },
+  "2015txri": {
+   "ca_half": null,
+   "lat": 29.7644,
+   "lng": -95.4908
+  },
+  "2015txrm": {
+   "ca_half": null,
+   "lat": 36.0206,
+   "lng": -84.254
+  },
+  "2015txrr": {
+   "ca_half": null,
+   "lat": 30.3648,
+   "lng": -97.79
+  },
+  "2015txsa": {
+   "ca_half": null,
+   "lat": 29.42,
+   "lng": -98.48
+  },
+  "2015utwv": {
+   "ca_half": null,
+   "lat": 40.69,
+   "lng": -111.94
+  },
+  "2015vari": {
+   "ca_half": null,
+   "lat": 37.55,
+   "lng": -77.45
+  },
+  "2015varr": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2015waahs": {
+   "ca_half": null,
+   "lat": 47.3,
+   "lng": -122.18
+  },
+  "2015waamv": {
+   "ca_half": null,
+   "lat": 47.28,
+   "lng": -122.12
+  },
+  "2015waell": {
+   "ca_half": null,
+   "lat": 46.99,
+   "lng": -120.54
+  },
+  "2015wamou": {
+   "ca_half": null,
+   "lat": 48.4,
+   "lng": -122.32
+  },
+  "2015washo": {
+   "ca_half": null,
+   "lat": 47.7397,
+   "lng": -122.3333
+  },
+  "2015wasno": {
+   "ca_half": null,
+   "lat": 47.82,
+   "lng": -122.11
+  },
+  "2015waspo": {
+   "ca_half": null,
+   "lat": 47.66,
+   "lng": -117.31
+  },
+  "2015wimi": {
+   "ca_half": null,
+   "lat": 43.03,
+   "lng": -87.91
+  },
+  "2015wirf": {
+   "ca_half": null,
+   "lat": 43.0078,
+   "lng": -88.0173
+  },
+  "2015wiwi": {
+   "ca_half": null,
+   "lat": 41.5918,
+   "lng": -72.9727
+  },
+  "2015wmri": {
+   "ca_half": null,
+   "lat": 42.8669,
+   "lng": -85.9686
+  }
+ },
+ "source": "es02.firstinspires.org teams/_search, events/_search; Census ZCTA 2020",
+ "teams": {},
+ "year": 2015
+}

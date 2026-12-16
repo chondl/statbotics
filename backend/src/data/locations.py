@@ -4,9 +4,11 @@ The tables are code: backend/scripts/make_location_tables.py writes one per
 season (src/data/locations/{year}.json) from FIRST's team and event search,
 at season preparation and through the weekly workflow
 (.github/workflows/location-tables.yml). The running mirror only reads them;
-it fetches no address and computes no half. There is no table, and so no
-half, before 2026, the first season California was a FIRST district
-(choice 7).
+it fetches no address and computes no half. There is no half before 2026,
+the first season California was a FIRST district (choice 7): the tables of
+2012 to 2025 hold event coordinates alone, for a past season's Events page
+(``event_places/{year}``, src/site/events_order_publish.py). There is no
+table before 2012.
 """
 
 import json
@@ -24,6 +26,9 @@ from src.types.enums import EventStatus
 TABLES_DIR = Path(__file__).resolve().parent / "locations"
 
 FIRST_HALF_YEAR = 2026
+# The first season with event coordinates (FIRST's event search places
+# events from 2012); the tables of 2012 to 2025 list events alone.
+FIRST_PLACES_YEAR = 2012
 
 # Home page candidates (contract 3.5): start_date <= today + 5 days and
 # end_date >= today - 1 day.
@@ -42,9 +47,10 @@ class Locations(NamedTuple):
 @lru_cache(maxsize=None)
 def load_locations(year: int) -> Optional[Locations]:
     """The season's table, or None when there is none (every year before
-    2026, and a season whose table has not been made)."""
+    2012, 2021, and a season whose table has not been made). A table of a
+    season before 2026 holds event coordinates alone: no team, no half."""
     path = TABLES_DIR / f"{year}.json"
-    if year < FIRST_HALF_YEAR or not path.exists():
+    if year < FIRST_PLACES_YEAR or not path.exists():
         return None
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
