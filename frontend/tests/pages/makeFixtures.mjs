@@ -51,6 +51,8 @@ export const ROOKIES = { A: 4271, B: 5813 };
 export const GONE_TEAM = 6631;
 // A team entered in the recorded 2024casj.
 export const CASJ_TEAM = 6918;
+// A listed team that has not played a match: its team/{n} holds no season.
+export const NEW_TEAM = 19999;
 
 const EPOCH = { A: 3, B: 4 };
 const CLOSED_EPOCH_2026 = 3;
@@ -232,6 +234,13 @@ function filesAt(v) {
   gone.team = { ...gone.team, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
   gone.team_year = { ...gone.team_year, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
   files[`team/${GONE_TEAM}/2024`] = gone;
+  // A listed team with no season yet: its team/{n} as the writer gives it before the
+  // team's first season.
+  files[`team/${NEW_TEAM}`] = {
+    ...team,
+    team: { ...team.team, team: NEW_TEAM, name: `New Robots ${MARK[v]}`, active: true },
+    team_years: [],
+  };
   // A team entered in 2024casj, whose 2024 page links to that event, as the event page
   // links to it (the intent read tests move between the two).
   const casj = files["event/2024casj"];
@@ -260,6 +269,7 @@ function filesAt(v) {
     ),
     // Listed (it has a team page), inactive, and its team/{n} is not in the bucket.
     { team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}`, active: false },
+    { team: NEW_TEAM, name: `New Robots ${MARK[v]}`, active: true },
   ];
   files["events/all"] = [
     ...Object.keys(EVENTS).map((key) => ({ key, name: events[key].event.name })),

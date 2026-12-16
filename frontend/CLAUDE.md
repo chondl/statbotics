@@ -372,7 +372,8 @@ files of the current season, `team_to_events` only for a reader who follows a te
 visit's lookup of the reader's place (kept in session storage, so the Events page has it).
 It starts once per visit (session storage `statbotics.idleSet.v1`), after the first page's
 content is drawn (`whenContentDrawn`, the page collector's signal, which runs every start
-asked for) and at an idle moment with no page read in flight (`whenQuiet` in
+asked for, each with its own bound; the idle set starts only when told `drawn`, never at
+its bound, so a page load whose content never drew starts none) and at an idle moment with no page read in flight (`whenQuiet` in
 `storage.tsx`), never under save-data or 2g (`savesData`, shared with intent reads). Each
 file goes through `headStart` (`store.ts`): nothing is requested for a file the page holds
 as current (memo or stored copy), otherwise `prefetchFile` loads its bytes without parsing
