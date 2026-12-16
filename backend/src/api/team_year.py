@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, HTTPException
 
 from src.api.query import (
     ascending_query,
@@ -17,10 +17,6 @@ from src.api.query import (
 from src.db.models import TeamYear
 from src.api.backend import get_team_year, get_team_years
 from src.utils.alru_cache import alru_cache
-from src.utils.decorators import (
-    async_fail_gracefully_plural,
-    async_fail_gracefully_singular,
-)
 
 router = APIRouter()
 
@@ -75,15 +71,13 @@ async def get_team_years_cached(
     summary="Query a single team year",
     description="Returns a single Team Year object. Requires a team number and year.",
 )
-@async_fail_gracefully_singular
 async def read_team_year(
-    response: Response,
     team: int,
     year: int,
 ) -> Dict[str, Any]:
     team_year_obj: Optional[TeamYear] = await get_team_year_cached(team=team, year=year)
     if team_year_obj is None:
-        raise Exception("TeamYear not found")
+        raise HTTPException(status_code=404, detail=f"Team year {team} {year} not found")
 
     return team_year_obj.to_dict()
 
@@ -93,9 +87,7 @@ async def read_team_year(
     summary="Query multiple team years",
     description="Returns up to 1000 team years at a time. Specify limit and offset to page through results.",
 )
-@async_fail_gracefully_plural
 async def read_team_years(
-    response: Response,
     team: Optional[int] = team_query,
     year: Optional[int] = year_query,
     country: Optional[str] = country_query,

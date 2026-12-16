@@ -1,5 +1,6 @@
 import platform
 import re
+import traceback
 from typing import Any, Callable, Dict, Optional
 
 from dotenv import load_dotenv  # type: ignore
@@ -15,6 +16,7 @@ load_dotenv()
 from src import failures, settings
 from src.api.router import router as api_router
 from src.constants import HIST_EPOCH, PROD
+from src.db_duckdb.main import InvalidMetric
 from src.data.router import (
     data_router as data_data_router,
     site_router as data_site_router,
@@ -175,20 +177,45 @@ def get_info():
     }
 
 
+@app.exception_handler(InvalidMetric)
+async def refuse_invalid_metric(request: Request, exc: InvalidMetric) -> JSONResponse:
+    """A sort by a metric that is no column of the table is the caller's
+    error: 400 naming it, and nothing at Sentry. Client errors stay countable
+    in the API latency lines' ``count_4xx``."""
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+def route_pattern(request: Request) -> str:
+    """The pattern of the route that took the request (``/v3/team_year/{team}/{year}``),
+    or its path when no route matched."""
+    route = request.scope.get("route")
+    return getattr(route, "path", None) or request.url.path
+
+
 @app.exception_handler(Exception)
 async def report_route_error(request: Request, exc: Exception) -> JSONResponse:
-    """An error no route caught goes to Sentry (capped per distinct error a
-    day, F13.2) and the caller gets a 500. The traceback stays in the
-    server's log: Starlette logs the exception after this answer."""
-    # The title and subject name the path alone, so one route is one issue whatever its
-    # query; the event's request keeps the query string (F13.3).
-    path = request.url.path
+    """An exception in a request is the server's error: it goes to Sentry
+    (capped per distinct error a day, F13.2) and the caller gets a 500. A
+    request for something absent or asked wrongly never reaches here: routes
+    answer it 4xx (``HTTPException``, FastAPI's 422, ``refuse_invalid_metric``).
+    The traceback stays in the server's log: Starlette logs the exception
+    after this answer."""
+    # One issue per route pattern and cause (the error's type and the function that raised
+    # it, not its line, which moves between releases), whatever the address; the event's
+    # request keeps the address's path and query string (F13.3).
+    pattern = route_pattern(request)
+    # A middleware of Starlette's `@app.middleware` kind (the local profiler) hands the
+    # route's exception on inside a group of one: the cause is the one inside.
+    while isinstance(exc, BaseExceptionGroup) and len(exc.exceptions) == 1:
+        exc = exc.exceptions[0]  # type: ignore[assignment]
+    frames = traceback.extract_tb(exc.__traceback__)
     sentry.route_error(
         exc,
-        title=f"API request failed: {path}",
+        title=f"API request failed: {pattern}",
         part="server",
-        subject=path,
+        subject=pattern,
         request_url=str(request.url),
+        fingerprint=["api-request", pattern, type(exc).__name__, frames[-1].name if frames else ""],
     )
     return JSONResponse({"detail": "Internal Server Error"}, status_code=500)
 

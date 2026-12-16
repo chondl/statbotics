@@ -76,7 +76,7 @@ def request(clocks, template, seconds, status=200, *, path=None, query=b"", head
 @pytest.fixture
 def slow_team(monkeypatch, clocks):
     """``/v3/team/{n}`` answering after a set number of seconds (the team read moves the
-    clock), 500 as it answers a team it does not hold."""
+    clock), 404 as it answers a team it does not hold."""
     box = {"seconds": 0.0}
 
     def get_team(team):
@@ -146,13 +146,13 @@ def test_a_slow_request_through_the_app_sends_one_slow_line(api_lines, slow_team
         "/v3/team/90001?year=2026",
         headers={"CF-Worker": "popcornpenguins.com", "User-Agent": "statbotics-py/3"},
     )
-    assert answer.status_code == 500 and answer.json() == {}
+    assert answer.status_code == 404 and answer.json() == {"detail": "Team 90001 not found"}
     settle()
     [line] = api_lines
     assert line["level"] == "info"
     assert line["body"] == (
         "Slow API answer: GET /v3/team/{team} took 3.8 s while cycle-current was running"
-        " (answered 500, 0 in flight)"
+        " (answered 404, 0 in flight)"
     )
     a = line["attributes"]
     assert {k: a[k] for k in (
@@ -161,12 +161,12 @@ def test_a_slow_request_through_the_app_sends_one_slow_line(api_lines, slow_team
         "pipeline_run", "pipeline_open_s", "timed_from",
     )} == {
         "part": "server", "event": "slow", "route": "/v3/team/{team}", "family": "team",
-        "path": "/v3/team/90001?year=2026", "method": "GET", "status": 500, "duration_s": 3.8,
+        "path": "/v3/team/90001?year=2026", "method": "GET", "status": 404, "duration_s": 3.8,
         "front_door": "primary", "cf_worker": "popcornpenguins.com", "client": "statbotics-py/3",
         "instance": "local", "first_request": True, "in_flight": 0, "pipeline_open": "cycle-current",
         "pipeline_run": "ab12cd34", "pipeline_open_s": 41.0, "timed_from": "app",
     }
-    assert a["response_bytes"] == 2 and a["release"] == "0" * 40
+    assert a["response_bytes"] == len(answer.content) and a["release"] == "0" * 40
     assert {"revision", "instance_age_s", "loop_stall_s"} <= set(a)
 
 
@@ -693,7 +693,7 @@ def test_sentry_refusing_a_line_is_counted_and_changes_no_answer(clocks, monkeyp
     slow_team["seconds"] = 2.0
     answer = TestClient(main.app).get("/v3/team/90002")
     settle()
-    assert answer.status_code == 500 and answer.json() == {}
+    assert answer.status_code == 404 and answer.json() == {"detail": "Team 90002 not found"}
     assert sentry.DROPS == before + 1
 
 
