@@ -1,6 +1,6 @@
 import { PROD, TBA_API_KEY, eventNameMap } from "./constants";
 
-export const classnames = (...args: string[]) => args.join(" ");
+export { classnames } from "./utils/classnames";
 
 export const round = (num: number, digits: number = 1) => {
   const factor = 10 ** digits;

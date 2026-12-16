@@ -95,6 +95,8 @@ function withTrailing({ withFile }) {
     lat: null,
     lng: null,
   });
+  // The fixtures' own trailing event list is replaced by this test's, or by none.
+  delete index.blobs["events/2026"];
   if (withFile) {
     const key = "v2/events/2026.e0e0e0";
     const file = {
@@ -141,9 +143,9 @@ async function openEvents({ viewport, init, holdTrace = false, state = "events",
   return { pg, data, site, release };
 }
 
-async function cardsDrawn(page) {
-  await page.waitForSelector(CARD, { timeout: DRAWN_LIMIT_MS });
-  return page.$$eval(CARD, (els) =>
+async function cardsDrawn(page, card = CARD) {
+  await page.waitForSelector(card, { timeout: DRAWN_LIMIT_MS });
+  return page.$$eval(card, (els) =>
     els.map((el) => ({
       key: el.parentElement.getAttribute("href").slice("/event/".length),
       label: el.querySelector("[data-card-label]").textContent,
@@ -345,6 +347,130 @@ test("an open trailing window whose event list cannot be read: the status line",
     assert.match(await pg.page.innerText("body"), /Could not load this page's data/);
     assert.equal(await pg.page.$('a[href^="/event/2027"]'), null, "a reduced view is drawn");
   } finally {
+    await pg.close();
+  }
+});
+
+// Another season (design section 3, "Which file each step reads"): 2026, the trailing season
+// at T0, so its two order files carry their windows. Its six events are completed; the base
+// order is most recent first: sj, sac, sea, chi, nyc, tlv. Its events file has no
+// coordinates; event_places/2026 has them; team_to_events/2026 enters 6238 at 2026chi.
+const PAST_KEYS = KEYS.map((k) => k.replace("2027", "2026"));
+const PAST_BASE = ["2026sj", "2026sac", "2026sea", "2026chi", "2026nyc", "2026tlv"];
+const PAST_WINDOWS = [[Date.UTC(2026, 2, 1) - 14 * 3600 * 1000, Date.UTC(2026, 2, 9, 12)]];
+function withPastSeason({ places = true } = {}) {
+  const { objects, index } = withEvents();
+  const file = {
+    year: { year: 2026 },
+    events: EVENTS_FILE.events.map((e, i) => {
+      const d = `2026-03-${String(i + 1).padStart(2, "0")}`;
+      const { lat, lng, ...rest } = e;
+      void lat, lng;
+      return { ...rest, key: PAST_KEYS[i], year: 2026, start_date: d, end_date: d, status: "Completed", status_str: "Completed" };
+    }),
+  };
+  const key = "v2/events/2026.e0e0e0";
+  objects.set(`${key}.bin`, { body: zip(file), kind: "versioned" });
+  index.blobs["events/2026"] = key;
+  objects.set("team_to_events/2026.bin", {
+    body: zip({ teams: { 6238: ["2026chi"], 254: ["2026sj"] }, unsettled: PAST_WINDOWS }),
+    kind: "fixed",
+  });
+  if (places) {
+    const map = Object.fromEntries(PAST_KEYS.map((k, i) => [k, PLACES[KEYS[i]].slice(0, 2)]));
+    objects.set("event_places/2026.bin", { body: zip({ places: map, unsettled: PAST_WINDOWS }), kind: "fixed" });
+  } else {
+    objects.delete("event_places/2026.bin");
+  }
+  objects.set("manifest.bin", { body: zip(index), kind: "index" });
+  return { objects, index };
+}
+S.fx.states.past = withPastSeason();
+S.fx.states.pastNoPlaces = withPastSeason({ places: false });
+
+const PAST_CARD = 'a[href^="/event/2026"] > div';
+const KEPT_PLACE = () => {
+  sessionStorage.setItem("statbotics.place.v1", JSON.stringify({ lat: 37.36, lon: -121.93 }));
+};
+const FOLLOWS_6238 = () => {
+  localStorage.setItem("statbotics.follow.v1", JSON.stringify({ v: 1, events: [], teams: [6238], rows: {} }));
+};
+const orderFiles = (data) => data.filter((p) => /^(team_to_events|event_places)\//.test(p));
+
+test("another season, a follower of a team: its events first, labelled Following; team_to_events/{year} read, no places file without a place", async () => {
+  const { pg, data, release } = await openEvents({ state: "past", init: FOLLOWS_6238, holdTrace: true });
+  try {
+    await pg.load("/events?year=2026", { settle: false });
+    const cards = await cardsDrawn(pg.page, PAST_CARD);
+    assert.deepEqual(
+      cards.map((c) => [c.key, c.label]),
+      [["2026chi", "Following"], ...PAST_BASE.filter((k) => k !== "2026chi").map((k) => [k, ""])]
+    );
+    assert.deepEqual(orderFiles(data), ["team_to_events/2026.bin"]);
+  } finally {
+    release();
+    await pg.close();
+  }
+});
+
+test("another season, the place known: the events within 500 miles first, labelled Near you, from event_places/{year}", async () => {
+  const { pg, data } = await openEvents({ state: "past", init: KEPT_PLACE });
+  try {
+    await pg.load("/events?year=2026", { settle: false });
+    const cards = await cardsDrawn(pg.page, PAST_CARD);
+    assert.deepEqual(
+      cards.map((c) => [c.key, c.label]),
+      [
+        ["2026sj", "Near you"],
+        ["2026sac", "Near you"],
+        ["2026sea", ""],
+        ["2026chi", ""],
+        ["2026nyc", ""],
+        ["2026tlv", ""],
+      ]
+    );
+    assert.deepEqual(orderFiles(data), ["event_places/2026.bin"]);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("another season, no follows and no place: the base order and no new request", async () => {
+  const { pg, data, release } = await openEvents({ state: "past", holdTrace: true });
+  try {
+    await pg.load("/events?year=2026", { settle: false });
+    const cards = await cardsDrawn(pg.page, PAST_CARD);
+    assert.deepEqual(
+      cards.map((c) => [c.key, c.label]),
+      PAST_BASE.map((k) => [k, ""])
+    );
+    // The place found after the order was worked out asks for no places file.
+    release();
+    await pg.page.waitForFunction(() => sessionStorage.getItem("statbotics.place.v1") !== null, null, {
+      timeout: DRAWN_LIMIT_MS,
+    });
+    await pg.waitQuiet();
+    const files = [...new Set(data.filter((p) => !/^(icons|icon_sheets)\//.test(p)))].sort();
+    assert.deepEqual(files, ["manifest.bin", "v2/events/2026.e0e0e0.bin"]);
+  } finally {
+    release();
+    await pg.close();
+  }
+});
+
+test("another season whose places file cannot be read: the status line, reported", async () => {
+  const { pg } = await openEvents({ state: "pastNoPlaces", init: KEPT_PLACE });
+  const report = S.sentry.received((e) => e.tags?.subject === "event_places/2026", DRAWN_LIMIT_MS, S.sentry.mark());
+  try {
+    await pg.page.goto(`${SITE_ORIGIN}/events?year=2026`, { waitUntil: "commit" });
+    await pg.page.waitForSelector('[role="status"]', { timeout: DRAWN_LIMIT_MS });
+    assert.match(await pg.page.innerText("body"), /Could not load this page's data/);
+    assert.equal(await pg.page.$('a[href^="/event/2026"]'), null, "a reduced view is drawn");
+    const { event } = await report;
+    assert.equal(event.tags.kind, "status-line");
+    assert.equal(event.tags.status, "404");
+  } finally {
+    await report.catch(() => {});
     await pg.close();
   }
 });

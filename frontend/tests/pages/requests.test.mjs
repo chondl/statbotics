@@ -558,7 +558,8 @@ const ROUTES = {
   "docs/python.tsx": ["/docs/python"],
   "docs/rest.tsx": ["/docs/rest"],
   "event/[event_id].tsx": ["/event/2027aaa"],
-  "events/index.tsx": ["/events"],
+  // Another season: its order files at fixed addresses (team_to_events/2026, event_places/2026).
+  "events/index.tsx": ["/events", "/events?year=2026"],
   "index.tsx": ["/"],
   "matches/index.tsx": ["/matches"],
   "match/[match_id].tsx": ["/match/2027aaa_qm1"],

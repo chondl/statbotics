@@ -44,6 +44,10 @@ def test_entries_are_well_formed():
         if "for_each" in entry:
             assert entry["for_each"] in FOR_EACH, entry["path"]
             assert FOR_EACH[entry["for_each"]][1] in entry["path"], entry["path"]
+        # `first_season`: a per-season file that exists only from that season on.
+        if "first_season" in entry:
+            assert "yearless" not in entry["resolve"], entry["path"]
+            assert isinstance(entry["first_season"], int) and entry["first_season"] > 2002, entry["path"]
 
 
 def test_the_team_and_event_files_exist_for_every_listed_entity():

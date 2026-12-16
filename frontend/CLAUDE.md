@@ -213,8 +213,10 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   `team_years/{year}` and its top-100 file (the windows of the events that can change
   them, as the backend decides; the pages read whatever windows the file carries and
   assume none), a team's season `team/{n}/{year}` (the windows
-  of the team's own events) and Noteworthy `noteworthy_matches/{year}` (those of the
-  events its boards are drawn from, every event but offseason ones). The backend writes
+  of the team's own events), Noteworthy `noteworthy_matches/{year}` (those of the
+  events its boards are drawn from, every event but offseason ones), and another season's
+  Events order files `team_to_events/{year}` and `event_places/{year}` (those of every
+  event of the season, offseason ones included). The backend writes
   them while the file's season is live and never into a past season's file. One rule,
   with no special case for the current season: a live season's file without windows is
   missing data (`LACKS_WINDOWS`), neither stored nor drawn, and so is a season's event
@@ -229,7 +231,21 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   current-season team page and is settled everywhere else. A season's event list
   `events/{year}` takes the merged windows of the events it holds (`seasonWindows`).
   `team_to_events` holds its windows in `unsettled` (as the events file's), read by the
-  Events page only for a reader with a followed team. Before the trailing close instant (`trailingWantsIndex` in
+  Events page only for a reader with a followed team. The Events order (design section 3,
+  `pagesContent/events/order.ts`: followed teams' events "Following", followed events,
+  the nearest 8 within 500 miles "Near you", then the base order) applies to every
+  season; another season reads its own files at fixed addresses, season files
+  (`SEASON_FILE`): `team_to_events/{year}` for a reader with a followed team, and from
+  2012 (`EVENT_PLACES_FIRST_SEASON` in `core/teamEvents.ts`, tied to the declared list's
+  `first_season`) `event_places/{year}` for a reader whose place is known, both started
+  with the events file (`eventsOrderFiles` in `pageReads.ts`); its followed-events step is
+  empty (followed events are of the current season only). The order is worked out once a
+  season (`orderStep`), when those files have answered, with the follows fixed when its
+  reads started (`orderReadsStart`: a follow made in another tab mid-load takes effect at
+  the next load) and the place known then; a place
+  that became known only after the reads started has the places file asked for then. A
+  failed `team_to_events/{year}` is the kept degradation (no "Following" from teams,
+  reported); a failed `event_places/{year}` is the status line. Before the trailing close instant (`trailingWantsIndex` in
   `pagesContent/events/order.ts`, on `isLiveYearAt`) the current season's Events
   page reads the index (`readIndex` in `storage.tsx`: the one read within the
   minute, else one request) and waits for it before its first draw, then reads the
@@ -272,8 +288,9 @@ The order of one read:
 3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):
    - **fixed**: the live copy `live/{path}.bin` (current season's top-100 file and season
      parts, a held fresh event of a live year) or the file's own address (`home/…`,
-     `icons/…`, `icon_sheets/…`, and `records/…` (the Records page;
-     `src/api/core/records.ts` decides each view's one source)), read with
+     `icons/…`, `icon_sheets/…`, `records/…` (the Records page;
+     `src/api/core/records.ts` decides each view's one source), and another season's
+     `team_to_events/{year}` and `event_places/{year}`), read with
      `cache: "no-cache"`; for a live copy any answer
      but 200 goes on through the index; a file at its own fixed address has no fallback (a
      read without `no-cache` would take the browser's own copy as current);
@@ -373,7 +390,7 @@ than a failed network read is reported once with `console.warn`. Design:
 Matches, Records) get intent reads too, under the same bounds: `destinationOf` gives them
 header destinations, and `pageFiles` in `pageReads.ts` lists each one's first files by the
 functions its fetcher reads them with (`homeFile`, `seasonTeamsFile`, `seasonEventsFile`,
-`teamEventsFile` with `wantsTeamEvents`, `upcomingFile`, and for Records the current
+`eventsOrderFiles` for the Events order's files of the destination's season, `upcomingFile`, and for Records the current
 season's holders file from `recordsSource`, never the server). **The idle set**
 (`src/api/core/idleSet.ts`, installed by `_app.tsx` through `src/api/idleSet.ts`) is the
 named subset `idleSetPages` of those lists: the Events, Teams, Home and Records pages' first

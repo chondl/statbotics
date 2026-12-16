@@ -77,6 +77,36 @@ test("a board address is served by its shell and draws from its one file", async
   }
 });
 
+// The table's layout at 1280 px, which only a browser shows: a streak's event count
+// ("4 events") stays on one line. The class lists of the page (header included) carry no
+// stray word "false" from a condition (the class builder is tested in classnames.test.mjs;
+// this is the check that no page builds a class list another way).
+test("Win streaks at 1280 px: the event count on one line, no class named false", async () => {
+  S.data.use("A");
+  const pg = await S.open({ context: { viewport: { width: 1280, height: 900 } } });
+  try {
+    await open(pg, "/records/win-streaks?year=2026");
+    const seen = await pg.page.evaluate(() => {
+      const cells = [...document.querySelectorAll("[data-records-drawn] table td")].filter((td) =>
+        /^\d+ events?$/.test(td.textContent.trim())
+      );
+      const lines = cells.map((td) => {
+        const range = document.createRange();
+        range.selectNodeContents(td);
+        return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+      });
+      const falseClasses = [...document.querySelectorAll("[class]")].filter((el) =>
+        el.getAttribute("class").split(/\s+/).includes("false")
+      ).length;
+      return { cells: cells.length, wrapped: lines.filter((n) => n > 1).length, falseClasses };
+    });
+    assert.ok(seen.cells > 0, "the board shows event counts");
+    assert.deepEqual({ wrapped: seen.wrapped, falseClasses: seen.falseClasses }, { wrapped: 0, falseClasses: 0 });
+  } finally {
+    await pg.close();
+  }
+});
+
 test("no board scrolls sideways on a 390 px phone", async () => {
   S.data.use("A");
   const pg = await S.open({ context: PHONE });
