@@ -234,8 +234,9 @@ test("a follower of a team: Following and Near you cards, team_to_events read", 
         ["2027sea", "Following"],
         ["2027sj", "Near you"],
         ["2027sac", "Near you"],
-        ["2027nyc", "Near you"],
-        ["2027tlv", "Near you"],
+        // Over 500 miles away: unlabelled, in the base order.
+        ["2027tlv", ""],
+        ["2027nyc", ""],
       ]
     );
     assert.ok(data.includes("v2/team_to_events.e0e0e0.bin"), "team_to_events read for a follower");
