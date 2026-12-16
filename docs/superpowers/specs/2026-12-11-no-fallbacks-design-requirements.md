@@ -137,8 +137,9 @@ Releases:
   The **test gate** is `make test`, the contained suite, run before a pull request is merged.
 - The **build archive** is where each ship keeps its site build's script files; its
   `builds.json` lists the retained builds. A **retained build** is an earlier site build whose
-  script files are still uploaded with each ship, until 7 days after the next shipped build,
-  so pages a browser loaded from it keep working. The **rig** is the deploy tooling in
+  script files are still uploaded with each ship, until 7 days after the next shipped build
+  (the **carry period**, `KEEP_S` in `docs/superpowers/rig/deploy/site_static.py`), so pages
+  a browser loaded from it keep working; F12.6 holds the prepared files to the same period. The **rig** is the deploy tooling in
   `docs/superpowers/rig/`.
 - The **declared list** (`backend/tests/data/prepared_files.json`) names every prepared file
   by its path pattern and the pages that read it. The **rehearsal**
@@ -246,6 +247,33 @@ just shipped. Anything more involved is fixed and shipped as a new release.
   the private bucket's: the ship stops before the roll, with nothing built or written, and
   the error names the archive and what to check. Only a new archive starts with no list, by
   one deliberate step that writes an empty one (decided Tue 12-15).
+- **F12.6** **Prepared files change only by adding, for at least the carry period** (owner,
+  Wed 2026-12-16). A tab of any retained build runs that build's code for as long as the
+  build is retained, and reads the prepared files as they are written now; a new page reads
+  files written before its pipeline changed (past seasons' settled files, files not yet
+  rewritten, the browser's stored copies). So every prepared file stays readable in both
+  directions:
+  - **Allowed at any time:** adding a field, or adding a file. Code that does not know a
+    field ignores it (every page reads a file with `JSON.parse` and no check of its keys).
+  - **Not allowed while a retained build reads it:** removing or renaming a field, changing
+    a field's type or meaning, changing a file's address or structure (a list made a map,
+    a field moved into another), or removing a file.
+  - **A removal** goes in three steps: ship the code that stops reading the part; wait until
+    no retained build reads it, that is 7 days (the carry period) after the first build
+    whose code does not read it was marked shipped in `builds.json` (its ship log's
+    `site_static: build … shipped` line), with no ship of code that still reads it since (a
+    going back, F12.2, starts the wait again); then ship the writer without it. A rename is
+    an addition, a move of every reader, and a removal.
+  - **A page that needs a new field** ships after the writer and after every file it reads
+    carries the field, past seasons' files included (F12.3; the two releases in
+    [DEPLOY.md §1](../rig/deploy/DEPLOY.md#the-checks-inside-make-ship)). A page does not
+    cope with a file that lacks it: that is a fallback.
+  - The pipeline's own reads of its published files (the Upcoming files read the other live
+    season's `events/{year}` and `event/{key}`) follow the same rule.
+
+  A tab open longer than the carry period is not covered: its build's files are gone too
+  ([DEPLOY.md §10, "The carry period"](../rig/deploy/DEPLOY.md#10-static-site)). No test
+  checks the rule: the declared list names files, not their fields.
 
 **Measured time.** `make ship` took 3 min 21 s, 3 min 24 s and 3 min 34 s to live on Fri 12-11
 (the page-load work's ship records); the image build was 1 min 37 s to 1 min 51 s of that, from

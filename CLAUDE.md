@@ -190,6 +190,31 @@ exists for every listed team or event, checked by
 guards; the allowed-fallbacks list and its two fallback guards (section
 [Fallbacks](#fallbacks)); and the checks inside `make ship`.
 
+### Prepared files change only by adding
+
+Owner's rule, Wed 2026-12-16
+([requirements F12.6](docs/superpowers/specs/2026-12-11-no-fallbacks-design-requirements.md#releases-and-rollback)).
+A tab open on an older build keeps running that build's code for the carry period (7 days
+after its build's successor shipped, DEPLOY.md §10) while it reads files the newest
+pipeline writes; a new page reads files written before the pipeline changed (past
+seasons' settled files, files not yet rewritten, a browser's stored copies). Both
+directions must hold for every prepared file:
+
+- **Allowed:** adding a field; adding a file. Old code ignores what it does not know.
+- **Not allowed while any retained build reads it:** removing or renaming a field;
+  changing a field's type or meaning; changing a file's address or structure; removing a
+  file.
+- **Removing something:** (1) ship the code that stops reading it; (2) wait 7 days from the
+  first ship of that code whose `shipped` step succeeded (the ship log's `site_static:
+  build … shipped` line), with no ship of code that still reads it since (going back
+  restarts the wait); (3) ship the writer without it. A rename is an addition, then every
+  reader moved, then a removal.
+- **A page that needs a new field** ships after the writer and after every file it reads
+  carries the field, past seasons' included (DEPLOY.md §1, the two releases). The page
+  never copes with a file lacking it: that would be a fallback.
+- The pipeline's reads of its own published files (the Upcoming files read the other
+  season's `events/{year}` and `event/{key}`) follow the same rule.
+
 ## Fallbacks
 
 The one firm rule for every change:

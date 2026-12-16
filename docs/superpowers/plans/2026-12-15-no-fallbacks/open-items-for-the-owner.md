@@ -20,7 +20,9 @@ How the documents divide the work:
   [build record](build-record.md).
 
 Before the release of feedback round 4, production ran release `f7f6a16b6ab5` (live
-Wed 12-16 01:50 PT), the release of feedback round 3.
+Wed 12-16 01:50 PT), the release of feedback round 3. Round 4 shipped release `c8dedf7a489c`
+(Wed 12-16 08:29 to 08:39 PT) and then release `62301469501c`, the two-step upload (Wed 12-16
+09:12 to 09:21 PT, `ship: ok`).
 
 ## Settled in feedback round 3
 
@@ -91,11 +93,49 @@ The owner decided round 3's four choices on Wed 12-16; they are no longer open.
   the visitor wait 2 to 3 times as long for the parsed data, to save about 0.5 MB of disk per
   season list.
 
+The owner decided three more on Wed 12-16 at about 09:35 PT, after the release:
+
+- **Cloudflare's Web Analytics beacon stays, and the tenet names it.** Cloudflare writes it
+  into every page it serves to a browser, by a setting of the site's zone; the export holds no
+  such tag. A browser's load of the live home page (Wed 12-16 10:40 PT) shows a module script
+  from `static.cloudflareinsights.com` that posts its report to the site's own address
+  `/cdn-cgi/rum` (answered 204). The
+  [root CLAUDE.md](../../../../CLAUDE.md#tenet-pages-read-only-static-files) names it among
+  the tenet's exceptions.
+- **Prepared files change only by adding, for at least the carry period.** This settles the
+  choice "nothing protects an old tab from a prepared file whose shape changes". Adding a
+  field or a file is allowed at any time; removing or renaming a field, changing a field's
+  type or meaning, changing a file's address or structure, or removing a file waits until no
+  retained build reads it (ship the code that stops reading it, wait 7 days from the first
+  such ship marked shipped, then ship the writer without it). A page that needs a new field
+  ships after every file it reads carries it. The rule is
+  [requirements F12.6](../../specs/2026-12-11-no-fallbacks-design-requirements.md#releases-and-rollback),
+  with an instruction for every session in the root CLAUDE.md. No test checks it.
+- **`make sentry-open` lists only the mirror's issues**, from its two Sentry projects
+  `statbotics-server` and `statbotics-pages`; it had listed the whole organisation's,
+  another project's four among them on Wed 12-16 09:21 PT.
+
+## Done in feedback round 4
+
+- **The ship uploads the site in two steps.** Cloudflare puts a new version of the site in
+  place location by location ("version skew"): for a few seconds a page from the new version
+  can ask the previous version for a script it lacks, which answers 404. A 404 under
+  `/_next/static/` carries the year's immutable keeping (the header rule goes by path), so a
+  browser keeps that broken page until a hard reload or the next ship; nothing short of a
+  Worker script, which the tenet forbids, changes that header. So the ship first uploads the
+  live build's pages with every file of the new build and of the retained builds, asks every
+  new file until it answers 200 in three whole rounds in a row (`files-check`, bounded at
+  180 s), and only then uploads the new pages. Its first real run, in release
+  `62301469501c` (Wed 12-16 09:12 to 09:21 PT): two new files answered 404 at first, the ship
+  waited 33 s (three clean rounds after an earlier one with the 404s), went live in 322 s and
+  ended `ship: ok`. It proves the new files answered where the mirror's machine asks, before
+  any page named them; it cannot prove every Cloudflare location had them
+  ([DEPLOY.md §10, "The two-step upload"](../../rig/deploy/DEPLOY.md#10-static-site)).
+
 ## Choices that wait for the owner
 
 - [Four degradations still undecided](undecided-degradations.md); each behaves as before this
   work.
-- [Nothing protects an old tab from a prepared file whose shape changes](#an-old-tab-and-a-prepared-file-whose-shape-changes).
 - [A tab older than the carry period raises issues at Sentry](#a-tab-older-than-the-carry-period).
 
 Three server changes are not open but deferred by the owner to a later session:
@@ -142,8 +182,12 @@ instance (below).
 - **A request for a missing build file is answered 404 with a year's immutable keeping.**
   `HEAD /_next/static/chunks/<absent>.js` at the site answers 404 with
   `cache-control: public, max-age=31536000, immutable` (seen Wed 12-16 08:25 PT), so a
-  browser may keep the 404 for a year. A build file's name never comes back, so no visitor
-  is harmed by it as built; it comes from the site's header rule.
+  browser may keep the 404 for a year. It comes from the site's header rule and cannot be
+  changed without a Worker script; the two-step upload (above) keeps a page from naming a
+  file before it answers.
+- **Whether a missing-chunk report groups as one issue per cause at Sentry has not been
+  seen.** Frame names carry the build's hashes, so one cause may split across chunks and
+  builds.
 - **The store race is measured in a desktop browser with its processor throttled.** A real
   phone's storage may be slower; the store-silent count in Sentry is the field measure.
 - **The API latency lines on an idle instance are not yet seen in production.** Cloud Run
@@ -167,51 +211,12 @@ instance (below).
 - **A health check that itself crashes during a full current-season update stops that update
   and does not clear by itself.**
 - **Deploys can be slow to go live:** feedback release 1 took 1,240 s on a busy machine; other
-  deploys of Tue 12-15 took 227 to 450 s.
+  deploys of Tue 12-15 took 227 to 450 s. Release `62301469501c`, the first with the
+  two-step upload, took 322 s, and the ship printed its own finding "over 5 minutes to live".
 - **Five untracked files sit in the deploy checkout** (`5`, `build_offseason_table.py`,
   `chezy-champs-2023-reference.md`, `chezy-champs-2024-reference.md`,
   `chezy-champs-2025-reference.md`). The work of round 3 did not create them and left them
   alone.
-
-## An old tab and a prepared file whose shape changes
-
-**What it is.** A tab keeps running the build it was opened on, for days if the visitor
-leaves it open, while the prepared files it reads are written by newer pipelines. Its
-addresses are safe at any age:
-
-- versioned files are named by the hash of their bytes and only by the index, which the page
-  reads again after 60 s;
-- a file the index stops naming survives for `BLOB_GRACE` (8 h 2 min);
-- a 404 through an index makes the page read the index again at a fresh address
-  (`stale-index-recovered`);
-- past seasons resolve by their year epoch;
-- the browser's store is keyed `v7_`, so new code never reads an older build's stored copies.
-
-What does not protect it is the shape of the data.
-
-**What the code does as built.** No build checks a data format. The index type has `schema?`,
-but nothing reads it. Fixed-address files and live copies are overwritten in place, and new
-versioned files take the newer pipeline's shape. If a newer pipeline renames, removes or
-redefines a field, an old tab's code misreads it for up to the carry period (7 days after its
-build's successor shipped), with a TypeError or a wrong drawing. The same holds for an old
-tab and a new tab of one browser that share a `v7_` stored copy. Nothing is built for this.
-
-**Options.**
-
-- **(a) Fields are only added.** A rule that a prepared file changes only by adding fields;
-  a field is removed or renamed only after the carry period has passed since the last build
-  that reads it. A test over the declared list's shapes backs it. This needs shape snapshots,
-  which the declared list does not hold as built. A visitor sees nothing.
-- **(b) A format number in the index.** The index's `schema` carries a number each build
-  knows; a tab whose build expects an older number reloads into the newest build and sends a
-  log line. A visitor with an old tab sees it reload once. The reload is a degradation, so
-  it is the owner's call.
-- **(c) Keep the code as built.** A visitor with an old tab may see an error or a wrong drawing
-  after a change of shape, until they reload.
-
-**Recommendation.** (a).
-
-**Not known.** How often the pipeline changed a file's shape in past rounds.
 
 ## A tab older than the carry period
 
