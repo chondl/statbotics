@@ -18,7 +18,10 @@
 // per page load. A report carries no cookie, no visitor and no request headers; it names the
 // page by its path and query string (tag `page`, no fragment). What a report's title and
 // tags say follows the report rule (docs/superpowers/rig/deploy/DEPLOY.md, "What a report
-// says"): a status line is titled `Page could not load its data: <file> answered <status>`.
+// says"): a status line is titled `Page could not load its data: <kind of file> answered
+// <status>` and grouped by kind of file and answer (the issue hygiene design,
+// docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md). A crawler's page
+// reports nothing (CRAWLER).
 //
 // Import-free, erasable TypeScript: Sentry's library and the build settings come in by
 // dynamic import when reports start, so node --test loads this module and injects both.
@@ -53,6 +56,9 @@ export type ErrorReportDeps = {
   page: () => string;
   // The window's addEventListener, for pagehide and pageshow.
   listen: (type: "pagehide" | "pageshow", listener: () => void) => void;
+  // The browser's user agent (navigator.userAgent): read to tell a crawler (CRAWLER), never
+  // sent.
+  userAgent: () => string;
   // Tests only: Sentry's transport.
   transport?: unknown;
 };
@@ -115,11 +121,29 @@ export const VALUE_MAX = 60;
 
 const cap = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-// A status line's title: Sentry titles the issue by the message's first line.
+// The kind of file a prepared file's path names, for grouping: its first segment and "/…"
+// (`event/2026laman` -> `event/…`, `team_years/2026.part=0` -> `team_years/…`), or the path
+// itself when it has no "/". One kind of file and one answer is one issue: a cause such as a
+// client holding an old index fails on many files of a kind at once, and the issue's tag
+// `subject` names each file.
+export function fileKind(path: string): string {
+  const slash = path.indexOf("/");
+  return slash < 0 ? path : `${path.slice(0, slash)}/…`;
+}
+
+// A status line's title: Sentry titles the issue by the message's first line, and the issue
+// keeps the title of its latest event, so the title names the kind of file, not the file.
 export function statusLineTitle(path: string, status: string): string {
   const answer = status === "network" ? "got no answer" : `answered ${status}`;
-  return `Page could not load its data: ${path} ${answer}`;
+  return `Page could not load its data: ${fileKind(path)} ${answer}`;
 }
+
+// A crawler's user agent: one that names itself a bot, crawler, spider or slurp (bingbot,
+// Googlebot, YandexBot, Yahoo! Slurp). Sentry's own crawler filter reads the user agent from
+// the report's request headers, and a report carries none, so the collector does not start
+// for a crawler: what its renderer meets (an index days old, seen Tue 12-15) is no
+// visitor's.
+export const CRAWLER = /(bot|crawler|spider|slurp)\b/i;
 
 // An index's age at `now` from its cycle (ISO time): "35 min", "7 h", "4 d 18 h"; null when
 // the cycle is absent or not a time.
@@ -161,7 +185,7 @@ export function keeperScript(): string {
 // An uncaught thing as it is reported: an Error with its own stack trace, or a message
 // titled by what arrived, with a fingerprint per kind (the report rule).
 export type Uncaught =
-  | { error: unknown }
+  | { error: unknown; tags?: { [tag: string]: string } }
   | { title: string; fingerprint: string[]; tags: { [tag: string]: string } };
 
 const isError = (v: unknown) =>
@@ -280,9 +304,17 @@ function readUncaught(item: unknown): Uncaught {
       tags,
     };
   }
-  if (isError(e.error)) return readable(e.error);
-  const message = typeof e.message === "string" ? e.message : "";
   const file = typeof e.filename === "string" ? scrub(e.filename, TAG_MAX) : "";
+  if (isError(e.error)) {
+    // An Error with no stack of its own (an extension's, another realm's) is told apart by the
+    // event's file and line.
+    const at: { [tag: string]: string } = { event: "error" };
+    if (file) at.file = file;
+    if (typeof e.lineno === "number" && e.lineno > 0) at.line = String(e.lineno);
+    if (typeof e.colno === "number" && e.colno > 0) at.column = String(e.colno);
+    return { ...readable(e.error), tags: at };
+  }
+  const message = typeof e.message === "string" ? e.message : "";
   if (/^Script error\.?$/.test(message) && !file) {
     return {
       title: "Script error from another origin: the browser hides its message and place",
@@ -345,7 +377,7 @@ function formatted(r: Extract<Report, { error: unknown }>): Uncaught {
 
 // `u`: an uncaught or caught report as formatted once (what arrived is read once per report).
 function fingerprintOf(r: Report, u: Uncaught | null): string[] {
-  if ("path" in r) return ["status-line", r.path, r.status];
+  if ("path" in r) return ["status-line", fileKind(r.path), r.status];
   if ("recovered" in r) return RECOVERED_FINGERPRINT;
   if ("silent" in r) return STORE_SILENT_FINGERPRINT;
   const v = u === null ? formatted(r) : u;
@@ -452,7 +484,8 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     if (!sentry) return;
     const u = "error" in r ? formatted(r) : null;
     const fingerprint = fingerprintOf(r, u);
-    if (!allowed(fingerprint)) return;
+    // The daily limit counts each file of a status line apart, though they share an issue.
+    if (!allowed("path" in r ? ["status-line", r.path, r.status] : fingerprint)) return;
     if ("path" in r) {
       sentry.captureMessage(`${statusLineTitle(r.path, r.status)}\n${STATUS_LINE_FIRST_STEP}`, {
         level: "error",
@@ -506,7 +539,7 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     if (u === null) return;
     if ("error" in u) {
       // An error is titled by its own type and message, and keeps its own stack trace.
-      sentry.captureException(u.error, { tags: { part: "pages", kind: r.kind, page: r.page } });
+      sentry.captureException(u.error, { tags: { part: "pages", kind: r.kind, page: r.page, ...u.tags } });
       return;
     }
     // Anything else is titled by what arrived (uncaughtOf), with no stack trace of its own.
@@ -538,8 +571,8 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     if (started) return;
     started = true;
     const settings = await deps.settings();
-    if (!settings.dsn || !(browserDraw() < settings.share)) {
-      // A local build, or a browser outside the share: nothing is loaded or sent.
+    if (!settings.dsn || CRAWLER.test(deps.userAgent()) || !(browserDraw() < settings.share)) {
+      // A local build, a crawler, or a browser outside the share: nothing is loaded or sent.
       stopped = true;
       waiting.length = 0;
       takeKept();
@@ -615,6 +648,7 @@ function collector() {
       global: window as unknown as { [key: string]: unknown },
       page: () => window.location.pathname + window.location.search,
       listen: (type, listener) => window.addEventListener(type, listener),
+      userAgent: () => window.navigator.userAgent,
     });
   }
   return instance;

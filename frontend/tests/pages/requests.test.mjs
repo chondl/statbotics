@@ -771,7 +771,7 @@ test("a missing file's status line reaches the fake Sentry with its path", async
     // trace and was titled by its top function, `send`).
     assert.equal(event.exception, undefined);
     assert.equal(event.logentry, undefined);
-    assert.equal(event.message.split("\n")[0], `Page could not load its data: ${path} answered 404`);
+    assert.equal(event.message.split("\n")[0], "Page could not load its data: team/… answered 404");
     assert.equal(event.level, "error");
     // The index's age is read off the page's clock, which runs on from T0.
     assert.match(event.tags.index_age ?? "", /^\d+ min$/);
@@ -789,7 +789,7 @@ test("a missing file's status line reaches the fake Sentry with its path", async
       retried: "no",
     });
     assert.doesNotMatch(JSON.stringify(event), /#top/);
-    assert.deepEqual(event.fingerprint, ["status-line", path, "404"]);
+    assert.deepEqual(event.fingerprint, ["status-line", "team/…", "404"]);
     assert.equal(event.release, SITE_RELEASE);
     assert.equal(cookie, null);
     assert.equal(event.user, undefined);
