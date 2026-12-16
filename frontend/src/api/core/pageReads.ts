@@ -10,15 +10,7 @@ import { eventKeyOfMatch, paths, teamYearIsBuilt } from "./paths.ts";
 import { recordsFreshness, recordsSource } from "./records.ts";
 import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import {
-  LIVE_LIST,
-  OWN_WINDOWS,
-  SEASON_FILE,
-  SETTLED,
-  eventFreshness,
-  homeListingFreshness,
-  seasonEventsFreshness,
-} from "./store.ts";
+import { LIVE_LIST, OWN_WINDOWS, SEASON_FILE, SETTLED, eventFreshness, homeListingFreshness, seasonEventsFreshness } from "./store.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { TEAM_EVENTS_PATH, teamEventsFreshness } from "./teamEvents.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
