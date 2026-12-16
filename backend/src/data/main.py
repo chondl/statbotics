@@ -119,7 +119,12 @@ def process_year(
     objs: objs_type,
     all_team_years: Optional[Dict[int, Dict[int, TeamYear]]],
     team_baseline_valid: bool = True,
+    events_order: bool = True,
 ) -> Tuple[List[Team], objs_type]:
+    """``events_order``: a past season's recompute writes its Events order
+    files; window close passes False and writes them itself after the index
+    write that retires the season (a page holding the older index reads a
+    trailing season's file without windows as missing)."""
     timer = Timer()
     curr_year_gcs = year_num == constants.CURR_YEAR and not DISABLE_GCS
     # Warm the local TBA cache from GCS (year + global archives) before any
@@ -242,8 +247,9 @@ def process_year(
         publish_records(objs, None, live=False, earlier_seasons=all_team_years)
         timer.print(str(year_num) + " Write Record Files")
 
-        publish_events_order(objs, live=False)
-        timer.print(str(year_num) + " Write Events Order Files")
+        if events_order:
+            publish_events_order(objs, live=False)
+            timer.print(str(year_num) + " Write Events Order Files")
 
     # Re-pack + upload only dirty TBA cache archives now that the year's
     # outputs (snapshot / storage / parquet) are written. Never raises.
@@ -890,7 +896,9 @@ def _close_trailing_year_held() -> Dict[str, Any]:
         # epoch on any change and removes the year's non-Parquet keys.
         # write_parquet sets chain_pending if team_years changed.
         teams = load_teams_tba(cache=False)
-        process_year(year, False, False, False, teams, create_objs(year), None)
+        _, objs = process_year(
+            year, False, False, False, teams, create_objs(year), None, events_order=False
+        )
 
         dropped: Set[str] = set()
 
@@ -918,6 +926,13 @@ def _close_trailing_year_held() -> Dict[str, Any]:
         chain = update_manifest(close).chain_pending
         for path in sorted(dropped):
             failures.current().clear("render-failed", subject_of(path))
+        # The Events order files lose their windows only now, after the index
+        # write that retires the season: a page holding the older index reads
+        # a trailing season's file without windows as missing, while one
+        # holding the new index reads a file whose windows have all ended as
+        # settled. A stop between the two writes leaves files whose windows
+        # have ended, read correctly, until the season's next recompute.
+        publish_events_order(objs, live=False)
     except Exception as e:
         status.update(state="error", finished=_now_iso(), error=type(e).__name__)
         write_trailing_status(status)

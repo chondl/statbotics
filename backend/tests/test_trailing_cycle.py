@@ -664,6 +664,38 @@ def test_close_drops_the_season_s_render_failed_paths_and_clears_their_failures(
     assert cleared == {f"event/{Y}casj", f"team/254/{Y}"}
 
 
+def test_close_writes_the_order_files_settled_only_after_the_index_retires_the_season(
+    pipe, bucket, monkeypatch
+):
+    """A page reads a season file without windows as missing while the index
+    it holds names the season trailing. So at every write of an Events order
+    file during window close, either the file still carries its windows or
+    the stored index already says the season is past; and the season ends
+    with both files settled."""
+    from src.site import events_order_publish as eo
+
+    bootstrap_open(monkeypatch)
+    order_paths = {f"team_to_events/{Y}", f"event_places/{Y}"}
+    for path in order_paths:
+        assert "unsettled" in json.loads(zlib.decompress(bucket.objects[path])), path
+    seen: List[Any] = []
+    real = eo.site_store.put_fixed
+
+    def watched(key, data, cache_control, *a, **kw):
+        if key in order_paths:
+            body = json.loads(zlib.decompress(data))
+            seen.append((key, "unsettled" in body, stored(bucket).trailing_year))
+        return real(key, data, cache_control, *a, **kw)
+
+    monkeypatch.setattr(eo.site_store, "put_fixed", watched)
+    assert data_main.close_trailing_year()["status"] == "closed"
+    assert {key for key, _, _ in seen} == order_paths
+    for key, windows, trailing_year in seen:
+        assert windows or trailing_year is None, (key, trailing_year)
+    for path in order_paths:
+        assert "unsettled" not in json.loads(zlib.decompress(bucket.objects[path])), path
+
+
 def test_close_records_a_failed_index_read_as_read_failed_and_writes_nothing(
     pipe, bucket, monkeypatch, failures_seen
 ):
