@@ -2,7 +2,7 @@
 // it reaches only the bucket: there is no fallback to the server.
 // Erasable TypeScript: type-only imports are erased, the value imports are import-free
 // modules by their .ts path, and every other dependency comes in as an argument.
-import type { Fetched, IndexFrom, IndexNote, ReadNote } from "./fetched";
+import type { Fetched, IndexFrom, IndexNote, ReadNote, RecoveredRead } from "./fetched";
 import type { ManifestJson, ResolveDeps, Resolved, TeamPart } from "./resolve";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { addressKey } from "./fetched.ts";
@@ -34,6 +34,9 @@ export type ReaderDeps = {
     part: TeamPart | null,
     deps: ResolveDeps
   ) => Resolved;
+  // A read (or prefetch) that worked only through the index read at a fresh address: the
+  // page collector reports it (reportRecoveredRead).
+  recovered: (r: RecoveredRead) => void;
 };
 
 // A file's data, null when it cannot be read, and the answer's status, null when none arrived.
@@ -228,8 +231,29 @@ export function makeReader(deps: ReaderDeps): Reader {
     if (!r.url) return missingVia<T>(path, r.httpStatus, r.failed, fresh, true);
     if (r.url === first.url) return missingVia<T>(path, 404, r.url, fresh, true);
     const a = await getAnswer<T>(r.url, false);
-    if (a.data !== null) return { result: { status: "ok", data: a.data }, address: r.url };
+    if (a.data !== null) {
+      await noteRecovered(path, used, firstUrl, fresh, r.url);
+      return { result: { status: "ok", data: a.data }, address: r.url };
+    }
     return missingVia<T>(path, a.httpStatus, r.url, fresh, true);
+  }
+
+  // A read that worked through the fresh index after `staleUrl`, named by `used`, answered
+  // 404: handed to the collector, so a stale index stays heard.
+  async function noteRecovered(
+    path: string,
+    used: IndexRead,
+    staleUrl: string | null,
+    fresh: IndexRead,
+    url: string
+  ): Promise<void> {
+    deps.recovered({
+      path,
+      stale: await indexNote(used),
+      staleAddress: staleUrl && addressKey(staleUrl),
+      fresh: await indexNote(fresh),
+      address: addressKey(url),
+    });
   }
 
   async function readOnce<T>(path: string): Promise<AddressedRead<T>> {
@@ -338,10 +362,12 @@ export function makeReader(deps: ReaderDeps): Reader {
         // Reading the body puts the bytes in the browser's cache; they are not inflated.
         let url = r.url;
         let res = url ? await deps.fetch(url) : null;
-        if (namedAnswered404(url, r, res ? res.status : 404)) {
+        // No file answer: the team part file failed, with its own status.
+        if (namedAnswered404(url, r, res ? res.status : r.httpStatus)) {
           const fresh = freshIndexAfter(used);
           url = fresh ? (await resolveIn(path, fresh)).url : null;
           res = url && url !== r.url ? await deps.fetch(url) : null;
+          if (fresh && url && res && res.ok) await noteRecovered(path, used, r.url ?? r.failed, fresh, url);
         }
         if (res && res.ok) await res.arrayBuffer();
       } catch (e) {

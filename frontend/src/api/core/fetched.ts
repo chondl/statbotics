@@ -28,6 +28,19 @@ export type IndexNote = { cycle: string | null; from: IndexFrom };
 // `retried`: the read asked for the index again at a fresh address after a 404.
 export type ReadNote = { address: string | null; index: IndexNote | null; retried: boolean };
 
+// A read that worked only through the index read again at a fresh address: the index first
+// used (`stale`) named `staleAddress`, which answered 404 (the file, or its team part file);
+// the fresh index (`fresh`) named `address`, which was read. Keys without the host. The
+// page shows its data; the collector reports it (reportRecoveredRead), so an index older
+// than the files it names is heard though no visitor sees it.
+export type RecoveredRead = {
+  path: string;
+  stale: IndexNote;
+  staleAddress: string | null;
+  fresh: IndexNote;
+  address: string;
+};
+
 // A URL at the data address without its origin: the key the reader asked for.
 export function addressKey(url: string): string {
   return url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]+\//i, "");

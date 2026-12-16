@@ -13,6 +13,7 @@ import {
   keeperScript,
   makeErrorReports,
   uncaughtOf,
+  unreadable,
 } from "../src/api/errorReports.ts";
 
 const DSN = "http://publickey@127.0.0.1:6246/7";
@@ -58,6 +59,7 @@ function pageLoad({
   draws = [0.5],
   dsn = DSN,
   page = "/team/254",
+  lib = Sentry,
 } = {}) {
   const envelopes = [];
   const global = {};
@@ -74,7 +76,7 @@ function pageLoad({
     settings: async () => ({ dsn, release: RELEASE, share }),
     loadSentry: async () => {
       counts.loads += 1;
-      return Sentry;
+      return lib;
     },
     storage: () => storage,
     now: () => clock.t,
@@ -473,4 +475,139 @@ test("a rejection with no reason is sent as its own message, once a day, with no
       ],
     ]
   );
+});
+
+// Values that throw when read (re-review finding 3): each is reported, naming its kind, and
+// never throws out of the collector.
+function hostileValues() {
+  const throwingGetter = {
+    get message() {
+      throw new Error("getter");
+    },
+  };
+  const { proxy: revoked, revoke } = Proxy.revocable({}, {});
+  revoke();
+  const trap = () => {
+    throw new Error("trap");
+  };
+  const trapping = new Proxy({}, { get: trap, getPrototypeOf: trap, has: trap, ownKeys: trap });
+  const badError = new TypeError("hidden");
+  Object.defineProperty(badError, "message", { get: trap });
+  return { throwingGetter, revoked, trapping, badError };
+}
+
+test("a value that throws when read is reported as unreadable, naming its kind", () => {
+  const { throwingGetter, revoked, trapping, badError } = hostileValues();
+  for (const v of [throwingGetter, revoked, trapping, badError]) {
+    assert.deepEqual(uncaughtOf(["unhandledrejection", { reason: v }]), unreadable("unhandledrejection"));
+  }
+  for (const v of [revoked, trapping, badError]) {
+    assert.deepEqual(uncaughtOf(["error", { error: v, message: "x" }]), unreadable("error"));
+  }
+  // An error event's own fields are read, never the object's `message`.
+  assert.equal(uncaughtOf(["error", { error: throwingGetter, message: "x" }]).title, "Uncaught error event with no Error: x");
+  // Pushed in the keeper's place, not as [kind, event]: the kind is not known.
+  for (const v of [revoked, trapping, badError]) assert.deepEqual(uncaughtOf(v), unreadable("unknown"));
+  assert.deepEqual(unreadable("error"), {
+    title: "Uncaught value that could not be read (error)",
+    fingerprint: ["uncaught", "unreadable", "error"],
+    tags: { event: "error", value_type: "unreadable" },
+  });
+});
+
+test("a circular or huge value is rendered capped, and quickly", () => {
+  const circular = { message: "loop" };
+  circular.self = circular;
+  assert.equal(uncaughtOf(["unhandledrejection", { reason: circular }]).tags.value, "Object: loop");
+  const huge = Object.fromEntries(Array.from({ length: 200_000 }, (_, i) => [`k${i}`, i]));
+  const started = Date.now();
+  assert.equal(uncaughtOf(["unhandledrejection", { reason: huge }]).tags.value, "Object");
+  const long = uncaughtOf(["unhandledrejection", { reason: "y ".repeat(5_000_000) }]);
+  assert.ok(long.tags.value.length <= VALUE_MAX && long.title.length < 100);
+  const longMessage = uncaughtOf(["unhandledrejection", { reason: { message: "z".repeat(5_000_000) } }]);
+  assert.ok(longMessage.tags.value.length <= VALUE_MAX);
+  assert.ok(Date.now() - started < 2000, "rendering reads only a bounded part");
+  // A cut never keeps half of an e-mail address unscrubbed.
+  const cutMail = uncaughtOf(["unhandledrejection", { reason: { message: `${"a ".repeat(499)}me@example.com` } }]);
+  assert.ok(!cutMail.tags.value.includes("@"), cutMail.tags.value);
+});
+
+test("unreadable values kept before the start lose none of the reports after them, and later ones throw nothing", async () => {
+  const { throwingGetter, revoked, trapping } = hostileValues();
+  const p = pageLoad();
+  p.global.__statbotics_errors = [
+    ["unhandledrejection", { reason: throwingGetter }],
+    revoked,
+    new RangeError("the one after"),
+  ];
+  p.reports.reportStatusLine("team/254", 404);
+  await p.reports.start();
+  p.global.__statbotics_errors.push(["error", { error: trapping, message: "x" }]);
+  p.global.__statbotics_errors.push(trapping);
+  const events = await p.events();
+  const titles = events.map((e) => e.message?.split("\n")[0] ?? e.exception?.values?.[0]?.value);
+  assert.deepEqual(titles.sort(), [
+    "Page could not load its data: team/254 answered 404",
+    "Uncaught value that could not be read (error)",
+    "Uncaught value that could not be read (unhandledrejection)",
+    "Uncaught value that could not be read (unknown)",
+    "the one after",
+  ]);
+});
+
+test("a report whose making throws is replaced by one naming its kind, and the rest are sent", async () => {
+  // Sentry's library failing on an Error it is handed.
+  const lib = {
+    ...Sentry,
+    captureException() {
+      throw new Error("the library failed on it");
+    },
+  };
+  const p = pageLoad({ lib });
+  p.global.__statbotics_errors = [new TypeError("sly")];
+  p.reports.reportStatusLine("team/254", 404);
+  await p.reports.start();
+  const events = await p.events();
+  const sent = events.map((e) => [e.message.split("\n")[0], e.tags.kind, e.fingerprint]);
+  assert.deepEqual(sent, [
+    ["Report that could not be sent: uncaught-error", "unsendable", ["report", "unsendable", "uncaught-error"]],
+    ["Page could not load its data: team/254 answered 404", "status-line", ["status-line", "team/254", "404"]],
+  ]);
+});
+
+test("a read recovered through a fresh index is one warning issue, with the stale index's age and the addresses", async () => {
+  const storage = memoryStorage();
+  const p = pageLoad({ storage, clock: { t: Date.parse("2026-12-15T22:13:20Z") }, page: "/event/2026laman" });
+  const recovered = {
+    path: "event/2026laman",
+    stale: { cycle: "2026-12-11T03:25:25.748406+00:00", from: "network" },
+    staleAddress: "v2/event/2026laman.c8367b82fdd3.bin",
+    fresh: { cycle: "2026-12-15T22:10:00+00:00", from: "fresh-address" },
+    address: "v2/event/2026laman.0a1b2c3d4e5f.bin",
+  };
+  p.reports.reportRecoveredRead(recovered); // kept until the start
+  await p.reports.start();
+  p.reports.reportRecoveredRead({ ...recovered, path: "event/2026casj" }); // the same issue: once a day
+  const [event, ...rest] = await p.events();
+  assert.equal(rest.length, 0);
+  assert.equal(
+    event.message,
+    "Page read through a stale index: event/2026laman recovered\n" +
+      "First step: find what served an index older than its files (index_age, index_from); the visitor saw the data."
+  );
+  assert.equal(event.level, "warning");
+  assert.equal(event.exception, undefined);
+  assert.deepEqual(event.fingerprint, ["stale-index-recovered"]);
+  assert.deepEqual(event.tags, {
+    part: "pages",
+    kind: "stale-index-recovered",
+    subject: "event/2026laman",
+    page: "/event/2026laman",
+    index_from: "network",
+    index_cycle: "2026-12-11T03:25:25.748406+00:00",
+    index_age: "4 d 18 h",
+    address: "v2/event/2026laman.c8367b82fdd3.bin",
+    fresh_address: "v2/event/2026laman.0a1b2c3d4e5f.bin",
+    fresh_cycle: "2026-12-15T22:10:00+00:00",
+  });
 });

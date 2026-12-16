@@ -1,6 +1,8 @@
 // The page collector (requirements F13.6): the only code that sends error reports from a
-// page, to Sentry. It reports two things: an error the page's code did not catch, and every
-// status line a page shows, with the prepared file's path and the answer's status.
+// page, to Sentry. It reports three things: an error the page's code did not catch, every
+// status line a page shows, with the prepared file's path and the answer's status, and a
+// read that worked only through the index read again at a fresh address (a stale index the
+// visitor did not see, level warning).
 //
 // Before the page's content is drawn only the keeper runs: a few lines inline in every
 // page's head (keeperScript, put there by _document.tsx) that push each `error` and
@@ -59,7 +61,8 @@ export type ErrorReportDeps = {
 // docs/superpowers/rig/deploy/DEPLOY.md, "What a report says").
 type Report =
   | { error: unknown; kind: "uncaught-error" | "caught-error"; page: string }
-  | { path: string; status: string; page: string; read?: ReadNote };
+  | { path: string; status: string; page: string; read?: ReadNote }
+  | { recovered: RecoveredRead; kind: "stale-index-recovered"; page: string };
 
 // What a failed read asked for (core/fetched.ts ReadNote; repeated here so that this module
 // stays import-free).
@@ -68,6 +71,25 @@ export type ReadNote = {
   index: { cycle: string | null; from: string } | null;
   retried: boolean;
 };
+
+// A read that worked only through the index read again at a fresh address (core/fetched.ts
+// RecoveredRead, repeated here).
+export type RecoveredRead = {
+  path: string;
+  stale: { cycle: string | null; from: string };
+  staleAddress: string | null;
+  fresh: { cycle: string | null; from: string };
+  address: string;
+};
+
+// A recovered read's title and first step. It is one issue whatever the file (fingerprint
+// RECOVERED_FINGERPRINT), so its count says whether stale indexes grow.
+export function recoveredTitle(path: string): string {
+  return `Page read through a stale index: ${path} recovered`;
+}
+export const RECOVERED_FIRST_STEP =
+  "First step: find what served an index older than its files (index_age, index_from); the visitor saw the data.";
+export const RECOVERED_FINGERPRINT = ["stale-index-recovered"];
 
 // The first thing to do about a status line, the report's second line.
 export const STATUS_LINE_FIRST_STEP = "First step: open the page; run `make check-prepared`.";
@@ -138,20 +160,33 @@ function typeOf(v: unknown): string {
   return Object.prototype.toString.call(v).slice(8, -1);
 }
 
+// The most of a text from outside that is read at all: a huge string is cut here, before
+// any work on it, and the cut drops the last, partial word, so no half of an address or an
+// e-mail address is kept unscrubbed.
+export const READ_MAX = 1000;
+
+function bounded(text: string): string {
+  if (text.length <= READ_MAX) return text;
+  const cut = text.slice(0, READ_MAX);
+  return cut.slice(0, cut.search(/\S*$/));
+}
+
 // Text that came from outside the page's own code, made fit to send: an address keeps no
 // query string or fragment, an e-mail address is replaced, and it is capped.
 function scrub(text: string, n: number): string {
-  const s = text
+  const s = bounded(text)
     .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#]*)[?#]\S*/gi, "$1")
     .replace(/[^\s@]+@[^\s@]+\.[a-z]{2,}/gi, "<e-mail>");
   return cap(s, n);
 }
 
 // A short rendering of a value that is not an Error. An object is described by its tag
-// and a string `message` it holds, never by String(): an object with no prototype, or one
-// whose toString throws, would throw here and lose every report after it.
+// and a string `message` it holds, never by String() and never walked: an object with no
+// prototype, or one whose toString throws, would throw here, and a circular or huge one
+// would never end. What still throws (a getter, a Proxy's trap, a revoked Proxy) is caught
+// once, by uncaughtOf.
 function render(v: unknown): string {
-  if (typeof v === "string") return scrub(JSON.stringify(v), VALUE_MAX);
+  if (typeof v === "string") return scrub(JSON.stringify(bounded(v)), VALUE_MAX);
   if (typeof v !== "object" || v === null) return typeof v === "symbol" ? "a symbol" : String(v);
   const message = (v as { message?: unknown }).message;
   const tag = typeOf(v);
@@ -182,9 +217,32 @@ const isKept = (x: unknown): x is ["error" | "unhandledrejection", KeptEvent] =>
 //   - an `unhandledrejection` with no reason, or with one that is not an Error: its type and
 //     a short rendering.
 // Each kind has one fingerprint, so a kind stays one issue.
+//
+// Reading what arrived can throw: a getter that throws, a Proxy whose trap throws, a revoked
+// Proxy. Such a value is reported as unreadable, naming the event's kind where it is known
+// (`unreadable`), so it never throws out of the collector and is still heard.
 export function uncaughtOf(item: unknown): Uncaught {
+  let kind = "unknown";
+  try {
+    if (isKept(item)) kind = item[0];
+    return readUncaught(item);
+  } catch (unreadableValue) {
+    return unreadable(kind);
+  }
+}
+
+// The report of a value that throws when read: one issue per event kind.
+export function unreadable(kind: string): Uncaught {
+  return {
+    title: `Uncaught value that could not be read (${kind})`,
+    fingerprint: ["uncaught", "unreadable", kind],
+    tags: { event: kind, value_type: "unreadable" },
+  };
+}
+
+function readUncaught(item: unknown): Uncaught {
   if (!isKept(item)) {
-    if (isError(item)) return { error: item };
+    if (isError(item)) return readable(item);
     const type = typeOf(item);
     return {
       title: `Uncaught value that is not an Error (${type}): ${render(item)}`,
@@ -195,7 +253,7 @@ export function uncaughtOf(item: unknown): Uncaught {
   const [kind, e] = item;
   if (kind === "unhandledrejection") {
     const reason = e.reason;
-    if (isError(reason)) return { error: reason };
+    if (isError(reason)) return readable(reason);
     const type = typeOf(reason);
     const tags: { [tag: string]: string } = { event: "unhandledrejection", value_type: type };
     if (reason === undefined) {
@@ -208,7 +266,7 @@ export function uncaughtOf(item: unknown): Uncaught {
       tags,
     };
   }
-  if (isError(e.error)) return { error: e.error };
+  if (isError(e.error)) return readable(e.error);
   const message = typeof e.message === "string" ? e.message : "";
   const file = typeof e.filename === "string" ? scrub(e.filename, TAG_MAX) : "";
   if (/^Script error\.?$/.test(message) && !file) {
@@ -255,17 +313,28 @@ const describe = (error: unknown) =>
       ? Object.prototype.toString.call(error)
       : String(error);
 
+// An Error is sent as itself only when what Sentry's library and the fingerprint read of it
+// (its name, message and stack) can be read; reading them here throws to uncaughtOf
+// otherwise.
+function readable(error: unknown): Uncaught {
+  describe(error);
+  void (error as { stack?: unknown }).stack;
+  return { error };
+}
+
 // What is sent for a report of something uncaught or caught: the Error, or its message.
-function formatted(r: Exclude<Report, { path: string }>): Uncaught {
+function formatted(r: Extract<Report, { error: unknown }>): Uncaught {
   const u = uncaughtOf(r.error);
   if (r.kind !== "caught-error" || "error" in u) return u;
   return { ...u, title: u.title.replace(/^Uncaught value/, "Caught value") };
 }
 
-function fingerprintOf(r: Report): string[] {
+// `u`: an uncaught or caught report as formatted once (what arrived is read once per report).
+function fingerprintOf(r: Report, u: Uncaught | null): string[] {
   if ("path" in r) return ["status-line", r.path, r.status];
-  const u = formatted(r);
-  return "error" in u ? ["error", describe(u.error)] : u.fingerprint;
+  if ("recovered" in r) return RECOVERED_FINGERPRINT;
+  const v = u === null ? formatted(r) : u;
+  return "error" in v ? ["error", describe(v.error)] : v.fingerprint;
 }
 
 export function makeErrorReports(deps: ErrorReportDeps) {
@@ -344,9 +413,30 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     return true;
   }
 
+  // One report sent, alone: a report whose making throws (a value that throws when read the
+  // second time, Sentry's library failing on it) cannot stop the reports after it or the
+  // collector; in its place goes one report naming its kind, under the same limits.
   function send(r: Report) {
+    try {
+      deliver(r);
+    } catch (unsendable) {
+      const kind = "path" in r ? "status-line" : r.kind;
+      // A report that could not be sent is itself one, at level error.
+      const fingerprint = ["report", "unsendable", kind];
+      if (sentry && allowed(fingerprint)) {
+        sentry.captureMessage(`Report that could not be sent: ${kind}`, {
+          level: "error",
+          tags: { part: "pages", kind: "unsendable", report_kind: kind, page: r.page },
+          fingerprint,
+        });
+      }
+    }
+  }
+
+  function deliver(r: Report) {
     if (!sentry) return;
-    const fingerprint = fingerprintOf(r);
+    const u = "error" in r ? formatted(r) : null;
+    const fingerprint = fingerprintOf(r, u);
     if (!allowed(fingerprint)) return;
     if ("path" in r) {
       sentry.captureMessage(`${statusLineTitle(r.path, r.status)}\n${STATUS_LINE_FIRST_STEP}`, {
@@ -363,7 +453,31 @@ export function makeErrorReports(deps: ErrorReportDeps) {
       });
       return;
     }
-    const u = formatted(r);
+    if ("recovered" in r) {
+      // Not a failure for the visitor, who saw the data: a message at level `warning`,
+      // still an issue of the pages project, so its count is read beside the status lines.
+      const x = r.recovered;
+      const age = indexAge(x.stale.cycle, deps.now());
+      const tags: { [tag: string]: string } = {
+        part: "pages",
+        kind: r.kind,
+        subject: x.path,
+        page: r.page,
+        index_from: x.stale.from,
+        fresh_address: cap(x.address, TAG_MAX),
+      };
+      if (x.stale.cycle) tags.index_cycle = cap(x.stale.cycle, TAG_MAX);
+      if (age) tags.index_age = age;
+      if (x.staleAddress) tags.address = cap(x.staleAddress, TAG_MAX);
+      if (x.fresh.cycle) tags.fresh_cycle = cap(x.fresh.cycle, TAG_MAX);
+      sentry.captureMessage(`${recoveredTitle(x.path)}\n${RECOVERED_FIRST_STEP}`, {
+        level: "warning",
+        tags,
+        fingerprint,
+      });
+      return;
+    }
+    if (u === null) return;
     if ("error" in u) {
       // An error is titled by its own type and message, and keeps its own stack trace.
       sentry.captureException(u.error, { tags: { part: "pages", kind: r.kind, page: r.page } });
@@ -445,6 +559,11 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     reportCaughtError(error: unknown): void {
       offer({ error, kind: "caught-error", page: pagePath() });
     },
+    // A read that worked only through the index read at a fresh address (the reader's
+    // RecoveredRead): kept until reports start, then sent under the same limits.
+    reportRecoveredRead(recovered: RecoveredRead): void {
+      offer({ recovered, kind: "stale-index-recovered", page: pagePath() });
+    },
     start,
   };
 }
@@ -480,6 +599,12 @@ export function reportStatusLine(path: string, httpStatus: number | null, read?:
 // start, then sent (the home page's Contain calls it).
 export function reportCaughtError(error: unknown): void {
   collector().reportCaughtError(error);
+}
+
+// A read that worked only through the index read at a fresh address: kept until reports
+// start, then sent (the reader calls it, wired in storage.tsx).
+export function reportRecoveredRead(recovered: RecoveredRead): void {
+  collector().reportRecoveredRead(recovered);
 }
 
 // Called by _app.tsx once the page's content is drawn: loads Sentry's library and sends what

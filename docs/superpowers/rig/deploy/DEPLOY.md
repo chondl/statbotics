@@ -298,6 +298,9 @@ the mail alone, by one rule, **the report rule**:
 | Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment); what the read asked for: `address` (the failed file's key at the data address, no host), `index_cycle` and `index_age` of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`), `retried` (`yes` when the index was read again at a fresh address after a 404) | open the page; run `make check-prepared` |
 | Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page` | — |
 | Page collector | a value not caught that is not an Error | `Unhandled rejection with no reason`, `Unhandled rejection whose reason is not an Error (string): "…"`, `Script error from another origin: the browser hides its message and place`, `Uncaught error event with no Error: <message> (<file>:<line>)` | `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`, and `value` or `message`, `file`, `line`, `column` where known | — |
+| Page collector | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (unhandledrejection)` (the event's kind, `unknown` when not known) | `kind`, `page`, `event`, `value_type` `unreadable` | — |
+| Page collector | a report whose making or sending threw | `Report that could not be sent: uncaught-error` (the report's kind) | `kind` `unsendable`, `report_kind`, `page` | — |
+| Page collector | a read that worked only through the index read again at a fresh address (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered` | `kind` `stale-index-recovered`, `subject` (the prepared file's path), `page`, `index_cycle`, `index_age` and `index_from` of the stale index, `address` (the key that answered 404: the file or its team part file), `fresh_address`, `fresh_cycle` | find what served an index older than its files (`index_age`, `index_from`) |
 | Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
 | Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
 | Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
@@ -312,7 +315,9 @@ The fingerprints are those of the first reports, where there were any:
 `["status-line", <file>, <status>]` for a status line (whatever its address
 or index), one per kind for a value that is not an Error
 (`["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`,
-`["uncaught", "error-event", <type>]`),
+`["uncaught", "error-event", <type>]`, `["uncaught", "unreadable", <kind>]`),
+`["report", "unsendable", <kind>]`, `["stale-index-recovered"]` for every recovered
+read (one issue whatever the file),
 `["ship step failed: <step>"]`, `["workflow failed: <name>"]`,
 `["rig test error"]` and `["server test error"]`; a pipeline report with no
 error has `["pipeline", <source>, <kind>, <subject>]`, the alert

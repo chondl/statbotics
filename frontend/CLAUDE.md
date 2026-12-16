@@ -147,6 +147,24 @@ so that Sentry's mail alone says what went wrong and where:
 | status line | `Page could not load its data: event/2018casj answered 404` (`got no answer` for `network`); the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`); what the read asked for: `address` (the key of the file that failed at the data address, without the host: `v2/event/2026laman.c8367b82fdd3.bin`, a team part file, `live/…`), `index_cycle` and `index_age` (`4 d 18 h`) of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`) and `retried` (`yes` when the index was read again at a fresh address after a 404) | `["status-line", subject, status]`: the page is left out, so one missing file stays one issue whatever page or query string shows it |
 | error not caught, or caught by `Contain` | the error's type and message, with its own stack trace | `part` `pages`, `kind` `uncaught-error` or `caught-error`, `page` | Sentry's own |
 | a value not caught that is not an Error | by what arrived (`uncaughtOf`): `Unhandled rejection with no reason`; `Unhandled rejection whose reason is not an Error (string): "…"`; `Script error from another origin: the browser hides its message and place`; `Uncaught error event with no Error: <message> (<file>:<line>)` | `part`, `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`; a rejection's `value` (a rendering of at most 60 characters: an address without its query string, an e-mail address replaced); an error event's `message`, `file`, `line`, `column` where the browser gives them | one per kind: `["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`, `["uncaught", "error-event", <type>]` |
+| a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (<kind>)`: the event's kind, `unknown` for a value pushed in the keeper's place | `part`, `kind`, `page`, `event`, `value_type` `unreadable` | `["uncaught", "unreadable", <kind>]` |
+| a report whose making or sending threw (Sentry's library failing on it) | `Report that could not be sent: <kind>` | `part`, `kind` `unsendable`, `report_kind`, `page` | `["report", "unsendable", <kind>]` |
+| a read recovered through a stale index (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered`; second line: find what served an index older than its files | `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | `["stale-index-recovered"]`: one issue whatever the file |
+
+Reading or rendering a reported value never throws out of the collector: what arrived is
+read once per report, inside one `try` (`uncaughtOf`), and is never walked or turned into
+text by `String()`; a string is read to at most `READ_MAX` (1,000) characters, cut at a
+word, before it is scrubbed. Each report is sent in its own `try` (`send`), so one report
+cannot stop the rest. Both are on the allowed-fallbacks list.
+
+A **recovered read** (the reader's `recovered` dependency, wired to `reportRecoveredRead`
+in `storage.tsx`) is a read, or a prefetch, whose file the index named answered 404 and
+which then worked through the index read at a fresh address: the visitor sees the data,
+so without a report a fault that hands browsers an old index (Cloudflare serving the index
+past its `max-age`, a blob collection grace shorter than a cache's life) would leave no
+trace. It is sent at level `warning`, still an issue of the pages project, under the same
+limits; with one fingerprint for every file, each browser in the share sends at most one a
+UTC day, and it takes one of the page load's five reports.
 
 A value that plainly comes from outside the mirror's code (another origin's script error, an
 extension's rejection with no reason) is sent, not dropped: each kind is one issue, under the
@@ -249,8 +267,14 @@ The order of one read:
    its own old copy whatever "no-cache" says (a crawler's renderer, seen in Sentry) cannot
    hold it. When that index names another address the file is read there; when it names
    the same one, or cannot be read, the read is missing as before, and its report says
-   `retried` `yes`. One fresh read per page load (per document), shared by every read
-   waiting on it; it replaces the held index, so later reads resolve through it. Every read
+   `retried` `yes`. When the file the fresh index names is read, the read is recovered and
+   the collector reports it (`Page read through a stale index: … recovered`, "Error
+   reports"). One fresh read per document, shared by every read waiting on it; it replaces
+   the held index, so later reads resolve through it. The reader lives as long as the
+   document, so client-side navigations share that one read; for a client that answers the
+   plain index address from its own old copy, a page opened in the same document after
+   the index's first minute reads that old copy again and gets no second fresh read, so it
+   shows the status line with `retried` `no` (a crawler loads one page per document). Every read
    through the index takes this path: a page's reads, a probe's versioned file, team files
    and their part, the past-season prefetch and intent reads. The ordinary path sends no
    added request. It fixes the cause, an index older than the files it names, and a file

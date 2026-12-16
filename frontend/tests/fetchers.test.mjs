@@ -162,6 +162,8 @@ function fakeWorld() {
     };
   };
   const inflated = [];
+  // The reads the reader recovered through a fresh index (what the collector would report).
+  const recovered = [];
   const reader = makeReader({
     fetch,
     bucketUrl: BUCKET,
@@ -174,9 +176,11 @@ function fakeWorld() {
     yearFromPath,
     now: () => clock,
     resolvePath,
+    recovered: (r) => recovered.push(r),
   });
   return {
     reader,
+    recovered,
     objects,
     manifest,
     calls,
@@ -500,6 +504,7 @@ test("the index unreadable during a background check: resolve answers unknown (n
     resolvePath: () => {
       throw new TypeError("an index of an unknown shape");
     },
+    recovered: () => assert.fail("nothing is recovered here"),
   });
   assert.equal(await broken.resolve("team_years/2027"), null);
   w.offline.delete("manifest.bin");
@@ -737,6 +742,33 @@ test("a file the index names that answers 404 is read again through the index as
   assert.deepEqual(await w.reader.read("teams/all"), { status: "ok", data: { path: "teams/all" } });
   assert.deepEqual(w.calls.slice(before).map((c) => c.key), [`${w.manifest.blobs["teams/all"]}.bin`]);
   assert.deepEqual(w.foreign, []);
+  // The recovered read is handed to the collector, once, with both indexes and addresses;
+  // the read through the fresh index after it recovered nothing.
+  assert.deepEqual(w.recovered, [
+    {
+      path: "events/2027",
+      stale: { cycle: OLD_CYCLE, from: "network" },
+      staleAddress: "v2/events/2027.0dd000.bin",
+      fresh: { cycle: w.manifest.cycle, from: "fresh-address" },
+      address: `${w.manifest.blobs["events/2027"]}.bin`,
+    },
+  ]);
+});
+
+test("a read that stays missing after the fresh index is not recovered", async () => {
+  const w = fakeWorld();
+  w.objects.delete(`${w.manifest.blobs["events/2027"]}.bin`);
+  assert.equal((await w.reader.read("events/2027")).status, "missing");
+  assert.deepEqual(w.recovered, []);
+});
+
+test("a team part file that fails with an error status makes no fresh read of the index in a prefetch", async () => {
+  // Re-review finding 9: "404, and only 404", the prefetch too.
+  const w = fakeWorld();
+  w.fail(w.manifest.team_parts[String(START)] + ".bin", 500);
+  await w.reader.prefetch(`team/${TEAM}`);
+  assert.ok(indexCalls(w).every((c) => c.search === undefined), "no fresh read of the index");
+  assert.deepEqual(w.recovered, []);
 });
 
 test("a file missing from the fresh index too is missing with what was asked, and the retry is made once per page load", async () => {
@@ -852,6 +884,10 @@ test("a team part file the index names that answers 404 is read again through th
       `v2/team/${TEAM}.d4e5f6.bin`,
     ]
   );
+  assert.deepEqual(
+    w.recovered.map((r) => [r.staleAddress, r.address]),
+    [[`v2/manifest/teams/${START}.0dd000.bin`, `v2/team/${TEAM}.d4e5f6.bin`]]
+  );
 });
 
 test("a past season's prefetch through the browser's copy of an older index reads the file the fresh index names", async () => {
@@ -866,6 +902,15 @@ test("a past season's prefetch through the browser's copy of an older index read
     ["manifest.bin", "hist/2/team_years/2025.bin", `manifest.bin?fresh=${1_000_000}`, "hist/3/team_years/2025.bin"]
   );
   assert.deepEqual(w.bodies.filter((k) => k !== "manifest.bin"), ["hist/3/team_years/2025.bin"]);
+  assert.deepEqual(w.recovered, [
+    {
+      path: "team_years/2025",
+      stale: { cycle: OLD_CYCLE, from: "browser-copy" },
+      staleAddress: "hist/2/team_years/2025.bin",
+      fresh: { cycle: w.manifest.cycle, from: "fresh-address" },
+      address: "hist/3/team_years/2025.bin",
+    },
+  ]);
 });
 
 test("a live copy or a fixed address that fails says its address and no index", async () => {
