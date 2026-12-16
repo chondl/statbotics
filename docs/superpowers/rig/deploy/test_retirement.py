@@ -95,6 +95,40 @@ if args[:3] == ["storage", "rm", "-I"]:
     save(); sys.exit(0)
 if args[:3] == ["run", "services", "describe"]:
     print("https://" + state["services"][args[3]]); sys.exit(0)
+# The pipeline's bucket and its access (test_bucket_step.py says what this rests on).
+def flag(name):
+    return [a.split("=", 1)[1] for a in args if a.startswith(name + "=")][0]
+if args[:2] == ["storage", "buckets"]:
+    b = state["bucket"]
+    if args[2] == "create":
+        if b["exists"]:
+            sys.stderr.write("ERROR: HTTPError 409: already exists\n"); sys.exit(1)
+        b["exists"] = True
+        if "--public-access-prevention" in args:
+            b["pap"] = "enforced"
+        save(); sys.exit(0)
+    if args[2] == "update":
+        if "--public-access-prevention" in args:
+            b["pap"] = "enforced"
+        if any(a.startswith("--cors-file") for a in args):
+            b["cors"] = True
+        save(); sys.exit(0)
+    if args[2] == "get-iam-policy":
+        print(json.dumps({"bindings": b["bindings"], "etag": "CAc="})); sys.exit(0)
+    if args[2] in ("add-iam-policy-binding", "remove-iam-policy-binding"):
+        member, role = flag("--member"), flag("--role")
+        found = [x for x in b["bindings"] if x["role"] == role and member in x["members"]]
+        if args[2].startswith("add"):
+            if member in ("allUsers", "allAuthenticatedUsers") and b["pap"] == "enforced":
+                sys.stderr.write("ERROR: public access prevention is enforced\n"); sys.exit(1)
+            if not found:
+                b["bindings"].append({"role": role, "members": [member]})
+        else:
+            if not found:
+                sys.stderr.write("ERROR: Policy binding not found\n"); sys.exit(1)
+            found[0]["members"].remove(member)
+            b["bindings"] = [x for x in b["bindings"] if x["members"]]
+        save(); sys.exit(0)
 sys.stderr.write("fake gcloud: unsupported " + " ".join(args) + "\n"); sys.exit(2)
 '''
 
@@ -197,6 +231,14 @@ if m:
 answer(400, errors=[{"message": "fake curl: unsupported " + method + " " + path}])
 '''
 
+# Stands for proxy_logs.py (tested against its own fake in test_proxy_logs.py): notes the call.
+FAKE_PROXY_LOGS = r'''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps({"cmd": "proxy_logs", "args": sys.argv[1:]}) + "\n")
+print("proxy-logs: ok")
+'''
+
 
 class FakeCommands(unittest.TestCase):
     """A temporary folder with the fake commands first on PATH, a state file and a call log."""
@@ -206,7 +248,7 @@ class FakeCommands(unittest.TestCase):
         root = Path(self.dir.name)
         self.bin = root / "bin"
         self.bin.mkdir()
-        for name, text in (("gcloud", FAKE_GCLOUD), ("curl", FAKE_CURL)):
+        for name, text in (("gcloud", FAKE_GCLOUD), ("curl", FAKE_CURL), ("proxy_logs.py", FAKE_PROXY_LOGS)):
             path = self.bin / name
             path.write_text(text.replace("/usr/bin/env python3", sys.executable, 1))
             path.chmod(0o755)
@@ -352,15 +394,25 @@ def cloudflare():
     }
 
 
+def public_bucket():
+    """The pipeline's bucket as production holds it until `blobs-retire` (read Wed 12-16)."""
+    return {"exists": True, "pap": "inherited", "cors": True,
+            "bindings": [{"role": "roles/storage.objectAdmin",
+                          "members": ["serviceAccount:630091002690-compute@developer.gserviceaccount.com"]},
+                         {"role": "roles/storage.objectViewer", "members": ["allUsers"]}]}
+
+
 class DeployStepsTest(FakeCommands):
     def deploy(self, step):
-        return self.run_cmd(["bash", str(DEPLOY_SH), step], extra_env=CF_ENV)
+        return self.run_cmd(["bash", str(DEPLOY_SH), step],
+                            extra_env=CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py")})
 
     def mutations(self):
         return [c for c in self.calls("curl") if c["method"] != "GET"]
 
     def test_blobs_retire_deletes_the_two_workers_their_routes_and_records_and_checks_each_answer(self):
-        self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}})
+        self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST},
+                          "bucket": public_bucket()})
         res = self.deploy("blobs-retire")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         deleted = {(c["path"], c["token"]) for c in self.mutations()}
@@ -381,7 +433,8 @@ class DeployStepsTest(FakeCommands):
         # and nothing after it runs.
         for refused in (r"/workers/routes/zone-pp-r-blob$", r"/dns_records/zone-legacy-d-blobs",
                         r"/accounts/acct-pp/workers/scripts/statbotics-blob-proxy$"):
-            state = {"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}}
+            state = {"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST},
+                     "bucket": public_bucket()}
             state["cloudflare"]["refuse"] = {"method": "DELETE", "path": refused}
             self.write_state(state)
             self.log.write_text("")
@@ -390,6 +443,8 @@ class DeployStepsTest(FakeCommands):
             self.assertNotIn("OK: blobs-retire", res.stdout)
             muts = self.mutations()
             self.assertRegex(muts[-1]["path"], refused)
+            # The bucket stays as it was while a blob address may still read it.
+            self.assertEqual(self.read_state()["bucket"], public_bucket(), refused)
 
     def test_proxy_uploads_one_script_whose_map_names_only_the_api_s_address(self):
         self.write_state({"cloudflare": cloudflare(),
@@ -404,11 +459,26 @@ class DeployStepsTest(FakeCommands):
         self.assertNotIn("statbotics.popcornpenguins.com\":", script.replace("api-statbotics.popcornpenguins.com\":", ""))
         self.assertNotIn(WEB_HOST, script)
         self.assertNotIn("statbotics-web-pp", " ".join(" ".join(c["args"]) for c in self.calls("gcloud")))
+        # An upload of the script resets the Worker's observability setting (seen Wed 12-16 on
+        # a temporary Worker), so the step sets the log export again, after the upload.
+        order = [c["cmd"] for c in map(json.loads, self.log.read_text().splitlines())
+                 if c["cmd"] == "proxy_logs" or (c["cmd"] == "curl" and c["method"] == "PUT")]
+        self.assertEqual(order, ["curl", "proxy_logs"])
 
+        self.log.write_text("")
         state = {"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}}
         state["cloudflare"]["refuse"] = {"method": "PUT", "path": r"/workers/scripts/statbotics-proxy$"}
         self.write_state(state)
         res = self.deploy("proxy")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertNotIn("OK: proxy", res.stdout)
+        self.assertEqual(self.calls("proxy_logs"), [])
+
+    def test_proxy_fails_when_the_log_export_cannot_be_set_again(self):
+        self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}})
+        failing = self.bin / "proxy_logs_failing.py"
+        failing.write_text(f"#!{sys.executable}\nimport sys\nsys.exit('proxy-logs: failed')\n")
+        res = self.run_cmd(["bash", str(DEPLOY_SH), "proxy"], extra_env=CF_ENV | {"PROXY_LOGS": str(failing)})
         self.assertNotEqual(res.returncode, 0)
         self.assertNotIn("OK: proxy", res.stdout)
 

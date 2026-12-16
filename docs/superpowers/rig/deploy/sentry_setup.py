@@ -8,6 +8,8 @@
   sentry_setup.py logs-arrived --mark M --expect N  (inside make sentry-test)
   sentry_setup.py runs [--hours N]                  make runs
   sentry_setup.py api-latency [--hours N|--days N]  make api-latency [HOURS=N|DAYS=N]
+  sentry_setup.py open --failure-check-url URL      make sentry-open
+  sentry_setup.py archive-tests                     (inside make sentry-test)
 
 `setup` creates what is absent and corrects what differs, and changes nothing else:
 
@@ -22,7 +24,14 @@
     recovery after 1;
   * one alert (a workflow) mailing the organisation's one member on a new issue in either
     project and on either monitor;
-  * the two DSNs written into the rig settings file (`ship.env`).
+  * the two DSNs written into the rig settings file (`ship.env`);
+  * every unresolved test report (tag `kind` `test`) archived for good.
+
+`open` answers "is anything wrong now?" (the issue hygiene design,
+docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md): it archives test reports,
+resolves each alert of the failure check (tag `reason`) whose source the failure check no
+longer names, and lists every other unresolved issue: id, project, events, first seen and
+age, last seen, the latest event's release, title. `archive-tests` archives test reports.
 
 It prints one line per item, `found`, `created`, `changed (…)`, `not created (…)` or
 `refused (…)`, and exits 1 naming every item Sentry refused. Run it again after a refusal:
@@ -209,6 +218,8 @@ class Setup:
         self.cron(server)
         self.uptime(server, failure_check_url)
         self.alerts(server, pages)
+        if archive_tests(self.api, self.org, self.r, prefix="test reports: ") == 0:
+            self.r.item("test reports", "none open")
 
     # -- projects ---------------------------------------------------------------------
     def project(self, slug: str, platform: str, team: str, filters: tuple):
@@ -611,17 +622,20 @@ def _latency_row(name: str, t: dict) -> str:
     after = "-" if t["after"] is None else f"{t['after']:,}"
     return (f"{name:<20} {t['n']:>9,} {_secs(_percentile(counts, 0.5, t['max'])):>9}"
             f" {_secs(_percentile(counts, 0.9, t['max'])):>9} {_secs(_percentile(counts, 0.99, t['max'])):>9}"
-            f" {_secs(t['max']):>9} {_share(t['c5xx'], t['n']):>6} {_share(t['c429'], t['n']):>6} {after:>11}")
+            f" {_secs(t['max']):>9} {_share(t['c4xx'], t['n']):>6} {_share(t['c5xx'], t['n']):>6}"
+            f" {_share(t['c429'], t['n']):>6} {after:>11}")
 
 
 def _total() -> dict:
-    return {"n": 0, "c5xx": 0, "c429": 0, "max": 0.0, "counts": [0] * len(BUCKETS), "after": 0}
+    return {"n": 0, "c4xx": 0, "c5xx": 0, "c429": 0, "max": 0.0, "counts": [0] * len(BUCKETS), "after": 0}
 
 
 def _add(t: dict, row: dict) -> None:
     def f(name, how="sum"):
         return float(row[f"{how}({_num(name)})"])
     t["n"] += int(f("count"))
+    # 4xx counts the client errors (429 among them), 5xx the server's.
+    t["c4xx"] += int(f("count_4xx"))
     t["c5xx"] += int(f("count_5xx"))
     t["c429"] += int(f("count_429"))
     t["max"] = max(t["max"], f("max_s", "max"))
@@ -711,12 +725,12 @@ def _gaps(api: Sentry, org: str, minutes: int, now: datetime, report: Report) ->
 
 def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: datetime) -> int:
     """The API latency of the last `hours`, from Sentry's log lines: per route family and for
-    the public API together, requests, median, 90th and 99th percentile, maximum, 5xx and 429
-    shares, from the summed buckets of the summary lines; the same by state; the slowest
-    requests; the stalls; the gaps."""
+    the public API together, requests, median, 90th and 99th percentile, maximum, 4xx (client
+    errors), 5xx (server errors) and 429 shares, from the summed buckets of the summary lines;
+    the same by state; the slowest requests; the stalls; the gaps."""
     org = settings["SENTRY_ORG"]
     minutes = hours * 60
-    fields = ["family", "state", f"sum({_num('count')})", f"sum({_num('count_5xx')})",
+    fields = ["family", "state", f"sum({_num('count')})", f"sum({_num('count_4xx')})", f"sum({_num('count_5xx')})",
               f"sum({_num('count_429')})", f"max({_num('max_s')})", f"sum({_num('read_after_stall')})"] + [
         f"sum({_num(b)})" for b in BUCKETS]
     status, body = _log_rows(api, org, minutes, query="event:summary", fields=fields, sort="family")
@@ -736,7 +750,7 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
             _add(public, row)
             _add(by_state.setdefault(("public API", row["state"]), _total()), row)
     order = [f for f in FAMILIES if f in by_family] + sorted(f for f in by_family if f not in FAMILIES)
-    head = (f"{'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'5xx':>6} {'429':>6}"
+    head = (f"{'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'4xx':>6} {'5xx':>6} {'429':>6}"
             f" {'after stall':>11}")
     report.say(f"API latency, last {hours} h:")
     for line in LATENCY_MEANING:
@@ -802,6 +816,126 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
     return _gaps(api, org, minutes, now, report)
 
 
+# -- the issue list (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md) --------
+# How far back the issue list reaches: beyond the free plan's 30 days of retention.
+ISSUE_PERIOD = "90d"
+RESOLVED = {"status": "resolved", "statusDetails": {}}
+ARCHIVED_FOR_GOOD = {"status": "ignored", "substatus": "archived_forever", "statusDetails": {}}
+TITLE_MAX = 100
+ISSUE_PAGE = 100  # the most issues one search answers
+
+
+def _issues(api: Sentry, org: str, query: str):
+    """(status, issues) of Sentry's issue search over every project, one page of ISSUE_PAGE."""
+    return api.call("GET", f"organizations/{org}/issues/",
+                    query={"query": query, "project": "-1", "statsPeriod": ISSUE_PERIOD, "limit": str(ISSUE_PAGE)})
+
+
+def _latest(api: Sentry, org: str, issue: dict):
+    """(tags, release) of an issue's latest event: the list gives neither."""
+    status, ev = api.call("GET", f"organizations/{org}/issues/{issue['id']}/events/latest/")
+    if status != 200:
+        sys.exit(f"sentry-open: the latest event of {issue['shortId']} answered {detail(status, ev)}")
+    tags = {t["key"]: t["value"] for t in ev["tags"]}
+    return tags, (ev["release"] or {}).get("version")
+
+
+def _change(api: Sentry, org: str, issue: dict, body: dict, report: Report) -> bool:
+    status, answer = api.call("PUT", f"organizations/{org}/issues/", body, query={"id": issue["id"]})
+    if status not in (200, 204):
+        report.refuse(issue["shortId"], status, answer)
+        return False
+    return True
+
+
+def _short_title(issue: dict) -> str:
+    t = issue["title"]
+    return t if len(t) <= TITLE_MAX else t[:TITLE_MAX - 1] + "…"
+
+
+def archive_tests(api: Sentry, org: str, report: Report, prefix: str = "") -> int:
+    """Archive for good every unresolved test report (tag `kind` `test`): a later test adds an
+    event to it and opens nothing, mails nothing. Answers how many were archived."""
+    status, found = _issues(api, org, "is:unresolved kind:test")
+    if status != 200:
+        report.refuse("test reports", status, found)
+        return 0
+    n = 0
+    for issue in found:
+        if _change(api, org, issue, ARCHIVED_FOR_GOOD, report):
+            report.say(f"{prefix}archived {issue['shortId']}: a test report ({_short_title(issue)})")
+            n += 1
+    return n
+
+
+def _failing_sources(api: Sentry, url: str) -> set[str]:
+    """The sources the failure check names now, failing or standing. Exits when it gives no
+    verdict: without one no alert can be judged cleared."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        status, body = status_and_body(api.opener, req, TIMEOUT_S)
+    except (urllib.error.URLError, OSError) as e:
+        sys.exit(f"sentry-open: the failure check did not answer ({type(e).__name__}); run make failure-check")
+    if status not in (200, 503) or not isinstance(body, dict):
+        sys.exit(f"sentry-open: the failure check answered {status}; run make failure-check")
+    return {i["source"] for i in body["failing"] + body["standing"]}
+
+
+def _age(first: str, now: datetime) -> str:
+    s = int((now - datetime.fromisoformat(first.replace("Z", "+00:00"))).total_seconds())
+    h = s // 3600
+    return f"{s // 60} min" if h < 1 else f"{h} h" if h < 48 else f"{h // 24} d"
+
+
+def open_issues(api: Sentry, settings: dict, report: Report, failure_check_url: str, now: datetime) -> int:
+    """Is anything wrong now? Every unresolved issue of both projects, after two mechanical
+    tidyings: a test report is archived for good, and an alert of the failure check (tag
+    `reason`) whose source the failure check no longer names is resolved (its state cleared;
+    a new alert reopens it as a regression). Every other issue is listed for a person."""
+    org = settings["SENTRY_ORG"]
+    status, found = _issues(api, org, "is:unresolved")
+    if status != 200:
+        report.say(f"sentry-open: Sentry answered {detail(status, found)}")
+        return 1
+    failing = None
+    listed = []
+    for issue in found:
+        tags, release = _latest(api, org, issue)
+        if tags.get("kind") == "test":
+            if _change(api, org, issue, ARCHIVED_FOR_GOOD, report):
+                report.say(f"archived {issue['shortId']}: a test report ({_short_title(issue)})")
+            continue
+        if "reason" in tags and "source" in tags:
+            if failing is None:
+                failing = _failing_sources(api, failure_check_url)
+            if tags["source"] not in failing:
+                if _change(api, org, issue, RESOLVED, report):
+                    report.say(f"resolved {issue['shortId']}: the failure check no longer names"
+                               f" {tags['source']} ({_short_title(issue)})")
+                continue
+        listed.append((issue, release))
+    for issue, release in listed:
+        events = int(issue["count"])
+        report.say(f"{issue['shortId']}  {issue['project']['slug']}  {events} event{'' if events == 1 else 's'}"
+                   f"  first {pacific(issue['firstSeen'])} ({_age(issue['firstSeen'], now)} ago)"
+                   f"  last {pacific(issue['lastSeen'])}  release {(release or 'none')[:12]}")
+        report.say(f"  {_short_title(issue)}")
+    if report.refused:
+        report.say(f"sentry-open: refused: {', '.join(report.refused)}")
+        return 1
+    if len(found) >= ISSUE_PAGE:
+        # The search is not paged: a full page may not be the whole list.
+        report.say(f"sentry-open: {len(listed)} listed, Sentry's search gives {ISSUE_PAGE} at a time,"
+                   " so more may be unresolved than are listed")
+        return 1
+    if not listed:
+        report.say("sentry-open: nothing open")
+    else:
+        report.say(f"sentry-open: {len(listed)} open. Each is something wrong now: fix it, or resolve it in"
+                   " Sentry with a comment saying why.")
+    return 0
+
+
 # The top three frames of a stall line, each its own attribute (api_lines.stack_attributes).
 STALL_TOP = ["stack_00", "stack_01", "stack_02"]
 
@@ -814,7 +948,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
          now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
-                                        "api-latency"))
+                                        "api-latency", "open", "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
     ap.add_argument("--hours", type=int, default=24)
@@ -839,6 +973,13 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return runs(api, settings, report, args.hours)
     if args.command == "api-latency":
         return api_latency(api, settings, report, args.days * 24 if args.days else args.hours, now())
+    if args.command == "open":
+        if not args.failure_check_url:
+            sys.exit("sentry-open: --failure-check-url is needed")
+        return open_issues(api, settings, report, args.failure_check_url, now())
+    if args.command == "archive-tests":
+        archive_tests(api, settings["SENTRY_ORG"], report)
+        return 1 if report.refused else 0
     if args.command == "logs-arrived":
         if not args.mark:
             sys.exit("sentry-logs-arrived: --mark is needed")

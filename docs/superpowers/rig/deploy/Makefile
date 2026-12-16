@@ -186,9 +186,9 @@ EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interact
   SENTRY_DSN=$(SENTRY_DSN_PAGES) SENTRY_REPORT_SHARE=$(SENTRY_REPORT_SHARE) \
   NODE_OPTIONS=--max_old_space_size=3072 yarn export
 # The roll sets exactly the names `python3 -m src.settings --list roll` prints
-# (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings, from
-# ship.env) and keeps every other setting the service holds.
-ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY)
+# (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings and the run
+# lines' progress ceiling, from ship.env) and keeps every other setting the service holds.
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY)
 ROLL_CMD = $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
   --update-env-vars "$(ROLL_ENV)"
 ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
@@ -198,9 +198,10 @@ UPLOAD_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
   $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) \
   && $(SITE_STATIC) shipped $(ARCHIVE_ARGS) --commit $(RELEASE) $(FRONTEND_DIR)/out
-SHIP_CHECK_CMD = python3 $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) \
+# Unbuffered (-u), so the ship log shows each line as it happens, the bounded waits included.
+SHIP_CHECK_CMD = python3 -u $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) \
   --api-host $(API_DOMAIN) --data-url https://$(DATA_DOMAIN) --archive $(SITE_ARCHIVE) --workers
-CHECK_PREPARED_CMD = python3 $(RIG_DIR)/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
+CHECK_PREPARED_CMD = python3 -u $(RIG_DIR)/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
 SENTRY_RUN = $(SENTRY_REPORT) run --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
 SHIP_LOG_DIR ?= $(RIG_DIR)/ship-logs
 
@@ -718,7 +719,7 @@ ifndef SENTRY_TEST_MARK
 SENTRY_TEST_MARK := st-$(shell date -u +%Y%m%d%H%M%S)
 endif
 SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
-.PHONY: sentry-setup sentry-usage sentry-recent sentry-recent-logs runs api-latency proxy-logs-export sentry-test
+.PHONY: sentry-setup sentry-usage sentry-recent sentry-open sentry-recent-logs runs api-latency proxy-logs-export sentry-test
 sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
 	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
 	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
@@ -730,6 +731,9 @@ sentry-usage: ## The month's accepted Sentry errors per project, of the free pla
 sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
 	$(SENTRY_SETUP) recent --minutes $(or $(MIN),60)
 
+sentry-open: ## Is anything wrong now? Every unresolved Sentry issue: count, first and last seen, release, title (archives test reports, resolves alerts the failure check no longer names)
+	$(SENTRY_SETUP) open --failure-check-url $(API_URL)/v3/data/failures
+
 sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), every project: time, project, level, source, message
 	$(SENTRY_SETUP) recent-logs --minutes $(or $(MIN),60)
 
@@ -739,7 +743,7 @@ runs: ## The server's run lines of the last HOURS (default 24) per source: runs,
 api-latency: ## The API's latency of the last HOURS (default 24; DAYS=7 for a week; HOURS wins when both are given) from Sentry: per family median, 90%, 99%, by run state; slowest requests; stalls; gaps
 	$(SENTRY_SETUP) api-latency $(if $(HOURS),--hours $(HOURS),$(if $(DAYS),--days $(DAYS),--hours 24))
 
-proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
+proxy-logs-export: ## Export the API proxy Worker's exceptions, and no line per request, to Sentry's server project, changing nothing else of the Worker
 	python3 $(RIG_DIR)/proxy_logs.py
 
 sentry-test: ## Send one test error and one test log line from the server (a one-off job) and from the rig; read the log lines back
@@ -752,7 +756,8 @@ sentry-test: ## Send one test error and one test log line from the server (a one
 	  --cpu 1 --memory 2Gi --task-timeout 300 --max-retries 0; \
 	$(GC) run jobs execute $(SENTRY_TEST_JOB) --region $(REGION) --wait; \
 	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE) --mark $(SENTRY_TEST_MARK); \
-	$(SENTRY_SETUP) logs-arrived --mark $(SENTRY_TEST_MARK) --expect 2
+	$(SENTRY_SETUP) logs-arrived --mark $(SENTRY_TEST_MARK) --expect 2; \
+	$(SENTRY_SETUP) archive-tests
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.

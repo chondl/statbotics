@@ -117,6 +117,20 @@ class FakeSentry:
         "once the proxy Worker's lines arrived (hundreds an hour), a read without"
         " sampling=HIGHEST_ACCURACY answered meta.dataScanned 'partial' and no row for"
         " query=kind:test; with it, 'full' and all seven test lines (Tue 12-15 07:47 PT)",
+        # The issue list, Wed 12-16 07:55-08:10 PT (the review of every unresolved issue).
+        "GET organizations/{org}/issues/?query=is:unresolved&project=-1&statsPeriod=90d answers a"
+        " list of issues with id, shortId, title, status, substatus, count (a string), firstSeen,"
+        " lastSeen, project {id, slug}; no tags and no release",
+        "query terms TAG:VALUE (kind:step-failed subject:ship-check), has:TAG (has:reason) and"
+        " is:unresolved, space-separated, all hold; they match the issue's event tags",
+        "GET organizations/{org}/issues/{id}/events/latest/ answers the event with release"
+        " {version, ...} and tags [{key, value}]",
+        "PUT organizations/{org}/issues/?id=ID {'status': 'resolved', 'statusDetails': {}} answers"
+        " 200 {'status': 'resolved', 'statusDetails': {}}; {'status': 'ignored', 'substatus':"
+        " 'archived_forever', 'statusDetails': {}} answers 200 with the same; an id that is no"
+        " issue answers 204 with no body",
+        "statusDetails {'inRelease': VERSION} answers 400 {'code': 'release_not_found'} when the"
+        " release has no event in the issue's project",
     ]
     BELIEVED = [
         # From Sentry's documentation and its own tooling; not yet called for real.
@@ -166,6 +180,12 @@ class FakeSentry:
         self.calls: list[tuple[str, str, object]] = []
         self.stats_queries: list[dict] = []
         self.failure_check_status = 503
+        self.failure_check_body: dict = {"ok": False}
+        # Issues, as GET organizations/{org}/issues/ answers them, each with the tags of its
+        # latest event (`tags`) and that event's release (`release`), which only the
+        # event read gives.
+        self.issues: list[dict] = []
+        self.issue_queries: list[dict] = []
         self.auth_headers: set[str] = set()
         self._next_id = 4500000000000001
 
@@ -233,7 +253,7 @@ class FakeSentry:
         method = req.get_method()
         if req.full_url.startswith(CHECK_URL):
             assert req.get_header("Authorization") is None, "the token never goes to the server"
-            return self._answer(req.full_url, self.failure_check_status, {"ok": False})
+            return self._answer(req.full_url, self.failure_check_status, self.failure_check_body)
         assert f"{url.scheme}://{url.netloc}" == HOST, req.full_url
         assert url.path.startswith("/api/0/"), url.path
         path = url.path[len("/api/0/"):]
@@ -349,12 +369,66 @@ class FakeSentry:
             groups = [{"by": {"project": int(self.projects[s]["id"]), "outcome": "accepted"},
                        "totals": {"sum(quantity)": n}} for s, n in self.accepted.items()]
             return 200, {"groups": groups, "intervals": []}, "application/json"
+        if method == "GET" and r(f"organizations/{o}/issues/", path):
+            self.issue_queries.append(query)
+            limit = int(query.get("limit", ["100"])[0])  # one page (BELIEVED: at most 100, Sentry's documentation)
+            found = [self.issue_answer(i) for i in self.issues if self.issue_matches(i, query)]
+            return 200, found[:limit], "application/json"
+        if method == "PUT" and r(f"organizations/{o}/issues/", path):
+            changed = [i for i in self.issues if i["id"] in query["id"]]
+            for i in changed:
+                i["status"] = body["status"]
+                i["substatus"] = body.get("substatus", "resolved" if body["status"] == "resolved" else None)
+                i["statusDetails"] = body["statusDetails"]
+            # SEEN: 200 with the new status for a known id, 204 and no body for none.
+            if not changed:
+                return 204, None, "application/json"
+            return 200, {"status": body["status"], **({"substatus": body["substatus"]} if "substatus" in body else {}),
+                         "statusDetails": body["statusDetails"]}, "application/json"
+        m = r(f"organizations/{o}/issues/([0-9]+)/events/latest/", path)
+        if method == "GET" and m:
+            [i] = [i for i in self.issues if i["id"] == m.group(1)]
+            return 200, {"release": {"version": i["release"]} if i["release"] else None,
+                         "tags": [{"key": k, "value": v} for k, v in i["tags"].items()]}, "application/json"
         if method == "GET" and r(f"organizations/{o}/events/", path):
             self.stats_queries.append(query)
             if query["dataset"] == ["logs"]:
                 return 200, self.logs_answer(query), "application/json"
             return 200, {"data": self.events, "meta": {}}, "application/json"
         return 404, b"", "text/html; charset=utf-8"  # as alert-rules.json and subscription.json
+
+    def add_issue(self, short: str, title: str, project: str = "statbotics-server", status: str = "unresolved",
+                  count: int = 1, first: str = "2026-12-15T10:00:00Z", last: str = "2026-12-15T19:00:00Z",
+                  release: str | None = "1bd565738341" + "a" * 28, **tags) -> dict:
+        i = {"id": self.new_id(), "shortId": short, "title": title, "project": {"slug": project},
+             "status": status, "substatus": "ongoing" if status == "unresolved" else None, "statusDetails": {},
+             "count": str(count), "firstSeen": first, "lastSeen": last, "release": release, "tags": tags}
+        self.issues.append(i)
+        return i
+
+    @staticmethod
+    def issue_answer(i: dict) -> dict:
+        """An issue as the list answers it: no tags and no release (SEEN)."""
+        return {k: v for k, v in i.items() if k not in ("tags", "release")}
+
+    @staticmethod
+    def issue_matches(i: dict, query: dict) -> bool:
+        """Sentry's issue search, as far as the rig uses it: `is:unresolved`, `has:TAG`, `TAG:VALUE`
+        (all must hold), over the latest event's tags (SEEN Wed 12-16)."""
+        assert query["project"] == ["-1"], "every project"
+        assert query["statsPeriod"] == [ss.ISSUE_PERIOD]
+        for term in query["query"][0].split(" "):
+            key, value = term.split(":", 1)
+            if key == "is":
+                assert value == "unresolved", term
+                if i["status"] != "unresolved":
+                    return False
+            elif key == "has":
+                if value not in i["tags"]:
+                    return False
+            elif i["tags"].get(key) != value:
+                return False
+        return True
 
     def add_log_line(self, message: str, readable_from: int = 0, **fields) -> None:
         row = {"timestamp": "2026-12-15T19:41:07+00:00", "project": "statbotics-server",
@@ -764,21 +838,23 @@ class LogTests(Base):
         self.assertEqual(self.fake.stats_queries[0]["statsPeriod"], ["1440m"])
 
     def summary(self, start, family, state, buckets, max_s, c5xx=0, c429=0, after=0, stalled_s=0.0, stalls=0,
-                old=False):
+                old=False, c4xx=0):
         """A summary line; ``old``, one sent before the server counted stalls."""
         attrs = {b: 0 for b in ss.BUCKETS} | buckets
         if not old:
             attrs |= {"read_after_stall": after, "stalled_s": stalled_s, "stalls": stalls}
         self.fake.add_log_line(f"API latency: {family}", severity="info", event="summary", family=family,
                                state=state, interval_start=start, interval_s=300, instance="00c61b117cab",
-                               count=sum(buckets.values()), count_5xx=c5xx, count_429=c429, max_s=max_s, **attrs)
+                               count=sum(buckets.values()), count_4xx=c4xx, count_5xx=c5xx, count_429=c429,
+                               max_s=max_s, **attrs)
 
     def test_api_latency_reads_percentiles_from_the_summed_buckets_and_lists_slowest_stalls_and_gaps(self):
         # One stall of 14 s in the 19:00 interval: both of its lines carry it, counted once.
         self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6, "b_0_25": 4}, 0.2,
                      stalled_s=14.0, stalls=1)
         self.summary("2026-12-15T19:00:00Z", "match", "open", {"b_30": 2}, 25.0, after=2, stalled_s=14.0, stalls=1)
-        self.summary("2026-12-15T19:05:00Z", "team_year", "none", {"b_0_5": 10}, 0.45, c5xx=1, old=True)
+        self.summary("2026-12-15T19:05:00Z", "team_year", "none", {"b_0_5": 10}, 0.45, c5xx=1, old=True,
+                     c4xx=3)
         for minute in (5, 10, 15, 30, 35, 40, 45, 50):  # none at 19:20 and 19:25
             self.summary(f"2026-12-15T19:{minute:02d}:00Z", "failure_check", "none", {"b_2": 1}, 1.2)
         self.fake.add_log_line("Slow API answer: GET /v3/team/{team} took 3.8 s (1 in flight)", event="slow",
@@ -809,7 +885,9 @@ class LogTests(Base):
                 rows.setdefault(" ".join(parts[:2]) if parts[0] == "public" else parts[0], parts)
         self.assertEqual(rows["public API"][2], "22")
         self.assertEqual(rows["match"][1:5], ["12", "0.10", "s", "16.0"])
-        self.assertEqual(rows["team_year"][-3:], ["10.0%", "0.0%", "-"])  # sent before stalls were counted
+        # Client errors (4xx) and server errors (5xx) apart; "-": sent before stalls were counted.
+        self.assertEqual(rows["team_year"][-4:], ["30.0%", "10.0%", "0.0%", "-"])
+        self.assertIn(" 4xx    5xx    429", out)
         self.assertEqual(rows["match"][-1], "2")
         self.assertIn("match open", out)
         self.assertIn("public API none", out)
@@ -856,6 +934,110 @@ class LogTests(Base):
         self.assertEqual(len(self.slept), ss.LOG_WAIT_S // ss.LOG_POLL_S)
         self.assertEqual(out.splitlines()[-1],
                          f"sentry-logs-arrived: only 1 of 2 log lines marked st-2 arrived in {ss.LOG_WAIT_S} s")
+
+
+class OpenTests(Base):
+    """`make sentry-open`: the issue hygiene design
+    (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md)."""
+
+    def healthy(self):
+        self.fake.failure_check_status = 200
+        self.fake.failure_check_body = {"ok": True, "failing": [], "standing": []}
+
+    def open_(self):
+        return self.run_cmd("open", "--failure-check-url", CHECK_URL)
+
+    def test_open_lists_each_unresolved_issue_with_count_first_and_last_seen_and_release(self):
+        self.healthy()
+        self.fake.add_issue("STATBOTICS-SERVER-7", "MirrorWriteError: Update stopped (cycle-trailing)", count=2,
+                            first="2026-12-14T21:00:00Z", last="2026-12-15T19:59:30Z",
+                            release="016b962407999a1d181ada145f3e7a196358b464", part="pipeline",
+                            kind="write-failed", source="cycle-trailing")
+        self.fake.add_issue("STATBOTICS-PAGES-1", "Error: page test error", project="statbotics-pages",
+                            status="resolved")
+        code, out = self.open_()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [
+            "STATBOTICS-SERVER-7  statbotics-server  2 events  first Mon 12-14 13:00 PT (23 h ago)"
+            "  last Tue 12-15 11:59 PT  release 016b96240799",
+            "  MirrorWriteError: Update stopped (cycle-trailing)",
+            "sentry-open: 1 open. Each is something wrong now: fix it, or resolve it in Sentry with a"
+            " comment saying why.",
+        ])
+        [q] = self.fake.issue_queries
+        self.assertEqual(q["query"], ["is:unresolved"])
+
+    def test_open_with_a_full_page_of_issues_says_more_may_be_unlisted_and_fails(self):
+        # One page of Sentry's search holds 100: past that the list is not the whole.
+        self.healthy()
+        for n in range(101):
+            self.fake.add_issue(f"STATBOTICS-SERVER-{n}", f"Error {n}")
+        code, out = self.open_()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.splitlines()[-1], "sentry-open: 100 listed, Sentry's search gives 100 at a time,"
+                                                " so more may be unresolved than are listed")
+
+    def test_open_gives_an_age_in_minutes_hours_or_days(self):
+        self.assertEqual([ss._age(t, NOW) for t in ("2026-12-15T19:35:00Z", "2026-12-14T21:00:00Z",
+                                                    "2026-12-10T20:00:00Z")], ["25 min", "23 h", "5 d"])
+
+    def test_open_with_nothing_open_says_so(self):
+        self.healthy()
+        code, out = self.open_()
+        self.assertEqual((code, out), (0, "sentry-open: nothing open\n"))
+
+    def test_open_resolves_a_failure_check_alert_whose_source_fails_no_more(self):
+        """An alert reports a state; when the failure check no longer names its source, the
+        state has cleared and the alert is resolved (a new alert reopens it)."""
+        self.fake.failure_check_body = {"ok": False, "standing": [], "failing": [
+            {"source": "cycle-trailing", "reason": "failed", "kind": "write-failed", "subject": None, "at": None}]}
+        late = self.fake.add_issue("STATBOTICS-SERVER-6", "Job late: tick has not finished for 15 min",
+                                   part="pipeline", source="tick", reason="late")
+        stands = self.fake.add_issue("STATBOTICS-SERVER-8", "Failure check failing (cycle-trailing)",
+                                     part="pipeline", source="cycle-trailing", reason="failed")
+        code, out = self.open_()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((late["status"], stands["status"]), ("resolved", "unresolved"))
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "resolved STATBOTICS-SERVER-6: the failure check no longer names tick"
+                                   " (Job late: tick has not finished for 15 min)")
+        self.assertTrue(lines[1].startswith("STATBOTICS-SERVER-8  "))
+        self.assertTrue(lines[-1].startswith("sentry-open: 1 open."))
+
+    def test_open_archives_test_reports_for_good(self):
+        self.healthy()
+        test = self.fake.add_issue("STATBOTICS-SERVER-1", "Test report from the server (release 1bd565738341)",
+                                   part="server", kind="test")
+        code, out = self.open_()
+        self.assertEqual(code, 0, out)
+        self.assertEqual((test["status"], test["substatus"]), ("ignored", "archived_forever"))
+        self.assertEqual(out.splitlines(), [
+            "archived STATBOTICS-SERVER-1: a test report (Test report from the server (release 1bd565738341))",
+            "sentry-open: nothing open"])
+
+    def test_open_exits_naming_the_failure_check_when_it_gives_no_verdict(self):
+        self.fake.failure_check_status = 502
+        self.fake.failure_check_body = {"detail": "bad gateway"}
+        self.fake.add_issue("STATBOTICS-SERVER-6", "Job late", part="pipeline", source="tick", reason="late")
+        with self.assertRaises(SystemExit) as cm:
+            self.open_()
+        self.assertIn("the failure check answered 502", str(cm.exception))
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_setup_archives_test_reports(self):
+        test = self.fake.add_issue("STATBOTICS-SERVER-2", "Test report from the deploy rig", kind="test")
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(test["status"], "ignored")
+        self.assertIn("test reports: archived STATBOTICS-SERVER-2", out)
+
+    def test_a_refused_change_is_named_and_fails(self):
+        self.healthy()
+        self.fake.add_issue("STATBOTICS-SERVER-1", "Test report", kind="test")
+        self.fake.refuse[("PUT", f"organizations/{ORG}/issues/")] = (403, {"detail": "no"})
+        code, out = self.open_()
+        self.assertEqual(code, 1)
+        self.assertIn("STATBOTICS-SERVER-1: refused (403: no)", out)
 
 
 if __name__ == "__main__":

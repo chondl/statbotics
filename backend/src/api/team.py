@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, HTTPException
 
 from src.api.query import (
     active_query,
@@ -16,10 +16,6 @@ from src.api.query import (
 from src.db.models import Team
 from src.api.backend import get_team, get_teams
 from src.utils.alru_cache import alru_cache
-from src.utils.decorators import (
-    async_fail_gracefully_plural,
-    async_fail_gracefully_singular,
-)
 
 router = APIRouter()
 
@@ -72,14 +68,12 @@ async def get_teams_cached(
     summary="Query a single team",
     description="Returns a single Team object. Requires a team number (no prefix).",
 )
-@async_fail_gracefully_singular
 async def read_team(
-    response: Response,
     team: int,
 ) -> Dict[str, Any]:
     team_obj: Optional[Team] = await get_team_cached(team=team)
     if team_obj is None:
-        raise Exception("Team not found")
+        raise HTTPException(status_code=404, detail=f"Team {team} not found")
 
     return team_obj.to_dict()
 
@@ -89,9 +83,7 @@ async def read_team(
     summary="Query multiple teams",
     description="Returns up to 1000 teams at a time. Specify limit and offset to page through results.",
 )
-@async_fail_gracefully_plural
 async def read_teams(
-    response: Response,
     country: Optional[str] = country_query,
     state: Optional[str] = state_query,
     district: Optional[str] = district_query,

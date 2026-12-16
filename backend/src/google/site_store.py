@@ -44,6 +44,7 @@ cloudflare-calibration.md):
 import hashlib
 import re
 import threading
+import time
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -61,6 +62,13 @@ IMAGE_TYPE = "image/webp"
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 INDEX_CACHE = "public, max-age=60"
 DELETE_BATCH = 1000
+# R2 takes at most one write a second to one key and refuses another sooner with 429
+# ("Reduce your concurrent request rate for the same object"), which botocore does not
+# retry. A botocore retry of a write R2 was still finishing meets it (Tue 12-15 12:59 PT,
+# write-failed event/2026ncpem). Such a refusal is tried again after SAME_KEY_WAIT_S, up
+# to SAME_KEY_TRIES writes in all, then raised.
+SAME_KEY_WAIT_S = 1.5
+SAME_KEY_TRIES = 3
 
 # Entries in the last manifest.bin written by this process (its ``blobs``),
 # for the manifest_too_large health check; None before the first write.
@@ -208,20 +216,38 @@ class R2Mirror:
             extra["IfMatch"] = if_match
         if if_none_match:
             extra["IfNoneMatch"] = "*"
-        try:
-            self.client.put_object(
-                Bucket=self.bucket,
-                Key=key,
-                Body=data,
-                ContentType=content_type,
-                CacheControl=cache_control,
-                **extra,
-            )
-        except self.client.exceptions.ClientError as e:
-            status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
-            if extra and status in (409, 412):
-                raise RecordConflict(f"{key}: {e}") from e
-            raise
+        for attempt in range(SAME_KEY_TRIES):
+            try:
+                self.client.put_object(
+                    Bucket=self.bucket,
+                    Key=key,
+                    Body=data,
+                    ContentType=content_type,
+                    CacheControl=cache_control,
+                    **extra,
+                )
+                return
+            except self.client.exceptions.ClientError as e:
+                status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+                if extra and status in (409, 412):
+                    raise RecordConflict(f"{key}: {e}") from e
+                if status != 429 or attempt + 1 == SAME_KEY_TRIES:
+                    raise
+                # A refused write was not applied: writing it again is safe, a
+                # conditional one included (its condition is judged again).
+                # botocore's attempts and Cloudflare's request id: no second writer
+                # was found for the refusal of Tue 12-15, so a recurrence is R2's to
+                # explain, by the ray.
+                meta = e.response.get("ResponseMetadata", {})
+                print(
+                    f"R2 WRITE REFUSED for {key} (429, one write a second to a key); try {attempt + 2}"
+                    f" botocore_retries={meta.get('RetryAttempts')}"
+                    f" cf-ray={meta.get('HTTPHeaders', {}).get('cf-ray')}"
+                )
+                from src.failures import figures
+
+                figures.store_retried("r2")
+                time.sleep(SAME_KEY_WAIT_S)
 
     def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
         try:

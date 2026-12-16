@@ -5,6 +5,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
+import http_reads
 import r2_api
 import ship_check as sc
 import test_fakes
@@ -153,43 +154,33 @@ DATA_HOST = "data-statbotics.popcornpenguins.com"
 # BELIEVED: a script's `routes` lists every route that names it, in every zone.
 
 
-class Answer:
-    def __init__(self, body):
-        self.body = json.dumps(body).encode()
-
-    def read(self):
-        return self.body
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
-
-
 def scripts_answer():
     return json.loads((TESTDATA / "workers-scripts.json").read_text())["body"]
 
 
-def opener_for(body):
+def read_for(body, status=200):
     asked = []
 
-    def opener(req, timeout=None):
-        asked.append(req)
-        return Answer(body)
-    return opener, asked
+    def read(url, method="GET", headers=None):
+        asked.append((url, method, headers))
+        return status, {}, json.dumps(body).encode()
+    return read, asked
 
 
 class WorkerRule(unittest.TestCase):
     def test_the_worker_rule_reads_the_configuration_with_no_wait(self):
-        opener, asked = opener_for(scripts_answer())
+        read, asked = read_for(scripts_answer())
         with mock.patch.object(sc.time, "sleep", side_effect=AssertionError("waited")):
-            problems = sc.worker_rule(SITE_HOST, DATA_HOST, "statbotics-site", token="t", account="acc",
-                                      opener=opener)
+            problems = sc.worker_rule(SITE_HOST, DATA_HOST, read, "statbotics-site", token="t", account="acc")
         self.assertEqual(problems, [])
-        self.assertEqual(len(asked), 1)
-        self.assertEqual(asked[0].full_url, "https://api.cloudflare.com/client/v4/accounts/acc/workers/scripts")
-        self.assertEqual(asked[0].get_method(), "GET")
+        self.assertEqual(asked, [("https://api.cloudflare.com/client/v4/accounts/acc/workers/scripts", "GET",
+                                  {"Authorization": "Bearer t"})])
+
+    def test_a_refusal_with_an_error_status_is_a_problem_not_a_traceback(self):
+        read, _ = read_for({"success": False, "errors": [{"code": 10000, "message": "Authentication error"}]},
+                           status=403)
+        problems = sc.worker_rule(SITE_HOST, DATA_HOST, read, "statbotics-site", token="t", account="acc")
+        self.assertEqual(problems, ["Cloudflare refused the Worker scripts list (status 403): Authentication error"])
 
     def test_a_route_on_the_site_or_data_host_naming_another_worker_fails(self):
         body = scripts_answer()
@@ -217,10 +208,9 @@ class WorkerRule(unittest.TestCase):
         self.assertTrue(any("no Worker statbotics-site" in p for p in problems), problems)
 
     def test_an_answer_cloudflare_refuses_fails(self):
-        opener, _ = opener_for({"success": False, "errors": [{"code": 10000, "message": "Authentication error"}],
-                                "result": None})
-        problems = sc.worker_rule(SITE_HOST, DATA_HOST, "statbotics-site", token="t", account="acc",
-                                  opener=opener)
+        read, _ = read_for({"success": False, "errors": [{"code": 10000, "message": "Authentication error"}],
+                            "result": None})
+        problems = sc.worker_rule(SITE_HOST, DATA_HOST, read, "statbotics-site", token="t", account="acc")
         self.assertEqual(len(problems), 1)
         self.assertIn("Authentication error", problems[0])
 
@@ -236,45 +226,195 @@ OTHER = "fedcba9876543210fedcba9876543210fedcba98"
 API_HOST = "api.test"
 
 
-def release_site(page_commit=COMMIT, server_commit=COMMIT):
-    meta = f'<meta name="statbotics-release" content="{page_commit}"/>' if page_commit else ""
-    answers = {
-        f"{SITE}/": (200, {}, f"<html><head>{meta}</head></html>"),
-        f"https://{API_HOST}/info": (200, {}, json.dumps({"RELEASE_COMMIT": server_commit})),
-    }
-    return lambda url: answers.get(url, (404, {}, ""))
+INFO = f"https://{API_HOST}/info"
+HOME = f"{SITE}/"
+
+
+class Clock:
+    """A clock that moves only by the waits and by each read's own time."""
+
+    def __init__(self):
+        self.t = 0.0
+        self.waits = []
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        self.waits.append(s)
+        self.t += s
+
+
+def info(commit):
+    return (200, {}, json.dumps({"RELEASE_COMMIT": commit}).encode())
+
+
+def home(commit):
+    meta = f'<meta name="statbotics-release" content="{commit}"/>' if commit else ""
+    return (200, {}, f"<html><head>{meta}</head></html>".encode())
+
+
+def releasing(clock, plan):
+    """A fake server and site: `plan[url]` is a list of (until_t, answer): the answer given
+    while the clock is before until_t (the last holds after); an answer that is an
+    exception is raised after `took` seconds of the clock, as a read that times out."""
+    asked = []
+
+    def read(url, method="GET", headers=None):
+        asked.append((clock.t, url))
+        for until, answer in plan[url]:
+            if clock.t < until:
+                break
+        if isinstance(answer, tuple) and isinstance(answer[0], float):
+            took, error = answer
+            clock.t += took
+            raise error
+        return answer
+    return read, asked
+
+
+def no_answer(url, took=45.0):
+    return (took, http_reads.NoAnswer(url, 1, ["timed out"], took))
 
 
 class Commit(unittest.TestCase):
-    def test_a_server_and_page_naming_the_commit_pass(self):
+    """The commit rule waits, bounded, for the new release; a release that is not served
+    within the bound still fails it. Measured: a new instance answered /info after 23.7 s
+    (Tue 12-15 22:02 PT), and the home page showed the new build about a minute after the
+    upload (19:22 PT)."""
+
+    def wait(self, plan, bound=180.0, poll=5.0):
+        clock = Clock()
+        read, asked = releasing(clock, plan)
         out = []
-        self.assertEqual(sc.commit_problems(release_site(), SITE, API_HOST, COMMIT, say=out.append), [])
-        self.assertEqual(out, [f"commit: {COMMIT[:12]} on the server and the pages"])
+        sc.commit_problems(read, SITE, API_HOST, COMMIT, bound, poll, clock, clock.sleep, say=out.append)
+        return out, asked, clock
 
-    def test_a_server_or_page_naming_another_commit_fails_the_check(self):
-        problems = sc.commit_problems(release_site(server_commit=OTHER), SITE, API_HOST, COMMIT, say=lambda s: None)
-        self.assertEqual(len(problems), 1)
-        self.assertIn(OTHER, problems[0])
-        self.assertIn("/info", problems[0])
-        problems = sc.commit_problems(release_site(page_commit=OTHER), SITE, API_HOST, COMMIT, say=lambda s: None)
-        self.assertEqual(len(problems), 1)
-        self.assertIn("statbotics-release", problems[0])
+    def test_a_server_and_page_naming_the_commit_pass_at_once(self):
+        out, asked, clock = self.wait({INFO: [(1e9, info(COMMIT))], HOME: [(1e9, home(COMMIT))]})
+        self.assertEqual(out, [f"commit: {COMMIT[:12]} on the server after 0 s and the pages after 0 s"])
+        self.assertEqual(len(asked), 2)
+        self.assertEqual(clock.waits, [])
 
-    def test_a_page_without_the_release_or_a_server_without_it_fails(self):
-        problems = sc.commit_problems(release_site(page_commit=None, server_commit=None), SITE, API_HOST, COMMIT,
-                                      say=lambda s: None)
-        self.assertEqual(len(problems), 2, problems)
+    def test_a_slow_new_instance_then_the_commit_passes(self):
+        # Two reads time out (the new instance's first requests), then /info names the commit.
+        plan = {INFO: [(60.0, no_answer(INFO)), (1e9, info(COMMIT))], HOME: [(1e9, home(COMMIT))]}
+        out, asked, _ = self.wait(plan)
+        self.assertEqual(len([u for _, u in asked if u == INFO]), 3)
+        self.assertRegex(out[0], r"on the server after 10\d s and the pages after 0 s")
+
+    def test_the_previous_build_s_page_then_the_new_one_passes(self):
+        """Tue 12-15 19:22 PT: the home page named the previous release seconds after the
+        upload and the new one a minute later."""
+        plan = {INFO: [(1e9, info(COMMIT))], HOME: [(60.0, home(OTHER)), (1e9, home(COMMIT))]}
+        out, asked, _ = self.wait(plan)
+        self.assertEqual(len([u for _, u in asked if u == HOME]), 13)
+        self.assertIn("the pages after 60 s", out[0])
+
+    def test_a_page_still_naming_another_commit_after_the_bound_fails_saying_what_it_saw(self):
+        plan = {INFO: [(1e9, info(COMMIT))], HOME: [(1e9, home(OTHER))]}
+        with self.assertRaises(sc.NotServed) as e:
+            self.wait(plan, bound=30.0)
+        msg = str(e.exception)
+        self.assertIn(f"{HOME}: the statbotics-release meta not {COMMIT} after 30 s (bound 30 s", msg)
+        self.assertIn(f"last seen: {OTHER!r} (status 200)", msg)
+
+    def test_a_server_that_never_answers_fails_saying_the_reads_timed_out(self):
+        plan = {INFO: [(1e9, no_answer(INFO))], HOME: [(1e9, home(COMMIT))]}
+        with self.assertRaises(sc.NotServed) as e:
+            self.wait(plan, bound=100.0)
+        msg = str(e.exception)
+        self.assertIn("RELEASE_COMMIT not", msg)
+        self.assertIn("with no answer); last seen: timed out", msg)
+        self.assertRegex(msg, r" (\d) reads, \1 with no answer\)")
+        # A read that is already under way when the bound passes ends at its own timeout.
+        self.assertRegex(msg, r"after 1[0-4]\d s \(bound 100 s")
+
+    def test_a_server_naming_another_commit_fails(self):
+        plan = {INFO: [(1e9, info(OTHER))], HOME: [(1e9, home(COMMIT))]}
+        with self.assertRaises(sc.NotServed) as e:
+            self.wait(plan, bound=10.0)
+        self.assertIn(OTHER, str(e.exception))
+        self.assertIn("/info", str(e.exception))
+
+    def test_a_page_without_the_release_meta_fails(self):
+        plan = {INFO: [(1e9, info(COMMIT))], HOME: [(1e9, home(None))]}
+        with self.assertRaises(sc.NotServed) as e:
+            self.wait(plan, bound=10.0)
+        self.assertIn("last seen: None (status 200)", str(e.exception))
 
     def test_without_commit_it_prints_commit_not_asked(self):
         out = []
         asked = []
 
-        def fetch(url):
+        def read(url, method="GET", headers=None):
             asked.append(url)
-            return (404, {}, "")
-        self.assertEqual(sc.commit_problems(fetch, SITE, API_HOST, None, say=out.append), [])
+            return (404, {}, b"")
+        self.assertEqual(sc.commit_problems(read, SITE, API_HOST, None, say=out.append), [])
         self.assertEqual(out, ["commit: not asked"])
         self.assertEqual(asked, [])
+
+
+class Outcome(unittest.TestCase):
+    """The check's outcome is its last line and exit status, never a traceback."""
+
+    def main(self, raises):
+        err = []
+        with mock.patch.object(sc, "run", side_effect=raises), \
+                mock.patch.object(sc.sys, "exit", side_effect=lambda m=0: err.append(m) or (_ for _ in ()).throw(SystemExit(m))):
+            with self.assertRaises(SystemExit):
+                sc.main(["--site", SITE, "--api-host", API_HOST])
+        return err[0]
+
+    def test_a_read_with_no_answer_ends_in_a_named_failure(self):
+        msg = self.main(http_reads.NoAnswer(INFO, 3, ["timed out"] * 3, 45))
+        self.assertEqual(msg, f"\nSHIP CHECK FAILED: could not finish: {INFO}: no answer after 3 tries, "
+                              "timed out each time (45 s a try)")
+
+    def test_a_release_not_served_ends_in_a_named_failure(self):
+        self.assertTrue(self.main(sc.NotServed("x")).startswith("\nSHIP CHECK FAILED: x"))
+
+    def test_an_answer_it_cannot_read_ends_in_a_named_failure(self):
+        msg = self.main(ValueError("Expecting value"))
+        self.assertIn("could not finish: an answer the check cannot read (ValueError: Expecting value)", msg)
+
+
+class PageWait(unittest.TestCase):
+    def test_a_slow_page_is_waited_for_until_its_content_is_drawn(self):
+        clock = Clock()
+        states = iter(["", "", "", "drawn"])
+        self.assertEqual(sc.wait_drawn(lambda js: next(states), 20, 0.5, clock, clock.sleep), "drawn")
+        self.assertEqual(clock.waits, [0.5, 0.5, 0.5])
+
+    def test_a_page_never_drawn_is_judged_at_the_bound(self):
+        clock = Clock()
+        self.assertIsNone(sc.wait_drawn(lambda js: None, 2, 0.5, clock, clock.sleep))
+        self.assertLessEqual(clock.t, 2)
+
+    def test_a_page_is_judged_once_drawn_and_quiet_not_after_a_fixed_wait(self):
+        # The wait runs in the page (one call): drawn, then no new request for the quiet
+        # time, at most the bound; the old fixed --wait always ran to its bound.
+        asked = []
+
+        def ev(js):
+            asked.append(js)
+            return "drawn"
+
+        self.assertEqual(sc.wait_settled(ev, 6.0, 1.0), "drawn")
+        (js,) = asked
+        self.assertIn("collectorStart", js)
+        self.assertIn("getEntriesByType('resource')", js)
+        self.assertIn("1000", js)  # the quiet time, in ms
+        self.assertIn("6000", js)  # the bound, in ms
+
+    def test_a_page_not_drawn_within_the_settle_bound_reads_as_not_drawn(self):
+        self.assertIsNone(sc.wait_settled(lambda js: "", 6.0, 1.0))
+        self.assertIsNone(sc.wait_settled(lambda js: None, 6.0, 1.0))
+
+    def test_an_empty_answer_from_the_page_is_read_as_not_yet_drawn(self):
+        out = '### Result\n""\n###'
+        with mock.patch.object(sc, "cli", return_value=out):
+            self.assertEqual(sc.evaluate(sc.DRAWN), "")
 
 
 class Archive(unittest.TestCase):

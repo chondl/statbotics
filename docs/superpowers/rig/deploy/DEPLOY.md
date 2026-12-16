@@ -76,10 +76,11 @@ variables (§9). Its first part stops at the first step that fails:
 5. `upload-tool`: `wrangler --version`, which fetches the upload tool.
 6. `roll`: `gcloud run services update statbotics-api --image …
    --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN`,
-   `R2_PRIVATE_BUCKET` and the five API latency settings from
-   [ship.env](ship.env) (`API_SLOW_S`, `API_SUMMARY_S`, `API_STALL_S`,
-   `API_LINES_PER_DAY`, `API_STALLS_PER_DAY`; `python3 -m src.settings --list
-   roll`, §7); every other setting the service holds is kept.
+   `R2_PRIVATE_BUCKET`, the five API latency settings and the run lines'
+   progress ceiling from [ship.env](ship.env) (`API_SLOW_S`, `API_SUMMARY_S`,
+   `API_STALL_S`, `API_LINES_PER_DAY`, `API_STALLS_PER_DAY`,
+   `RUN_PROGRESS_LINES_PER_DAY`; `python3 -m src.settings --list roll`, §7);
+   every other setting the service holds is kept.
 7. `upload`: `site_static.py stage`, `wrangler deploy` to the Worker
    `statbotics-site`, then `site_static.py shipped`, which writes the commit and
    the time it went live into the build's `builds.json` entry (§10). Every
@@ -115,6 +116,54 @@ The last line is `ship: ok`, or `ship: failed (<the failed steps or checks>)`
 with a non-zero exit. A failed check leaves the release live and the ship
 failing: fix forward, or go back one release (ship the previous release's code
 again, through a pull request and `make ship`).
+
+### The checks inside make ship
+
+`ship: failed (…)` means the release has a problem, and `ship: ok` that it is
+healthy: no verifying step fails on a passing slowness, and none passes a real
+miss. Each waits, bounded, for what a healthy release takes time to show, then
+judges; every failure line says what was expected, what was seen, and whether it
+was a timeout or a miss, never a traceback. The bounds are command-line options of
+the scripts (tests set them to fractions of a second); the defaults come from these
+measurements:
+
+- a new server instance answers its first requests 16 to 20 s late (the latency
+  lines' stalls at every deploy of Tue 12-15; `/info` took 23.7 s at 22:02 PT
+  with 15 requests in flight);
+- the site's new build reaches the home page about a minute after the upload
+  (Tue 12-15 19:22 PT: the previous release's page seconds after it, the new one a
+  minute later);
+- a full `check-prepared` makes about 1,430 reads (Wed 12-16 00:10 PT: 1,429
+  requests in 39 s, 37 a second with 8 at once, the slowest 3.0 s, none retried);
+  seven runs in 15 minutes on Tue 12-15 17:48 to 18:00 PT, about 10,000 requests in
+  all, met reads of 4 to 30 s that one at a time took 0.2 to 0.8 s.
+
+| Step | What could fail on a healthy release | What it does | Bound, and why |
+|---|---|---|---|
+| `settings-check` | nothing of a passing kind: one read of the service's settings by `gcloud` | refuses the roll naming each missing setting | none |
+| `archive-check` | one failed read of `builds.json` in R2 | `r2_api.py` tries a call that gets no answer, a 429 or a 5xx again, 3 requests in all, 2 and 5 s apart; an absent list or a refusal still stops the ship | 7 s of waits |
+| `failure-init` | one failed R2 call | the same retry of `r2_api.py` | 7 s of waits |
+| `ship-check`: the commit rule | the new instance answering `/info` late (Tue 12-15 22:02 PT); the home page still the previous build (19:22 PT) | reads `/info` every 5 s, each read waiting 45 s for its answer, until it names the commit, for at most 180 s; then the home page the same way; prints how long each took | 180 s each: three times the minute the page took, and many times the 16 to 20 s stall; a read under way at the bound ends at its own 45 s |
+| `ship-check`: every other read | one slow or refused read (the Worker scripts list, the cache headers, the previous build's file, the inactive team's files) | 3 tries, 2 and 5 s apart, on a timeout or 429/5xx; a 404 is an answer at once | 7 s of waits a read |
+| `ship-check`: the pages | a page slower than the wait | judges each page once its content is drawn (`data-collector-start`) and it has made no new request for 1 s (`--quiet`), a wait that runs in the page for at most 6 s (`--wait`); a page not drawn by then is waited for until it is, at most 20 s from its opening (`--page-wait`) | 6 s, the fixed wait each page had before (32 pages at 6 s each were 192 s of a 288 s check, Wed 12-16); 20 s, twice the page's own 10 s bound |
+| `check-prepared` | one 30 s read timing out (Tue 12-15 17:50 PT), after repeated runs had slowed Cloudflare's answers | at most 100 reads a second, 8 at once; a read that times out or answers 429/5xx is tried again, 4 tries in all, 2, 5 and 10 s apart; a 404 is a miss at its first try; a read with no answer at its last try stops the check naming the file and that it timed out | 17 s of waits and four 30 s tries a read; 8 at once (16 before) set the pace measured, 37 a second, and the 100-a-second cap holds a faster answer from becoming a burst |
+| `failure-check` | the new instance answering late | 3 tries of up to 30 s, 10 s apart; an answer that is not the failure check's report is failing, named | 110 s |
+
+What stays a failure: the commit not served after its bound, a page making a
+request to the mirror's server or showing the status line, a prepared file
+absent (404), answering a fault at every try or never answering, a live season's
+file without its windows, and a failure recorded after the ship's start.
+
+**A release whose pages require something new of a prepared file.** The ship
+uploads the pages before any publish of the new code has run, so pages that read a
+file by a rule its writer meets only from this release on (a field the writer adds,
+windows on a file that had none) find the old file, and `check-prepared` fails on
+it: pages then show the status line until the next publish of that season, and the
+failure is real. Its miss line names the command whose publish writes the file again
+(`make reprocess-curr-year`, or `make reprocess-year YEAR=<trailing season>`). Such
+a change ships in two releases: first the writer (then its republish or fill), then
+the pages that require it (Tue 12-15 18:44 PT, release 6a003686b990: pages that read
+`team_to_events` by its windows shipped before a publish had written them).
 
 **The ship log.** The whole output goes to a new file
 `docs/superpowers/rig/deploy/ship-logs/<UTC YYYYMMDDTHHMMSSZ>-<commit 12>.log` in
@@ -295,13 +344,13 @@ the mail alone, by one rule, **the report rule**:
 
 | Sender | Report | Title | Tags besides `part` | First step |
 |---|---|---|---|---|
-| Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment); what the read asked for: `address` (the failed file's key at the data address, no host), `index_cycle` and `index_age` of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`), `retried` (`yes` when the index was read again at a fresh address after a 404) | open the page; run `make check-prepared` |
-| Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page` | — |
+| Page collector | status line, one issue per kind of file and answer (fingerprint `["status-line", "event/…", "404"]`) | `Page could not load its data: event/… answered 404` (or `got no answer`; the kind of file: the path's first segment and "/…") | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment); what the read asked for: `address` (the failed file's key at the data address, no host), `index_cycle` and `index_age` of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`), `retried` (`yes` when the index was read again at a fresh address after a 404) | open the page; run `make check-prepared` |
+| Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page`; for an Error kept from an `error` event, `event` `error` and the event's `file`, `line`, `column` where the browser gives them | — |
 | Page collector | a value not caught that is not an Error | `Unhandled rejection with no reason`, `Unhandled rejection whose reason is not an Error (string): "…"`, `Script error from another origin: the browser hides its message and place`, `Uncaught error event with no Error: <message> (<file>:<line>)` | `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`, and `value` or `message`, `file`, `line`, `column` where known | — |
 | Page collector | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (unhandledrejection)` (the event's kind, `unknown` when not known) | `kind`, `page`, `event`, `value_type` `unreadable` | — |
 | Page collector | a report whose making or sending threw | `Report that could not be sent: uncaught-error` (the report's kind) | `kind` `unsendable`, `report_kind`, `page` | — |
-| Page collector | a read that worked only through the index read again at a fresh address (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered` | `kind` `stale-index-recovered`, `subject` (the prepared file's path), `page`, `index_cycle`, `index_age` and `index_from` of the stale index, `address` (the key that answered 404: the file or its team part file), `fresh_address`, `fresh_cycle` | find what served an index older than its files (`index_age`, `index_from`) |
-| Page collector | a read whose browser store did not answer within `STORE_WAIT_MS` (2 s), read from the network instead (level `warning`: the visitor saw the data, later) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa` | `kind` `store-silent`, `subject` (the prepared file's path), `page`, `waited_ms` | count them against page loads: a growing count is browsers whose store stops answering |
+| Page collector | a note, not an issue: a read that worked only through the index read again at a fresh address (a log line at level `warn`: the visitor saw the data; the first step in the attribute `first_step`) | `Page read through a stale index: event/2026laman recovered` | `kind` `stale-index-recovered`, `subject` (the prepared file's path), `page`, `index_cycle`, `index_age` and `index_from` of the stale index, `address` (the key that answered 404: the file or its team part file), `fresh_address`, `fresh_cycle` | find what served an index older than its files (`index_age`, `index_from`) |
+| Page collector | a note, not an issue: a page read past a browser store that had not answered within `STORE_SILENT_MS` (2 s; the network read started after a 100 ms head start), sent once the read has ended (a log line at level `warn`; the first step in the attribute `first_step`) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa` | `kind` `store-silent`, `subject` (the prepared file's path), `page`, `waited_ms`, `outcome` (`data`: the visitor saw the data, from the network; `status-line`: the network read failed too), `read` (`page` or `intent`) | the count is of browsers a day, not page loads: a growing count is more browsers whose store stops answering; an `outcome` `status-line` has its own status-line report |
 | Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
 | Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
 | Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
@@ -317,9 +366,8 @@ The fingerprints are those of the first reports, where there were any:
 or index), one per kind for a value that is not an Error
 (`["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`,
 `["uncaught", "error-event", <type>]`, `["uncaught", "unreadable", <kind>]`),
-`["report", "unsendable", <kind>]`, `["stale-index-recovered"]` for every recovered
-read (one issue whatever the file), `["store-silent"]` for every read past a silent store,
-`["ship step failed: <step>"]`, `["workflow failed: <name>"]`,
+`["report", "unsendable", <kind>]` (the two page notes are log lines, so they have no
+fingerprint), `["ship step failed: <step>"]`, `["workflow failed: <name>"]`,
 `["rig test error"]` and `["server test error"]`; a pipeline report with no
 error has `["pipeline", <source>, <kind>, <subject>]`, the alert
 `["failure-check", <source>, <reason>]`, and the held-back count
@@ -339,11 +387,20 @@ deploy rig (release …)`, each followed by `make sentry-test`'s mark.
 **The Sentry targets.** `make sentry-test` sends one test error and one test log line from
 the server (a one-off job) and from the rig, each ending in the mark `SENTRY_TEST_MARK`
 (default `st-<UTC time>`), then reads both log lines back by it and fails when either has
-not arrived; a line is readable about a minute after it was accepted. `make sentry-recent
-MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log lines, and
-`make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's logs to the
-server project, changing nothing else of the Worker (it needs the Cloudflare token with
-Workers Observability and Workers Scripts write).
+not arrived; a line is readable about a minute after it was accepted, and then archives the
+test reports for good (environment `test`). `make sentry-open` lists every unresolved issue
+of both projects (count, first and last seen, release, title), after archiving test reports
+and resolving alerts of the failure check whose source it no longer names; each issue it
+lists is something wrong now, fixed or resolved with a reason
+([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)). A
+step of `make ship` that passes resolves its own `Deploy failed at <step>` issue. `make
+sentry-recent MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log
+lines, and `make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's exceptions
+to the server project, changing nothing else of the Worker (it needs the Cloudflare token
+with Workers Observability and Workers Scripts write). Only exceptions are exported: the
+Worker's invocation logs (a line per request) are off and its sampling rates are 1, so an
+API request that does not throw sends nothing. An upload of the Worker's script resets the
+export, so `deploy.sh` (`dns-pp`, `proxy`) runs `proxy_logs.py` after each upload.
 
 **Run lines.** Every pipeline run sends Sentry a log line at its start and at its finish,
 ticks included, and a run skipped because the pipeline lock was held sends one; the finish
@@ -490,7 +547,9 @@ a cached index or image does not hide a sheet R2 no longer holds. Every file a p
 judges by its own windows must carry them (`unsettled`): the home files and, for each
 live season, the season list, the top-100 file, the season parts, the Noteworthy file
 and the sampled team-year files; a page reads such a file without them as missing. It
-prints one line per miss.
+prints one line per miss, then a line counting its reads, requests, retries and slowest
+read; its pacing and retries are in §1, "The checks inside make ship". Run it at most
+once in 15 minutes: repeated runs in a short time slowed Cloudflare's answers on Tue 12-15.
 
 Before a deploy that changes how the manifest is written, take
 `make manifest-backup` (copies `manifest.json` to
@@ -629,7 +688,7 @@ and API after each cycle.
 |----------|-------------|-------|
 | Backend container | **Cloud Run** `statbotics-api` | `--allow-unauthenticated`, min 0 / max 2, cpu 2 / mem 8Gi, timeout 3600. No Cloud SQL binding — removed 2026-07-27. |
 | Relational DB | **none** | Deleted 2026-07-27. Final `pg_dump` archived at `gs://statbotics-staging-db-final-export/` (private). |
-| Blob store | **GCS** bucket `statbotics-staging-site` | uniform access, `allUsers:objectViewer`. **World-readable — never put dumps or private data here.** |
+| Blob store | **GCS** bucket `statbotics-staging-site` | The pipeline's store, uniform access. **Publicly readable (`allUsers:objectViewer`) until decommissioning step 8 (§11, not before Fri 12-18 20:01 PT), because the old blob addresses still answer from it; never put dumps or private data here.** That step (`deploy.sh blobs-retire`) then makes it private: public access prevention enforced, no `allUsers` or `allAuthenticatedUsers` binding. `deploy.sh bucket` creates a new bucket private and leaves an existing bucket's access as it is; `make ship` changes no bucket's access. The server and its jobs read and write it as the project's default compute service account (`roles/storage.objectAdmin`, `deploy.sh secrets`); the rig reads it through the operator's `gcloud`. No page or client reads it: pages read R2. |
 | Seed / stand-up | **Cloud Run job** `statbotics-seed` (created on demand by `deploy.sh seed`) | db-less: `reset_all_years` + `refresh_teams` + a trailing partial cycle. See also [historical-backfill.md](../../deliverables/historical-backfill.md). |
 | Static site | **Cloudflare** assets-only Worker `statbotics-site` (`frontend/wrangler.toml`: no `main`, assets from `./out`, `html_handling = "auto-trailing-slash"`, `not_found_handling = "404-page"`) | Built and uploaded by `make ship` (`ship-site`: `export-site` with `BACKEND_URL=https://api-statbotics.popcornpenguins.com/v3/site`, `BUCKET_URL=https://data-statbotics.popcornpenguins.com`, `PROD=True`, `RELEASE_COMMIT` (the release), `SENTRY_DSN` (`SENTRY_DSN_PAGES` of [ship.env](ship.env)) and `SENTRY_REPORT_SHARE`, without any of which the export refuses to build; then `wrangler deploy --name statbotics-site --domain preview-statbotics.popcornpenguins.com`). The site's address reaches it through the Worker route `statbotics.popcornpenguins.com/*` (§10). |
 | Edge blob store | **Cloudflare R2** bucket `statbotics-site`, custom domain `data-statbotics.popcornpenguins.com` (no Worker route) | Every site-read object is written there as key + `.bin`, plus the index `manifest.bin` (backend `src/google/site_store.py`); the icon files live only there. The server and its jobs require `R2_ACCOUNT_ID`, `R2_BUCKET` and the key pair below (`src/settings.py`); there is no mode without them. See [DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files). |
@@ -643,10 +702,10 @@ and API after each cycle.
 every name of `REQUIRED_SERVICE` (`python3 -m src.settings --check server` in
 the image's start command refuses otherwise); a reprocess job those of
 `REQUIRED_JOB` (the same without `BACKEND_URL` and `RELEASE_COMMIT`). The roll
-sets `RELEASE_COMMIT`, `SENTRY_DSN` and `R2_PRIVATE_BUCKET`, and the five API
-latency settings below from [ship.env](ship.env) (`--list roll`); the others
+sets `RELEASE_COMMIT`, `SENTRY_DSN` and `R2_PRIVATE_BUCKET`, and the six
+tunables below from [ship.env](ship.env) (`--list roll`); the others
 the service keeps from before (`--list service`, read by the ship's
-`settings-check`). The API latency settings are tunables, not required: a
+`settings-check`). These tunables are not required: a
 revision starts without them, and changing one is a one-line change to
 `ship.env` and a ship.
 
@@ -657,6 +716,7 @@ revision starts without them, and changing one is a one-line change to
 | `API_STALL_S` | `5` | The event loop not running this long with requests in flight is a stall: a `stall-start` line with the request thread's stack | Above any single ordinary read (the public API's 99th percentile is 3.2 s); the nightly freezes lasted 11 to 17 minutes |
 | `API_LINES_PER_DAY` | `5000` | Slow-request lines one process sends in a UTC day at most; past it they are counted (`slow_lines_held`) | Half again the worst day measured (3,370 on Fri 11-20); no caller can make a line longer than about 1.1 KB, so a runaway is at most about 5.6 MB a day |
 | `API_STALLS_PER_DAY` | `100` | Stall pairs one process sends in a UTC day at most, besides one pair a minute; past it they are counted (`stall_pairs_held`) | About 6 stall episodes a day were measured; 100 pairs is at most about 0.34 MB a day |
+| `RUN_PROGRESS_LINES_PER_DAY` | `1500` | Progress lines of the run lines one process sends in a UTC day at most, apart from the 3,000 start, finish and skip lines | One run open all day sends 1,440 (one a minute, `RUN_PROGRESS_S`) |
 
 Other tunables have defaults that hold in production, and nothing
 sets them: `DUCKDB_SYNC_TTL` (30 s), `TBA_CACHE_DIR` (`/tmp/tba-cache`),
@@ -665,9 +725,7 @@ reprocess-year REFRESH_TBA=1` does), `SENTRY_ERRORS_PER_DAY` (10, the route-erro
 cap), `SENTRY_ERRORS_PER_RUN` (20, the most Sentry errors one run of the failure
 record sends; past it, log lines and one error saying how many were held),
 `RUN_PROGRESS_S` (60, the seconds between the progress lines of an open run; the run
-lines design), `RUN_PROGRESS_LINES_PER_DAY` (1,500, the progress lines one process sends
-in a UTC day at most, apart from the 3,000 start, finish and skip lines; one run open all
-day sends 1,440) and `PUBLISH_READ_RETRY_S` (`5,10,20`). `K_REVISION` (empty) is
+lines design) and `PUBLISH_READ_RETRY_S` (`5,10,20`). `K_REVISION` (empty) is
 set by Cloud Run itself in every instance (the revision's name, carried by the API
 latency lines as `revision`); nothing of ours sets it.
 
@@ -707,7 +765,7 @@ legacy zone is ever retired outright, those clients break — announce first.
 | Cloud Run (service) | **App Runner** / **ECS Fargate** | Same container; set `PORT`, env, VPC connector to RDS. |
 | Cloud Run job (seed) | **ECS RunTask** / CodeBuild | Same image + command override. |
 | ~~Cloud SQL Postgres~~ | — | No longer applicable: there is no database to port. |
-| GCS + public read | **S3** + **CloudFront** | Main surface: backend writes via `google-cloud-storage` (`src/google/storage.py`). Either run a GCS→S3 shim (client honors `STORAGE_EMULATOR_HOST`, as the local rig does against fake-gcs-server) or swap the ~5 call sites to `boto3`. Manifest/versioning logic in `publish.py` is pure/portable. |
+| GCS (private) | **S3** (private) | Main surface: backend writes via `google-cloud-storage` (`src/google/storage.py`). Either run a GCS→S3 shim (client honors `STORAGE_EMULATOR_HOST`, as the local rig does against fake-gcs-server) or swap the ~5 call sites to `boto3`. Manifest/versioning logic in `publish.py` is pure/portable. |
 | Cloud Scheduler | **EventBridge Scheduler** | cron `0 * * * *` → HTTP target. |
 | Secret Manager | **Secrets Manager** / SSM | Inject as container env. |
 | Artifact Registry | **ECR** | `docker push`. |
@@ -731,7 +789,7 @@ the operator's environment.
 | `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` | `make ship` (the upload to `statbotics-site`, the build archive in the private bucket, `failures/_started.json`); `make ship-check` (the Worker rule); `make private-bucket`, `archive-init`, `archive-copy`, `archive-compare`; `make pause-cron`, `resume-cron`, `reprocess-year` (the pause window); `make site-route-show`; `deploy.sh dns-pp`, `proxy` and `blobs-retire` (PRIMARY zone popcornpenguins.com) |
 | `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` | the same targets; also the R2 account id (`R2_ACCOUNT_ID`) given to reprocess jobs, `make sentry-test`'s job and `make private-bucket-check` |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `deploy.sh secrets` (writes them to Secret Manager as `r2-access-key-id` and `r2-secret-access-key`, which the mirror's server and the reprocess jobs read; `make private-bucket-check` reads them from there) |
-| `SENTRY_AUTH_TOKEN` | `make sentry-setup`, `sentry-usage`, `sentry-recent`: reading and setting up Sentry through its interface. Never printed or written. `make ship` and the workflows do not need it: the two reporting addresses are plain settings in [ship.env](ship.env) |
+| `SENTRY_AUTH_TOKEN` | `make sentry-setup`, `sentry-usage`, `sentry-recent`, `sentry-open`, `sentry-test`: reading and setting up Sentry through its interface. Never printed or written. `make ship` reports without it (the two reporting addresses are plain settings in [ship.env](ship.env)) and uses it, where present, only to resolve a passed step's issue; the workflows do not need it |
 | `CLOUDFLARE_API_TOKEN` | `deploy.sh dns-legacy` and `blobs-retire` (legacy zone iterativerefinement.com) |
 | `CLOUDFLARE_ACCOUNT_ID` | `deploy.sh dns-legacy` and `blobs-retire` |
 
@@ -901,8 +959,9 @@ build answers other than 200 (it reads `builds.json` from `SITE_ARCHIVE`). With
 `--workers`, as inside `make ship`, it also fails when Cloudflare's
 configuration lets a Worker run on a request a page makes (a route on the
 site's or the data address's host naming another Worker, or a script on the
-site's Worker). With `--commit` it fails when the server's `/info` or the home
-page's `statbotics-release` meta names another commit. It reports and does not
+site's Worker). With `--commit` it waits, at most 180 s each, for the server's
+`/info` and then the home page's `statbotics-release` meta to name the commit, and
+fails when one does not (§1, "The checks inside make ship"). It reports and does not
 roll back; a failure is answered by a fix-forward ship.
 
 **Never add:**
@@ -938,9 +997,15 @@ The tools this folder gives them:
 
 - `make site-route-show` (step 1) prints where the site's address points.
 - `./deploy.sh proxy` (step 2) uploads the proxy Worker's script once, its map
-  naming only `api-statbotics.popcornpenguins.com`, and changes nothing else.
+  naming only `api-statbotics.popcornpenguins.com`, sets again the log export the
+  upload resets (`proxy_logs.py`), and changes nothing else.
 - `./deploy.sh blobs-retire` (step 8) deletes, in each zone, the blob address's
-  Worker routes, its DNS records and the account's `statbotics-blob-proxy`.
+  Worker routes, its DNS records and the account's `statbotics-blob-proxy`, then
+  makes the pipeline's bucket `statbotics-staging-site` private: public access
+  prevention enforced and every `allUsers` or `allAuthenticatedUsers` binding
+  removed (owner, Wed 12-16: the bucket stays publicly readable until the blob
+  addresses, its last readers without credentials, are gone). A refused
+  Cloudflare call stops the step before the bucket changes.
 - `make unversioned-delete` (step 9) deletes the unversioned copies from
   Google's storage by the list of paths in `manifest.json`, never by a pattern
   (`DRY_RUN=1` counts and deletes nothing).

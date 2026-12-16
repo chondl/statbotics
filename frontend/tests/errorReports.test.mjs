@@ -60,6 +60,7 @@ function pageLoad({
   dsn = DSN,
   page = "/team/254",
   lib = Sentry,
+  userAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
 } = {}) {
   const envelopes = [];
   const global = {};
@@ -84,6 +85,7 @@ function pageLoad({
     global,
     page: () => page,
     listen: (type, fn) => (listeners[type] ??= []).push(fn),
+    userAgent: () => userAgent,
     transport,
   });
   async function events() {
@@ -91,7 +93,25 @@ function pageLoad({
     await Sentry.close(2000);
     return envelopes.filter((e) => e.type === "event").map((e) => e.payload);
   }
-  return { reports, global, storage, clock, counts, events, fire };
+  // The log lines sent (each with its attributes as plain values), after events() has ended
+  // the client.
+  function logs() {
+    return envelopes
+      .filter((e) => e.type === "log")
+      .flatMap((e) => e.payload.items)
+      .map((l) => ({
+        level: l.level,
+        body: l.body,
+        attributes: Object.fromEntries(
+          Object.entries(l.attributes)
+            .filter(([k]) => !k.startsWith("sentry."))
+            .map(([k, v]) => [k, v.value])
+        ),
+      }));
+  }
+  // How many log lines have reached the transport so far, without ending the client.
+  const sentLogs = () => envelopes.filter((e) => e.type === "log").flatMap((e) => e.payload.items).length;
+  return { reports, global, storage, clock, counts, events, logs, sentLogs, fire };
 }
 
 const FIRST_STEP = "First step: open the page; run `make check-prepared`.";
@@ -117,20 +137,93 @@ test("an uncaught error and a status line each make one report, with the path an
     lines.map((e) => [e.message, e.level, e.tags, e.fingerprint]),
     [
       [
-        `Page could not load its data: team/254 answered 404\n${FIRST_STEP}`,
+        `Page could not load its data: team/… answered 404\n${FIRST_STEP}`,
         "error",
         { part: "pages", kind: "status-line", subject: "team/254", status: "404", page: "/team/254" },
-        ["status-line", "team/254", "404"],
+        ["status-line", "team/…", "404"],
       ],
       [
-        `Page could not load its data: event/2027aaa got no answer\n${FIRST_STEP}`,
+        `Page could not load its data: event/… got no answer\n${FIRST_STEP}`,
         "error",
         { part: "pages", kind: "status-line", subject: "event/2027aaa", status: "network", page: "/team/254" },
-        ["status-line", "event/2027aaa", "network"],
+        ["status-line", "event/…", "network"],
       ],
     ]
   );
   for (const e of events) assert.equal(e.release, RELEASE);
+});
+
+test("status lines of one kind of file and one answer share an issue; each file is still sent once a day", async () => {
+  // The issue hygiene design: one cause is one issue. A crawler holding an old index fails
+  // on many event files at once; each was an issue of its own before.
+  const storage = memoryStorage();
+  const p = pageLoad({ storage });
+  await p.reports.start();
+  p.reports.reportStatusLine("event/2026laman", 404);
+  p.reports.reportStatusLine("event/2026cthar", 404);
+  p.reports.reportStatusLine("event/2026laman", 404);
+  p.reports.reportStatusLine("event/2026laman", null);
+  p.reports.reportStatusLine("teams/all", 404);
+  p.reports.reportStatusLine("manifest", 404);
+  const events = await p.events();
+  assert.deepEqual(
+    events.map((e) => [e.tags.subject, e.fingerprint, e.message.split("\n")[0]]),
+    [
+      ["event/2026laman", ["status-line", "event/…", "404"], "Page could not load its data: event/… answered 404"],
+      ["event/2026cthar", ["status-line", "event/…", "404"], "Page could not load its data: event/… answered 404"],
+      ["event/2026laman", ["status-line", "event/…", "network"], "Page could not load its data: event/… got no answer"],
+      ["teams/all", ["status-line", "teams/…", "404"], "Page could not load its data: teams/… answered 404"],
+      ["manifest", ["status-line", "manifest", "404"], "Page could not load its data: manifest answered 404"],
+    ]
+  );
+});
+
+test("a crawler's page sends nothing: Sentry's crawler filter cannot see one, the collector sending no header", async () => {
+  // Status lines from a crawler's renderer reading through an index days old (Boydton VA,
+  // Tue 12-15) are no visitor's: the collector does not start for a crawler's user agent.
+  for (const ua of [
+    "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/131.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+    "Mozilla/5.0 (compatible; YandexBot/3.0; +http://yandex.com/bots)",
+  ]) {
+    const p = pageLoad({ userAgent: ua });
+    p.global.__statbotics_errors = [new Error("kept")];
+    p.reports.reportStatusLine("event/2026laman", 404);
+    await p.reports.start();
+    p.reports.reportStatusLine("event/2026cthar", 404);
+    assert.equal((await p.events()).length, 0, ua);
+    assert.equal(p.counts.loads, 0, "Sentry's library is not even loaded");
+  }
+  // A browser whose user agent merely contains "bot" inside a word is not a crawler, nor is a
+  // headless browser that names no crawler (the page suite's own).
+  for (const ua of [
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; Robotics) Chrome/131.0 Mobile",
+    // A phone of the brand CUBOT, whose name ends in "bot" (review of feedback release 3).
+    "Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0 Safari/537.36",
+  ]) {
+    const p = pageLoad({ userAgent: ua });
+    await p.reports.start();
+    p.reports.reportStatusLine("event/2026laman", 404);
+    assert.equal((await p.events()).length, 1, ua);
+  }
+});
+
+test("an error event's Error carries the event's file, line and column", async () => {
+  // 'Error: undefined' on /team/8280/2027 (Tue 12-15) arrived with no stack: the error event's
+  // own file and line now say which script threw it (an extension's, or the site's).
+  const p = pageLoad();
+  p.global.__statbotics_errors = [
+    ["error", { error: new Error("undefined"), message: "Uncaught Error: undefined",
+      filename: "chrome-extension://abcdef/content.js?v=1", lineno: 12, colno: 7 }],
+  ];
+  await p.reports.start();
+  const [event] = await p.events();
+  assert.equal(event.exception.values[0].value, "undefined");
+  assert.deepEqual(event.tags, {
+    part: "pages", kind: "uncaught-error", page: "/team/254", event: "error",
+    file: "chrome-extension://abcdef/content.js", line: "12", column: "7",
+  });
 });
 
 test("a status line is titled by its message: no stack trace is attached to it", async () => {
@@ -145,7 +238,7 @@ test("a status line is titled by its message: no stack trace is attached to it",
   const [line, reason] = await p.events();
   assert.equal(line.exception, undefined);
   assert.equal(line.logentry, undefined);
-  assert.equal(line.message.split("\n")[0], "Page could not load its data: event/2018casj answered 404");
+  assert.equal(line.message.split("\n")[0], "Page could not load its data: event/… answered 404");
   // An uncaught value with no stack of its own is a message titled by what arrived, with no
   // stack trace from the collector either.
   assert.equal(reason.exception, undefined);
@@ -191,7 +284,7 @@ test("the page is sent with its query string and without its fragment; the finge
     events.map((e) => e.tags.page),
     ["/teams?year=2026&state=CA", "/teams?year=2026&state=CA"]
   );
-  assert.deepEqual(events[0].fingerprint, ["status-line", "teams/all", "404"]);
+  assert.deepEqual(events[0].fingerprint, ["status-line", "teams/…", "404"]);
   assert.doesNotMatch(JSON.stringify(events), /#top/);
 });
 
@@ -329,7 +422,7 @@ test("an error with no prototype kept before the start loses none of the reports
   const events = await p.events();
   const messages = events.map((e) => e.message?.split("\n")[0] ?? e.exception?.values?.[0]?.value);
   assert.ok(messages.includes("the one after"), JSON.stringify(messages));
-  assert.ok(messages.includes("Page could not load its data: team/254 answered 404"), JSON.stringify(messages));
+  assert.ok(messages.includes("Page could not load its data: team/… answered 404"), JSON.stringify(messages));
 });
 
 test("the keeper script is at most 400 bytes", () => {
@@ -370,7 +463,7 @@ test("a status line carries the address asked for, the index's cycle and age, ho
   // A live copy: an address and no index.
   p.reports.reportStatusLine("home/live", 500, { address: "home/live.bin", index: null, retried: false });
   const [stale, fixed] = await p.events();
-  assert.equal(stale.message.split("\n")[0], "Page could not load its data: event/2026laman answered 404");
+  assert.equal(stale.message.split("\n")[0], "Page could not load its data: event/… answered 404");
   assert.deepEqual(stale.tags, {
     part: "pages",
     kind: "status-line",
@@ -383,8 +476,9 @@ test("a status line carries the address asked for, the index's cycle and age, ho
     index_from: "fresh-address",
     retried: "yes",
   });
-  // One missing file stays one issue, whatever was asked.
-  assert.deepEqual(stale.fingerprint, ["status-line", "event/2026laman", "404"]);
+  // One kind of file and one answer is one issue, whatever file or page (the subject tag
+  // names the file).
+  assert.deepEqual(stale.fingerprint, ["status-line", "event/…", "404"]);
   assert.deepEqual(fixed.tags, {
     part: "pages",
     kind: "status-line",
@@ -446,7 +540,7 @@ test("what arrived that is not an Error is titled by its kind, with one fingerpr
   // A real Error, by either event, keeps being sent as the Error.
   const err = new TypeError("real");
   assert.deepEqual(uncaughtOf(["unhandledrejection", { reason: err }]), { error: err });
-  assert.deepEqual(uncaughtOf(["error", { error: err, message: "Uncaught TypeError: real" }]), { error: err });
+  assert.deepEqual(uncaughtOf(["error", { error: err, message: "Uncaught TypeError: real" }]), { error: err, tags: { event: "error" } });
   assert.deepEqual(uncaughtOf(err), { error: err });
 });
 
@@ -547,7 +641,7 @@ test("unreadable values kept before the start lose none of the reports after the
   const events = await p.events();
   const titles = events.map((e) => e.message?.split("\n")[0] ?? e.exception?.values?.[0]?.value);
   assert.deepEqual(titles.sort(), [
-    "Page could not load its data: team/254 answered 404",
+    "Page could not load its data: team/… answered 404",
     "Uncaught value that could not be read (error)",
     "Uncaught value that could not be read (unhandledrejection)",
     "Uncaught value that could not be read (unknown)",
@@ -571,11 +665,15 @@ test("a report whose making throws is replaced by one naming its kind, and the r
   const sent = events.map((e) => [e.message.split("\n")[0], e.tags.kind, e.fingerprint]);
   assert.deepEqual(sent, [
     ["Report that could not be sent: uncaught-error", "unsendable", ["report", "unsendable", "uncaught-error"]],
-    ["Page could not load its data: team/254 answered 404", "status-line", ["status-line", "team/254", "404"]],
+    ["Page could not load its data: team/… answered 404", "status-line", ["status-line", "team/…", "404"]],
   ]);
 });
 
-test("a read recovered through a fresh index is one warning issue, with the stale index's age and the addresses", async () => {
+// The two leading indicators of the pages (the issue hygiene design, "Notes from pages"): a
+// stale index the visitor did not see and a browser store that stopped answering are no
+// failure, so each is a log line at level warn, like the server's notes: no issue, no mail,
+// nothing in `make sentry-open`, and counted in the log lines.
+test("a read recovered through a fresh index is one warning log line, no issue, with the stale index's age and the addresses", async () => {
   const storage = memoryStorage();
   const p = pageLoad({ storage, clock: { t: Date.parse("2026-12-15T22:13:20Z") }, page: "/event/2026laman" });
   const recovered = {
@@ -588,21 +686,18 @@ test("a read recovered through a fresh index is one warning issue, with the stal
   p.reports.reportRecoveredRead(recovered); // kept until the start
   await p.reports.start();
   p.reports.reportRecoveredRead({ ...recovered, path: "event/2026casj" }); // the same issue: once a day
-  const [event, ...rest] = await p.events();
+  assert.deepEqual(await p.events(), []);
+  const [line, ...rest] = p.logs();
   assert.equal(rest.length, 0);
-  assert.equal(
-    event.message,
-    "Page read through a stale index: event/2026laman recovered\n" +
-      "First step: find what served an index older than its files (index_age, index_from); the visitor saw the data."
-  );
-  assert.equal(event.level, "warning");
-  assert.equal(event.exception, undefined);
-  assert.deepEqual(event.fingerprint, ["stale-index-recovered"]);
-  assert.deepEqual(event.tags, {
+  assert.equal(line.level, "warn");
+  assert.equal(line.body, "Page read through a stale index: event/2026laman recovered");
+  assert.deepEqual(line.attributes, {
     part: "pages",
     kind: "stale-index-recovered",
     subject: "event/2026laman",
     page: "/event/2026laman",
+    first_step:
+      "First step: find what served an index older than its files (index_age, index_from); the visitor saw the data.",
     index_from: "network",
     index_cycle: "2026-12-11T03:25:25.748406+00:00",
     index_age: "4 d 18 h",
@@ -612,26 +707,53 @@ test("a read recovered through a fresh index is one warning issue, with the stal
   });
 });
 
-test("a read past a browser store that did not answer is one warning issue, with the file and the wait", async () => {
+test("a read past a browser store that did not answer is one warning log line, no issue, with the file, the wait and how the read ended", async () => {
   const p = pageLoad({ storage: memoryStorage(), page: "/teams?year=2026" });
-  const silent = { path: "team_years/2026.limit=100.metric=epa", waitedMs: 2000 };
+  const silent = { path: "team_years/2026.limit=100.metric=epa", waitedMs: 2000, outcome: "data", read: "page" };
   p.reports.reportStoreSilent(silent); // kept until the start
   await p.reports.start();
   p.reports.reportStoreSilent({ ...silent, path: "team/254/2026" }); // the same issue: once a day
-  const [event, ...rest] = await p.events();
+  assert.deepEqual(await p.events(), []);
+  const [line, ...rest] = p.logs();
   assert.equal(rest.length, 0);
-  assert.equal(
-    event.message,
-    "Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa\n" +
-      "First step: the visitor saw the data, read from the network after 2 s; count these against the page loads."
-  );
-  assert.equal(event.level, "warning");
-  assert.deepEqual(event.fingerprint, ["store-silent"]);
-  assert.deepEqual(event.tags, {
+  assert.equal(line.level, "warn");
+  assert.equal(line.body, "Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa");
+  assert.deepEqual(line.attributes, {
     part: "pages",
     kind: "store-silent",
     subject: "team_years/2026.limit=100.metric=epa",
     page: "/teams?year=2026",
+    first_step:
+      "First step: the visitor saw the data, from the network; the store had not answered after 2 s. " +
+      "The count is of browsers a day, not of page loads: a growing count is more browsers whose store stops answering.",
     waited_ms: "2000",
+    outcome: "data",
+    read: "page",
   });
+});
+
+test("a read past a silent store whose network read failed says the visitor saw the status line", async () => {
+  const p = pageLoad({ storage: memoryStorage(), page: "/event/2026casj" });
+  await p.reports.start();
+  p.reports.reportStoreSilent({ path: "event/2026casj", waitedMs: 2000, outcome: "status-line", read: "intent" });
+  await p.events();
+  const [line] = p.logs();
+  assert.equal(line.body, "Page read past a browser store that did not answer: event/2026casj");
+  assert.equal(
+    line.attributes.first_step,
+    "First step: the network read failed too, so the visitor saw the status line (its own report names the file); " +
+      "the store had not answered after 2 s."
+  );
+  assert.equal(line.attributes.outcome, "status-line");
+  assert.equal(line.attributes.read, "intent");
+});
+
+test("a note is sent at once, not after the library's idle wait for more log lines", async () => {
+  // A visitor may leave within the library's 5 s: the collector flushes after each note.
+  const p = pageLoad({ storage: memoryStorage() });
+  await p.reports.start();
+  p.reports.reportStoreSilent({ path: "event/2026casj", waitedMs: 2000, outcome: "data", read: "page" });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(p.sentLogs(), 1);
+  await p.events();
 });

@@ -9,7 +9,10 @@
 //     newline-separated JSON: the envelope header, then one item header and payload per item;
 //   - the answer is 200 with a JSON body naming the event, and allows any origin (CORS), so a
 //     page on another address can send without credentials;
-//   - an OPTIONS preflight is answered 200 for POST.
+//   - an OPTIONS preflight is answered 200 for POST;
+//   - a log line arrives at the same endpoint as an item of type `log` whose payload is
+//     `{items: [{timestamp, level, body, attributes: {name: {value, type}}}]}` (the
+//     library 11's own envelope, read from its code Wed 2026-12-16).
 import { createServer } from "node:http";
 
 // 6245, beside the data (6247) and site (6248) fakes: 6246 is taken by another program in
@@ -49,9 +52,27 @@ export function startFakeSentry() {
         res.writeHead(404).end();
         return;
       }
-      for (const item of parseEnvelope(Buffer.concat(chunks).toString("utf8"))) {
-        if (item.type !== "event") continue;
-        const entry = { event: item.payload, cookie: req.headers.cookie ?? null };
+      // A log line (the collector's notes, `store-silent` and `stale-index-recovered`) is
+      // kept in the same list as an event-shaped entry: `type` "log", its `level` (warn),
+      // its body as `message` and its attributes, as plain values, as `tags`.
+      const entries = parseEnvelope(Buffer.concat(chunks).toString("utf8")).flatMap((item) =>
+        item.type === "event"
+          ? [item.payload]
+          : item.type === "log"
+            ? item.payload.items.map((l) => ({
+                type: "log",
+                level: l.level,
+                message: l.body,
+                tags: Object.fromEntries(
+                  Object.entries(l.attributes)
+                    .filter(([k]) => !k.startsWith("sentry."))
+                    .map(([k, v]) => [k, v.value])
+                ),
+              }))
+            : []
+      );
+      for (const payload of entries) {
+        const entry = { event: payload, cookie: req.headers.cookie ?? null };
         events.push(entry);
         for (const w of waiters.filter((w) => w.match(entry.event))) {
           waiters.splice(waiters.indexOf(w), 1);

@@ -8,6 +8,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 
 import { CONTENT_DRAWN_LIMIT_MS } from "../../src/api/core/contentDrawn.ts";
+import { STORE_SILENT_MS } from "../../src/api/core/store.ts";
 import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
 import {
   DATA_ORIGIN,
@@ -634,8 +635,10 @@ test("a second load whose browser store does not answer draws from the network, 
   // The blank second load (Tue 12-15 18:20 PT): a settled Teams list stored by the first
   // load, so the head script sends nothing and the page asks the store first. Another tab of
   // the site holds a write on the store, which therefore does not answer. What only a real
-  // browser shows: IndexedDB's own locking between two documents, and the page drawn (not
-  // left blank with no request) once the store wait has passed.
+  // browser shows: IndexedDB's own locking between two documents, the page drawn from the
+  // network once the store's head start has passed (not left blank with no request), and the
+  // store-silent report once the page's own time passes STORE_SILENT_MS (the test moves it;
+  // no real wait).
   S.data.use("A");
   const pg = await S.open();
   const path = "/teams?year=2024";
@@ -664,14 +667,23 @@ test("a second load whose browser store does not answer draws from the network, 
     );
     const mark = S.sentry.mark();
     report = S.sentry.received((e) => e.tags?.kind === "store-silent", LIMIT_MS + 15000, mark);
-    // load() waits for content drawn: without the store wait it timed out, nothing drawn.
+    // load() waits for content drawn: before the store had a bound it timed out, nothing drawn.
     const c = await pg.load(path, { how: "reload" });
     // Read through the index (the versioned file may come from the browser's own cache).
     assert.ok(listed(c.before).includes("manifest"), JSON.stringify(c.before));
     assert.ok((await pg.page.locator("table tbody tr").count()) > 0, "the table is drawn");
+    // The page's time is moved past STORE_SILENT_MS, then runs on.
+    const pageNow = await pg.page.evaluate(() => Date.now());
+    await pg.context.clock.pauseAt(pageNow + 500);
+    await pg.context.clock.runFor(STORE_SILENT_MS);
+    await pg.context.clock.resume();
     const { event } = await report;
     assert.equal(event.tags.subject, "team_years/2024.limit=100.metric=epa");
-    assert.equal(event.level, "warning");
+    assert.equal(event.tags.outcome, "data");
+    assert.equal(event.tags.read, "page");
+    // A note: a log line, no issue.
+    assert.equal(event.type, "log");
+    assert.equal(event.level, "warn");
   } finally {
     if (holder) await holder.evaluate(() => (window.__letGo = true)).catch(() => {});
     await report?.catch(() => {});
@@ -771,7 +783,7 @@ test("a missing file's status line reaches the fake Sentry with its path", async
     // trace and was titled by its top function, `send`).
     assert.equal(event.exception, undefined);
     assert.equal(event.logentry, undefined);
-    assert.equal(event.message.split("\n")[0], `Page could not load its data: ${path} answered 404`);
+    assert.equal(event.message.split("\n")[0], "Page could not load its data: team/… answered 404");
     assert.equal(event.level, "error");
     // The index's age is read off the page's clock, which runs on from T0.
     assert.match(event.tags.index_age ?? "", /^\d+ min$/);
@@ -789,7 +801,7 @@ test("a missing file's status line reaches the fake Sentry with its path", async
       retried: "no",
     });
     assert.doesNotMatch(JSON.stringify(event), /#top/);
-    assert.deepEqual(event.fingerprint, ["status-line", path, "404"]);
+    assert.deepEqual(event.fingerprint, ["status-line", "team/…", "404"]);
     assert.equal(event.release, SITE_RELEASE);
     assert.equal(cookie, null);
     assert.equal(event.user, undefined);
@@ -908,18 +920,19 @@ test("a page given an old copy of the index reads the file the index at a fresh 
     assert.ok(texts.some((x) => x.includes(MARK.B)), "the current version is on screen");
     assert.doesNotMatch(await pg.page.innerText("body"), /Could not load/);
     await started;
-    // A sentinel error after the collector started: once it arrives, every earlier report
-    // has arrived too.
+    // The note, then a sentinel error after the collector started: once the sentinel
+    // arrives, every earlier report has arrived too.
+    await S.sentry.received((e) => e.tags?.kind === "stale-index-recovered", LIMIT_MS, mark);
     await pg.page.evaluate(() => setTimeout(() => Promise.reject(new Error("sentinel"))));
     await S.sentry.received((e) => JSON.stringify(e.exception ?? "").includes("sentinel"), LIMIT_MS);
     const others = S.sentry
       .since(mark)
       .filter((r) => !JSON.stringify(r.event.exception ?? "").includes("sentinel"));
-    // No status line, and one warning saying the page was read through a stale index
-    // (re-review finding 2), so a fault that hands browsers an old index is heard.
+    // No status line, and one note (a log line, no issue) saying the page was read through
+    // a stale index (re-review finding 2), so a fault that hands browsers an old index is heard.
     assert.deepEqual(
-      others.map((r) => [r.event.message?.split("\n")[0], r.event.level, r.event.tags?.kind, r.event.tags?.index_from]),
-      [[`Page read through a stale index: ${ev} recovered`, "warning", "stale-index-recovered", "network"]],
+      others.map((r) => [r.event.type, r.event.message, r.event.level, r.event.tags?.kind, r.event.tags?.index_from]),
+      [["log", `Page read through a stale index: ${ev} recovered`, "warn", "stale-index-recovered", "network"]],
       "reports"
     );
   } finally {

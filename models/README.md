@@ -12,18 +12,20 @@ poetry install
 ## Get the data
 
 Statbotics has no relational database (retired 2026-07-27). The entity tables
-are Parquet files in the public GCS bucket, one directory per season. Pull down
+are Parquet files in the mirror's GCS bucket, one directory per season, read here
+as a member of the Google Cloud project `statbotics-staging` (the bucket is publicly
+readable until the mirror's old blob addresses are retired, and private from then). Pull down
 the two tables this runner needs, resolving the content-hashed keys through the
 manifest:
 
 ```bash
-BUCKET=https://storage.googleapis.com/statbotics-staging-site
-curl -s --compressed $BUCKET/manifest.json -o manifest.json
+BUCKET=gs://statbotics-staging-site
+gcloud storage cat $BUCKET/manifest.json --project statbotics-staging | gunzip > manifest.json
 for YEAR in $(seq 2002 2026); do
   for TABLE in matches year; do
     KEY=$(python3 -c "import json,sys; m=json.load(open('manifest.json'))['blobs']; print(m.get('parquet/$YEAR/$TABLE.parquet',''))")
     [ -n "$KEY" ] || continue
-    mkdir -p parquet/$YEAR && curl -s -o parquet/$YEAR/$TABLE.parquet "$BUCKET/$KEY"
+    mkdir -p parquet/$YEAR && gcloud storage cp "$BUCKET/$KEY" parquet/$YEAR/$TABLE.parquet --project statbotics-staging
   done
 done
 ```

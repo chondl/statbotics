@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, HTTPException
 
 from src.api.query import (
     ascending_query,
@@ -20,10 +20,6 @@ from src.api.query import (
 from src.db.models import TeamEvent
 from src.api.backend import get_team_event, get_team_events
 from src.utils.alru_cache import alru_cache
-from src.utils.decorators import (
-    async_fail_gracefully_plural,
-    async_fail_gracefully_singular,
-)
 
 router = APIRouter()
 
@@ -84,13 +80,12 @@ async def get_team_events_cached(
     summary="Query a single team event",
     description="Returns a single Team Event object. Requires a team number and event key, e.g. `5511` and `2019ncwak`.",
 )
-@async_fail_gracefully_singular
-async def read_team_event(response: Response, team: int, event: str) -> Dict[str, Any]:
+async def read_team_event(team: int, event: str) -> Dict[str, Any]:
     team_event_obj: Optional[TeamEvent] = await get_team_event_cached(
         team=team, event=event
     )
     if team_event_obj is None:
-        raise Exception("Team Event not found")
+        raise HTTPException(status_code=404, detail=f"Team event {team} {event} not found")
 
     return team_event_obj.to_dict()
 
@@ -100,9 +95,7 @@ async def read_team_event(response: Response, team: int, event: str) -> Dict[str
     summary="Query multiple team events",
     description="Returns up to 1000 team events at a time. Specify limit and offset to page through results.",
 )
-@async_fail_gracefully_plural
 async def read_team_events(
-    response: Response,
     team: Optional[int] = team_query,
     year: Optional[int] = year_query,
     event: Optional[str] = event_query,

@@ -83,27 +83,52 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 - **Work a pre-deploy checklist every time.** Create the checklist from
   DEPLOY.md §2 as todos and complete each item, recording evidence, before
   calling a deploy finished.
+- **`ship: failed (<step>)` is a real problem with the release; treat it so.**
+  The verifying steps (`archive-check`, `ship-check`, `check-prepared`,
+  `failure-check`) wait, bounded, for what a healthy release takes time to show
+  (a new server instance's slow first answers, the new build reaching the home
+  page) and retry a slow or refused read, so a passing slowness does not fail
+  them; a missing file, a commit not served or a newly recorded failure does.
+  Read the step's lines in the ship log and fix the cause; do not run the check
+  again until it passes. The bounds and their evidence are in DEPLOY.md §1, "The
+  checks inside make ship".
 
 ### Checking that the mirror runs well
 
-When asked whether the system is running smoothly, read, from
-`docs/superpowers/rig/deploy`: the failure check (`make failure-check`) and
-`/info` (`make info`); Sentry's recent issues (`make sentry-recent MIN=1440`);
-the run lines (`make runs`, `make sentry-recent-logs MIN=1440`); the API
-latency lines (`make api-latency`: the API's latency table, slow-request and
-loop-stall lines); and the leading-indicator notes `run-slow`, `memory-high`,
-`store-retrying` and `collection-backlog` (in `/info`'s failure record and in
-the run lines) and `api-slow` (in `/info`'s failure record, source `api`). Read too the
-data note `health-check-noted` (an event a health check names, such as one
-some of whose TBA match times the season's order did not keep: the check
-`match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
-the count) and any `health-check-failed`, whose `HEALTH FAIL` line names the
-check (`match_order` among them). For
-each note that stands, find its cause and fix it, or propose the change needed
-before it becomes a failure. By the owner's decision the notes send no mail,
-so this check is how they are heard. A test (`backend/tests/test_documents.py`)
-keeps this paragraph naming the five leading-indicator notes, the data note,
-the check `match_order` and the commands.
+When asked whether the system is running smoothly, read these, all from
+`docs/superpowers/rig/deploy`:
+
+- the failure check (`make failure-check`) and `/info` (`make info`);
+- Sentry's unresolved issues (`make sentry-open`). Each is something wrong
+  now: fix it, or resolve it in Sentry with a comment saying why (in the
+  release that fixed it, where one did), so the list is empty when the mirror
+  is healthy; name an owner for any left open
+  ([the issue hygiene design](docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md));
+- the run lines (`make runs`, `make sentry-recent-logs MIN=1440`);
+- the API latency lines (`make api-latency`): each route family's latency, its
+  4xx share (client errors, which send nothing to Sentry) and its 5xx share
+  (server errors, each of which is a Sentry issue per route pattern and
+  cause), and the slow-request and loop-stall lines;
+- the leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
+  `collection-backlog` (in `/info`'s failure record and in the run lines) and
+  `api-slow` (in `/info`'s failure record, source `api`);
+- the pages' notes `store-silent` (a page read past a visitor's browser store that
+  did not answer) and `stale-index-recovered` (a page read through an index older
+  than its files, recovered), log lines of the pages project, never issues (in
+  `make sentry-recent-logs`; each is at most one a browser a day, so a count that
+  grows from day to day is the thing to chase);
+- the data note `health-check-noted` (an event a health check names, such as
+  one some of whose TBA match times the season's order did not keep: the check
+  `match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
+  the count) and any `health-check-failed`, whose `HEALTH FAIL` line names the
+  check (`match_order` among them).
+
+For each note that stands, find its cause and fix it, or propose the change
+needed before it becomes a failure. By the owner's decision the notes send no
+mail, so this check is how they are heard. A test
+(`backend/tests/test_documents.py`) keeps this paragraph naming the five
+leading-indicator notes, the pages' two notes, the data note, the check
+`match_order` and the commands.
 
 ## Tenet: pages read only static files
 
@@ -125,15 +150,20 @@ starts from it.
 - The public API is not a page and is outside the rule; it stays on the
   mirror's server, which also runs the rebuild.
 
-Outside the mirror, a page reaches only Sentry and The Blue Alliance:
+Outside the mirror, a page reaches only Sentry, The Blue Alliance (with the image host it
+names) and, on the match page, YouTube's player (the player added by the owner on Wed
+2026-12-16, with no change for a visitor):
 
-> **A page may send error reports to Sentry, and may fetch a team's robot photo from The
-> Blue Alliance and the image host it names. It sends nothing else to any outside
-> service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
-> sends error reports; it reads no data from Sentry, and before the page's content is drawn
-> it does nothing but keep an error for later. The robot photo helper (`frontend/src/utils.tsx`)
-> is the only code that reads from The Blue Alliance. A frontend test
-> (`frontend/tests/guards.test.mjs`) keeps each the only one.
+> **A page may send error reports to Sentry, may fetch a team's robot photo from The
+> Blue Alliance and the image host it names, and the match page may show the match's video
+> in YouTube's embedded player. It sends nothing else to any outside service.** The page
+> collector (`frontend/src/api/errorReports.ts`) is the only code that sends error reports;
+> it reads no data from Sentry, and before the page's content is drawn it does nothing but
+> keep an error for later. The robot photo helper (`frontend/src/utils.tsx`) is the only
+> code that reads from The Blue Alliance. The match page's video
+> (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code that loads
+> YouTube's player, which loads its own scripts and the video from YouTube and Google. A
+> frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
 The guards: the declared list of prepared files
 (`backend/tests/data/prepared_files.json`, checked against real publishes by

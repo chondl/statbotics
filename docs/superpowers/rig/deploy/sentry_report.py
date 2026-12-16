@@ -16,7 +16,8 @@ that names the fault, not the title's words.
 `run` runs the command and passes its output through; when the command exits non-zero it
 sends one Sentry error titled `Deploy failed at NAME (release <12 hex>)` with the last 50
 lines, the values of the secret variables in SECRET_VARS replaced by `[removed]`, and the
-ship log's file name, and exits with the command's code. `workflow` is a failed GitHub
+ship log's file name, and exits with the command's code; when the command passes it resolves
+the step's open issue with SENTRY_AUTH_TOKEN, where that is set (resolve_passed_step). `workflow` is a failed GitHub
 workflow run: `Workflow failed: WORKFLOW`, with the run's address. A send that Sentry
 refuses, that fails or that times out prints `sentry: not sent: …`
 and never changes an exit code (F13.4: Sentry being down must not stop the mirror), except
@@ -25,6 +26,7 @@ empty DSN fails, naming the setting that holds it.
 """
 import argparse
 import collections
+import http.client
 import json
 import os
 import subprocess
@@ -35,6 +37,8 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 from typing import NamedTuple
+
+import sentry_setup
 
 CLIENT = "statbotics-rig/1"
 LAST_LINES = 50
@@ -70,9 +74,10 @@ def now_iso():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def event(title, release, tags, fingerprint, lines=None, first_step=None):
+def event(title, release, tags, fingerprint, lines=None, first_step=None, environment=None):
     """One Sentry error. Sentry titles an event with no exception by its message's first
-    line; `fingerprint` groups it, so a title can be reworded without opening a new issue."""
+    line; `fingerprint` groups it, so a title can be reworded without opening a new issue.
+    `environment` `test` marks a test report (the issue hygiene design)."""
     ev = {
         "event_id": uuid.uuid4().hex,
         "timestamp": now_iso(),
@@ -86,6 +91,8 @@ def event(title, release, tags, fingerprint, lines=None, first_step=None):
     }
     if lines is not None:
         ev["extra"] = {"lines": lines}
+    if environment is not None:
+        ev["environment"] = environment
     return ev
 
 
@@ -178,7 +185,37 @@ def workflow_failed(name, release, run, job):
                  [f"workflow failed: {name}"], first_step=f"First step: open the run {run}.")
 
 
-def run_command(args, step, ship_log, dsn, release, opener):
+def resolve_passed_step(step, environ, opener):
+    """A step that passed resolves its own open issue (`Deploy failed at STEP`), so the issue
+    list holds a deploy failure only until the step next passes (the issue hygiene design,
+    docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md); a later failure of the
+    step reopens it as a regression. It reads Sentry's interface with SENTRY_AUTH_TOKEN; a
+    missing token, or a Sentry that cannot be asked, is printed and changes no exit code
+    (F13.4). Prints nothing when the step has no open issue."""
+    if "SENTRY_AUTH_TOKEN" not in environ or not environ["SENTRY_AUTH_TOKEN"]:
+        print("sentry: a passed step's issue not looked at: SENTRY_AUTH_TOKEN is not set", flush=True)
+        return
+    settings = sentry_setup.read_settings(sentry_setup.SETTINGS)
+    org = settings["SENTRY_ORG"]
+    api = sentry_setup.Sentry(settings["SENTRY_HOST"], environ["SENTRY_AUTH_TOKEN"], opener)
+    try:
+        status, found = sentry_setup._issues(api, org, f"is:unresolved kind:step-failed subject:{step}")
+        if status != 200:
+            print(f"sentry: a passed step's issue not looked at: {sentry_setup.detail(status, found)}", flush=True)
+            return
+        for issue in found:
+            status, answer = api.call("PUT", f"organizations/{org}/issues/", sentry_setup.RESOLVED,
+                                      query={"id": issue["id"]})
+            if status in (200, 204):
+                print(f"sentry: resolved {issue['shortId']}: {step} passed", flush=True)
+            else:
+                print(f"sentry: {issue['shortId']} not resolved: {sentry_setup.detail(status, answer)}", flush=True)
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
+        # HTTPException: an answer cut short (IncompleteRead) or not HTTP at all.
+        print(f"sentry: a passed step's issue not looked at: {_reason(e)}", flush=True)
+
+
+def run_command(args, step, ship_log, dsn, release, opener, environ):
     last = collections.deque(maxlen=LAST_LINES)
     with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                           bufsize=1) as proc:
@@ -190,10 +227,12 @@ def run_command(args, step, ship_log, dsn, release, opener):
     if code != 0:
         lines = redact("\n".join(last))
         send_event(step_failed(step, release, os.path.basename(ship_log), lines), dsn, opener)
+    else:
+        resolve_passed_step(step, environ, opener)
     return code
 
 
-def main(argv=None, opener=urllib.request.urlopen):
+def main(argv=None, opener=urllib.request.urlopen, environ=os.environ):
     argv = list(sys.argv[1:] if argv is None else argv)
     command = []
     if "--" in argv:
@@ -222,7 +261,7 @@ def main(argv=None, opener=urllib.request.urlopen):
     if a.cmd == "run":
         if not command:
             sys.exit("sentry_report: run needs a command after --")
-        return run_command(command, a.step, a.log, dsn, a.release, opener)
+        return run_command(command, a.step, a.log, dsn, a.release, opener, environ)
     if a.cmd == "workflow":
         send_event(workflow_failed(a.name, a.release, a.run, a.job), dsn, opener)
     elif a.cmd == "test":
@@ -230,7 +269,7 @@ def main(argv=None, opener=urllib.request.urlopen):
         # every test report, whatever its release or mark.
         mark = f" {a.mark}" if a.mark else ""
         ev = event(f"Test report from the deploy rig (release {a.release[:12]}){mark}", a.release,
-                   {"part": "deploy", "kind": "test"}, ["rig test error"])
+                   {"part": "deploy", "kind": "test"}, ["rig test error"], environment="test")
         line = log_line(f"Test log line from the deploy rig (release {a.release[:12]}){mark}", a.release,
                         {"part": "deploy", "kind": "test"})
         sent = [send_event(ev, dsn, opener), send_envelope(log_envelope(line), dsn, opener)]

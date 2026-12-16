@@ -102,7 +102,10 @@ Where files are kept:
   `statbotics-staging-site`) and Cloudflare R2. The pipeline's own files (`manifest.json`, the
   snapshots, the tables, the TBA cache archives) stay in Google's storage while the pipeline
   runs in Google Cloud. Everything this work adds goes to R2, and so does anything it has
-  reason to move.
+  reason to move. Only the server and its jobs, as the project's service account, and the
+  operator read Google's bucket. It stays publicly readable until the old blob addresses,
+  which still answer from it, are retired (decommissioning step 8), and that step makes it
+  private, with public access prevention enforced (owner, Wed 2026-12-16).
 - **The site bucket** is the R2 bucket `statbotics-site`, publicly readable at the data
   address. **The private bucket** is a new R2 bucket, `statbotics-private`, with no public
   address; it holds the failure record, the evidence objects (kept copies of TBA answers the
@@ -339,7 +342,8 @@ Steps 5, 6 and 8 cannot be undone, and each comes after the step that shows noth
 it deletes.
 
 1. `make site-route-show` prints `statbotics.popcornpenguins.com/* -> statbotics-site`.
-2. `deploy.sh proxy` (F3.1: one checked upload of the `statbotics-proxy` script, nothing else).
+2. `deploy.sh proxy` (F3.1: one checked upload of the `statbotics-proxy` script, then the log
+   export the upload resets set again (F13.8), nothing else).
    Reading the script back shows a map with only `api-statbotics.popcornpenguins.com`; on Sat
    12-12 it also named the old service's `run.app` host. Reversible: Cloudflare keeps the
    earlier version.
@@ -357,9 +361,12 @@ it deletes.
    zero, as it was heading on Mon 12-14 (F3.7). If
    the count has risen, `wrangler tail statbotics-blob-proxy` shows who asks, and the owner
    decides whether to wait.
-8. `deploy.sh blobs-retire` (added by U8: checked calls, nothing else) deletes the two blob
+8. `deploy.sh blobs-retire` (added by U8: checked calls) deletes the two blob
    Workers, their routes and the DNS records `blobs-statbotics` in both zones. Both names then
-   stop resolving. They can be made again only from the git history.
+   stop resolving. They can be made again only from the git history. It then makes Google's
+   bucket private (public access prevention enforced, every `allUsers` or
+   `allAuthenticatedUsers` binding removed); a refused Cloudflare call stops it before that.
+   Reversible: the binding can be added back once prevention is turned off.
 9. `make unversioned-delete` (added by U8) prints how many paths the pipeline's index
    (`manifest.json`) lists, then deletes exactly those objects from Google's storage (F3.8). Recoverable for 7 days by the bucket's
    soft delete.
@@ -425,8 +432,7 @@ carry only source, kind, subject and times, and each source's last run's outcome
 file's path, an event key or a season year. The full error and its traceback go to Sentry,
 which only the owner's account can read, and to the server's own log. No key, token, request
 header, cookie or visitor network address goes to either; a request's path and query string
-do, and the proxy Worker's exported log lines carry the visitor's user agent, `accept`
-headers and place (F13.3).
+do (F13.3).
 
 **TBA's answers.** Whether an answer from TBA is a note or a failure depends on what it says;
 [F2](#f2-tbas-answers-are-read-for-what-they-say-p7) gives the rule.
@@ -463,12 +469,9 @@ requirements below are shaped by that.
   is removed wherever it appears, a query string included, and so is an R2 storage address's
   host and query string (which could only be a request signature) and a Google storage
   address's query string (a resumable upload's `upload_id` or a signature, each standing for
-  authorisation to that object). The proxy Worker's log
-  lines, which Cloudflare's own export sends (F13.8), also carry the visitor's user agent,
-  the `accept`, `accept-encoding` and `accept-language` request headers, and the city,
-  region, country and time zone Cloudflare places the visitor in, with its data centre: none
-  is a secret or a network address, and they tell which clients and places a fault meets
-  (owner, Tue 2026-12-15). A test's failing fake
+  authorisation to that object). The proxy Worker's exception lines, which Cloudflare's own
+  export sends (F13.8), carry the exception's message and the Worker's name, version and
+  data centre, and no request header, address or place. A test's failing fake
   raises an error that holds a Cloudflare R2 host and the TBA key, and neither reaches
   Sentry, the failure check's answer or `/info`.
 - **F13.4** **Ships.** A step or check of `make ship` that fails goes to Sentry with the
@@ -498,16 +501,22 @@ requirements below are shaped by that.
   A report is a request from a page to a third party, as is a team's robot photo, which the
   team and match pages fetch from The Blue Alliance (`/team/frc{n}/media/{year}`, with The
   Blue Alliance's public key written in `frontend/src/constants.tsx`) and then load from the
-  image host the answer names. So the tenet "pages read only static files" gains this
-  exception, exactly:
+  image host the answer names. So is the match page's video, which it shows in YouTube's
+  embedded player (`https://www.youtube.com/embed/{id}`), and the player loads its own scripts
+  and the video from YouTube and Google (owner, Wed 2026-12-16: the player stays, with no
+  change for a visitor). So the tenet "pages read only static files" gains this exception,
+  exactly:
 
-  > **A page may send error reports to Sentry, and may fetch a team's robot photo from The
-  > Blue Alliance and the image host it names. It sends nothing else to any outside
-  > service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
-  > sends error reports; it reads no data from Sentry, and before the page's content is drawn
-  > it does nothing but keep an error for later. The robot photo helper (`frontend/src/utils.tsx`)
-  > is the only code that reads from The Blue Alliance. A frontend test
-  > (`frontend/tests/guards.test.mjs`) keeps each the only one.
+  > **A page may send error reports to Sentry, may fetch a team's robot photo from The
+  > Blue Alliance and the image host it names, and the match page may show the match's video
+  > in YouTube's embedded player. It sends nothing else to any outside service.** The page
+  > collector (`frontend/src/api/errorReports.ts`) is the only code that sends error reports;
+  > it reads no data from Sentry, and before the page's content is drawn it does nothing but
+  > keep an error for later. The robot photo helper (`frontend/src/utils.tsx`) is the only
+  > code that reads from The Blue Alliance. The match page's video
+  > (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code that loads
+  > YouTube's player, which loads its own scripts and the video from YouTube and Google. A
+  > frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
   Ad blockers commonly block Sentry's address, and the usual way round them is a Worker of
   one's own, which the tenet forbids. So reports arrive from some visitors, not all. That is
@@ -518,8 +527,11 @@ requirements below are shaped by that.
   one is public by nature.
 - **F13.8** **The API's proxy Worker.** An exception in `statbotics-proxy` reaches Sentry
   through Cloudflare's own export of Worker logs, turned on by `make proxy-logs-export`
-  (`proxy_logs.py`), which changes nothing else of the Worker. Its lines carry what F13.3
-  lists for them, query strings included.
+  (`proxy_logs.py`), which changes nothing else of the Worker. Only exceptions are exported:
+  the Worker's invocation logs, one line per request, are off, as the API's own lines send
+  no line per request (F13.12), and both sampling rates are 1 so that no exception is
+  dropped. Its lines carry what F13.3 lists for them. An upload of the Worker's script
+  resets the export, so `deploy.sh` sets it again after each upload.
 - **F13.9** **GitHub workflows.** The repository has two: the weekly location workflow, which
   remakes the location tables every Monday and merges its own change, and upstream's lint
   check, which runs only for upstream's `master` and so never for the mirror's branch.
@@ -775,8 +787,8 @@ file still ends in data, the not-updated line or the status line (F6). When the 
 browser refuses its storage (private browsing, a full disk, site data blocked) or a prefetch
 fails, the page carries on without the speed-up. Raising would turn a browser's refusal into a
 broken page for data that can be read; reporting each to Sentry would spend the pages' report
-allowance on conditions the mirror cannot fix. So none is reported, and each is kept and
-tested where it happens:
+allowance on conditions the mirror cannot fix. So none is reported but a silent store (F15.3),
+and each is kept and tested where it happens:
 
 - **F15.1** A prefetch that fails, on the network (`makeReader.prefetch`) or before it
   (`makeStore.prefetchFile`), is dropped: the later read of the file asks again and ends in
@@ -785,7 +797,37 @@ tested where it happens:
   answers "unknown" (`makeReader.resolve`): the check reads the file itself.
 - **F15.3** A store that cannot be read (`makeStore.getRecord`) is read as empty: the page reads
   the network. The visitor loses the instant draw, and, when the data address also fails, the
-  stored copy (the status line instead of the not-updated line).
+  stored copy (the status line instead of the not-updated line). A store that is slow or never
+  answers (another tab of the site holding a write on it, a store slow to open) is raced by the
+  network, by the owner's decision of Tue 2026-12-15:
+  - A page read asks the store first. When the store has not answered within the head start
+    (`STORE_HEAD_START_MS`, 100 ms), the network read starts too, and the first usable answer
+    wins. A store that answers inside the head start causes no network request. The head
+    start covers a healthy store's read, measured in Chromium (cold and warm, unthrottled and
+    under a 4x and a 6x CPU throttle): a small file's record takes under 15 ms in every case,
+    the 3.4 MB record of a season's team list at most 74 ms unthrottled, at most 97 ms at 4x
+    and 97 ms at the 90th percentile at 6x. So a normal return visit sends no request a
+    stored copy answers, and a store that never answers costs a page 100 ms.
+  - The race changes when the network read starts, never which copy is current: a stored copy
+    is drawn only when the fresh-or-settled rule takes it as current, whenever it arrives. A
+    network answer the page uses is kept in the store as always; one that arrives after a
+    current stored copy was drawn is kept too, and is never drawn. A page draws once.
+  - The head starts of a page never add up: while one look at the store is past its head
+    start unanswered, every new look starts the network read at once (on the current-season
+    team page the peek of the season part pays the head start, and the reads after it do not).
+  - A network read that fails while the store has not answered waits for the store until
+    `STORE_SILENT_MS` (2 s), since a stored copy would answer it; then it ends in the status
+    line, which reports it (F13.6).
+  - A store that has not answered within `STORE_SILENT_MS` is a silent store. Each page read
+    past one is reported to Sentry as a note, a log line at level warn and no issue
+    (`store-silent`, at most one a day from each browser; [the issue hygiene
+    design](2026-12-16-sentry-issue-hygiene-design.md#notes-from-pages)), once the read has ended, saying how it ended:
+    the data from the network, or the status line. So a stuck store stays visible though the
+    visitor does not wait for it. The peek of the current-season team page and the idle set
+    are not page reads and report nothing.
+  - The idle set waits for the store up to `STORE_SILENT_MS` and loads nothing for a file
+    whose store has not answered by then: a slow store must not become a download of every
+    idle-set file. The page that needs the file reads it.
 - **F15.4** A store that refuses a write, at once or later (`makeStore.keep`; the later refusal
   is a console line), keeps no copy: the read's result is unchanged, and the next visit has no
   stored copy of that file.
@@ -973,7 +1015,7 @@ Five things come back to the owner only if something turns out other than expect
   public key for the robot photo and stays; a page's commit is public, as the repository is. The
   `/v3/data` routes are public today, and the failure check joins them. The failure record and
   the evidence objects are created in the private bucket, and the build archive moves there
-  out of Google's publicly readable bucket.
+  out of Google's bucket.
 - **Out of scope:** moving the pipeline's own files from Google's storage to R2; Cloudflare
   zone settings; the address the server uses to call itself, which passes through Cloudflare. **Not examined:** what the audit lists
   under "What was not examined".

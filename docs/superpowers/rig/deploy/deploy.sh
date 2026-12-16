@@ -57,7 +57,7 @@
 # Usage:
 #   Edit the CONFIG block (or export the vars), then:
 #     ./deploy.sh apis         # enable APIs
-#     ./deploy.sh bucket       # create public GCS bucket + CORS
+#     ./deploy.sh bucket       # create the GCS bucket, private when new; set CORS (an existing bucket's access is left as it is)
 #     ./deploy.sh secrets      # create Secret Manager entries + IAM
 #     ./deploy.sh images       # build the backend image
 #     ./deploy.sh backend      # deploy backend Cloud Run service
@@ -69,7 +69,8 @@
 #     ./deploy.sh all          # everything above, in order
 #   Decommissioning steps (DEPLOY.md, "The decommissioning"), run once each, never in `all`:
 #     ./deploy.sh proxy        # upload the proxy Worker's script alone, its map naming only the API's address
-#     ./deploy.sh blobs-retire # delete both zones' blob Workers, their routes and their DNS records
+#     ./deploy.sh blobs-retire # delete both zones' blob Workers, their routes and their DNS records,
+#                              #   then make the GCS bucket private (public access prevention enforced)
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -121,6 +122,8 @@ CF_ZONE_NAME="${CF_ZONE_NAME:-popcornpenguins.com}"
 LEGACY_CF_ZONE_NAME="${LEGACY_CF_ZONE_NAME:-iterativerefinement.com}"
 WORKER_NAME="${WORKER_NAME:-statbotics-proxy}"
 BLOB_WORKER_NAME="${BLOB_WORKER_NAME:-statbotics-blob-proxy}"
+# Sets the proxy Worker's log export (make proxy-logs-export), after each upload.
+PROXY_LOGS="${PROXY_LOGS:-$REPO_DIR/docs/superpowers/rig/deploy/proxy_logs.py}"
 
 # The R2 bucket of the site's prepared files (backend/src/google/site_store.py).
 # The account id and bucket name are plain settings; the S3 key pair comes
@@ -244,11 +247,16 @@ step_apis() {
     cloudscheduler.googleapis.com storage.googleapis.com compute.googleapis.com
 }
 
+# The pipeline's bucket. No page or client reads it (pages read R2); the server
+# and its jobs read it as the service account they run as (step: secrets), the
+# rig as the operator. A bucket this step creates is private from the start
+# (public access prevention enforced). An existing bucket's access is left as it
+# is: production's stays publicly readable while the old blob addresses still
+# answer from it, and `blobs-retire` makes it private once they are gone
+# (make_bucket_private, decommissioning step 8).
 step_bucket() {
   gc storage buckets create "gs://$BUCKET_NAME" \
-    --location="$REGION" --uniform-bucket-level-access 2>/dev/null || true
-  gc storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
-    --member=allUsers --role=roles/storage.objectViewer
+    --location="$REGION" --uniform-bucket-level-access --public-access-prevention 2>/dev/null || true
   # The legacy origin stays in CORS: tabs opened before the 301 cutover keep
   # fetching blobs with the old Origin until their next full page load.
   local cors; cors="$(mktemp)"
@@ -259,6 +267,27 @@ step_bucket() {
 EOF
   gc storage buckets update "gs://$BUCKET_NAME" --cors-file="$cors"
   rm -f "$cors"
+}
+
+# make_bucket_private — enforce public access prevention on the pipeline's
+# bucket, so no allUsers or allAuthenticatedUsers binding can take effect, and
+# remove every such binding (the one left from when pages read the bucket
+# directly). Run by `blobs-retire` after the blob addresses, the bucket's last
+# readers without credentials, are deleted.
+make_bucket_private() {
+  gc storage buckets update "gs://$BUCKET_NAME" --public-access-prevention
+  local member policy
+  policy="$(gc storage buckets get-iam-policy "gs://$BUCKET_NAME" --format=json)"
+  for member in allUsers allAuthenticatedUsers; do
+    while read -r role; do
+      [ -n "$role" ] || continue
+      gc storage buckets remove-iam-policy-binding "gs://$BUCKET_NAME" --member="$member" --role="$role"
+    done <<< "$(python3 -c 'import json, sys
+for b in json.load(sys.stdin)["bindings"]:
+    if sys.argv[1] in b["members"]:
+        print(b["role"])' "$member" <<< "$policy")"
+  done
+  echo "blobs-retire: bucket $BUCKET_NAME private (public access prevention enforced)"
 }
 
 # put_secret NAME VALUE — create the Secret Manager entry, or add a version.
@@ -412,6 +441,9 @@ EOF
     return 1
   fi
   rm -f "$worker"
+  # An upload resets the Worker's observability setting to none (seen Wed
+  # 12-16), which would stop its exceptions reaching Sentry: set it again.
+  python3 "$PROXY_LOGS" || return 1
 }
 
 # The PRIMARY zone's edge config for the API: its proxied placeholder AAAA
@@ -430,7 +462,8 @@ step_dns_pp() {
 }
 
 # Decommissioning step 2: one checked upload of the proxy Worker's script,
-# its map naming only the API's address, and nothing else.
+# its map naming only the API's address, then its log export set again (the
+# upload resets it), and nothing else.
 step_proxy() {
   local token account host
   token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
@@ -460,7 +493,9 @@ retire_blob_address() {
   echo "blobs-retire: Worker $BLOB_WORKER_NAME deleted in $zone_name's account"
 }
 
-# Decommissioning step 8 (requirements F3.7): both zones' blob addresses go.
+# Decommissioning step 8 (requirements F3.7): both zones' blob addresses go,
+# then the pipeline's bucket, which they were the last to read without
+# credentials, becomes private. A refused call stops the step before the bucket.
 step_blobs_retire() {
   local token account
   token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
@@ -469,6 +504,7 @@ step_blobs_retire() {
   token="$(require_env CLOUDFLARE_API_TOKEN)"
   account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
   retire_blob_address "$token" "$account" "$LEGACY_CF_ZONE_NAME" "$LEGACY_BLOB_DOMAIN"
+  make_bucket_private
 }
 
 # Legacy zone (iterativerefinement.com) edge config, cut over 2026-08-29:

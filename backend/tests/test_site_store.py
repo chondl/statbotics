@@ -135,6 +135,106 @@ class StubS3:
         return {}
 
 
+def _client_error(status, code):
+    from botocore.exceptions import ClientError
+
+    return ClientError(
+        {"Error": {"Code": code, "Message": "Reduce your concurrent request rate for the same object."},
+         "ResponseMetadata": {"HTTPStatusCode": status, "RetryAttempts": 0,
+                              "HTTPHeaders": {"cf-ray": "8f00aa11bb22cc33-SJC"}}},
+        "PutObject",
+    )
+
+
+class RefusingS3(StubS3):
+    """R2 refusing the first `refusals` writes with `status`, then taking them."""
+
+    def __init__(self, refusals, status=429):
+        super().__init__()
+        from botocore.exceptions import ClientError
+
+        self.exceptions.ClientError = ClientError
+        self.refusals, self.status = refusals, status
+
+    def put_object(self, **kw):
+        self.calls.append(("put", kw))
+        if self.refusals:
+            self.refusals -= 1
+            raise _client_error(self.status, "ServiceUnavailable")
+
+
+def _r2_mirror(monkeypatch, stub):
+    import boto3
+
+    set_r2_env(monkeypatch)
+    monkeypatch.setattr(boto3, "client", lambda service, **kw: stub)
+    monkeypatch.setattr(site_store, "_r2", None)
+    monkeypatch.setattr(site_store, "SAME_KEY_WAIT_S", 0)
+    waits = []
+    monkeypatch.setattr(site_store.time, "sleep", waits.append)
+    return waits
+
+
+def test_a_write_r2_refuses_for_the_same_key_is_written_again_after_a_wait(monkeypatch):
+    """R2 takes one write a second to a key and answers 429 sooner, which botocore does not
+    retry (Tue 12-15 12:59 PT: write-failed event/2026ncpem)."""
+    stub = RefusingS3(refusals=2)
+    waits = _r2_mirror(monkeypatch, stub)
+    site_store.mirror_put("v2/event/2026ncpem.096ca7ddd342", b"z", site_store.IMMUTABLE_CACHE)
+    assert len(stub.calls) == 3
+    assert waits == [0, 0]
+    monkeypatch.setattr(site_store, "_r2", None)
+
+
+def test_a_write_r2_refuses_counts_as_a_store_retry_in_the_run(monkeypatch):
+    """botocore does not retry a 429, so its own count (`RetryAttempts`) never sees these:
+    each write made again is counted as an R2 retry, toward the note `store-retrying`."""
+    from src.failures import figures
+
+    stub = RefusingS3(refusals=2)
+    _r2_mirror(monkeypatch, stub)
+    run = figures.open_store_figures()
+    try:
+        site_store.mirror_put("v2/event/2026ncpem.096ca7ddd342", b"z", site_store.IMMUTABLE_CACHE)
+    finally:
+        figures.close_store_figures(run)
+    assert run.as_attributes()["r2_retries"] == 2
+    monkeypatch.setattr(site_store, "_r2", None)
+
+
+def test_a_refused_write_names_its_attempts_and_cloudflares_request(monkeypatch, capsys):
+    """Why R2 refused a write no other writer was found for (Tue 12-15 12:59 PT, one
+    attempt, one instance, one run) is R2's to answer: the line keeps botocore's attempts
+    and the `cf-ray` Cloudflare traces a request by."""
+    stub = RefusingS3(refusals=1)
+    _r2_mirror(monkeypatch, stub)
+    site_store.mirror_put("v2/a.1", b"z", site_store.IMMUTABLE_CACHE)
+    out = capsys.readouterr().out
+    assert "R2 WRITE REFUSED for v2/a.1.bin" in out
+    assert "botocore_retries=0 cf-ray=8f00aa11bb22cc33-SJC" in out
+    monkeypatch.setattr(site_store, "_r2", None)
+
+
+def test_a_write_refused_at_every_try_fails(monkeypatch):
+    stub = RefusingS3(refusals=site_store.SAME_KEY_TRIES)
+    _r2_mirror(monkeypatch, stub)
+    with pytest.raises(site_store.MirrorWriteError, match="concurrent request rate"):
+        site_store.mirror_put("v2/a.1", b"z", site_store.IMMUTABLE_CACHE)
+    assert len(stub.calls) == site_store.SAME_KEY_TRIES
+    monkeypatch.setattr(site_store, "_r2", None)
+
+
+def test_another_refusal_is_not_written_again(monkeypatch):
+    # botocore has already retried a 5xx; a 403 is no passing fault.
+    for status in (403, 503):
+        stub = RefusingS3(refusals=1, status=status)
+        waits = _r2_mirror(monkeypatch, stub)
+        with pytest.raises(site_store.MirrorWriteError):
+            site_store.mirror_put("v2/a.1", b"z", site_store.IMMUTABLE_CACHE)
+        assert len(stub.calls) == 1 and waits == []
+    monkeypatch.setattr(site_store, "_r2", None)
+
+
 def test_r2_mode_calls_the_s3_api(monkeypatch):
     import boto3
 

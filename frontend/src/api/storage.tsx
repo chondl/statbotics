@@ -99,7 +99,8 @@ function getStore(): Store {
       currYear: CURR_YEAR,
       idle: afterIdle,
       timer: (fn, ms) => {
-        setTimeout(fn, ms);
+        const id = setTimeout(fn, ms);
+        return () => clearTimeout(id);
       },
       storeSilent: reportStoreSilent,
       readThrew: reportCaughtError,

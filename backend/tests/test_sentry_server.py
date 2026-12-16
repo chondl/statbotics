@@ -47,10 +47,10 @@ def test_the_eleventh_error_of_one_kind_in_a_day_from_a_route_is_a_sentry_log_li
     assert kinds == ["error"] * 10 + ["log"]
     main_exc = sentry_sent[0]["exception"]["values"][-1]
     assert main_exc["type"] == "LookupError"
-    # Titled by what failed, in plain words; grouped by the stack trace (no fingerprint).
+    # Titled by what failed, in plain words; one issue per route pattern and cause.
     assert main_exc["value"] == "API request failed: /boom — no such season"
     assert sentry_sent[0]["tags"] == {"part": "server", "subject": "/boom"}
-    assert "fingerprint" not in sentry_sent[0]
+    assert sentry_sent[0]["fingerprint"] == ["api-request", "/boom", "LookupError", "boom"]
     # The cap is per UTC day: the next day starts again.
     clock["at"] = T0 + timedelta(hours=2)
     client.get("/boom")
@@ -69,6 +69,24 @@ def test_the_cap_counts_each_distinct_error_on_its_own(clock, sentry_sent, monke
     raise_(KeyError("a"))
     raise_(KeyError("a"))
     raise_(ValueError("a"))
+    assert [e.get("type", "error") for e in sentry_sent] == ["error", "log", "error"]
+
+
+def test_the_cap_counts_each_route_apart_as_the_fingerprint_does(clock, sentry_sent, monkeypatch):
+    """Review of feedback release 3: the cap was keyed on type and top frame alone while
+    the issue is per route, so a route's errors could use up another route's cap and its
+    issue never open."""
+    monkeypatch.setenv("SENTRY_ERRORS_PER_DAY", "1")
+
+    def raise_(pattern):
+        try:
+            raise KeyError("a")
+        except KeyError as e:
+            sentry.route_error(e, title=f"API request failed: {pattern}", part="server", subject=pattern)
+
+    raise_("/v3/events")
+    raise_("/v3/events")
+    raise_("/v3/matches")
     assert [e.get("type", "error") for e in sentry_sent] == ["error", "log", "error"]
 
 
@@ -270,6 +288,8 @@ def test_the_test_entry_sends_one_error_and_one_log_line_titled_as_a_test_from_t
     assert event["message"] == "Test report from the server (release 000000000000)"
     assert event["tags"] == {"part": "server", "kind": "test"}
     assert event["fingerprint"] == ["server test error"]
+    # A test report is no fault of production: its own environment (the issue hygiene design).
+    assert event["environment"] == "test"
     assert line["type"] == "log"
     assert line["body"] == "Test log line from the server (release 000000000000)"
     assert line["attributes"] == {"part": "server", "kind": "test", "release": "0" * 40}

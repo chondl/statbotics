@@ -143,7 +143,7 @@ Never add a `/v3/site` route for a page to read.
   run: one index read, one record read and write, a listing of `v2/` (a
   call per 1,000) and of the R2 parts, one Google call per deleted file (32
   at a time) and one R2 call per 1,000.
-- **The pipeline's reads of its own objects are by generation** (`src/google/state_objects.py`): the snapshots, `manifest.json`, everything under `state/`, the TBA cache archives (`tba-cache/`) and `trailing/status.json`. The bucket is publicly readable, and Google's storage may serve a cached older copy of a public object for up to its `max-age` (default `public, max-age=3600`). So each read takes the live generation from a metadata call and downloads that generation (two store calls), and each write is `Cache-Control: no-store` (`state_objects.upload`; the snapshot's copy keeps its temporary object's header). A generation replaced between the two calls (another writer) is read again at the new live generation, three tries in all (`READ_TRIES`). Replaced at every try, an answer naming another generation, or a generation older than one this process wrote is `StaleRead`, recorded `read-failed`, never a use of the older bytes; a TBA cache archive that could not be read is read again at the next run (`cache.hydrate`), and nothing of it is persisted meanwhile. A check in `tests/conftest.py` fails any test that writes such an object without `no-store`; a new object of this kind goes under one of `state_objects.READ_BACK`.
+- **The pipeline's reads of its own objects are by generation** (`src/google/state_objects.py`): the snapshots, `manifest.json`, everything under `state/`, the TBA cache archives (`tba-cache/`) and `trailing/status.json`. Google's storage may serve a cached older copy of a publicly readable object for up to its `max-age` (default `public, max-age=3600`); the bucket is publicly readable until the old blob addresses are retired and private from then (decommissioning step 8, `deploy.sh blobs-retire`), and reads stay by generation either way so that no copy older than the live one is ever used. So each read takes the live generation from a metadata call and downloads that generation (two store calls), and each write is `Cache-Control: no-store` (`state_objects.upload`; the snapshot's copy keeps its temporary object's header). A generation replaced between the two calls (another writer) is read again at the new live generation, three tries in all (`READ_TRIES`). Replaced at every try, an answer naming another generation, or a generation older than one this process wrote is `StaleRead`, recorded `read-failed`, never a use of the older bytes; a TBA cache archive that could not be read is read again at the next run (`cache.hydrate`), and nothing of it is persisted meanwhile. A check in `tests/conftest.py` fails any test that writes such an object without `no-store`; a new object of this kind goes under one of `state_objects.READ_BACK`.
 - R2 is required in production: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are required settings
   (`src/settings.py`), and there is no mode in which the pipeline stops
@@ -775,10 +775,21 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   paths; each file is a log line. One run sends at most
   `SENTRY_ERRORS_PER_RUN` (20) Sentry errors; past it, log lines, and at the
   run's end one error saying how many were held back. An error no route catches goes through
-  `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
-  and top frame per process (the text is left out, so a varying text cannot
+  `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type,
+  top frame and subject (a route error's subject is its route pattern, as in its
+  fingerprint) per process (the text is left out, so a varying text cannot
   make every call new). A route error's event carries its request's path and
-  query string (`main.report_route_error` passes the address to `route_error`);
+  query string (`main.report_route_error` passes the address to `route_error`)
+  and the fingerprint `["api-request", <route pattern>, <error type>, <function
+  that raised it>]`, one issue per route and cause. A request for something the
+  mirror does not hold, or asked wrongly, is the client's error and never a
+  route error: routes answer it 404 (`HTTPException`), a `metric` that is no
+  column 400 (`main.refuse_invalid_metric`), a bad parameter 422 (every number a
+  route takes in its query string is bounded in `src/api/query.py`, so no value
+  reaches SQL to raise there; `tests/test_api_errors.py` sweeps every route's
+  parameters with out-of-range numbers and SQL's characters); no route
+  catches its own exceptions (design: the API latency lines, "Client errors and
+  server errors");
   every event loses the rest of its request, its
   user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear,
   any R2 storage address's host and query string, and any Google storage
@@ -810,7 +821,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   | escaping exception (`run-failed`) | `<type>: Update stopped: an error no code caught, season 2024 (job-reprocess) — <text>` | Sentry's |
   | held back | `Errors held back: 4 more from cycle-current not sent (SENTRY_ERRORS_PER_RUN); see the log lines` | `["pipeline", source, "held-back"]` |
   | failure check alert | `Job late: job-icon-update has not finished for 26 h` (and `Cycle late`, `Run not finished`, `Failure check failing`, `Failure record unreadable`); tag `reason` | `["failure-check", source, reason]` |
-  | route error | `<type>: API request failed: /v3/team/254 — <text>`; `subject` the path | Sentry's |
+  | route error | `<type>: API request failed: /v3/team/{team} — <text>`; `subject` the route pattern | `["api-request", pattern, type, function]` |
   | `--test` | `Test report from the server (release <commit 12>)` | `["server test error"]` |
 
   A new failure kind needs its entry in `TITLES` (a test fails without one).
@@ -832,7 +843,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   through `failures._progress_wait`. Every line goes through
   `sentry.run_line` (`RUN_LINE_SENDER`, scrubbed, at most
   `RUN_LINES_PER_DAY` = 3,000 start, finish and skip lines and the setting
-  `RUN_PROGRESS_LINES_PER_DAY` = 1,500 progress lines a day per process, so
+  `RUN_PROGRESS_LINES_PER_DAY` = 1,500 (a tunable the roll sets from `ship.env`) progress lines a day per process, so
   progress never silences a finish line; a progress line is built under
   `Run._lines_lock`, which `_close` takes, bounded by `LINES_WAIT_S`, to set
   the outcome, so none follows the finish line) and `flush_run_lines`

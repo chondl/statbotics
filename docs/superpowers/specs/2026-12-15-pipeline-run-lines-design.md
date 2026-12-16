@@ -55,7 +55,7 @@ Every finish line carries the start line's attributes (with `event` `finish`) an
 |---|---|
 | Outcome | `outcome`: `ok`, `failed` (a failure recorded) or `stopped` (an exception left the run, or its record could not be written); `failures` and `notes`, the run's calls of each; `failure_kinds` and `note_kinds`, each kind with its calls (`write-failed:1,render-failed:3`); `errors_sent`, the Sentry errors the run sent |
 | Time | `duration_s`; `limit_s`, the run's limit; `limit_share`, the duration as a share of it |
-| The stores | `gcs_calls`, `gcs_faults` (answers 408, 429 or 5xx, which the client retries), `gcs_slowest_s` (time to the answer); `r2_calls`, `r2_retries` (attempts beyond the first), `r2_slowest_s` |
+| The stores | `gcs_calls`, `gcs_faults` (answers 408, 429 or 5xx, which the client retries), `gcs_slowest_s` (time to the answer); `r2_calls`, `r2_retries` (attempts beyond the first: botocore's own, and each write made again after R2's 429 for a second write of a key within a second), `r2_slowest_s` |
 | The process | `rss_peak_mb`, the process's peak memory; `mem_limit_mb` and `mem_share` where the container's cgroup names a limit; `unread`, the process figures that could not be read (no cgroup memory file, one that cannot be read or does not hold a number, `getrusage` refused), each left out of the line and named here and at the end of the message (`figures not read: mem_limit_mb`) |
 | Sentry | `sentry_drops`, lines and errors the process could not send; `run_lines_held`, run lines held back by the daily ceiling |
 | Work | the source's figures (next section) |

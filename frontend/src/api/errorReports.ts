@@ -1,8 +1,9 @@
 // The page collector (requirements F13.6): the only code that sends error reports from a
-// page, to Sentry. It reports three things: an error the page's code did not catch, every
-// status line a page shows, with the prepared file's path and the answer's status, and a
-// read that worked only through the index read again at a fresh address (a stale index the
-// visitor did not see, level warning).
+// page, to Sentry. It reports an error the page's code did not catch and every status line a
+// page shows, with the prepared file's path and the answer's status, each an issue; and two
+// notes, each a log line at level warn and no issue: a read that worked only through the
+// index read again at a fresh address (a stale index the visitor did not see) and a page
+// read past a browser store that did not answer.
 //
 // Before the page's content is drawn only the keeper runs: a few lines inline in every
 // page's head (keeperScript, put there by _document.tsx) that push each `error` and
@@ -18,7 +19,10 @@
 // per page load. A report carries no cookie, no visitor and no request headers; it names the
 // page by its path and query string (tag `page`, no fragment). What a report's title and
 // tags say follows the report rule (docs/superpowers/rig/deploy/DEPLOY.md, "What a report
-// says"): a status line is titled `Page could not load its data: <file> answered <status>`.
+// says"): a status line is titled `Page could not load its data: <kind of file> answered
+// <status>` and grouped by kind of file and answer (the issue hygiene design,
+// docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md). A crawler's page
+// reports nothing (CRAWLER).
 //
 // Import-free, erasable TypeScript: Sentry's library and the build settings come in by
 // dynamic import when reports start, so node --test loads this module and injects both.
@@ -30,7 +34,7 @@ export const DRAW_KEY = "statbotics.errors.v1:draw";
 export const SENT_KEY = "statbotics.errors.v1:sent";
 export const REPORTS_PER_LOAD = 5;
 
-type SentryLib = Pick<typeof SentryBrowser, "init" | "captureException" | "captureMessage">;
+type SentryLib = Pick<typeof SentryBrowser, "init" | "captureException" | "captureMessage" | "logger" | "flush">;
 type StorageLike = {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -53,6 +57,9 @@ export type ErrorReportDeps = {
   page: () => string;
   // The window's addEventListener, for pagehide and pageshow.
   listen: (type: "pagehide" | "pageshow", listener: () => void) => void;
+  // The browser's user agent (navigator.userAgent): read to tell a crawler (CRAWLER), never
+  // sent.
+  userAgent: () => string;
   // Tests only: Sentry's transport.
   transport?: unknown;
 };
@@ -65,16 +72,29 @@ type Report =
   | { recovered: RecoveredRead; kind: "stale-index-recovered"; page: string }
   | { silent: StoreSilent; kind: "store-silent"; page: string };
 
-// A read of the browser's store that did not answer within the store wait (core/store.ts
-// StoreSilent, repeated here).
-export type StoreSilent = { path: string; waitedMs: number };
+// A page read past a browser store that had not answered within STORE_SILENT_MS, and how the
+// read ended (core/store.ts StoreSilent, repeated here).
+export type StoreSilent = {
+  path: string;
+  waitedMs: number;
+  outcome: "data" | "status-line";
+  read: "page" | "intent";
+};
 
-// A silent store's title and first step: one issue whatever the file (STORE_SILENT_FINGERPRINT).
+// A silent store's log line and first step: the daily limit keys it by STORE_SILENT_FINGERPRINT
+// whatever the file (one a browser a day).
 export function storeSilentTitle(path: string): string {
   return `Page read past a browser store that did not answer: ${path}`;
 }
-export function storeSilentFirstStep(waitedMs: number): string {
-  return `First step: the visitor saw the data, read from the network after ${waitedMs / 1000} s; count these against the page loads.`;
+export function storeSilentFirstStep(s: StoreSilent): string {
+  const waited = `the store had not answered after ${s.waitedMs / 1000} s`;
+  if (s.outcome === "status-line") {
+    return `First step: the network read failed too, so the visitor saw the status line (its own report names the file); ${waited}.`;
+  }
+  return (
+    `First step: the visitor saw the data, from the network; ${waited}. ` +
+    "The count is of browsers a day, not of page loads: a growing count is more browsers whose store stops answering."
+  );
 }
 export const STORE_SILENT_FINGERPRINT = ["store-silent"];
 
@@ -96,8 +116,8 @@ export type RecoveredRead = {
   address: string;
 };
 
-// A recovered read's title and first step. It is one issue whatever the file (fingerprint
-// RECOVERED_FINGERPRINT), so its count says whether stale indexes grow.
+// A recovered read's log line and first step. The daily limit keys it by RECOVERED_FINGERPRINT
+// whatever the file (one a browser a day), so its count says whether stale indexes grow.
 export function recoveredTitle(path: string): string {
   return `Page read through a stale index: ${path} recovered`;
 }
@@ -115,11 +135,29 @@ export const VALUE_MAX = 60;
 
 const cap = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-// A status line's title: Sentry titles the issue by the message's first line.
+// The kind of file a prepared file's path names, for grouping: its first segment and "/…"
+// (`event/2026laman` -> `event/…`, `team_years/2026.part=0` -> `team_years/…`), or the path
+// itself when it has no "/". One kind of file and one answer is one issue: a cause such as a
+// client holding an old index fails on many files of a kind at once, and the issue's tag
+// `subject` names each file.
+export function fileKind(path: string): string {
+  const slash = path.indexOf("/");
+  return slash < 0 ? path : `${path.slice(0, slash)}/…`;
+}
+
+// A status line's title: Sentry titles the issue by the message's first line, and the issue
+// keeps the title of its latest event, so the title names the kind of file, not the file.
 export function statusLineTitle(path: string, status: string): string {
   const answer = status === "network" ? "got no answer" : `answered ${status}`;
-  return `Page could not load its data: ${path} ${answer}`;
+  return `Page could not load its data: ${fileKind(path)} ${answer}`;
 }
+
+// A crawler's user agent: one that names itself a bot, crawler, spider or slurp (bingbot,
+// Googlebot, YandexBot, Yahoo! Slurp). Sentry's own crawler filter reads the user agent from
+// the report's request headers, and a report carries none, so the collector does not start
+// for a crawler: what its renderer meets (an index days old, seen Tue 12-15) is no
+// visitor's. A phone of the brand CUBOT names itself so too, and is a visitor.
+export const CRAWLER = /((?<!cu)bot|crawler|spider|slurp)\b/i;
 
 // An index's age at `now` from its cycle (ISO time): "35 min", "7 h", "4 d 18 h"; null when
 // the cycle is absent or not a time.
@@ -161,7 +199,7 @@ export function keeperScript(): string {
 // An uncaught thing as it is reported: an Error with its own stack trace, or a message
 // titled by what arrived, with a fingerprint per kind (the report rule).
 export type Uncaught =
-  | { error: unknown }
+  | { error: unknown; tags?: { [tag: string]: string } }
   | { title: string; fingerprint: string[]; tags: { [tag: string]: string } };
 
 const isError = (v: unknown) =>
@@ -280,9 +318,17 @@ function readUncaught(item: unknown): Uncaught {
       tags,
     };
   }
-  if (isError(e.error)) return readable(e.error);
-  const message = typeof e.message === "string" ? e.message : "";
   const file = typeof e.filename === "string" ? scrub(e.filename, TAG_MAX) : "";
+  if (isError(e.error)) {
+    // An Error with no stack of its own (an extension's, another realm's) is told apart by the
+    // event's file and line.
+    const at: { [tag: string]: string } = { event: "error" };
+    if (file) at.file = file;
+    if (typeof e.lineno === "number" && e.lineno > 0) at.line = String(e.lineno);
+    if (typeof e.colno === "number" && e.colno > 0) at.column = String(e.colno);
+    return { ...readable(e.error), tags: at };
+  }
+  const message = typeof e.message === "string" ? e.message : "";
   if (/^Script error\.?$/.test(message) && !file) {
     return {
       title: "Script error from another origin: the browser hides its message and place",
@@ -345,7 +391,7 @@ function formatted(r: Extract<Report, { error: unknown }>): Uncaught {
 
 // `u`: an uncaught or caught report as formatted once (what arrived is read once per report).
 function fingerprintOf(r: Report, u: Uncaught | null): string[] {
-  if ("path" in r) return ["status-line", r.path, r.status];
+  if ("path" in r) return ["status-line", fileKind(r.path), r.status];
   if ("recovered" in r) return RECOVERED_FINGERPRINT;
   if ("silent" in r) return STORE_SILENT_FINGERPRINT;
   const v = u === null ? formatted(r) : u;
@@ -452,7 +498,8 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     if (!sentry) return;
     const u = "error" in r ? formatted(r) : null;
     const fingerprint = fingerprintOf(r, u);
-    if (!allowed(fingerprint)) return;
+    // The daily limit counts each file of a status line apart, though they share an issue.
+    if (!allowed("path" in r ? ["status-line", r.path, r.status] : fingerprint)) return;
     if ("path" in r) {
       sentry.captureMessage(`${statusLineTitle(r.path, r.status)}\n${STATUS_LINE_FIRST_STEP}`, {
         level: "error",
@@ -468,45 +515,50 @@ export function makeErrorReports(deps: ErrorReportDeps) {
       });
       return;
     }
+    // The two leading indicators (the issue hygiene design, "Notes from pages"): no failure
+    // for the visitor, so neither is an issue, mails or stands in `make sentry-open`. Each
+    // is a log line at level warn, like the server's notes, counted and read in the log
+    // lines; it is sent at once (a visitor may leave before the library's idle wait), and
+    // the read's own failure, if it failed, is its status line's report.
     if ("recovered" in r) {
-      // Not a failure for the visitor, who saw the data: a message at level `warning`,
-      // still an issue of the pages project, so its count is read beside the status lines.
       const x = r.recovered;
       const age = indexAge(x.stale.cycle, deps.now());
-      const tags: { [tag: string]: string } = {
+      const attributes: { [name: string]: string } = {
         part: "pages",
         kind: r.kind,
         subject: x.path,
         page: r.page,
+        first_step: RECOVERED_FIRST_STEP,
         index_from: x.stale.from,
         fresh_address: cap(x.address, TAG_MAX),
       };
-      if (x.stale.cycle) tags.index_cycle = cap(x.stale.cycle, TAG_MAX);
-      if (age) tags.index_age = age;
-      if (x.staleAddress) tags.address = cap(x.staleAddress, TAG_MAX);
-      if (x.fresh.cycle) tags.fresh_cycle = cap(x.fresh.cycle, TAG_MAX);
-      sentry.captureMessage(`${recoveredTitle(x.path)}\n${RECOVERED_FIRST_STEP}`, {
-        level: "warning",
-        tags,
-        fingerprint,
-      });
+      if (x.stale.cycle) attributes.index_cycle = cap(x.stale.cycle, TAG_MAX);
+      if (age) attributes.index_age = age;
+      if (x.staleAddress) attributes.address = cap(x.staleAddress, TAG_MAX);
+      if (x.fresh.cycle) attributes.fresh_cycle = cap(x.fresh.cycle, TAG_MAX);
+      sentry.logger.warn(recoveredTitle(x.path), attributes);
+      void sentry.flush();
       return;
     }
     if ("silent" in r) {
-      // The visitor saw the data, later: a warning, so its count says how often a store
-      // stops answering in the field.
       const s = r.silent;
-      sentry.captureMessage(`${storeSilentTitle(s.path)}\n${storeSilentFirstStep(s.waitedMs)}`, {
-        level: "warning",
-        tags: { part: "pages", kind: r.kind, subject: cap(s.path, TAG_MAX), page: r.page, waited_ms: String(s.waitedMs) },
-        fingerprint,
+      sentry.logger.warn(storeSilentTitle(s.path), {
+        part: "pages",
+        kind: r.kind,
+        subject: cap(s.path, TAG_MAX),
+        page: r.page,
+        first_step: storeSilentFirstStep(s),
+        waited_ms: String(s.waitedMs),
+        outcome: s.outcome,
+        read: s.read,
       });
+      void sentry.flush();
       return;
     }
     if (u === null) return;
     if ("error" in u) {
       // An error is titled by its own type and message, and keeps its own stack trace.
-      sentry.captureException(u.error, { tags: { part: "pages", kind: r.kind, page: r.page } });
+      sentry.captureException(u.error, { tags: { part: "pages", kind: r.kind, page: r.page, ...u.tags } });
       return;
     }
     // Anything else is titled by what arrived (uncaughtOf), with no stack trace of its own.
@@ -538,8 +590,8 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     if (started) return;
     started = true;
     const settings = await deps.settings();
-    if (!settings.dsn || !(browserDraw() < settings.share)) {
-      // A local build, or a browser outside the share: nothing is loaded or sent.
+    if (!settings.dsn || CRAWLER.test(deps.userAgent()) || !(browserDraw() < settings.share)) {
+      // A local build, a crawler, or a browser outside the share: nothing is loaded or sent.
       stopped = true;
       waiting.length = 0;
       takeKept();
@@ -590,8 +642,8 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     reportRecoveredRead(recovered: RecoveredRead): void {
       offer({ recovered, kind: "stale-index-recovered", page: pagePath() });
     },
-    // A read of the browser's store that did not answer within the store wait: kept until
-    // reports start, then sent under the same limits.
+    // A page read past a store silent for STORE_SILENT_MS: kept until reports start, then
+    // sent under the same limits.
     reportStoreSilent(silent: StoreSilent): void {
       offer({ silent, kind: "store-silent", page: pagePath() });
     },
@@ -615,6 +667,7 @@ function collector() {
       global: window as unknown as { [key: string]: unknown },
       page: () => window.location.pathname + window.location.search,
       listen: (type, listener) => window.addEventListener(type, listener),
+      userAgent: () => window.navigator.userAgent,
     });
   }
   return instance;
@@ -638,8 +691,8 @@ export function reportRecoveredRead(recovered: RecoveredRead): void {
   collector().reportRecoveredRead(recovered);
 }
 
-// A read of the browser's store that did not answer within the store wait: kept until
-// reports start, then sent (the store calls it, wired in storage.tsx).
+// A page read past a store silent for STORE_SILENT_MS: kept until reports start, then sent
+// (the store calls it, wired in storage.tsx).
 export function reportStoreSilent(silent: StoreSilent): void {
   collector().reportStoreSilent(silent);
 }

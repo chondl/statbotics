@@ -119,10 +119,10 @@ export type StoreDeps = {
   currYear: number;
   // Runs fn after the page's next idle moment.
   idle: (fn: () => void) => void;
-  // Runs fn after ms (the store wait, STORE_WAIT_MS).
-  timer: (fn: () => void, ms: number) => void;
-  // A read of the store that did not answer within STORE_WAIT_MS: the page collector
-  // reports it (reportStoreSilent).
+  // Runs fn after ms (the head start and the silent bound); returns what cancels it.
+  timer: (fn: () => void, ms: number) => (() => void) | undefined;
+  // A page read past a store that had not answered within STORE_SILENT_MS: the page
+  // collector reports it (reportStoreSilent).
   storeSilent: (s: StoreSilent) => void;
   // An error a read threw, which the read turns into its missing result: the page
   // collector reports it (reportCaughtError).
@@ -130,18 +130,47 @@ export type StoreDeps = {
   log?: (...args: unknown[]) => void;
 };
 
-// How long a read waits for the browser's store (IndexedDB) to answer. A store that has not
-// answered by then is one that cannot be read (F15.3): the read goes on as with an empty
-// store. Without the bound, a store that never answered (another tab of the site holding a
-// write on it, a store slow to open) left the read pending with no request sent: the page
-// showed neither its data nor its status line (the blank second load, Tue 12-15 18:20 PT).
-// A store answers in milliseconds; the bound leaves the page drawn well inside the page
-// collector's own bound (CONTENT_DRAWN_LIMIT_MS, 10 s).
-export const STORE_WAIT_MS = 2_000;
+// The race of the browser's store (IndexedDB) and the network (F15.3). A page read asks the
+// store first; when the store has not answered within STORE_HEAD_START_MS, the network read
+// starts too and the first usable answer wins. The head start covers a healthy store's
+// read: measured in Chromium, a small record takes under 15 ms and a season list's 3.4 MB
+// record at most 74 ms unthrottled and 97 ms at the 90th percentile under a 6x CPU
+// throttle; so a normal return visit sends no request a stored copy answers, and a store
+// that never answers (another tab of the site holding a write on it, a store slow to open:
+// the blank second load, Tue 12-15 18:20 PT) costs the page 100 ms. While one look at the
+// store is past its head start unanswered, a new look starts the network read at once: the
+// store's head starts of a page never add up.
+export const STORE_HEAD_START_MS = 100;
 
-export type StoreSilent = { path: string; waitedMs: number };
+// A store that has not answered within STORE_SILENT_MS is a silent store: a page read past it
+// is reported (store-silent), so that a stuck store is seen though the visitor does not wait
+// for it. A read whose network read failed waits for the store until then, since a stored
+// copy would answer it; then it ends in the status line.
+export const STORE_SILENT_MS = 2_000;
 
+// A page read past a silent store: how it ended (the data, from the network, or the status
+// line) and whether it was a page's own read or an intent read.
+export type StoreSilent = {
+  path: string;
+  waitedMs: number;
+  outcome: "data" | "status-line";
+  read: "page" | "intent";
+};
+
+const LATE = Symbol("store-late");
 const SILENT = Symbol("store-silent");
+
+// One look at the store: its answer (the record, or null when it holds none or cannot be
+// read), and two moments that come only while it has not answered: `late` at the head
+// start, `silent` at STORE_SILENT_MS.
+type Look<T> = {
+  record: Promise<StoreRecord<T> | null>;
+  late: Promise<typeof LATE>;
+  silent: Promise<typeof SILENT>;
+};
+
+// A network read's answer as the page uses it.
+type NetAnswer<T> = { result: Fetched<T>; lacking: boolean; fetchedAt: number };
 
 type Answer = { result: Fetched<unknown>; fetchedAt: number };
 // intent: started by an intent read.
@@ -232,27 +261,53 @@ export function makeStore(deps: StoreDeps) {
 
   const storeKey = (path: string) => `${STORE_VERSION}_${path}`;
 
-  // The store's answer, or SILENT when it has not answered within STORE_WAIT_MS.
-  function storeAnswer(key: string): Promise<unknown> {
-    const silent = new Promise<typeof SILENT>((resolve) => deps.timer(() => resolve(SILENT), STORE_WAIT_MS));
-    return Promise.race([deps.store.get(key), silent]);
-  }
-
-  // Every read of the store ends: with the record, or with none when the store cannot be
-  // read, which includes a store that does not answer within STORE_WAIT_MS (reported).
+  // The store's record, or none when it holds none or cannot be read (F15.3: read as empty).
   async function getRecord<T>(path: string): Promise<StoreRecord<T> | null> {
     try {
-      const rec = (await storeAnswer(storeKey(path))) as StoreRecord<T> | typeof SILENT | undefined;
-      if (rec === SILENT) {
-        log(`The browser's store did not answer within ${STORE_WAIT_MS} ms: ${path}`);
-        deps.storeSilent({ path, waitedMs: STORE_WAIT_MS });
-        return null;
-      }
+      const rec = (await deps.store.get(storeKey(path))) as StoreRecord<T> | undefined;
       if (!rec || typeof rec !== "object" || !("data" in rec)) return null;
       return rec;
     } catch (e) {
       return null;
     }
+  }
+
+  // Looks at the store now past their head start and not yet answered.
+  let slowLooks = 0;
+
+  // One look at the store, with its head start and silent bound; both timers are cancelled
+  // when the store answers. While another look is past its head start unanswered, this one's
+  // head start is already over (STORE_HEAD_START_MS: the head starts never add up).
+  function lookStore<T>(path: string): Look<T> {
+    let answered = false;
+    let slow = false;
+    let cancelLate: (() => void) | undefined;
+    let cancelSilent: (() => void) | undefined;
+    const late = new Promise<typeof LATE>((resolve) => {
+      const over = () => {
+        if (answered) return;
+        slow = true;
+        slowLooks += 1;
+        resolve(LATE);
+      };
+      if (slowLooks > 0) over();
+      else cancelLate = deps.timer(over, STORE_HEAD_START_MS);
+    });
+    const silent = new Promise<typeof SILENT>((resolve) => {
+      cancelSilent = deps.timer(() => {
+        if (answered) return;
+        log(`The browser's store did not answer within ${STORE_SILENT_MS} ms: ${path}`);
+        resolve(SILENT);
+      }, STORE_SILENT_MS);
+    });
+    const record = getRecord<T>(path).then((rec) => {
+      answered = true;
+      if (slow) slowLooks -= 1;
+      cancelLate?.();
+      cancelSilent?.();
+      return rec;
+    });
+    return { record, late, silent };
   }
 
   function writeHint(path: string, until: number) {
@@ -361,24 +416,31 @@ export function makeStore(deps: StoreDeps) {
     deps.idle(() => deps.idle(check));
   }
 
-  async function load<T>(path: string, freshness: Freshness<T>): Promise<Answer> {
-    cleanOldOnce();
-    const stored = await getRecord<T>(path);
+  // A stored copy the read may use: one with the windows its file must carry.
+  function usable<T>(freshness: Freshness<T>, stored: StoreRecord<T> | null): StoreRecord<T> | null {
+    return stored && windowsOf(freshness, stored.data) !== LACKS_WINDOWS ? stored : null;
+  }
+
+  // A fresh copy inside its minute, or a settled copy checked after its data last settled.
+  function isCurrent<T>(freshness: Freshness<T>, rec: StoreRecord<T>, t: number): boolean {
+    return t < currentUntil(heldWindows(freshness, rec.data), rec.checkedAt, t);
+  }
+
+  // A current stored copy, drawn at once. `check`: a settled copy is then checked in the
+  // background (not when a network read of the file is already on its way).
+  function drawStored<T>(path: string, freshness: Freshness<T>, rec: StoreRecord<T>, check: boolean): Answer {
     const t = deps.now();
-    // A stored copy without the windows its file must carry is not used at all.
-    const rec = stored && windowsOf(freshness, stored.data) !== LACKS_WINDOWS ? stored : null;
-    let heldFresh: boolean | null = null;
-    if (rec) {
-      const windows = heldWindows(freshness, rec.data);
-      heldFresh = isFresh(windows, t);
-      // A fresh copy inside its minute, or a settled copy checked after its data last
-      // settled: drawn at once. A settled copy is then checked in the background.
-      if (t < currentUntil(windows, rec.checkedAt, t)) {
-        if (!heldFresh && t - rec.checkedAt >= FRESH_MS) checkLater(path, freshness, rec);
-        learn(path, rec.data);
-        return { result: { status: "ok", data: rec.data }, fetchedAt: rec.checkedAt };
-      }
+    if (check && !isFresh(heldWindows(freshness, rec.data), t) && t - rec.checkedAt >= FRESH_MS) {
+      checkLater(path, freshness, rec);
     }
+    learn(path, rec.data);
+    return { result: { status: "ok", data: rec.data }, fetchedAt: rec.checkedAt };
+  }
+
+  // The network read of a page read. A usable answer is learned from and kept (the store
+  // record and the hint, not awaited), also when a stored copy has won the race meanwhile.
+  async function fromNetwork<T>(path: string, freshness: Freshness<T>, heldFresh: boolean | null): Promise<NetAnswer<T>> {
+    const t = deps.now();
     const read = await network<T>(path, heldFresh);
     const answer: Fetched<T> =
       read.result.status === "ok"
@@ -391,19 +453,69 @@ export function makeStore(deps: StoreDeps) {
       learn(path, result.data);
       keep(path, { data: result.data, fetchedAt: t, checkedAt: t, address: read.address }, freshness);
       lastCheck.set(path, t);
-      return { result, fetchedAt: t };
     }
-    // D1: the data address cannot be read. The stored copy is served with its time, and
-    // the page says it could not update (F10.1). A file without its windows is a defect
-    // at the writer, never answered by an older copy.
-    if (rec && !lacking) {
+    return { result, lacking, fetchedAt: t };
+  }
+
+  // The network's answer, or after a failed read the stored copy, served with its time
+  // (D1: the page says it could not update, F10.1). A file without its windows is a defect
+  // at the writer, never answered by an older copy.
+  function settle<T>(path: string, net: NetAnswer<T>, rec: StoreRecord<T> | null): Answer {
+    if (net.result.status !== "ok" && rec && !net.lacking) {
       log(`Served a stored copy after a failed read: ${path}`);
       return {
         result: { status: "ok", data: rec.data, storedAt: rec.fetchedAt },
         fetchedAt: rec.checkedAt,
       };
     }
-    return { result, fetchedAt: t };
+    return { result: net.result, fetchedAt: net.fetchedAt };
+  }
+
+  // A page read (F15.3): the store first; past its head start the network too, and the first
+  // usable answer wins. The race changes when the network read starts, never which copy is
+  // current: a stored copy is drawn only when the rule takes it as current.
+  async function load<T>(path: string, freshness: Freshness<T>, look: Look<T>): Promise<Answer> {
+    cleanOldOnce();
+    const early = await Promise.race([look.record, look.late]);
+    if (early !== LATE) {
+      // The store answered inside its head start.
+      const rec = usable(freshness, early);
+      if (rec && isCurrent(freshness, rec, deps.now())) return drawStored(path, freshness, rec, true);
+      const heldFresh = rec ? isFresh(heldWindows(freshness, rec.data), deps.now()) : null;
+      return settle(path, await fromNetwork(path, freshness, heldFresh), rec);
+    }
+    // The store is late: the network read starts, judged by what the page has learned.
+    const net = fromNetwork<T>(path, freshness, null);
+    const first = await Promise.race([
+      look.record.then((stored) => ({ stored })),
+      net.then((answer) => ({ answer })),
+    ]);
+    if ("stored" in first) {
+      const rec = usable(freshness, first.stored);
+      if (rec && isCurrent(freshness, rec, deps.now())) return drawStored(path, freshness, rec, false);
+      return settle(path, await net, rec);
+    }
+    if (first.answer.result.status === "ok") return settle(path, first.answer, null);
+    // The network read failed: a stored copy would answer it, until the store is silent.
+    const stored = await Promise.race([look.record, look.silent]);
+    if (stored === SILENT) return settle(path, first.answer, null);
+    const rec = usable(freshness, stored);
+    if (rec && isCurrent(freshness, rec, deps.now())) return drawStored(path, freshness, rec, false);
+    return settle(path, first.answer, rec);
+  }
+
+  // A page read past a silent store is reported once it has ended, with how it ended.
+  function reportIfSilent(path: string, look: Look<unknown>, read: Promise<Answer>, intent: boolean) {
+    void look.silent.then(() =>
+      read.then((a) =>
+        deps.storeSilent({
+          path,
+          waitedMs: STORE_SILENT_MS,
+          outcome: a.result.status === "ok" ? "data" : "status-line",
+          read: intent ? "intent" : "page",
+        })
+      )
+    );
   }
 
   function memoValid<T>(entry: MemoEntry, freshness: Freshness<T>): boolean {
@@ -437,10 +549,12 @@ export function makeStore(deps: StoreDeps) {
     // A read that throws ends as a failed read does: missing, so the page shows its status
     // line (which reports it), and the error itself is reported (readThrew, the collector's
     // caught error). Left to reject, it left the page on "Loading" with neither.
-    const read = load(path, freshness).catch((e): Answer => {
+    const look = lookStore<T>(path);
+    const read = load(path, freshness, look).catch((e): Answer => {
       deps.readThrew(e);
       return { result: { status: "missing", path }, fetchedAt: deps.now() };
     });
+    reportIfSilent(path, look, read, !!opts?.intent);
     const entry: MemoEntry = { promise: read, done: null, intent: !!opts?.intent };
     memo.set(path, entry);
     entry.promise.then(
@@ -455,31 +569,33 @@ export function makeStore(deps: StoreDeps) {
     return entry.promise.then((a) => a.result as Fetched<T>);
   }
 
+  // The store's copy of a file, of any age, when the store answers inside its head start; else
+  // none (the page reads on as though it held none). Not a page read: nothing is reported.
   async function peekStored<T>(path: string): Promise<{ data: T; fetchedAt: number } | null> {
-    const rec = await getRecord<T>(path);
-    return rec ? { data: rec.data, fetchedAt: rec.fetchedAt } : null;
+    const look = lookStore<T>(path);
+    const rec = await Promise.race([look.record, look.late]);
+    return rec && rec !== LATE ? { data: rec.data, fetchedAt: rec.fetchedAt } : null;
   }
 
   function prefetchFile(path: string): Promise<void> {
     return deps.reader.prefetch(path).catch(() => undefined);
   }
 
-  // Whether the page holds the file as current: a memo entry it would use (or one in
-  // flight), or a stored copy it would draw at once with no request.
-  async function holdsCurrent<T>(path: string, freshness: Freshness<T>): Promise<boolean> {
-    const hit = memo.get(path);
-    if (hit && memoValid(hit, freshness)) return true;
-    const rec = await getRecord<T>(path);
-    if (!rec || windowsOf(freshness, rec.data) === LACKS_WINDOWS) return false;
-    const t = deps.now();
-    return t < currentUntil(heldWindows(freshness, rec.data), rec.checkedAt, t);
-  }
-
   // A head start (the idle set): the file's bytes into the browser's cache by the byte-only
-  // path, unless the page holds it as current. Nothing is parsed or stored: the page that
-  // needs the file reads it by readFreshOrSettled with its own freshness.
+  // path, unless the page holds it as current: a memo entry it would use (or one in flight),
+  // or a stored copy it would draw at once with no request. The idle set waits for the store
+  // up to STORE_SILENT_MS, and a silent store loads nothing: the idle set must not turn a
+  // slow store into a download of every file (the page that needs a file reads it). Not a
+  // page read: nothing is reported. Nothing is parsed or stored: the page that needs the file
+  // reads it by readFreshOrSettled with its own freshness.
   async function headStart<T>(path: string, freshness: Freshness<T>): Promise<void> {
-    if (await holdsCurrent(path, freshness)) return;
+    const hit = memo.get(path);
+    if (hit && memoValid(hit, freshness)) return;
+    const look = lookStore<T>(path);
+    const stored = await Promise.race([look.record, look.silent]);
+    if (stored === SILENT) return;
+    const rec = usable(freshness, stored);
+    if (rec && isCurrent(freshness, rec, deps.now())) return;
     return prefetchFile(path);
   }
 

@@ -8,7 +8,9 @@
 > What each line carries, the leading indicators and the cost as built (about 590 lines and
 > 0.47 MB a day, 0.28% of the 5 GB, before the progress lines) are in
 > [the run lines design](../../specs/2026-12-15-pipeline-run-lines-design.md). This page
-> describes the mirror before that ship.
+> describes the mirror before that ship. Since Tue 12-15 23:58 PT the proxy Worker exports
+> only its exceptions, with no request header, address or place (requirements F13.8), so the
+> Worker's line per API request described below has stopped.
 >
 > **Also built since (Tue 12-15), on the branch `release/feedback-3`:** the request stream, in
 > the shape of a line per slow request (over `API_SLOW_S`, 1 s) and a five-minute summary per

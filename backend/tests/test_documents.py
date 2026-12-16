@@ -40,13 +40,16 @@ BRIEF_LINE = (
     "away; a degradation is the owner's decision, not yours."
 )
 TENET_EXCEPTION = (
-    "**A page may send error reports to Sentry, and may fetch a team's robot photo from The "
-    "Blue Alliance and the image host it names. It sends nothing else to any outside "
-    "service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that "
-    "sends error reports; it reads no data from Sentry, and before the page's content is drawn "
-    "it does nothing but keep an error for later. The robot photo helper "
-    "(`frontend/src/utils.tsx`) is the only code that reads from The Blue Alliance. A frontend "
-    "test (`frontend/tests/guards.test.mjs`) keeps each the only one."
+    "**A page may send error reports to Sentry, may fetch a team's robot photo from The "
+    "Blue Alliance and the image host it names, and the match page may show the match's video "
+    "in YouTube's embedded player. It sends nothing else to any outside service.** The page "
+    "collector (`frontend/src/api/errorReports.ts`) is the only code that sends error reports; "
+    "it reads no data from Sentry, and before the page's content is drawn it does nothing but "
+    "keep an error for later. The robot photo helper (`frontend/src/utils.tsx`) is the only "
+    "code that reads from The Blue Alliance. The match page's video "
+    "(`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code that loads "
+    "YouTube's player, which loads its own scripts and the video from YouTube and Google. A "
+    "frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one."
 )
 SETTINGS_FILES = ("backend/src/settings.py", "frontend/next.config.js")
 
@@ -234,9 +237,19 @@ def test_the_root_claude_md_says_how_to_check_that_the_mirror_runs_well():
     )
     for named in ("`health-check-failed`", "`match_order`", "`MATCH ORDER <event> times_not_kept=<n>`"):
         assert named in paragraph, named
-    for command in ("make failure-check", "make info", "make sentry-recent", "make runs",
+    # The pages' two notes are log lines, no issue (the issue hygiene design, "Notes from
+    # pages"), so they are heard only here too.
+    collector = (ROOT_CLAUDE.parent / "frontend" / "src" / "api" / "errorReports.ts").read_text()
+    assert "sentry.logger.warn(" in collector
+    for note in ("store-silent", "stale-index-recovered"):
+        assert f'kind: "{note}"' in collector, note
+        assert f"`{note}`" in paragraph, note
+    for command in ("make failure-check", "make info", "make sentry-open", "make runs",
                     "make sentry-recent-logs", "make api-latency"):
         assert f"`{command}" in paragraph, command
+    # The issue hygiene design: whoever checks leaves Sentry's issue list empty when the
+    # mirror is healthy, each issue fixed or resolved with a reason.
+    assert "resolve" in paragraph and "empty" in paragraph
 
 
 def test_tba_key_appears_in_no_document():

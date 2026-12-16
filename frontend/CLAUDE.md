@@ -92,10 +92,13 @@ bucket that throws on any other origin; a page reading a new file adds it to tha
 ## Error reports
 
 Outside the static files, a page may send error reports to Sentry and fetch a team's robot
-photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`); it sends nothing
-else to any outside service. `tests/guards.test.mjs` keeps `src/api/errorReports.ts` the
-only file naming Sentry's address or library and `src/utils.tsx` the only one naming The
-Blue Alliance's API.
+photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`), and the match page
+may show the match's video in YouTube's embedded player
+(`src/pagesContent/match/[match_id]/video.tsx`); it sends nothing else to any outside
+service ([the root CLAUDE.md's tenet](../CLAUDE.md#tenet-pages-read-only-static-files)). `tests/guards.test.mjs` keeps
+`src/api/errorReports.ts` the only file naming Sentry's address or library, `src/utils.tsx`
+the only one naming The Blue Alliance's API and the match page's video the only one naming
+YouTube's player.
 
 The page collector (`src/api/errorReports.ts`) reports an error the page's code did not
 catch and every status line a page shows (`DataStatus` calls `reportStatusLine` with the
@@ -134,7 +137,11 @@ listing waits for the visitor's place). Which of the two started it is on the ro
 `data-collector-start` (`drawn` or `bound`). The fake Sentry keeps every report of the run:
 a test waiting for a report passes `S.sentry.mark()` to `received`, so a report an earlier
 test caused is not taken for its own.
-Only then is Sentry's library loaded, as a chunk of the site. A count of the page's reads
+Only then is Sentry's library loaded, as a chunk of the site, and not at all in a browser
+whose user agent names a crawler (`CRAWLER`: bot, crawler, spider, slurp): a report carries
+no header, so Sentry's own crawler filter cannot drop a crawler's reports, and a crawler's
+renderer reading through an index days old is no visitor (the user agent is read, never
+sent). A count of the page's reads
 does not tell when content is drawn: the Teams page starts its read one draw after the router
 is ready, and the event page reads in two stages. Limits: a browser reports when its draw (kept in localStorage) is
 below `SENTRY_REPORT_SHARE`; one report per distinct error per UTC day; at most 5 per page
@@ -155,13 +162,13 @@ so that Sentry's mail alone says what went wrong and where:
 
 | Report | Title (the issue's) | Tags | Fingerprint |
 |---|---|---|---|
-| status line | `Page could not load its data: event/2018casj answered 404` (`got no answer` for `network`); the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`); what the read asked for: `address` (the key of the file that failed at the data address, without the host: `v2/event/2026laman.c8367b82fdd3.bin`, a team part file, `live/…`), `index_cycle` and `index_age` (`4 d 18 h`) of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`) and `retried` (`yes` when the index was read again at a fresh address after a 404) | `["status-line", subject, status]`: the page is left out, so one missing file stays one issue whatever page or query string shows it |
-| error not caught, or caught by `Contain` | the error's type and message, with its own stack trace | `part` `pages`, `kind` `uncaught-error` or `caught-error`, `page` | Sentry's own |
+| status line | `Page could not load its data: event/… answered 404` (`got no answer` for `network`), naming the kind of file (`fileKind`: the path's first segment and "/…", or the path when it has no "/"), since an issue keeps its latest event's title; the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`); what the read asked for: `address` (the key of the file that failed at the data address, without the host: `v2/event/2026laman.c8367b82fdd3.bin`, a team part file, `live/…`), `index_cycle` and `index_age` (`4 d 18 h`) of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`) and `retried` (`yes` when the index was read again at a fresh address after a 404) | `["status-line", kind of file, status]`: one issue per kind of file and answer, whatever file, page or query string (a client holding an old index fails on many event files at once); the daily limit still counts each file apart ([the issue hygiene design](../docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md)) |
+| error not caught, or caught by `Contain` | the error's type and message, with its own stack trace | `part` `pages`, `kind` `uncaught-error` or `caught-error`, `page`; an Error kept from an `error` event adds `event` `error` and the event's `file`, `line`, `column` where given (an Error with no stack of its own then names its script) | Sentry's own |
 | a value not caught that is not an Error | by what arrived (`uncaughtOf`): `Unhandled rejection with no reason`; `Unhandled rejection whose reason is not an Error (string): "…"`; `Script error from another origin: the browser hides its message and place`; `Uncaught error event with no Error: <message> (<file>:<line>)` | `part`, `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`; a rejection's `value` (a rendering of at most 60 characters: an address without its query string, an e-mail address replaced); an error event's `message`, `file`, `line`, `column` where the browser gives them | one per kind: `["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`, `["uncaught", "error-event", <type>]` |
 | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (<kind>)`: the event's kind, `unknown` for a value pushed in the keeper's place | `part`, `kind`, `page`, `event`, `value_type` `unreadable` | `["uncaught", "unreadable", <kind>]` |
 | a report whose making or sending threw (Sentry's library failing on it) | `Report that could not be sent: <kind>` | `part`, `kind` `unsendable`, `report_kind`, `page` | `["report", "unsendable", <kind>]` |
-| a read past a browser store that did not answer within `STORE_WAIT_MS` (level `warning`: the visitor saw the data, from the network) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa`; second line: the wait, and to count these against page loads | `part`, `kind` `store-silent`, `subject` (the path), `page`, `waited_ms` | `["store-silent"]`: one issue whatever the file |
-| a read recovered through a stale index (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered`; second line: find what served an index older than its files | `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | `["stale-index-recovered"]`: one issue whatever the file |
+| a note, never an issue: a page read past a browser store that had not answered within `STORE_SILENT_MS`, sent once the read has ended | a log line at level `warn`: `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa`; attribute `first_step`: how the read ended (the data from the network, or the status line) and the wait; the count is of browsers a day, not page loads | attributes `part`, `kind` `store-silent`, `subject` (the path), `page`, `first_step`, `waited_ms`, `outcome` (`data` or `status-line`), `read` (`page` or `intent`) | none (a log line); the daily limit keys it `["store-silent"]`, one a browser a day whatever the file |
+| a note, never an issue: a read recovered through a stale index (the visitor saw the data) | a log line at level `warn`: `Page read through a stale index: event/2026laman recovered`; attribute `first_step`: find what served an index older than its files | attributes `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `first_step`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | none (a log line); the daily limit keys it `["stale-index-recovered"]`, one a browser a day whatever the file |
 
 Reading or rendering a reported value never throws out of the collector: what arrived is
 read once per report, inside one `try` (`uncaughtOf`), and is never walked or turned into
@@ -174,9 +181,14 @@ in `storage.tsx`) is a read, or a prefetch, whose file the index named answered 
 which then worked through the index read at a fresh address: the visitor sees the data,
 so without a report a fault that hands browsers an old index (Cloudflare serving the index
 past its `max-age`, a blob collection grace shorter than a cache's life) would leave no
-trace. It is sent at level `warning`, still an issue of the pages project, under the same
-limits; with one fingerprint for every file, each browser in the share sends at most one a
-UTC day, and it takes one of the page load's five reports.
+trace. It is a note, as a silent store is: a log line of the pages project at level `warn`,
+never an issue, so it mails nobody and does not stand in `make sentry-open` (a stale index
+the visitor did not see is a leading indicator, not something wrong now;
+[the issue hygiene design](../docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md#notes-from-pages)).
+It is sent at once (`flush`), under the same limits; keyed by one fingerprint for every
+file, each browser in the share sends at most one a UTC day, and it takes one of the page
+load's five reports. The notes are read and counted in the log lines (`make
+sentry-recent-logs`).
 
 A value that plainly comes from outside the mirror's code (another origin's script error, an
 extension's rejection with no reason) is sent, not dropped: each kind is one issue, under the
@@ -276,15 +288,24 @@ The order of one read:
 1. The in-memory memo, kept while the copy is current; reads of one file share one request.
 2. The store (IndexedDB, `idb-keyval`): one record `{ data, fetchedAt, checkedAt, address }` at
    `v7_${path}`. The index is never awaited before the store. The first idle moment of a
-   visit deletes every `v6_` entry once. A store that has not answered within
-   `STORE_WAIT_MS` (2 s, `store.ts`) is one that cannot be read: the read goes on as with
-   an empty store and the collector reports it (`store-silent`). Every wait of a page read
-   thus ends: the store's at that bound, the network's when the browser ends the fetch
-   (then the status line). A read that throws ends as a failed read does: `missing`, so
+   visit deletes every `v6_` entry once. **The store and the network race** (requirements
+   F15.3): when the store has not answered within `STORE_HEAD_START_MS` (100 ms,
+   `store.ts`; measured: a healthy store answers a small file in under 15 ms and a 3.4 MB
+   season list in under 100 ms at the 90th percentile under a 6x CPU throttle), the network
+   read starts too and the first usable answer wins; a stored copy is drawn only when the
+   fresh-or-settled rule takes it as current, and the page draws once. While one look at the
+   store is past its head start unanswered, a new look starts the network at once, so the
+   head starts of a page never add up. A failed network read waits for the store until
+   `STORE_SILENT_MS` (2 s), since a stored copy would answer it, then ends in the status
+   line. A page read past a store silent for `STORE_SILENT_MS` is reported once it ends
+   (`store-silent`, with how it ended). `peekStored` answers nothing past the head start;
+   the idle set's `headStart` waits up to `STORE_SILENT_MS` and loads nothing past a
+   silent store; neither reports. The store's timers are a dependency (`timer`, which
+   returns its cancel), so tests move them. A read that throws ends as a failed read does: `missing`, so
    the page shows its status line, and the error goes to `reportCaughtError`
-   (`readFreshOrSettled` in `store.ts`, on the allowed-fallbacks list). Without the bound a store that never answered (another tab of
+   (`readFreshOrSettled` in `store.ts`, on the allowed-fallbacks list). Without the race a store that never answered (another tab of
    the site holding a write on it, reproduced Tue 12-15) left the page with no request,
-   no data and no status line, and the collector started at its bound.
+   no data and no status line.
 3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):
    - **fixed**: the live copy `live/{path}.bin` (current season's top-100 file and season
      parts, a held fresh event of a live year) or the file's own address (`home/…`,
@@ -402,7 +423,8 @@ asked for, each with its own bound; the idle set starts only when told `drawn`, 
 its bound, so a page load whose content never drew starts none) and at an idle moment with no page read in flight (`whenQuiet` in
 `storage.tsx`), never under save-data or 2g (`savesData`, shared with intent reads). Each
 file goes through `headStart` (`store.ts`): nothing is requested for a file the page holds
-as current (memo or stored copy), otherwise `prefetchFile` loads its bytes without parsing
+as current (memo or stored copy) or whose store has not answered within `STORE_SILENT_MS`
+(a silent store must not become a download of every file), otherwise `prefetchFile` loads its bytes without parsing
 or storing them, at the address the page's read then asks for (`reader.prefetch` uses the
 live copy or own address of a fixed-address file). A failed head start shows nothing: the
 page that needs the file reads it and shows the status line if that read fails. The page

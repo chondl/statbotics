@@ -320,11 +320,13 @@ def error(
     first_step: Optional[str] = None,
     tags: Optional[Dict[str, str]] = None,
     request_url: Optional[str] = None,
+    environment: Optional[str] = None,
 ) -> None:
     """One Sentry error, titled by the report rule (DEPLOY.md, "What a report
     says"): ``title`` says in plain words what happened, to what, and the
     cause where known; ``first_step``, when one is known, is the message's
     second line. ``extra`` (counts, subjects, never error text) goes with it.
+    ``environment`` ``test`` marks a test report (the issue hygiene design).
 
     With ``exc``, the event carries its traceback and Sentry groups it by that
     stack trace and the error's type, as before; Sentry titles such an issue
@@ -347,6 +349,8 @@ def error(
     event["tags"] = {"part": part, **_tags(source, kind, subject), **(tags or {})}
     if extra is not None:
         event["extra"] = extra
+    if environment is not None:
+        event["environment"] = environment
     if request_url is not None:
         # before_send keeps its path and query string alone.
         event["request"] = {"url": request_url}
@@ -413,13 +417,16 @@ def route_error(
     kind: Optional[str] = None,
     subject: Optional[str] = None,
     request_url: Optional[str] = None,
+    fingerprint: Optional[List[str]] = None,
 ) -> None:
     """An error no code caught: a Sentry error titled ``title`` up to
-    SENTRY_ERRORS_PER_DAY a day for each distinct (type, top frame) in this
+    SENTRY_ERRORS_PER_DAY a day for each distinct (type, top frame, subject) in this
     process, then a log line. An exception already reported (a run's,
     re-raised through its route) is not reported again. ``request_url``,
     the failing request's address, goes with the error as its path and
-    query string (``before_send``)."""
+    query string (``before_send``); ``fingerprint``, when given, is the
+    issue it belongs to (``main.report_route_error``: route pattern and
+    cause)."""
     if getattr(exc, _REPORTED, False):
         return
     setattr(exc, _REPORTED, True)
@@ -427,13 +434,16 @@ def route_error(
 
     day = failures.now().strftime("%Y-%m-%d")
     name = type(exc).__name__
-    key = (name, _top_frame(exc), day)
+    # The subject too (a route's pattern), as the route error's fingerprint has it: one
+    # route's errors must not use up the cap of another route's issue.
+    key = (name, _top_frame(exc), subject, day)
     with _route_lock:
         n = _ROUTE_COUNTS.get(key, 0) + 1
         _ROUTE_COUNTS[key] = n
     message = f"{name}: {exc}"
     if n <= int(settings.tunable("SENTRY_ERRORS_PER_DAY")):
-        error(exc, title, part=part, source=source, kind=kind, subject=subject, request_url=request_url)
+        error(exc, title, part=part, source=source, kind=kind, subject=subject, request_url=request_url,
+              fingerprint=fingerprint)
     else:
         log(message, part=part, source=source, kind=kind, subject=subject)
 
@@ -454,6 +464,7 @@ def main(argv: Tuple[str, ...]) -> int:
             kind="test",
             # One issue for every test report, whatever its release or mark.
             fingerprint=["server test error"],
+            environment="test",
         )
         log(f"Test log line from the server (release {release[:12]}){mark}", part="server", kind="test")
         sentry_sdk.flush()
