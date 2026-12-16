@@ -4,13 +4,20 @@ The fake answers as R2's public custom domain does for the site bucket: 200 with
 object's bytes, 404 for an absent key (SEEN: the ship check's and check-prepared's runs
 against data-statbotics.popcornpenguins.com, Fri 12-11 and Sat 12-12). The files it
 holds follow the real declared list (`backend/tests/data/prepared_files.json`)."""
+import argparse
+import contextlib
+import io
 import json
 import re
+import socket
+import threading
 import unittest
 import zlib
 from datetime import datetime, timezone
+from unittest import mock
 
 import check_prepared as cp
+import http_reads
 
 DATA = "https://data.test"
 CURR = 2027
@@ -416,6 +423,134 @@ class CheckPrepared(unittest.TestCase):
     def test_the_declared_list_is_read_from_the_backend_tests(self):
         self.assertTrue(str(cp.DECLARED_PATH).endswith("backend/tests/data/prepared_files.json"))
         self.assertTrue(any(e.get("for_each") == "listed_team" for e in DECLARED["files"]))
+
+    def test_a_windowless_file_s_miss_names_the_publish_that_writes_its_windows(self):
+        """Tue 12-15 18:44 PT: a release whose pages first judged `team_to_events` by its
+        windows shipped before any publish had written them; the miss was real (pages read
+        the file as missing until the republish), and now says which command writes them."""
+        for url, command in ((f"{DATA}/v2/team_to_events.aa.bin", "make reprocess-curr-year"),
+                             (f"{DATA}/team_to_events/{TRAILING}.bin", f"make reprocess-year YEAR={TRAILING}"),
+                             (f"{DATA}/v2/team/254/{TRAILING}.ff.bin", f"make reprocess-year YEAR={TRAILING}")):
+            with self.subTest(url=url):
+                w = world()
+                w[url] = (200, {}, z({"teams": {}}))
+                misses, _, _, _ = run(w)
+                self.assertEqual(len(misses), 1, misses)
+                self.assertIn(f"a publish of its season writes them ({command})", misses[0])
+
+
+# --- the reads: retries, pacing and stops, through http_reads.Reader with a fake transport ---
+
+
+class Clock:
+    """A clock only the waits move (the check's reads run in threads: the moves are locked)."""
+
+    def __init__(self):
+        self.t = 0.0
+        self.waits = []
+        self._lock = threading.Lock()
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, s):
+        with self._lock:
+            self.waits.append(s)
+            self.t += s
+
+
+def reader_over(w, failing=None, tries=3):
+    """A real Reader whose transport answers from the world `w`; `failing` maps a URL to the
+    exceptions its first tries raise (then it answers from the world)."""
+    failing = {u: list(errs) for u, errs in (failing or {}).items()}
+    sent = []
+    clock = Clock()
+
+    def transport(url, method, timeout_s, headers):
+        sent.append((method, url))
+        if failing.get(url):
+            raise failing[url].pop(0)
+        return w.get(url, w.get(url.split("?")[0], (404, {}, b"")))
+    return http_reads.Reader(tries=tries, waits=(0.01, 0.02), timeout_s=0.05, rate=1000,
+                             transport=transport, clock=clock, sleep=clock.sleep), sent, clock
+
+
+def run_main(w, failing=None, tries=3):
+    reader, sent, clock = reader_over(w, failing, tries)
+    a = argparse.Namespace(data_url=DATA, curr=CURR, first_year=FIRST, declared=str(cp.DECLARED_PATH), workers=4)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), mock.patch.object(cp, "load_declared", lambda p: DECLARED):
+        with self_raises_exit() as code:
+            cp.run(a, reader, now=lambda: datetime.fromtimestamp(NOW / 1000, timezone.utc))
+    return code.value, out.getvalue(), sent, clock
+
+
+class self_raises_exit:
+    """Catches the SystemExit `run` ends with; `.value` is its code (0, 1 or the message)."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, e, tb):
+        if kind is SystemExit:
+            self.value = e.code
+            return True
+        return False
+
+
+TIMEOUT = socket.timeout("The read operation timed out")
+
+
+class Reads(unittest.TestCase):
+    def test_a_file_that_times_out_once_then_answers_is_no_miss(self):
+        slow = f"{DATA}/icons/2025/6000.bin"
+        code, out, sent, clock = run_main(world(), failing={slow: [TIMEOUT]})
+        self.assertEqual(code, 0, out)
+        self.assertEqual(len([u for _, u in sent if u == slow]), 2)
+        self.assertIn("1 retried, 1 timed out", out)
+        self.assertTrue(out.splitlines()[-1].startswith("check-prepared: ok ("), out)
+
+    def test_an_absent_file_is_a_miss_at_its_first_try(self):
+        w = world()
+        gone = f"{DATA}/icons/2025/6000.bin"
+        del w[gone]
+        code, out, sent, _ = run_main(w)
+        self.assertEqual(code, 1)
+        self.assertIn(f"MISS {gone}: answers 404, want 200", out)
+        self.assertEqual(len([u for _, u in sent if u == gone]), 1)
+        self.assertIn("0 retried", out)
+        self.assertEqual(out.splitlines()[-1], "check-prepared: 1 misses")
+
+    def test_a_file_that_never_answers_stops_the_check_saying_it_timed_out(self):
+        slow = f"{DATA}/icons/2025/6000.bin"
+        code, out, _, _ = run_main(world(), failing={slow: [TIMEOUT] * 3})
+        self.assertEqual(code, f"check-prepared: failed: {slow}: no answer after 3 tries, "
+                               "timed out each time (0.05 s a try)")
+        self.assertIn("check-prepared: ", out)  # the reads' summary is printed first
+
+    def test_a_file_that_answers_503_at_every_try_is_a_miss_saying_so(self):
+        w = world()
+        bad = f"{DATA}/icons/2025/6000.bin"
+        w[bad] = (503, {}, b"")
+        code, out, sent, _ = run_main(w)
+        self.assertEqual(code, 1)
+        self.assertIn(f"MISS {bad}: answers 503 at every try (a fault at Cloudflare or R2, not an absent file)", out)
+        self.assertEqual(len([u for _, u in sent if u == bad]), 3)
+
+    def test_a_file_that_does_not_decode_stops_the_check_naming_it(self):
+        w = world()
+        bad = f"{DATA}/v2/team_years/2027.bb.bin"
+        w[bad] = (200, {}, b"not zlib")
+        code, _, _, _ = run_main(w)
+        self.assertIsInstance(code, str)
+        self.assertTrue(code.startswith(f"check-prepared: failed: {bad} answered 200 but does not decode"), code)
+
+    def test_the_reads_are_paced(self):
+        _, out, sent, clock = run_main(world())
+        # 1,000 reads a second at most: the clock moved at least a millisecond per request.
+        self.assertGreaterEqual(clock.t, (len(sent) - 1) / 1000 - 1e-9)
+        self.assertIn(f"{len(sent)} requests", out)
+        self.assertIn("at most 1000 a second", out)
 
 
 if __name__ == "__main__":

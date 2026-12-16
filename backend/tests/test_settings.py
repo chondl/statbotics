@@ -27,9 +27,10 @@ SERVICE = (
 )
 JOB = tuple(n for n in SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT"))
 ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET")
-# Tunables the roll sets from ship.env (the API latency lines design): not
-# required, each with a default.
-ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DAY", "API_STALLS_PER_DAY")
+# Tunables the roll sets from ship.env (the API latency lines design, and the run
+# lines' progress ceiling): not required, each with a default.
+ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DAY", "API_STALLS_PER_DAY",
+                 "RUN_PROGRESS_LINES_PER_DAY")
 
 
 def _production(monkeypatch):
@@ -61,7 +62,7 @@ def test_the_lists_hold_the_interface_names():
 def test_the_api_latency_tunables_have_the_design_s_defaults(monkeypatch):
     for name in ROLL_TUNABLES:
         monkeypatch.delenv(name, raising=False)
-    assert [settings.tunable(n) for n in ROLL_TUNABLES] == ["1.0", "300", "5", "5000", "100"]
+    assert [settings.tunable(n) for n in ROLL_TUNABLES] == ["1.0", "300", "5", "5000", "100", "1500"]
     monkeypatch.setenv("API_SLOW_S", "0.5")
     assert settings.tunable("API_SLOW_S") == "0.5"
 

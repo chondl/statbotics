@@ -18,6 +18,7 @@ import argparse
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -30,6 +31,10 @@ USER_AGENT = "statbotics-rig/1 (r2_api)"
 PER_PAGE = 1000
 PROBE_KEY = "calibration/probe.json"
 ABSENT_KEY = 10007  # Cloudflare's error code for "The specified key does not exist."
+# A call that gets no answer or a passing fault is tried again, TRIES requests in all.
+TRIES = 3
+WAITS_S = (2.0, 5.0)
+RETRY_STATUSES = (429, 500, 502, 503, 504)
 
 
 class R2Error(Exception):
@@ -56,6 +61,9 @@ class R2Api:
         self.timeout_s = timeout_s
         self.api = api.rstrip("/")
         self.per_page = PER_PAGE
+        self.waits = WAITS_S
+        self.sleep = time.sleep
+        self.say = lambda line: print(line, file=sys.stderr)
 
     # ------------------------------------------------------------------ plumbing
     def _url(self, path, query=None):
@@ -66,14 +74,31 @@ class R2Api:
         return self._url(f"/{self.bucket}/objects/" + urllib.parse.quote(key, safe=""))
 
     def call(self, method, url, data=None, content_type=None):
-        """(status, headers, body) of one request; raises urllib.error.HTTPError on 4xx/5xx."""
-        req = urllib.request.Request(url, data=data, method=method)
-        req.add_header("Authorization", f"Bearer {self.token}")
-        req.add_header("User-Agent", USER_AGENT)
-        if content_type:
-            req.add_header("Content-Type", content_type)
-        with self.opener(req, timeout=self.timeout_s) as resp:
-            return resp.status, dict(resp.headers.items()), resp.read()
+        """(status, headers, body) of one request; raises urllib.error.HTTPError on 4xx/5xx.
+
+        A passing fault (no answer, a timeout, 429 or a 5xx) is tried again after
+        `self.waits` (TRIES requests in all), then raised: every call here reads, or writes
+        or deletes a whole object, so repeating one is safe."""
+        for attempt in range(TRIES):
+            req = urllib.request.Request(url, data=data, method=method)
+            req.add_header("Authorization", f"Bearer {self.token}")
+            req.add_header("User-Agent", USER_AGENT)
+            if content_type:
+                req.add_header("Content-Type", content_type)
+            last = attempt + 1 == TRIES
+            try:
+                with self.opener(req, timeout=self.timeout_s) as resp:
+                    return resp.status, dict(resp.headers.items()), resp.read()
+            except urllib.error.HTTPError as e:
+                if e.code not in RETRY_STATUSES or last:
+                    raise
+                self.say(f"r2_api: {method} answered {e.code}; try {attempt + 2} of {TRIES}")
+            except (urllib.error.URLError, OSError) as e:
+                if last:
+                    raise
+                self.say(f"r2_api: {method} got no answer ({getattr(e, 'reason', e)}); try {attempt + 2} of {TRIES}")
+            self.sleep(self.waits[min(attempt, len(self.waits) - 1)])
+        raise R2Error(f"{method} {url}: no answer after {TRIES} tries")
 
     @staticmethod
     def _result(body, what):

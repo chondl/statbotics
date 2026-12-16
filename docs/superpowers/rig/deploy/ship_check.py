@@ -13,11 +13,23 @@ browser (playwright-cli) and fails if
     read through site_static.open_archive) answers other than 200 (only when --archive
     is given), or
   * with --commit, the server's `/info` `RELEASE_COMMIT` or the home page's
-    `statbotics-release` meta names another commit (without it: `commit: not asked`), or
+    `statbotics-release` meta does not name the commit within its bound: each is read every
+    --poll seconds until it names the commit, for at most --release-wait seconds each
+    (without --commit: `commit: not asked`). A new server instance answers its first
+    requests 16-20 s late, and the site's new build reaches the home page about a minute
+    after the upload; the line `commit: … on the server after N s and the pages after M s`
+    says how long each took. Past the bound the check stops, saying what was served last
+    and whether the reads timed out, or
   * with --workers, Cloudflare's configuration lets a Worker run on a request a page
     makes: a Worker route on the site's or the data address's host names a Worker other
     than the site's own, or the site's Worker runs a script (it is assets-only). The rule
     reads the configuration once; it waits for nothing.
+
+Every other read is retried (http_reads.Reader: a timeout or a 429/5xx is tried again, a
+404 is an answer). A read with no answer at its last try, or anything else the check cannot
+judge, stops it with `SHIP CHECK FAILED: could not finish: <what was read, what was seen>`;
+never a traceback. A page is judged once its content is drawn (the page's
+`data-collector-start`), waiting at most --page-wait seconds.
 
 It reports; it does not roll back. Usage:
 
@@ -43,6 +55,7 @@ import urllib.parse
 import urllib.request
 import zlib
 
+import http_reads
 import site_static
 
 MISSING_TEXT = "Could not load this page's data"
@@ -51,9 +64,32 @@ CF_API = "https://api.cloudflare.com/client/v4"
 SITE_WORKER = "statbotics-site"
 RELEASE_META = re.compile(r'<meta\s+name="statbotics-release"\s+content="([^"]*)"')
 
+# The waits' settings (each a command-line option; the figures behind them are in DEPLOY.md,
+# "The checks inside make ship").
+RELEASE_WAIT_S = 180.0  # for the server's /info, then again for the home page, to name the commit
+POLL_S = 5.0            # between two reads of the same address while waiting for the commit
+READ_TIMEOUT_S = 45.0   # one read's wait for its answer (a new instance: 16-20 s, 23.7 s seen)
+PAGE_WAIT_S = 20.0      # for a page's content to be drawn (the page's own bound is 10 s)
+TRIES = 3               # tries of every other read
+WAITS_S = (2.0, 5.0)
+
+
+class Unfinished(Exception):
+    """The check cannot judge: what it read and what it saw. It stops the check."""
+
+
+class NotServed(Exception):
+    """The release was not served within its bound: what was served last. It stops the check."""
+
 
 def cli(*args, timeout=90):
-    r = subprocess.run(["playwright-cli", f"-s={SESSION}", *args], capture_output=True, text=True, timeout=timeout)
+    try:
+        r = subprocess.run(["playwright-cli", f"-s={SESSION}", *args], capture_output=True, text=True,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        raise Unfinished(f"playwright-cli {args[0]} gave no answer in {timeout} s") from e
+    except FileNotFoundError as e:
+        raise Unfinished("playwright-cli is not on the PATH; the pages cannot be opened") from e
     return r.stdout
 
 
@@ -65,7 +101,7 @@ def evaluate(js):
     if not m:
         return None
     v = json.loads(m.group(1))
-    return json.loads(v) if isinstance(v, str) and v[:1] in "[{" else v
+    return json.loads(v) if isinstance(v, str) and v[:1] in ("[", "{") else v
 
 
 def cloudflare_env():
@@ -95,40 +131,72 @@ def worker_problems(scripts, site_host, data_host, site_worker=SITE_WORKER):
     return problems
 
 
-def worker_rule(site_host, data_host, site_worker=SITE_WORKER, token=None, account=None,
-                opener=urllib.request.urlopen):
-    """The Worker rule, from one read of Cloudflare's configuration. No wait."""
+def worker_rule(site_host, data_host, read, site_worker=SITE_WORKER, token=None, account=None):
+    """The Worker rule, from one read of Cloudflare's configuration (retried as every read
+    is). No wait for anything to change."""
     if token is None or account is None:
         token, account = cloudflare_env()
-    req = urllib.request.Request(f"{CF_API}/accounts/{urllib.parse.quote(account)}/workers/scripts",
-                                 headers={"Authorization": "Bearer " + token})
-    with opener(req, timeout=60) as r:
-        answer = json.loads(r.read())
-    if not answer.get("success"):
-        return ["Cloudflare refused the Worker scripts list: "
-                + "; ".join(str(e.get("message")) for e in answer.get("errors") or [])]
+    url = f"{CF_API}/accounts/{urllib.parse.quote(account)}/workers/scripts"
+    status, _, body = read(url, "GET", {"Authorization": "Bearer " + token})
+    answer = json.loads(body) if body[:1] == b"{" else {}
+    if status != 200 or not answer.get("success"):
+        errors = "; ".join(str(e.get("message")) for e in answer.get("errors") or []) or "no readable errors"
+        return [f"Cloudflare refused the Worker scripts list (status {status}): {errors}"]
     return worker_problems(answer["result"], site_host, data_host, site_worker)
 
 
-def commit_problems(fetch, site, api_host, commit, say=print):
-    """With a commit, the server's /info RELEASE_COMMIT and the home page's release meta
-    must name it; without one, says `commit: not asked`."""
+def server_commit(status, body):
+    """The commit /info names: its RELEASE_COMMIT, or None when it answers no JSON object."""
+    if status != 200 or body[:1] != b"{":
+        return None
+    return json.loads(body).get("RELEASE_COMMIT")
+
+
+def page_commit(status, body):
+    """The commit the home page's `statbotics-release` meta names, or None."""
+    m = RELEASE_META.search(body.decode("utf-8", "replace")) if status == 200 else None
+    return m.group(1) if m else None
+
+
+def wait_for_commit(read, url, served, commit, what, bound_s, poll_s, clock=time.monotonic, sleep=time.sleep):
+    """Read `url` (one try each, `read` raising http_reads.NoAnswer when it gets no answer)
+    until `served(status, body)` names `commit`, for at most `bound_s` seconds; return the
+    seconds it took. Past the bound raise NotServed: what was served at the last reads,
+    and how many reads got no answer."""
+    start = clock()
+    seen, unanswered = [], 0
+    for _ in range(int(bound_s / poll_s) + 2 if poll_s > 0 else 1):
+        try:
+            status, _, body = read(url)
+        except http_reads.NoAnswer as e:
+            unanswered += 1
+            seen.append(e.seen[-1] if e.seen else "no answer")
+        else:
+            got = served(status, body)
+            if got == commit:
+                return clock() - start
+            seen.append(f"{got!r} (status {status})")
+        if clock() - start + poll_s > bound_s:
+            break
+        sleep(poll_s)
+    raise NotServed(f"{url}: {what} not {commit} after {clock() - start:.0f} s (bound {bound_s:g} s, "
+                    f"{len(seen)} reads, {unanswered} with no answer); last seen: {seen[-1]}")
+
+
+def commit_problems(read, site, api_host, commit, bound_s=RELEASE_WAIT_S, poll_s=POLL_S,
+                    clock=time.monotonic, sleep=time.sleep, say=print):
+    """With a commit, waits (bounded) for the server's /info RELEASE_COMMIT and then the home
+    page's release meta to name it; raises NotServed when one does not. Without a commit,
+    says `commit: not asked`. Returns no problems: a commit not served stops the check."""
     if commit is None:
         say("commit: not asked")
         return []
-    problems = []
-    status, _, body = fetch(f"https://{api_host}/info")
-    served = json.loads(body).get("RELEASE_COMMIT") if status == 200 else None
-    if served != commit:
-        problems.append(f"https://{api_host}/info RELEASE_COMMIT is {served!r} (status {status}), want {commit}")
-    status, _, body = fetch(site + "/")
-    m = RELEASE_META.search(body) if status == 200 else None
-    page = m.group(1) if m else None
-    if page != commit:
-        problems.append(f"{site}/ statbotics-release meta is {page!r} (status {status}), want {commit}")
-    if not problems:
-        say(f"commit: {commit[:12]} on the server and the pages")
-    return problems
+    on_server = wait_for_commit(read, f"https://{api_host}/info", server_commit, commit,
+                                "RELEASE_COMMIT", bound_s, poll_s, clock, sleep)
+    on_pages = wait_for_commit(read, site + "/", page_commit, commit,
+                               "the statbotics-release meta", bound_s, poll_s, clock, sleep)
+    say(f"commit: {commit[:12]} on the server after {on_server:.0f} s and the pages after {on_pages:.0f} s")
+    return []
 
 
 def read_builds(archive_url):
@@ -153,14 +221,20 @@ HTML_PAGES = ["/", "/teams", "/team/254"]
 STATIC_SRC = re.compile(r'["\'](/_next/static/[^"\'?#]+\.js)["\']')
 
 
-def http_get(url):
-    """(status, headers with lower-case names, body text) of one GET."""
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; ship-check)"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as e:
-        return e.code, {k.lower(): v for k, v in e.headers.items()}, ""
+def as_text(read):
+    """A GET through `read` answering (status, headers, body text)."""
+    def fetch(url):
+        status, headers, body = read(url)
+        return status, headers, body.decode("utf-8", "replace")
+    return fetch
+
+
+def as_bytes(read):
+    """A GET through `read` answering (status, body bytes)."""
+    def get(url):
+        status, _, body = read(url)
+        return status, body
+    return get
 
 
 def hosting_problems(fetch, site, builds):
@@ -203,16 +277,6 @@ def hosting_problems(fetch, site, builds):
 
 TEAM_PART_STARTS = [0, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000]
 INACTIVE_TRIES = 20
-
-
-def http_get_bytes(url):
-    """(status, body bytes) of one GET. No answer at all raises."""
-    req = urllib.request.Request(url, headers={"User-Agent": "ship-check"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return r.status, r.read()
-    except urllib.error.HTTPError as e:
-        return e.code, b""
 
 
 def inactive_team(get, data, curr):
@@ -271,7 +335,25 @@ EVENTS = {2026: ("2026cancmp", "2026cancmp_qm10"), 2025: ("2025casf", "2025casf_
 TEAM = 254
 
 
-def main():
+DRAWN = "() => document.documentElement.dataset.collectorStart || ''"
+
+
+def wait_drawn(evaluate, bound_s, poll_s=0.5, clock=time.monotonic, sleep=time.sleep):
+    """How the page's content start was marked (`drawn`, or `bound` when the page's own 10 s
+    bound passed first), read every `poll_s` for at most `bound_s` seconds; None when neither
+    was marked within it. The page is judged either way: this only gives a slow page time."""
+    start = clock()
+    for _ in range(int(bound_s / poll_s) + 2 if poll_s > 0 else 1):
+        state = evaluate(DRAWN)
+        if state:
+            return state
+        if clock() - start + poll_s > bound_s:
+            break
+        sleep(poll_s)
+    return None
+
+
+def parse_args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--site", required=True)
     ap.add_argument("--api-host", required=True)
@@ -281,35 +363,66 @@ def main():
     ap.add_argument("--past", default="2025,2019,2010")
     ap.add_argument("--workers", action="store_true", help="check the Worker rule (needs the Cloudflare token)")
     ap.add_argument("--site-worker", default=SITE_WORKER)
-    ap.add_argument("--wait", type=float, default=6.0)
+    ap.add_argument("--wait", type=float, default=6.0, help="seconds after a page opens before it is judged")
+    ap.add_argument("--page-wait", type=float, default=PAGE_WAIT_S,
+                    help="seconds at most for a page's content to be drawn")
     ap.add_argument("--archive", help="archive of carried build files, gs://BUCKET/site-builds or r2://BUCKET/site-builds")
     ap.add_argument("--commit", help="the commit shipped; the server and the pages must name it")
-    a = ap.parse_args()
+    ap.add_argument("--release-wait", type=float, default=RELEASE_WAIT_S,
+                    help="seconds at most for /info, then the home page, to name the commit")
+    ap.add_argument("--poll", type=float, default=POLL_S, help="seconds between two reads while waiting")
+    ap.add_argument("--read-timeout", type=float, default=READ_TIMEOUT_S, help="seconds a read waits for its answer")
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    a = parse_args(argv)
+    try:
+        failures = run(a)
+    except NotServed as e:
+        sys.exit(f"\nSHIP CHECK FAILED: {e}")
+    except (Unfinished, http_reads.NoAnswer) as e:
+        sys.exit(f"\nSHIP CHECK FAILED: could not finish: {e}")
+    except (ValueError, KeyError, zlib.error, OSError) as e:
+        sys.exit(f"\nSHIP CHECK FAILED: could not finish: an answer the check cannot read "
+                 f"({type(e).__name__}: {e})")
+    if failures:
+        print(f"\nSHIP CHECK FAILED: {len(failures)} problem(s)")
+        for f in failures:
+            print("  " + f)
+        sys.exit(1)
+    print("\nSHIP CHECK PASSED")
+
+
+def run(a, clock=time.monotonic, sleep=time.sleep, transport=http_reads.urlopen_transport):
+    """Every check; returns the problems found. Raises NotServed, Unfinished or
+    http_reads.NoAnswer when it cannot go on."""
     past = [int(y) for y in a.past.split(",") if y]
+    read = http_reads.Reader(tries=TRIES, waits=WAITS_S, timeout_s=a.read_timeout, transport=transport,
+                             clock=clock, sleep=sleep)
+    once = http_reads.Reader(tries=1, timeout_s=a.read_timeout, transport=transport, clock=clock, sleep=sleep)
 
     failures = []
     if a.workers:
         site_host = urllib.parse.urlsplit(a.site).hostname
         data_host = urllib.parse.urlsplit(a.data_url).hostname
-        for p in worker_rule(site_host, data_host, a.site_worker):
+        for p in worker_rule(site_host, data_host, read, a.site_worker):
             failures.append(p)
             print(f"FAIL  workers  {p}")
         print(f"workers: rule checked on {site_host} and {data_host}")
     else:
         print("note: no --workers, so the Worker rule is not checked")
-    for p in commit_problems(http_get, a.site, a.api_host, a.commit):
-        failures.append(p)
-        print(f"FAIL  commit  {p}")
+    commit_problems(once, a.site, a.api_host, a.commit, a.release_wait, a.poll, clock, sleep)
     builds = read_builds(a.archive) if a.archive else []
     if not a.archive:
         print("note: no --archive, so no file of the previous shipped build is checked")
-    for p in hosting_problems(http_get, a.site, builds):
+    for p in hosting_problems(as_text(read), a.site, builds):
         failures.append(p)
         print(f"FAIL  hosting  {p}")
 
     plist = pages(a.curr, a.trailing, past)
     plist.append((f"team {TEAM}", f"/team/{TEAM}"))
-    gone, problem = inactive_team(http_get_bytes, a.data_url.rstrip("/"), a.curr)
+    gone, problem = inactive_team(as_bytes(read), a.data_url.rstrip("/"), a.curr)
     if problem:
         failures.append(f"inactive team: {problem}")
         print(f"FAIL  inactive team  {problem}")
@@ -324,7 +437,8 @@ def main():
     cli("open", a.site + "/docs/api")
     for name, path in plist:
         cli("goto", a.site + path)
-        time.sleep(a.wait)
+        sleep(a.wait)
+        drawn = wait_drawn(evaluate, max(a.page_wait - a.wait, 0), clock=clock, sleep=sleep)
         res = evaluate(
             "() => JSON.stringify({text: document.body.innerText.slice(0, 20000), "
             "urls: performance.getEntriesByType('resource').map(e => e.name)})")
@@ -344,17 +458,12 @@ def main():
             problems.append("shows a not-found state")
         if problems:
             failures.append(f"{name} {path}: " + "; ".join(problems))
-            print(f"FAIL  {name:24} {path}  " + "; ".join(problems))
+            print(f"FAIL  {name:24} {path}  " + "; ".join(problems) + f"  (content start: {drawn or 'not marked'})")
         else:
             print(f"ok    {name:24} {path}  ({len(res['urls'])} requests)")
     cli("close")
-
-    if failures:
-        print(f"\nSHIP CHECK FAILED: {len(failures)} problem(s)")
-        for f in failures:
-            print("  " + f)
-        sys.exit(1)
-    print("\nSHIP CHECK PASSED")
+    print(read.summary("ship-check reads"))
+    return failures
 
 
 if __name__ == "__main__":
