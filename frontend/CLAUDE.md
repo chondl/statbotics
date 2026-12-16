@@ -289,10 +289,13 @@ The order of one read:
 2. The store (IndexedDB, `idb-keyval`): one record `{ data, fetchedAt, checkedAt, address }` at
    `v7_${path}`. The index is never awaited before the store. The first idle moment of a
    visit deletes every `v6_` entry once. **The store and the network race** (requirements
-   F15.3): when the store has not answered within `STORE_HEAD_START_MS` (100 ms,
-   `store.ts`; measured: a healthy store answers a small file in under 15 ms and a 3.4 MB
-   season list in under 100 ms at the 90th percentile under a 6x CPU throttle), the network
-   read starts too and the first usable answer wins; a stored copy is drawn only when the
+   F15.3): when the store has not answered within the file's head start
+   (`storeHeadStartMs` in `store.ts`, by the kind of file the path names:
+   `STORE_HEAD_START_SEASON_LIST_MS`, 150 ms, for the season list `team_years/{year}`;
+   `STORE_HEAD_START_LARGE_MS`, 100 ms, for an event file, Noteworthy and the Records page's
+   `teams_full`; `STORE_HEAD_START_MS`, 20 ms, for every other file; measured with the
+   production files, a healthy store answers each kind within its head start unthrottled and
+   under a 4x CPU throttle), the network read starts too and the first usable answer wins; a stored copy is drawn only when the
    fresh-or-settled rule takes it as current, and the page draws once. While one look at the
    store is past its head start unanswered, a new look starts the network at once, so the
    head starts of a page never add up. A failed network read waits for the store until

@@ -13,8 +13,11 @@ import {
   LIVE_LIST,
   OWN_WINDOWS,
   SEASON_FILE,
+  STORE_HEAD_START_LARGE_MS,
   STORE_HEAD_START_MS,
+  STORE_HEAD_START_SEASON_LIST_MS,
   STORE_SILENT_MS,
+  storeHeadStartMs,
   eventFreshness,
   makeStore,
   seasonEventsFreshness,
@@ -700,7 +703,7 @@ test("a store that answers inside the head start: its current copy is drawn and 
   const release = w.holdStore();
   let result = null;
   const read = w.store.readFreshOrSettled(BBB, eventFresh).then((r) => (result = r));
-  await w.advance(STORE_HEAD_START_MS - 1);
+  await w.advance(storeHeadStartMs(BBB) - 1);
   assert.equal(result, null);
   release();
   await read;
@@ -732,6 +735,83 @@ test("a store slower than the head start: the network read starts, its answer wi
   assert.deepEqual(w.calls, [`read ${TOP26}`]);
   assert.deepEqual(w.idb.get(`v7_${TOP26}`).data, top26(2));
   assert.deepEqual(w.silent, []);
+});
+
+test("the head start follows the kind of file: the large stored kinds wait longer, every other file 20 ms", () => {
+  assert.equal(STORE_HEAD_START_MS, 20);
+  for (const p of ["team_years/2026", "team_years/2002", "team_years/2027"]) {
+    assert.equal(storeHeadStartMs(p), STORE_HEAD_START_SEASON_LIST_MS, p);
+  }
+  const large = [
+    "event/2026arc",
+    "event/2027aaa",
+    "noteworthy_matches/2026",
+    "records/2026/teams_full",
+    "records/all/teams_full",
+  ];
+  const small = [
+    "team_years/2026.limit=100.metric=epa",
+    "team_years/2027.part=0",
+    "teams/all",
+    "events/all",
+    "events/2026",
+    "team_to_events",
+    "team_to_events/2026",
+    "event_places/2026",
+    "team/254",
+    "team/254/2026",
+    "records/2026/teams",
+    "records/2026/matches",
+    "records/2026/holders",
+    "records/2026/regions",
+    "records/all/teams",
+    "home/listing",
+    "home/live",
+    "upcoming_matches.limit=20.metric=predicted_time",
+  ];
+  for (const p of large) assert.equal(storeHeadStartMs(p), STORE_HEAD_START_LARGE_MS, p);
+  for (const p of small) assert.equal(storeHeadStartMs(p), STORE_HEAD_START_MS, p);
+  assert.ok(STORE_HEAD_START_SEASON_LIST_MS > STORE_HEAD_START_LARGE_MS);
+  assert.ok(STORE_HEAD_START_LARGE_MS > STORE_HEAD_START_MS);
+});
+
+test("a season list whose store answers inside its longer head start: drawn, and no duplicate download starts", async () => {
+  const TY26 = "team_years/2026";
+  const w = world({ idb: new Map([[`v7_${TY26}`, rec(top26(1), T0 - H)]]) });
+  w.index.set(TY26, top26(2));
+  const release = w.holdStore();
+  let result = null;
+  const read = w.store.readFreshOrSettled(TY26, SEASON_FILE).then((r) => (result = r));
+  await w.advance(STORE_HEAD_START_SEASON_LIST_MS - 1);
+  assert.deepEqual(w.calls, [], "past the small files' head start, still inside the season list's");
+  release();
+  await read;
+  assert.deepEqual(result, { status: "ok", data: top26(1) });
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.pending(), []);
+});
+
+test("a large file still inside its head start does not end a small file's: each look keeps its own", async () => {
+  const TY26 = "team_years/2026";
+  const w = world({ faults: ["getNever"] });
+  w.index.set(TY26, top26(2));
+  w.index.set(TOP26, top26(3));
+  const large = w.store.readFreshOrSettled(TY26, SEASON_FILE);
+  await w.advance(STORE_HEAD_START_MS);
+  const small = w.store.readFreshOrSettled(TOP26, SEASON_FILE);
+  await w.advance(STORE_HEAD_START_MS - 1);
+  assert.deepEqual(w.calls, [], "neither look is past its head start");
+  await w.advance(1);
+  assert.deepEqual(w.calls, [`read ${TOP26}`]);
+  // The small look is now past its head start unanswered; the large look, started before
+  // it, keeps the head start it started with (a new look would skip its own).
+  await w.advance(STORE_HEAD_START_SEASON_LIST_MS - 2 * STORE_HEAD_START_MS - 1);
+  assert.deepEqual(w.calls, [`read ${TOP26}`]);
+  await w.advance(1);
+  assert.deepEqual(w.calls.sort(), [`read ${TOP26}`, `read ${TY26}`].sort());
+  assert.deepEqual(await large, { status: "ok", data: top26(2) });
+  assert.deepEqual(await small, { status: "ok", data: top26(3) });
 });
 
 // The blank second load (Tue 12-15 18:20 PT): the Teams page's stored copy is settled, so the
@@ -768,11 +848,11 @@ test("every page read ends in data or a status line: a network that fails while 
   w.index.set(BBB, new Error("Failed to fetch"));
   let result = null;
   const read = w.store.readFreshOrSettled(BBB, eventFresh).then((r) => (result = r));
-  await w.advance(STORE_HEAD_START_MS);
+  await w.advance(storeHeadStartMs(BBB));
   // The page holds nothing it could judge the event by: it is probed.
   assert.deepEqual(w.calls, [`probe ${BBB}`]);
   assert.equal(result, null);
-  await w.advance(STORE_SILENT_MS - STORE_HEAD_START_MS);
+  await w.advance(STORE_SILENT_MS - storeHeadStartMs(BBB));
   await read;
   assert.deepEqual(result, { status: "missing", path: BBB });
   assert.deepEqual(w.silent, [{ path: BBB, waitedMs: STORE_SILENT_MS, outcome: "status-line", read: "page" }]);
@@ -785,7 +865,7 @@ test("a network that fails before a slow store answers: the store's copy is serv
   const release = w.holdStore();
   let result = null;
   const read = w.store.readFreshOrSettled(AAA, eventFresh).then((r) => (result = r));
-  await w.advance(STORE_HEAD_START_MS);
+  await w.advance(storeHeadStartMs(AAA));
   assert.equal(result, null, "the failed read waits for the store");
   release();
   await read;
@@ -802,7 +882,7 @@ test("a slow store that answers a stale copy while the network read is on its wa
   const releaseNet = w.hold(`probe ${AAA}`);
   let result = null;
   const read = w.store.readFreshOrSettled(AAA, eventFresh).then((r) => (result = r));
-  await w.advance(STORE_HEAD_START_MS);
+  await w.advance(storeHeadStartMs(AAA));
   // The page held nothing it could judge the event by when the network read started.
   assert.deepEqual(w.calls, [`probe ${AAA}`]);
   release();
