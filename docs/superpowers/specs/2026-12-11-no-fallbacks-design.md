@@ -189,8 +189,9 @@ work adds says each one is your decision. Approving the design decides these 18:
 - **A browser that refuses its storage only costs speed.** When a visitor's browser cannot
   read or write its store or localStorage, or a request made ahead of need fails, the page
   reads the data as it would without them and draws it somewhat later; nothing is reported.
-  A store that is slow or never answers is raced by the network after a head start of 100 ms,
-  so the visitor never waits on it; one silent for 2 seconds is reported as a warning
+  A store that is slow or never answers is raced by the network after a head start (20 ms
+  for most files, 100 ms for an event file and the other large files, 150 ms for a season's
+  team list), so the visitor never waits on it; one silent for 2 seconds is reported as a warning
   ([requirements F15](2026-12-11-no-fallbacks-design-requirements.md#f15-the-browsers-own-storage-and-the-prefetch)).
 - **Sentry being down never stops the mirror.** A report Sentry refuses is printed and
   dropped; the deploy or the job carries on.

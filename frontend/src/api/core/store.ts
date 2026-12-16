@@ -131,16 +131,37 @@ export type StoreDeps = {
 };
 
 // The race of the browser's store (IndexedDB) and the network (F15.3). A page read asks the
-// store first; when the store has not answered within STORE_HEAD_START_MS, the network read
-// starts too and the first usable answer wins. The head start covers a healthy store's
-// read: measured in Chromium, a small record takes under 15 ms and a season list's 3.4 MB
-// record at most 74 ms unthrottled and 97 ms at the 90th percentile under a 6x CPU
-// throttle; so a normal return visit sends no request a stored copy answers, and a store
-// that never answers (another tab of the site holding a write on it, a store slow to open:
-// the blank second load, Tue 12-15 18:20 PT) costs the page 100 ms. While one look at the
-// store is past its head start unanswered, a new look starts the network read at once: the
-// store's head starts of a page never add up.
-export const STORE_HEAD_START_MS = 100;
+// store first; when the store has not answered within the file's head start
+// (storeHeadStartMs), the network read starts too and the first usable answer wins. The
+// head start covers a healthy store's read, so that a normal return visit sends no request
+// a stored copy answers, and a store that never answers (another tab of the site holding a
+// write on it, a store slow to open: the blank second load, Tue 12-15 18:20 PT) costs the
+// page one head start. While one look at the store is past its head start unanswered, a new
+// look starts the network read at once: the store's head starts of a page never add up.
+//
+// The head start is set by the kind of file the path names, so it is known before the store
+// answers. Measured in Chromium with the production files (Wed 12-16 15:25 PT, disk-backed
+// profile, 36 reads of each file per CPU throttle):
+// - STORE_HEAD_START_MS for every file but the large kinds below: a stored record of at
+//   most 435 KB of JSON (teams/all, a season's event list, a season part, the top-100 file,
+//   the Records page's files but teams_full, the home files) answered within 17 ms under a
+//   4x CPU throttle.
+export const STORE_HEAD_START_MS = 20;
+// - STORE_HEAD_START_LARGE_MS for an event file (0.7 MB of JSON typical, 1.3 MB for a
+//   championship division), Noteworthy (1 MB) and the Records page's teams_full (2.2 to
+//   3 MB): at most 74 ms under a 4x throttle.
+export const STORE_HEAD_START_LARGE_MS = 100;
+// - STORE_HEAD_START_SEASON_LIST_MS for the season list team_years/{year} (3.2 to 3.8 MB):
+//   at most 114 ms under a 4x throttle.
+export const STORE_HEAD_START_SEASON_LIST_MS = 150;
+
+const LARGE_STORED = [/^event\//, /^noteworthy_matches\/\d{4}$/, /^records\/(\d{4}|all)\/teams_full$/];
+
+// The head start of one look at the store, by the kind of file the path names.
+export function storeHeadStartMs(path: string): number {
+  if (/^team_years\/\d{4}$/.test(path)) return STORE_HEAD_START_SEASON_LIST_MS;
+  return LARGE_STORED.some((re) => re.test(path)) ? STORE_HEAD_START_LARGE_MS : STORE_HEAD_START_MS;
+}
 
 // A store that has not answered within STORE_SILENT_MS is a silent store: a page read past it
 // is reported (store-silent), so that a stuck store is seen though the visitor does not wait
@@ -275,9 +296,9 @@ export function makeStore(deps: StoreDeps) {
   // Looks at the store now past their head start and not yet answered.
   let slowLooks = 0;
 
-  // One look at the store, with its head start and silent bound; both timers are cancelled
-  // when the store answers. While another look is past its head start unanswered, this one's
-  // head start is already over (STORE_HEAD_START_MS: the head starts never add up).
+  // One look at the store, with its head start (storeHeadStartMs) and silent bound; both
+  // timers are cancelled when the store answers. While another look is past its head start
+  // unanswered, this one's head start is already over (the head starts never add up).
   function lookStore<T>(path: string): Look<T> {
     let answered = false;
     let slow = false;
@@ -291,7 +312,7 @@ export function makeStore(deps: StoreDeps) {
         resolve(LATE);
       };
       if (slowLooks > 0) over();
-      else cancelLate = deps.timer(over, STORE_HEAD_START_MS);
+      else cancelLate = deps.timer(over, storeHeadStartMs(path));
     });
     const silent = new Promise<typeof SILENT>((resolve) => {
       cancelSilent = deps.timer(() => {

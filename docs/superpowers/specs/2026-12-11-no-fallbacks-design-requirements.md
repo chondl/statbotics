@@ -800,14 +800,19 @@ and each is kept and tested where it happens:
   stored copy (the status line instead of the not-updated line). A store that is slow or never
   answers (another tab of the site holding a write on it, a store slow to open) is raced by the
   network, by the owner's decision of Tue 2026-12-15:
-  - A page read asks the store first. When the store has not answered within the head start
-    (`STORE_HEAD_START_MS`, 100 ms), the network read starts too, and the first usable answer
-    wins. A store that answers inside the head start causes no network request. The head
-    start covers a healthy store's read, measured in Chromium (cold and warm, unthrottled and
-    under a 4x and a 6x CPU throttle): a small file's record takes under 15 ms in every case,
-    the 3.4 MB record of a season's team list at most 74 ms unthrottled, at most 97 ms at 4x
-    and 97 ms at the 90th percentile at 6x. So a normal return visit sends no request a
-    stored copy answers, and a store that never answers costs a page 100 ms.
+  - A page read asks the store first. When the store has not answered within the file's head
+    start, the network read starts too, and the first usable answer wins. A store that
+    answers inside the head start causes no network request. The head start is set by the
+    kind of file the path names (`storeHeadStartMs`), so it is known before the store
+    answers: 150 ms for the season list `team_years/{year}` (3.2 to 3.8 MB of JSON;
+    `STORE_HEAD_START_SEASON_LIST_MS`), 100 ms for an event file (0.7 MB typical, 1.3 MB at
+    most), Noteworthy (1 MB) and the Records page's `teams_full` (2.2 to 3 MB;
+    `STORE_HEAD_START_LARGE_MS`), and 20 ms for every other file (at most 435 KB;
+    `STORE_HEAD_START_MS`). Each covers a healthy store's read of its kind, measured in
+    Chromium with the production files (cold and warm, unthrottled and under a 4x CPU
+    throttle, Wed 2026-12-16): every other file within 17 ms, the large kinds within 74 ms,
+    the season list within 114 ms. So a normal return visit sends no request a stored copy
+    answers, and a store that never answers costs a page one head start.
   - The race changes when the network read starts, never which copy is current: a stored copy
     is drawn only when the fresh-or-settled rule takes it as current, whenever it arrives. A
     network answer the page uses is kept in the store as always; one that arrives after a
