@@ -29,10 +29,9 @@ import {
   recordsFirstSource,
   seasonEventsFile,
   seasonTeamsFile,
-  teamEventsFile,
+  eventsOrderFiles,
   teamPageYear,
   upcomingFile,
-  wantsTeamEvents,
 } from "../src/api/core/pageReads.ts";
 import { readRecordsView } from "../src/api/core/records.ts";
 import { maxRequests } from "../src/api/core/paths.ts";
@@ -555,7 +554,9 @@ test("a header link's intent read and then the page's own reads make each reques
     "/teams": (read) => [readFile(seasonTeamsFile(CURR, 100, CURR), read)],
     "/events": (read, follows) => [
       readFile(seasonEventsFile(CURR), read),
-      ...(wantsTeamEvents(CURR, CURR, follows) ? [readFile(teamEventsFile, read)] : []),
+      ...[eventsOrderFiles(CURR, CURR, { followsTeam: follows, placeKnown: false }).teamEvents]
+        .filter((f) => f !== null)
+        .map((f) => readFile(f, read)),
     ],
     "/matches": (read) => [readFile(upcomingFile(UPCOMING_FIRST_SORT), read)],
     "/records": (read) => [
@@ -662,9 +663,10 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   assert.match(text("api/home.ts"), /homePaths\.listing[\s\S]*homePaths\.live/);
   assert.match(text("api/teams.tsx"), /export function getYearTeamYears[\s\S]*?seasonTeamsFile\(/);
   assert.match(text("api/events.tsx"), /export function getYearEvents[\s\S]*?seasonEventsFile\(/);
-  assert.match(text("api/events.tsx"), /export function getTeamEvents[\s\S]*?teamEventsFile/);
+  assert.match(text("api/events.tsx"), /export function getOrderFile[\s\S]*?readFile<T>\(f, readFreshOrSettled\)/);
   assert.match(text("api/matches.tsx"), /export function getUpcomingMatches[\s\S]*?upcomingFile\(/);
-  assert.match(text("pages/events/index.tsx"), /wantsTeamEvents\(/);
+  assert.match(text("pages/events/index.tsx"), /eventsOrderFiles\(/);
+  assert.deepEqual(callers(/\b(teamEventsPath|eventPlacesPath)\(/), ["api/core/pageReads.ts", "api/core/teamEvents.ts"]);
   assert.match(text("pagesContent/matches/upcoming.tsx"), /sortMatches: UPCOMING_FIRST_SORT/);
   assert.match(text("api/records.ts"), /readRecordsView</);
   assert.match(text("pagesContent/records/page.tsx"), /recordsSource\(/);

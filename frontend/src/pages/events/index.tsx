@@ -6,10 +6,10 @@ import { useRouter } from "next/router";
 
 import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
-import { wantsTeamEvents } from "../../api/core/pageReads";
-import { TeamEventsFile } from "../../api/core/teamEvents";
+import { FileRead, eventPlacesFile, eventsOrderFiles } from "../../api/core/pageReads";
+import { EventPlacesFile, TeamEventsFile } from "../../api/core/teamEvents";
 import { reportStatusLine } from "../../api/errorReports";
-import { getTeamEvents, getYearEvents } from "../../api/events";
+import { getOrderFile, getYearEvents } from "../../api/events";
 import { keptVisitorPlace, visitorPlace } from "../../api/home";
 import { readIndex } from "../../api/storage";
 import DataStatus from "../../components/DataStatus";
@@ -21,7 +21,7 @@ import { AppContext } from "../../pagesContent/context";
 import { isBeingPlayed, localDate } from "../../dates/beingPlayed";
 import {
   OrderInputs,
-  orderInputsWhenReady,
+  orderStep,
   trailingOngoing,
   trailingStep,
   trailingWantsIndex,
@@ -96,29 +96,9 @@ const InnerPage = () => {
     getDataForYear(year);
   }, [yearKnown, eventDataDict, setEventDataDict, year, missingByYear]);
 
-  // The Events order (design section 3): the current season only, worked out once per page
-  // load and never again when the place arrives later; a filter change re-applies the same
-  // inputs.
-  const { follow, ready: followReady } = useFollow();
-  const readsTeamEvents = followReady && wantsTeamEvents(year, CURR_YEAR, follow.teams.length > 0);
-  const [teamEvents, setTeamEvents] = useState<Fetched<TeamEventsFile> | null>(null);
-  useEffect(() => {
-    if (!readsTeamEvents) return;
-    let alive = true;
-    getTeamEvents().then((result) => {
-      if (!alive) return;
-      // The design's degradation "team-events list unreadable": the page orders without
-      // the followed-teams step, and the failure is reported as any failed read is.
-      if (result.status === "missing") reportStatusLine(result.path, result.httpStatus ?? null);
-      setTeamEvents(result);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [readsTeamEvents]);
-
   // The reader's place: kept earlier in the visit, or looked up now (the first page of a
   // visit); used only if known when the page orders. The first draw never waits for it.
+  // Declared before the order's reads, which look at it when they start.
   const place = useRef<{ lat: number; lon: number } | null>(null);
   useEffect(() => {
     let alive = true;
@@ -133,7 +113,72 @@ const InnerPage = () => {
     };
   }, []);
 
-  const currAnswered = !!eventDataDict[CURR_YEAR] || !!missingByYear[CURR_YEAR];
+  // The Events order (design section 3), for every season: worked out once per load of a
+  // season and never again when the place arrives later; a filter change re-applies the
+  // same inputs. Each season's files and order are kept under the season they were read
+  // for. The order's files start with the season's events file: each team's events for a
+  // reader who follows a team, and another season's places file (from 2012) when the place
+  // is known then (`eventsOrderFiles`).
+  const { follow, ready: followReady } = useFollow();
+  const key = String(year);
+  const [startedBy, setStartedBy] = useState<ByKey<true>>({});
+  const [teamEventsBy, setTeamEventsBy] = useState<ByKey<Fetched<TeamEventsFile>>>({});
+  const [placesAskedBy, setPlacesAskedBy] = useState<ByKey<true>>({});
+  const [placesBy, setPlacesBy] = useState<ByKey<Fetched<EventPlacesFile>>>({});
+  const [orderBy, setOrderBy] = useState<ByKey<OrderInputs>>({});
+  const [orderMissingBy, setOrderMissingBy] = useState<ByKey<Fetched<unknown>>>({});
+
+  const askPlaces = useCallback((season: number, f: FileRead) => {
+    setPlacesAskedBy((prev) => withResult(prev, String(season), true as const));
+    getOrderFile<EventPlacesFile>(f).then((result) =>
+      setPlacesBy((prev) => withResult(prev, String(season), result))
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!followReady || !yearKnown || resultAt(startedBy, key) !== null) return;
+    const season = year;
+    const files = eventsOrderFiles(season, CURR_YEAR, {
+      followsTeam: follow.teams.length > 0,
+      placeKnown: place.current !== null,
+    });
+    setStartedBy((prev) => withResult(prev, String(season), true as const));
+    if (files.teamEvents !== null) {
+      getOrderFile<TeamEventsFile>(files.teamEvents).then((result) => {
+        // The design's degradation "team-events list unreadable": the page orders without
+        // the followed-teams step, and the failure is reported as any failed read is.
+        if (result.status === "missing") reportStatusLine(result.path, result.httpStatus ?? null);
+        setTeamEventsBy((prev) => withResult(prev, String(season), result));
+      });
+    }
+    if (files.places !== null) askPlaces(season, files.places);
+  }, [followReady, yearKnown, startedBy, key, year, follow, askPlaces]);
+
+  const yearAnswered = !!eventDataDict[year] || !!missingByYear[year];
+  const order = resultAt(orderBy, key);
+  const orderMissing = resultAt(orderMissingBy, key);
+  const teamEvents = resultAt(teamEventsBy, key);
+  const placesAsked = resultAt(placesAskedBy, key) !== null;
+  const places = resultAt(placesBy, key);
+  useEffect(() => {
+    if (order !== null || orderMissing !== null || resultAt(startedBy, key) === null) return;
+    const season = year;
+    const step = orderStep({
+      year: season,
+      currYear: CURR_YEAR,
+      followReady,
+      followTeams: follow.teams,
+      followEvents: follow.events,
+      eventsAnswered: yearAnswered,
+      teamEvents,
+      placesAsked,
+      places,
+      place: place.current,
+    });
+    if (step.kind === "read-places") askPlaces(season, eventPlacesFile(season));
+    else if (step.kind === "missing") setOrderMissingBy((prev) => withResult(prev, String(season), step.result));
+    else if (step.kind === "order") setOrderBy((prev) => withResult(prev, String(season), step.inputs));
+  }, [order, orderMissing, startedBy, key, year, followReady, follow, yearAnswered, teamEvents, placesAsked, places, askPlaces]);
 
   // Leftover 5.2: the trailing season's events being played join the current season's
   // Ongoing group. While the previous season can still be open (`trailingWantsIndex`), the
@@ -167,23 +212,9 @@ const InnerPage = () => {
   }, [decideTrailing]);
   const trailingFailed = trailing !== null && trailing !== "none" && trailing.status !== "ok" ? trailing : null;
 
-  const [order, setOrder] = useState<OrderInputs | null>(null);
-  useEffect(() => {
-    if (order !== null || year !== CURR_YEAR) return;
-    const inputs = orderInputsWhenReady({
-      followReady,
-      followTeams: follow.teams,
-      followEvents: follow.events,
-      eventsAnswered: currAnswered,
-      teamEvents,
-      place: place.current,
-    });
-    if (inputs !== null) setOrder(inputs);
-  }, [order, year, followReady, follow, currAnswered, teamEvents]);
-
-  // The current season's cards are drawn once the order is known, so nothing moves after
-  // the first draw.
-  // The trailing season's events being played join them, by the same order.
+  // A season's cards are drawn once its order is known, so nothing moves after the first
+  // draw. On the current season the trailing season's events being played join them, by
+  // the same order.
   const trailingEvents = useMemo(
     () =>
       trailing !== null && trailing !== "none" && trailing.status === "ok"
@@ -191,7 +222,7 @@ const InnerPage = () => {
         : [],
     [trailing]
   );
-  const ready = year !== CURR_YEAR || (order !== null && trailing !== null);
+  const ready = order !== null && (year !== CURR_YEAR || trailing !== null);
   const shown = useMemo(
     () =>
       !ready || data === undefined || year !== CURR_YEAR || trailingEvents.length === 0
@@ -204,16 +235,12 @@ const InnerPage = () => {
 
   return (
     <PageLayout title="Events" year={year} setYear={setYear}>
-      {missing || (year === CURR_YEAR && trailingFailed) ? (
-        <DataStatus result={missing ?? trailingFailed} />
+      {missing || (year === CURR_YEAR && trailingFailed) || orderMissing ? (
+        // Another season's places file that cannot be read is the status line too: no
+        // reduced order is decided for it.
+        <DataStatus result={missing ?? (year === CURR_YEAR ? trailingFailed : null) ?? orderMissing} />
       ) : (
-        <Tabs
-          data={shown}
-          error={false}
-          filters={filters}
-          setFilters={setFilters}
-          order={year === CURR_YEAR ? order : null}
-        />
+        <Tabs data={shown} error={false} filters={filters} setFilters={setFilters} order={order} />
       )}
     </PageLayout>
   );

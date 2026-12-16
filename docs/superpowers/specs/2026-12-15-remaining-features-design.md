@@ -188,8 +188,13 @@ far is this event from the reader's place) and not the home page's limit of four
 shown open.
 
 **Nothing moves after the first draw, and the page never waits for the reader's place.**
-The page works out the order once, when the events file is ready. If the reader's place is
-not known at that moment, that visit has no "Near you" cards. The browser keeps the place
+The page works out the order once per season shown, when the events file and, for a reader
+who follows a team, the season's list of each team's events are ready. If the reader's
+place is not known at that moment, that visit has no "Near you" cards. On another season
+from 2012, a reader whose place is known also needs that season's places file: the page
+asks for it with the events file when the place is known then, or at that moment if the
+place became known since, and orders when it answers. A places file that cannot be read
+is the page's status line, as a missing events file is. The browser keeps the place
 it found until the tab is closed, so only the first page of a visit looks it up; as built
 the place is looked up on every home page load and never kept.
 
@@ -203,13 +208,15 @@ the place is looked up on every home page load and never kept.
   team's events: 19.6 KB for 2027, measured; about 32 KB for 2026, built from 2026's
   stored tables. The current season's file exists already; it is requested at the same
   moment as the events file.
-- On another season from 2012, every reader also downloads that season's places file, at
-  the same moment as the events file: about 3.4 KB for 2026 (320 of its 341 events placed),
-  less for earlier seasons. On a season before 2012 the page requests no file for the order
-  and a reader who follows no team requests nothing beyond the events file.
+- On another season from 2012, a reader whose place is known also downloads that season's
+  places file, at the same moment as the events file: about 3.4 KB for 2026 (320 of its
+  341 events placed), less for earlier seasons. A season before 2012 has no places file,
+  and a reader who follows no team and whose place is not known requests nothing beyond
+  the events file on any season.
 - The first draw waits for nothing it does not wait for now, apart from the list of each
   team's events for a reader who follows a team, on another season from 2012 the places
-  file, and, in November and December only, the index (leftover 5.2).
+  file for a reader whose place is known, and, in November and December only, the index
+  (leftover 5.2).
 - The build measures the Events page with the page-load harness before and after, on a
   first and a repeat visit, with and without follows. A time to content slower than
   before, beyond the spread between runs, is a defect the build fixes before it ships.
@@ -552,7 +559,8 @@ This design has four degradations:
   nothing to put first on the next visit. The site already keeps this one.
 
 A missing record file or events file is not a degradation: the page shows the status line
-and the ship check, the check that runs at the end of every deploy, fails.
+and the ship check, the check that runs at the end of every deploy, fails. The same holds
+for another season's places file.
 
 ## Wording a visitor reads
 

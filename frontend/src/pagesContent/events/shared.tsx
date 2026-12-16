@@ -7,7 +7,6 @@ import HelpButton from "../../components/Help/HelpButton";
 import TitleLine from "../../components/Help/TitleLine";
 import { filterData } from "../../components/filter";
 import { FilterBar } from "../../components/filterBar";
-import { CURR_YEAR } from "../../constants";
 import { isBeingPlayed, localDate } from "../../dates/beingPlayed";
 import { HelpPanelKey } from "../../help/panels";
 import { APIEvent } from "../../types/api";
@@ -88,8 +87,6 @@ const EventsLayout = ({
   // Ongoing: being played, by the event's dates in its own time zone (contract 5.3),
   // the same rule as the home page. The filters apply before the Events order.
   const { groups, labels } = orderEvents(filteredData, order, {
-    year: data?.year?.year,
-    currYear: CURR_YEAR,
     now: new Date(),
     rule: { isBeingPlayed, localDate },
   });

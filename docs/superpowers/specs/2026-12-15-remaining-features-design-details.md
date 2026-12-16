@@ -170,19 +170,26 @@ the previous season), written by `backend/src/site/events_order_publish.py`: abo
   with step 2 empty; a season before 2012 has no step 3.
 - **R3.2** The distance test and the "is a followed team registered at this event" test
   are shared with the home page, not copied: one definition each.
-- **R3.3** The page computes the order once per load, when the events file, for a
-  reader with a followed team the season's list of each team's events (`team_to_events`,
-  or `team_to_events/{year}` for another season), and for another season from 2012
-  `event_places/{year}`, have been read or have failed. It uses the
-  reader's place if known at that moment and never orders again when the place arrives
-  later. Changing a filter re-applies the same inputs.
+- **R3.3** The page computes the order once per load of a season, when the events file
+  and, for a reader with a followed team, the season's list of each team's events
+  (`team_to_events`, or `team_to_events/{year}` for another season) have been read or
+  have failed. It uses the reader's place if known at that moment and never orders again
+  when the place arrives later. On another season from 2012 the place needs that
+  season's `event_places/{year}`: requested with the events file when the place is
+  known then, otherwise at that moment if the place is known by then, and the order waits
+  for its answer; when the place is not known at that moment the file is not requested
+  and there is no "Near you". The place lookup itself is never waited for. A failed
+  `event_places/{year}` read is the page's status line. Changing a filter re-applies the
+  same inputs.
 - **R3.4** The reader's place, once found, is kept in the browser's session storage and
   used by the Events page and the home page for the rest of the visit. It is never sent
   anywhere. The comment in `frontend/src/api/home.ts` that says it is never stored is
   corrected.
 - **R3.5** A reader with no followed team requests no file the page does not request as
   built, apart from the two place requests on the first page of a visit (220 bytes and
-  3,191 bytes, to the site's own address); the first draw does not wait for them.
+  3,191 bytes, to the site's own address), and, on another season from 2012 with the
+  place known, that season's `event_places/{year}`; the first draw does not wait for the
+  place requests. A reader with no followed team and no known place requests nothing new.
 - **R3.6** `team_to_events` for the current season takes the same freshness as the current
   season's events file, so a team registered during the season is found. Another season's
   `team_to_events/{year}` and `event_places/{year}` carry `unsettled` (the windows of every
