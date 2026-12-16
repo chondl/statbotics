@@ -28,11 +28,16 @@ def z(obj):
 
 def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"), trailing_live=True):
     """Every file the declared list names for seasons 2024 to 2027, present and correct.
-    Epochs: 2024 under 3 (its own), 2025 under the global 1."""
+    Epochs: 2024 under 3 (its own), 2025 under the global 1. A live season's files that a
+    page judges by their windows carry them (`unsettled`)."""
     w = {}
+    windows = {"unsettled": []}
 
     def put(key, body=None):
-        w[f"{DATA}/{key}.bin"] = (200, {}, z(body if body is not None else {}))
+        if body is None:
+            live_key = re.match(r"v2/(team_years|noteworthy_matches|team/\d+)/\d{4}", key)
+            body = windows if live_key or key.startswith("home/") else {}
+        w[f"{DATA}/{key}.bin"] = (200, {}, z(body))
 
     live = [CURR, TRAILING] if trailing_live else [CURR]
     past = [y for y in range(FIRST, CURR) if y not in live]
@@ -88,9 +93,9 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
     for k in past_events:
         put(f"hist/{epoch[int(k[:4])]}/event/{k}")
 
-    w[f"{DATA}/live/team_years/{CURR}.limit=100.metric=epa.bin"] = (200, {}, b"")
+    w[f"{DATA}/live/team_years/{CURR}.limit=100.metric=epa.bin"] = (200, {}, z(windows))
     for s in STARTS:
-        w[f"{DATA}/live/team_years/{CURR}.part={s}.bin"] = (200, {}, b"")
+        w[f"{DATA}/live/team_years/{CURR}.part={s}.bin"] = (200, {}, z(windows))
     w[f"{DATA}/live/event/2027aaa.bin"] = (200, {}, b"")
     w[f"{DATA}/live/event/2027bbb.bin"] = (404, {"cf-cache-status": "HIT"}, b"")
     if trailing_live:
@@ -324,6 +329,32 @@ class CheckPrepared(unittest.TestCase):
         self.assertIsNone(cp.event_window("bad", "2027-03-07"))
         self.assertIsNone(cp.event_window("2027-02-29", "2027-03-07"))
         self.assertIsNotNone(cp.event_window("2028-02-29", "2028-03-07"))
+
+    def test_a_live_season_s_file_without_its_windows_is_a_miss(self):
+        """A page reads such a file as missing data ("Could not load this page's data"):
+        the season lists, top-100 files, season parts, Noteworthy files and team-year files
+        of the live seasons, and the home files. A past season's carry none."""
+        bare = [
+            f"{DATA}/v2/team_years/{TRAILING}.bb.bin",
+            f"{DATA}/v2/team_years/{TRAILING}.limit=100.metric=epa.dd.bin",
+            f"{DATA}/live/team_years/{CURR}.limit=100.metric=epa.bin",
+            f"{DATA}/live/team_years/{CURR}.part=3000.bin",
+            f"{DATA}/v2/noteworthy_matches/{CURR}.bb.bin",
+            f"{DATA}/v2/noteworthy_matches/{TRAILING}.bb.bin",
+            f"{DATA}/v2/team/254/{TRAILING}.ff.bin",
+            f"{DATA}/home/live.bin",
+        ]
+        for url in bare:
+            with self.subTest(url=url):
+                w = world()
+                w[url] = (200, {}, z({"team_years": []}))
+                misses, _, _, _ = run(w)
+                self.assertEqual(len(misses), 1, misses)
+                self.assertIn(url, misses[0])
+                self.assertIn("unsettled", misses[0])
+        # A past season's files carry no windows, and none is asked of them.
+        self.assertEqual(json.loads(zlib.decompress(world()[f"{DATA}/hist/1/team_years/2025.bin"][2])), {})
+        self.assertEqual(run(world())[0], [])
 
     def test_the_declared_list_is_read_from_the_backend_tests(self):
         self.assertTrue(str(cp.DECLARED_PATH).endswith("backend/tests/data/prepared_files.json"))

@@ -3,6 +3,7 @@ from collections import defaultdict
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from src.breakdown import derived_breakdown, key_to_name
+from src.data.match_order import season_order
 from src.data.utils import objs_type, season_teams
 from src.db.models import Match, TeamEvent, TeamYear
 from src.models.epa.unitless import epa_to_unitless_epa, get_epa_to_norm_epa_func
@@ -91,7 +92,7 @@ def process_year(objs: objs_type) -> objs_type:
         event_team_events_dict[team_event.event].append(team_event)
 
     team_matches_dict: Dict[int, List[Match]] = defaultdict(list)
-    for match in sorted(objs[4].values(), key=lambda m: m.time):
+    for match in season_order(objs):  # the replay's order
         for team in match.get_red() + match.get_blue():
             team_matches_dict[team].append(match)
 

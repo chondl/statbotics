@@ -455,6 +455,39 @@ def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch
         assert "unsettled" not in past, path
 
 
+def _match_times(value: Any, out: Dict[str, List[Any]]) -> None:
+    """Every published match row's ``time``, by match key (``key`` of a match
+    row, ``match`` of a team's match row)."""
+    if isinstance(value, dict):
+        key = value.get("match") if "match" in value else value.get("key")
+        if isinstance(key, str) and "_qm" in key and "time" in value:
+            out.setdefault(key, []).append(value["time"])
+        for v in value.values():
+            _match_times(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            _match_times(v, out)
+
+
+def test_every_published_match_time_is_the_stored_time(rig, mirror, monkeypatch):
+    """The season's order is computed, never stored or published: every
+    match row of every file a page reads, in a past, the trailing and the
+    current season, carries the match's stored ``time`` (here a time outside
+    the event's dates, which the order would place)."""
+    at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    run_past_reprocess(2025)
+    run_current_cycle()
+    assert data_main.update_trailing_year(full=True)["status"] == "success"
+    run_current_cycle()
+    stored = {m.key: m.time for y in (2025, 2026, 2027) for m in season_source(y)[4].values()}
+    seen: Dict[str, List[Any]] = {}
+    for key, body in mirror.objects.items():
+        if key.endswith(".bin") and not key.startswith(("icons/", "icon_sheets/")):
+            _match_times(json.loads(zlib.decompress(body)), seen)
+    assert set(seen) == set(stored)
+    assert {k: set(ts) for k, ts in seen.items()} == {k: {t} for k, t in stored.items()}
+
+
 def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):
     """The check fails when a listed file is missing: here a past year whose
     Noteworthy file was never written."""

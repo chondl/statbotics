@@ -1,6 +1,7 @@
 from collections import defaultdict
 from typing import Dict, List
 
+from src.data.match_order import season_order
 from src.data.playoffs import Predictor
 from src.data.playoffs import process_year as process_year_playoffs
 from src.data.utils import objs_type
@@ -34,7 +35,9 @@ def process_year(
     model = EPA()
 
     model.start_season(year, all_team_years, team_years)
-    for curr_match in sorted(matches.values(), key=lambda m: m.time):
+    # The season's order (src/data/match_order.py): each event's schedule,
+    # placed by the times that agree with it.
+    for curr_match in season_order(objs):
         curr_event = match_events[curr_match.key]
         curr_team_events = match_team_events[curr_match.key]
         curr_team_years = match_team_years[curr_match.key]

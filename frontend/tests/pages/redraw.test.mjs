@@ -47,7 +47,7 @@ test("a fresh page whose file changed draws the new version once and never the s
         `${id}: version A drawn on the cold load`
       );
       S.data.use("B");
-      await pg.load(path, { clock: T0 + 61_000, how: "reload" });
+      await pg.load(path, { clock: await pg.later(61_000), how: "reload" });
       const all = await texts(pg);
       assert.ok(
         !all.some((t) => t.includes(mark("A"))),
@@ -81,14 +81,16 @@ test("a settled page whose file changed keeps the stored version on screen and s
     try {
       await pg.load(path, { clock: T0 });
       S.data.use("B");
-      await pg.load(path, { clock: T0 + 61_000, how: "reload" });
+      // After the minute on the page's clock: a background check is made at most once a
+      // minute per file, counted from the copy's last check.
+      await pg.load(path, { clock: await pg.later(61_000), how: "reload" });
       const second = await texts(pg);
       assert.ok(second.at(-1).includes(MARK.A), `${id}: the stored version A is not on screen`);
       assert.ok(
         !second.some((t) => t.includes(MARK.B)),
         `${id}: version B was drawn on the load that found version A stored`
       );
-      await pg.load(path, { clock: T0 + 62_000, how: "reload" });
+      await pg.load(path, { clock: await pg.later(1_000), how: "reload" });
       const third = await texts(pg);
       assert.ok(!third.some((t) => t.includes(MARK.A)), `${id}: version A drawn on the next load`);
       assert.ok(

@@ -48,7 +48,7 @@ def test_all_pass_on_consistent_objects():
     results = inv.event_invariants(objs, 2027)
     assert {r.name for r in results} == {
         "live_event_past_end_not_completed", "played_team_without_record",
-        "playoff_team_without_alliance", "epa_pre_elim_mismatch",
+        "playoff_team_without_alliance", "epa_pre_elim_mismatch", "match_order",
     }
     assert all(r.count == 0 for r in results)
 

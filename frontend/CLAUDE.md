@@ -97,22 +97,55 @@ Blue Alliance's API.
 
 The page collector (`src/api/errorReports.ts`) reports an error the page's code did not
 catch and every status line a page shows (`DataStatus` calls `reportStatusLine` with the
-file's path and the answer's status, `httpStatus` on `missing`, which the reader sets).
+file's path, the answer's status and what the read asked for: `httpStatus` and `read` on
+`missing`, which the reader sets; `read` is a `ReadNote` in `src/api/core/fetched.ts`).
 A status line drawn elsewhere reports the same way: pass the read's own result to
-`DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file
-and status from `liveStatusLine`). An error a part of a page catches and replaces with its
+`DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file,
+status and read from `liveStatusLine`). An error a part of a page catches and replaces with its
 status line (the home page's `Contain`) goes through `reportCaughtError`, under the same
 limits.
 Before content is drawn only the keeper runs: an inline script of at most 400 bytes in every
-page's head (`_document.tsx`) that pushes uncaught errors to `window.__statbotics_errors`.
-`_app.tsx` starts the collector after the load event, once the page's first reads are done
-(`afterFirstReads` in `storage.tsx`), at an idle moment; only then is Sentry's library loaded,
-as a chunk of the site. Limits: a browser reports when its draw (kept in localStorage) is
+page's head (`_document.tsx`) that pushes each `error` and `unhandledrejection` event, as
+`[kind, event]`, to `window.__statbotics_errors` and does nothing else; the collector reads
+the events later (`uncaughtOf`).
+`_app.tsx` starts the collector after the load event, once the page's content is drawn and
+painted: the part of a page that shows its content renders `<ContentDrawn />`
+(`src/components/ContentDrawn.tsx`), whose effect marks the content in the document, and the
+start runs two animation frames later (`src/api/core/contentDrawn.ts`). The content is the
+page's data (`TabsSection` once not loading, unless `contentInTabs`, where each tab marks its
+own; the home page's body; the match page), its status line (`DataStatus`), a known "not
+found" (the team page's once `team/{n}` was read and names no other season, or at once for
+an address no read can answer: a team that is not a number, a season outside the seasons;
+an Upcoming or team Overview read answering `not_found`), or a page of text (`blogLayout`,
+the blog index, the docs pages, 404). A new page or a new kind of content renders
+`<ContentDrawn />` where its content appears. Two checks hold it. The first net,
+`tests/contentDrawn.test.mjs`, follows each page file under `src/pages` through what it
+renders (a JSX tag to the file it was imported from, by a value import or a dynamic
+`import()`; never an import alone, a type import or a comment) and fails unless that path
+reaches a file rendering the element `<ContentDrawn />` in JSX; `DataStatus` does not
+count, because it renders it only on its "could not load" branch. It is file-level and
+cannot see branches, so the page suite visits every page route of the fixture (its table
+`ROUTES` must name an address for every page file) with the page's clock paused and asserts
+`drawn` (`requests.test.mjs`). A page whose content never draws starts the
+collector `CONTENT_DRAWN_LIMIT_MS` (10 s) after the load event (the home page while its
+listing waits for the visitor's place). Which of the two started it is on the root element,
+`data-collector-start` (`drawn` or `bound`). The fake Sentry keeps every report of the run:
+a test waiting for a report passes `S.sentry.mark()` to `received`, so a report an earlier
+test caused is not taken for its own.
+Only then is Sentry's library loaded, as a chunk of the site. A count of the page's reads
+does not tell when content is drawn: the Teams page starts its read one draw after the router
+is ready, and the event page reads in two stages. Limits: a browser reports when its draw (kept in localStorage) is
 below `SENTRY_REPORT_SHARE`; one report per distinct error per UTC day; at most 5 per page
 load. No visitor, cookie or header is sent; the page goes by its path and query string (the
 site's query strings name the data shown and carry nothing personal), never its fragment.
 With `SENTRY_DSN` empty (a local build) nothing is loaded or sent. The page suite's fake
 Sentry (`tests/pages/fakeSentry.mjs`, port 6245) receives the test export's reports.
+
+In the page suite the browser's clock runs on from each time a test sets it, and a page
+reads its files some time after that, seconds later on a loaded machine. A step meant to
+come "after the minute" sets the clock with `pg.later(61_000)` (the page's clock now plus
+the minute), never the earlier load's clock time plus 61 s, which left one second of
+margin and failed under CPU load.
 
 What a report says follows the report rule
 ([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)),
@@ -120,8 +153,32 @@ so that Sentry's mail alone says what went wrong and where:
 
 | Report | Title (the issue's) | Tags | Fingerprint |
 |---|---|---|---|
-| status line | `Page could not load its data: event/2018casj answered 404` (`got no answer` for `network`); the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`) | `["status-line", subject, status]`: the page is left out, so one missing file stays one issue whatever page or query string shows it |
+| status line | `Page could not load its data: event/2018casj answered 404` (`got no answer` for `network`); the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`); what the read asked for: `address` (the key of the file that failed at the data address, without the host: `v2/event/2026laman.c8367b82fdd3.bin`, a team part file, `live/…`), `index_cycle` and `index_age` (`4 d 18 h`) of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`) and `retried` (`yes` when the index was read again at a fresh address after a 404) | `["status-line", subject, status]`: the page is left out, so one missing file stays one issue whatever page or query string shows it |
 | error not caught, or caught by `Contain` | the error's type and message, with its own stack trace | `part` `pages`, `kind` `uncaught-error` or `caught-error`, `page` | Sentry's own |
+| a value not caught that is not an Error | by what arrived (`uncaughtOf`): `Unhandled rejection with no reason`; `Unhandled rejection whose reason is not an Error (string): "…"`; `Script error from another origin: the browser hides its message and place`; `Uncaught error event with no Error: <message> (<file>:<line>)` | `part`, `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`; a rejection's `value` (a rendering of at most 60 characters: an address without its query string, an e-mail address replaced); an error event's `message`, `file`, `line`, `column` where the browser gives them | one per kind: `["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`, `["uncaught", "error-event", <type>]` |
+| a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (<kind>)`: the event's kind, `unknown` for a value pushed in the keeper's place | `part`, `kind`, `page`, `event`, `value_type` `unreadable` | `["uncaught", "unreadable", <kind>]` |
+| a report whose making or sending threw (Sentry's library failing on it) | `Report that could not be sent: <kind>` | `part`, `kind` `unsendable`, `report_kind`, `page` | `["report", "unsendable", <kind>]` |
+| a read recovered through a stale index (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered`; second line: find what served an index older than its files | `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | `["stale-index-recovered"]`: one issue whatever the file |
+
+Reading or rendering a reported value never throws out of the collector: what arrived is
+read once per report, inside one `try` (`uncaughtOf`), and is never walked or turned into
+text by `String()`; a string is read to at most `READ_MAX` (1,000) characters, cut at a
+word, before it is scrubbed. Each report is sent in its own `try` (`send`), so one report
+cannot stop the rest. Both are on the allowed-fallbacks list.
+
+A **recovered read** (the reader's `recovered` dependency, wired to `reportRecoveredRead`
+in `storage.tsx`) is a read, or a prefetch, whose file the index named answered 404 and
+which then worked through the index read at a fresh address: the visitor sees the data,
+so without a report a fault that hands browsers an old index (Cloudflare serving the index
+past its `max-age`, a blob collection grace shorter than a cache's life) would leave no
+trace. It is sent at level `warning`, still an issue of the pages project, under the same
+limits; with one fingerprint for every file, each browser in the share sends at most one a
+UTC day, and it takes one of the page load's five reports.
+
+A value that plainly comes from outside the mirror's code (another origin's script error, an
+extension's rejection with no reason) is sent, not dropped: each kind is one issue, under the
+same limits as every report (once a day per browser, five per page load), and the count tells
+whether one grows. Every tag value is capped at 200 characters.
 
 Sentry's library 11 attaches a synthetic stack trace to every message by default, and
 Sentry then titles the issue by the stack's top function (the first status-line issue was
@@ -147,15 +204,27 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
 
 - A file's **unsettled windows** say when its data can change. An event file's window is
   its own dates, from 14 h before its start date to 84 h after its end date (UTC); a
-  missing or malformed date counts as fresh. The current season's top-100 file, season
-  list, season parts and the two home files hold their windows in an `unsettled` field;
-  one without it is missing data (`LACKS_WINDOWS` in `store.ts`), neither stored nor
-  drawn, and so is a season's event list without its `events`.
-  `team/{n}` takes its season part's windows on the current-season team page and is
-  settled everywhere else. A season's event list `events/{year}` takes the merged windows
-  of the events it holds (`seasonWindows`). Upcoming Matches and the current season's
-  Noteworthy hold no windows and are always fresh. Every other file (`teams/all`,
-  `events/all`, everything of a past season) is settled.
+  missing or malformed date counts as fresh. Files that hold their windows in an
+  `unsettled` field: the current season's season parts and the two home files, and the
+  **season files** of every season (`SEASON_FILE` in `store.ts`): the season list
+  `team_years/{year}` and its top-100 file (the windows of the events that can change
+  them, as the backend decides; the pages read whatever windows the file carries and
+  assume none), a team's season `team/{n}/{year}` (the windows
+  of the team's own events) and Noteworthy `noteworthy_matches/{year}` (those of the
+  events its boards are drawn from, every event but offseason ones). The backend writes
+  them while the file's season is live and never into a past season's file. One rule,
+  with no special case for the current season: a live season's file without windows is
+  missing data (`LACKS_WINDOWS`), neither stored nor drawn, and so is a season's event
+  list without its `events`; a season file without them that the index names past
+  (neither the current season nor its `trailing_year`) is recorded settled
+  (`unsettled: []`, `recordPast`). So a trailing team page whose windows are all closed is
+  drawn from its stored copy at once, and one with an open window (an offseason event)
+  is read fresh. A stored copy without windows is one this rule never kept (written
+  before it): it is read again. `team/{n}` takes its season part's windows on the
+  current-season team page and is settled everywhere else. A season's event list
+  `events/{year}` takes the merged windows of the events it holds (`seasonWindows`).
+  Upcoming Matches holds no windows and is always fresh. Every other file (`teams/all`,
+  `events/all`, a past season's event files and event list) is settled.
 - A **fresh** copy (now inside a window) is used with no request for 60 s after it was read;
   after that the page waits for current data and draws once. A **settled** copy is drawn at
   once only if it was last checked at or after the end of its latest closed window (the
@@ -199,6 +268,27 @@ The order of one read:
      live year through the index `manifest.bin` (`blobs`), and `team/…` through the team
      part file named in `team_parts`.
 
+   **A stale index.** When a file the index named (the file or its team part file) answers
+   404, and only 404, the reader reads the index once more at an address no cache can hold,
+   `manifest.bin?fresh=<ms>` (`readAfter404` in `reader.ts`): the data address ignores the
+   query string and answers the current index, Cloudflare's cache keys on it, so a new value
+   is a miss there (both seen Tue 12-15), and a client that answers the plain address from
+   its own old copy whatever "no-cache" says (a crawler's renderer, seen in Sentry) cannot
+   hold it. When that index names another address the file is read there; when it names
+   the same one, or cannot be read, the read is missing as before, and its report says
+   `retried` `yes`. When the file the fresh index names is read, the read is recovered and
+   the collector reports it (`Page read through a stale index: … recovered`, "Error
+   reports"). One fresh read per document, shared by every read waiting on it; it replaces
+   the held index, so later reads resolve through it. The reader lives as long as the
+   document, so client-side navigations share that one read; for a client that answers the
+   plain index address from its own old copy, a page opened in the same document after
+   the index's first minute reads that old copy again and gets no second fresh read, so it
+   shows the status line with `retried` `no` (a crawler loads one page per document). Every read
+   through the index takes this path: a page's reads, a probe's versioned file, team files
+   and their part, the past-season prefetch and intent reads. The ordinary path sends no
+   added request. It fixes the cause, an index older than the files it names, and a file
+   missing from the current index still ends in the status line and its report.
+
    A network answer reaches the page at once; the store record and the hint are written
    without being awaited. When the data address cannot be read, a stored copy of any age
    is served with its time (`storedAt`), and the page shows "Could not update this page's
@@ -221,7 +311,10 @@ each promise in `window.__statboticsEarly`; the reader's request for the same UR
 `cache: "no-cache"` takes it, once (`takeEarly`). Only the page's first reads may take
 one: at the first idle moment with no page read in flight, every early read not taken is
 dropped (`makeEarlyHandover`). Team addresses that are not plain
-digits get no early read. The route table is written once, as compact ES5 text, and
+digits get no early read. A season other than the current one is read through the
+index, so its Teams page and team page ask for the index early unless the file's hint is
+current; the hint follows the file's own windows (current until the next window opens
+once all have closed, a minute while one is open). The route table is written once, as compact ES5 text, and
 `earlyRequests` runs the same text in tests.
 
 **Intent reads.** When a visitor shows intent to follow an in-site link to a team, event
@@ -250,7 +343,8 @@ The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 `team_years/{year}.part={start}` and then the event files its row's `event_keys` names, with
 `team/{n}` and the index read beside them; event files the held season part names are
 re-read together with it. A past or trailing season's team page reads one data file,
-`team/{n}/{year}`, which holds the team too; it reads `team/{n}` (which every team in
+`team/{n}/{year}` (a season file: fresh while one of its windows is open), which holds
+the team too; it reads `team/{n}` (which every team in
 `teams/all` has) only when that file cannot be read, to tell "no such season" (not found)
 from a file that should exist (the status line) (`readPastTeamYear`), with `readNow`
 (the network only: a stored copy of any age must not answer a question about now). A

@@ -43,7 +43,7 @@ const Tabs = ({
     { title: "Noteworthy", content: MemoizedNoteworthy },
   ].filter(Boolean);
 
-  return <TabsSection loading={false} error={error} tabs={tabs} />;
+  return <TabsSection loading={false} error={error} tabs={tabs} contentInTabs />;
 };
 
 export default Tabs;

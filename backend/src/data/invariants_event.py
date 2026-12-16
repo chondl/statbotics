@@ -12,16 +12,19 @@ import calendar
 import re
 from datetime import date, datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Dict, FrozenSet, Iterable, List, Optional, Set
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Set, Tuple
 from zoneinfo import available_timezones
 
 from src.data import trailing
 from src.data.invariants import Invariant, InvariantResult
 from src.data.utils import objs_type
-from src.db.models import Event
+from src.data.match_order import ROUNDS, frame, season_order, season_placement, sets_in_order
+from src.db.models import Event, Match
 from src.site.freshness import is_settled
-from src.tba.constants import VALID_DISTRICTS
-from src.types.enums import EventStatus, EventType, MatchStatus
+from src.tba.constants import PLACEHOLDER_TEAMS, VALID_DISTRICTS
+from src.types.enums import CompLevel, EventStatus, EventType, MatchStatus
+
+_PLACEHOLDERS = frozenset(PLACEHOLDER_TEAMS)
 
 MAX_EXAMPLES = 5
 
@@ -142,7 +145,7 @@ def epa_pre_elim_mismatch(objs: objs_type, year: int) -> Results:
     match was predicted from (by more than rounding)."""
     first_playoff: Dict[str, Optional[float]] = {}
     played_qual: Set[str] = set()
-    for m in sorted(objs[4].values(), key=lambda m: m.time or 0):
+    for m in season_order(objs):
         if not m.elim:
             for team_str in m.epas or {}:
                 played_qual.add(f"{team_str}_{m.event}")
@@ -158,6 +161,103 @@ def epa_pre_elim_mismatch(objs: objs_type, year: int) -> Results:
         if abs((te.epa_pre_elim or 0) - pre) > 0.011:
             failing.append(key)
     return _result("epa_pre_elim_mismatch", failing)
+
+
+def _schedule_breaks(seq: List[Match], sets_ordered: bool) -> List[str]:
+    """The matches of one event's sequence that break its schedule: a
+    qualification match after a later-numbered one, a round after a later
+    round, a set's match after its next, and where set numbers are the play
+    order (``sets_in_order``) a set started before the set ahead of it."""
+    out: List[str] = []
+    last_round, last_qual = -1, 0
+    set_last: Dict[Tuple[int, int], int] = {}
+    started: Dict[int, int] = {}
+    for m in seq:
+        rank = ROUNDS[CompLevel(m.comp_level).value]
+        if rank < last_round:
+            out.append(m.key)
+        last_round = max(last_round, rank)
+        if rank == 0:
+            if m.match_number < last_qual:
+                out.append(m.key)
+            last_qual = max(last_qual, m.match_number)
+            continue
+        if set_last.get((rank, m.set_number), 0) > m.match_number:
+            out.append(m.key)
+        if (rank, m.set_number) not in set_last:
+            if sets_ordered and started.get(rank, 0) > m.set_number:
+                out.append(m.key)
+            started[rank] = max(started.get(rank, 0), m.set_number)
+        set_last[(rank, m.set_number)] = m.match_number
+    return out
+
+
+def _comes_before(a: Event, b: Event) -> bool:
+    """Whether a team's matches at ``a`` all come before its matches at
+    ``b``: ``a`` ends before ``b`` starts, or ``b`` is the one-day finals of
+    the divisions ``a`` belongs to (in-season events, ``a`` longer, ending
+    the day ``b`` is held: championship divisions and Einstein, district
+    championship divisions and their finals). Off-season events on the same
+    day are left alone: TBA lists one team at two of them (5125 at 2025mogw
+    and 2025witw on 10-11)."""
+    if a.end_date < b.start_date:
+        return True
+    in_season = EventType.OFFSEASON not in (a.type, b.type)
+    return (
+        in_season
+        and a.end_date == b.start_date == b.end_date
+        and a.start_date < a.end_date
+    )
+
+
+def match_order(objs: objs_type, year: int) -> Results:
+    """The season's order (``src/data/match_order.py``) out of place: a
+    match placed outside its event's frame or its season; an event's
+    matches out of its schedule's order; or a team's matches at an event
+    rated after its matches at an event that comes after it
+    (``_comes_before``: a division before Einstein, a team's events in the
+    order of their dates; placeholder robots 9970-9999 play everywhere and
+    are left out). The examples are the matches. The events whose times the
+    order did not all keep are noted, with the counts in a log line."""
+    keys, placed = season_placement(objs)
+    by_event: Dict[str, List[Match]] = {}
+    for m in objs[4].values():
+        by_event.setdefault(m.event, []).append(m)
+    failing: List[str] = []
+    for key, matches in by_event.items():
+        first, last = frame(year, objs[2].get(key))
+        seq = sorted(matches, key=lambda m: keys[m.key])
+        failing += [m.key for m in seq if not first <= keys[m.key][0] <= last]
+        failing += _schedule_breaks(seq, sets_in_order(objs[2].get(key)))
+    # Per team and event: the first and last key of its matches there.
+    spans: Dict[Tuple[int, str], Tuple[Any, Any, str]] = {}
+    for m in objs[4].values():
+        for team in m.get_red() + m.get_blue():
+            if team in _PLACEHOLDERS:
+                continue
+            k = keys[m.key]
+            span = spans.get((team, m.event))
+            if span is None or k > span[1]:
+                span = (k if span is None else span[0], k, m.key)
+            elif k < span[0]:
+                span = (k, span[1], span[2])
+            spans[(team, m.event)] = span
+    by_team: Dict[int, List[str]] = {}
+    for team, event_key in spans:
+        by_team.setdefault(team, []).append(event_key)
+    for team, event_keys in by_team.items():
+        for a in event_keys:
+            for b in event_keys:
+                ea, eb = objs[2].get(a), objs[2].get(b)
+                if a == b or ea is None or eb is None:
+                    continue
+                if not (_date(ea.end_date) and _date(eb.start_date)):
+                    continue
+                if _comes_before(ea, eb) and spans[(team, a)][1] > spans[(team, b)][0]:
+                    failing.append(spans[(team, a)][2])
+    for event_key, n in sorted(placed.items()):
+        print(f"MATCH ORDER {event_key} times_not_kept={n}")
+    return _result("match_order", failing, placed.keys())
 
 
 def unknown_district(objs: objs_type, year: int) -> Results:
@@ -224,6 +324,7 @@ INVARIANTS: List[Invariant] = [
     played_team_without_record,
     playoff_team_without_alliance,
     epa_pre_elim_mismatch,
+    match_order,
 ]
 
 # The checks of what TBA's event data names (F2.4, F6.3, F6.4), found by

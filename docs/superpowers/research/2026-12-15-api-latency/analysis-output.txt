@@ -1,0 +1,603 @@
+rows 661208 from Sun 11-15 10:28 to Tue 12-15 10:39 PT
+distinct instances 84
+first request of each instance: n=84 p50=37.57 p90=48.32 max=192.8
+minutes by number of instances with a request in flight or seen: {1: 567, 2: 1850, 3: 3272, 4: 495, 5: 1081, 6: 29527, 7: 3628, 8: 2765, 9: 27}
+
+== Latency by class (whole period) ==
+CLASS api                          n= 650293 p50=  0.141 p90=  0.354 p99=    3.15 max=  3601.0 5xx= 0.31% 429= 0.00%
+   /v3/match(es)                   n= 268197 p50=  0.170 p90=  0.274 p99=    3.80 max=  3601.0 5xx= 0.02% 429= 0.00%
+   /v3/team_year(s)                n= 248060 p50=  0.149 p90=  0.760 p99=    2.14 max=   772.4 5xx= 0.77% 429= 0.00%
+   /v3/team_event(s)               n= 132767 p50=  0.030 p90=  0.123 p99=    4.48 max=  1029.0 5xx= 0.01% 429= 0.00%
+   /v3/event(s)                    n=    373 p50=  0.078 p90=  3.814 p99=   23.98 max=   255.7 5xx= 0.80% 429= 0.00%
+   /v3/team_match(es)              n=    344 p50=  0.003 p90=  0.006 p99=    0.12 max=     1.5 5xx= 0.00% 429= 0.00%
+   /v3/team                        n=    261 p50=  0.020 p90=  1.261 p99=   11.30 max=    13.6 5xx= 0.00% 429= 0.00%
+   /v3/year(s)                     n=    259 p50=  0.031 p90=  0.196 p99=  164.94 max=   215.7 5xx=20.08% 429= 0.00%
+   /v3/teams                       n=     32 p50=  0.023 p90=  0.086 p99=    0.39 max=     0.5 5xx= 0.00% 429= 0.00%
+CLASS filtered page                n=    198 p50=  1.641 p90=  2.307 p99=    5.35 max=    30.3 5xx= 0.00% 429= 0.00%
+   Noteworthy                      n=    182 p50=  1.672 p90=  2.343 p99=    4.24 max=    30.3 5xx= 0.00% 429= 0.00%
+   Upcoming Matches                n=     16 p50=  0.104 p90=  0.369 p99=   25.61 max=    30.1 5xx= 0.00% 429= 0.00%
+CLASS info                         n=    407 p50=  0.854 p90=  2.208 p99=  367.04 max=   488.5 5xx= 0.00% 429= 0.00%
+   /info                           n=    407 p50=  0.854 p90=  2.208 p99=  367.04 max=   488.5 5xx= 0.00% 429= 0.00%
+CLASS failure check                n=    116 p50=  1.273 p90=  1.451 p99=    3.20 max=    18.6 5xx= 0.86% 429= 0.00%
+   failure check                   n=    116 p50=  1.273 p90=  1.451 p99=    3.20 max=    18.6 5xx= 0.86% 429= 0.00%
+CLASS other                        n=   8078 p50=  0.394 p90=  0.730 p99=    4.05 max=   941.9 5xx= 0.33% 429= 0.00%
+   /v3/site page routes (retired)  n=   6941 p50=  0.440 p90=  0.772 p99=    3.23 max=   252.6 5xx= 0.39% 429= 0.00%
+   static/other                    n=   1089 p50=  0.003 p90=  0.033 p99=   82.25 max=   941.9 5xx= 0.00% 429= 0.00%
+   other /v3                       n=     48 p50=  0.003 p90=  0.013 p99=    0.09 max=     0.1 5xx= 0.00% 429= 0.00%
+CLASS pipeline                     n=   2116 p50=  0.735 p90= 17.769 p99=  315.25 max=  3600.0 5xx= 0.38% 429= 0.00%
+   tick                            n=   1848 p50=  0.511 p90=  8.544 p99=   24.29 max=  1045.1 5xx= 0.05% 429= 0.00%
+   cycle-current                   n=     65 p50= 15.070 p90= 26.213 p99=  144.83 max=   171.9 5xx= 0.00% 429= 0.00%
+   cycle-trailing                  n=     54 p50=188.563 p90=237.858 p99=  476.45 max=   587.5 5xx= 0.00% 429= 0.00%
+   cycle-current (full)            n=     42 p50= 87.237 p90=216.475 p99=  493.33 max=   503.3 5xx= 0.00% 429= 0.00%
+   job-blob-collection             n=     33 p50=150.217 p90=807.740 p99= 2772.03 max=  3600.0 5xx=21.21% 429= 0.00%
+   job-tba-sweep                   n=     32 p50= 20.068 p90=398.343 p99=  554.81 max=   572.6 5xx= 0.00% 429= 0.00%
+   job-team-refresh                n=     32 p50= 30.459 p90= 38.023 p99=   45.19 max=    47.1 5xx= 0.00% 429= 0.00%
+   job-icon-update                 n=      9 p50=124.367 p90=199.322 p99=  205.79 max=   206.5 5xx= 0.00% 429= 0.00%
+   other /v3/data                  n=      1 p50=  0.003 p90=  0.003 p99=    0.00 max=     0.0 5xx= 0.00% 429= 0.00%
+
+== Pipeline requests by source: status counts ==
+   cycle-current            {200: 65}
+   cycle-current (full)     {200: 42}
+   cycle-trailing           {200: 54}
+   job-blob-collection      {200: 25, 503: 6, 405: 1, 504: 1}
+   job-icon-update          {200: 8, 405: 1}
+   job-tba-sweep            {200: 31, 405: 1}
+   job-team-refresh         {200: 31, 405: 1}
+   other /v3/data           {404: 1}
+   tick                     {200: 1846, 500: 1, 405: 1}
+
+== State split (same instance): any pipeline request open at the request's start ==
+public API | open                  n=   5735 p50=  0.296 p90=139.810 p99=  674.24 max=  1032.7 5xx= 0.47% 429= 0.00%
+public API | none                  n= 644558 p50=  0.141 p90=  0.344 p99=    2.17 max=  3601.0 5xx= 0.31% 429= 0.00%
+filtered page | open               n=     12 p50=  2.402 p90=  2.971 p99=    4.04 max=     4.2 5xx= 0.00% 429= 0.00%
+filtered page | none               n=    186 p50=  1.634 p90=  2.136 p99=    8.40 max=    30.3 5xx= 0.00% 429= 0.00%
+info | open                        n=    308 p50=  0.878 p90=  2.631 p99=  379.93 max=   488.5 5xx= 0.00% 429= 0.00%
+info | none                        n=     99 p50=  0.242 p90=  1.142 p99=   29.85 max=    52.9 5xx= 0.00% 429= 0.00%
+failure check | open               n=     13 p50=  0.997 p90=  1.135 p99=    1.37 max=     1.4 5xx= 0.00% 429= 0.00%
+failure check | none               n=    103 p50=  1.289 p90=  1.460 p99=    3.40 max=    18.6 5xx= 0.97% 429= 0.00%
+
+  public API by family, open / none
+  /v3/event(s) | open              n=     12 p50=  0.340 p90= 17.122 p99=  229.68 max=   255.7 5xx= 0.00% 429= 0.00%
+  /v3/event(s) | none              n=    361 p50=  0.073 p90=  3.757 p99=   19.69 max=    42.3 5xx= 0.83% 429= 0.00%
+  /v3/match(es) | open             n=   2568 p50=  0.367 p90=187.845 p99=  727.35 max=  1032.7 5xx= 0.00% 429= 0.00%
+  /v3/match(es) | none             n= 265629 p50=  0.169 p90=  0.271 p99=    1.94 max=  3601.0 5xx= 0.02% 429= 0.00%
+  /v3/team | open                  n=    125 p50=  0.017 p90=  1.179 p99=    2.55 max=    10.4 5xx= 0.00% 429= 0.00%
+  /v3/team | none                  n=    136 p50=  0.022 p90=  2.451 p99=   12.79 max=    13.6 5xx= 0.00% 429= 0.00%
+  /v3/team_event(s) | open         n=   1564 p50=  0.213 p90=139.722 p99=  669.33 max=  1029.0 5xx= 0.06% 429= 0.00%
+  /v3/team_event(s) | none         n= 131203 p50=  0.030 p90=  0.119 p99=    3.32 max=   100.9 5xx= 0.01% 429= 0.00%
+  /v3/team_match(es) | open        n=      2 p50=  0.746 p90=  1.340 p99=    1.47 max=     1.5 5xx= 0.00% 429= 0.00%
+  /v3/team_match(es) | none        n=    342 p50=  0.003 p90=  0.006 p99=    0.11 max=     0.2 5xx= 0.00% 429= 0.00%
+  /v3/team_year(s) | open          n=   1443 p50=  0.235 p90= 53.921 p99=  304.80 max=   772.4 5xx= 1.59% 429= 0.00%
+  /v3/team_year(s) | none          n= 246617 p50=  0.149 p90=  0.755 p99=    1.91 max=    49.4 5xx= 0.77% 429= 0.00%
+  /v3/teams | open                 n=0
+  /v3/teams | none                 n=     32 p50=  0.023 p90=  0.086 p99=    0.39 max=     0.5 5xx= 0.00% 429= 0.00%
+  /v3/year(s) | open               n=     21 p50=  0.161 p90=169.100 p99=  209.65 max=   215.7 5xx=14.29% 429= 0.00%
+  /v3/year(s) | none               n=    238 p50=  0.029 p90=  0.159 p99=    4.99 max=    41.7 5xx=20.59% 429= 0.00%
+
+  public API by which source was open (a request can count under several)
+  none                             n= 644744 p50=  0.141 p90=  0.345 p99=    2.18 max=  3601.0 5xx= 0.31% 429= 0.00%
+  cycle-trailing                   n=   2032 p50=  0.243 p90=  1.376 p99=    4.38 max=     7.5 5xx= 0.00% 429= 0.00%
+  job-blob-collection              n=   1537 p50=  0.227 p90=382.303 p99=  852.78 max=  1032.7 5xx= 0.91% 429= 0.00%
+  tick                             n=    547 p50=  1.294 p90=  7.818 p99=   12.33 max=    27.6 5xx= 0.00% 429= 0.00%
+  cycle-current (full)             n=    522 p50= 36.792 p90=186.751 p99=  447.19 max=   471.5 5xx= 1.92% 429= 0.00%
+  job-icon-update                  n=    439 p50=  0.174 p90=  0.377 p99=    0.82 max=     1.3 5xx= 0.46% 429= 0.00%
+  job-tba-sweep                    n=    346 p50=175.494 p90=377.581 p99=  538.28 max=   557.7 5xx= 0.29% 429= 0.00%
+  tick (>30 s)                     n=    255 p50=300.364 p90=766.240 p99= 1013.22 max=  1032.7 5xx= 1.18% 429= 0.00%
+  job-team-refresh                 n=    183 p50=  0.873 p90= 27.461 p99=   40.14 max=    40.4 5xx= 0.00% 429= 0.00%
+  cycle-current                    n=    125 p50= 14.886 p90= 74.715 p99=  151.00 max=   156.5 5xx= 0.00% 429= 0.00%
+  only short ticks open            n=    524 p50=  1.419 p90=  7.807 p99=   11.47 max=    22.9 5xx= 0.00% 429= 0.00%
+  a non-tick run (or tick>30s) open n=   5211 p50=  0.285 p90=158.863 p99=  684.39 max=  1032.7 5xx= 0.52% 429= 0.00%
+  public API, run open on ANOTHER instance only n=    287 p50=  0.138 p90= 23.529 p99=   48.57 max=    51.4 5xx= 0.35% 429= 0.00%
+
+== Per day (PT), public API ==
+Sun 11-15                          n=  13687 p50=  0.142 p90=  0.392 p99=    1.15 max=   496.5 5xx= 0.00% 429= 0.00% | open: n=37 p50=261.18 p90=444.45
+Mon 11-16                          n=  25896 p50=  0.139 p90=  0.430 p99=    1.45 max=   462.0 5xx= 0.03% 429= 0.00% | open: n=69 p50=175.70 p90=395.87
+Tue 11-17                          n=  26003 p50=  0.148 p90=  0.683 p99=    1.31 max=    46.0 5xx= 0.00% 429= 0.00% | open: n=10 p50=2.64 p90=12.20
+Wed 11-18                          n=  27881 p50=  0.161 p90=  0.820 p99=    2.61 max=   179.2 5xx= 0.19% 429= 0.00% | open: n=64 p50=17.48 p90=143.34
+Thu 11-19                          n=  27351 p50=  0.157 p90=  0.806 p99=    2.58 max=   187.8 5xx= 0.18% 429= 0.00% | open: n=23 p50=27.99 p90=167.33
+Fri 11-20                          n=  30633 p50=  0.168 p90=  1.080 p99=    7.26 max=    45.8 5xx= 4.45% 429= 0.00% | open: n=15 p50=1.06 p90=3.02
+Sat 11-21                          n=  26179 p50=  0.159 p90=  0.681 p99=    1.23 max=    30.5 5xx= 0.01% 429= 0.00% | open: n=6 p50=9.40 p90=24.25
+Sun 11-22                          n=  27915 p50=  0.165 p90=  0.752 p99=    1.49 max=    43.3 5xx= 0.05% 429= 0.00% | open: n=12 p50=9.20 p90=18.25
+Mon 11-23                          n=  25922 p50=  0.150 p90=  0.338 p99=    1.02 max=    28.3 5xx= 0.21% 429= 0.00% | open: n=16 p50=10.67 p90=20.15
+Tue 11-24                          n=  23578 p50=  0.137 p90=  0.312 p99=    0.99 max=   212.3 5xx= 0.53% 429= 0.00% | open: n=195 p50=0.24 p90=149.96
+Wed 11-25                          n=  23843 p50=  0.122 p90=  0.256 p99=    0.87 max=   306.8 5xx= 0.03% 429= 0.00% | open: n=68 p50=90.73 p90=297.07
+Thu 11-26                          n=  26094 p50=  0.089 p90=  0.230 p99=    0.80 max=   225.4 5xx= 0.00% 429= 0.00% | open: n=42 p50=37.91 p90=189.09
+Fri 11-27                          n=  30181 p50=  0.102 p90=  0.317 p99=    1.08 max=   294.0 5xx= 0.00% 429= 0.00% | open: n=100 p50=0.73 p90=111.45
+Sat 11-28                          n=  24173 p50=  0.159 p90=  0.409 p99=    1.31 max=   304.8 5xx= 0.00% 429= 0.00% | open: n=141 p50=8.27 p90=281.79
+Sun 11-29                          n=  23742 p50=  0.165 p90=  0.375 p99=    1.18 max=   213.4 5xx= 0.11% 429= 0.00% | open: n=52 p50=44.63 p90=154.25
+Mon 11-30                          n=  20824 p50=  0.159 p90=  0.329 p99=    0.74 max=   263.9 5xx= 0.00% 429= 0.00% | open: n=41 p50=57.09 p90=199.66
+Tue 12-01                          n=  20337 p50=  0.051 p90=  0.245 p99=    0.44 max=   388.9 5xx= 0.00% 429= 0.00% | open: n=54 p50=64.40 p90=340.35
+Wed 12-02                          n=  12357 p50=  0.131 p90=  0.262 p99=    0.44 max=   155.5 5xx= 0.00% 429= 0.00% | open: n=20 p50=82.41 p90=127.40
+Thu 12-03                          n=  12413 p50=  0.132 p90=  0.225 p99=    0.30 max=    43.1 5xx= 0.00% 429= 0.00% | open: n=12 p50=3.92 p90=8.09
+Fri 12-04                          n=  12524 p50=  0.134 p90=  0.228 p99=    0.30 max=   133.0 5xx= 0.00% 429= 0.00% | open: n=59 p50=0.22 p90=88.15
+Sat 12-05                          n=  12477 p50=  0.134 p90=  0.226 p99=    0.29 max=     5.9 5xx= 0.00% 429= 0.00% | open: n=35 p50=0.33 p90=2.99
+Sun 12-06                          n=  12704 p50=  0.134 p90=  0.225 p99=    0.29 max=    10.1 5xx= 0.00% 429= 0.00% | open: n=8 p50=5.07 p90=8.03
+Mon 12-07                          n=  12976 p50=  0.156 p90=  0.267 p99=   30.36 max=   375.0 5xx= 0.04% 429= 0.00% | open: n=1137 p50=0.27 p90=33.57
+Tue 12-08                          n=  13724 p50=  0.178 p90=  0.391 p99=    4.21 max=    89.6 5xx= 0.04% 429= 0.00% | open: n=671 p50=0.34 p90=30.57
+Wed 12-09                          n=  13497 p50=  0.167 p90=  0.335 p99=    1.67 max=   695.8 5xx= 0.02% 429= 0.00% | open: n=119 p50=229.61 p90=556.67
+Thu 12-10                          n=  13431 p50=  0.156 p90=  0.260 p99=    0.95 max=   690.3 5xx= 0.00% 429= 0.00% | open: n=64 p50=2.20 p90=625.86
+Fri 12-11                          n=  12722 p50=  0.159 p90=  0.276 p99=   89.40 max=   714.3 5xx= 0.19% 429= 0.00% | open: n=360 p50=21.19 p90=402.13
+Sat 12-12                          n=  19532 p50=  0.146 p90=  0.249 p99=    0.45 max=   889.4 5xx= 0.02% 429= 0.00% | open: n=114 p50=3.20 p90=705.62
+Sun 12-13                          n=  25848 p50=  0.130 p90=  0.216 p99=    3.16 max=   829.9 5xx= 0.31% 429= 0.00% | open: n=172 p50=5.62 p90=581.56
+Mon 12-14                          n=  28687 p50=  0.142 p90=  0.949 p99=   23.09 max=  3601.0 5xx= 0.07% 429= 0.00% | open: n=324 p50=0.30 p90=516.43
+Tue 12-15                          n=  23162 p50=  0.122 p90=  0.273 p99=   13.15 max=    42.4 5xx= 0.88% 429= 0.00% | open: n=1695 p50=0.18 p90=0.51
+
+== Worst minutes: public API + filtered pages, p90 by start minute, n>=5 ==
+  Mon 12-14 20:30 p90= 1031.2 n=  5 inst=1 open=['job-blob-collection@20:30:13(1013s)', 'tick@20:30:20(1045s)']
+  Sat 12-12 20:30 p90=  878.9 n=  8 inst=1 open=['job-blob-collection@20:30:00(863s)', 'tick@20:30:14(886s)']
+  Mon 12-14 20:33 p90=  860.3 n=  6 inst=1 open=['job-blob-collection@20:30:13(1013s)', 'tick@20:30:20(1045s)']
+  Sun 12-13 20:31 p90=  802.3 n=  6 inst=1 open=['job-blob-collection@20:30:09(834s)']
+  Fri 12-11 20:30 p90=  707.0 n=  6 inst=1 open=['job-blob-collection@20:30:00(696s)', 'tick@20:30:02(725s)']
+  Sat 12-12 20:33 p90=  702.6 n=  6 inst=1 open=['job-blob-collection@20:30:00(863s)', 'tick@20:30:14(886s)']
+  Wed 12-09 20:31 p90=  662.7 n=  7 inst=1 open=['job-blob-collection@20:30:01(704s)']
+  Thu 12-10 20:31 p90=  641.1 n=  5 inst=2 open=['job-blob-collection@20:30:04(685s)']
+  Sun 12-13 20:34 p90=  624.4 n=  5 inst=1 open=['job-blob-collection@20:30:09(834s)']
+  Mon 12-14 20:38 p90=  558.7 n=  6 inst=1 open=['job-blob-collection@20:30:13(1013s)', 'tick@20:30:20(1045s)']
+  Wed 12-09 21:30 p90=  552.5 n=  7 inst=1 open=['job-tba-sweep@21:30:05(573s)']
+  Wed 12-09 20:33 p90=  540.4 n=  7 inst=2 open=['job-blob-collection@20:30:01(704s)']
+  Fri 12-11 20:33 p90=  530.1 n=  5 inst=1 open=['job-blob-collection@20:30:00(696s)', 'tick@20:30:02(725s)']
+  Thu 12-10 20:33 p90=  527.8 n=  7 inst=2 open=['job-blob-collection@20:30:04(685s)']
+  Wed 12-09 21:31 p90=  509.1 n=  5 inst=1 open=['job-tba-sweep@21:30:05(573s)']
+  Sun 11-15 21:31 p90=  475.6 n=  5 inst=1 open=['job-tba-sweep@21:30:28(515s)']
+  Fri 12-11 02:25 p90=  469.7 n=  7 inst=1 open=['cycle-current (full)@02:24:51(479s)', 'tick@02:25:00(476s)']
+  Fri 12-11 02:43 p90=  461.5 n=  5 inst=1 open=['cycle-current (full)@02:43:05(503s)']
+  Fri 12-11 02:44 p90=  439.0 n=  7 inst=1 open=['cycle-current (full)@02:43:05(503s)']
+  Wed 12-09 20:35 p90=  425.6 n=  5 inst=1 open=['job-blob-collection@20:30:01(704s)']
+  Mon 11-16 21:31 p90=  423.0 n=  5 inst=1 open=['job-tba-sweep@21:30:27(465s)']
+  Fri 12-11 20:35 p90=  408.7 n=  5 inst=1 open=['job-blob-collection@20:30:00(696s)', 'tick@20:30:02(725s)']
+  Sat 12-12 20:38 p90=  406.5 n=  6 inst=1 open=['job-blob-collection@20:30:00(863s)', 'tick@20:30:14(886s)']
+  Wed 12-09 21:33 p90=  388.0 n=  5 inst=1 open=['job-tba-sweep@21:30:05(573s)']
+  Mon 12-07 20:30 p90=  370.7 n=  6 inst=1 open=['job-blob-collection@20:30:02(394s)']
+  Tue 12-01 21:31 p90=  363.8 n=  7 inst=1 open=['job-tba-sweep@21:30:23(407s)']
+  Fri 12-11 02:27 p90=  341.2 n=  6 inst=1 open=['cycle-current (full)@02:24:51(479s)', 'tick@02:25:00(476s)']
+  Mon 12-07 20:31 p90=  333.1 n=  5 inst=1 open=['job-blob-collection@20:30:02(394s)']
+  Sun 12-13 20:39 p90=  322.2 n=  5 inst=1 open=['job-blob-collection@20:30:09(834s)', 'tick@20:35:02(579s)']
+  Fri 12-11 02:46 p90=  317.7 n=  7 inst=1 open=['cycle-current (full)@02:43:05(503s)']
+  Sat 11-28 21:30 p90=  304.7 n= 24 inst=1 open=['job-tba-sweep@21:30:31(305s)']
+  Mon 11-16 21:33 p90=  304.1 n=  8 inst=1 open=['job-tba-sweep@21:30:27(465s)']
+  Sun 11-15 21:34 p90=  300.4 n=  6 inst=1 open=['job-tba-sweep@21:30:28(515s)']
+  Wed 12-09 20:37 p90=  299.1 n=  6 inst=2 open=['job-blob-collection@20:30:01(704s)']
+  Wed 11-25 21:30 p90=  297.5 n= 21 inst=1 open=['job-tba-sweep@21:30:05(317s)']
+  Sat 12-12 20:40 p90=  284.4 n=  5 inst=1 open=['job-blob-collection@20:30:00(863s)', 'tick@20:30:14(886s)']
+  Fri 11-27 21:30 p90=  279.9 n=  8 inst=1 open=['job-tba-sweep@21:30:25(297s)']
+  Sat 11-28 21:31 p90=  276.1 n=  8 inst=1 open=['job-tba-sweep@21:30:31(305s)']
+  Wed 12-09 21:35 p90=  271.2 n=  5 inst=1 open=['job-tba-sweep@21:30:05(573s)']
+  Wed 11-25 21:31 p90=  258.5 n=  7 inst=1 open=['job-tba-sweep@21:30:05(317s)']
+
+== Episodes: runs of public-API requests >= 10 s (gap < 10 min) ==
+  Sun 11-15 21:30-21:38 slow=30/30 max=496 medslow=296 inst=1 open=['job-tba-sweep@21:30(515s)'] new=[] st={200: 30}
+  Sun 11-15 22:30-22:30 slow=4/4 max=28 medslow=21 inst=1 open=['job-team-refresh@22:30(31s)'] new=[] st={200: 4}
+  Mon 11-16 20:30-20:34 slow=42/60 max=210 medslow=164 inst=2 open=['job-blob-collection@20:30(214s)'] new=[('20:34:44', '00e8a4')] st={200: 32, 500: 9, 422: 1}
+  Mon 11-16 21:30-21:36 slow=28/28 max=462 medslow=278 inst=1 open=['job-tba-sweep@21:30(465s)'] new=[] st={200: 28}
+  Tue 11-17 04:51-04:52 slow=4/4 max=46 medslow=24 inst=1 open=[] new=[('04:51:31', '00e8a4')] st={200: 4}
+  Tue 11-17 05:26-05:26 slow=2/2 max=37 medslow=27 inst=1 open=[] new=[('05:26:23', '00e8a4')] st={200: 2}
+  Tue 11-17 21:30-21:30 slow=2/3 max=13 medslow=12 inst=1 open=['job-tba-sweep@21:30(12s)'] new=[] st={200: 2}
+  Wed 11-18 01:00-01:04 slow=17/17 max=65 medslow=15 inst=1 open=['cycle-current@01:00(125s)'] new=[] st={200: 17}
+  Wed 11-18 19:26-19:26 slow=17/64 max=41 medslow=40 inst=1 open=[] new=[('19:26:19', '00e8a4')] st={200: 17}
+  Wed 11-18 20:30-20:34 slow=54/123 max=179 medslow=42 inst=2 open=['job-blob-collection@20:30(205s)'] new=[('20:34:40', '00e8a4')] st={200: 54}
+  Wed 11-18 21:29-21:30 slow=76/210 max=40 medslow=39 inst=2 open=['job-tba-sweep@21:30(16s)'] new=[('21:29:24', '00e8a4')] st={200: 76}
+  Thu 11-19 09:05-09:06 slow=80/352 max=43 medslow=33 inst=1 open=[] new=[('09:05:30', '00e8a4')] st={200: 80}
+  Thu 11-19 20:30-20:32 slow=12/12 max=188 medslow=144 inst=1 open=['job-blob-collection@20:30(195s)'] new=[] st={200: 12}
+  Thu 11-19 22:30-22:30 slow=1/1 max=28 medslow=28 inst=1 open=['job-team-refresh@22:30(39s)'] new=[] st={200: 1}
+  Fri 11-20 16:54-16:54 slow=80/427 max=46 medslow=44 inst=1 open=[] new=[('16:54:36', '00e8a4')] st={200: 80}
+  Fri 11-20 17:22-17:22 slow=80/1180 max=40 medslow=39 inst=1 open=[] new=[('17:22:21', '00e8a4')] st={200: 80}
+  Fri 11-20 17:54-17:54 slow=72/114 max=41 medslow=37 inst=1 open=[] new=[('17:54:41', '00e8a4')] st={200: 70, 500: 2}
+  Fri 11-20 18:26-18:26 slow=45/125 max=28 medslow=27 inst=1 open=[] new=[('18:26:35', '00e8a4')] st={200: 45}
+  Sat 11-21 21:30-21:30 slow=1/1 max=18 medslow=18 inst=1 open=['job-tba-sweep@21:30(21s)'] new=[] st={200: 1}
+  Sat 11-21 22:30-22:30 slow=2/2 max=31 medslow=23 inst=1 open=['job-team-refresh@22:30(33s)'] new=[] st={200: 2}
+  Sun 11-22 14:59-14:59 slow=13/52 max=42 medslow=41 inst=1 open=[] new=[('14:59:29', '00e8a4')] st={200: 13}
+  Sun 11-22 18:08-18:08 slow=80/255 max=43 medslow=33 inst=1 open=[] new=[('18:08:02', '00e8a4')] st={200: 80}
+  Sun 11-22 19:41-19:41 slow=80/703 max=37 medslow=36 inst=1 open=[] new=[('19:41:47', '00e8a4')] st={200: 80}
+  Sun 11-22 21:30-21:30 slow=5/5 max=18 medslow=18 inst=1 open=['job-tba-sweep@21:30(23s)'] new=[] st={200: 5}
+  Mon 11-23 21:30-21:30 slow=9/9 max=20 medslow=11 inst=1 open=['job-tba-sweep@21:30(25s)'] new=[] st={200: 9}
+  Mon 11-23 22:30-22:30 slow=2/2 max=28 medslow=21 inst=1 open=['job-team-refresh@22:30(34s)'] new=[] st={200: 2}
+  Tue 11-24 12:30-12:42 slow=16/176 max=212 medslow=41 inst=2 open=['cycle-current (full)@12:37(217s)', 'cycle-current@12:42(14s)', 'tick@12:41(36s)'] new=[('12:30:46', '00e8a4'), ('12:37:31', '00e8a4')] st={200: 16}
+  Tue 11-24 20:30-20:32 slow=30/31 max=179 medslow=141 inst=1 open=['job-blob-collection@20:30(179s)'] new=[] st={200: 29, 500: 1}
+  Tue 11-24 21:30-21:32 slow=9/9 max=92 medslow=55 inst=1 open=['job-tba-sweep@21:30(135s)'] new=[] st={200: 9}
+  Tue 11-24 22:00-22:00 slow=1/1 max=10 medslow=10 inst=1 open=['cycle-current@22:00(11s)'] new=[] st={200: 1}
+  Tue 11-24 22:30-22:30 slow=1/1 max=14 medslow=14 inst=1 open=['job-team-refresh@22:30(23s)'] new=[] st={200: 1}
+  Tue 11-24 23:33-23:33 slow=3/3 max=36 medslow=24 inst=1 open=[] new=[('23:33:18', '00e8a4')] st={200: 3}
+  Wed 11-25 21:30-21:34 slow=40/40 max=307 medslow=258 inst=1 open=['job-tba-sweep@21:30(317s)'] new=[] st={200: 40}
+  Wed 11-25 22:30-22:30 slow=1/1 max=25 medslow=25 inst=1 open=['job-team-refresh@22:30(30s)'] new=[] st={200: 1}
+  Thu 11-26 04:36-04:37 slow=3/3 max=50 medslow=30 inst=1 open=[] new=[('04:36:43', '00e8a4')] st={200: 3}
+  Thu 11-26 15:26-15:26 slow=3/3 max=32 medslow=22 inst=1 open=[] new=[('15:26:08', '00e8a4')] st={200: 3}
+  Thu 11-26 20:30-20:32 slow=10/10 max=131 medslow=78 inst=1 open=['job-blob-collection@20:30(150s)'] new=[] st={200: 10}
+  Thu 11-26 21:30-21:34 slow=18/18 max=225 medslow=107 inst=1 open=['job-tba-sweep@21:30(257s)'] new=[] st={200: 18}
+  Fri 11-27 07:31-07:31 slow=2/8 max=41 medslow=41 inst=1 open=[] new=[('07:31:40', '00e8a4')] st={200: 2}
+  Fri 11-27 08:03-08:03 slow=4/4 max=41 medslow=21 inst=1 open=[] new=[('08:03:21', '00e8a4')] st={200: 4}
+  Fri 11-27 12:00-12:00 slow=4/4 max=56 medslow=42 inst=1 open=['tick@12:00(56s)'] new=[] st={200: 4}
+  Fri 11-27 20:30-20:30 slow=1/1 max=16 medslow=16 inst=1 open=['job-blob-collection@20:30(16s)'] new=[] st={200: 1}
+  Fri 11-27 21:30-21:34 slow=20/20 max=294 medslow=127 inst=1 open=['job-tba-sweep@21:30(297s)'] new=[] st={200: 20}
+  Fri 11-27 22:00-22:00 slow=1/1 max=16 medslow=16 inst=1 open=['cycle-current@22:00(16s)'] new=[] st={200: 1}
+  Fri 11-27 23:00-23:00 slow=3/5 max=16 medslow=16 inst=1 open=['cycle-current@23:00(15s)', 'tick@23:00(12s)'] new=[] st={200: 3}
+  Sat 11-28 09:00-09:00 slow=2/2 max=27 medslow=24 inst=1 open=['tick@09:00(59s)'] new=[] st={200: 2}
+  Sat 11-28 17:01-17:01 slow=24/93 max=37 medslow=36 inst=1 open=[] new=[('17:01:26', '00e8a4')] st={200: 24}
+  Sat 11-28 20:30-20:32 slow=27/29 max=142 medslow=85 inst=2 open=['job-blob-collection@20:30(142s)'] new=[('20:31:23', '00e8a4')] st={200: 27}
+  Sat 11-28 21:30-21:34 slow=41/53 max=305 medslow=264 inst=2 open=['job-tba-sweep@21:30(305s)'] new=[('21:33:59', '00e8a4')] st={200: 41}
+  Sat 11-28 22:00-22:00 slow=2/2 max=17 medslow=14 inst=1 open=['cycle-current@22:00(20s)'] new=[] st={200: 2}
+  Sat 11-28 22:30-22:30 slow=1/1 max=18 medslow=18 inst=1 open=['job-team-refresh@22:30(28s)'] new=[] st={200: 1}
+  Sun 11-29 20:30-20:31 slow=9/9 max=154 medslow=125 inst=1 open=['job-blob-collection@20:30(180s)'] new=[] st={200: 9}
+  Sun 11-29 21:30-21:33 slow=12/12 max=213 medslow=146 inst=1 open=['job-tba-sweep@21:30(213s)'] new=[] st={200: 12}
+  Sun 11-29 22:00-22:01 slow=12/12 max=54 medslow=46 inst=1 open=['cycle-current@22:00(54s)'] new=[] st={200: 12}
+  Mon 11-30 12:46-12:46 slow=4/55 max=45 medslow=45 inst=1 open=[] new=[('12:46:27', '00e8a4')] st={200: 4}
+  Mon 11-30 13:00-13:00 slow=1/5 max=11 medslow=11 inst=1 open=['tick@13:00(11s)'] new=[] st={200: 1}
+  Mon 11-30 20:30-20:31 slow=9/9 max=132 medslow=101 inst=1 open=['job-blob-collection@20:30(158s)'] new=[] st={200: 9}
+  Mon 11-30 21:30-21:34 slow=19/21 max=264 medslow=137 inst=2 open=['job-tba-sweep@21:30(263s)'] new=[('21:33:45', '00e8a4')] st={200: 19}
+  Mon 11-30 22:00-22:00 slow=1/1 max=13 medslow=13 inst=1 open=['cycle-current@22:00(27s)'] new=[] st={200: 1}
+  Mon 11-30 22:30-22:30 slow=1/1 max=17 medslow=17 inst=1 open=['job-team-refresh@22:30(29s)'] new=[] st={200: 1}
+  Tue 12-01 21:30-21:36 slow=29/29 max=389 medslow=199 inst=2 open=['job-tba-sweep@21:30(407s)'] new=[('21:34:13', '00e8a4')] st={200: 29}
+  Tue 12-01 22:00-22:02 slow=11/11 max=130 medslow=48 inst=1 open=['cycle-current@22:00(130s)'] new=[] st={200: 11}
+  Wed 12-02 13:53-13:53 slow=6/6 max=36 medslow=28 inst=1 open=[] new=[('13:53:16', '00e8a4')] st={200: 6}
+  Wed 12-02 20:30-20:31 slow=13/13 max=156 medslow=86 inst=1 open=['job-blob-collection@20:30(163s)'] new=[] st={200: 13}
+  Wed 12-02 22:30-22:30 slow=2/4 max=34 medslow=30 inst=1 open=['job-team-refresh@22:30(33s)'] new=[] st={200: 2}
+  Thu 12-03 09:11-09:11 slow=1/2 max=43 medslow=43 inst=1 open=[] new=[('09:11:50', '00e8a4')] st={200: 1}
+  Thu 12-03 22:30-22:30 slow=1/1 max=11 medslow=11 inst=1 open=['job-team-refresh@22:30(35s)'] new=[] st={200: 1}
+  Fri 12-04 20:30-20:31 slow=9/9 max=133 medslow=103 inst=1 open=['job-blob-collection@20:30(154s)', 'job-blob-collection@20:31(96s)'] new=[] st={200: 9}
+  Fri 12-04 22:30-22:30 slow=1/1 max=14 medslow=14 inst=1 open=['job-team-refresh@22:30(30s)'] new=[] st={200: 1}
+  Sun 12-06 22:30-22:30 slow=1/1 max=10 medslow=10 inst=1 open=['job-team-refresh@22:30(30s)'] new=[] st={200: 1}
+  Mon 12-07 01:03-01:06 slow=12/13 max=215 medslow=118 inst=1 open=['cycle-current (full)@01:03(215s)'] new=[] st={200: 12}
+  Mon 12-07 02:00-02:04 slow=6/34 max=62 medslow=31 inst=1 open=['cycle-current (full)@02:03(83s)', 'cycle-current@02:00(14s)'] new=[] st={200: 6}
+  Mon 12-07 03:03-03:04 slow=9/9 max=80 medslow=46 inst=1 open=['cycle-current (full)@03:03(81s)'] new=[] st={200: 8, 500: 1}
+  Mon 12-07 04:04-04:05 slow=4/4 max=38 medslow=25 inst=1 open=['cycle-current (full)@04:03(81s)'] new=[] st={200: 4}
+  Mon 12-07 05:03-05:04 slow=7/7 max=86 medslow=46 inst=2 open=['cycle-current (full)@05:03(87s)'] new=[('05:04:54', '005892')] st={200: 7}
+  Mon 12-07 05:55-05:56 slow=11/11 max=59 medslow=32 inst=2 open=['cycle-current (full)@05:55(87s)'] new=[('05:56:14', '005892')] st={200: 9, 500: 2}
+  Mon 12-07 06:39-06:43 slow=9/27 max=74 medslow=43 inst=3 open=['cycle-current (full)@06:39(83s)'] new=[('06:40:38', '005892'), ('06:43:06', '00e8a4')] st={200: 9}
+  Mon 12-07 07:04-07:05 slow=8/8 max=85 medslow=52 inst=1 open=['cycle-current (full)@07:04(86s)'] new=[] st={200: 8}
+  Mon 12-07 07:24-07:26 slow=9/9 max=84 medslow=39 inst=1 open=['cycle-current (full)@07:24(84s)', 'cycle-current@07:26(13s)'] new=[] st={200: 9}
+  Mon 12-07 07:44-07:45 slow=8/9 max=83 medslow=45 inst=1 open=['cycle-current (full)@07:44(83s)'] new=[] st={200: 8}
+  Mon 12-07 08:13-08:25 slow=9/97 max=50 medslow=26 inst=2 open=['cycle-current (full)@08:24(84s)', 'cycle-current (full)@08:12(84s)'] new=[('08:22:34', '005892')] st={200: 9}
+  Mon 12-07 08:42-08:42 slow=1/2 max=47 medslow=47 inst=1 open=[] new=[('08:42:17', '005892')] st={200: 1}
+  Mon 12-07 09:03-09:04 slow=7/7 max=91 medslow=36 inst=1 open=['cycle-current (full)@09:03(93s)'] new=[] st={200: 7}
+  Mon 12-07 15:12-15:12 slow=3/3 max=37 medslow=18 inst=1 open=[] new=[('15:12:16', '00e8a4')] st={200: 3}
+  Mon 12-07 20:30-20:36 slow=27/27 max=375 medslow=213 inst=1 open=['job-blob-collection@20:30(394s)'] new=[] st={200: 26, 500: 1}
+  Mon 12-07 22:04-22:06 slow=10/10 max=118 medslow=76 inst=1 open=['cycle-current (full)@22:04(154s)'] new=[] st={200: 10}
+  Mon 12-07 22:27-22:30 slow=8/29 max=55 medslow=27 inst=1 open=['cycle-current (full)@22:26(87s)', 'job-team-refresh@22:30(27s)'] new=[] st={200: 8}
+  Mon 12-07 23:04-23:05 slow=8/8 max=75 medslow=43 inst=1 open=['cycle-current (full)@23:04(89s)'] new=[] st={200: 8}
+  Mon 12-07 23:30-23:32 slow=9/10 max=86 medslow=51 inst=1 open=['cycle-current (full)@23:30(86s)'] new=[] st={200: 9}
+  Mon 12-07 23:43-00:00 slow=18/499 max=88 medslow=37 inst=1 open=['cycle-current (full)@23:58(85s)', 'cycle-current (full)@23:47(87s)', 'tick@23:43(8s)', 'cycle-current@23:43(15s)'] new=[] st={200: 18}
+  Tue 12-08 00:17-00:18 slow=7/7 max=82 medslow=48 inst=1 open=['cycle-current (full)@00:17(92s)'] new=[] st={200: 7}
+  Tue 12-08 00:36-00:50 slow=15/157 max=88 medslow=43 inst=2 open=['cycle-current (full)@00:49(89s)', 'cycle-current (full)@00:36(86s)', 'cycle-current@00:46(16s)'] new=[('00:37:20', '005892')] st={200: 15}
+  Tue 12-08 01:02-01:15 slow=21/106 max=90 medslow=42 inst=2 open=['cycle-current (full)@01:09(90s)', 'cycle-current (full)@01:02(91s)', 'cycle-current@01:05(16s)', 'cycle-current@01:15(16s)'] new=[('01:09:33', '005892')] st={200: 20, 500: 1}
+  Tue 12-08 02:04-02:07 slow=10/26 max=70 medslow=35 inst=2 open=['cycle-current (full)@02:03(100s)'] new=[('02:07:30', '005892')] st={200: 10}
+  Tue 12-08 03:00-03:05 slow=13/39 max=81 medslow=37 inst=1 open=['cycle-current (full)@03:04(81s)', 'tick@03:00(47s)', 'cycle-current@03:01(17s)'] new=[] st={200: 13}
+  Tue 12-08 04:04-04:04 slow=6/6 max=64 medslow=40 inst=1 open=['cycle-current (full)@04:04(69s)'] new=[] st={200: 6}
+  Tue 12-08 05:04-05:07 slow=12/23 max=80 medslow=58 inst=1 open=['cycle-current (full)@05:04(87s)', 'cycle-current@05:07(12s)'] new=[] st={200: 11, 500: 1}
+  Tue 12-08 05:27-05:28 slow=4/4 max=79 medslow=49 inst=1 open=['cycle-current (full)@05:27(79s)'] new=[] st={200: 4}
+  Tue 12-08 06:04-06:06 slow=7/7 max=76 medslow=40 inst=1 open=['cycle-current (full)@06:04(88s)'] new=[] st={200: 6, 500: 1}
+  Tue 12-08 06:35-06:36 slow=5/5 max=53 medslow=39 inst=1 open=['cycle-current (full)@06:35(73s)'] new=[] st={200: 5}
+  Tue 12-08 07:04-07:05 slow=7/7 max=64 medslow=39 inst=2 open=['cycle-current (full)@07:04(82s)'] new=[('07:04:48', '00e8a4')] st={200: 6, 500: 1}
+  Tue 12-08 08:00-08:00 slow=1/1 max=19 medslow=19 inst=1 open=['cycle-current@08:00(19s)'] new=[] st={200: 1}
+  Tue 12-08 11:00-11:00 slow=2/2 max=13 medslow=12 inst=1 open=['tick@11:00(14s)'] new=[] st={200: 2}
+  Tue 12-08 16:00-16:00 slow=2/2 max=51 medslow=31 inst=2 open=['tick@16:00(15s)'] new=[('16:00:05', '00e8a4')] st={200: 2}
+  Tue 12-08 20:30-20:30 slow=1/2 max=16 medslow=16 inst=1 open=['job-blob-collection@20:30(16s)'] new=[] st={200: 1}
+  Tue 12-08 23:40-23:40 slow=1/4 max=39 medslow=39 inst=1 open=[] new=[('23:40:35', '00e8a4')] st={200: 1}
+  Wed 12-09 00:47-00:47 slow=1/4 max=38 medslow=38 inst=1 open=[] new=[('00:47:25', '00e8a4')] st={200: 1}
+  Wed 12-09 02:00-02:03 slow=14/14 max=157 medslow=100 inst=1 open=['cycle-current@02:00(172s)'] new=[] st={200: 14}
+  Wed 12-09 06:00-06:00 slow=1/3 max=11 medslow=11 inst=1 open=['tick@06:00(11s)'] new=[] st={200: 1}
+  Wed 12-09 10:00-10:00 slow=1/1 max=11 medslow=11 inst=1 open=['tick@10:00(11s)'] new=[] st={200: 1}
+  Wed 12-09 16:40-16:40 slow=1/1 max=39 medslow=39 inst=1 open=[] new=[('16:40:27', '00e8a4')] st={200: 1}
+  Wed 12-09 19:00-19:00 slow=1/1 max=10 medslow=10 inst=1 open=['tick@19:00(12s)'] new=[] st={200: 1}
+  Wed 12-09 20:30-20:43 slow=46/66 max=696 medslow=395 inst=3 open=['job-blob-collection@20:30(704s)'] new=[('20:33:40', '00e8a4'), ('20:43:02', '005892')] st={200: 45, 500: 1}
+  Wed 12-09 21:30-21:39 slow=45/45 max=558 medslow=299 inst=1 open=['job-tba-sweep@21:30(573s)'] new=[] st={200: 44, 500: 1}
+  Wed 12-09 22:00-22:00 slow=1/1 max=14 medslow=14 inst=1 open=['cycle-current@22:00(14s)'] new=[] st={200: 1}
+  Wed 12-09 22:30-22:30 slow=2/2 max=29 medslow=21 inst=1 open=['job-team-refresh@22:30(30s)'] new=[] st={200: 2}
+  Wed 12-09 22:49-22:49 slow=4/4 max=34 medslow=21 inst=1 open=[] new=[] st={200: 4}
+  Thu 12-10 00:00-00:00 slow=2/2 max=12 medslow=12 inst=1 open=['tick@00:00(12s)'] new=[] st={200: 2}
+  Thu 12-10 01:00-01:00 slow=1/1 max=13 medslow=13 inst=1 open=['cycle-current@01:00(13s)'] new=[] st={200: 1}
+  Thu 12-10 16:00-16:00 slow=3/3 max=15 medslow=14 inst=1 open=['cycle-current@16:00(15s)', 'tick@16:00(54s)'] new=[] st={200: 3}
+  Thu 12-10 20:30-20:33 slow=17/17 max=690 medslow=540 inst=3 open=['job-blob-collection@20:30(685s)'] new=[('20:31:37', '00e8a4'), ('20:33:37', '005892')] st={200: 17}
+  Thu 12-10 21:00-21:00 slow=1/2 max=10 medslow=10 inst=1 open=['tick@21:00(10s)'] new=[] st={200: 1}
+  Fri 12-11 02:10-02:10 slow=4/4 max=35 medslow=26 inst=1 open=[] new=[('02:10:38', '00e8a4')] st={200: 4}
+  Fri 12-11 02:24-02:33 slow=35/36 max=472 medslow=226 inst=2 open=['cycle-current (full)@02:24(479s)', 'tick@02:25(476s)', 'cycle-current@02:32(20s)'] new=[('02:32:37', '005892')] st={200: 34, 500: 1}
+  Fri 12-11 02:43-03:02 slow=41/127 max=467 medslow=169 inst=2 open=['cycle-current (full)@02:43(503s)'] new=[('03:00:57', '005892')] st={200: 41}
+  Fri 12-11 04:54-05:06 slow=16/99 max=105 medslow=48 inst=2 open=['cycle-current (full)@05:05(120s)', 'tick@05:00(56s)', 'cycle-current@05:00(23s)'] new=[('04:54:14', '00e8a4')] st={200: 16}
+  Fri 12-11 05:22-05:25 slow=4/21 max=28 medslow=17 inst=1 open=['cycle-current@05:25(21s)'] new=[('05:22:48', '00e8a4')] st={200: 4}
+  Fri 12-11 09:56-09:59 slow=16/16 max=191 medslow=122 inst=1 open=['cycle-current (full)@09:56(193s)'] new=[('09:56:14', '00e8a4')] st={200: 15, 500: 1}
+  Fri 12-11 11:00-11:00 slow=1/1 max=21 medslow=21 inst=1 open=['cycle-current@11:00(21s)'] new=[] st={200: 1}
+  Fri 12-11 12:06-12:06 slow=2/2 max=35 medslow=27 inst=1 open=[] new=[] st={200: 2}
+  Fri 12-11 17:12-17:14 slow=9/9 max=102 medslow=72 inst=1 open=['cycle-current (full)@17:12(102s)'] new=[] st={200: 9}
+  Fri 12-11 19:10-19:17 slow=15/54 max=86 medslow=30 inst=1 open=['cycle-current (full)@19:16(115s)', 'tick@19:10(51s)', 'cycle-current@19:10(30s)'] new=[] st={200: 15}
+  Fri 12-11 20:01-20:05 slow=2/38 max=30 medslow=25 inst=1 open=['cycle-current@20:05(20s)'] new=[('20:01:23', '00e8a4')] st={200: 2}
+  Fri 12-11 20:30-20:41 slow=48/48 max=714 medslow=376 inst=2 open=['job-blob-collection@20:30(696s)', 'tick@20:30(725s)'] new=[('20:41:38', '00e8a4'), ('20:42:12', '00e8a4')] st={200: 48}
+  Fri 12-11 22:30-22:30 slow=1/1 max=23 medslow=23 inst=1 open=['job-team-refresh@22:30(33s)', 'tick@22:30(32s)'] new=[] st={200: 1}
+  Fri 12-11 23:13-23:20 slow=24/39 max=256 medslow=155 inst=1 open=['cycle-current (full)@23:14(259s)', 'cycle-current@23:20(25s)'] new=[] st={200: 24}
+  Sat 12-12 09:43-09:43 slow=3/3 max=32 medslow=18 inst=1 open=[] new=[('09:43:35', '00e8a4')] st={200: 3}
+  Sat 12-12 15:45-15:45 slow=1/1 max=20 medslow=20 inst=1 open=['cycle-current@15:45(20s)'] new=[] st={200: 1}
+  Sat 12-12 20:30-20:43 slow=44/47 max=889 medslow=536 inst=2 open=['job-blob-collection@20:30(863s)', 'tick@20:30(886s)'] new=[('20:42:18', '005892')] st={200: 43, 500: 1}
+  Sat 12-12 22:30-22:30 slow=1/1 max=23 medslow=23 inst=1 open=['job-team-refresh@22:30(38s)', 'tick@22:30(24s)'] new=[] st={200: 1}
+  Sun 12-13 17:32-17:40 slow=68/261 max=25 medslow=19 inst=1 open=[] new=[] st={200: 68}
+  Sun 12-13 20:30-20:45 slow=46/46 max=830 medslow=462 inst=3 open=['job-blob-collection@20:30(834s)', 'tick@20:35(579s)'] new=[('20:44:15', '00e8a4'), ('20:45:11', '005892')] st={200: 46}
+  Sun 12-13 22:30-22:30 slow=20/20 max=40 medslow=30 inst=1 open=['job-team-refresh@22:30(41s)', 'tick@22:30(44s)'] new=[] st={200: 20}
+  Mon 12-14 04:48-04:48 slow=42/44 max=26 medslow=25 inst=1 open=[] new=[] st={200: 42}
+  Mon 12-14 04:59-04:59 slow=47/62 max=27 medslow=23 inst=1 open=[] new=[] st={200: 47}
+  Mon 12-14 05:09-05:24 slow=76/565 max=40 medslow=20 inst=2 open=[] new=[('05:09:42', '00e8a4')] st={200: 76}
+  Mon 12-14 05:39-05:44 slow=125/267 max=23 medslow=19 inst=1 open=[] new=[] st={200: 125}
+  Mon 12-14 06:00-06:12 slow=200/454 max=20 medslow=16 inst=1 open=[] new=[] st={200: 200}
+  Mon 12-14 06:29-06:49 slow=178/651 max=46 medslow=15 inst=3 open=[] new=[('06:29:27', '00e8a4'), ('06:49:43', '00e8a4')] st={200: 178}
+  Mon 12-14 10:15-10:16 slow=57/93 max=48 medslow=19 inst=2 open=['tick@10:15(14s)'] new=[('10:15:09', '00e8a4')] st={200: 57}
+  Mon 12-14 10:38-10:47 slow=49/234 max=39 medslow=20 inst=2 open=[] new=[('10:47:56', '00e8a4')] st={200: 49}
+  Mon 12-14 11:10-11:11 slow=28/52 max=3601 medslow=18 inst=2 open=[] new=[('11:10:50', '00e8a4')] st={200: 27, 502: 1}
+  Mon 12-14 11:45-11:52 slow=17/144 max=29 medslow=11 inst=1 open=['tick@11:45(41s)'] new=[] st={200: 17}
+  Mon 12-14 12:18-12:18 slow=55/69 max=54 medslow=49 inst=2 open=[] new=[('12:18:21', '00e8a4')] st={200: 55}
+  Mon 12-14 12:35-12:58 slow=152/695 max=41 medslow=21 inst=3 open=['tick@12:45(42s)'] new=[('12:38:25', '00e8a4'), ('12:58:18', '00e8a4')] st={200: 152}
+  Mon 12-14 13:14-13:15 slow=9/94 max=35 medslow=35 inst=2 open=[] new=[] st={200: 9}
+  Mon 12-14 13:34-13:34 slow=33/54 max=29 medslow=14 inst=2 open=[] new=[('13:34:21', '00e8a4')] st={200: 33}
+  Mon 12-14 13:56-13:56 slow=9/14 max=14 medslow=12 inst=1 open=[] new=[] st={200: 9}
+  Mon 12-14 14:13-14:13 slow=34/55 max=28 medslow=12 inst=2 open=[] new=[('14:13:46', '00e8a4')] st={200: 34}
+  Mon 12-14 14:29-14:29 slow=22/63 max=16 medslow=12 inst=1 open=[] new=[] st={200: 22}
+  Mon 12-14 14:46-14:47 slow=48/75 max=25 medslow=20 inst=1 open=[] new=[] st={200: 48}
+  Mon 12-14 20:30-20:48 slow=51/76 max=1033 medslow=657 inst=3 open=['job-blob-collection@20:30(1013s)', 'tick@20:30(1045s)'] new=[('20:41:40', '00e8a4')] st={200: 50, 500: 1}
+  Mon 12-14 22:30-22:30 slow=2/2 max=28 medslow=20 inst=1 open=['job-team-refresh@22:30(30s)', 'tick@22:30(30s)'] new=[] st={200: 2}
+  Tue 12-15 02:28-02:28 slow=3/3 max=37 medslow=19 inst=1 open=[] new=[] st={200: 3}
+  Tue 12-15 03:59-03:59 slow=12/12 max=31 medslow=25 inst=1 open=[] new=[('03:59:35', '00e8a4')] st={200: 12}
+  Tue 12-15 04:12-04:12 slow=1/13 max=19 medslow=19 inst=1 open=[] new=[('04:12:11', '005892')] st={200: 1}
+  Tue 12-15 04:31-04:31 slow=27/27 max=30 medslow=25 inst=1 open=[] new=[('04:31:21', '005892')] st={200: 27}
+  Tue 12-15 05:41-05:50 slow=30/667 max=33 medslow=14 inst=2 open=[] new=[('05:50:44', '005892')] st={200: 30}
+  Tue 12-15 06:31-06:31 slow=2/15 max=33 medslow=32 inst=1 open=[] new=[('06:31:07', '005892')] st={200: 2}
+  Tue 12-15 06:41-06:42 slow=41/94 max=15 medslow=13 inst=1 open=[] new=[] st={200: 41}
+  Tue 12-15 06:58-06:58 slow=55/90 max=32 medslow=28 inst=1 open=[] new=[] st={200: 55}
+  Tue 12-15 07:17-07:21 slow=59/318 max=23 medslow=20 inst=1 open=[] new=[] st={200: 59}
+  Tue 12-15 07:52-07:52 slow=21/53 max=16 medslow=15 inst=1 open=[] new=[] st={200: 21}
+  Tue 12-15 09:09-09:09 slow=4/20 max=42 medslow=42 inst=1 open=[] new=[] st={200: 4}
+  Tue 12-15 10:33-10:33 slow=25/48 max=42 medslow=40 inst=1 open=[] new=[('10:33:45', '005892')] st={200: 25}
+
+== Threshold counts per day (period 30.01 days), all non-pipeline requests ==
+  ALL non-pipeline             total/day=   21964 >0.25s: 4111.5 >0.5s: 1779.9 >1s:  648.8 >2s:  295.4 >3s:  226.7 >5s:  164.8 >10s:  123.0 >30s:   63.2
+  ALL | none                   total/day=   21757 >0.25s: 3989.4 >0.5s: 1689.4 >1s:  576.6 >2s:  234.1 >3s:  169.7 >5s:  111.5 >10s:   77.6 >30s:   27.1
+  public API                   total/day=   21671 >0.25s: 3907.6 >0.5s: 1668.6 >1s:  621.8 >2s:  285.4 >3s:  221.9 >5s:  161.2 >10s:  119.9 >30s:   60.9
+  public API | none            total/day=   21480 >0.25s: 3799.4 >0.5s: 1591.9 >1s:  555.8 >2s:  228.1 >3s:  168.2 >5s:  110.6 >10s:   76.8 >30s:   26.6
+  /v3/match(es)                total/day=    8938 >0.25s: 1299.2 >0.5s:  263.9 >1s:  164.4 >2s:  116.7 >3s:   98.5 >5s:   81.4 >10s:   67.8 >30s:   24.0
+  /v3/match(es) | none         total/day=    8852 >0.25s: 1240.2 >0.5s:  225.7 >1s:  130.8 >2s:   87.0 >3s:   70.5 >5s:   55.2 >10s:   44.8 >30s:    5.0
+  /v3/team_year(s)             total/day=    8267 >0.25s: 2381.7 >0.5s: 1238.9 >1s:  342.9 >2s:   88.9 >3s:   59.1 >5s:   38.2 >10s:   22.6 >30s:   15.9
+  /v3/team_year(s) | none      total/day=    8218 >0.25s: 2358.7 >0.5s: 1221.2 >1s:  328.4 >2s:   77.1 >3s:   48.3 >5s:   27.9 >10s:   14.6 >30s:   10.2
+  /v3/team_event(s)            total/day=    4424 >0.25s:  220.8 >0.5s:  161.0 >1s:  110.9 >2s:   76.9 >3s:   62.2 >5s:   40.1 >10s:   28.5 >30s:   20.7
+  /v3/team_event(s) | none     total/day=    4372 >0.25s:  195.8 >0.5s:  141.1 >1s:   93.7 >2s:   61.5 >3s:   47.5 >5s:   26.3 >10s:   16.6 >30s:   11.2
+  other                        total/day=     269 >0.25s:  183.2 >0.5s:   91.0 >1s:   15.4 >2s:    7.3 >3s:    3.3 >5s:    2.5 >10s:    2.1 >30s:    1.5
+  other | none                 total/day=     264 >0.25s:  179.9 >0.5s:   87.9 >1s:   12.7 >2s:    4.9 >3s:    1.0 >5s:    0.6 >10s:    0.6 >30s:    0.4
+  ALL | open                   total/day=     207 >0.25s:  122.1 >0.5s:   90.5 >1s:   72.2 >2s:   61.3 >3s:   57.0 >5s:   53.4 >10s:   45.4 >30s:   36.1
+  public API | open            total/day=     191 >0.25s:  108.2 >0.5s:   76.7 >1s:   66.0 >2s:   57.3 >3s:   53.7 >5s:   50.6 >10s:   43.1 >30s:   34.3
+  /v3/match(es) | open         total/day=      86 >0.25s:   59.0 >0.5s:   38.2 >1s:   33.6 >2s:   29.7 >3s:   28.0 >5s:   26.2 >10s:   23.0 >30s:   19.0
+  /v3/team_event(s) | open     total/day=      52 >0.25s:   25.0 >0.5s:   19.9 >1s:   17.2 >2s:   15.4 >3s:   14.6 >5s:   13.8 >10s:   11.9 >30s:    9.5
+  /v3/team_year(s) | open      total/day=      48 >0.25s:   23.0 >0.5s:   17.7 >1s:   14.5 >2s:   11.8 >3s:   10.8 >5s:   10.3 >10s:    8.0 >30s:    5.7
+  info                         total/day=      14 >0.25s:   11.4 >0.5s:   11.2 >1s:    3.5 >2s:    1.4 >3s:    1.2 >5s:    1.1 >10s:    0.9 >30s:    0.7
+  /v3/event(s)                 total/day=      12 >0.25s:    3.3 >0.5s:    2.6 >1s:    2.1 >2s:    1.9 >3s:    1.5 >5s:    1.0 >10s:    0.7 >30s:    0.1
+  /v3/event(s) | none          total/day=      12 >0.25s:    3.1 >0.5s:    2.4 >1s:    2.0 >2s:    1.8 >3s:    1.4 >5s:    1.0 >10s:    0.6 >30s:    0.1
+  /v3/team_match(es)           total/day=      11 >0.25s:    0.0 >0.5s:    0.0 >1s:    0.0 >2s:    0.0 >3s:    0.0 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  /v3/team_match(es) | none    total/day=      11 >0.25s:    0.0 >0.5s:    0.0 >1s:    0.0 >2s:    0.0 >3s:    0.0 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  info | open                  total/day=      10 >0.25s:    9.9 >0.5s:    9.8 >1s:    2.9 >2s:    1.2 >3s:    1.0 >5s:    0.9 >10s:    0.8 >30s:    0.7
+  /v3/team                     total/day=       9 >0.25s:    2.0 >0.5s:    1.8 >1s:    1.2 >2s:    0.7 >3s:    0.4 >5s:    0.2 >10s:    0.2 >30s:    0.0
+  /v3/year(s)                  total/day=       9 >0.25s:    0.6 >0.5s:    0.4 >1s:    0.4 >2s:    0.3 >3s:    0.3 >5s:    0.3 >10s:    0.2 >30s:    0.2
+  /v3/year(s) | none           total/day=       8 >0.25s:    0.4 >0.5s:    0.2 >1s:    0.2 >2s:    0.2 >3s:    0.2 >5s:    0.1 >10s:    0.1 >30s:    0.0
+  filtered page                total/day=       7 >0.25s:    5.6 >0.5s:    5.3 >1s:    5.0 >2s:    1.2 >3s:    0.3 >5s:    0.1 >10s:    0.1 >30s:    0.1
+  filtered page | none         total/day=       6 >0.25s:    5.3 >0.5s:    5.0 >1s:    4.6 >2s:    0.8 >3s:    0.2 >5s:    0.1 >10s:    0.1 >30s:    0.1
+  other | open                 total/day=       5 >0.25s:    3.3 >0.5s:    3.1 >1s:    2.7 >2s:    2.5 >3s:    2.3 >5s:    1.8 >10s:    1.5 >30s:    1.2
+  /v3/team | none              total/day=       5 >0.25s:    1.3 >0.5s:    1.2 >1s:    0.6 >2s:    0.5 >3s:    0.3 >5s:    0.2 >10s:    0.1 >30s:    0.0
+  /v3/team | open              total/day=       4 >0.25s:    0.7 >0.5s:    0.6 >1s:    0.5 >2s:    0.1 >3s:    0.0 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  failure check                total/day=       4 >0.25s:    3.7 >0.5s:    3.7 >1s:    3.1 >2s:    0.1 >3s:    0.1 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  failure check | none         total/day=       3 >0.25s:    3.3 >0.5s:    3.3 >1s:    2.9 >2s:    0.1 >3s:    0.1 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  info | none                  total/day=       3 >0.25s:    1.5 >0.5s:    1.4 >1s:    0.6 >2s:    0.2 >3s:    0.2 >5s:    0.2 >10s:    0.1 >30s:    0.0
+  /v3/teams                    total/day=       1 >0.25s:    0.0 >0.5s:    0.0 >1s:    0.0 >2s:    0.0 >3s:    0.0 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  /v3/teams | none             total/day=       1 >0.25s:    0.0 >0.5s:    0.0 >1s:    0.0 >2s:    0.0 >3s:    0.0 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  /v3/year(s) | open           total/day=       1 >0.25s:    0.2 >0.5s:    0.2 >1s:    0.2 >2s:    0.2 >3s:    0.2 >5s:    0.2 >10s:    0.2 >30s:    0.2
+  failure check | open         total/day=       0 >0.25s:    0.4 >0.5s:    0.4 >1s:    0.2 >2s:    0.0 >3s:    0.0 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  /v3/event(s) | open          total/day=       0 >0.25s:    0.2 >0.5s:    0.2 >1s:    0.1 >2s:    0.1 >3s:    0.1 >5s:    0.1 >10s:    0.1 >30s:    0.0
+  filtered page | open         total/day=       0 >0.25s:    0.3 >0.5s:    0.3 >1s:    0.3 >2s:    0.3 >3s:    0.1 >5s:    0.0 >10s:    0.0 >30s:    0.0
+  /v3/team_match(es) | open    total/day=       0 >0.25s:    0.0 >0.5s:    0.0 >1s:    0.0 >2s:    0.0 >3s:    0.0 >5s:    0.0 >10s:    0.0 >30s:    0.0
+
+== In flight at start (same instance), for slow (>2 s) vs fast public API ==
+  fast <=2 s: n=641730 median in flight=0 p90=1 max=498
+  slow >2 s: n=8563 median in flight=18 p90=211 max=811
+  all requests: p50=0 p90=1 p99=20 max=811
+
+== Clients (user agent) of public API ==
+   331606 python-httpx/0.28.1
+   251865 blue-banner/1.0 (play-money FRC prediction market)
+    29591 -
+    10358 Scouty/0.1 (FRC & FTC stats hub; +https://scouty-o
+     5291 pitwall-frc/1.0
+     4580 dot-widgets/1.0
+     2947 Convex/1.0
+     2738 python-httpx/0.29.0
+     1548 frc-analysis/0.1
+     1376 python-requests/2.32.3
+
+== Requests per PT day, all ==
+  Sun 11-15 13777
+  Mon 11-16 26339
+  Tue 11-17 26408
+  Wed 11-18 28176
+  Thu 11-19 27842
+  Fri 11-20 30953
+  Sat 11-21 26413
+  Sun 11-22 28138
+  Mon 11-23 26200
+  Tue 11-24 23912
+  Wed 11-25 24339
+  Thu 11-26 26359
+  Fri 11-27 30591
+  Sat 11-28 24410
+  Sun 11-29 23960
+  Mon 11-30 21131
+  Tue 12-01 20710
+  Wed 12-02 12809
+  Thu 12-03 12961
+  Fri 12-04 12779
+  Sat 12-05 12691
+  Sun 12-06 12892
+  Mon 12-07 13404
+  Tue 12-08 14162
+  Wed 12-09 13849
+  Thu 12-10 13871
+  Fri 12-11 13272
+  Sat 12-12 19859
+  Sun 12-13 26203
+  Mon 12-14 29020
+  Tue 12-15 23778
+
+== Pipeline requests >= 60 s ==
+  Sun 11-15 21:30:28 job-tba-sweep             515.2s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Mon 11-16 20:30:03 job-blob-collection       214.3s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Mon 11-16 21:30:27 job-tba-sweep             465.4s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Wed 11-18 01:00:30 cycle-current             125.0s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Wed 11-18 20:30:21 job-blob-collection       205.2s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Thu 11-19 20:30:01 job-blob-collection       195.5s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Tue 11-24 12:31:40 cycle-trailing            378.0s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 11-24 12:37:58 cycle-current (full)      216.6s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 11-24 12:42:23 cycle-trailing            157.0s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 11-24 20:30:00 job-blob-collection       178.6s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Tue 11-24 21:30:00 job-tba-sweep             135.4s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Wed 11-25 21:30:05 job-tba-sweep             317.0s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Thu 11-26 20:30:01 job-blob-collection       150.2s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Thu 11-26 21:30:05 job-tba-sweep             256.9s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Fri 11-27 12:01:14 cycle-trailing            189.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Fri 11-27 21:30:25 job-tba-sweep             296.8s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Sat 11-28 09:01:21 cycle-trailing            164.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Sat 11-28 20:30:12 job-blob-collection       142.4s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Sat 11-28 21:30:31 job-tba-sweep             305.2s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Sun 11-29 20:30:08 job-blob-collection       179.9s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Sun 11-29 21:30:25 job-tba-sweep             213.0s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Mon 11-30 20:30:01 job-blob-collection       158.2s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Mon 11-30 21:30:24 job-tba-sweep             263.4s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Tue 12-01 21:30:23 job-tba-sweep             407.4s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Tue 12-01 22:00:36 cycle-current             129.6s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Wed 12-02 20:30:14 job-blob-collection       163.3s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Fri 12-04 16:00:43 cycle-trailing            191.4s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Fri 12-04 20:30:01 job-blob-collection       154.5s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Fri 12-04 20:31:01 job-blob-collection        96.3s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Sat 12-05 06:01:01 cycle-trailing            141.3s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 01:00:33 cycle-trailing            174.2s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 01:03:27 cycle-current (full)      215.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 02:00:54 cycle-trailing            169.9s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 02:03:44 cycle-current (full)       83.4s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 03:00:43 cycle-trailing            170.4s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 03:03:33 cycle-current (full)       80.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 04:01:02 cycle-trailing            173.3s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 04:03:56 cycle-current (full)       80.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 05:00:46 cycle-trailing            169.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 05:03:36 cycle-current (full)       86.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 05:52:09 cycle-trailing            171.0s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 05:55:00 cycle-current (full)       87.3s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 06:00:38 cycle-trailing            174.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 06:36:32 cycle-trailing            172.7s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 06:39:25 cycle-current (full)       83.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 07:00:43 cycle-trailing            241.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 07:04:44 cycle-current (full)       85.7s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 07:08:41 cycle-trailing            146.9s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 07:21:07 cycle-trailing            179.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 07:24:06 cycle-current (full)       84.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 07:26:34 cycle-trailing            146.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 07:41:27 cycle-trailing            195.3s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 07:44:43 cycle-current (full)       82.6s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 08:00:28 cycle-trailing            185.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 08:10:16 cycle-trailing            145.0s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 08:12:42 cycle-current (full)       84.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 08:21:06 cycle-trailing            185.9s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 08:24:12 cycle-current (full)       83.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 08:28:53 cycle-trailing            146.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 08:39:47 cycle-trailing            157.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 09:00:12 cycle-trailing            190.4s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 09:03:21 cycle-current (full)       92.9s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 20:30:02 job-blob-collection       394.3s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Mon 12-07 22:00:11 cycle-trailing            236.4s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 22:04:07 cycle-current (full)      154.4s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 22:23:44 cycle-trailing            190.2s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 22:26:55 cycle-current (full)       87.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 23:00:56 cycle-trailing            190.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 23:04:07 cycle-current (full)       89.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 23:27:47 cycle-trailing            188.4s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 23:30:55 cycle-current (full)       85.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 23:43:29 cycle-trailing            241.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 23:47:30 cycle-current (full)       86.9s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 23:55:37 cycle-trailing            186.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Mon 12-07 23:58:44 cycle-current (full)       85.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 00:14:10 cycle-trailing            190.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 00:17:21 cycle-current (full)       92.2s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 00:22:37 cycle-trailing            192.4s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 00:33:03 cycle-trailing            188.7s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 00:36:12 cycle-current (full)       86.3s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 00:46:30 cycle-trailing            194.8s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 00:49:43 cycle-current (full)       89.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 00:51:37 cycle-trailing            194.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 01:00:11 cycle-trailing            163.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 01:02:54 cycle-current (full)       90.7s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 01:05:52 cycle-trailing            190.3s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 01:09:02 cycle-current (full)       90.2s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 01:15:52 cycle-trailing            189.9s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 02:00:31 cycle-trailing            200.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 02:03:52 cycle-current (full)      100.0s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Tue 12-08 03:01:27 cycle-trailing            173.3s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 03:04:20 cycle-current (full)       80.7s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 04:00:46 cycle-trailing            202.4s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 04:04:09 cycle-current (full)       69.0s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 05:00:48 cycle-trailing            208.9s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 05:04:17 cycle-current (full)       86.9s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 05:07:58 cycle-trailing            158.2s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 05:23:53 cycle-trailing            202.5s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 05:27:16 cycle-current (full)       79.3s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 06:00:51 cycle-trailing            234.5s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 06:04:45 cycle-current (full)       88.0s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 06:32:21 cycle-trailing            196.3s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 06:35:38 cycle-current (full)       73.0s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 07:01:08 cycle-trailing            221.8s st=200 inst=005892 ua=python-requests/2.32.3
+  Tue 12-08 07:04:51 cycle-current (full)       81.9s st=200 inst=005892 ua=python-requests/2.32.3
+  Wed 12-09 02:00:38 cycle-current             171.9s st=200 inst=005892 ua=python-requests/2.32.3
+  Wed 12-09 20:30:01 job-blob-collection       704.0s st=503 inst=005892 ua=Google-Cloud-Scheduler
+  Wed 12-09 21:30:05 job-tba-sweep             572.6s st=200 inst=005892 ua=Google-Cloud-Scheduler
+  Thu 12-10 16:01:13 cycle-trailing            158.9s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Thu 12-10 20:30:04 job-blob-collection       685.3s st=503 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Fri 12-11 02:24:51 cycle-current (full)      479.0s st=200 inst=00e8a4 ua=curl/8.5.0
+  Fri 12-11 02:25:00 tick                      476.1s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Fri 12-11 02:33:17 cycle-trailing            587.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Fri 12-11 02:43:05 cycle-current (full)      503.3s st=200 inst=005892 ua=python-requests/2.32.3
+  Fri 12-11 03:37:21 job-icon-update           197.5s st=200 inst=005892 ua=curl/8.5.0
+  Fri 12-11 05:01:20 cycle-trailing            238.5s st=200 inst=005892 ua=python-requests/2.32.3
+  Fri 12-11 05:05:19 cycle-current (full)      120.3s st=200 inst=005892 ua=python-requests/2.32.3
+  Fri 12-11 09:56:14 cycle-current (full)      192.8s st=200 inst=00e8a4 ua=curl/8.5.0
+  Fri 12-11 17:12:49 cycle-current (full)      102.4s st=200 inst=00e8a4 ua=curl/8.5.0
+  Fri 12-11 19:11:22 cycle-trailing            279.5s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Fri 12-11 19:16:02 cycle-current (full)      115.1s st=200 inst=00e8a4 ua=python-requests/2.32.3
+  Fri 12-11 19:37:08 job-icon-update           206.5s st=200 inst=00e8a4 ua=curl/8.5.0
+  Fri 12-11 20:30:00 job-blob-collection       695.8s st=503 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Fri 12-11 20:30:02 tick                      724.6s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Fri 12-11 23:14:46 cycle-current (full)      258.8s st=200 inst=00e8a4 ua=curl/8.5.0
+  Fri 12-11 23:30:00 job-icon-update           102.3s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Sat 12-12 20:30:00 job-blob-collection       863.1s st=503 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Sat 12-12 20:30:14 tick                      886.3s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Sat 12-12 23:30:25 job-icon-update           107.1s st=200 inst=005892 ua=Google-Cloud-Scheduler
+  Sun 12-13 20:30:09 job-blob-collection       833.7s st=503 inst=005892 ua=Google-Cloud-Scheduler
+  Sun 12-13 20:35:02 tick                      579.4s st=200 inst=005892 ua=Google-Cloud-Scheduler
+  Sun 12-13 23:30:05 job-icon-update           116.7s st=200 inst=005892 ua=Google-Cloud-Scheduler
+  Mon 12-14 11:45:50 cycle-trailing            166.4s st=200 inst=005892 ua=python-requests/2.32.3
+  Mon 12-14 12:45:45 cycle-trailing            169.8s st=200 inst=005892 ua=python-requests/2.32.3
+  Mon 12-14 20:30:13 job-blob-collection      1012.6s st=503 inst=005892 ua=Google-Cloud-Scheduler
+  Mon 12-14 20:30:20 tick                     1045.1s st=200 inst=005892 ua=Google-Cloud-Scheduler
+  Mon 12-14 23:30:06 job-icon-update           124.4s st=200 inst=005892 ua=Google-Cloud-Scheduler
+  Tue 12-15 02:43:16 job-blob-collection      3600.0s st=504 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Tue 12-15 03:46:33 job-icon-update           131.0s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Tue 12-15 03:49:20 cycle-current (full)      261.0s st=200 inst=00e8a4 ua=curl/8.5.0
+  Tue 12-15 04:06:13 job-icon-update           135.6s st=200 inst=00e8a4 ua=Google-Cloud-Scheduler
+  Tue 12-15 04:10:50 cycle-current (full)      106.9s st=200 inst=00e8a4 ua=curl/8.5.0
+
+== First request on each instance, >= 5 s ==
+  n=81 p50=38.0s p90=48.3s min=9.7s max=192.8s
+     31 /v3/team_event(s)
+     27 /v3/match(es)
+     15 /v3/team_year(s)
+      3 /v3/site page routes (retired)
+      2 static/other
+      1 cycle-current (full)
+      1 tick
+      1 /v3/event(s)
+
+== 5-minute intervals ==
+  summary lines (instance x family x state with >=1 request per 5 min): 29117 = 970/day
+  intervals with >=10 public API requests: 8706
+   p90 >   0.5s:  1634 intervals ( 54.5/day), of them with a run open: 200
+   p90 >     1s:   330 intervals ( 11.0/day), of them with a run open: 128
+   p90 >     2s:   227 intervals (  7.6/day), of them with a run open: 109
+   p90 >     5s:   172 intervals (  5.7/day), of them with a run open: 100
+   p90 >    10s:   150 intervals (  5.0/day), of them with a run open: 91
+   p90 >    30s:    87 intervals (  2.9/day), of them with a run open: 69
+  p90 per interval, no run open: p50=0.28 p90=0.67 p99=3.68 max=81.9
+  p90 per interval, run open: p50=0.34 p90=54.58 max=1019.1 n=515
+  path+query length of requests > 1 s: p50=44 p90=55 max=77

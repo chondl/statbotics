@@ -72,9 +72,10 @@ export function startFakeSentry() {
         mark: () => events.length,
         since: (mark) => events.slice(mark),
         // The next event `match` accepts, once it arrives; it rejects after `limitMs` (a
-        // failure bound: a passing test never waits it out).
-        received(match, limitMs) {
-          const already = events.find((e) => match(e.event));
+        // failure bound: a passing test never waits it out). `from`: a mark, so that an
+        // event an earlier test caused (the same report from another page) is not taken.
+        received(match, limitMs, from = 0) {
+          const already = events.slice(from).find((e) => match(e.event));
           if (already) return Promise.resolve(already);
           return new Promise((resolve, reject) => {
             const w = {

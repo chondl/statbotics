@@ -1,6 +1,7 @@
 """Small made-up seasons for the Records tests: no real team, event or
 result is used."""
 
+import calendar
 from typing import Any, Dict, List, Optional
 
 from src.db.models import Event, Match, Team, TeamEvent, TeamYear, Year
@@ -19,6 +20,7 @@ def event(key: str, year: int, week: int = 1, offseason: bool = False, **kw: Any
 
 
 _serial = 0
+DAY_S = 86400
 
 
 def label(m: Match) -> str:
@@ -50,10 +52,16 @@ def match(
     # key shape of its event.
     global _serial
     _serial += 1
+    # A time under a day counts in seconds from the events' first day, so it
+    # lies in the event's frame and the season's order
+    # (src/data/match_order.py) keeps it; the match number follows the time,
+    # as a schedule's does.
+    at = calendar.timegm((year, 3, 1, 0, 0, 0)) + time if 0 <= time < DAY_S else time
     fields = dict(
         key=f"{event_key}_{'sf1m' if elim else 'qm'}{_serial}", display_name=key, year=year, event=event_key, week=1, elim=elim,
-        comp_level=CompLevel.SEMI if elim else CompLevel.QUAL, set_number=1, match_number=1,
-        time=time, predicted_time=time, status=status, video=None,
+        comp_level=CompLevel.SEMI if elim else CompLevel.QUAL, set_number=1,
+        match_number=time + 1 if 0 <= time < DAY_S else _serial,
+        time=at, predicted_time=at, status=status, video=None,
         red_1=red[0], red_2=red[1], red_3=red[2] if len(red) > 2 else None,
         blue_1=blue[0], blue_2=blue[1], blue_3=blue[2] if len(blue) > 2 else None,
         red_dq="", red_surrogate="", blue_dq="", blue_surrogate="",

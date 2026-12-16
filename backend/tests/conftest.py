@@ -57,6 +57,20 @@ def run_lines(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def api_lines(monkeypatch):
+    """Every API latency line the server would send to Sentry, as dicts (the
+    API latency lines design), apart from ``sentry_sent``; a fresh count of
+    requests and intervals, and no open run, per test."""
+    sent: list = []
+    monkeypatch.setattr(sentry, "API_LINE_SENDER", sent.append)
+    from src.failures import api_lines as al, open_runs
+
+    open_runs.reset_for_tests()
+    al.reset_for_tests()
+    return sent
+
+
+@pytest.fixture(autouse=True)
 def _gate_always_probes(request, monkeypatch):
     """Gate tests probe on every call unless they test the five-minute
     cadence itself (marker ``cadence``)."""

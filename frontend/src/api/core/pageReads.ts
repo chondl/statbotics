@@ -8,7 +8,7 @@ import type { Fetched } from "./fetched";
 import { eventKeyOfMatch, paths, teamYearIsBuilt } from "./paths.ts";
 import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { SETTLED, eventFreshness } from "./store.ts";
+import { SEASON_FILE, SETTLED, eventFreshness } from "./store.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { readCurrentTeamYear, readPastTeamYear } from "./teamYear.ts";
 
@@ -83,8 +83,9 @@ export function readEventFile(key: string, read: Read): Promise<Fetched<EventDat
 }
 
 // A team page's season: the current season is built from its season part, event files and
-// team/{n} (readCurrentTeamYear); any other season reads team/{n}/{year}, and team/{n}
-// only when that file cannot be read (readPastTeamYear).
+// team/{n} (readCurrentTeamYear); any other season reads team/{n}/{year}, judged by its own
+// windows while its season is live (SEASON_FILE), and team/{n} only when that file cannot
+// be read (readPastTeamYear).
 export function readTeamPage(
   team: number,
   year: number,
@@ -103,7 +104,7 @@ export function readTeamPage(
   const teamNow =
     deps.teamNow ??
     ((n: number) => Promise.resolve<Fetched<TeamData>>({ status: "missing", path: paths.team(n) }));
-  return readPastTeamYear(year, deps.read<TeamYearData>(paths.teamYear(team, year), SETTLED), () =>
+  return readPastTeamYear(year, deps.read<TeamYearData>(paths.teamYear(team, year), SEASON_FILE), () =>
     teamNow(team)
   );
 }

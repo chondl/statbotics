@@ -22,6 +22,7 @@ send that fails or times out is printed and dropped (F13.4).
 import re
 import sys
 import threading
+import time
 import traceback
 from typing import Any, Callable, Dict, List, Optional, Tuple, cast
 from urllib.parse import urlsplit
@@ -130,12 +131,16 @@ class _PrintingTransport(HttpTransport):
 
 
 # Sends this process dropped (the transport's count): `--test` fails on one.
+# Counted from several threads (a run's, its progress thread, the API latency
+# lines' sender and watchdog), so under a lock: a lost count would hide a drop.
 DROPS = 0
+_drops_lock = threading.Lock()
 
 
 def _dropped() -> None:
     global DROPS
-    DROPS += 1
+    with _drops_lock:
+        DROPS += 1
 
 
 def _sdk_send(event: Dict[str, Any]) -> None:
@@ -162,14 +167,17 @@ def _send(event: Dict[str, Any], sender: Optional[Callable[[dict], None]] = None
         print(f"sentry: not sent: {type(e).__name__}")
 
 
-# Run lines this process sends in one UTC day at most: a normal day sends
-# about 600, an event day under 2,000; a loop that starts runs without end is
-# cut here (3,000 lines a day of about 1.1 KB billed is about 2% of the free
-# plan's 5 GB a month). Past it a line is printed, not sent, and counted in
-# RUN_LINES_HELD.
+# Start, finish and skip lines this process sends in one UTC day at most: a
+# normal day sends about 600, an event day under 2,000; a loop that starts
+# runs without end is cut here (3,000 lines a day of about 1.1 KB billed is
+# about 2% of the free plan's 5 GB a month). Progress lines have a ceiling of
+# their own, the setting RUN_PROGRESS_LINES_PER_DAY (1,500: one run open all
+# day sends 1,440), so a stuck run's progress lines never take a finish line's
+# place; together at most 4,500 run lines a day (about 5 MB). Past either a
+# line is printed, not sent, and counted in RUN_LINES_HELD.
 RUN_LINES_PER_DAY = 3000
 RUN_LINES_HELD = 0
-_run_line_day: Dict[str, int] = {}
+_run_line_day: Dict[Tuple[str, bool], int] = {}
 _run_line_lock = threading.Lock()
 # A run's last line waits this long at most for the SDK to send what it
 # holds, so the line leaves the process while Cloud Run still gives it CPU
@@ -184,24 +192,31 @@ def reset_run_lines() -> None:
         RUN_LINES_HELD = 0
 
 
-def run_line(message: str, attributes: Dict[str, Any]) -> bool:
+def run_line(message: str, attributes: Dict[str, Any], progress: bool = False) -> bool:
     """One run line: a Sentry log line at level info with structured
-    attributes, scrubbed like every report, under RUN_LINES_PER_DAY. False
-    when held back by the ceiling."""
+    attributes, scrubbed like every report, under RUN_LINES_PER_DAY, or, for a
+    progress line, under RUN_PROGRESS_LINES_PER_DAY. False when held back by
+    its ceiling."""
     global RUN_LINES_HELD
     from src import failures
 
+    if progress:
+        name, ceiling = "RUN_PROGRESS_LINES_PER_DAY", int(settings.tunable("RUN_PROGRESS_LINES_PER_DAY"))
+    else:
+        name, ceiling = "RUN_LINES_PER_DAY", RUN_LINES_PER_DAY
     day = failures.now().strftime("%Y-%m-%d")
     with _run_line_lock:
-        n = _run_line_day.get(day, 0) + 1
-        _run_line_day.clear()
-        _run_line_day[day] = n
-        held = n > RUN_LINES_PER_DAY
+        n = _run_line_day.get((day, progress), 0) + 1
+        for stale in [k for k in _run_line_day if k[0] != day]:
+            del _run_line_day[stale]
+        _run_line_day[(day, progress)] = n
+        held = n > ceiling
         if held:
             RUN_LINES_HELD += 1
     if held:
-        if n == RUN_LINES_PER_DAY + 1:
-            print(f"sentry: run lines past RUN_LINES_PER_DAY ({RUN_LINES_PER_DAY}) on {day}; held back")
+        if n == ceiling + 1:
+            what = "progress lines" if progress else "run lines"
+            print(f"sentry: {what} past {name} ({ceiling}) on {day}; held back")
         return False
     attrs = {"part": "pipeline", **attributes}
     attrs["release"] = settings.required("RELEASE_COMMIT")
@@ -209,13 +224,47 @@ def run_line(message: str, attributes: Dict[str, Any]) -> bool:
     return True
 
 
+# Every API latency line goes through this; tests replace it (fixture
+# ``api_lines``).
+API_LINE_SENDER: Callable[[dict], None] = _sdk_send
+
+
+def api_line(message: str, attributes: Dict[str, Any], level: str = "info") -> None:
+    """One API latency line (``src/failures/api_lines.py``): a Sentry log line
+    with structured attributes and tag ``part: server``, scrubbed like every
+    report. Its daily ceiling is the caller's (``API_LINES_PER_DAY``,
+    ``API_STALLS_PER_DAY``)."""
+    attrs = {"part": "server", **attributes}
+    attrs["release"] = settings.required("RELEASE_COMMIT")
+    _send(scrub({"type": "log", "level": level, "body": message, "attributes": attrs}), API_LINE_SENDER)
+
+
 def flush_run_lines() -> None:
     """Hand what the SDK holds to Sentry, waiting RUN_FLUSH_S at most. The
     SDK's log batcher sends by itself only every five seconds, from a thread
     Cloud Run stops giving CPU once the request has answered; a flush inside
     the request is what makes a run's last line leave the process. A no-op
-    when the SDK is not started (SENTRY_DSN empty)."""
-    sentry_sdk.flush(timeout=RUN_FLUSH_S)
+    when the SDK is not started (SENTRY_DSN empty).
+
+    Four threads flush (a run's, its progress thread, the API latency lines'
+    sender and watchdog), and the SDK's own flush holds its worker's lock
+    for all of its wait, so flushes queue behind each other: against a hung
+    Sentry the fourth would wait four times RUN_FLUSH_S. The wait for a
+    flush already under way counts toward this caller's RUN_FLUSH_S; when it
+    is spent, the caller goes on, its lines left to the SDK (sent with the
+    flush under way or the next one)."""
+    deadline = time.monotonic() + RUN_FLUSH_S
+    if not _flush_lock.acquire(timeout=RUN_FLUSH_S):
+        print(f"sentry: flush not started in RUN_FLUSH_S ({RUN_FLUSH_S} s): another flush is waiting on Sentry")
+        return
+    try:
+        sentry_sdk.flush(timeout=max(0.0, deadline - time.monotonic()))
+    finally:
+        _flush_lock.release()
+
+
+# One SDK flush at a time (``flush_run_lines``).
+_flush_lock = threading.Lock()
 
 
 _init_lock = threading.Lock()

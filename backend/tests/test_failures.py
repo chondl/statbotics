@@ -85,7 +85,11 @@ def test_the_sources_table_is_loaded_from_sources_json():
         "job-team-refresh",
         "job-icon-update",
         "job-reprocess",
+        "api",
     ]
+    # The API's leading indicator's source: no run, no schedule, never late or counted.
+    api = failures.SOURCES["api"]
+    assert (api.job, api.schedule, api.late, api.visible) == (None, None, {"rule": "never"}, {"counted": False})
     tick = failures.SOURCES["tick"]
     assert tick == failures.Source(
         name="tick",

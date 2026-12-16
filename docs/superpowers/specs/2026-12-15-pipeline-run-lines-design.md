@@ -1,7 +1,8 @@
 # Pipeline run lines
 
 The mirror's server sends Sentry a log line at the start and at the finish of every pipeline
-run, for every source, ticks included (the owner's choice of Tue 12-15, from
+run, for every source, ticks included, and one every minute while a run is open (the owner's
+choices of Tue 12-15, from
 [what the mirror logs today](../plans/2026-12-15-no-fallbacks/logging-today.md)). A healthy day
 then leaves evidence in Sentry that the pipeline ran, and the finish line carries what is
 needed to judge whether it is running well and whether it is drifting towards trouble. All
@@ -16,11 +17,15 @@ joined to another (a sweep's reprocess, a cycle's team refresh) writes none of i
 
 A **run line** is a Sentry log line at level info with structured attributes, so the lines can
 be searched and charted in Sentry by `source`, `outcome`, `duration_s` and any figure. Each run
-sends two:
+sends:
 
 - the **start line**, as the run begins, for example `cycle-current started (tick)`;
+- a **progress line** every minute while the run is open, for example `cycle-current running
+  for 120 s: full, 300 files written of 900 built`; a run shorter than the interval sends none;
 - the **finish line**, as it ends, for example `tick finished in 14 s: 2 probes, nothing
   changed` or `cycle-current stopped after 212 s: could not write manifest`.
+
+The attribute `event` tells them apart: `start`, `progress`, `finish`.
 
 A run skipped because another pipeline held the pipeline lock is not a run: it writes nothing
 to the failure record, and sends one **skip line** (`job-tba-sweep skipped (scheduler):
@@ -28,7 +33,7 @@ pipeline busy`, with `source`, `event` `skipped`, `trigger` and `reason`). Witho
 26 hours later.
 
 A start line with no finish line is itself evidence: the instance was stopped or killed
-during the run.
+during the run. Its last progress line says how far the run had come.
 
 ## The start line
 
@@ -62,6 +67,47 @@ cycle must finish after its change was seen; for the reprocess job, its task tim
 The store figures count every call the process made while the run was open. The blob
 collection and the icon update take no pipeline lock, so a tick that runs beside them is
 counted in both.
+
+## The progress line
+
+While a run is open it sends a progress line every `RUN_PROGRESS_S` seconds (a setting,
+60 by default). The line carries every attribute of the finish line as the run stands, with
+`event` `progress` and `outcome` `running`: the time so far against the limit, the failures
+and notes so far, the store and process figures, and the work figures counted so far.
+
+Why: a run killed at its limit (a blob collection past Cloud Scheduler's 30 minutes, a
+reprocess job past its task timeout) otherwise leaves a start line and silence, with no
+word of what it did. With progress lines it leaves its figures up to its last minute. Two
+progress lines in a row with the same work figures show a run that is stuck, not slow.
+
+How it is kept from changing a run:
+
+- **One thread per run, which only reads.** The run starts a daemon thread that waits for
+  the interval, builds the line from a copy of the run's figures, failures and notes, and
+  sends it. It takes no lock of the pipeline (not the pipeline lock), so a run never waits
+  for it, and it records nothing: no note, no outcome.
+- **Copies without tearing.** The run's thread changes its figures, failures and notes
+  under a lock of the run, and the progress line copies them under the same lock; the store
+  figures are copied under the lock their counting holds. A line shows the run as it stood
+  at one moment, never half of one change (two figures counted together are both in it or
+  both out).
+- **It stops when the run closes.** The run's last step, in every outcome including an
+  exception, tells the thread to stop and does not wait for it; a thread woken after the run
+  closed sends nothing.
+- **A Sentry that does not answer piles up nothing.** Each progress line is flushed at once
+  with the start line's bound (2 seconds). While one progress line is being sent, in any run
+  of the process, every other run's progress line is dropped, printed `sentry: not sent:
+  progress line` and counted in `sentry_drops`, so at most one thread waits on Sentry.
+- **It has a ceiling of its own**, the setting `RUN_PROGRESS_LINES_PER_DAY` (default 1,500
+  a UTC day per process; one run open all day sends 1,440), apart from the 3,000 start,
+  finish and skip lines, so a stuck run's progress lines never take a finish line's place.
+  Past it a progress line is printed once and counted in `run_lines_held`.
+- **It never follows its run's finish line.** It is built and handed to the library under a
+  lock the closing run takes to set its outcome, and none is built once the outcome is set;
+  a send that does not return within 2 seconds does not hold the run.
+
+`make runs` reads the finish lines (`event:finish`), so it still prints one row per source,
+whatever the progress lines.
 
 ## Work figures per source
 
@@ -130,15 +176,21 @@ A TBA limit needs no new indicator: a 429 is already the note `tba-limited`.
   sends them every five seconds from a thread to which Cloud Run gives no CPU once the request
   has answered. So the run hands what the library holds to Sentry as it finishes, still inside
   the request, and waits at most 2 seconds for it to go; a long run does the same after its
-  start line, so a run killed part way still leaves its start line. A test starts the real
-  library with an in-memory transport and finds both lines delivered when the run returns;
-  another holds the transport, as a Sentry that does not answer would, and the run returns
-  regardless.
+  start line and after each progress line, so a run killed part way still leaves its start
+  line and its figures up to its last minute. A test starts the real library with an
+  in-memory transport and finds both lines delivered when the run returns; another holds the
+  transport, as a Sentry that does not answer would, and the run returns regardless. The
+  reprocess job (`make reprocess-year`, a Cloud Run job whose process ends when the work
+  ends) needs nothing more: its run flushes the start line, each progress line and the
+  finish line before `reprocess_year` returns, and the Sentry library's exit hook flushes
+  once more as the process ends.
 - **It holds no secret.** Every line is scrubbed as every report is (F13.3): no secret value,
   no storage host. A failure's subject is a season, an event key or a file's path.
-- **It cannot spend the allowance.** One process sends at most 3,000 run lines in a UTC day.
-  A normal day sends about 600 and an event day under 2,000; past the ceiling a line is printed
-  and counted in `run_lines_held`, which the next finish line carries.
+- **It cannot spend the allowance.** One process sends at most 3,000 start, finish and skip
+  lines and 1,500 progress lines in a UTC day: 4,500 lines, about 5 MB at the 1.1 KB a line
+  billed, 3% of the month's 5 GB. A normal day sends about 600 and an event day under 2,000;
+  past a ceiling a line is printed and counted in `run_lines_held`, which the next finish line
+  carries.
 
 ## What it costs
 
@@ -156,6 +208,19 @@ A quiet day has 287 ticks (574 lines, 458 KB), 1 to 4 cycles and 4 daily jobs (a
 lines, 14 KB): about 590 lines and 0.47 MB a day, 14 MB a month, **0.28% of the 5 GB**. An event
 day with a hundred cycles adds about 180 KB: 0.65 MB a day, 0.4% if every day were one. The
 ceiling bounds a runaway at about 3.3 MB a day, 2%.
+
+A progress line is about the size of its source's finish line, and a run sends one for each
+whole minute it lasts. From the durations measured (section "Leading indicators"): an
+ordinary tick (95% within 9 s, slowest 51 s), the team refresh (47 s), the sweep (29 s) and a
+partial cycle (30 s) send none; the icon update up to 3 (207 s); a full current-season cycle
+4 (261 s); a trailing cycle 4 (280 s); the nightly blob collection 13 to 16 (834 to 1,013 s);
+a tick that ran beside it 9 to 17 (579 to 1,045 s). A quiet day with 1 to 4 full cycles then
+adds about 20 to 50 lines (about 30 to 60 KB), 0.04% of the 5 GB at most. A heavy rebuild day
+adds more: the blob collection with a backlog (65 lines for its 65 minutes on Tue 12-15), and
+4 or 5 lines per full cycle, and 6 to 10 per reprocess job (its duration is not measured
+here; a reprocess with its chained full cycle is believed to last 6 to 10 minutes): 20 full cycles,
+5 reprocess jobs and such a collection come to about 200 lines (about 250 KB). Either stays
+far inside the day's ceiling and adds under 0.2% of the 5 GB in a month of such days.
 
 The flush adds the time of one send to Sentry to each run, typically a fraction of a second,
 2 seconds at most.
@@ -206,3 +271,4 @@ moving after the first weeks of lines.
 - The server's own calls to itself carry the header `X-Statbotics-Trigger` (`tick` or
   `chain`), which only names the trigger on the lines.
 - `make runs` prints a day's finish lines per source as a short table.
+- Progress lines (`event` `progress`) every `RUN_PROGRESS_S` (60 s) while a run is open.

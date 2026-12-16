@@ -7,6 +7,7 @@ import { useRouter } from "next/router";
 import { Fetched } from "../../api/core/fetched";
 import { Keyed, resultFor } from "../../api/core/keyed";
 import { getMatch } from "../../api/match";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { matchPageTitle } from "../../components/matchNames";
 import SiteLayout from "../../layouts/siteLayout";
@@ -47,12 +48,19 @@ const InnerPage = () => {
     return <DataStatus result={fetched} />;
   }
   if (fetched?.status !== "ok") {
-    return <NotFound type="Match" />;
+    // Shown while the match is read too; only a known answer is the page's content.
+    return (
+      <>
+        {fetched?.status === "not_found" && <ContentDrawn />}
+        <NotFound type="Match" />
+      </>
+    );
   }
   const data = fetched.data;
 
   return (
     <div className="w-full h-full p-4">
+      <ContentDrawn />
       <div className="container mx-auto">
         <MatchHeader data={data} eventData={eventData} />
         <div className="w-full flex flex-row flex-wrap justify-center">

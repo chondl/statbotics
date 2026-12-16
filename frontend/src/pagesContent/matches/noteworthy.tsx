@@ -5,6 +5,7 @@ import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { getNoteworthyMatches } from "../../api/matches";
 import { getFilteredNoteworthyMatches } from "../../api/serverExceptions";
 import CaHalfNote from "../../components/CaHalfNote";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import HelpButton from "../../components/Help/HelpButton";
 import MatchTable from "../../components/MatchTable";
@@ -174,6 +175,7 @@ const NoteworthyMatches = ({
         </div>
       )}
       <div className="flex flex-col">
+        {!loading && <ContentDrawn />}
         {data !== null && !loading ? (
           <>
             <NoteworthySection

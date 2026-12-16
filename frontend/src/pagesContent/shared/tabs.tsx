@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 
 import { useRouter } from "next/navigation";
 
+import ContentDrawn from "../../components/ContentDrawn";
 import HelpButton from "../../components/Help/HelpButton";
 import { HelpPanelKey } from "../../help/panels";
 import { classnames } from "../../utils";
@@ -29,18 +30,22 @@ export type TabItem = {
 // the first line of its contents.
 // Only the shown tab and tabs opened before are mounted (`mountedTabs`); `onShow` hears
 // the title of each tab when its contents are shown.
+// The shown tab, or the error line, is the page's content (ContentDrawn), unless
+// `contentInTabs`: each tab then loads its own data and marks its content itself.
 const TabsSection = ({
   tabs,
   loading,
   error,
   hideLoneTab = false,
   onShow,
+  contentInTabs = false,
 }: {
   tabs: TabItem[];
   loading: boolean;
   error: boolean;
   hideLoneTab?: boolean | "always";
   onShow?: (title: string) => void;
+  contentInTabs?: boolean;
 }) => {
   const router = useRouter();
   const rowRef = useRef<HTMLDivElement>(null);
@@ -198,6 +203,7 @@ const TabsSection = ({
             <HelpButton panel={panel} />
           </div>
         )}
+        {(error || showing) && !contentInTabs && <ContentDrawn />}
         {error ? (
           <div className="w-full flex-grow flex flex-col items-center justify-center">
             <div className="text-gray-700 mt-4">An error occurred, please try again later.</div>
