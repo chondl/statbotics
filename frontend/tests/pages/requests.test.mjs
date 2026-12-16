@@ -563,7 +563,12 @@ const ROUTES = {
   "matches/index.tsx": ["/matches"],
   "match/[match_id].tsx": ["/match/2027aaa_qm1"],
   "records/index.tsx": ["/records", "/records?year=2026"],
-  "records/[board].tsx": ["/records/biggest-upsets?year=2026"],
+  // One board of each group: match records, team records, event and region records.
+  "records/[board].tsx": [
+    "/records/biggest-upsets?year=2026",
+    "/records/win-streaks?year=2026",
+    "/records/best-team-of-each-region?year=2026",
+  ],
   "teams/index.tsx": ["/teams"],
   // 19999 (NEW_TEAM): a listed team that has not played a match.
   "team/[team]/index.tsx": ["/team/254", "/team/abc", "/team/19999"],
