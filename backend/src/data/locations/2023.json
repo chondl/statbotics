@@ -372,8 +372,8 @@
   },
   "2023incmp": {
    "ca_half": null,
-   "lat": 39.4655,
-   "lng": -87.3543
+   "lat": 40.0972,
+   "lng": -85.6813
   },
   "2023infor": {
    "ca_half": null,
@@ -582,8 +582,8 @@
   },
   "2023midtr": {
    "ca_half": null,
-   "lat": 42.0681,
-   "lng": -86.4755
+   "lat": 42.3839,
+   "lng": -83.1096
   },
   "2023miesc": {
    "ca_half": null,
@@ -772,8 +772,8 @@
   },
   "2023mnros": {
    "ca_half": null,
-   "lat": 42.5036,
-   "lng": -82.937
+   "lat": 45.0061,
+   "lng": -93.1566
   },
   "2023mnrr": {
    "ca_half": null,
@@ -832,18 +832,18 @@
   },
   "2023mxmo": {
    "ca_half": null,
-   "lat": 24.7017,
-   "lng": -100.7583
+   "lat": 25.6866,
+   "lng": -100.3161
   },
   "2023mxpu": {
    "ca_half": null,
-   "lat": 18.9442,
-   "lng": -97.728
+   "lat": 19.0414,
+   "lng": -98.2063
   },
   "2023mxto": {
    "ca_half": null,
-   "lat": 15.709,
-   "lng": -92.7076
+   "lat": 25.5428,
+   "lng": -103.4068
   },
   "2023ncash": {
    "ca_half": null,
@@ -1152,13 +1152,13 @@
   },
   "2023onsc": {
    "ca_half": null,
-   "lat": 39.4082,
-   "lng": -84.5099
+   "lat": 43.2557,
+   "lng": -79.8711
   },
   "2023onsc3": {
    "ca_half": null,
-   "lat": 39.4082,
-   "lng": -84.5099
+   "lat": 43.2557,
+   "lng": -79.8711
   },
   "2023onsi": {
    "ca_half": null,
@@ -1297,13 +1297,13 @@
   },
   "2023tres": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2023trrc": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2023tuhc": {
    "ca_half": null,

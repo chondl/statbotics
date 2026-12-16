@@ -67,13 +67,13 @@
   },
   "2016cacc": {
    "ca_half": null,
-   "lat": 38.3009,
-   "lng": -76.5203
+   "lat": null,
+   "lng": null
   },
   "2016cacg": {
    "ca_half": null,
-   "lat": 38.3009,
-   "lng": -76.5203
+   "lat": null,
+   "lng": null
   },
   "2016cada": {
    "ca_half": null,
@@ -377,8 +377,8 @@
   },
   "2016mdbb": {
    "ca_half": null,
-   "lat": 38.9877,
-   "lng": -76.487
+   "lat": null,
+   "lng": null
   },
   "2016mdbet": {
    "ca_half": null,

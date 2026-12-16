@@ -177,8 +177,8 @@
   },
   "2022ctbb": {
    "ca_half": null,
-   "lat": 43.7731,
-   "lng": -72.1643
+   "lat": 41.3976,
+   "lng": -72.3456
   },
   "2022cthar": {
    "ca_half": null,
@@ -722,8 +722,8 @@
   },
   "2022mnros": {
    "ca_half": null,
-   "lat": 40.6179,
-   "lng": -102.0815
+   "lat": 45.0061,
+   "lng": -93.1566
   },
   "2022mnst": {
    "ca_half": null,
@@ -762,13 +762,13 @@
   },
   "2022mxmo": {
    "ca_half": null,
-   "lat": 24.7017,
-   "lng": -100.7583
+   "lat": 25.6866,
+   "lng": -100.3161
   },
   "2022mxto": {
    "ca_half": null,
-   "lat": 15.709,
-   "lng": -92.7076
+   "lat": 25.5428,
+   "lng": -103.4068
   },
   "2022ncash": {
    "ca_half": null,
@@ -917,13 +917,13 @@
   },
   "2022nmrc": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 45.8928,
+   "lng": -95.366
   },
   "2022nmrc2": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 45.8928,
+   "lng": -95.366
   },
   "2022nvlv": {
    "ca_half": null,
@@ -1052,13 +1052,13 @@
   },
   "2022onsc": {
    "ca_half": null,
-   "lat": 39.4082,
-   "lng": -84.5099
+   "lat": 43.2557,
+   "lng": -79.8711
   },
   "2022onsc2": {
    "ca_half": null,
-   "lat": 39.4082,
-   "lng": -84.5099
+   "lat": 43.2557,
+   "lng": -79.8711
   },
   "2022orbb": {
    "ca_half": null,
@@ -1187,8 +1187,8 @@
   },
   "2022tkpo": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2022tnkn": {
    "ca_half": null,
@@ -1202,18 +1202,18 @@
   },
   "2022tuis": {
    "ca_half": null,
-   "lat": 39.9844,
-   "lng": 34.1812
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2022tuis2": {
    "ca_half": null,
-   "lat": 39.9844,
-   "lng": 34.1812
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2022tuis3": {
    "ca_half": null,
-   "lat": 39.4323,
-   "lng": 33.5479
+   "lat": 38.4237,
+   "lng": 27.1428
   },
   "2022tur": {
    "ca_half": null,

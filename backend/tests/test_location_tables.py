@@ -253,7 +253,9 @@ def test_reshaped_answer_writes_nothing(tmp_path, evidence_2026):
     assert not (tmp_path / "2026.json").exists()
 
 
-def test_fetch_asks_first_for_cities_only_of_events_it_does_not_list(evidence_2026):
+def test_fetch_asks_first_for_the_city_of_every_event_it_lists_or_not(evidence_2026):
+    """Every event's own city is looked up, so FIRST's point for an event can
+    be checked against it (MAX_SOURCE_KM)."""
     asked = []
 
     def search(index, query, size, fields):
@@ -274,7 +276,8 @@ def test_fetch_asks_first_for_cities_only_of_events_it_does_not_list(evidence_20
     )
     city_queries = [q for _, q in asked[2:]]
     assert "team_city:\"Mountain Home\"" in " ".join(city_queries)
-    assert not any("Daly City" in q for q in city_queries)
+    # 2026cancmp (Daly City) is in FIRST's event search, with a point.
+    assert any("Daly City" in q for q in city_queries)
     assert set(ev) == {
         "teams-search.json",
         "events-search.json",
@@ -438,8 +441,8 @@ def test_a_season_before_2026_is_fetched_for_its_events_alone():
                             tba_teams=no_teams)
     assert not any("team_stateprov:CA" in q for _, q in asked)
     assert set(ev) == {"events-search.json", "tba-events.json", "cities-search.json"}
-    # Only the events FIRST does not list are looked up by city.
-    assert not any("San Jose" in q for _, q in asked)
+    # Every event's city is looked up, FIRST's listed events included.
+    assert any("San Jose" in q for _, q in asked)
     assert any("Nowhere Town" in q for _, q in asked)
 
 
@@ -497,3 +500,125 @@ def test_every_committed_point_is_a_real_place_in_its_country(year):
         if box and not (box[0][0] <= lat <= box[0][1] and box[1][0] <= lng <= box[1][1]):
             wrong.append((key, country[key], lat, lng))
     assert wrong == []
+
+
+REGION_BOXES = json.loads((BACKEND / "tests" / "data" / "region_boxes.json").read_text("utf-8"))
+# About 55 km: an event on a state line, and the outlines' rounding.
+BOX_MARGIN = 0.5
+# Events whose state or province at TBA is wrong, so its box is not theirs.
+WRONG_STATE_AT_TBA = {
+    "2019tuank": "TBA gives province 34 (Istanbul) for the Ankara event",
+}
+
+
+@pytest.mark.parametrize("year", COMMITTED)
+def test_every_committed_point_lies_in_its_own_state_or_province(year):
+    """An event placed in another state (2014cacc at California, Maryland;
+    2024ohcol at Columbus, Georgia) or, for Türkiye's four provinces with
+    events and Israel, outside them, fails: each point lies inside the box of
+    the state or province TBA names for the event (a division's, its
+    parent's), with a margin. A subdivision without a box is not checked."""
+    table = json.loads((TABLES / f"{year}.json").read_text("utf-8"))
+    tba = {e["key"]: e for e in mlt.read_evidence(TABLES, year)["tba-events.json"]["answer"]}
+    wrong = []
+    for key, e in table["events"].items():
+        if e["lat"] is None or key in WRONG_STATE_AT_TBA:
+            continue
+        t = tba.get(tba[key].get("parent_event_key") or "") or tba[key]
+        country = mlt.first_country(t.get("country"))
+        code = mlt.subdivision(t.get("country"), t.get("state_prov"))
+        box = REGION_BOXES.get(f"{country}:{code}") or REGION_BOXES.get(country or "")
+        if box is None:
+            continue
+        south, north, west, east = box
+        if not (south - BOX_MARGIN <= e["lat"] <= north + BOX_MARGIN
+                and west - BOX_MARGIN <= e["lng"] <= east + BOX_MARGIN):
+            wrong.append((key, t.get("city"), country, code, e["lat"], e["lng"]))
+    assert wrong == []
+
+
+# ------------------------------------------------- a city search's agreement
+
+
+def _team(city, state, country, lat, lon):
+    return {"team_city": city, "team_stateprov": state, "team_country": country,
+            "location": [{"lat": lat, "lon": lon}]}
+
+
+def _answers(year, city, country, teams):
+    return {mlt.city_queries(year, city, country)["teams"]: _hits(teams)}
+
+
+ROSEVILLE = [_team("Roseville", "CA", "USA", 38.75, -121.29),
+             _team("Roseville", "MI", "USA", 42.50, -82.94)]
+
+
+def test_a_city_search_takes_no_city_of_another_state():
+    """2022mnros (Roseville, MN) was placed between Roseville CA and MI."""
+    answers = _answers(2022, "Roseville", "USA", ROSEVILLE)
+    assert mlt.place_city(answers, "Roseville", "MN", "USA", 2022) is None
+    assert mlt.place_city(answers, "Roseville", "MI", "USA", 2022) == (42.50, -82.94)
+    # A state spelled out agrees with its abbreviation.
+    assert mlt.place_city(answers, "Roseville", "Michigan", "USA", 2022) == (42.50, -82.94)
+
+
+def test_a_city_search_agrees_with_the_event_s_country_and_province():
+    """2017onsc: Hamilton, "ON", which TBA files under the USA: Hamilton, Ohio
+    is not it."""
+    answers = _answers(2017, "Hamilton", "USA", [_team("Hamilton", "OH", "USA", 39.41, -84.5)])
+    assert mlt.place_city(answers, "Hamilton", "ON", "USA", 2017) is None
+
+
+def test_a_state_or_country_name_is_not_a_city():
+    """2014cacc: "California", CA was placed at California, Maryland."""
+    answers = _answers(2014, "California", "USA", [_team("California", "MD", "USA", 38.3, -76.52)])
+    assert mlt.place_city(answers, "California", "CA", "USA", 2014) is None
+    # California, Maryland is a town: an event there is placed by it.
+    assert mlt.place_city(answers, "California", "MD", "USA", 2014) == (38.3, -76.52)
+    assert mlt.is_region_name("Florida", "FL", "USA")
+    assert mlt.is_region_name("Canada", "ON", "Canada")
+    # New York City is a city, not only its state's name.
+    assert not mlt.is_region_name("New York", "NY", "USA")
+
+
+def test_turkey_is_searched_as_firsts_turkiye():
+    assert 'team_country:"Türkiye"' in mlt.city_queries(2019, "Istanbul", "Turkey")["teams"]
+
+
+def _table(first_point, corrections=None, replaces=None, notes=None):
+    """A 2015 regional in San Jose whose FIRST point is ``first_point``;
+    FIRST's teams registered in San Jose place the city."""
+    events = _hits([_first_event("CASJ", "San Jose", *first_point)])
+    tba = [_tba_event("2015casj", "San Jose")]
+    city = _answers(2015, "San Jose", "USA", [_team("San Jose", "CA", "USA", 37.34, -121.89)])
+    return mlt.build_table(2015, None, events, tba, city, {}, None, corrections or {},
+                           replaces=replaces or set(), notes=notes)
+
+
+def test_a_source_point_far_from_the_event_s_city_is_refused_and_named():
+    """FIRST placed Torreón's events in Chiapas, about 1,500 km off."""
+    notes = []
+    table = _table((15.709, -92.708), notes=notes)
+    assert (table["events"]["2015casj"]["lat"], table["events"]["2015casj"]["lng"]) == (37.34, -121.89)
+    assert len(notes) == 1 and "2015casj" in notes[0] and "refused" in notes[0]
+
+
+def test_a_source_point_near_the_event_s_city_is_kept():
+    notes = []
+    table = _table((37.3297, -121.889), notes=notes)
+    assert table["events"]["2015casj"]["lat"] == 37.3297 and notes == []
+
+
+def test_a_correction_that_says_so_replaces_a_source_point():
+    table = _table((37.3297, -121.889), {"2015casj": (37.0, -121.0)}, {"2015casj"})
+    assert (table["events"]["2015casj"]["lat"], table["events"]["2015casj"]["lng"]) == (37.0, -121.0)
+
+
+def test_a_correction_replaces_a_source_point_only_by_the_word_source(tmp_path):
+    p = tmp_path / "c.json"
+    entry = {"key": "2015casj", "lat": 37.0, "lng": -121.0, "place": "x", "why": "y"}
+    p.write_text(json.dumps({"2015": [dict(entry, replaces="source")]}))
+    assert mlt.load_replacing(2015, p) == {"2015casj"}
+    p.write_text(json.dumps({"2015": [dict(entry, replaces="yes")]}))
+    with pytest.raises(mlt.ShapeError):
+        mlt.load_replacing(2015, p)

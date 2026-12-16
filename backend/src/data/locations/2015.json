@@ -57,13 +57,13 @@
   },
   "2015cacc": {
    "ca_half": null,
-   "lat": 38.3009,
-   "lng": -76.5203
+   "lat": null,
+   "lng": null
   },
   "2015cacg": {
    "ca_half": null,
-   "lat": 38.3009,
-   "lng": -76.5203
+   "lat": null,
+   "lng": null
   },
   "2015cafc": {
    "ca_half": null,
@@ -757,8 +757,8 @@
   },
   "2015pncmp": {
    "ca_half": null,
-   "lat": 45.34,
-   "lng": -122.56
+   "lat": 47.43,
+   "lng": -117.6274
   },
   "2015qcmo": {
    "ca_half": null,
@@ -822,8 +822,8 @@
   },
   "2015txrm": {
    "ca_half": null,
-   "lat": 36.0206,
-   "lng": -84.254
+   "lat": null,
+   "lng": null
   },
   "2015txrr": {
    "ca_half": null,

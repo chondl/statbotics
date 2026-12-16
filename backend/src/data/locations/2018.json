@@ -782,13 +782,13 @@
   },
   "2018mxmo": {
    "ca_half": null,
-   "lat": 24.7017,
-   "lng": -100.7583
+   "lat": 25.6866,
+   "lng": -100.3161
   },
   "2018mxto": {
    "ca_half": null,
-   "lat": 15.709,
-   "lng": -92.7076
+   "lat": 25.5428,
+   "lng": -103.4068
   },
   "2018ncash": {
    "ca_half": null,
@@ -927,7 +927,7 @@
   },
   "2018nyhvr": {
    "ca_half": null,
-   "lat": 40.6634,
+   "lat": 40.6622,
    "lng": -73.9618
   },
   "2018nyli": {
@@ -1197,8 +1197,8 @@
   },
   "2018tuis": {
    "ca_half": null,
-   "lat": 39.9844,
-   "lng": 34.1812
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2018tur": {
    "ca_half": null,
@@ -1207,8 +1207,8 @@
   },
   "2018turk": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2018txda": {
    "ca_half": null,

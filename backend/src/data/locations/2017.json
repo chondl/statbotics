@@ -32,8 +32,8 @@
   },
   "2017aurb": {
    "ca_half": null,
-   "lat": -33.8688,
-   "lng": 151.2093
+   "lat": -33.85,
+   "lng": 151.1138
   },
   "2017ausc": {
    "ca_half": null,
@@ -742,8 +742,8 @@
   },
   "2017mxto": {
    "ca_half": null,
-   "lat": 15.709,
-   "lng": -92.7076
+   "lat": 25.5428,
+   "lng": -103.4068
   },
   "2017ncash": {
    "ca_half": null,
@@ -767,8 +767,8 @@
   },
   "2017ncth": {
    "ca_half": null,
-   "lat": 42.0636,
-   "lng": -70.8053
+   "lat": 34.681,
+   "lng": -79.195
   },
   "2017ncth2": {
    "ca_half": null,
@@ -972,8 +972,8 @@
   },
   "2017onsc": {
    "ca_half": null,
-   "lat": 39.4082,
-   "lng": -84.6176
+   "lat": 43.2557,
+   "lng": -79.8711
   },
   "2017onsi": {
    "ca_half": null,
@@ -1003,12 +1003,12 @@
   "2017orbb": {
    "ca_half": null,
    "lat": 45.5409,
-   "lng": -122.7147
+   "lng": -122.7303
   },
   "2017orgg": {
    "ca_half": null,
    "lat": 45.5409,
-   "lng": -122.7147
+   "lng": -122.7303
   },
   "2017orlak": {
    "ca_half": null,
@@ -1117,8 +1117,8 @@
   },
   "2017turk": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2017txda": {
    "ca_half": null,

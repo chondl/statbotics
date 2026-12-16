@@ -32,8 +32,8 @@
   },
   "2025auwarp": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": -32.001,
+   "lng": 115.9126
   },
   "2025azfg": {
    "ca_half": null,
@@ -147,8 +147,8 @@
   },
   "2025camb": {
    "ca_half": null,
-   "lat": 34.4481,
-   "lng": -119.2526
+   "lat": 36.8488,
+   "lng": -121.3883
   },
   "2025caoc": {
    "ca_half": null,
@@ -577,8 +577,8 @@
   },
   "2025mexas": {
    "ca_half": null,
-   "lat": 25.5417,
-   "lng": -99.8666
+   "lat": 25.6732,
+   "lng": -100.458
   },
   "2025mibat": {
    "ca_half": null,
@@ -827,8 +827,8 @@
   },
   "2025mnbt": {
    "ca_half": null,
-   "lat": 44.8041,
-   "lng": -93.1669
+   "lat": 44.8015,
+   "lng": -93.1418
   },
   "2025mndu": {
    "ca_half": null,
@@ -922,18 +922,18 @@
   },
   "2025mxle": {
    "ca_half": null,
-   "lat": 20.8308,
-   "lng": -101.2285
+   "lat": 21.125,
+   "lng": -101.686
   },
   "2025mxmo": {
    "ca_half": null,
-   "lat": 24.7017,
-   "lng": -100.7583
+   "lat": 25.6866,
+   "lng": -100.3161
   },
   "2025mxto": {
    "ca_half": null,
-   "lat": 23.0566,
-   "lng": -100.6861
+   "lat": 25.5428,
+   "lng": -103.4068
   },
   "2025ncash": {
    "ca_half": null,
@@ -1317,8 +1317,8 @@
   },
   "2025otist": {
    "ca_half": null,
-   "lat": 40.255,
-   "lng": 32.4686
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2025paben": {
    "ca_half": null,
@@ -1357,8 +1357,8 @@
   },
   "2025pasc": {
    "ca_half": null,
-   "lat": 40.4406,
-   "lng": -79.9959
+   "lat": 40.4025,
+   "lng": -80.06
   },
   "2025pawar": {
    "ca_half": null,
@@ -1442,48 +1442,48 @@
   },
   "2025trdar": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 40.7692,
+   "lng": 29.3753
   },
   "2025tris": {
    "ca_half": null,
-   "lat": 40.2924,
-   "lng": 31.9515
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2025trumr": {
    "ca_half": null,
-   "lat": 40.0878,
-   "lng": 33.6796
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2025tryi": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2025tuak": {
    "ca_half": null,
-   "lat": 39.4633,
-   "lng": 34.3135
+   "lat": 39.9334,
+   "lng": 32.8597
   },
   "2025tuhc": {
    "ca_half": null,
-   "lat": 40.3108,
-   "lng": 32.3964
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2025tuis": {
    "ca_half": null,
-   "lat": 40.3108,
-   "lng": 32.3964
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2025tuis2": {
    "ca_half": null,
-   "lat": 40.3108,
-   "lng": 32.3964
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2025tuis3": {
    "ca_half": null,
-   "lat": 40.3108,
-   "lng": 32.3964
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2025txama": {
    "ca_half": null,
