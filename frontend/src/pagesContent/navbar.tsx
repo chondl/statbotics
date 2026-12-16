@@ -189,15 +189,6 @@ const Navbar = () => {
                 <div className="w-36 py-1 text-sm text-center">View GitHub</div>
               </Link>
             </li>
-            <li>
-              <Link
-                href="https://www.buymeacoffee.com/statbotics"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <div className="w-36 py-1 text-sm text-center">Buy Me a Coffee</div>
-              </Link>
-            </li>
           </ul>
         </div>
         <div className="hidden md:flex items-center gap-2 font-thin text-gray-800">
