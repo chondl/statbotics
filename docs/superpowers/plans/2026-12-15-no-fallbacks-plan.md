@@ -646,12 +646,8 @@ merged failing ship's list: today `backend/src/tba`, `backend/src/utils`, the ri
 
 ### U8-C15 `team_to_events` (F3.3)
 
-Joins the first ship at which `python3 docs/superpowers/rig/deploy/site_static.py list
---archive r2://statbotics-private/site-builds` lists no build older than
-`DEIkw-IAEQy8sVABxMlKz`, no earlier than Fri 12-18 20:01 PT; the one-address ship if it comes
-after that, else a later ship. Tests: `test_declared_list.py` and the rehearsal without the
-entry; `test_team_parts.py` keeps its `team_to_events` case. The coordinator records the
-`list` output before the merge.
+No work: F3.3 keeps the file, which the Events page reads for a reader who follows a team
+(remaining features, section 3).
 
 ### By hand around the one-address ship
 

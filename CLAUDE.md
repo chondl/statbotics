@@ -117,8 +117,9 @@ starts from it.
   to it.** A missing file is a defect: the page shows its status line and a
   test or the ship check fails.
 - **No Cloudflare Worker runs on a request a page makes.**
-- **The only exceptions are the filtered Noteworthy tab and the filtered
-  Upcoming Matches tab**, which call the mirror's server as before. They are a
+- **The only exceptions are the filtered match boards of the Records page and
+  the filtered Upcoming list of the Matches page**, which call the mirror's
+  server as before. They are a
   list of two in `frontend/src/api/serverExceptions.ts`, and a frontend test
   (`frontend/tests/guards.test.mjs`) keeps the list from growing.
 - The public API is not a page and is outside the rule; it stays on the

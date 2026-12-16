@@ -20,6 +20,7 @@ NOW = int(datetime(2026, 12, 12, 18, 0, tzinfo=timezone.utc).timestamp() * 1000)
 STARTS = cp.TEAM_PART_STARTS
 DECLARED = cp.load_declared(cp.DECLARED_PATH)
 UPCOMING = [e["path"] for e in DECLARED["files"] if e["path"].startswith("upcoming_matches")]
+RECORD_FILES = ("holders", "matches", "teams", "teams_full", "regions")
 
 
 def z(obj):
@@ -36,7 +37,8 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
     def put(key, body=None):
         if body is None:
             live_key = re.match(r"v2/(team_years|noteworthy_matches|team/\d+)/\d{4}", key)
-            body = windows if live_key or key.startswith("home/") else {}
+            team_events = key.startswith("v2/team_to_events.")
+            body = windows if live_key or team_events or key.startswith("home/") else {}
         w[f"{DATA}/{key}.bin"] = (200, {}, z(body))
 
     live = [CURR, TRAILING] if trailing_live else [CURR]
@@ -103,6 +105,13 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
 
     put("home/listing")
     put("home/live")
+    # The record files: at their own fixed addresses for every season; a live season's carry
+    # their windows, a past season's none, and All time's always.
+    for y in range(FIRST, CURR + 1):
+        for name in RECORD_FILES:
+            put(f"records/{y}/{name}", windows if y in live else {"year": y})
+    for name in ("teams", "teams_full"):
+        put(f"records/all/{name}", windows)
     for y in range(FIRST, CURR + 1):
         for s in STARTS:
             w[f"{DATA}/icons/{y}/{s}.bin"] = (200, {}, b"")
@@ -158,6 +167,17 @@ ONE_OF_EACH = {
 }
 for _p in UPCOMING:
     ONE_OF_EACH[_p] = f"{DATA}/v2/{_p}.aa.bin"
+# A record file of a past season, of the trailing and of the current one: every season has
+# its files.
+ONE_OF_EACH.update({
+    "records/{year}/holders": f"{DATA}/records/2024/holders.bin",
+    "records/{year}/matches": f"{DATA}/records/2025/matches.bin",
+    "records/{year}/teams": f"{DATA}/records/2026/teams.bin",
+    "records/{year}/teams_full": f"{DATA}/records/2027/teams_full.bin",
+    "records/{year}/regions": f"{DATA}/records/2025/regions.bin",
+    "records/all/teams": f"{DATA}/records/all/teams.bin",
+    "records/all/teams_full": f"{DATA}/records/all/teams_full.bin",
+})
 
 
 class CheckPrepared(unittest.TestCase):
@@ -332,8 +352,9 @@ class CheckPrepared(unittest.TestCase):
 
     def test_a_live_season_s_file_without_its_windows_is_a_miss(self):
         """A page reads such a file as missing data ("Could not load this page's data"):
-        the season lists, top-100 files, season parts, Noteworthy files and team-year files
-        of the live seasons, and the home files. A past season's carry none."""
+        the season lists, top-100 files, season parts, Noteworthy files, team-year files and
+        record files of the live seasons, the home files and All time's record files. A past
+        season's carry none."""
         bare = [
             f"{DATA}/v2/team_years/{TRAILING}.bb.bin",
             f"{DATA}/v2/team_years/{TRAILING}.limit=100.metric=epa.dd.bin",
@@ -343,6 +364,11 @@ class CheckPrepared(unittest.TestCase):
             f"{DATA}/v2/noteworthy_matches/{TRAILING}.bb.bin",
             f"{DATA}/v2/team/254/{TRAILING}.ff.bin",
             f"{DATA}/home/live.bin",
+            f"{DATA}/records/{CURR}/holders.bin",
+            f"{DATA}/records/{TRAILING}/teams_full.bin",
+            f"{DATA}/records/all/teams.bin",
+            f"{DATA}/records/all/teams_full.bin",
+            f"{DATA}/v2/team_to_events.aa.bin",
         ]
         for url in bare:
             with self.subTest(url=url):
@@ -354,6 +380,7 @@ class CheckPrepared(unittest.TestCase):
                 self.assertIn("unsettled", misses[0])
         # A past season's files carry no windows, and none is asked of them.
         self.assertEqual(json.loads(zlib.decompress(world()[f"{DATA}/hist/1/team_years/2025.bin"][2])), {})
+        self.assertNotIn("unsettled", json.loads(zlib.decompress(world()[f"{DATA}/records/2025/teams.bin"][2])))
         self.assertEqual(run(world())[0], [])
 
     def test_the_declared_list_is_read_from_the_backend_tests(self):

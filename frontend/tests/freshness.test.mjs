@@ -13,6 +13,8 @@ import {
   seasonWindows,
   trailingCloseMs,
 } from "../src/api/core/freshness.ts";
+import { LACKS_WINDOWS, seasonEventsFreshness, windowsOf } from "../src/api/core/store.ts";
+import { teamEventsFreshness } from "../src/api/core/teamEvents.ts";
 
 // The vectors the backend's test_freshness.py checks too.
 const vectors = JSON.parse(
@@ -28,6 +30,18 @@ test("event windows match the shared vectors", () => {
     const w = eventWindow(v.start_date, v.end_date);
     assert.deepEqual(w, v.window);
     for (const [now, unsettled] of v.at) assert.equal(isFresh([w], now), unsettled, String(now));
+  }
+});
+
+test("team_to_events takes the same freshness as the season's events file (R3.6)", () => {
+  for (const v of vectors.team_to_events) {
+    const eventsFile = { events: v.events.map(([start_date, end_date]) => ({ start_date, end_date })) };
+    const teamEvents = { teams: { 254: ["2027e0"] }, unsettled: v.unsettled };
+    const fromEvents = windowsOf(seasonEventsFreshness, eventsFile);
+    assert.deepEqual(fromEvents, v.unsettled);
+    assert.deepEqual(windowsOf(teamEventsFreshness, teamEvents), fromEvents);
+    // Without its windows the file is missing data, as every season-wide file is.
+    assert.equal(windowsOf(teamEventsFreshness, { teams: {} }), LACKS_WINDOWS);
   }
 });
 

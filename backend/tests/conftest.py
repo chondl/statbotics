@@ -132,6 +132,33 @@ def _no_tba_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _read_back_objects_no_store():
+    """Every write the suite makes to an object the pipeline reads back
+    (``state_objects.READ_BACK``: the snapshots, all of ``state/``, the TBA
+    cache archives, ``trailing/status.json``, ``manifest.json``) carries
+    ``Cache-Control: no-store``, so Google's storage never serves a cached
+    older copy. Checked on the fake bucket's record of writes, after every
+    test, so a new writer of such an object cannot forget the header.
+    The generations this process wrote are forgotten between tests."""
+    from src.google import state_objects
+    from tests import fake_gcs
+
+    state_objects.reset_for_tests()
+    fake_gcs.MADE.clear()
+    yield
+    missing = sorted(
+        {
+            (name, cache_control)
+            for bucket in fake_gcs.MADE
+            for name, cache_control in bucket.writes
+            if state_objects.reads_back(name) and cache_control != state_objects.NO_STORE
+        }
+    )
+    fake_gcs.MADE.clear()
+    assert not missing, f"written without Cache-Control: no-store: {missing}"
+
+
+@pytest.fixture(autouse=True)
 def _clean_tba_cache_state():
     """The TBA cache manifest/dirty/hydrated sets are process-local module
     state written by get_tba; isolate every test from it."""

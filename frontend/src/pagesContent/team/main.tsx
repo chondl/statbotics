@@ -13,10 +13,11 @@ import { FollowButton } from "../../components/FollowButton";
 import { QuickLinks, teamLinks } from "../../components/QuickLinks";
 import { TeamIcon } from "../../components/TeamIcon";
 import { CURR_YEAR } from "../../constants";
-import { TeamYearData } from "../../types/data";
+import { TeamData, TeamYearData } from "../../types/data";
 import { formatTeamNumber } from "../../utils";
 import PageLayout from "../shared/layout";
 import NotFound from "../shared/notFound";
+import { homeLine, neverPlayed, neverPlayedLine } from "./neverPlayed";
 import SummaryTabs from "./summaryTabs";
 import Tabs from "./tabs";
 
@@ -38,6 +39,10 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
       _setYear(newYear);
     },
     [year, keyOf]
+  );
+  // team/{n} of a listed team that has not played a match (no season to show).
+  const [neverPlayedTeam, setNeverPlayedTeam] = useState<{ team: number; data: TeamData } | null>(
+    null
   );
   const shownTeam = useRef(team);
   shownTeam.current = team;
@@ -84,6 +89,10 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         } else if (shownTeam.current === team) {
           setKnownNotFound(team);
         }
+        // A listed team with no season yet: its page says it has not played.
+        if (shownTeam.current === team && teamResult.status === "ok" && neverPlayed(teamResult)) {
+          setNeverPlayedTeam({ team, data: teamResult.data });
+        }
         return;
       }
 
@@ -100,6 +109,22 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   const missing = resultAt(missingByKey, keyOf(year))?.result ?? null;
 
   if (!missing && !teamYearData && !fallbackTeamYearData) {
+    if (neverPlayedTeam?.team === team) {
+      const listed = neverPlayedTeam.data.team;
+      return (
+        <PageLayout
+          title={`Team ${formatTeamNumber(team)}`}
+          titleExtra={<FollowButton kind="team" id={team} bare />}
+        >
+          <div className="w-full flex flex-col items-center gap-2 mb-4 px-2 text-center">
+            <div className="text-2xl lg:text-3xl">{listed.name}</div>
+            <div>{homeLine(listed)}</div>
+            <div className="mt-4">{neverPlayedLine(formatTeamNumber(team))}</div>
+          </div>
+          <ContentDrawn />
+        </PageLayout>
+      );
+    }
     // Shown while the team is read too; only a known answer is the page's content: a team
     // read and naming no season, or an address no read can answer (not a number, a season
     // outside the seasons), which reads nothing.

@@ -12,6 +12,7 @@ export const SHELLS = [
   ["match/[match_id].html", "_shell/match.html"],
   ["team/[team].html", "_shell/team.html"],
   ["team/[team]/[year].html", "_shell/team-year.html"],
+  ["records/[board].html", "_shell/records-board.html"],
 ];
 
 export function copyShells(outDir) {

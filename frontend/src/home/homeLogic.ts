@@ -139,6 +139,23 @@ export function distanceKm(a: [number, number], b: [number, number]): number {
   return 2 * 6371 * Math.asin(Math.sqrt(h));
 }
 
+// The distance test, shared by the home page and the Events order: how far an event is
+// from the reader's place, in km; null when the place or the event's coordinates are not
+// known.
+export function kmFromPlace(
+  place: { lat: number; lon: number } | null,
+  e: { lat?: number | null; lng?: number | null }
+): number | null {
+  if (!place || typeof e.lat !== "number" || typeof e.lng !== "number") return null;
+  return distanceKm([place.lat, place.lon], [e.lat, e.lng]);
+}
+
+// The registration test, shared by the home page and the Events order: whether a
+// followed team is registered at an event, given the teams registered there.
+export function followedTeamAt(teams: number[], followTeams: number[]): boolean {
+  return teams.some((t) => followTeams.includes(t));
+}
+
 export type RowPlan = { order: string[]; open: string[]; pinned: string[] };
 
 // Up to four rows start open: listed events a followed team is registered at, then
@@ -166,7 +183,7 @@ export function planRows(args: {
   const add = (list: string[]) => list.forEach((k) => followed.includes(k) || followed.push(k));
   add(
     keys
-      .filter((k) => events[k].teams.some(([t]) => followTeams.includes(t)))
+      .filter((k) => followedTeamAt(events[k].teams.map(([t]) => t), followTeams))
       .sort(playedFirst(byName))
   );
   add(keys.filter((k) => followEvents.includes(k)).sort(playedFirst(byName)));
@@ -174,11 +191,10 @@ export function planRows(args: {
   const open = followed.slice(0, MAX_OPEN);
   const pinned = followed.slice(MAX_OPEN);
   if (open.length < MAX_OPEN && place) {
-    const here: [number, number] = [place.lat, place.lon];
     const km: { [k: string]: number } = {};
     keys.forEach((k) => {
-      const e = events[k];
-      if (typeof e.lat === "number" && typeof e.lng === "number") km[k] = distanceKm(here, [e.lat, e.lng]);
+      const d = kmFromPlace(place, events[k]);
+      if (d !== null) km[k] = d;
     });
     keys
       .filter((k) => k in km && !followed.includes(k))
@@ -521,13 +537,13 @@ export function typesText(byType: { [type: string]: number }): string {
 }
 
 // The next event's "events that week" line in the nothing-listed card: "Week 1",
-// "25 events, this one first". The count comes from the listing file's preseason weeks,
-// which the file carries only until the season's first event starts; null without it.
+// "25 events, this one first". The count comes from the listing file's `weeks`, which it
+// carries all season (leftover 5.4); null for an event with no week or a week not listed.
 export function weekFact(
   e: { week: number | null; start_date: string },
-  weeks: HomeWeek[] | null | undefined
+  weeks: HomeWeek[]
 ): [string, string] | null {
-  if (e.week === null || e.week === undefined || !weeks) return null;
+  if (e.week === null || e.week === undefined) return null;
   const w = weeks.find((x) => x.week === e.week);
   if (!w || !isNumber(w.events)) return null;
   const count = `${thousands(w.events)} ${w.events === 1 ? "event" : "events"}`;

@@ -68,8 +68,10 @@ Every new design starts from this rule; the public API is not a page and is outs
 Exactly two exceptions call the server, both in `src/api/serverExceptions.ts`, because
 each filter combination is computed on request:
 
-- `getFilteredNoteworthyMatches`: the Noteworthy tab with a week, region or Comp Level chosen;
-- `getFilteredUpcomingMatches`: the Upcoming Matches tab with a filter chosen.
+- `getFilteredRecordMatches`: a match board of the Records page with a week, region or
+  Comp Level chosen (the server's filtered Noteworthy route, whose answer carries the
+  Records boards under `records`);
+- `getFilteredUpcomingMatches`: the Upcoming list of the Matches page with a filter chosen.
 
 Unfiltered, both read static files, and the two refuse to ask the server when no filter
 is set (their paths come from `src/api/core/serverQuery.ts`, which gives none then).
@@ -215,7 +217,9 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   them while the file's season is live and never into a past season's file. One rule,
   with no special case for the current season: a live season's file without windows is
   missing data (`LACKS_WINDOWS`), neither stored nor drawn, and so is a season's event
-  list without its `events`; a season file without them that the index names past
+  list without its `events`, and the home listing without its `weeks`
+  (`homeListingFreshness`: a copy stored by an earlier build is read again); a season
+  file without them that the index names past
   (neither the current season nor its `trailing_year`) is recorded settled
   (`unsettled: []`, `recordPast`). So a trailing team page whose windows are all closed is
   drawn from its stored copy at once, and one with an open window (an offseason event)
@@ -223,7 +227,19 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   before it): it is read again. `team/{n}` takes its season part's windows on the
   current-season team page and is settled everywhere else. A season's event list
   `events/{year}` takes the merged windows of the events it holds (`seasonWindows`).
-  Upcoming Matches holds no windows and is always fresh. Every other file (`teams/all`,
+  `team_to_events` holds its windows in `unsettled` (as the events file's), read by the
+  Events page only for a reader with a followed team. Before the trailing close instant
+  the current season's Events page, once its events file has answered, looks at the index
+  the reader holds then (`heldIndex`, never a request; `trailingStep` in
+  `pagesContent/events/order.ts`) and reads the trailing season's `events/{year}` only
+  while one of its `trailing_windows` holds now; those events being played join the
+  Ongoing group. A failed read, or an index without `trailing_windows`, is the status
+  line; the latter's report carries the held index's read (its address, cycle and how it
+  was read: an index the stale-index read replaced is the held one). With no index held (the events file came from the store with no request) the page
+  is drawn as built, with no previous-season event, which appears at the next visit
+  whose reads fetch the index.
+  Upcoming Matches holds no windows
+  and is always fresh. Every other file (`teams/all`,
   `events/all`, a past season's event files and event list) is settled.
 - A **fresh** copy (now inside a window) is used with no request for 60 s after it was read;
   after that the page waits for current data and draws once. A **settled** copy is drawn at
@@ -247,7 +263,9 @@ The order of one read:
 3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):
    - **fixed**: the live copy `live/{path}.bin` (current season's top-100 file and season
      parts, a held fresh event of a live year) or the file's own address (`home/…`,
-     `icons/…`, `icon_sheets/…`), read with `cache: "no-cache"`; for a live copy any answer
+     `icons/…`, `icon_sheets/…`, and `records/…` (the Records page;
+     `src/api/core/records.ts` decides each view's one source)), read with
+     `cache: "no-cache"`; for a live copy any answer
      but 200 goes on through the index; a file at its own fixed address has no fallback (a
      read without `no-cache` would take the browser's own copy as current);
    - an event of a live year the page holds no copy of is read as if held when data the
@@ -303,6 +321,9 @@ America/Los_Angeles (the backend's rule in `backend/src/data/trailing.py`). A **
 localStorage entry `statbotics.current.v1:{path}` holding, in ms, until when the store's
 copy needs no request; the read function writes it and never trusts it alone.
 
+The reader's place is kept in session storage (`statbotics.place.v1`, `src/home/place.ts`)
+for the visit and never sent anywhere.
+
 **Early reads.** `src/pages/_document.tsx` puts a connection hint to the data address and
 a head script (`earlyScript` in `src/api/earlyReads.ts`, at most 1,200 bytes) in every
 page's HTML. From the address and the hints, the script requests the page's first data
@@ -339,6 +360,29 @@ current-season team page's event files come with them (the second stage). A faul
 than a failed network read is reported once with `console.warn`. Design:
 [intent reads](../docs/superpowers/specs/2026-12-12-intent-reads-design.md).
 
+**Header links and the idle set.** Links to the header's pages (Home, Teams, Events,
+Matches, Records) get intent reads too, under the same bounds: `destinationOf` gives them
+header destinations, and `pageFiles` in `pageReads.ts` lists each one's first files by the
+functions its fetcher reads them with (`homeFile`, `seasonTeamsFile`, `seasonEventsFile`,
+`teamEventsFile` with `wantsTeamEvents`, `upcomingFile`, and for Records the current
+season's holders file from `recordsSource`, never the server). **The idle set**
+(`src/api/core/idleSet.ts`, installed by `_app.tsx` through `src/api/idleSet.ts`) is the
+named subset `idleSetPages` of those lists: the Events, Teams, Home and Records pages' first
+files of the current season, `team_to_events` only for a reader who follows a team, and the
+visit's lookup of the reader's place (kept in session storage, so the Events page has it).
+It starts once per visit (session storage `statbotics.idleSet.v1`), after the first page's
+content is drawn (`whenContentDrawn`, the page collector's signal, which runs every start
+asked for, each with its own bound; the idle set starts only when told `drawn`, never at
+its bound, so a page load whose content never drew starts none) and at an idle moment with no page read in flight (`whenQuiet` in
+`storage.tsx`), never under save-data or 2g (`savesData`, shared with intent reads). Each
+file goes through `headStart` (`store.ts`): nothing is requested for a file the page holds
+as current (memo or stored copy), otherwise `prefetchFile` loads its bytes without parsing
+or storing them, at the address the page's read then asks for (`reader.prefetch` uses the
+live copy or own address of a fixed-address file). A failed head start shows nothing: the
+page that needs the file reads it and shows the status line if that read fails. The page
+suite opens every context as a visit whose idle set already ran, except
+`tests/pages/idleSet.test.mjs` (`S.open({ idleSet: true })`).
+
 The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 `team_years/{year}.part={start}` and then the event files its row's `event_keys` names, with
 `team/{n}` and the index read beside them; event files the held season part names are
@@ -349,7 +393,8 @@ the team too; it reads `team/{n}` (which every team in
 from a file that should exist (the status line) (`readPastTeamYear`), with `readNow`
 (the network only: a stored copy of any age must not answer a question about now). A
 `team/{n}` that cannot be read is the status line on every team page, never "Team not
-found". Every season has a
+found". A listed team whose `team/{n}` holds no season shows its number, name, home and
+"Team N has not played a match yet." (`pagesContent/team/neverPlayed.ts`). Every season has a
 top-100 file
 `team_years/{year}.limit=100.metric=epa`; `prefetchFile` loads a file's bytes into the
 browser's cache without parsing them. A prefetch of a season before the trailing one never
@@ -385,7 +430,8 @@ The site is a static export: `yarn export` (`NODE_ENV=production next build`, th
 - Each dynamic page kind is one HTML file. A rewrite whose target holds square brackets
   answers 307 at Cloudflare, so `postexport.mjs` copies `event/[event_id].html` and the
   like to `out/_shell/…` and `public/_redirects` rewrites to those copies. A new dynamic
-  page needs an entry in both.
+  page needs an entry in both. `records/[board]` is one HTML file (shell
+  `_shell/records-board`).
 - The export fails under `NODE_ENV=development` ("invariant expected app router to be
   mounted"); the script sets production.
 

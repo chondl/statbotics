@@ -4,10 +4,12 @@
 No route serves these shapes: pages read the prepared files (F3.1).
 """
 
+from collections import defaultdict
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from src.data.playoffs import event_file_additions
 from src.db.models import Event, Match, TeamEvent, Year
+from src.site.freshness import season_windows
 from src.types.enums import EventStatus
 
 
@@ -43,6 +45,21 @@ def _read_events(
             row.update(coordinates(place, x.key))
         rows.append(row)
     return {"year": year_obj.to_dict(), "events": rows}
+
+
+def _read_team_to_events(
+    year_obj: Year, events: List[Event], team_events: List[TeamEvent]
+) -> Dict[str, Any]:
+    """``team_to_events``, the current season's file of each team's events,
+    read by the Events page for a reader who follows a team. ``teams`` maps
+    each team to its events; ``unsettled`` (F6.3) holds the season windows of
+    the events ``events/{year}`` holds, so the page judges this file by the
+    same freshness as the season's events file (R3.6)."""
+    teams: Dict[int, List[str]] = defaultdict(list)
+    for team_event in team_events:
+        teams[team_event.team].append(team_event.event)
+    listed = _read_events(year_obj, events)["events"]
+    return {"teams": dict(teams), "unsettled": season_windows(listed)}
 
 
 def _build_team_matches_from_matches(matches: List[Match]) -> List[Dict[str, Any]]:

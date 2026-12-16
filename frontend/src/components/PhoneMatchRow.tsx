@@ -43,7 +43,7 @@ export function AllianceChip({
       aria-label={title}
       className={classnames(
         "flex-none box-border rounded border border-gray-400 text-gray-700 text-center",
-        small ? "ml-1 text-[11px]" : "ml-1.5 text-xs"
+        small ? "ml-1 text-[11px]" : "mx-1 text-xs"
       )}
       style={{ minWidth: small ? 24 : 26, height: 20, lineHeight: "18px", padding: "0 2px", background: "rgba(255,255,255,.85)" }}
     >

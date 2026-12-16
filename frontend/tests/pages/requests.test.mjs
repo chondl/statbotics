@@ -504,7 +504,7 @@ test("no request for the collector's script starts before content is drawn, and 
   // of the site, and that the real page asks for it only after its content is drawn.
   assert.ok(COLLECTOR_CHUNKS.length >= 1, "the export has no chunk with Sentry's library");
   S.data.use("A");
-  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa"]) {
+  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa", "/events", "/records?year=2026"]) {
     const pg = await S.open();
     try {
       const asked = pg.page.waitForRequest((r) => isCollector(r.url().slice(SITE_ORIGIN.length)), {
@@ -562,8 +562,16 @@ const ROUTES = {
   "index.tsx": ["/"],
   "matches/index.tsx": ["/matches"],
   "match/[match_id].tsx": ["/match/2027aaa_qm1"],
+  "records/index.tsx": ["/records", "/records?year=2026"],
+  // One board of each group: match records, team records, event and region records.
+  "records/[board].tsx": [
+    "/records/biggest-upsets?year=2026",
+    "/records/win-streaks?year=2026",
+    "/records/best-team-of-each-region?year=2026",
+  ],
   "teams/index.tsx": ["/teams"],
-  "team/[team]/index.tsx": ["/team/254", "/team/abc"],
+  // 19999 (NEW_TEAM): a listed team that has not played a match.
+  "team/[team]/index.tsx": ["/team/254", "/team/abc", "/team/19999"],
   "team/[team]/[year].tsx": ["/team/254/2024", "/team/254/1990"],
 };
 
@@ -699,15 +707,22 @@ test("a missing file's status line reaches the fake Sentry with its path", async
   }
 });
 
-test("the Matches tabs' status lines reach the fake Sentry with the file's path and status", async () => {
+test("the Matches and Records status lines reach the fake Sentry with the file's path and status", async () => {
   // Seeing-ship review, finding 5: these status lines were reported under a path of their
-  // own with no status. The fixture holds no Upcoming or Noteworthy file (404). (The home
-  // page's live status line is not drawn at the fixtures' clock, which is before the
-  // season: its file and status are tested in home.test.mjs, liveStatusLine.)
+  // own with no status. The fixture holds no Upcoming file and no record file of 2024
+  // (404); a past season's Matches page opens the Records page (R4.8), whose address the
+  // report names. (The home page's live status line is not drawn at the fixtures' clock,
+  // which is before the season: its file and status are tested in home.test.mjs,
+  // liveStatusLine.)
   S.data.use("A");
   const cases = [
     { url: "/matches", path: "upcoming_matches.limit=20.metric=predicted_time", status: "404" },
-    { url: "/matches?year=2024", path: "noteworthy_matches/2024", status: "404" },
+    {
+      url: "/matches?year=2024",
+      path: "records/2024/matches",
+      status: "404",
+      page: "/records/highest-scores?year=2024",
+    },
   ];
   for (const c of cases) {
     const pg = await S.open();
@@ -722,7 +737,7 @@ test("the Matches tabs' status lines reach the fake Sentry with the file's path 
       });
       assert.deepEqual(
         [event.tags.subject, event.tags.status, event.tags.page],
-        [c.path, c.status, c.url],
+        [c.path, c.status, c.page ?? c.url],
         c.url
       );
       assert.match(await pg.page.innerText("body"), /Could not load/, `${c.url}: no status line`);

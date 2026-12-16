@@ -1,5 +1,6 @@
 // Intent reads: when a visitor shows intent to follow an in-site link to a team, event or
-// match page, the destination page's first reads start (core/pageReads.ts). Intent is the
+// match page, or to a header page (Home, Teams, Events, Matches, Records), the destination
+// page's first reads start (core/pageReads.ts). Intent is the
 // pointer resting on the link for INTENT_DWELL_MS (a touch held as long counts the same,
 // and a tap on release), a mouse or pen press, or keyboard focus resting on the link for
 // INTENT_FOCUS_DWELL_MS. Erasable TypeScript; the clock, timers, connection, the read and
@@ -54,6 +55,14 @@ export function inSiteLinkPath(
   return link.pathname;
 }
 
+export type Connection = { saveData?: boolean; effectiveType?: string } | null | undefined;
+
+// Whether the browser asks to save data or reports a 2g connection: no head start then,
+// neither intent reads nor the idle set (core/idleSet.ts).
+export function savesData(c: Connection): boolean {
+  return !!c && (c.saveData === true || c.effectiveType === "2g" || c.effectiveType === "slow-2g");
+}
+
 export function makeIntentReads(deps: IntentDeps) {
   // When each destination's intent read started: one per destination per store lifetime.
   const started = new Map<string, number>();
@@ -69,12 +78,7 @@ export function makeIntentReads(deps: IntentDeps) {
     deps.warn("Intent reads: unexpected error; intent reads may have stopped", error);
   }
 
-  function saving(): boolean {
-    const c = deps.connection();
-    return (
-      !!c && (c.saveData === true || c.effectiveType === "2g" || c.effectiveType === "slow-2g")
-    );
-  }
+  const saving = () => savesData(deps.connection());
 
   function drain() {
     while (

@@ -1,17 +1,36 @@
-// Guarded JSON reads and writes on a Storage (localStorage). Import-free, erasable
-// TypeScript. Callers pass the page's localStorage, or null where it cannot be used.
+// Guarded JSON reads and writes on a Storage (localStorage or sessionStorage).
+// Import-free, erasable TypeScript. Callers pass the page's storage, or null where it
+// cannot be used.
 
-// The page's localStorage, or null where there is none (the export's build) or the
-// browser refuses even its access (site data blocked by the visitor): hints are then
-// neither read nor written, so pages are drawn later with nothing missing.
-export function localStorageOrNull(
-  host: { readonly localStorage: Storage } | null = typeof window === "undefined" ? null : window
-): Storage | null {
+type StorageHost = { readonly localStorage: Storage; readonly sessionStorage: Storage };
+type StorageKind = "localStorage" | "sessionStorage";
+
+const pageHost = (): StorageHost | null => (typeof window === "undefined" ? null : window);
+
+// The page's storage of one kind, or null where there is none (the export's build) or the
+// browser refuses even its access (site data blocked by the visitor).
+function storageOrNull(kind: StorageKind, host: Pick<StorageHost, StorageKind> | null): Storage | null {
   try {
-    return host === null ? null : host.localStorage;
+    return host === null ? null : host[kind];
   } catch (e) {
     return null;
   }
+}
+
+// localStorage: when blocked, hints are neither read nor written, so pages are drawn
+// later with nothing missing.
+export function localStorageOrNull(
+  host: { readonly localStorage: Storage } | null = pageHost()
+): Storage | null {
+  return storageOrNull("localStorage", host as Pick<StorageHost, StorageKind> | null);
+}
+
+// sessionStorage (the reader's place kept for the visit): when blocked, the place is
+// looked up again on each page that needs it.
+export function sessionStorageOrNull(
+  host: { readonly sessionStorage: Storage } | null = pageHost()
+): Storage | null {
+  return storageOrNull("sessionStorage", host as Pick<StorageHost, StorageKind> | null);
 }
 
 export function readJson<T>(storage: Storage | null, key: string, fallback: T): T {

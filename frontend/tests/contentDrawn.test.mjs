@@ -120,6 +120,36 @@ test("the start is told which ran it: the content drawn, or the bound", () => {
   assert.deepEqual(c, ["bound"]);
 });
 
+test("two starts asked for (the page collector and the idle set) each run once, after the paint, each told drawn", () => {
+  const w = world();
+  const ran = [];
+  w.gate.whenDrawn((start) => ran.push(["collector", start]));
+  w.gate.whenDrawn((start) => ran.push(["idle set", start]));
+  w.gate.mark();
+  w.frame();
+  assert.deepEqual(ran, []);
+  w.frame();
+  assert.deepEqual(ran, [["collector", "drawn"], ["idle set", "drawn"]]);
+  w.advance(CONTENT_DRAWN_LIMIT_MS);
+  assert.deepEqual(ran, [["collector", "drawn"], ["idle set", "drawn"]]);
+});
+
+test("each start has its own bound, counted from its own request; the bound tells only that start", () => {
+  const w = world();
+  const ran = [];
+  w.gate.whenDrawn((start) => ran.push(["collector", start]));
+  w.advance(4000);
+  w.gate.whenDrawn((start) => ran.push(["idle set", start]));
+  w.advance(CONTENT_DRAWN_LIMIT_MS - 4000);
+  assert.deepEqual(ran, [["collector", "bound"]]);
+  w.gate.mark();
+  w.frame();
+  w.frame();
+  assert.deepEqual(ran, [["collector", "bound"], ["idle set", "drawn"]]);
+  w.advance(CONTENT_DRAWN_LIMIT_MS);
+  assert.deepEqual(ran, [["collector", "bound"], ["idle set", "drawn"]]);
+});
+
 // --- The static check: each page's content path renders <ContentDrawn /> -------------------
 //
 // A page's content path is followed through what it renders: from a file to the file a JSX

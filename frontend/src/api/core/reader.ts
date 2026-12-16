@@ -8,6 +8,8 @@ import type { ManifestJson, ResolveDeps, Resolved, TeamPart } from "./resolve";
 import { addressKey } from "./fetched.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { liveKey } from "./resolve.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { addressFor } from "./paths.ts";
 
 export const INDEX_KEY = "manifest";
 export const INDEX_TTL_MS = 60 * 1000;
@@ -61,11 +63,25 @@ export type Reader = {
   // nothing is inflated or parsed.
   prefetch(path: string): Promise<void>;
   manifest(): Promise<ManifestJson | null>;
+  // The index the reader holds now (answered less than INDEX_TTL_MS ago, including one read
+  // again at a fresh address after a 404), or null; never a request.
+  heldIndex(): HeldIndex | null;
   isLiveYear(y: number): Promise<boolean>;
 };
 
-// One read of the index: its answer, when it was asked and how (IndexFrom).
-type IndexRead = { promise: Promise<Answer<ManifestJson>>; at: number; from: IndexFrom };
+// The index the reader holds, with what its read asked for (the address, the index's cycle
+// and how it was read): a status line drawn from the held index reports it.
+export type HeldIndex = { data: ManifestJson; read: ReadNote };
+
+// One read of the index: its URL, its answer, when it was asked and how (IndexFrom);
+// `data` once it answered.
+type IndexRead = {
+  url: string;
+  promise: Promise<Answer<ManifestJson>>;
+  at: number;
+  from: IndexFrom;
+  data: ManifestJson | null;
+};
 
 // A logical path resolved through an index: the file's URL, or null with the status that
 // explains it; `failed`, the URL of the team part file whose answer that status is.
@@ -109,7 +125,11 @@ export function makeReader(deps: ReaderDeps): Reader {
 
   // A read of the index; a failed one is not kept as the held index.
   function readIndex(url: string, revalidate: boolean, from: IndexFrom): IndexRead {
-    return { promise: getAnswer<ManifestJson>(url, revalidate), at: deps.now(), from };
+    const entry: IndexRead = { url, promise: getAnswer<ManifestJson>(url, revalidate), at: deps.now(), from, data: null };
+    entry.promise.then((a) => {
+      entry.data = a.data;
+    });
+    return entry;
   }
 
   function indexRead(): IndexRead {
@@ -123,6 +143,21 @@ export function makeReader(deps: ReaderDeps): Reader {
       });
     }
     return index;
+  }
+
+  // The held index is the plain read of the minute or, once read, the fresh one that
+  // replaced it (freshIndexAfter).
+  function heldIndex(): HeldIndex | null {
+    if (!index || deps.now() - index.at > INDEX_TTL_MS || index.data === null) return null;
+    const m = index.data;
+    return {
+      data: m,
+      read: {
+        address: addressKey(index.url),
+        index: { cycle: typeof m.cycle === "string" ? m.cycle : null, from: index.from },
+        retried: index.from === "fresh-address",
+      },
+    };
   }
 
   function manifest(): Promise<ManifestJson | null> {
@@ -350,20 +385,27 @@ export function makeReader(deps: ReaderDeps): Reader {
       // when the browser holds one): a prefetch alone never asks the data address for the
       // index. A stale copy whose file answers 404 reads the index at a fresh address, as
       // every read does (readAfter404).
+      // A file the page reads at a fixed address (its live copy or its own address) is
+      // prefetched there, the URL the page's read then asks for, never through the index
+      // (so no index is read, and a 404 there reads no fresh index).
+      const fixed = addressFor(path, deps.currYear, deps.now(), null) === "fixed";
       const y = deps.yearFromPath(path);
       const past = y !== null && y < deps.currYear - 1;
-      const used =
-        past && !indexHeld()
+      const used = fixed
+        ? null
+        : past && !indexHeld()
           ? readIndex(`${deps.bucketUrl}/${INDEX_KEY}.bin`, false, "browser-copy")
           : indexRead();
-      const r = await resolveIn(path, used);
+      const r: Resolution = used
+        ? await resolveIn(path, used)
+        : { url: `${deps.bucketUrl}/${liveKey(path)}.bin`, httpStatus: null, failed: null };
       if (!r.url && !r.failed) return;
       try {
         // Reading the body puts the bytes in the browser's cache; they are not inflated.
         let url = r.url;
         let res = url ? await deps.fetch(url) : null;
         // No file answer: the team part file failed, with its own status.
-        if (namedAnswered404(url, r, res ? res.status : r.httpStatus)) {
+        if (used && namedAnswered404(url, r, res ? res.status : r.httpStatus)) {
           const fresh = freshIndexAfter(used);
           url = fresh ? (await resolveIn(path, fresh)).url : null;
           res = url && url !== r.url ? await deps.fetch(url) : null;
@@ -379,6 +421,7 @@ export function makeReader(deps: ReaderDeps): Reader {
       return dedupe<Fetched<T>>(`fixed:${revalidate}:${path}`, () => readAt<T>(path, path, revalidate));
     },
     manifest,
+    heldIndex,
     async isLiveYear(y: number) {
       if (y === deps.currYear) return true;
       const m = await manifest();

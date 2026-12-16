@@ -21,7 +21,6 @@ export const paths = {
     return limit === 100 ? `team_years/${year}.limit=100.metric=epa` : `team_years/${year}`;
   },
   event: (key: string) => `event/${key}`,
-  noteworthy: (year: number) => `noteworthy_matches/${year}`,
   team: (team: number) => `team/${team}`,
   teamYear: (team: number, year: number) => `team/${team}/${year}`,
   // One of the current season's 11 season parts, by thousand team numbers.

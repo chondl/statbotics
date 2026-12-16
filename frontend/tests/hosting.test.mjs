@@ -29,6 +29,7 @@ test("each dynamic page kind is rewritten to its shell copy, longest pattern fir
     ["/team/:team", "/_shell/team", "200"],
     ["/event/:event_id", "/_shell/event", "200"],
     ["/match/:match_id", "/_shell/match", "200"],
+    ["/records/:board", "/_shell/records-board", "200"],
   ]);
 });
 
@@ -47,6 +48,7 @@ test("the shells copy the dynamic pages next build exports", () => {
     ["match/[match_id].html", "_shell/match.html"],
     ["team/[team].html", "_shell/team.html"],
     ["team/[team]/[year].html", "_shell/team-year.html"],
+    ["records/[board].html", "_shell/records-board.html"],
   ]);
 });
 

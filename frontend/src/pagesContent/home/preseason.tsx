@@ -83,11 +83,13 @@ export function Preseason({
         <div className="grid grid-cols-1 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-6 md:gap-12 px-4 md:px-6 pt-2 pb-4 md:pb-6">
           <div className="min-w-0">
             <SectionTitle>Calendar by week</SectionTitle>
+            {/* A week's types line is one line: under the week's first line until the
+                calendar is wide enough (a window of 1280 px) for a column that holds it. */}
             {pre.weeks.map((w) => (
               <Link
                 key={w.week}
                 href={`/events?year=${year}&week=${w.week}`}
-                className="grid grid-cols-[58px_minmax(0,1fr)_72px] md:grid-cols-[64px_168px_minmax(0,1fr)_minmax(0,1.3fr)] gap-x-2 md:gap-x-2.5 gap-y-0.5 items-center py-2 md:py-1.5 min-h-[48px] -mx-3 px-3 rounded border-b border-gray-200 text-sm hover:bg-blue-100"
+                className="grid grid-cols-[58px_minmax(0,1fr)_72px] md:grid-cols-[64px_168px_minmax(0,1fr)] xl:grid-cols-[64px_168px_minmax(0,1fr)_minmax(min-content,1.3fr)] gap-x-2 md:gap-x-2.5 gap-y-0.5 items-center py-2 md:py-1.5 min-h-[48px] -mx-3 px-3 rounded border-b border-gray-200 text-sm hover:bg-blue-100"
               >
                 <span className="text-blue-600 font-bold">Week {w.week}</span>
                 <span className="text-[13px] md:text-sm">{dateRange(w.first_start, w.last_start)}</span>
@@ -98,8 +100,8 @@ export function Preseason({
                   />
                   <em className="not-italic font-bold">{w.events}</em>
                 </span>
-                <span className="col-span-3 md:col-span-1 text-[13px] leading-tight text-gray-700 md:text-gray-800">
-                  <span className="block">{weekTypesText(w.types)}</span>
+                <span className="col-span-3 xl:col-span-1 text-[13px] leading-tight text-gray-700 md:text-gray-800">
+                  <span className="block xl:whitespace-nowrap">{weekTypesText(w.types)}</span>
                   <span
                     className="text-xs text-gray-500 overflow-hidden"
                     style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}

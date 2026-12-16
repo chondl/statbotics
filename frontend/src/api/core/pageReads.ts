@@ -1,21 +1,112 @@
 // The page a site address shows, and the reads that page makes first: one function per
-// page kind, called by the page's own fetcher and by intent reads (core/intent.ts), so the
-// two can never disagree. Erasable TypeScript; it imports only other import-free modules,
-// by their .ts path.
+// page kind, called by the page's own fetcher, by intent reads (core/intent.ts) and, for
+// the header's pages, by the idle set (core/idleSet.ts), so they can never disagree.
+// Erasable TypeScript; it imports only other import-free modules, by their .ts path.
 import type { EventData, TeamData, TeamYearData } from "../../types/data";
 import type { Fetched } from "./fetched";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { eventKeyOfMatch, paths, teamYearIsBuilt } from "./paths.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { recordsFreshness, recordsSource } from "./records.ts";
 import type { Freshness } from "./store";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { SEASON_FILE, SETTLED, eventFreshness } from "./store.ts";
+import { LIVE_LIST, OWN_WINDOWS, SEASON_FILE, SETTLED, eventFreshness, homeListingFreshness, seasonEventsFreshness } from "./store.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { TEAM_EVENTS_PATH, teamEventsFreshness } from "./teamEvents.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { readCurrentTeamYear, readPastTeamYear } from "./teamYear.ts";
+
+// The pages the header links to. Their address names no season: the Teams and Events
+// pages open on the current season, the Records page on the current season's All records
+// view, whose one source is a record file (never the mirror's server).
+export type HeaderDestination =
+  | { kind: "home" }
+  | { kind: "teams"; year: number }
+  | { kind: "events"; year: number }
+  | { kind: "matches" }
+  | { kind: "records"; source: { kind: "file"; path: string } };
 
 export type Destination =
   | { kind: "team"; team: number; year: number }
   | { kind: "event"; key: string }
-  | { kind: "match"; key: string; event: string };
+  | { kind: "match"; key: string; event: string }
+  | HeaderDestination;
+
+// One file a page reads, with the freshness it reads it under.
+export type FileRead = { path: string; freshness: Freshness<any> };
+
+// The header pages' files, each by the one function its page's fetcher reads it with.
+export const homePaths = { listing: "home/listing", live: "home/live" };
+
+// A home file: it holds its windows in `unsettled`.
+export function homeFile(path: string): FileRead {
+  return { path, freshness: path === homePaths.listing ? homeListingFreshness : OWN_WINDOWS };
+}
+
+// A season's team list (limit 100: its top-100 file, which every season has), judged by
+// its own windows (SEASON_FILE).
+export function seasonTeamsFile(year: number, limit: 100 | undefined, currYear: number): FileRead {
+  return { path: paths.yearTeamYears(year, limit, currYear), freshness: SEASON_FILE };
+}
+
+// A season's event list: fresh while one of its events is unsettled.
+export function seasonEventsFile(year: number): FileRead {
+  return { path: paths.yearEvents(year), freshness: seasonEventsFreshness };
+}
+
+// Each current-season team's events (the Events order of a reader who follows a team).
+export const teamEventsFile: FileRead = { path: TEAM_EVENTS_PATH, freshness: teamEventsFreshness };
+
+// Whether the Events page reads `team_to_events`: the current season, for a reader who
+// follows a team.
+export function wantsTeamEvents(year: number, currYear: number, followsTeam: boolean): boolean {
+  return followsTeam && year === currYear;
+}
+
+// The order Upcoming Matches opens in.
+export const UPCOMING_FIRST_SORT = "predicted_time";
+
+// Unfiltered Upcoming Matches in one order: a live list, fresh.
+export function upcomingFile(sort: string): FileRead {
+  return { path: paths.upcoming(sort), freshness: LIVE_LIST };
+}
+
+// The Records page's All records view of the current season: its record holders file.
+export function recordsFirstSource(currYear: number): { kind: "file"; path: string } {
+  const none = { week: null, country: null, state: null, district: null, playoff: null };
+  return recordsSource(null, { year: currYear, ...none }, currYear) as { kind: "file"; path: string };
+}
+
+export function readFile<T>(f: FileRead, read: Read): Promise<Fetched<T>> {
+  return read<T>(f.path, f.freshness as Freshness<T>);
+}
+
+// The files a header page reads first. `followsTeam`: the reader follows a team.
+export function pageFiles(
+  d: HeaderDestination,
+  ctx: { currYear: number; followsTeam: boolean }
+): FileRead[] {
+  if (d.kind === "home") return [homeFile(homePaths.listing), homeFile(homePaths.live)];
+  if (d.kind === "teams") return [seasonTeamsFile(d.year, 100, ctx.currYear)];
+  if (d.kind === "events") {
+    const follows = wantsTeamEvents(d.year, ctx.currYear, ctx.followsTeam);
+    return follows ? [seasonEventsFile(d.year), teamEventsFile] : [seasonEventsFile(d.year)];
+  }
+  if (d.kind === "matches") return [upcomingFile(UPCOMING_FIRST_SORT)];
+  return [{ path: d.source.path, freshness: recordsFreshness(d.source.path, ctx.currYear) }];
+}
+
+const HEADER_PAGES: { [pathname: string]: (currYear: number) => HeaderDestination } = {
+  "": () => ({ kind: "home" }),
+  "/teams": (currYear) => ({ kind: "teams", year: currYear }),
+  "/events": (currYear) => ({ kind: "events", year: currYear }),
+  "/matches": () => ({ kind: "matches" }),
+  "/records": (currYear) => ({ kind: "records", source: recordsFirstSource(currYear) }),
+};
+
+function isHeader(d: Destination): d is HeaderDestination {
+  return d.kind !== "team" && d.kind !== "event" && d.kind !== "match";
+}
 
 type Read = <T>(path: string, freshness: Freshness<T>) => Promise<Fetched<T>>;
 type Peek = <T>(path: string) => Promise<{ data: T; fetchedAt: number } | null>;
@@ -31,6 +122,8 @@ export type PageReadDeps = {
   // team/{n} as the data address gives it now, asked only when a past season's team-year
   // file cannot be read. By default unasked: the result stays missing.
   teamNow?: (team: number) => Promise<Fetched<TeamData>>;
+  // The reader follows a team (the Events page then reads team_to_events too).
+  followsTeam?: boolean;
 };
 
 // The season a team page shows for its address's season part (absent on /team/{n}): -1 or
@@ -56,6 +149,8 @@ function decode(segment: string): string | null {
 // number that is not plain digits (a second robot) are left out.
 export function destinationOf(pathname: string, currYear: number): Destination | null {
   const p = pathname.replace(/\/+$/, "");
+  const header = Object.prototype.hasOwnProperty.call(HEADER_PAGES, p) ? HEADER_PAGES[p] : null;
+  if (header) return header(currYear);
   const team = /^\/team\/(\d+)(?:\/([^/]+))?$/.exec(p);
   if (team) {
     const n = Number(team[1]);
@@ -74,6 +169,9 @@ export function destinationOf(pathname: string, currYear: number): Destination |
 // event page read the one event file.
 export function destinationKey(d: Destination): string {
   if (d.kind === "team") return `team/${d.team}/${d.year}`;
+  if (d.kind === "home" || d.kind === "matches") return d.kind;
+  if (d.kind === "teams" || d.kind === "events") return `${d.kind}/${d.year}`;
+  if (d.kind === "records") return `records:${d.source.path}`;
   return paths.event(d.kind === "match" ? d.event : d.key);
 }
 
@@ -122,6 +220,10 @@ export function lastSeasonOf(team: Fetched<TeamData>, year: number): number | nu
 // A team page whose team has no entry for the season moves to its last season, by team/{n}
 // read settled (getTeam) and lastSeasonOf; the intent read follows it there.
 export async function readPageFirst(d: Destination, deps: PageReadDeps): Promise<unknown> {
+  if (isHeader(d)) {
+    const files = pageFiles(d, { currYear: deps.currYear, followsTeam: !!deps.followsTeam });
+    return Promise.all(files.map((f) => readFile(f, deps.read)));
+  }
   if (d.kind !== "team") return readEventFile(d.kind === "match" ? d.event : d.key, deps.read);
   const first = await readTeamPage(d.team, d.year, deps);
   if (first.status !== "not_found") return first;

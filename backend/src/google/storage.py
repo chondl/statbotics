@@ -29,10 +29,10 @@ from src.google.publish import (
     plan_uploads,
     versioned_key,
 )
-from src.google import site_store
+from src.google import site_store, state_objects
 from src.google.store_calls import read_tables, record
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
-from src.site.event import _read_all_events, _read_event, _read_events
+from src.site.event import _read_all_events, _read_event, _read_events, _read_team_to_events
 from src.site.freshness import event_window, season_windows
 from src.site.home import _places
 from src.types.enums import EventType
@@ -56,7 +56,9 @@ BUCKET_NAME = settings.required("GCS_BUCKET")
 UPLOAD_WORKERS = 32
 
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
-MANIFEST_CACHE = "public, max-age=60"
+# No page reads manifest.json (pages read R2's manifest.bin); the pipeline
+# reads it back, so no cache may hold it (src/google/state_objects.py).
+MANIFEST_CACHE = state_objects.NO_STORE
 
 # The blob collection (gc_versioned_blobs) deletes a versioned file, or an R2
 # team part file, only once BLOB_GRACE has passed since the index stopped
@@ -177,34 +179,37 @@ def _parse_manifest(raw: bytes) -> Manifest:
 
 
 def read_manifest(bucket: Any = None) -> Optional[Manifest]:
-    """The live manifest; None only when it does not exist. Any other failure
-    raises ManifestReadError (fail closed)."""
+    """The live manifest, read by generation (``state_objects.read``); None
+    only when it does not exist. Any other failure, a read that would get an
+    older copy included, raises ManifestReadError (fail closed)."""
     try:
         bucket = bucket or _bucket()
-        raw = bucket.blob(MANIFEST_OBJECT).download_as_bytes()
-    except NotFound:
-        return None
+        pinned = state_objects.read(bucket, MANIFEST_OBJECT)
     except Exception as e:
         raise ManifestReadError(f"manifest read failed: {e}") from e
-    return _parse_manifest(raw)
+    return None if pinned is None else _parse_manifest(pinned[0])
 
 
 def _read_manifest_pinned(bucket: Any) -> Optional[Tuple[Manifest, int]]:
     """(manifest, generation) read pinned to one generation, (Manifest(), 0)
-    when absent, or None when the pinned generation vanished (retry)."""
+    when absent, or None when the pinned generation vanished (retry). A live
+    generation older than one this process wrote, or an answer naming
+    another generation, raises ManifestReadError."""
     try:
-        live = bucket.get_blob(MANIFEST_OBJECT)
+        generation = state_objects.live_generation(bucket, MANIFEST_OBJECT)
     except Exception as e:
         raise ManifestReadError(f"manifest metadata read failed: {e}") from e
-    if live is None:
+    if generation is None:
         return Manifest(), 0
-    generation = live.generation
+    blob = bucket.blob(MANIFEST_OBJECT, generation=generation)
     try:
-        raw = bucket.blob(MANIFEST_OBJECT, generation=generation).download_as_bytes()
+        raw = blob.download_as_bytes()
     except NotFound:
         return None
     except Exception as e:
         raise ManifestReadError(f"manifest read failed: {e}") from e
+    if blob.generation != generation:
+        raise ManifestReadError(f"manifest read asked for generation {generation}, the answer was {blob.generation}")
     return _parse_manifest(raw), generation
 
 
@@ -253,6 +258,7 @@ def update_manifest(
         except Exception:
             record("write-failed", MANIFEST_OBJECT)
             raise
+        state_objects.wrote(MANIFEST_OBJECT, blob.generation)
         # The R2 index (manifest.bin and its team parts) follows the Google
         # index it is built from, so it never names an object R2 lacks; the
         # live copies follow manifest.bin.
@@ -636,11 +642,11 @@ def write_objs(
                 ),
             )
 
-    # team_to_events
-    team_to_events = defaultdict(list)
-    for team_event in objs[3].values():
-        team_to_events[team_event.team].append(team_event.event)
-    out.one("team_to_events", lambda: team_to_events)
+    # team_to_events, with the windows of events/{CURR_YEAR} (the Events page)
+    out.one(
+        "team_to_events",
+        lambda: _read_team_to_events(year_obj, events, list(objs[3].values())),
+    )
 
     # team/{team.team} — gated: on partial cycles only render teams whose blob
     # could have changed (current-year TeamYear or team row vs cycle start, or
@@ -759,14 +765,14 @@ def _read_collection_record(bucket: Any, dry_run: bool) -> Tuple[Dict[str, int],
     replaced first by an empty one (not in a dry run), so the next run
     starts every clock again (it never reads as "delete everything")."""
     try:
-        live = bucket.get_blob(COLLECTION_RECORD)
-        raw = None if live is None else bucket.blob(COLLECTION_RECORD, generation=live.generation).download_as_bytes()
+        pinned = state_objects.read(bucket, COLLECTION_RECORD)
     except Exception:
         record("read-failed", COLLECTION_RECORD)
         raise
-    if live is None or raw is None:
+    if pinned is None:
         print(f"GC {VERSION_PREFIX}/: no collection record; every unnamed file's grace starts now")
         return {}, 0
+    raw, generation = pinned
     try:
         body = orjson.loads(zlib.decompress(raw))
         if body["schema"] != COLLECTION_RECORD_SCHEMA:
@@ -775,9 +781,9 @@ def _read_collection_record(bucket: Any, dry_run: bool) -> Tuple[Dict[str, int],
     except Exception:
         record("read-failed", COLLECTION_RECORD)
         if not dry_run:
-            _write_collection_record(bucket, {}, live.generation)
+            _write_collection_record(bucket, {}, generation)
         raise
-    return entries, live.generation
+    return entries, generation
 
 
 def _write_collection_record(bucket: Any, entries: Dict[str, int], generation: int) -> None:
@@ -786,9 +792,10 @@ def _write_collection_record(bucket: Any, entries: Dict[str, int], generation: i
     either deletes anything: the loser's write fails, recorded
     ``write-failed``, and it deletes nothing."""
     body = {"schema": COLLECTION_RECORD_SCHEMA, "unnamed": dict(sorted(entries.items()))}
-    blob = bucket.blob(COLLECTION_RECORD)
     try:
-        blob.upload_from_string(
+        state_objects.upload(
+            bucket,
+            COLLECTION_RECORD,
             zlib.compress(orjson.dumps(body)),
             "application/octet-stream",
             if_generation_match=generation,

@@ -14,8 +14,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 A page of the site reads only static files served by Cloudflare. No page asks
 the mirror's server for data and no page has a fallback to it; no Cloudflare
 Worker runs on a request a page makes. The only exceptions are the filtered
-Noteworthy and filtered Upcoming Matches tabs (the `/v3/site/noteworthy_matches`
-and `/v3/site/upcoming_matches` routes with a filter), a list of two that a
+match boards of the Records page and the filtered Upcoming list of the Matches
+page (the `/v3/site/noteworthy_matches` and `/v3/site/upcoming_matches` routes
+with a filter), a list of two that a
 frontend test keeps from growing. The public API is outside the rule. See the
 repository's [CLAUDE.md](../CLAUDE.md#tenet-pages-read-only-static-files).
 
@@ -109,7 +110,9 @@ Never add a `/v3/site` route for a page to read.
   team's own events (offseason EPA is sandboxed per event, so a team that plays
   no more events is settled while others still play); each live season's
   `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
-  from, every event but offseason ones. Pages judge every season's files by
+  from, every event but offseason ones; the current season's `team_to_events`
+  (`{teams, unsettled}`) holds the season windows of the events `events/{year}`
+  holds. Pages judge every season's files by
   the windows the file carries and read a live season's file without them as
   missing (the status line); `check_prepared.py`, in `make ship`, fails on
   one. A file published by
@@ -140,6 +143,7 @@ Never add a `/v3/site` route for a page to read.
   run: one index read, one record read and write, a listing of `v2/` (a
   call per 1,000) and of the R2 parts, one Google call per deleted file (32
   at a time) and one R2 call per 1,000.
+- **The pipeline's reads of its own objects are by generation** (`src/google/state_objects.py`): the snapshots, `manifest.json`, everything under `state/`, the TBA cache archives (`tba-cache/`) and `trailing/status.json`. The bucket is publicly readable, and Google's storage may serve a cached older copy of a public object for up to its `max-age` (default `public, max-age=3600`). So each read takes the live generation from a metadata call and downloads that generation (two store calls), and each write is `Cache-Control: no-store` (`state_objects.upload`; the snapshot's copy keeps its temporary object's header). A generation replaced between the two calls (another writer) is read again at the new live generation, three tries in all (`READ_TRIES`). Replaced at every try, an answer naming another generation, or a generation older than one this process wrote is `StaleRead`, recorded `read-failed`, never a use of the older bytes; a TBA cache archive that could not be read is read again at the next run (`cache.hydrate`), and nothing of it is persisted meanwhile. A check in `tests/conftest.py` fails any test that writes such an object without `no-store`; a new object of this kind goes under one of `state_objects.READ_BACK`.
 - R2 is required in production: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are required settings
   (`src/settings.py`), and there is no mode in which the pipeline stops
@@ -165,8 +169,10 @@ Never add a `/v3/site` route for a page to read.
   without the marker a publish leaves the pair alone and records nothing, so
   deleting the marker silently stops the pair's updates. Past seasons' files and
   summaries are written from the stored Parquet by `make fill-records`
-  (`fill_season`, `fill_seasons`). The record files are not in the declared list
-  (`tests/data/prepared_files.json`); they join it when the Records page ships.
+  (`fill_season`, `fill_seasons`). The record files are in the declared list
+  (`tests/data/prepared_files.json`, page kind `records`), for every season and All
+  time; `noteworthy_matches/{year}` stays written for pages of the previous build
+  (page kind `older_builds`) until its removal.
   Most improved teams ranks only teams whose starting EPA the model made from an
   earlier season of the team's own (`starts_from_earlier_season` in
   `src/models/epa/init.py`, the model's own choice of earlier seasons). Region
@@ -214,7 +220,7 @@ Three FastAPI routers are mounted at `/v3` in `main.py`:
 |--------|-------|---------|
 | `src/api/` | `/v3` | **Public REST API** — consumed by external users and the Python package. One file per entity: `team`, `year`, `team_year`, `event`, `team_event`, `match`, `team_match`. |
 | `src/data/` | `/v3/data` | **ETL triggers** — internal endpoints that run the data pipeline. `update_curr_year` does a partial (incremental) refresh; `reset_curr_year` does a full refresh; `reset_all_years` rebuilds from 2002. |
-| `src/site/` | `/v3/site` | **The gate and the two filtered tabs** — `GET /v3/site/update_curr_year` (the five-minute tick's gate, in `src/data/router.py`) and the filtered Noteworthy and Upcoming Matches routes, the tenet's two exceptions. The modules also hold the builders (`_read_*`) that turn the pipeline's data into the prepared files pages read. |
+| `src/site/` | `/v3/site` | **The gate and the two filtered routes** — `GET /v3/site/update_curr_year` (the five-minute tick's gate, in `src/data/router.py`) and the filtered Noteworthy route (read by the Records page's filtered match boards) and Upcoming Matches route, the tenet's two exceptions. The modules also hold the builders (`_read_*`) that turn the pipeline's data into the prepared files pages read. |
 
 In dev, the data router calls back to `http://localhost:8001` (a second uvicorn process). **Production (staging) serves all three routers from one Cloud Run container** — see [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) and [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md). The leftover App Engine service/dispatch YAML in `deploy/` belongs to the upstream split-service layout and is unused here.
 

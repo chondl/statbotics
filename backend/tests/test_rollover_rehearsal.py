@@ -217,6 +217,30 @@ def run_past_reprocess(year: int) -> None:
     data_main.reprocess_year(year)
 
 
+def run_records_fill(monkeypatch: Any, first: int) -> None:
+    """The end of rollout step 2 of the record files as production ran it (`make
+    fill-records`, `records_publish.fill_seasons`): the All time pair's marker, which
+    every later publish follows, and the pair built from the seasons' summaries. The
+    seasons' own files and summaries are already written by the rehearsal's publishes
+    (each publish of a season writes them), so the fill's per-season reads of the stored
+    tables are not repeated. Production holds every season from 2002; the rehearsal's
+    seasons start at ``first``. A later publish that rebuilds the pair without a cycle's
+    own Team rows (a trailing cycle, window close) reads them from the stored tables,
+    which this rehearsal's fake store does not serve to DuckDB: it gets the rehearsal's
+    teams, the rows `teams/all` is built from (as tests/test_records_files.py does)."""
+    from src.site import records_publish
+
+    monkeypatch.setattr(
+        records_publish,
+        "seasons",
+        lambda: [y for y in range(first, constants.CURR_YEAR + 1) if y != 2021],
+    )
+    monkeypatch.setattr(records_publish, "_read_teams", lambda: list(TEAMS))
+    with failures.run("job-reprocess", long=True):
+        records_publish._start_all_time()
+        records_publish.publish_all_time(list(TEAMS))
+
+
 def run_icon_job() -> None:
     """The daily `GET /v3/data/update_icons` for the live seasons."""
     with failures.run("job-icon-update", long=True):
@@ -370,6 +394,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch, failu
     run_past_reprocess(2025)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2024)
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2024, 2025]}) == []
     assert recorded_failures(failures_seen) == []
     # The week 1 regional is being played: its live copy exists; the
@@ -496,6 +521,7 @@ def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):
     run_past_reprocess(2025)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2025)
     for name in [n for n in bucket.objects if n.endswith("noteworthy_matches/2025")]:
         del bucket.objects[name]
         del mirror.objects[name + ".bin"]
@@ -511,6 +537,7 @@ def test_a_missing_live_copy_or_sheet_image_is_caught(rig, mirror, monkeypatch):
     at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2026)
     del mirror.objects["live/event/2026casj.bin"]
     del mirror.objects["live/team_years/2026.part=0.bin"]
     sheet_index = json.loads(zlib.decompress(bucket.objects["icon_sheets/2026/0"]))
@@ -656,6 +683,7 @@ def test_the_next_cycle_writes_what_the_stopped_one_did_not_follow_on_files_incl
     run_past_reprocess(2025)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2025)
     snapshot_before = bucket.objects[SNAPSHOT_2026]
     live_before = bucket.objects["home/live"]
 
@@ -870,6 +898,7 @@ def test_the_awkward_cases_publish_every_declared_file(rig, mirror, monkeypatch,
     run_past_reprocess(2025)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2025)
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2025]}) == []
     assert recorded_failures(failures_seen) == []
     from src.data.sweep import normalize_cursor

@@ -146,7 +146,7 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 | Ten page routes and the site router's root [C10] | go (U8) | read by the old frontend and by `make smoke`, `verify/trailing.py`, `verify/capture_baseline.py` and `verify/compare_verification.py`; the first two move to the index and the public API (and `trailing.py`'s fallback to the site API goes: a miss fails), the last two are deleted |
 | Icon files `icons/{year}/{start}` in Google's storage [C7] | go (operator, decommissioning step 10, one release after the switch) | their one home becomes the R2 copies; the release before the switch reads these |
 | Their copies in Cloudflare R2, `icons/{year}/{start}.bin` | stay, kept for good, written and read only there | the pipeline reads them for a team's earlier icon (`avatars.py`), for seasons before 2018, and to build icon sheets (`icons.py`); check-prepared checks every season's 11 (2021 has none); earlier site builds read them |
-| `team_to_events` [C15] | goes (U8) at the first ship at which `builds.json` retains no build older than `DEIkw-IAEQy8sVABxMlKz` | read only by site builds before it |
+| `team_to_events` [C15] | stays, with its `unsettled` windows | read by the Events page for a reader who follows a team (F3.3) |
 | The server routes of the two filtered tabs | stay | the tenet's two exceptions |
 | The file builders in `backend/src/site/` | stay | the pipeline builds prepared files with them at every cycle |
 | The full `manifest.json` | stays | the pipeline's own index |
@@ -377,11 +377,12 @@ What F3.5 rests on, as listed and checked on Sat 12-12.
 | C12 legacy domains and aliases | **Not fixed** for the old API name and the old site redirect, which are in use; the two blob addresses are retired | F3.2, F3.7 |
 | C13 `/apikey` redirect | **Not fixed**: permanent, an old link | — |
 | C14 Parquet before `ca_half` answers no rows | Removed after confirmation | F8.3 |
-| C15 `team_to_events` for older builds | Removed when no retained build reads it | F3.3 |
+| C15 `team_to_events` | **Kept**: the Events page reads it | F3.3 |
 
-Tally: fixed or removed, 30 masking items and 13 shims, 43 in all; fixed before this work, M32;
-kept, the 14 designed degradations; not fixed, M27, C12 (its blob addresses apart) and C13.
-43 + 1 + 14 + 3 = 61.
+Tally: fixed or removed, 30 masking items and 12 shims, 42 in all; fixed before this work, M32;
+kept, the 14 designed degradations and C15, which has a reader; not fixed, M27, C12 (its blob
+addresses apart) and C13.
+42 + 1 + 15 + 3 = 61.
 
 ## New entities and identifiers
 

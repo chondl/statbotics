@@ -18,7 +18,9 @@ import {
   teamYearIsBuilt,
   unlistedIsNotFound,
 } from "../src/api/core/paths.ts";
+import { recordsPaths } from "../src/api/core/records.ts";
 import { liveKey, resolvePath } from "../src/api/core/resolve.ts";
+import { TEAM_EVENTS_PATH } from "../src/api/core/teamEvents.ts";
 import { TEAM_PART_STARTS, teamPartStart } from "../src/api/core/teamParts.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
 
@@ -325,6 +327,21 @@ test("a failed index read is not kept", async () => {
   assert.equal((await w.reader.read("events/2027")).status, "ok");
 });
 
+test("the held index: the one a read fetched within the minute, never a request of its own", async () => {
+  const w = fakeWorld();
+  assert.equal(w.reader.heldIndex(), null, "no index held before any read");
+  await w.reader.read("events/2027");
+  assert.equal(w.reader.heldIndex().data.schema, 2);
+  assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1);
+  w.advance(61_000);
+  assert.equal(w.reader.heldIndex(), null, "an index past its minute is not held");
+  assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1, "asking sends nothing");
+  const failed = fakeWorld();
+  failed.objects.delete("manifest.bin");
+  await failed.reader.read("events/2027");
+  assert.equal(failed.reader.heldIndex(), null, "a failed index read is not held");
+});
+
 test("a team part is read once for every team path it holds", async () => {
   const w = fakeWorld();
   await w.reader.read("team/1678");
@@ -479,6 +496,22 @@ test("prefetch fetches the resolved bytes and parses nothing", async () => {
   assert.deepEqual(w.foreign, []);
 });
 
+test("a file read at a fixed address is prefetched there, the URL the page's read asks for, without the index", async () => {
+  const w = fakeWorld();
+  await w.reader.prefetch(`team_years/${CURR}.limit=100.metric=epa`);
+  await w.reader.prefetch("home/listing");
+  await w.reader.prefetch("records/2019/holders");
+  assert.deepEqual(
+    w.calls.map((c) => [c.key, c.init]),
+    [
+      [`live/team_years/${CURR}.limit=100.metric=epa.bin`, undefined],
+      ["home/listing.bin", undefined],
+      ["records/2019/holders.bin", undefined],
+    ]
+  );
+  assert.equal(w.inflated.length, 0, "nothing inflated");
+});
+
 test("a prefetch that fails on the network resolves, and the later read asks again", async () => {
   const w = fakeWorld();
   const file = `${w.manifest.blobs["team_years/2027"]}.bin`;
@@ -579,11 +612,12 @@ test("every path a fetcher builds is a declared file that exists for its season 
   const built = [paths.teamsAll(), paths.eventsAll(), paths.seasonPart(CURR, START)];
   for (const sort of ["predicted_time", "max_epa", "sum_epa", "diff_epa"]) built.push(paths.upcoming(sort));
   for (const year of [CURR, TRAILING, ...PAST]) {
-    built.push(paths.yearEvents(year), paths.noteworthy(year), paths.event(`${year}casj`));
+    built.push(paths.yearEvents(year), paths.event(`${year}casj`));
     built.push(paths.yearTeamYears(year, undefined, CURR), paths.yearTeamYears(year, 100, CURR));
     if (!teamYearIsBuilt(year, CURR)) built.push(paths.teamYear(TEAM, year));
+    for (const name of ["holders", "matches", "teams", "teamsFull", "regions"]) built.push(recordsPaths[name](year));
   }
-  built.push(paths.team(TEAM));
+  built.push(paths.team(TEAM), recordsPaths.allTeams(), recordsPaths.allTeamsFull(), TEAM_EVENTS_PATH);
   for (const path of built) {
     const d = declaredFor(path);
     assert.ok(d, `${path} is not in the declared list`);
@@ -753,6 +787,28 @@ test("a file the index names that answers 404 is read again through the index as
       address: `${w.manifest.blobs["events/2027"]}.bin`,
     },
   ]);
+});
+
+test("the index read again at a fresh address becomes the held index, and the held index says how it was read", async () => {
+  const w = staleWorld(["events/2027"]);
+  await w.reader.read("events/2027");
+  const held = w.reader.heldIndex();
+  assert.equal(held.data.cycle, w.manifest.cycle, "the fresh index, not the stale one");
+  assert.deepEqual(held.read, {
+    address: `manifest.bin?fresh=${1_000_000}`,
+    index: { cycle: w.manifest.cycle, from: "fresh-address" },
+    retried: true,
+  });
+  const calls = w.calls.length;
+  w.reader.heldIndex();
+  assert.equal(w.calls.length, calls, "asking sends nothing");
+  const plain = fakeWorld();
+  await plain.reader.read("events/2027");
+  assert.deepEqual(plain.reader.heldIndex().read, {
+    address: "manifest.bin",
+    index: { cycle: plain.manifest.cycle, from: "network" },
+    retried: false,
+  });
 });
 
 test("a read that stays missing after the fresh index is not recovered", async () => {

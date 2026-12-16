@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { homeFile, homePaths } from "../src/api/core/pageReads.ts";
+import { LACKS_WINDOWS } from "../src/api/core/store.ts";
 import { isBeingPlayed, isListed } from "../src/dates/beingPlayed.ts";
 import {
   clock,
@@ -40,7 +42,9 @@ import {
   toggleTeam,
   writeFollow,
 } from "../src/home/follow.ts";
+import { PLACE_KEY, makePlaceLookup } from "../src/home/place.ts";
 import { parseTraceColo, placeOfColo, visitorPlaceFrom } from "../src/home/trace.ts";
+import { sessionStorageOrNull } from "../src/utils/safeStorage.ts";
 
 const fixture = (name) =>
   JSON.parse(readFileSync(new URL(`./fixtures/home/${name}`, import.meta.url), "utf8"));
@@ -150,6 +154,70 @@ test("a trace or data center table that cannot be read or parsed gives no place,
   for (const [name, answers] of Object.entries(cases)) {
     assert.equal(await visitorPlaceFrom(site(answers)), null, name);
   }
+});
+
+// ---------- The place kept for the visit (R3.4) ----------
+
+function memorySession() {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => m.set(k, String(v)),
+    raw: m,
+  };
+}
+
+test("the place found is kept in session storage and used by every later page of the visit", async () => {
+  const session = memorySession();
+  let lookups = 0;
+  const find = async () => {
+    lookups += 1;
+    return { lat: 37.36, lon: -121.93 };
+  };
+  const first = makePlaceLookup(find, () => session);
+  assert.equal(first.known(), null, "nothing kept before the first lookup");
+  // Two pages asking at once (the home page and the Events page) share one lookup.
+  const [a, b] = await Promise.all([first.lookup(), first.lookup()]);
+  assert.deepEqual(a, { lat: 37.36, lon: -121.93 });
+  assert.deepEqual(b, a);
+  assert.equal(lookups, 1);
+  assert.deepEqual(JSON.parse(session.raw.get(PLACE_KEY)), { lat: 37.36, lon: -121.93 });
+  // The next page of the visit (a new page load): known at once, no lookup.
+  const next = makePlaceLookup(find, () => session);
+  assert.deepEqual(next.known(), { lat: 37.36, lon: -121.93 });
+  assert.deepEqual(await next.lookup(), { lat: 37.36, lon: -121.93 });
+  assert.equal(lookups, 1);
+});
+
+test("a lookup that finds no place keeps nothing; a bad kept value is not a place", async () => {
+  const session = memorySession();
+  const none = makePlaceLookup(async () => null, () => session);
+  assert.equal(await none.lookup(), null);
+  assert.equal(session.raw.has(PLACE_KEY), false);
+  for (const bad of ['{"lat":"x","lon":1}', "[1,2]", "{not json", '{"lat":1}', "null"]) {
+    session.setItem(PLACE_KEY, bad);
+    assert.equal(makePlaceLookup(async () => null, () => session).known(), null, bad);
+  }
+});
+
+test("storage blocked: the place is looked up on each page and nothing throws", async () => {
+  const blocked = {
+    get sessionStorage() {
+      throw new DOMException("The operation is insecure.", "SecurityError");
+    },
+  };
+  assert.equal(sessionStorageOrNull(blocked), null);
+  let lookups = 0;
+  const find = async () => {
+    lookups += 1;
+    return { lat: 1, lon: 2 };
+  };
+  const page1 = makePlaceLookup(find, () => sessionStorageOrNull(blocked));
+  assert.deepEqual(await page1.lookup(), { lat: 1, lon: 2 });
+  const page2 = makePlaceLookup(find, () => sessionStorageOrNull(blocked));
+  assert.equal(page2.known(), null);
+  await page2.lookup();
+  assert.equal(lookups, 2);
 });
 
 test("without a place, only follows open", () => {
@@ -308,10 +376,22 @@ test("nothing listed: the events-that-week line, as the approved mockup draws it
   assert.deepEqual(weekFact({ week: 1, start_date: "2027-02-26" }, weeks), ["Week 1", "25 events, this one first"]);
   assert.deepEqual(weekFact({ week: 1, start_date: "2027-02-28" }, weeks), ["Week 1", "25 events"]);
   assert.deepEqual(weekFact({ week: 2, start_date: "2027-03-04" }, weeks), ["Week 2", "1 event, this one first"]);
-  // The weeks come only with the preseason block; without it, or without the event's week, no line.
+  // The listing's weeks hold every week of the season; an event whose week is not among
+  // them, or that has no week, gets no line.
   assert.equal(weekFact({ week: 3, start_date: "2027-03-11" }, weeks), null);
   assert.equal(weekFact({ week: null, start_date: "2027-03-11" }, weeks), null);
-  assert.equal(weekFact({ week: 1, start_date: "2027-02-26" }, null), null);
+});
+
+// Review M1: a listing without `weeks` (stored by a build before the writer had them) is
+// missing data, as a file without its windows is: the store neither draws nor keeps it,
+// so a stored one is read again and an answer without them is the status line.
+test("a home listing without its weeks is judged as lacking its windows", () => {
+  const listing = homeFile(homePaths.listing).freshness;
+  assert.equal(listing.windows({ unsettled: [[1, 2]] }), LACKS_WINDOWS);
+  assert.deepEqual(listing.windows({ unsettled: [[1, 2]], weeks: [] }), [[1, 2]]);
+  assert.equal(listing.windows({ weeks: [] }), LACKS_WINDOWS);
+  // The live file has no weeks and needs none.
+  assert.deepEqual(homeFile(homePaths.live).freshness.windows({ unsettled: [] }), []);
 });
 
 // ---------- Updated line ----------

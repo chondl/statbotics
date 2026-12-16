@@ -289,21 +289,30 @@ def _archive_object(name: str) -> str:
 
 
 def _download_archive(name: str) -> Optional[bytes]:
-    """Bytes of the stored archive, or None if it does not exist yet."""
-    from google.cloud.exceptions import NotFound
+    """Bytes of the stored archive, read by generation
+    (``state_objects``), or None if it does not exist yet. A read that would
+    get an older copy is recorded ``read-failed`` naming the object and
+    raised (``hydrate`` then runs cold and persists nothing of this
+    archive)."""
+    from src.google import state_objects
+    from src.google.store_calls import record
     from src.google.storage import _bucket
 
+    key = _archive_object(name)
     try:
-        return _bucket().blob(_archive_object(name)).download_as_bytes()
-    except NotFound:
-        return None
+        pinned = state_objects.read(_bucket(), key)
+    except state_objects.StaleRead:
+        record("read-failed", key)
+        raise
+    return None if pinned is None else pinned[0]
 
 
 def _upload_archive(name: str, data: bytes) -> None:
-    """Atomic single-object PUT of one archive."""
-    from src.google.storage import _bucket, _upload_bytes
+    """Atomic single-object PUT of one archive, ``no-store``."""
+    from src.google import state_objects
+    from src.google.storage import _bucket
 
-    _upload_bytes(_bucket(), _archive_object(name), data, None)
+    state_objects.upload(_bucket(), _archive_object(name), data, "application/octet-stream")
 
 
 """
@@ -346,10 +355,14 @@ def hydrate(year: Optional[int] = None) -> None:
                 print(f"TBA cache: hydrated {name} ({len(manifest)} keys)")
         except Exception:
             # Run cold, and block persist for this archive so a partial local
-            # tree cannot clobber the stored one.
+            # tree cannot clobber the stored one. It is not marked hydrated:
+            # the next run reads it again, and a read that succeeds lifts the
+            # block.
             _blocked.add(name)
             print(f"WARNING: TBA cache hydrate failed for {name}; running cold")
             traceback.print_exc()
+            continue
+        _blocked.discard(name)
         _hydrated.add(name)
 
 
