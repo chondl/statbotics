@@ -577,7 +577,7 @@ made relative).
   a request in flight at SIGTERM gets its answer; a worker class that is absent, or whose
   module raises on import, exits non-zero at once naming it. The worker timeout is not in
   the suite (gunicorn's clock includes the app's import, so a short timeout kills a worker
-  still importing on a loaded machine); compared by hand at `-t 6`, Tue 12-15 20:43 PT, load
+  still importing on a loaded machine); compared by hand at `-t 6`, Tue 12-15 12:43 PT, load
   6.1: with `src.serving.Worker` and with the stock `UvicornWorker` alike, a request holding
   the event loop ends `RemoteDisconnected` at the timeout, one `WORKER TIMEOUT` and SIGABRT,
   a new worker boots and answers 200, SIGTERM exits 0. The same disconnect and SIGTERM tests
@@ -585,9 +585,150 @@ made relative).
   in the first runs; the test now starts servers with no core file allowed.
 - **Latency research.** The first requests of new instances were listed one per request
   (time, path); they are now an aggregate. `pull.py` no longer pulls the visitor's address.
-- **Suite times.** Backend alone, Tue 12-15 20:37 PT, load 2.6: 1,014 tests in 19.4 s; the
+- **Suite times.** Backend alone, Tue 12-15 12:37 PT, load 2.6: 1,014 tests in 19.4 s; the
   slowest ten are the real-server tests (2.7, 1.9, 1.4 s) and existing ones under 1 s; no
-  test of the API latency lines is among them. Gate, 20:46 to 20:56 PT, load 7.2 to 9.2:
+  test of the API latency lines is among them. Gate, 12:46 to 12:56 PT, load 7.2 to 9.2:
   backend 128 s (1,013 tests), frontend 30 s, deploy 24 s, pages 308 s (63 tests), 490 s in
   all. Pins: backend kept 24, baseline 16, unfixed 0; frontend kept 35, baseline 5,
   unfixed 3.
+
+## Feedback release 2 (Tue 12-15)
+
+PR 104 merged; release `cbbd5dff48c3` (cph-staging `cbbd5dff`), `make ship` started
+2026-12-16T01:50:13Z (Tue 12-15 17:50 PT), live in 227 s, revision
+`statbotics-api-00067-k46`; the ship check passed and `failure-check: ok`, but the ship
+ended `ship: failed (check-prepared)`: the prepared-files check got "no answer from the data
+address (The read operation timed out)" (ship log `20261216T015013Z-cbbd5dff48c3.log`).
+The steps after it, from the deploy checkout (`make -C docs/superpowers/rig/deploy
+<target>`); no ship, merge, reprocess or code change.
+
+### 1. DEPLOY.md §2 post-ship items
+
+- Tue 12-15 18:04 PT `make site-route-show`: `statbotics.popcornpenguins.com/* ->
+  statbotics-site`.
+- 18:04 PT `make smoke`: `OK: 10/10 checks passed` (index cycle
+  `2026-12-15T21:11:05Z`).
+- 18:04 PT `make verify-web`: primary site, primary API and legacy API 200; legacy site 301
+  to the primary.
+- 18:04 PT `make info`: `RELEASE_COMMIT` `cbbd5dff48c3f41eefa06789050029db872f47b8`;
+  `tick` `last_run` `{'at': '2026-12-16T02:00:02Z', 'duration_s': 0.4, 'outcome': 'ok'}`
+  (a tick after the ship); the other sources' `last_run` from before the ship (no cycle or
+  job ran since). Notes standing: `snapshot-refused` 2026 and 2027 (tick, from 12:55 PT),
+  `health-check-noted` 2026aroz and 2026nydix (cycle-trailing, job-reprocess),
+  `memory-high` (job-reprocess, 11:30 PT), and `api-slow` (source `api`, first
+  2026-12-16T01:55:01Z = 17:55 PT: the new instance's 19 s start, below). No failure.
+- 18:05 PT `make failure-check`: `failure-check: ok`; `/v3/data/failures` HTTP 200.
+- 18:05 PT the service (`gcloud run services describe statbotics-api`): `API_SLOW_S` 1.0,
+  `API_SUMMARY_S` 300, `API_STALL_S` 5, `API_LINES_PER_DAY` 5000, `API_STALLS_PER_DAY` 100,
+  as `ship.env` gives them; `RUN_PROGRESS_LINES_PER_DAY` is not set on the service and not
+  in `ship.env`, so the code's default 1,500 applies (as designed: it is not a roll
+  setting). Secrets present by name only.
+- 18:05 PT the revision's start lines: `Using worker: src.serving.Worker`, `Booting worker
+  with pid: 3` (01:53:24Z).
+
+### 2. Latency lines
+
+- 18:05 to 18:27 PT, 36 ordinary API requests sent by hand (`/v3/team/254`,
+  `/v3/events?year=2026`, `/v3/team_years?year=2026&limit=50`, `/v3/team_year/254/2026`,
+  `/v3/event/2026kylou`, `/v3/matches?event=2026kylou`): 18 at 15 s, eight minutes of
+  silence, 6 at 1 s, seven minutes of silence, 12 at 10 s; all 200 in 0.3 to 0.6 s.
+- 18:32 PT `make api-latency HOURS=1 DAYS=` (the empty `DAYS=` is needed: the Makefile's
+  `DAYS ?= 30`, meant for `make bill`, is passed to `api-latency` too, so `make
+  api-latency HOURS=1` reports the last 720 h): public API 2,061 requests, median 0.12 s,
+  90% 0.28 s, 99% 14.8 s, max 20.1 s, 5xx 3.8%, 139 read after a stall; summary lines per
+  family arrive every five minutes from instance `00589257eb88` (no line with instance
+  `unread`). One line: `API latency: team_year, 58 requests in 5 min, median 0.15 s, 90%
+  0.26 s, max 0.44 s (no run open; the loop stalled 4.2 s, 3 requests read after a stall:
+  their times are upper bounds)`. A slow line: `Slow API answer: GET /v3/team_years took up
+  to 2.9 s, 1.1 s of it unread behind a stall (1 in flight)`.
+- Stalls: Tue 12-15 17:53 PT 19 s, no run, 17 in flight (the new instance's first requests;
+  its stack attribute arrives as `[Filtered]`); 18:10 PT 11 s, no run, stack
+  `src/db_duckdb/main.py:180 _query` / `:448 get_matches` (a burst of
+  `/v3/matches?year=2026&limit=1000&offset=…`). Both are real: Cloud Run's request log
+  shows 15.2 s and 5.8 s answers at 01:53:47Z and 01:53:57Z, and 11.9 s answers at
+  02:11:11Z. The 17:55 PT `api-slow` note (90% 14 to 16 s in the 17:50 interval) is the
+  first of these.
+- False waits after idle: none seen. Every `timed_from: stall` line (65 in 45 minutes)
+  lines up with a stall the watchdog saw and with Cloud Run's own latencies. The idle case
+  itself was not exercised: other clients kept the API busy throughout (Cloud Run's request
+  log since 01:53:33Z, 2,112 requests, longest gap between two requests 20.5 s), so the
+  instance never sat idle long enough to freeze, and the silences in the hand-sent traffic
+  did not make it idle.
+- 5xx: about 4% of public requests answer 500 in a few ms (`/v3/year/2021`,
+  `/v3/team_year/{n}/{2019..2021}`, `/v3/match/2017crc_…`, `/v3/match/2018iri_…`); the
+  previous revisions `…-00064`, `…-00065`, `…-00066` answered the same routes 500 through
+  the day (749 match, 87 team_year, 52 year on `…-00066` alone), so not caused by this
+  release.
+
+### 3. Run lines and progress lines
+
+- 18:05 PT `make runs HOURS=1`: `tick 11 runs, 11 ok, slowest 9 s, last finish Tue 12-15
+  18:00 PT`; no other source ran, nothing skipped as busy. Finish lines since the ship:
+  `tick finished in 9 s: 2 probes, nothing changed` (17:55 PT), then `tick finished in 0 s:
+  idle, nothing probed` every five minutes. No run over a minute since the ship, so no
+  progress line (none was started for the check).
+
+### 4. Pages in a real browser (playwright-cli)
+
+- 18:06 to 18:15 PT, unthrottled, one browser: home, `/teams`, `/teams?year=2026`,
+  `/events`, `/team/254`, `/team/254/2026`, `/event/2026kylou`, `/match/2026laman_sf9m1`,
+  `/event/2019casj`: each drew, footer `Release cbbd5dff48c3` on all, no status line (the
+  home page shows its stored-copy line `Updated …`), no request to the mirror's server on
+  any of them. Only data-address 404s in the console: `live/event/2026kylou.bin` and
+  `live/event/2026laman.bin` (no live file for those events; no status line).
+- 18:16 PT the collector with the CPU throttled, each load in a fresh browser context,
+  times in ms from navigation (first table row or status line / collector start / Sentry
+  chunk `694.…js` requested), start reason from `data-collector-start`:
+  4x: `/teams` 1199 / 1258 / 1260 `drawn`; `/event/2026kylou` 751 / 785 / 788 `drawn`;
+  home 548 / 588 / 591 `drawn`. 6x: `/teams` 1053 / 1120 / 1126 `drawn`;
+  `/event/2026kylou` 1056 / 1115 / 1120 `drawn`; home 679 / 738 / 743 `drawn`.
+  The library was requested after the content each time; the home page starts on `drawn`.
+- 18:17 to 18:18 PT the trailing season, `/teams?year=2026` loaded twice in a fresh
+  context, three times over: the second load sends no request for
+  `team_years/2026.limit=100.metric=epa` (its hint `statbotics.current.v1:…` holds the
+  largest number: settled) and draws from the stored copy (`drawn`, the table shown); it
+  still reads `manifest.bin` and the full season file `team_years/2026.<hash>` (66 ms).
+  In one of the three pairs the second load drew nothing: no request at all, no table,
+  the collector started on `bound`; not seen again in the next two pairs.
+- 18:19 PT stale-index recovery: `manifest.bin` (no query) answered in the browser only
+  with the old index of the page-load investigation (cycle `2026-12-11T13:25:25Z`),
+  compressed; `/match/2026laman_sf9m1` read `v2/event/2026laman.c8367b82fdd3.bin` (404),
+  then `manifest.bin?fresh=…`, then `v2/event/2026laman.f64833db9e14.bin`, and drew
+  (`drawn`, no status line). The report, held in the browser and never sent: level
+  `warning`, `Page read through a stale index: event/2026laman recovered`, second line
+  `First step: find what served an index older than its files (index_age, index_from);
+  the visitor saw the data.`, tags `kind` `stale-index-recovered`, `subject`
+  `event/2026laman`, `page` `/match/2026laman_sf9m1`, `index_from` `network`,
+  `index_cycle` `2026-12-11T13:25:25.748406+00:00`, `index_age` `4 d 12 h`, `address`
+  `v2/event/2026laman.c8367b82fdd3.bin`, `fresh_address`
+  `v2/event/2026laman.f64833db9e14.bin`, `fresh_cycle` `2026-12-15T21:11:05.718834+00:00`,
+  fingerprint `["stale-index-recovered"]`, release `cbbd5dff…`.
+
+### 5. Match order
+
+- 18:06 PT `make health-check-live` (with a fresh `UV_CACHE_DIR`: the shared uv cache
+  failed to install `anyio`), seasons 2027 and 2026: `HEALTH NOTE invariant
+  playoff_team_without_alliance year=2026 events=2026aroz,2026nydix`, `MATCH ORDER 2026nydix
+  times_not_kept=2`, `HEALTH NOTE invariant match_order year=2026 events=2026nydix`,
+  `health: ok`. No failure recorded since the ship.
+
+### 6. Sentry
+
+- 18:32 PT `make sentry-recent MIN=45`: one issue since the ship, `Deploy failed at
+  check-prepared (release cbbd5dff48c3)`, statbotics-server, count 1 (17:58 PT). Nothing
+  else, from pages or server.
+- 18:32 PT `make sentry-usage`: statbotics-server 13, statbotics-pages 8, 21 of 5,000 in
+  the month from Mon 12-14.
+- 18:32 PT uptime monitor `statbotics failure check`: active, every check since the ship
+  `success` 200 (17:54 to 18:29 PT, 1.3 to 2.2 s). Cron monitor `location-tables`: active,
+  `ok`, last check-in 2026-12-15T11:30:48Z (Tue 12-15 03:30 PT), next Mon 12-21 06:17 PT.
+- The run lines' log stream also carries one line per proxied API request, `GET
+  https://api-statbotics.popcornpenguins.com/v3/…` (no `source`, no `part`; most likely the proxy Worker's log export, not confirmed),
+  enough to push every other line out of `make sentry-recent-logs`'s 100.
+
+### 7. check-prepared
+
+- Tue 12-15 18:25:08 PT `make check-prepared`, run once (25 minutes after the
+  coordinator's last run): exit 0 in 43 s, `check-prepared: ok (10350 files)`; also
+  `settled event 2027isde1: live address answers 404 then 404, second answer
+  cf-cache-status HIT`. The data address answered the whole burst this time.
