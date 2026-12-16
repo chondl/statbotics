@@ -7,6 +7,7 @@
 // freshness. The reader's place is looked up by the visit's one lookup (home/place.ts),
 // which keeps it for the visit. Erasable TypeScript; it imports only other import-free
 // modules, by their .ts path, and takes the browser's parts as arguments.
+import type { ContentStart } from "./contentDrawn";
 import type { Connection } from "./intent";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { savesData } from "./intent.ts";
@@ -36,8 +37,9 @@ export type IdleSetDeps = {
   currYear: number;
   // navigator.connection where the browser has it.
   connection: () => Connection;
-  // Runs fn once the first page's content is drawn and painted (ContentDrawn).
-  whenDrawn: (fn: () => void) => void;
+  // Runs fn once the first page's content is drawn and painted, or at the bound, telling it
+  // which (ContentDrawn).
+  whenDrawn: (fn: (start: ContentStart) => void) => void;
   // Runs fn at the browser's next idle moment with no page read in flight.
   whenQuiet: (fn: () => void) => void;
   // True once per visit (per tab): the first call marks the visit as having its idle set.
@@ -50,16 +52,20 @@ export type IdleSetDeps = {
   findPlace: () => Promise<unknown>;
 };
 
-// Starts the idle set once, when its time comes. None under save-data or a 2g connection.
+// Starts the idle set once, when its time comes. None under save-data or a 2g connection,
+// and none on a page load whose content never drew (the bound started its collector, R6.1):
+// such a page has nothing to head-start from. The visit is not marked, so a later page load
+// of the visit whose content draws starts it.
 export function startIdleSet(deps: IdleSetDeps): void {
-  deps.whenDrawn(() =>
+  deps.whenDrawn((start) => {
+    if (start !== "drawn") return;
     deps.whenQuiet(() => {
       if (savesData(deps.connection()) || !deps.takeVisit()) return;
       const files = idleSetFiles({ currYear: deps.currYear, followsTeam: deps.followsTeam() });
       for (const f of files) void deps.headStart(f);
       void deps.findPlace();
-    })
-  );
+    });
+  });
 }
 
 // The count of the page's reads in flight, and the idle moments that wait for none.

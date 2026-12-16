@@ -75,7 +75,9 @@ function idleWorld({ connection = null, follows = false } = {}) {
     places,
     visit,
     quiet,
-    draw: () => drawn && drawn(),
+    draw: () => drawn && drawn("drawn"),
+    // The collector's bound: the page's content never drew.
+    bound: () => drawn && drawn("bound"),
     idle: () => {
       const due = idles;
       idles = [];
@@ -108,6 +110,15 @@ test("it starts after content is drawn, at an idle moment with no page read in f
   again.idle();
   assert.deepEqual(again.asked, []);
   assert.deepEqual(again.places, []);
+});
+
+test("a page whose content never drew (the collector's bound started it): no idle set, and the visit is not marked", () => {
+  const w = idleWorld();
+  w.bound();
+  w.idle();
+  assert.deepEqual(w.asked, []);
+  assert.deepEqual(w.places, []);
+  assert.equal(w.visit.taken, false);
 });
 
 test("a reader who follows a team: each team's events too", () => {
