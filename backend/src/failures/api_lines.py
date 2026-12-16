@@ -98,13 +98,20 @@ STACK_FRAMES = 40
 # The loop refreshes its heartbeat every BEAT_S; the watchdog reads it every
 # WATCH_S; at most one stall pair is sent in STALL_GAP_S. Tests set BEAT_S.
 BEAT_S = 0.5
-WATCH_S = 1.0
+WATCH_S = 0.1
 STALL_GAP_S = 60.0
+# The watchdog keeps its own heartbeat: a step between two of its readings
+# longer than WATCH_S + WATCH_SLACK_S means the watchdog itself did not run
+# (the process frozen between requests, as Cloud Run freezes it, or starved),
+# so nothing in that step is evidence of a stalled loop. The loop is stalled
+# only for the time the watchdog ran on time and saw its heartbeat overdue
+# (``Watchdog.observe``, ``Latency.observed``).
+WATCH_SLACK_S = 0.1
 # Stalls kept for a slow line's ``loop_stall_s``: those of at least
-# STALL_KEEP_S, the latest STALLS_KEPT. A stall is the heartbeat late by
-# STALL_KEEP_S or more. A request first seen while the heartbeat is that late,
-# or within AFTER_STALL_S after the stall's end (the few loop turns in which
-# connections accepted during it are set up), is read after the stall.
+# STALL_KEEP_S, the latest STALLS_KEPT. A stall is the heartbeat overdue, while
+# the watchdog ran, by STALL_KEEP_S or more. A request first seen during such a
+# stall, or within AFTER_STALL_S after the stall's end (the few loop turns in
+# which connections accepted during it are set up), is read after the stall.
 STALL_KEEP_S = 0.1
 STALLS_KEPT = 128
 AFTER_STALL_S = 0.1
@@ -437,15 +444,21 @@ class Latency:
         self._lock = threading.Lock()
         self._interval: Optional[int] = None
         self._hists: Dict[Tuple[str, str], Histogram] = {}
-        # The stalls since the last interval closed (event loop, under _lock).
-        self._stalled_s = 0.0
-        self._stalls_n = 0
+        # The stalls not yet on a summary line, by the interval each ended in:
+        # interval -> [seconds, count] (event loop writes, under _lock).
+        self._stall_book: Dict[int, List[float]] = {}
         # When the loop was last seen running (a beat, or a request first seen
         # outside a stall), the start of a stall still under way, and the last
-        # stall that ended: (last seen before it, its end). Event loop only.
+        # stall that ended: (last seen before it, its end, its observed
+        # length). Event loop only.
         self._last_seen: Optional[float] = None
         self._stall_from: Optional[float] = None
-        self._after: Optional[Tuple[float, float]] = None
+        self._after: Optional[Tuple[float, float, float]] = None
+        # The watchdog's view of the loop (written by the watchdog thread as
+        # one tuple, read on the loop): the heartbeat it last saw, and the
+        # seconds after that beat was due during which the watchdog ran on
+        # time and the loop did not beat.
+        self.observed: Tuple[Optional[float], float] = (None, 0.0)
         # The slow lines' ceiling (sender thread only): UTC day, lines sent, held.
         self._slow_day = -1
         self._slow_sent = 0
@@ -462,22 +475,35 @@ class Latency:
 
     # The request path (event loop).
 
+    def held_s(self, beat: Optional[float]) -> float:
+        """The seconds the watchdog saw the loop held since the heartbeat
+        ``beat`` was due (0 when its view is of another beat)."""
+        seen, held = self.observed
+        return held if beat is not None and seen == beat else 0.0
+
     def seen_at(self, t: float) -> float:
         """The protocol first saw a request's bytes or connection at ``t`` (on
         the event loop): the upper bound of its unseen wait. While the
-        heartbeat is STALL_KEEP_S late, a stall is ending in this loop turn,
-        and whatever is first seen now may have waited from when the loop was
-        last seen running (frozen for the whole turn); likewise within
-        AFTER_STALL_S after a stall's end. Otherwise 0, and the loop is seen
-        running at ``t``."""
+        heartbeat is overdue and the watchdog saw the loop held for
+        STALL_KEEP_S or more, a stall is ending in this loop turn, and whatever
+        is first seen now may have waited from when the loop was last seen
+        running, but no longer than the watchdog saw it held; likewise within
+        AFTER_STALL_S after a stall's end. A heartbeat overdue with no such
+        observation is a process that was frozen or starved (between requests
+        Cloud Run gives it no CPU): nothing can have waited on the loop then,
+        and the request waited 0. Otherwise 0, and the loop is seen running at
+        ``t``."""
         if self.last_beat is None:
             return 0.0
         if t - self.last_beat >= BEAT_S + STALL_KEEP_S:
-            if self._stall_from is None:
-                self._stall_from = self.last_beat if self._last_seen is None else self._last_seen
-            return round(t - self._stall_from, 3)
-        if self._after is not None and t - self._after[1] <= AFTER_STALL_S:
-            return round(t - self._after[0], 3)
+            held = self.held_s(self.last_beat)
+            if held >= STALL_KEEP_S:
+                if self._stall_from is None:
+                    self._stall_from = self.last_beat if self._last_seen is None else self._last_seen
+                return round(min(t - self._stall_from, held), 3)
+        elif self._after is not None and t - self._after[1] <= AFTER_STALL_S:
+            before, end, held = self._after
+            return round(min(t - before, held + (t - end)), 3)
         self._last_seen = t
         return 0.0
 
@@ -523,8 +549,8 @@ class Latency:
         closed: Optional[Closed] = None
         with self._lock:
             if self._interval is not None and idx != self._interval and self._hists:
-                closed = (self._interval, self._hists, self._stalled_s, self._stalls_n)
-                self._hists, self._stalled_s, self._stalls_n = {}, 0.0, 0
+                closed = (self._interval, self._hists, *self._take_stalls(self._interval))
+                self._hists = {}
             self._interval = idx
             h = self._hists.get((fam, state))
             if h is None:
@@ -575,13 +601,15 @@ class Latency:
 
     def _stall_during(self, t0: float, end: float) -> float:
         """The longest time the event loop did not run within [t0, end],
-        counting a stall still unrecorded (the loop has not beaten since)."""
+        counting a stall still unrecorded (the loop has not beaten since), no
+        longer than the watchdog saw it held."""
         longest = 0.0
         for stopped, length in self._stalls:
             if stopped > t0 and stopped - length < end:
                 longest = max(longest, min(stopped, end) - max(stopped - length, t0))
         if self.last_beat is not None:
-            longest = max(longest, end - max(self.last_beat + BEAT_S, t0))
+            unrecorded = min(end - max(self.last_beat + BEAT_S, t0), self.held_s(self.last_beat))
+            longest = max(longest, unrecorded)
         return round(max(0.0, longest), 3)
 
     def take_open(self) -> Optional[Closed]:
@@ -589,9 +617,20 @@ class Latency:
         with self._lock:
             if self._interval is None or not self._hists:
                 return None
-            closed = (self._interval, self._hists, self._stalled_s, self._stalls_n)
-            self._hists, self._stalled_s, self._stalls_n = {}, 0.0, 0
+            closed = (self._interval, self._hists, *self._take_stalls(None))
+            self._hists = {}
             return closed
+
+    def _take_stalls(self, upto: Optional[int]) -> Tuple[float, int]:
+        """The booked stalls that ended in interval ``upto`` or before (every
+        one for None), removed from the book (under _lock): a stall that ended
+        after the interval's boundary waits for its own interval's lines."""
+        seconds, count = 0.0, 0
+        for idx in [i for i in self._stall_book if upto is None or i <= upto]:
+            s, n = self._stall_book.pop(idx)
+            seconds += s
+            count += int(n)
+        return seconds, count
 
     # The heartbeat (event loop).
 
@@ -609,18 +648,24 @@ class Latency:
         self.last_beat = None
 
     def _beat(self) -> None:
+        """The heartbeat. A beat later than due is a stall only for the time
+        the watchdog ran and saw it overdue (``observed``): a gap in which the
+        watchdog did not run either is the process frozen or starved, not the
+        loop held, and is not counted."""
         now = _mono()
         if self.last_beat is not None:
-            gap = now - self.last_beat - BEAT_S
-            if gap >= STALL_KEEP_S:
-                self._stalls.append((now, gap))
+            held = min(now - self.last_beat - BEAT_S, self.held_s(self.last_beat))
+            if held >= STALL_KEEP_S:
+                self._stalls.append((now, held))
                 before = self._stall_from
                 if before is None:
                     before = self.last_beat if self._last_seen is None else self._last_seen
-                self._after = (before, now)
+                self._after = (before, now, held)
+                idx = int(_wall() // self.conf.summary_s)
                 with self._lock:
-                    self._stalled_s += gap
-                    self._stalls_n += 1
+                    book = self._stall_book.setdefault(idx, [0.0, 0])
+                    book[0] += held
+                    book[1] += 1
         self._stall_from = None
         self._last_seen = now
         self.last_beat = now
@@ -736,18 +781,23 @@ class _Stall:
     since: float
     sent: bool
     id: str
+    held: float
 
 
 class Watchdog:
-    """A thread that reads the event loop's heartbeat every WATCH_S and
-    reports a stall: ``stall-start`` once the loop has not run for
-    ``API_STALL_S`` while requests are in flight, with the loop thread's
-    stack, sent and flushed at once (it survives a worker killed at the end);
-    ``stall-end`` when the loop runs again. It only reads: the heartbeat, the
-    in-flight count, the open runs and the thread's frames. At most one pair
-    in STALL_GAP_S (later ones are counted in the next start line's
-    ``stalls_folded``) and ``API_STALLS_PER_DAY`` pairs a UTC day (past it,
-    counted in ``stall_pairs_held``)."""
+    """A thread that reads the event loop's heartbeat every WATCH_S, keeps
+    its own heartbeat (the time of its previous reading), and reports a
+    stall: ``stall-start`` once it has seen the loop held for ``API_STALL_S``
+    while requests are in flight, with the loop thread's stack, sent and
+    flushed at once (it survives a worker killed at the end); ``stall-end``
+    when the loop runs again. The loop is held only for the time the watchdog
+    itself ran on time and saw the heartbeat overdue (``observe``): a process
+    frozen between requests, or starved, stops both threads, and that time is
+    no stall. It only reads: the heartbeat, the in-flight count, the open
+    runs and the thread's frames. At most one pair in STALL_GAP_S (later ones
+    are counted in the next start line's ``stalls_folded``) and
+    ``API_STALLS_PER_DAY`` pairs a UTC day (past it, counted in
+    ``stall_pairs_held``)."""
 
     def __init__(self, latency: Latency) -> None:
         self.lat = latency
@@ -757,17 +807,49 @@ class Watchdog:
         self._day = -1
         self._pairs = 0
         self._last_pair: Optional[float] = None
+        self._previous: Optional[float] = None
         self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
 
     def start(self) -> None:
         if self._thread is None:
-            self._thread = threading.Thread(target=self._run, name="api-stall-watchdog", daemon=True)
+            self._stop = threading.Event()
+            self._thread = threading.Thread(target=self._run, args=(self._stop,), name="api-stall-watchdog",
+                                            daemon=True)
             self._thread.start()
 
-    def _run(self) -> None:
-        while True:
-            time.sleep(WATCH_S)
+    def stop(self) -> None:
+        """Stop the thread after its current reading (tests; a new process
+        starts its own)."""
+        if self._thread is not None:
+            self._stop.set()
+            self._thread = None
+
+    def _run(self, stop: threading.Event) -> None:
+        while not stop.wait(WATCH_S):
             _safely(self.check)
+
+    def observe(self, now: float) -> None:
+        """One reading at ``now``: if the watchdog's previous reading was on
+        time (within WATCH_S + WATCH_SLACK_S), the process ran through the
+        step, so the part of it after the heartbeat was due, with no beat, is
+        time the loop was held; a late step is time the watchdog did not run
+        either (frozen or starved) and adds nothing. Published as one tuple,
+        ``Latency.observed``, for the loop to read."""
+        lat = self.lat
+        beat = lat.last_beat
+        previous, self._previous = self._previous, now
+        if beat is None:
+            lat.observed = (None, 0.0)
+            return
+        seen, held = lat.observed
+        if seen != beat:
+            held = 0.0
+        if previous is not None and now - previous <= WATCH_S + WATCH_SLACK_S:
+            overdue_from = max(previous, beat + BEAT_S)
+            if now > overdue_from:
+                held += now - overdue_from
+        lat.observed = (beat, held)
 
     def _allowed(self, now: float) -> bool:
         day = int(_wall() // 86400)
@@ -785,20 +867,23 @@ class Watchdog:
 
     def check(self) -> None:
         lat = self.lat
+        now = _mono()
+        self.observe(now)
         beat = lat.last_beat
         if beat is None or lat.loop_thread is None:
             return
-        now = _mono()
         if self.stall is None:
-            age = now - beat
+            age = lat.held_s(beat)
             if age > lat.conf.stall_s and lat.in_flight > 0:
                 self._begin(beat, age, now)
         elif beat > self.stall.since:
             self._end(beat)
+        else:
+            self.stall.held = lat.held_s(beat)
 
     def _begin(self, beat: float, age: float, now: float) -> None:
         sent = self._allowed(now)
-        self.stall = _Stall(since=beat, sent=sent, id=secrets.token_hex(4))
+        self.stall = _Stall(since=beat, sent=sent, id=secrets.token_hex(4), held=age)
         if not sent:
             return
         lat = self.lat
@@ -825,7 +910,8 @@ class Watchdog:
         stall, self.stall = self.stall, None
         if stall is None or not stall.sent:
             return
-        seconds = beat - stall.since
+        # What the watchdog saw of it: the time it ran and the loop did not.
+        seconds = stall.held
         in_flight = self.lat.in_flight
         attrs = {
             "event": "stall-end",
@@ -859,6 +945,7 @@ serving.HOOK = _Hook()
 def reset_for_tests(conf: Optional[Conf] = None) -> Latency:
     global LATENCY
     LATENCY.stop_beat()
+    LATENCY.watchdog.stop()
     LATENCY = Latency(conf or Conf.read())
     return LATENCY
 

@@ -32,19 +32,40 @@ Pacific.
   is handed the request's bytes: gunicorn runs the worker class `src.serving.Worker`, uvicorn's
   with a protocol that stamps each read, so the time a request then waits in the event loop's
   queue behind the requests before it (the 24-page burst) is inside the duration.
-- A **stall** is the event loop not running: its heartbeat (below), due every half second, late
-  by 0.1 s or more. While the loop is held, a request's bytes wait unread in the kernel, and how
-  long each waited is not visible to the process. What is known is when the loop was last seen
-  running (its last heartbeat, or the last request it read) and when it ran again. A request
-  **read after a stall** is one the protocol first sees while the heartbeat is late, or within
-  0.1 s after the stall ended (the few loop turns in which a connection accepted during the stall
-  is set up; such a request is timed from its connection's set-up). It may have waited any part
-  of the stall, from nothing to all of it, so its line records the upper bound: `waited_s`, the
-  time from when the loop was last seen running to when the request was first seen, and a
-  duration that includes it (`timed_from: stall`). The bound errs long: a request that arrived
-  late in the stall, or within the 0.1 s after it, is counted as having waited the whole stall.
-  Where no stamp exists (the test client) the clock starts when the middleware first sees the
-  request (`timed_from: app`).
+- A **stall** is the event loop held while the process runs: its heartbeat (below), due every
+  half second, overdue by 0.1 s or more **while the watchdog thread was running on time**. The
+  watchdog reads the heartbeat every 0.1 s and keeps its own heartbeat, the time of its previous
+  reading. A step between two readings no longer than 0.2 s means the process ran through it,
+  so the part of that step after the loop's beat was due, with no beat, is time the loop was
+  held; a longer step means the watchdog did not run either, and nothing in it counts. The
+  stall's length is the time the watchdog saw the loop held, never the bare gap between beats.
+  This matters because of how production runs: Cloud Run gives the process CPU only while a
+  request is in flight, so between requests the whole process is frozen, the loop and the
+  watchdog alike, and the first request after an idle stretch finds a heartbeat minutes old.
+  That gap is no stall, and that request waited nothing. While the loop is held, a request's
+  bytes wait unread in the kernel, and how long each waited is not visible to the process. What
+  is known is when the loop was last seen running (its last heartbeat, or the last request it
+  read), when it ran again, and how long the watchdog saw it held. A request **read after a
+  stall** is one the protocol first sees during a stall, or within 0.1 s after the stall ended
+  (the few loop turns in which a connection accepted during the stall is set up; such a request
+  is timed from its connection's set-up). It may have waited any part of the stall, from nothing
+  to all of it, so its line records the upper bound: `waited_s`, the time from when the loop was
+  last seen running to when the request was first seen, but no more than the time the watchdog
+  saw the loop held (plus, after the stall's end, the turns since it), and a duration that
+  includes it (`timed_from: stall`). The bound errs long: a request that arrived late in the
+  stall, or within the 0.1 s after it, is counted as having waited the whole stall. Where no
+  stamp exists (the test client) the clock starts when the middleware first sees the request
+  (`timed_from: app`).
+- **What stall detection can and cannot tell.** It tells a loop held by its own work (a
+  synchronous read, a pipeline step on the loop, a slow request's Python code, which still lets
+  the watchdog run between the interpreter's thread switches) from a process that was frozen
+  (Cloud Run between requests, a `SIGSTOP`) or starved of CPU (both threads running rarely). It
+  cannot see: a stall while the watchdog itself cannot run, such as a call that holds Python's
+  interpreter lock without releasing it, or a freeze during a stall (that part is not counted,
+  so such a stall is under-counted, never over-counted); the last moments of a stall between
+  the watchdog's last reading and the loop's first beat (at most 0.1 s, so a stall's figure can
+  be short by that much); and anything while no request is in flight, because under Cloud Run's
+  request-only CPU the watchdog observes only while some request is being handled.
 - **What the duration leaves out**: time before the request reaches the process (Cloud Run's
   front end, the network, an instance not yet listening), and a request the process never
   answers (a killed worker's queue). Cloud Run's request log remains the measure of what the
@@ -149,7 +170,7 @@ measured as instance × family × state with a request in a five-minute interval
 | `p50_s`, `p90_s`, `p99_s` | Percentiles of the duration, from the histogram |
 | `max_s` | The longest duration, exact |
 | `read_after_stall`, `waited_max_s` | This line's requests read after a stall (their durations are upper bounds), and the longest `waited_s` among them |
-| `stalled_s`, `stalls` | The instance's stalls that ended in the interval: the heartbeat's delays of 0.1 s or more, summed, and how many; the same on each of the interval's lines (not to be summed across families) |
+| `stalled_s`, `stalls` | The instance's stalls that ended in the interval (each booked to the interval its end falls in, by the wall clock): the time the watchdog saw the loop held, for each stall of 0.1 s or more, summed, and how many; the same on each of the interval's lines (not to be summed across families) |
 | `b_0_05`, `b_0_1`, `b_0_25`, `b_0_5`, `b_1`, `b_2`, `b_5`, `b_10`, `b_30`, `b_60`, `b_300`, `b_inf` | The histogram: requests with a duration up to 0.05 s, up to 0.1 s, … up to 300 s, and over |
 | `instance`, `revision`, `release` | As on the slow-request line |
 | `slow_lines_held`, `stall_pairs_held`, `sentry_drops` | Slow-request lines and stall pairs this process held back by their daily ceilings so far this UTC day, and the lines and reports it lost (`sentry.DROPS`) |
@@ -194,12 +215,13 @@ sent, still says what happened.
 All API work runs on one thread of one process (the report explains why). When that thread
 cannot run, every request waits unread; the requests read after it carry the stall as their
 wait's upper bound (Terms), and the stall lines say when and where the thread was held. A
-**watchdog** thread in the process checks, every second, a timestamp that the serving thread's
-event loop refreshes every half second.
+**watchdog** thread in the process checks, every 0.1 s, a timestamp that the serving thread's
+event loop refreshes every half second, and keeps its own heartbeat (Terms, "stall").
 
-- When the timestamp is older than `API_STALL_S` (default `5` seconds) while requests are in
-  flight, the watchdog sends one Sentry log line, level `warning`, event `stall-start`, with
-  `stall` (an id the end line repeats), `stall_s` (the stall's age), `in_flight`,
+- When the watchdog has seen the loop held for more than `API_STALL_S` (default `5` seconds)
+  while requests are in flight, it sends one Sentry log line, level `warning`, event
+  `stall-start`, with `stall` (an id the end line repeats), `stall_s` (how long it has seen the
+  loop held), `in_flight`,
   `pipeline_open`, `pipeline_run`, `pipeline_open_s`, the instance attributes, and **the serving
   thread's current stack** (`stack`, from `sys._current_frames()`, innermost frame first, at most
   40 frames, file and line and function only, no variables, scrubbed; `frames` counts them), then
@@ -207,7 +229,7 @@ event loop refreshes every half second.
   Message: `Server stalled: its request thread has not run for 6 s while job-blob-collection was
   running (3 in flight)`.
 - When the loop runs again, the watchdog sends `stall-end` with `stall`, `stall_s` (the time
-  between the last heartbeat before the stall and the first after it), the requests in flight
+  the watchdog saw the loop held, up to its last reading before the loop beat), the requests in flight
   then (`in_flight`) and the same instance attributes: `Server stall ended: its request thread did
   not run for 14 min (31 in flight)`.
 - At most one stall pair per 60 s; further stalls in that minute are counted in the next start
@@ -225,9 +247,12 @@ request for 14 minutes, then gunicorn killed it; the server's own durations woul
 because the waiting requests were never read before the kill. The stack names the call the thread
 was in, which no log today shows.
 
-The watchdog gets CPU only while a request is in flight, which is exactly when a stall matters.
-If the stall is a thread holding Python's interpreter lock without releasing it, the watchdog
-runs late too, and the `stall-start` line arrives when it can, with the stall's age.
+The watchdog gets CPU only while a request is in flight, which is exactly when a stall matters,
+and it observes only then: an idle stretch, in which Cloud Run freezes the whole process, is a
+late step of the watchdog's own heartbeat and counts as nothing. If the stall is a thread
+holding Python's interpreter lock without releasing it, the watchdog cannot run either, so that
+time is indistinguishable from a frozen process and is not counted; such a stall is heard only
+through Cloud Run's request log and the long durations of the requests already in flight.
 
 ## The leading indicator `api-slow`
 
@@ -406,6 +431,11 @@ sections above describe what was built.
   `read_after_stall` and `waited_max_s`; the approved text left that time to the stall lines
   alone, so a run-open interval's figures would have stood far under Cloud Run's.
 - **`in_flight` counts from the protocol's read**, not from when the app starts the request.
+- **A stall is the loop held while the watchdog runs** (Terms): the watchdog reads every 0.1 s,
+  not every second, keeps its own heartbeat, and a stall's length, a request's `waited_s`, a
+  summary's `stalled_s` and the stall lines' `stall_s` are the time it saw the loop held, so a
+  process frozen between requests or starved is never a stall; the approved text counted any
+  late heartbeat. A stall is booked to the summary interval it ended in.
 - **Caller-sent values are cut in bytes** (path 200, user agent 80, `CF-Worker` 40) and the
   method is from a fixed list; the approved text cut only the path and user agent, in
   characters.

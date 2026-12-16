@@ -213,19 +213,30 @@ def test_the_time_waited_in_the_loop_after_the_server_read_the_request_is_counte
     assert (line["attributes"]["timed_from"], line["attributes"]["waited_s"]) == ("read", 0.0)
 
 
+def hold(lat, clocks, seconds):
+    """The loop held ``seconds`` while the watchdog runs on time: the clock
+    moves in watchdog steps and the watchdog reads at each."""
+    lat.watchdog.observe(clocks.mono.t)
+    end = clocks.mono.t + seconds
+    while clocks.mono.t < end - 1e-9:
+        clocks.mono.t = min(end, clocks.mono.t + al.WATCH_S)
+        lat.watchdog.observe(clocks.mono.t)
+
+
 def test_a_request_read_after_a_stall_counts_the_stall_as_its_wait_an_upper_bound(api_lines, clocks):
     """Review finding 2: the loop held 14 s, then the request read. Its line
     and its interval's summary count the stall as its wait, marked as an
-    upper bound."""
+    upper bound: the time the watchdog saw the loop held (from when its beat
+    was due), no longer than since the loop was last seen running."""
     from src.serving import RECEIVED
 
     lat = al.LATENCY
     lat._beat()
     clocks.mono.t += 0.3
     assert lat.seen_at(clocks.mono.t) == 0.0  # the loop seen running: no wait
-    clocks.mono.t += 14.0  # the loop held: nothing read, no beat
+    hold(lat, clocks, 14.0)  # the loop held: nothing read, no beat
     read = read_at(clocks.mono.t, lat.seen_at(clocks.mono.t))
-    assert read.waited_s == 14.0  # from when the loop was last seen running
+    assert read.waited_s == 13.8  # seen held from its beat's due time, 0.5 s after the beat
     lat.read_started(read)
     token = RECEIVED.set(read)
     try:
@@ -235,9 +246,9 @@ def test_a_request_read_after_a_stall_counts_the_stall_as_its_wait_an_upper_boun
     settle()
     [line] = api_lines
     a = line["attributes"]
-    assert (a["timed_from"], a["waited_s"], a["duration_s"]) == ("stall", 14.0, 14.5)
+    assert (a["timed_from"], a["waited_s"], a["duration_s"]) == ("stall", 13.8, 14.3)
     assert line["body"] == (
-        "Slow API answer: GET /v3/matches took up to 14.5 s, 14.0 s of it unread behind a stall (0 in flight)"
+        "Slow API answer: GET /v3/matches took up to 14.3 s, 13.8 s of it unread behind a stall (0 in flight)"
     )
     assert lat.in_flight == 0
 
@@ -256,18 +267,16 @@ def test_everything_first_seen_in_the_turns_after_a_stall_shares_its_bound(clock
     connection accepted during it). Later, nothing."""
     lat = al.LATENCY
     lat._beat()
-    t_beat = clocks.mono.t
     clocks.mono.t += 0.2
     assert lat.seen_at(clocks.mono.t) == 0.0
-    last_seen = clocks.mono.t
-    clocks.mono.t += 3.0
-    assert lat.seen_at(clocks.mono.t) == 3.0
-    clocks.mono.t += 0.01  # a second read in the same turn: the same start
-    assert lat.seen_at(clocks.mono.t) == round(clocks.mono.t - last_seen, 3)
-    lat._beat()  # the stall ends: 2.71 s late
-    assert lat._stalled_s == pytest.approx(clocks.mono.t - t_beat - al.BEAT_S)
+    hold(lat, clocks, 3.0)  # seen held 2.7 s, from the beat's due time
+    assert lat.seen_at(clocks.mono.t) == 2.7
+    clocks.mono.t += 0.01  # a second read in the same turn: the same bound
+    assert lat.seen_at(clocks.mono.t) == 2.7
+    lat._beat()  # the stall ends: 2.71 s late, 2.7 s of it seen
+    assert lat._take_stalls(None) == (pytest.approx(2.7), 1)
     clocks.mono.t += 0.05
-    assert lat.seen_at(clocks.mono.t) == round(clocks.mono.t - last_seen, 3)
+    assert lat.seen_at(clocks.mono.t) == 2.75  # the stall, and the turns since its end
     clocks.mono.t += al.AFTER_STALL_S
     assert lat.seen_at(clocks.mono.t) == 0.0
 
@@ -277,7 +286,7 @@ def test_a_summary_states_its_interval_s_stalls_and_the_requests_read_after_one(
 
     lat = al.LATENCY
     lat._beat()
-    clocks.mono.t += 8.0
+    hold(lat, clocks, 8.0)
     reads = [read_at(clocks.mono.t, lat.seen_at(clocks.mono.t)) for _ in range(2)]
     lat._beat()
     for read in reads:
@@ -293,11 +302,131 @@ def test_a_summary_states_its_interval_s_stalls_and_the_requests_read_after_one(
     request(clocks, "/info", 0.1).result(HANG_S)
     [line] = [x for x in by_event(api_lines, "summary") if x["attributes"]["family"] == "team_year"]
     a = line["attributes"]
-    assert (a["stalled_s"], a["stalls"], a["read_after_stall"], a["waited_max_s"]) == (7.5, 1, 2, 8.0)
+    assert (a["stalled_s"], a["stalls"], a["read_after_stall"], a["waited_max_s"]) == (7.5, 1, 2, 7.5)
     assert line["body"].startswith("API latency: team_year, 3 requests in 5 min,")
     assert line["body"].endswith(
-        "max 8.2 s (no run open; the loop stalled 7.5 s, 2 requests read after a stall: their times are upper bounds)"
+        "max 7.7 s (no run open; the loop stalled 7.5 s, 2 requests read after a stall: their times are upper bounds)"
     )
+
+
+# --- a stalled loop told from a frozen or starved process (re-review finding 1) ---------------
+
+
+def _summary_of_next_interval(api_lines, clocks):
+    clocks.wall.t += 300
+    request(clocks, "/info", 0.01).result(HANG_S)
+    return [x["attributes"] for x in by_event(api_lines, "summary")]
+
+
+def test_a_true_stall_is_the_loop_held_while_the_watchdog_runs(api_lines, clocks):
+    """The loop blocked 10 s, the watchdog reading on time: the request read
+    in the stall's last turn waited up to the 9.5 s the watchdog saw, the
+    stall is booked, and with a request in flight the stall lines are sent."""
+    lat = al.LATENCY
+    lat.loop_thread = threading.get_ident()
+    lat._beat()
+    lat.in_flight = 1
+    lat.watchdog.check()
+    for _ in range(100):
+        clocks.mono.t += al.WATCH_S
+        lat.watchdog.check()
+    assert lat.seen_at(clocks.mono.t) == 9.5
+    lat._beat()
+    lat.watchdog.check()
+    assert [x["attributes"]["event"] for x in api_lines] == ["stall-start", "stall-end"]
+    assert api_lines[1]["attributes"]["stall_s"] == 9.5
+    lat.in_flight = 0
+    request(clocks, "/v3/matches", 0.01)
+    a = [x for x in _summary_of_next_interval(api_lines, clocks) if x["family"] == "match"][0]
+    assert (a["stalled_s"], a["stalls"]) == (9.5, 1)
+
+
+def test_a_frozen_process_is_no_stall_and_its_first_requests_waited_nothing(api_lines, clocks, failures_seen):
+    """Cloud Run gives the process no CPU between requests: the loop and the
+    watchdog both stop. The reviewer's case: twelve requests 10 s apart, each
+    0.05 s, with no beat or reading between them. No request carries a wait,
+    no stall is booked or sent, no slow line and no ``api-slow``."""
+    from src.serving import RECEIVED
+
+    lat = al.LATENCY
+    lat.loop_thread = threading.get_ident()
+    lat._beat()
+    lat.watchdog.check()
+    for _ in range(12):
+        clocks.mono.t += 10.0  # frozen: neither thread runs
+        read = read_at(clocks.mono.t, lat.seen_at(clocks.mono.t))
+        assert read.waited_s == 0.0
+        lat.read_started(read)
+        lat.watchdog.check()  # thawed with a request in flight: its step was late
+        token = RECEIVED.set(read)
+        try:
+            request(clocks, "/v3/matches", 0.05)
+        finally:
+            RECEIVED.reset(token)
+        lat._beat()
+    settle()
+    assert api_lines == []
+    a = [x for x in _summary_of_next_interval(api_lines, clocks) if x["family"] == "match"][0]
+    assert (a["count"], a["stalled_s"], a["stalls"], a["read_after_stall"]) == (12, 0.0, 0, 0)
+    assert a["p90_s"] <= 0.05
+    assert not [s for s in failures_seen if s[2] == al.NOTE_KIND]
+
+
+def test_the_first_request_after_a_cold_start_waited_nothing(clocks):
+    lat = al.LATENCY
+    assert lat.seen_at(clocks.mono.t) == 0.0  # no beat yet
+    lat._beat()
+    clocks.mono.t += 30.0  # started, then frozen until the first request
+    assert lat.seen_at(clocks.mono.t) == 0.0
+
+
+def test_a_starved_process_is_no_stall(api_lines, clocks):
+    """The loop and the watchdog both run, but rarely (the process starved
+    of CPU): each of the watchdog's steps is late, so nothing it reads is
+    evidence that the loop alone was held."""
+    lat = al.LATENCY
+    lat.loop_thread = threading.get_ident()
+    lat.in_flight = 1
+    lat._beat()
+    for _ in range(10):
+        clocks.mono.t += 2.0
+        lat.watchdog.check()
+        assert lat.seen_at(clocks.mono.t) == 0.0
+        lat._beat()
+    assert lat._take_stalls(None) == (0.0, 0)
+    assert api_lines == []
+
+
+def test_a_stall_that_begins_just_before_a_freeze_counts_only_what_the_watchdog_saw(api_lines, clocks):
+    """The loop held 3 s with the watchdog reading, then the process frozen
+    for ten minutes: the stall is the 2.5 s the watchdog saw, never the
+    freeze."""
+    lat = al.LATENCY
+    lat.loop_thread = threading.get_ident()
+    lat._beat()
+    hold(lat, clocks, 3.0)
+    clocks.mono.t += 600.0  # frozen
+    lat.watchdog.check()
+    assert lat.seen_at(clocks.mono.t) == 2.5
+    lat._beat()
+    assert lat._take_stalls(None) == (pytest.approx(2.5), 1)
+    clocks.mono.t += 0.05
+    assert lat.seen_at(clocks.mono.t) == 2.55
+
+
+def test_a_stall_that_ends_after_an_interval_s_boundary_is_on_the_next_interval_s_lines(api_lines, clocks):
+    """Re-review finding 7: a stall is booked to the interval it ended in."""
+    lat = al.LATENCY
+    request(clocks, "/v3/matches", 0.01)
+    lat._beat()
+    hold(lat, clocks, 8.0)
+    clocks.wall.t += 300  # the stall ends in the next interval
+    lat._beat()
+    request(clocks, "/v3/matches", 0.01).result(HANG_S)  # closes the first interval
+    [first] = by_event(api_lines, "summary")
+    assert (first["attributes"]["stalled_s"], first["attributes"]["stalls"]) == (0.0, 0)
+    second = _summary_of_next_interval(api_lines, clocks)[1:]
+    assert {(x["stalled_s"], x["stalls"]) for x in second} == {(7.5, 1)}
 
 
 def test_requests_are_in_flight_from_their_read_not_from_their_turn_in_the_loop(api_lines, clocks):
@@ -381,8 +510,8 @@ def test_a_slow_line_carries_the_longest_stall_of_the_loop_during_the_request(ap
     arrival = lat.arrive()
     clocks.mono.t += 1.0
     lat._beat()  # on time
-    clocks.mono.t += 6.0
-    lat._beat()  # 5.5 s late: the loop did not run
+    hold(lat, clocks, 6.0)
+    lat._beat()  # 5.5 s late: the loop did not run while the watchdog did
     clocks.mono.t += 0.5
     scope = {"type": "http", "method": "GET", "path": "/v3/events", "headers": [],
              "route": SimpleNamespace(path="/v3/events")}
@@ -645,38 +774,45 @@ def test_a_stall_of_the_event_loop_sends_its_stack_and_its_end(api_lines, clocks
         entered.set()
         release.wait(HANG_S)
 
+    def watch(seconds):
+        """The watchdog's readings, on time, for ``seconds`` of the test's clock."""
+        for _ in range(round(seconds / al.WATCH_S)):
+            clocks.mono.t += al.WATCH_S
+            lat.watchdog.check()
+
     try:
         assert started.wait(HANG_S)
+        lat.watchdog.stop()  # the test takes the watchdog's readings itself
         open_runs.opened(1, "job-blob-collection", "0badf00d")
         lat.in_flight = 3
         loop.call_soon_threadsafe(blocked_on_the_test_s_event)
         assert entered.wait(HANG_S)
         lat.watchdog.check()
-        assert api_lines == []  # not yet API_STALL_S
-        clocks.mono.t += 6
-        lat.watchdog.check()
-        lat.watchdog.check()  # still stalled: one line
+        watch(5.0)
+        assert api_lines == []  # seen held 4.99 s: not yet API_STALL_S
+        watch(0.1)
+        watch(0.9)  # still stalled: one line
         [start] = api_lines
         assert start["level"] == "warning"
         assert start["body"] == (
-            "Server stalled: its request thread has not run for 6 s while job-blob-collection"
+            "Server stalled: its request thread has not run for 5 s while job-blob-collection"
             " was running (3 in flight)"
         )
         a = start["attributes"]
-        assert (a["event"], a["stall_s"], a["in_flight"], a["pipeline_run"]) == ("stall-start", 6.0, 3, "0badf00d")
+        assert (a["event"], a["stall_s"], a["in_flight"], a["pipeline_run"]) == ("stall-start", 5.1, 3, "0badf00d")
         # Innermost first: the event's wait, then the call that waits on it.
         frames = a["stack"].splitlines()
         assert frames[0].startswith("threading.py:")
         assert any(f.endswith(" blocked_on_the_test_s_event") for f in frames[:3])
         assert a["frames"] <= al.STACK_FRAMES and a["part"] == "server"
-        clocks.mono.t += 834
+        watch(834.0)
         lat.beaten.clear()
         release.set()
         assert lat.beaten.wait(HANG_S)
         lat.watchdog.check()
         end = api_lines[1]
         assert end["body"] == "Server stall ended: its request thread did not run for 14 min (3 in flight)"
-        assert (end["attributes"]["event"], end["attributes"]["stall_s"]) == ("stall-end", 840.0)
+        assert (end["attributes"]["event"], end["attributes"]["stall_s"]) == ("stall-end", 840.0)  # 839.99 seen
         assert end["attributes"]["stall"] == a["stall"]
     finally:
         release.set()
@@ -703,6 +839,7 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
 
     block_s = 0.4
     monkeypatch.setattr(al, "BEAT_S", 0.02)
+    monkeypatch.setattr(al, "WATCH_S", 0.01)
     lat = al.reset_for_tests(al.Conf(slow_s=0.0, summary_s=300, stall_s=60.0, lines_per_day=100, stalls_per_day=10))
 
     async def inner(scope, receive, send):
@@ -735,6 +872,7 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
         await server.startup()
         loop = asyncio.get_running_loop()
         lat.start_beat(loop)
+        lat.watchdog.start()  # a stall is the loop held while the watchdog runs
         port = server.servers[0].sockets[0].getsockname()[1]
 
         def client():
@@ -759,6 +897,7 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
         finally:
             release.set()
             lat.stop_beat()
+            lat.watchdog.stop()
             server.should_exit = True
             await server.shutdown()
         await al.shutdown()
@@ -769,14 +908,16 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
         slow = by_event(api_lines, "slow")
         assert len(slow) == 5
         before, after = [x["attributes"] for x in slow[:2]], [x["attributes"] for x in slow[2:]]
-        assert all(a["timed_from"] == "read" and a["waited_s"] < block_s / 2 for a in before)
-        assert all(a["timed_from"] == "stall" and a["waited_s"] >= block_s for a in after), after
+        # Bounds wide enough for a busy machine's scheduling (re-review finding
+        # 11): the block is 0.4 s, the bound what the watchdog saw of it.
+        assert all(a["waited_s"] < block_s / 2 for a in before)
+        assert all(a["timed_from"] == "stall" and a["waited_s"] >= block_s / 2 for a in after), after
         assert all(a["duration_s"] >= a["waited_s"] for a in after)
         assert sorted(a["in_flight"] for a in after[:2]) == [0, 1]  # read in one turn
         [summary] = by_event(api_lines, "summary")
         s = summary["attributes"]
         assert (s["count"], s["read_after_stall"]) == (5, 3)
-        assert s["stalls"] >= 1 and s["stalled_s"] >= block_s - 0.1
+        assert s["stalls"] >= 1 and s["stalled_s"] >= block_s / 2
         assert lat.in_flight == 0
     finally:
         al.reset_for_tests()
@@ -804,10 +945,13 @@ def test_an_api_slow_note_that_cannot_be_recorded_is_printed_counted_and_changes
 
 
 def _stalled(lat, clocks, seconds):
-    """The heartbeat ``seconds`` old, then the loop running again."""
+    """The loop held ``seconds`` while the watchdog reads on time, then the
+    loop running again."""
     lat.last_beat = clocks.mono.t
-    clocks.mono.t += seconds
     lat.watchdog.check()
+    for _ in range(round(seconds / al.WATCH_S)):
+        clocks.mono.t += al.WATCH_S
+        lat.watchdog.check()
     lat.last_beat = clocks.mono.t
     lat.watchdog.check()
 

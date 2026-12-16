@@ -771,11 +771,21 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   its bytes (`src/serving.py`: gunicorn runs `-k src.serving.Worker`, whose
   protocol puts a `serving.Read` in the context variable `RECEIVED` and counts
   the request in flight from then, through `serving.HOOK`, which `api_lines`
-  installs) to its answer's last byte. A request first seen while the loop's
-  heartbeat is 0.1 s late, or within `AFTER_STALL_S` after such a stall, was
-  read after a stall: it carries the time since the loop was last seen
-  running as `waited_s`, an upper bound, inside its duration (`timed_from:
-  stall`); summary lines carry `stalled_s`, `stalls`, `read_after_stall`. It
+  installs) to its answer's last byte. A **stall** is the loop's heartbeat
+  overdue by 0.1 s or more while the watchdog thread ran on time: the watchdog
+  reads every `WATCH_S` (0.1 s) and keeps its own heartbeat, and a step of
+  its own longer than `WATCH_S + WATCH_SLACK_S` (the process frozen between
+  requests, as Cloud Run freezes it, or starved) adds nothing
+  (`Watchdog.observe`, published as `Latency.observed`). So the first request
+  after an idle stretch or a cold start carries no wait. A request first seen
+  during a stall, or within `AFTER_STALL_S` after one, was read after a
+  stall: it carries the time since the loop was last seen running, at most
+  the time the watchdog saw it held, as `waited_s`, an upper bound, inside its
+  duration (`timed_from: stall`); summary lines carry `stalled_s`, `stalls`
+  (each stall booked to the interval it ended in), `read_after_stall`. A
+  call that holds the interpreter lock stops the watchdog too and is not
+  seen as a stall. Tests move the clocks in watchdog steps (`hold` in
+  `tests/test_api_lines.py`). It
   counts each request into a fixed histogram per route family and state
   (a run open in the process when it arrived, from `src/failures/open_runs.py`,
   which `failures.run` writes). A request of `API_SLOW_S` (1 s) or more sends a
@@ -785,7 +795,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   to the sender thread and waits for them at most `RUN_FLUSH_S`, after its
   answer, without holding the loop; a clean shutdown sends the open interval.
   The event loop beats every 0.5 s (`main.py`'s startup event); a watchdog thread
-  sends `stall-start` with the loop thread's stack when the loop has not beaten
+  sends `stall-start` with the loop thread's stack when it has seen the loop held
   for `API_STALL_S` (5 s) with requests in flight, and `stall-end` when it beats
   again (one pair a minute, `API_STALLS_PER_DAY` = 100 a day). An interval whose
   public API 90th percentile is over 5 s with at least 10 requests records the
