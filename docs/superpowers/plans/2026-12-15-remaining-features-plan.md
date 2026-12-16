@@ -99,8 +99,8 @@ there, from an answer recorded from the real service. Nothing else outside is to
 ## Open items
 
 The work shipped on Tue 2026-12-15 in five deploys (releases 016b9624, 6a003686, 8261327c,
-X
-files). What is left:
+44c4fe33, 52c59dec), with two fills run between them: the record files and the past
+seasons' Events files. What is left:
 
 - **Delete `noteworthy_matches/{year}`** (R4.3), in one change: the pipeline stops
   writing it (`src/site/noteworthy.py` and its uploads), its entry leaves the declared
