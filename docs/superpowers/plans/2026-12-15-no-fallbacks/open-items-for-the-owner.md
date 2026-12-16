@@ -79,9 +79,17 @@ changes.
   with its figures so far, so a run stopped at its limit leaves what it had done.
 - **Off-season events never affect a season's statistics** (requirements F16), and the root
   `CLAUDE.md` says how to check that the mirror runs well.
-- **Matches ordered by their schedule:** within an event the order is the schedule's, never
-  The Blue Alliance's typed times; the rule, its one serious case and the seasons to
-  republish are in [Matches ordered by their scheduled time](#matches-ordered-by-their-scheduled-time).
+- **Matches rated in the season's order:** the EPA replay, the health checks and the Records
+  boards follow the season's order, computed from each event's schedule and the times that
+  agree with it, never The Blue Alliance's typed times alone. The order is computed where it is
+  needed and never stored: every match's published `time` stays exactly what production
+  publishes today. The rule, its one serious case and the seasons to republish are in
+  [Matches ordered by their scheduled time](#matches-ordered-by-their-scheduled-time).
+- **Status-line reports name what was asked:** a page's status-line report carries the address
+  it asked for, the index's cycle and age, and where the index came from; a page that finds a
+  file its index names missing reads the index once more past every cache and tries again; an
+  uncaught value is titled by its kind (error or rejection). The reason is in
+  [Status lines from a days-old index](#status-lines-from-a-days-old-index).
 - **API latency in Sentry:** a slow-request line for every request of 1 s or more, a summary
   line per route family every five minutes with a histogram, a loop-stall line with the
   serving thread's stack, and the note `api-slow`; `make api-latency` prints the table. The
@@ -117,45 +125,37 @@ and the EPA of the teams that played there entered their playoffs from their 200
 other match of any season leaves its event's dates, and no team's matches at an event are
 split by another event; at the other events whole rounds were misplaced within the event.
 
-**The rule** (owner, Tue 12-15; second feedback release). Within an event the order is the
-schedule's: qualification matches by match number, then each playoff round by match then set
-up to 2022 (best of three), by set then match from 2023 (double elimination). A match keeps The
-Blue Alliance's scheduled time when it lies inside the event's frame (its dates widened by three
-days, inside its season's year) and after the match before it; a match with no time keeps the
-time the mirror has always given it on the same terms; any other match is placed one second
-after the match before it. So an event whose order the rule leaves alone keeps its times
-exactly. The health check `match_order` fails for a match outside its frame or out of its
-schedule's order, and the note `match-times-placed` names an event some of whose times were not
-used.
+**The rule** (owner, Tue 12-15; second feedback release). The season's order is computed where
+it is needed and never stored: a match's `time` stays The Blue Alliance's scheduled time, or the
+stand-in production gives a match with none, and that is what the API and the files publish.
+Within an event the schedule decides what it knows: qualification matches by match number,
+rounds in turn, a set's matches by match number, and in the 8-alliance double elimination
+bracket the sets in set order. The Blue Alliance's times decide the rest (the order of a
+round's sets in other formats). The matches whose times form the longest run that agrees with
+that order, inside the event's frame (its dates widened by three days, inside its season's
+year), keep their place; every other match is placed just after the kept match before it, so
+one wrong time moves only itself and no match leaves its event's frame. A question of sequence
+uses the season's order (the EPA replay, the health checks, a team's runs of wins on the
+Records boards and their ties); a question of clock time uses `time` (the API, the pages'
+match lists, upcoming matches). The health check `match_order` fails for a match outside its
+frame, an event out of its schedule's order, or a team's matches at an event rated after its
+matches at an event that comes after it (a division before Einstein); each event some of whose
+times the order did not keep is the note `health-check-noted`, with the log line
+`MATCH ORDER <event> times_not_kept=<n>`.
 
-**What republishing changes**, counted over every event in the pipeline's copy of The Blue
-Alliance's answers (2,716 events with matches) by placing each event's matches under the old
-rule and the new: an event changes only where its order changes. The check against the
-pipeline's stored matches of 2006, 2010 and 2012 gave the same counts, and no event anywhere
-whose times change while its order stays.
-
-| Seasons | Events reordered | Events unchanged | Why the order changes |
-|---|---|---|---|
-| 2002 to 2013 | 541 | 14 | The Blue Alliance gives these seasons no times; the mirror's own times put a best-of-three round set by set (quarterfinal 1's matches, then quarterfinal 2's); the schedule plays it match by match. `2006nh` is among them, and is the case above |
-| 2014 | 0 | 103 | |
-| 2015 | 4 | 114 | Blocks of wrong times (`2015ctwat`, `2015pahat` and two more) |
-| 2016 | 2 | 133 | |
-| 2017 | 15 | 149 | `2017mishe`, and times out of the schedule's order at fourteen more |
-| 2018 | 3 | 175 | `2018isde3`, `2018rismi` |
-| 2019 | 8 | 185 | `2019isde3`'s qualifications twelve hours late, and others |
-| 2020 | 0 | 52 | |
-| 2022 to 2024 | 4 | 553 | `2024micmp2`'s playoffs timed a day early |
-| 2025 | 5 | 318 | `2025alhu` |
-| 2026 | 3 | 335 | |
-
-A season with no reordered event publishes the same bytes when reprocessed, and its year
-epoch stays. A season with one advances its epoch: every file of the season is republished,
-and the changed ones are the reordered events' matches (their `time`, in the API and the
-files) and, where the order moved a team's matches, ratings. In 2002 to 2013 the reorder is
-within one playoff round, whose sets are played by different alliances, so no team's matches
-change order and no rating is expected to move there except at `2006nh` (argued, not
-measured); the times and the API's `time` change at nearly every event. 2026 is still the
-trailing season (until Mon 12-28): its full cycles take the rule by themselves.
+**What republishing changes.** No published `time` changes: a test checks every recorded
+answer of The Blue Alliance against the times production's ingest gives, and a rehearsal checks
+every published match row. What a republish can change is what the order feeds: ratings and
+predictions where a team's matches move, and the Records boards. The season's order differs
+from production's order by time at 43 events that The Blue Alliance times (the ten above among
+them) and at 541 events of 2002 to 2013, whose best-of-three rounds production orders set by
+set (by its stand-in times) and the season's order takes match by match. In 2002 to 2013 the
+reorder stays within one playoff round, whose sets are played by different alliances, so no
+team's matches change order and no rating is expected to move except at `2006nh` (argued, not
+measured); with no file's bytes changed, those seasons keep their year epoch. The corrected
+table, per season, of events reordered and ratings that move under this rule is to follow from
+the rule's author. 2026 is still the trailing season (until Mon 12-28); its partial and full cycles compute the
+same order.
 
 The decision is
 [Which seasons to republish for the match order](#2-which-seasons-to-republish-for-the-match-order).
@@ -181,6 +181,36 @@ The match page embeds the match's video from YouTube (`video.tsx`), which loads 
 doubleclick.net and googleapis.com in the visitor's browser. The tenet's wording says a page
 reaches only Sentry and The Blue Alliance: see
 [The match page's YouTube video and the tenet's wording](#3-the-match-pages-youtube-video-and-the-tenets-wording).
+
+### Status lines from a days-old index
+
+Sentry received status-line reports from match and event pages of settled 2026 events whose
+data exists (`/match/2026cthar_sf1m1` Tue 12-15 12:41 PT, `/match/2026laman_sf9m1` Tue 12-15
+14:13 PT, `/event/2026mimid1` the same morning). All three came from Boydton, Virginia, a
+Microsoft data-centre town, so the reader is most likely Bing's page renderer (an inference).
+It read the event's file through a copy of the index several days old, whose named files the
+blob collection had since deleted; an index from Fri 12-11 reproduces the status line. Real
+browsers are not exposed: a page asks for the index with `no-cache`, and a replaced file is
+kept 8 hours. A separate report, `Error: undefined` on `/team/8280/2027` (Tue 12-15 14:50 PT),
+has no established cause; the page works, and a browser extension or an in-app browser is the
+likeliest source.
+
+The owner chose all three changes, and the second feedback release carries them: the
+status-line report says the address asked for and the index's cycle, age and source; a page
+that finds a named file missing reads the index once more at an address no cache holds and
+tries again; and the head's error catcher keeps an uncaught value's kind (error or rejection),
+so a bare value is titled by kind and the collector names what arrived.
+
+### The pipeline's state objects are publicly readable
+
+The objects under `state/` in Google's storage bucket, the pipeline's snapshot among them, can
+be downloaded by anyone who knows the address, and they are written with
+`Cache-Control: public, max-age=3600`. That cache also exposes the pipeline to a stale read:
+reading `state/snapshot.2027` without naming a generation, it can be handed an earlier copy.
+That is the likeliest cause of the double rebuild of 2027 below (not proven: caching was shown
+on the read path, a stale copy was never caught). The other session's next deploy reads each
+of the pipeline's own objects by generation and writes them `no-store`. Whether `state/` should
+stay publicly readable at all is not decided by that change.
 
 ## What the API latency lines measure
 
@@ -227,13 +257,15 @@ visitor meets any of them today.
 
 ### 2. Which seasons to republish for the match order
 
-**What it is.** Under the rule, events are reordered in every season but 2014 and 2020 (the
-table in [Matches ordered by their scheduled time](#matches-ordered-by-their-scheduled-time)):
-the ten events whose qualification and playoff matches were mixed, in eight seasons (2025,
-2024, 2019, 2018, 2017, 2016, 2015 and 2006), about 35 more since 2015 whose matches were out
-of the schedule's order (44 reordered events from 2015 on, the nine of the ten among them), and 541 events of 2002 to 2013 whose best-of-three rounds were placed set by set. After
-the second feedback release, a season's published data follows the rule only once that season
-is republished (`make reprocess-year YEAR=…`).
+**What it is.** Under the rule, the season's order differs from production's order by time at
+43 events that The Blue Alliance times, the ten events whose qualification and playoff matches
+were mixed among them (in eight seasons: 2025, 2024, 2019, 2018, 2017, 2016, 2015 and 2006), and
+at 541 events of 2002 to 2013 whose best-of-three rounds production orders set by set (see
+[Matches ordered by their scheduled time](#matches-ordered-by-their-scheduled-time)). No
+published `time` changes under any option. After the second feedback release, a season's
+ratings and Records boards follow the rule only once that season is republished
+(`make reprocess-year YEAR=…`). The per-season table of what moves is to follow from the
+rule's author; the options below stand until it does.
 
 **What the code does today.** Production still orders by scheduled time. The 2025 republish
 of Tue 12-15 recorded the failed health check; 2025's failure is in the reprocess job's
@@ -251,10 +283,10 @@ season can take the new order at a moment nobody chose.
   EPA at the ten events and in the later matches of that season for the teams that played
   there, and changed ranks where those moved. A later season's start ratings do not change
   unless that later season is republished too.
-- **Every season with a reordered event** (all but 2014 and 2020: 22 seasons). The whole history
-  follows one rule. The twelve seasons 2002 to 2013 republish every file under a new year epoch
-  for a change that, outside `2006nh`, moves match times within playoff rounds and is expected
-  to move no rating; visitors' browsers read those seasons' files again once.
+- **Every season with a reordered event.** The whole history follows one rule. In 2002 to 2013
+  the reorder, outside `2006nh`, stays within playoff rounds and is expected to move no rating
+  and no file's bytes, so those seasons are expected to keep their year epoch (argued, not
+  measured).
 - **2025 only.** Clears the season whose check failed. The others keep the old order until
   the sweep or a later decision republishes them.
 - **None now.** Each season takes the new order when the sweep next republishes it, which it
@@ -327,7 +359,9 @@ The owner kept these out of the feedback releases on Tue 12-15; each is an optio
   pause, or make the write safe to repeat.
 - **After the deploy of Tue 12-15 the server rebuilt 2027 in full twice.** The tick refused a
   snapshot with the old fingerprint four minutes after the first full rebuild had written one
-  with the new fingerprint. Not yet explained; being looked into.
+  with the new fingerprint. The likeliest cause is the stale read in
+  [The pipeline's state objects are publicly readable](#the-pipelines-state-objects-are-publicly-readable);
+  the other session's next deploy fixes the read.
 
 ## Things to know
 
