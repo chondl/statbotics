@@ -445,6 +445,30 @@ def test_event_predictions_rules():
     assert playoffs.event_predictions(event, finals, predictor, live=True) == (None, None)
 
 
+def test_fielded_teams_reads_the_latest_match_in_the_season_s_order():
+    """The robots an alliance is predicted to field come from its latest
+    match in the season's order, the order every sequence reader uses
+    (``match_order``): in the 8-alliance double elimination bracket sets go in
+    set order, so ``sf7`` timed before ``sf1`` is still the later match."""
+    from src.data import match_order as mo
+    from src.data.utils import create_objs
+
+    alliances = [{"picks": [10 * a + 1, 10 * a + 2, 10 * a + 3, 10 * a + 4]} for a in range(1, 9)]
+    event = Event(key="2026x", year=2026, playoff_type=10, alliances=alliances,
+                  start_date="2026-03-12", end_date="2026-03-15", status=EventStatus.ONGOING)
+    t = 1773532800  # 2026-03-15 00:00 UTC
+    sf1 = _played("2026x_sf1m1", [11, 12, 13], [81, 82, 83], "red", s=1, t=t + 100)
+    sf7 = _played("2026x_sf7m1", [11, 12, 14], [41, 42, 43], "red", s=7, t=t + 50)
+    matches = [sf1, sf7]
+    t2a = playoffs.team_to_alliance(alliances)
+    assert playoffs.fielded_teams(alliances[0], 1, event, matches, t2a) == [11, 12, 14]
+    objs = create_objs(2026)
+    objs[2][event.key] = event
+    objs[4].update({m.key: m for m in matches})
+    season = [m.key for m in mo.season_order(objs)]
+    assert [m.key for m in mo.in_event_order(matches, event)] == season == ["2026x_sf1m1", "2026x_sf7m1"]
+
+
 def test_event_file_additions_complete_list():
     alliances = read_tba.parse_alliances(load("event/2026cancmp/alliances"))
     event = Event(key="2026cancmp", year=2026, playoff_type=10, alliances=alliances,

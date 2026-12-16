@@ -22,6 +22,7 @@ from statistics import NormalDist
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 import src.constants as constants
+from src.data.match_order import placement
 from src.db.models import Event, Match, TeamYear
 from src.models.epa.init import earlier_team_years, starts_from_earlier_season
 from src.site.records import PLACEHOLDERS, has_breakdown, is_offseason
@@ -67,7 +68,7 @@ def record_teams(m: Match, year: int, side: str) -> List[int]:
 # ------------------------------------------------------------------ runs
 
 
-def _run(ms: List[Match]) -> Run:
+def _run(ms: List[Match], start: Callable[[Match], int]) -> Run:
     return {
         "n": len(ms),
         "first": ms[0].key,
@@ -77,7 +78,7 @@ def _run(ms: List[Match]) -> Run:
         "first_event": ms[0].event,
         "last_event": ms[-1].event,
         "events": len({m.event for m in ms}),
-        "start": ms[0].time,
+        "start": start(ms[0]),
     }
 
 
@@ -102,10 +103,12 @@ def join(a: Run, b: Run) -> Run:
     }
 
 
-def runs(seq: List[Tuple[Match, str]]) -> Dict[str, Any]:
+def runs(seq: List[Tuple[Match, str]], start: Callable[[Match], int]) -> Dict[str, Any]:
     """A team's matches in order with their results (W, L, T): its longest
     run of wins, the run it opened with (``prefix``) and the one it closed
-    with (``suffix``), each None when there is none."""
+    with (``suffix``), each None when there is none. ``start``: a match's
+    place in the season's order (its anchor, ``src/data/match_order.py``),
+    which a run's ``start`` holds."""
     best: Optional[Run] = None
     pieces: List[List[Match]] = []
     current: List[Match] = []
@@ -119,9 +122,9 @@ def runs(seq: List[Tuple[Match, str]]) -> Dict[str, Any]:
     if current:
         pieces.append(current)
     for piece in pieces:
-        best = better(best, _run(piece))
-    prefix = _run(pieces[0]) if pieces and seq and pieces[0][0] is seq[0][0] else None
-    suffix = _run(pieces[-1]) if pieces and seq and pieces[-1][-1] is seq[-1][0] else None
+        best = better(best, _run(piece, start))
+    prefix = _run(pieces[0], start) if pieces and seq and pieces[0][0] is seq[0][0] else None
+    suffix = _run(pieces[-1], start) if pieces and seq and pieces[-1][-1] is seq[-1][0] else None
     return {
         "best": best,
         "prefix": prefix,
@@ -143,14 +146,19 @@ def season_team_records(
 ) -> Dict[int, Dict[str, Any]]:
     """Per team: ``season`` and ``off`` records (w, l, t, matches, events,
     the season's sum of its alliance's chance before each match) and the
-    season's runs."""
+    season's runs. A run follows the season's order (``match_order``, the
+    EPA replay's), never ``Match.time``: a mistyped time (2025alhu's
+    qualification matches 59 to 81 timed Saturday) neither breaks a run nor
+    makes one."""
+    every = list(matches)
+    order, _ = placement(year, events, every)
     played = sorted(
         (
             m
-            for m in matches
+            for m in every
             if m.status == MatchStatus.COMPLETED and m.winner is not None and m.event in events
         ),
-        key=lambda m: (m.time, m.key),
+        key=lambda m: order[m.key],
     )
     season: Dict[int, Dict[str, Any]] = defaultdict(_empty)
     off: Dict[int, Dict[str, Any]] = defaultdict(_empty)
@@ -176,7 +184,7 @@ def season_team_records(
         out[team] = {
             "season": season[team] if team in season else _empty(),
             "off": off.get(team),
-            **runs(seqs.get(team, [])),
+            **runs(seqs.get(team, []), lambda m: order[m.key][0]),
         }
     return out
 

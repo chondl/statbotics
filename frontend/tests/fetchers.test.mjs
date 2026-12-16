@@ -38,6 +38,12 @@ const TEAM = 1678;
 const START = 1000;
 
 const zip = (obj) => deflateSync(Buffer.from(JSON.stringify(obj)));
+// A result without what the read asked for (`read`), which the stale-index tests below check.
+const bare = (result) => {
+  const { read, ...rest } = result;
+  void read;
+  return rest;
+};
 
 function fill(template, year) {
   return template
@@ -118,6 +124,10 @@ function fakeWorld() {
   // Keys whose next answer is an error status, or a network failure ("network").
   const failing = new Map();
   const bodies = [];
+  // Bodies a client's own old copy answers for a key asked at its plain address (no query
+  // string), as a client that ignores "no-cache" does; the data address itself ignores a
+  // query string (seen Tue 12-15), so an address with one reaches the bucket's object.
+  const clientCopies = new Map();
   let clock = 1_000_000;
   const fetch = async (url, init) => {
     const u = new URL(url);
@@ -126,14 +136,14 @@ function fakeWorld() {
       throw new Error(`request outside the bucket: ${url}`);
     }
     const key = u.pathname.slice(1);
-    calls.push({ key, init });
+    calls.push(u.search ? { key, init, search: u.search } : { key, init });
     if (gates.has(key)) await gates.get(key);
     if (offline.has(key)) throw new TypeError("Failed to fetch");
     const failure = failing.get(key);
     failing.delete(key);
     if (failure === "network") throw new TypeError("Failed to fetch");
     if (failure) return { ok: false, status: failure, arrayBuffer: async () => new ArrayBuffer(0) };
-    const body = objects.get(key);
+    const body = !u.search && clientCopies.has(key) ? clientCopies.get(key) : objects.get(key);
     if (!body) return { ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) };
     const ab = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
     return {
@@ -154,6 +164,8 @@ function fakeWorld() {
     };
   };
   const inflated = [];
+  // The reads the reader recovered through a fresh index (what the collector would report).
+  const recovered = [];
   const reader = makeReader({
     fetch,
     bucketUrl: BUCKET,
@@ -166,9 +178,11 @@ function fakeWorld() {
     yearFromPath,
     now: () => clock,
     resolvePath,
+    recovered: (r) => recovered.push(r),
   });
   return {
     reader,
+    recovered,
     objects,
     manifest,
     calls,
@@ -177,6 +191,7 @@ function fakeWorld() {
     bodies,
     hold,
     fail: (key, how) => failing.set(key, how),
+    clientCopies,
     offline,
     advance: (ms) => {
       clock += ms;
@@ -204,9 +219,9 @@ test("a file that is not in the bucket is missing, never fetched elsewhere", asy
   const w = fakeWorld();
   for (const path of ["event/2027nope", "event/2025nope", "team/1678/2018", "team/4414", "noteworthy_matches/2019x"]) {
     const result = await w.reader.read(path);
-    assert.deepEqual(result, { status: "missing", path, httpStatus: 404 }, path);
+    assert.deepEqual(bare(result), { status: "missing", path, httpStatus: 404 }, path);
   }
-  assert.deepEqual(await w.reader.readFixed("home/nothing"), {
+  assert.deepEqual(bare(await w.reader.readFixed("home/nothing")), {
     status: "missing",
     path: "home/nothing",
     httpStatus: 404,
@@ -220,39 +235,42 @@ test("a missing file carries the answer's status, none when no answer arrived", 
   const w = fakeWorld();
   const key = (path) => `${w.manifest.blobs[path]}.bin`;
   w.fail(key("event/2027casj"), 503);
-  assert.deepEqual(await w.reader.read("event/2027casj"), { status: "missing", path: "event/2027casj", httpStatus: 503 });
+  assert.deepEqual(bare(await w.reader.read("event/2027casj")), { status: "missing", path: "event/2027casj", httpStatus: 503 });
   w.fail("live/event/2027casj.bin", "network");
-  assert.deepEqual(await w.reader.readLive("event/2027casj"), {
+  assert.deepEqual(bare(await w.reader.readLive("event/2027casj")), {
     status: "missing",
     path: "event/2027casj",
     httpStatus: null,
   });
   w.fail("home/live.bin", 500);
-  assert.deepEqual(await w.reader.readFixed("home/live"), { status: "missing", path: "home/live", httpStatus: 500 });
+  assert.deepEqual(bare(await w.reader.readFixed("home/live")), { status: "missing", path: "home/live", httpStatus: 500 });
   // A probe: the live copy is absent and the versioned file's answer is an error.
   w.fail("live/event/2027casj.bin", 404);
   w.fail(key("event/2027casj"), 502);
   const probe = await w.reader.readProbe("event/2027casj");
-  assert.deepEqual(probe.result, { status: "missing", path: "event/2027casj", httpStatus: 502 });
+  assert.deepEqual(bare(probe.result), { status: "missing", path: "event/2027casj", httpStatus: 502 });
 
   const fresh = fakeWorld();
   fresh.fail("manifest.bin", 403);
-  assert.deepEqual(await fresh.reader.read("event/2027casj"), {
+  const unreadable = await fresh.reader.read("event/2027casj");
+  assert.deepEqual(unreadable, {
     status: "missing",
     path: "event/2027casj",
     httpStatus: 403,
+    // No index could be read: no address, and an index of no cycle.
+    read: { address: null, index: { cycle: null, from: "network" }, retried: false },
   });
   fresh.fail("manifest.bin", "network");
-  assert.deepEqual(await fresh.reader.read("teams/all"), { status: "missing", path: "teams/all", httpStatus: null });
+  assert.deepEqual(bare(await fresh.reader.read("teams/all")), { status: "missing", path: "teams/all", httpStatus: null });
 });
 
 test("a read that fails on the network or has an unreadable body is missing", async () => {
   // Every read ends in data or the status line (F6): a failed request is `missing`.
   const w = fakeWorld();
   w.offline.add(`${w.manifest.blobs["teams/all"]}.bin`);
-  assert.deepEqual(await w.reader.read("teams/all"), { status: "missing", path: "teams/all", httpStatus: null });
+  assert.deepEqual(bare(await w.reader.read("teams/all")), { status: "missing", path: "teams/all", httpStatus: null });
   w.objects.set("live/team_years/2027.limit=100.metric=epa.bin", Buffer.from("not zlib"));
-  assert.deepEqual(await w.reader.readLive("team_years/2027.limit=100.metric=epa"), {
+  assert.deepEqual(bare(await w.reader.readLive("team_years/2027.limit=100.metric=epa")), {
     status: "missing",
     path: "team_years/2027.limit=100.metric=epa",
     httpStatus: 200,
@@ -260,10 +278,14 @@ test("a read that fails on the network or has an unreadable body is missing", as
   // A probe whose two requests both fail.
   w.offline.add(LIVE_EVENT);
   w.offline.add(VERSIONED_EVENT);
-  assert.deepEqual(await w.reader.readProbe(EVENT), {
-    result: { status: "missing", path: EVENT, httpStatus: null },
-    address: `${BUCKET}/${VERSIONED_EVENT}`,
-  });
+  const probe = await w.reader.readProbe(EVENT);
+  assert.deepEqual(
+    { ...probe, result: bare(probe.result) },
+    {
+      result: { status: "missing", path: EVENT, httpStatus: null },
+      address: `${BUCKET}/${VERSIONED_EVENT}`,
+    }
+  );
   assert.deepEqual(w.foreign, []);
 });
 
@@ -355,7 +377,7 @@ test("readLive asks with cache no-cache at live/{path}.bin", async () => {
     ["home/live.bin", { cache: "no-cache" }],
   ]);
   // Any answer but 200 is missing; nothing else is asked.
-  assert.deepEqual(await w.reader.readLive("event/2027nope"), {
+  assert.deepEqual(bare(await w.reader.readLive("event/2027nope")), {
     status: "missing",
     path: "event/2027nope",
     httpStatus: 404,
@@ -515,6 +537,7 @@ test("the index unreadable during a background check: resolve answers unknown (n
     resolvePath: () => {
       throw new TypeError("an index of an unknown shape");
     },
+    recovered: () => assert.fail("nothing is recovered here"),
   });
   assert.equal(await broken.resolve("team_years/2027"), null);
   w.offline.delete("manifest.bin");
@@ -710,4 +733,233 @@ test("team part starts agree with the declared list", () => {
   assert.equal(teamPartStart(254), 0);
   assert.equal(teamPartStart(10500), 10000);
   assert.equal(teamPartStart((1 << 16) | 604), 0, "packed B-team ids use num % 65536");
+});
+
+// --- A stale index (a client that answers the index from its own old copy) ---
+
+const OLD_CYCLE = "2027-03-15T09:00:00+00:00";
+
+// A world whose client answers manifest.bin, asked at its plain address, with an older
+// index naming `old` addresses for the given paths; the bucket no longer holds them (the
+// blob collection deleted them). Asked at a fresh address, the data address gives the
+// current index.
+function staleWorld(paths, { teamPart = false } = {}) {
+  const w = fakeWorld();
+  const old = structuredClone(w.manifest);
+  old.cycle = OLD_CYCLE;
+  for (const p of paths) old.blobs[p] = `v2/${p}.0dd000`;
+  if (teamPart) old.team_parts[String(START)] = `v2/manifest/teams/${START}.0dd000`;
+  w.clientCopies.set("manifest.bin", zip(old));
+  return w;
+}
+
+const indexCalls = (w) => w.calls.filter((c) => c.key === "manifest.bin");
+
+test("a file the index names that answers 404 is read again through the index asked at a fresh address", async () => {
+  const w = staleWorld(["events/2027", "teams/all"]);
+  assert.deepEqual(await w.reader.read("events/2027"), { status: "ok", data: { path: "events/2027" } });
+  assert.deepEqual(
+    w.calls.map((c) => [c.key, c.init, c.search]),
+    [
+      ["manifest.bin", { cache: "no-cache" }, undefined],
+      ["v2/events/2027.0dd000.bin", undefined, undefined],
+      // An address no cache between the page and the data address can hold: the data
+      // address answers it with the current index (it ignores the query string, which
+      // Cloudflare's cache keys on).
+      ["manifest.bin", { cache: "no-cache" }, `?fresh=${1_000_000}`],
+      [`${w.manifest.blobs["events/2027"]}.bin`, undefined, undefined],
+    ]
+  );
+  // The fresh index replaces the held one: a later read resolves through it, with no request
+  // for the index and no 404 first.
+  const before = w.calls.length;
+  assert.deepEqual(await w.reader.read("teams/all"), { status: "ok", data: { path: "teams/all" } });
+  assert.deepEqual(w.calls.slice(before).map((c) => c.key), [`${w.manifest.blobs["teams/all"]}.bin`]);
+  assert.deepEqual(w.foreign, []);
+  // The recovered read is handed to the collector, once, with both indexes and addresses;
+  // the read through the fresh index after it recovered nothing.
+  assert.deepEqual(w.recovered, [
+    {
+      path: "events/2027",
+      stale: { cycle: OLD_CYCLE, from: "network" },
+      staleAddress: "v2/events/2027.0dd000.bin",
+      fresh: { cycle: w.manifest.cycle, from: "fresh-address" },
+      address: `${w.manifest.blobs["events/2027"]}.bin`,
+    },
+  ]);
+});
+
+test("a read that stays missing after the fresh index is not recovered", async () => {
+  const w = fakeWorld();
+  w.objects.delete(`${w.manifest.blobs["events/2027"]}.bin`);
+  assert.equal((await w.reader.read("events/2027")).status, "missing");
+  assert.deepEqual(w.recovered, []);
+});
+
+test("a team part file that fails with an error status makes no fresh read of the index in a prefetch", async () => {
+  // Re-review finding 9: "404, and only 404", the prefetch too.
+  const w = fakeWorld();
+  w.fail(w.manifest.team_parts[String(START)] + ".bin", 500);
+  await w.reader.prefetch(`team/${TEAM}`);
+  assert.ok(indexCalls(w).every((c) => c.search === undefined), "no fresh read of the index");
+  assert.deepEqual(w.recovered, []);
+});
+
+test("a file missing from the fresh index too is missing with what was asked, and the retry is made once per page load", async () => {
+  const w = fakeWorld();
+  w.objects.delete(`${w.manifest.blobs["events/2027"]}.bin`);
+  w.objects.delete(`${w.manifest.blobs["teams/all"]}.bin`);
+  assert.deepEqual(await w.reader.read("events/2027"), {
+    status: "missing",
+    path: "events/2027",
+    httpStatus: 404,
+    read: {
+      address: `${w.manifest.blobs["events/2027"]}.bin`,
+      index: { cycle: w.manifest.cycle, from: "fresh-address" },
+      retried: true,
+    },
+  });
+  assert.equal(indexCalls(w).length, 2, "the index once at its address, once at a fresh one");
+  // A second missing file in the same page load asks for no index again: it resolved
+  // through the fresh index already.
+  assert.deepEqual(await w.reader.read("teams/all"), {
+    status: "missing",
+    path: "teams/all",
+    httpStatus: 404,
+    read: {
+      address: `${w.manifest.blobs["teams/all"]}.bin`,
+      index: { cycle: w.manifest.cycle, from: "fresh-address" },
+      retried: false,
+    },
+  });
+  // Past the index's minute the reader reads the index as usual; a 404 then makes no
+  // second fresh read in this page load.
+  w.advance(61_000);
+  assert.equal((await w.reader.read("events/2027")).read.retried, false);
+  assert.deepEqual(
+    indexCalls(w).map((c) => c.search),
+    [undefined, `?fresh=${1_000_000}`, undefined]
+  );
+});
+
+test("only a 404 makes the index be read again: an error status or a network failure does not", async () => {
+  const w = staleWorld(["events/2027"]);
+  w.fail("v2/events/2027.0dd000.bin", 503);
+  const r = await w.reader.read("events/2027");
+  assert.equal(r.httpStatus, 503);
+  assert.deepEqual(r.read, {
+    address: "v2/events/2027.0dd000.bin",
+    index: { cycle: OLD_CYCLE, from: "network" },
+    retried: false,
+  });
+  w.advance(61_000);
+  w.fail("v2/events/2027.0dd000.bin", "network");
+  assert.equal((await w.reader.read("events/2027")).httpStatus, null);
+  assert.ok(indexCalls(w).every((c) => c.search === undefined), "no fresh read of the index");
+});
+
+test("reads that answer 404 at once share one fresh read of the index", async () => {
+  const w = staleWorld(["events/2027", "teams/all", "events/all"]);
+  const results = await Promise.all(["events/2027", "teams/all", "events/all"].map((p) => w.reader.read(p)));
+  assert.deepEqual(results.map((r) => r.status), ["ok", "ok", "ok"]);
+  assert.equal(indexCalls(w).filter((c) => c.search).length, 1);
+});
+
+test("the fresh read of the index failing leaves the first answer, with the retry said", async () => {
+  // The stale index first, then the fresh read fails with an error status.
+  const w = staleWorld(["events/2027"]);
+  await w.reader.manifest();
+  w.fail("manifest.bin", 503);
+  assert.deepEqual(await w.reader.read("events/2027"), {
+    status: "missing",
+    path: "events/2027",
+    httpStatus: 404,
+    read: { address: "v2/events/2027.0dd000.bin", index: { cycle: OLD_CYCLE, from: "network" }, retried: true },
+  });
+});
+
+test("a fresh index naming the same address leaves the file missing", async () => {
+  // The client's copy and the data address agree; the file is gone (a missing file at the
+  // writer): the status line, with the retry said.
+  const w = fakeWorld();
+  w.objects.delete(VERSIONED_EVENT);
+  w.fail(LIVE_EVENT, 404);
+  const probe = await w.reader.readProbe(EVENT);
+  assert.deepEqual(probe.result, {
+    status: "missing",
+    path: EVENT,
+    httpStatus: 404,
+    read: { address: VERSIONED_EVENT, index: { cycle: w.manifest.cycle, from: "fresh-address" }, retried: true },
+  });
+});
+
+test("a probe whose versioned file answers 404 reads the file the fresh index names", async () => {
+  const w = staleWorld([EVENT]);
+  w.fail(LIVE_EVENT, 404);
+  const probe = await w.reader.readProbe(EVENT);
+  assert.deepEqual(probe.result, { status: "ok", data: { path: EVENT } });
+  assert.equal(probe.address, `${BUCKET}/${VERSIONED_EVENT}`);
+  assert.deepEqual(
+    w.calls.map((c) => c.key + (c.search ?? "")),
+    [LIVE_EVENT, "manifest.bin", "v2/event/2027casj.0dd000.bin", `manifest.bin?fresh=${1_000_000}`, VERSIONED_EVENT]
+  );
+});
+
+test("a team part file the index names that answers 404 is read again through the fresh index", async () => {
+  const w = staleWorld([], { teamPart: true });
+  assert.deepEqual(await w.reader.read(`team/${TEAM}`), { status: "ok", data: { path: `team/${TEAM}` } });
+  assert.deepEqual(
+    w.calls.map((c) => c.key + (c.search ?? "")),
+    [
+      "manifest.bin",
+      `v2/manifest/teams/${START}.0dd000.bin`,
+      `manifest.bin?fresh=${1_000_000}`,
+      `v2/manifest/teams/${START}.0f1e2d.bin`,
+      `v2/team/${TEAM}.d4e5f6.bin`,
+    ]
+  );
+  assert.deepEqual(
+    w.recovered.map((r) => [r.staleAddress, r.address]),
+    [[`v2/manifest/teams/${START}.0dd000.bin`, `v2/team/${TEAM}.d4e5f6.bin`]]
+  );
+});
+
+test("a past season's prefetch through the browser's copy of an older index reads the file the fresh index names", async () => {
+  const w = fakeWorld();
+  const old = structuredClone(w.manifest);
+  old.cycle = OLD_CYCLE;
+  old.hist_epochs = {}; // before 2025 moved to epoch 3; its epoch-2 files are gone
+  w.clientCopies.set("manifest.bin", zip(old));
+  await w.reader.prefetch("team_years/2025");
+  assert.deepEqual(
+    w.calls.map((c) => c.key + (c.search ?? "")),
+    ["manifest.bin", "hist/2/team_years/2025.bin", `manifest.bin?fresh=${1_000_000}`, "hist/3/team_years/2025.bin"]
+  );
+  assert.deepEqual(w.bodies.filter((k) => k !== "manifest.bin"), ["hist/3/team_years/2025.bin"]);
+  assert.deepEqual(w.recovered, [
+    {
+      path: "team_years/2025",
+      stale: { cycle: OLD_CYCLE, from: "browser-copy" },
+      staleAddress: "hist/2/team_years/2025.bin",
+      fresh: { cycle: w.manifest.cycle, from: "fresh-address" },
+      address: "hist/3/team_years/2025.bin",
+    },
+  ]);
+});
+
+test("a live copy or a fixed address that fails says its address and no index", async () => {
+  const w = fakeWorld();
+  w.fail(LIVE_EVENT, 404);
+  assert.deepEqual(await w.reader.readLive(EVENT), {
+    status: "missing",
+    path: EVENT,
+    httpStatus: 404,
+    read: { address: LIVE_EVENT, index: null, retried: false },
+  });
+  assert.deepEqual((await w.reader.readFixed("home/nothing")).read, {
+    address: "home/nothing.bin",
+    index: null,
+    retried: false,
+  });
+  assert.equal(indexCalls(w).length, 0);
 });

@@ -775,8 +775,24 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   `src/failures/api_lines.py`): the middleware `api_lines.ApiLatency` (the
   outermost of `main.py`'s) times every request from when the HTTP protocol read
   its bytes (`src/serving.py`: gunicorn runs `-k src.serving.Worker`, whose
-  protocol puts the moment in the context variable `RECEIVED`) to its answer's
-  last byte, and counts it into a fixed histogram per route family and state
+  protocol puts a `serving.Read` in the context variable `RECEIVED` and counts
+  the request in flight from then, through `serving.HOOK`, which `api_lines`
+  installs) to its answer's last byte. A **stall** is the loop's heartbeat
+  overdue by 0.1 s or more while the watchdog thread ran on time: the watchdog
+  reads every `WATCH_S` (0.1 s) and keeps its own heartbeat, and a step of
+  its own longer than `WATCH_S + WATCH_SLACK_S` (the process frozen between
+  requests, as Cloud Run freezes it, or starved) adds nothing
+  (`Watchdog.observe`, published as `Latency.observed`). So the first request
+  after an idle stretch or a cold start carries no wait. A request first seen
+  during a stall, or within `AFTER_STALL_S` after one, was read after a
+  stall: it carries the time since the loop was last seen running, at most
+  the time the watchdog saw it held, as `waited_s`, an upper bound, inside its
+  duration (`timed_from: stall`); summary lines carry `stalled_s`, `stalls`
+  (each stall booked to the interval it ended in), `read_after_stall`. A
+  call that holds the interpreter lock stops the watchdog too and is not
+  seen as a stall. Tests move the clocks in watchdog steps (`hold` in
+  `tests/test_api_lines.py`). It
+  counts each request into a fixed histogram per route family and state
   (a run open in the process when it arrived, from `src/failures/open_runs.py`,
   which `failures.run` writes). A request of `API_SLOW_S` (1 s) or more sends a
   slow-request line (the pipeline's own requests excepted), at most
@@ -785,7 +801,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   to the sender thread and waits for them at most `RUN_FLUSH_S`, after its
   answer, without holding the loop; a clean shutdown sends the open interval.
   The event loop beats every 0.5 s (`main.py`'s startup event); a watchdog thread
-  sends `stall-start` with the loop thread's stack when the loop has not beaten
+  sends `stall-start` with the loop thread's stack when it has seen the loop held
   for `API_STALL_S` (5 s) with requests in flight, and `stall-end` when it beats
   again (one pair a minute, `API_STALLS_PER_DAY` = 100 a day). An interval whose
   public API 90th percentile is over 5 s with at least 10 requests records the
@@ -798,8 +814,10 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   the table from Sentry. Tests read the lines from the `api_lines` fixture and
   set the clocks `api_lines._mono` and `_wall`; `tests/test_startup.py` runs the
   Dockerfile's `CMD` with the real gunicorn and `src.serving.Worker` on the real
-  app (lines at a fake Sentry, SIGTERM, a client gone, the worker timeout, a
-  worker class that cannot load).
+  app (lines at a fake Sentry, SIGTERM, a client gone, a worker class that
+  cannot load). Caller-sent values on a slow line are cut in UTF-8 bytes
+  (`PATH_BYTES`, `CLIENT_BYTES`, `CF_WORKER_BYTES`) and the method is from
+  `METHODS`, so a line stays under `MAX_LINE_BYTES` (tested).
 - **What the run lines and the API latency lines share**: the SDK's log sender
   (separate test hooks, `RUN_LINE_SENDER` and `API_LINE_SENDER`), the drop count
   `sentry.DROPS` (under a lock: four threads count into it) and the flush
@@ -912,36 +930,48 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   another's place (no `backup` at 2026isios and 2026sunshow) is on the alliance
   of the side it played on (`apply_to_team_events`); a placeholder robot
   (9970-9999) is on none.
-- **Match order** (owner, Tue 2026-12-15; `read_tba.match_times`, tests in
-  `tests/test_match_order.py`). `Match.time` is a match's place in the
-  season's order, which the EPA replay rates in and every reader lists by
-  (pages show `predicted_time`); the order is total: time, then key. Within an
-  event the order is the schedule's, never the times': qualification matches
-  by match number, then each playoff round by match then set number up to
-  2022 (best of three), by set then match number from 2023 (double
-  elimination; `sf9m2` replays `sf9m1`). A match keeps TBA's scheduled `time`
-  when it lies in the event's frame (`match_frame`: its dates widened by three
-  days, inside its season's year) and after the match before it in the
-  season's order (an equal time with a later key is after); a match TBA
-  gives no time keeps, on the same terms, the time the mirror has always
-  given it (`_given_time`: its round's base plus 200-500 by round, ten per
-  set, one per match); any other is placed a second after the match before
-  it. So an event whose order is unchanged keeps its times and a reprocess
-  of its season publishes the same bytes; best-of-three rounds TBA did not
-  time (nearly every event before 2014) were placed set by set and are
-  reordered match by match, so their times change. TBA's `time` is typed by people and goes wrong in blocks
-  (2025alhu's qm59-81 keep Saturday times though played Friday evening,
-  2024micmp2's playoffs carry Friday times, 2019isde3's qualifications are 12
-  hours late, 2006nh's playoffs are timed in 1900, which put them before every
-  2006 match); the match number does not (scheduled times follow it at all
-  but four events, by one match each). TBA's dates are wrong too (2019nyli2
-  played 2.3 days after its listed end), hence the margin. The time played
-  (`actual_time`) is not used. A replayed match is rated in its slot with the
-  replay's result (TBA keeps one record). Where the rule did not use an
-  event's times it logs `MATCH TIMES PLACED <event> <counts>` and notes
-  `match-times-placed`; an event TBA gives no time at all (every season
-  before 2014) is placed, not noted. The health check `match_order` fails for
-  a match outside its frame or out of its event's schedule order.
+- **The season's order** (owner, Tue 2026-12-15; `src/data/match_order.py`,
+  tests in `tests/test_match_order.py`) is computed where it is needed and
+  never stored. `Match.time` stays TBA's scheduled time (or the reader's
+  stand-in where TBA has none) and is what the API and the files publish.
+  Within an event the schedule decides what it knows: qualification matches
+  by number, rounds in turn, a set's matches by number, and in the
+  8-alliance double elimination bracket the sets in set order; TBA's times
+  decide the rest (a round's sets in other formats: best of three, 2026azrl's
+  two-match series, 2026miwyo's 4-alliance bracket that played sf4 before
+  sf3). The matches whose times form the longest run that agrees with that
+  order, inside the event's frame (its dates widened by three days, inside its
+  season), keep them; every other match is placed just after the kept match
+  before it, so one wrong time moves only itself and no match leaves its
+  frame. TBA's `time` goes wrong in blocks (2025alhu's qm59-81, 2024micmp2's
+  playoffs a day early, 2019isde3's qualifications 12 hours late, 2006nh's
+  playoffs in 1900, which production rated before every 2006 match); the
+  match number does not. `actual_time` is not used; a replayed match is rated
+  in its slot. The ingest (`read_tba.get_event_matches`) is production's:
+  nothing writes a placed time into `Match.time` or publishes one
+  (`tests/test_match_time_unchanged.py`). By the owner's rule a question of
+  sequence uses the order and a question of clock time uses `Match.time`.
+  Sequence readers use the order (`season_order`, `in_event_order`,
+  `placement`; `in_event_order` takes the event as a required argument, so
+  its frame and bracket rule are the season order's, and a test checks it
+  against the season's order after a full and a partial cycle): the EPA replay, `agg.py` (pre-playoff EPA, a team year's
+  `team_matches`), `playoffs.py` (latest robots fielded, a substitute's
+  alliance), the checks, and the Records boards (`records_teams.
+  season_team_records`: a team's runs of wins and a run's `start`, so a
+  mistyped time neither breaks nor makes a streak; `records.match_boards`:
+  "ties go to the earlier match", the order computed over the season's
+  completed matches so the files and the server's filtered answer agree).
+  Clock readers use `Match.time`: the public API and its sort (`/v3/matches`,
+  `/v3/team_matches`), the page builders and the frontend's sorts (a team's
+  match list, `site/team.py`; an event's match list), upcoming matches and
+  "being played" (the Upcoming files, the filtered Upcoming answer),
+  `defer_missing_breakdown`. The health check `match_order` fails for a
+  match outside its frame, an event out of its schedule, or a team's
+  matches at an event rated after its matches at an event that comes after
+  it (`_comes_before`: one ends before the other starts, or in-season
+  divisions before their one-day finals); it notes each event whose times
+  were not all kept (`health-check-noted`, subject the event), with a
+  `MATCH ORDER <event> times_not_kept=<n>` log line.
 
 ## Gotchas met while shipping community round 1 (Fri 2026-12-11)
 

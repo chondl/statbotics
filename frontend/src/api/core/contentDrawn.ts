@@ -9,8 +9,12 @@
 //
 // The bound, for a page whose content never draws (a page that throws before it draws, a
 // part that marks nothing): the start runs CONTENT_DRAWN_LIMIT_MS after it was asked for.
+// The start is told which of the two ran it: "drawn" or "bound" (_app.tsx records it on the
+// page, where the page suite reads it).
 
 export const CONTENT_DRAWN_LIMIT_MS = 10_000;
+
+export type ContentStart = "drawn" | "bound";
 
 export function makeContentDrawn(deps: {
   frame: (fn: () => void) => void;
@@ -18,19 +22,20 @@ export function makeContentDrawn(deps: {
 }) {
   let marked = false;
   let painted = false;
-  // Every start asked for and not yet run (the page collector, the idle set), each once.
-  let waiting: (() => void)[] = [];
+  // Every start asked for and not yet run (the page collector, the idle set), each once:
+  // at the paint after the content is drawn, or at its own bound, whichever comes first.
+  let waiting: ((start: ContentStart) => void)[] = [];
 
-  function runOne(fn: () => void) {
+  function runOne(fn: (start: ContentStart) => void, start: ContentStart) {
     if (!waiting.includes(fn)) return;
     waiting = waiting.filter((w) => w !== fn);
-    fn();
+    fn(start);
   }
 
-  function run() {
+  function runAll(start: ContentStart) {
     const due = waiting;
     waiting = [];
-    due.forEach((fn) => fn());
+    due.forEach((fn) => fn(start));
   }
 
   return {
@@ -41,19 +46,19 @@ export function makeContentDrawn(deps: {
       deps.frame(() =>
         deps.frame(() => {
           painted = true;
-          run();
+          runAll("drawn");
         })
       );
     },
     // Runs `fn` once: when the content has been drawn and painted, or at the bound.
-    whenDrawn(fn: () => void): void {
+    whenDrawn(fn: (start: ContentStart) => void): void {
       if (painted) {
-        fn();
+        fn("drawn");
         return;
       }
-      const once = () => fn();
+      const once = (start: ContentStart) => fn(start);
       waiting.push(once);
-      deps.timer(() => runOne(once), CONTENT_DRAWN_LIMIT_MS);
+      deps.timer(() => runOne(once, "bound"), CONTENT_DRAWN_LIMIT_MS);
     },
   };
 }

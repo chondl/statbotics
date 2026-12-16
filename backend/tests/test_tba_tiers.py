@@ -66,7 +66,7 @@ def _patch_probe_fakes(monkeypatch, calls):
         calls.append(("events", etag))
         return [], etag  # unchanged
 
-    def fake_matches(year, event, time, etag=None, cache=True, end_time=None):
+    def fake_matches(year, event, time, etag=None, cache=True):
         calls.append(("matches:" + event, etag))
         return [], 'W/"changed"'
 
@@ -185,7 +185,7 @@ class RecordingTBA:
             self.calls.append(("events", etag, cache))
             return [], None
 
-        def matches(year, event, time, etag=None, cache=True, end_time=None):
+        def matches(year, event, time, etag=None, cache=True):
             self.calls.append(("matches:" + event, etag, cache))
             return self.matches_by_event.get(event, []), 'W/"m-' + event + '"'
 

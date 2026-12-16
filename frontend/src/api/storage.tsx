@@ -13,6 +13,7 @@ import { Reader, makeReader } from "./core/reader";
 import { ManifestJson, resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
 import { earlyScript, makeEarlyHandover } from "./earlyReads";
+import { reportRecoveredRead } from "./errorReports";
 import { noteStoredCopy } from "./storedCopies";
 import { yearFromPath } from "./yearFromPath";
 
@@ -75,6 +76,7 @@ function getReader(): Reader {
       yearFromPath,
       now: () => Date.now(),
       resolvePath,
+      recovered: reportRecoveredRead,
     });
   }
   return reader;

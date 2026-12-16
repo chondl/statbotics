@@ -608,13 +608,14 @@ def _share(n: float, of: float) -> str:
 
 def _latency_row(name: str, t: dict) -> str:
     counts = t["counts"]
+    after = "-" if t["after"] is None else f"{t['after']:,}"
     return (f"{name:<20} {t['n']:>9,} {_secs(_percentile(counts, 0.5, t['max'])):>9}"
             f" {_secs(_percentile(counts, 0.9, t['max'])):>9} {_secs(_percentile(counts, 0.99, t['max'])):>9}"
-            f" {_secs(t['max']):>9} {_share(t['c5xx'], t['n']):>6} {_share(t['c429'], t['n']):>6}")
+            f" {_secs(t['max']):>9} {_share(t['c5xx'], t['n']):>6} {_share(t['c429'], t['n']):>6} {after:>11}")
 
 
 def _total() -> dict:
-    return {"n": 0, "c5xx": 0, "c429": 0, "max": 0.0, "counts": [0] * len(BUCKETS)}
+    return {"n": 0, "c5xx": 0, "c429": 0, "max": 0.0, "counts": [0] * len(BUCKETS), "after": 0}
 
 
 def _add(t: dict, row: dict) -> None:
@@ -625,6 +626,47 @@ def _add(t: dict, row: dict) -> None:
     t["c429"] += int(f("count_429"))
     t["max"] = max(t["max"], f("max_s", "max"))
     t["counts"] = [a + int(f(b)) for a, b in zip(t["counts"], BUCKETS)]
+    # Summary lines sent before the server counted requests read after a stall carry no such
+    # figure: a group of only those shows "-", never 0.
+    after = row[f"sum({_num('read_after_stall')})"]
+    t["after"] = None if after is None or t["after"] is None else t["after"] + int(float(after))
+
+
+# What the durations are, printed above the table (the design's "Terms").
+LATENCY_MEANING = (
+    "Durations are the server's: from when it first saw each request to its answer's last byte;"
+    " a request read after a loop stall counts the whole stall (an upper bound).",
+    "Left out: time before the request reached the process and requests never answered."
+    " Cloud Run's request log remains the measure of what the client saw.",
+)
+
+
+def _stalled(api: Sentry, org: str, minutes: int, report: Report) -> int:
+    """The period's stalls from the summary lines, each instance's interval counted once (every
+    line of an interval carries the instance's `stalled_s` and `stalls`)."""
+    total_s, count, known = 0.0, 0, False
+    for page in range(GAP_PAGES):
+        status, body = _log_rows(api, org, minutes, query="event:summary",
+                                 fields=["instance", "interval_start", f"max({_num('stalled_s')})",
+                                         f"max({_num('stalls')})"],
+                                 sort="interval_start", cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
+            return 1
+        for row in body["data"]:
+            seconds, n = row[f"max({_num('stalled_s')})"], row[f"max({_num('stalls')})"]
+            if seconds is not None and n is not None:
+                known = True
+                total_s += float(seconds)
+                count += int(float(n))
+        if len(body["data"]) < PAGE:
+            break
+    if known:
+        report.say(f"loop stalled: {_secs(total_s)} in {count:,} stall{'' if count == 1 else 's'}"
+                   " (the heartbeat late by 0.1 s or more)")
+    else:
+        report.say("loop stalled: not counted by the summary lines of this period")
+    return 0
 
 
 def _gaps(api: Sentry, org: str, minutes: int, now: datetime, report: Report) -> int:
@@ -675,7 +717,8 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
     org = settings["SENTRY_ORG"]
     minutes = hours * 60
     fields = ["family", "state", f"sum({_num('count')})", f"sum({_num('count_5xx')})",
-              f"sum({_num('count_429')})", f"max({_num('max_s')})"] + [f"sum({_num(b)})" for b in BUCKETS]
+              f"sum({_num('count_429')})", f"max({_num('max_s')})", f"sum({_num('read_after_stall')})"] + [
+        f"sum({_num(b)})" for b in BUCKETS]
     status, body = _log_rows(api, org, minutes, query="event:summary", fields=fields, sort="family")
     if status != 200:
         report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
@@ -693,8 +736,11 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
             _add(public, row)
             _add(by_state.setdefault(("public API", row["state"]), _total()), row)
     order = [f for f in FAMILIES if f in by_family] + sorted(f for f in by_family if f not in FAMILIES)
-    head = (f"{'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'5xx':>6} {'429':>6}")
+    head = (f"{'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'5xx':>6} {'429':>6}"
+            f" {'after stall':>11}")
     report.say(f"API latency, last {hours} h:")
+    for line in LATENCY_MEANING:
+        report.say(line)
     report.say(f"{'family':<20} {head}")
     if public["n"]:
         report.say(_latency_row("public API", public))
@@ -706,11 +752,13 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
         for state in ("open", "none"):
             if (f, state) in by_state:
                 report.say(_latency_row(f"{f} {state}", by_state[(f, state)]))
+    if _stalled(api, org, minutes, report):
+        return 1
 
     status, body = _log_rows(api, org, minutes, query="event:slow", per_page=SLOWEST,
                              sort=f"-{_num('duration_s')}",
                              fields=["timestamp", _num("duration_s"), _num("status"), "path", "pipeline_open",
-                                     _num("in_flight"), "first_request"])
+                                     _num("in_flight"), "first_request", _num("waited_s")])
     if status != 200:
         report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
         return 1
@@ -721,7 +769,10 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
         for r in body["data"]:
             first = "  first request" if str(r["first_request"]).lower() == "true" else ""
             run = f"  while {r['pipeline_open']}" if r["pipeline_open"] else ""
-            report.say(f"  {pacific(r['timestamp'])}  {_secs(float(r[_num('duration_s')])):>8}"
+            waited = float(r[_num("waited_s")]) if r[_num("waited_s")] is not None else 0.0
+            took = _secs(float(r[_num("duration_s")]))
+            took = f"up to {took} ({_secs(waited)} behind a stall)" if waited > 0 else took
+            report.say(f"  {pacific(r['timestamp'])}  {took:>8}"
                        f"  {int(r[_num('status')])}  {r['path']}{run}  {int(r[_num('in_flight')])} in flight{first}")
 
     stalls = {}

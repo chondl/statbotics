@@ -11,7 +11,9 @@ Records design note, as corrected by the details' section 4:
   Offseason week, and then alone (R4.0).
 - Scores are each side's score without fouls from 2016, the full score before
   (``score_fields``); the losing score is always the full score. On the six
-  score boards a missing value sorts last; ties go to the earlier match.
+  score boards a missing value sorts last; on every board ties go to the
+  earlier match in the season's order (``src/data/match_order.py``), not by
+  ``Match.time``.
 - Biggest upsets, Biggest blowouts and Closest playoff finishes leave out a
   match with a disqualified team or a placeholder team (``PLACEHOLDER_TEAMS``)
   and a match with no winner. Closest playoff finishes holds playoff matches
@@ -23,6 +25,7 @@ Records design note, as corrected by the details' section 4:
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src.data.match_order import placement
 from src.db.models import Event, Match
 from src.site.home import match_row
 from src.tba import breakdown as tba_breakdown
@@ -193,13 +196,19 @@ def match_boards(
     present from 2016 (as the Noteworthy file and the server's answer have
     them); a record file offers them only when ``has_breakdown``."""
     in_scope = {k for k, e in events.items() if event_in_scope(e, scope)}
-    completed = [m for m in matches if m.status == MatchStatus.COMPLETED and m.event in in_scope]
+    # "The earlier match" is the season's order (src/data/match_order.py),
+    # never Match.time, computed over every completed match of the season
+    # whatever the scope, so the record files and the server's filtered
+    # answer, which reads completed matches only, break ties alike.
+    played = [m for m in matches if m.status == MatchStatus.COMPLETED]
+    order, _ = placement(year, events, played)
+    completed = [m for m in played if m.event in in_scope]
     pool = [m for m in completed if scope.elim is None or m.elim == scope.elim]
 
     def ranked_by_value(board: str) -> List[Match]:
         def key(m: Match) -> Any:
             v = board_value(board, m, year)[0]
-            return (v is None, -(v or 0), m.time, m.key)
+            return (v is None, -(v or 0), order[m.key])
 
         return _top(pool, key)
 
@@ -209,12 +218,12 @@ def match_boards(
     clean = [m for m in pool if _clean_result(m)]
     out["upsets"] = _top(
         [m for m in clean if m.epa_win_prob is not None],
-        lambda m: (_winner_chance(m), m.time, m.key),
+        lambda m: (_winner_chance(m), order[m.key]),
     )
-    out["blowouts"] = _top(clean, lambda m: (-_margin(m), m.time, m.key))
+    out["blowouts"] = _top(clean, lambda m: (-_margin(m), order[m.key]))
     playoffs = [m for m in completed if m.elim and _clean_result(m)]
     out["closest_playoff"] = _top(
-        playoffs, lambda m: (_margin(m), -(m.red_score + m.blue_score), m.time, m.key)
+        playoffs, lambda m: (_margin(m), -(m.red_score + m.blue_score), order[m.key])
     )
     return out
 
@@ -241,7 +250,8 @@ def match_record_row(board: str, m: Match, event: Event, year: int) -> Dict[str,
 # ranks matches read with these alone (a test holds the two to the same
 # ranking), then reads the ranked matches whole.
 RULE_FIELDS = (
-    "key", "event", "status", "elim", "time", "winner", "epa_win_prob",
+    "key", "event", "status", "elim", "time", "comp_level", "set_number", "match_number",
+    "winner", "epa_win_prob",
     "red_score", "blue_score", "red_no_foul", "blue_no_foul",
     "red_auto", "blue_auto", "red_teleop", "blue_teleop", "red_endgame", "blue_endgame",
     "red_1", "red_2", "red_3", "blue_1", "blue_2", "blue_3", "red_dq", "blue_dq",

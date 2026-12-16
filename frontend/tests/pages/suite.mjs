@@ -216,8 +216,10 @@ async function openPage({ data, site, browser }, { context: contextOptions, idle
     const afterList = [];
     const sentBefore = pageRequests.slice(0, drawnAt ?? pageRequests.length);
     for (const e of data.since(dataMark)) {
-      const i = sentBefore.indexOf(e.path);
-      const item = { path: e.path.replace(/\.bin$/, ""), status: e.status };
+      const i = sentBefore.indexOf(e.path + (e.search ?? ""));
+      // A query string is listed by its name alone (`manifest?fresh`): its value is a time.
+      const query = e.search ? e.search.replace(/=[^&]*/g, "") : "";
+      const item = { path: e.path.replace(/\.bin$/, "") + query, status: e.status };
       if (i >= 0) {
         sentBefore.splice(i, 1);
         before.push(item);

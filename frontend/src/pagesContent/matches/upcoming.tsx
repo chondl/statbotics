@@ -142,8 +142,14 @@ const UpcomingMatches = ({
   }, [key, actualFilters]);
 
   if (error) {
-    // The read's own result: its file's path and the answer's status are reported.
-    return <DataStatus result={result} />;
+    // The read's own result: its file's path and the answer's status are reported. A
+    // not_found answer draws nothing more: the tab as it is is the content.
+    return (
+      <>
+        {result?.status === "not_found" && <ContentDrawn />}
+        <DataStatus result={result} />
+      </>
+    );
   }
 
   return (

@@ -24,9 +24,15 @@ export default function RootLayout({ Component, pageProps }: AppProps) {
 
   // The page collector starts once the content is drawn (requirements F13.6): after the
   // window's load event, once the part of the page that shows its content has been drawn
-  // and painted (ContentDrawn), or at the bound for a page whose content never draws.
+  // and painted (ContentDrawn), or at the bound for a page whose content never draws. Which of
+  // the two started it is recorded on the page (`data-collector-start` on the root element:
+  // "drawn" or "bound"), where the page suite and a person in the browser's tools read it.
   useEffect(() => {
-    const start = () => whenContentDrawn(startErrorReports);
+    const start = () =>
+      whenContentDrawn((reason) => {
+        document.documentElement.dataset.collectorStart = reason;
+        startErrorReports();
+      });
     if (document.readyState === "complete") start();
     else window.addEventListener("load", start, { once: true });
     return () => window.removeEventListener("load", start);

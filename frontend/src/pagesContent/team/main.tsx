@@ -46,6 +46,9 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
   );
   const shownTeam = useRef(team);
   shownTeam.current = team;
+  // A team known to have no season to show (its team/{n} read and naming no other season):
+  // its "Team not found" is the page's content, no longer told from loading.
+  const [knownNotFound, setKnownNotFound] = useState<number | null>(null);
 
   useEffect(() => {
     const _getTeamYearDataForYear = async (team: number, year: number) => {
@@ -83,6 +86,8 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         const nextYear = lastSeasonOf(teamResult, year);
         if (shownTeam.current === team && nextYear) {
           setYear(nextYear);
+        } else if (shownTeam.current === team) {
+          setKnownNotFound(team);
         }
         // A listed team with no season yet: its page says it has not played.
         if (shownTeam.current === team && teamResult.status === "ok" && neverPlayed(teamResult)) {
@@ -120,7 +125,16 @@ const PageContent = ({ team, paramYear }: { team: number; paramYear: number }) =
         </PageLayout>
       );
     }
-    return <NotFound type="Team" />;
+    // Shown while the team is read too; only a known answer is the page's content: a team
+    // read and naming no season, or an address no read can answer (not a number, a season
+    // outside the seasons), which reads nothing.
+    const known = knownNotFound === team || !teamPageReadable(team, year, CURR_YEAR);
+    return (
+      <>
+        {known && <ContentDrawn />}
+        <NotFound type="Team" />
+      </>
+    );
   }
 
   const effectiveData = teamYearData ?? fallbackTeamYearData;

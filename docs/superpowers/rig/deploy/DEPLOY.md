@@ -295,8 +295,12 @@ the mail alone, by one rule, **the report rule**:
 
 | Sender | Report | Title | Tags besides `part` | First step |
 |---|---|---|---|---|
-| Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment) | open the page; run `make check-prepared` |
+| Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment); what the read asked for: `address` (the failed file's key at the data address, no host), `index_cycle` and `index_age` of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`), `retried` (`yes` when the index was read again at a fresh address after a 404) | open the page; run `make check-prepared` |
 | Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page` | — |
+| Page collector | a value not caught that is not an Error | `Unhandled rejection with no reason`, `Unhandled rejection whose reason is not an Error (string): "…"`, `Script error from another origin: the browser hides its message and place`, `Uncaught error event with no Error: <message> (<file>:<line>)` | `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`, and `value` or `message`, `file`, `line`, `column` where known | — |
+| Page collector | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (unhandledrejection)` (the event's kind, `unknown` when not known) | `kind`, `page`, `event`, `value_type` `unreadable` | — |
+| Page collector | a report whose making or sending threw | `Report that could not be sent: uncaught-error` (the report's kind) | `kind` `unsendable`, `report_kind`, `page` | — |
+| Page collector | a read that worked only through the index read again at a fresh address (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered` | `kind` `stale-index-recovered`, `subject` (the prepared file's path), `page`, `index_cycle`, `index_age` and `index_from` of the stale index, `address` (the key that answered 404: the file or its team part file), `fresh_address`, `fresh_cycle` | find what served an index older than its files (`index_age`, `index_from`) |
 | Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
 | Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
 | Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
@@ -308,7 +312,12 @@ the mail alone, by one rule, **the report rule**:
 | Workflow | a failed GitHub workflow run | `Workflow failed: Location tables` | `kind` `workflow-failed`, `subject` (the workflow's name), `run` (the run's address), `job` | open the run |
 
 The fingerprints are those of the first reports, where there were any:
-`["status-line", <file>, <status>]` for a status line,
+`["status-line", <file>, <status>]` for a status line (whatever its address
+or index), one per kind for a value that is not an Error
+(`["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`,
+`["uncaught", "error-event", <type>]`, `["uncaught", "unreadable", <kind>]`),
+`["report", "unsendable", <kind>]`, `["stale-index-recovered"]` for every recovered
+read (one issue whatever the file),
 `["ship step failed: <step>"]`, `["workflow failed: <name>"]`,
 `["rig test error"]` and `["server test error"]`; a pipeline report with no
 error has `["pipeline", <source>, <kind>, <subject>]`, the alert
@@ -353,14 +362,23 @@ flight)`), a summary line per route family and run state every `API_SUMMARY_S` w
 whose buckets sum across lines and instances, and a `stall-start` line with the request thread's
 stack when the event loop has not run for `API_STALL_S` with requests in flight, then
 `stall-end` ([the API latency lines design](../../specs/2026-12-15-api-latency-lines-design.md)).
-About 1.8 MB a day, 1.1% of the 5 GB a month. An interval whose public API 90th percentile is
+About 1.8 MB a day, 1.1% of the 5 GB a month; at every ceiling at once about 13 MB a day per
+instance. **What the durations are**: the server's own, from when its HTTP protocol first saw
+the request to the answer's last byte, so the wait in the event loop's queue is in them. While
+the loop is held a request waits unread, and the process cannot see how long; a request read
+right after a stall counts the whole stall as its wait (`waited_s`, `timed_from: stall`), an
+upper bound, and the summary line of that interval says the loop stalled and how many requests
+were read after it. Left out: time before the request reached the process (Cloud Run's front
+end, the network) and requests never answered. **Cloud Run's request log remains the measure of
+what the client saw.** An interval whose public API 90th percentile is
 over 5 s (with at least 10 requests) records the note `api-slow` against the source `api`
 (`API slow: 90% of requests took over 5 s in five minutes (api)`), a log line sent once while it
 stands, never mail. `make api-latency` prints, from Sentry, per route family and for the public
-API together the requests, median, 90th and 99th percentile, maximum and 5xx and 429 shares,
-split by whether a pipeline run was open, then the slowest requests, the stalls with the top of
-their stacks, and the intervals no instance reported (`HOURS=`, default 24; `DAYS=7` for a week).
-Its query form is believed until its first run against the real Sentry.
+API together the requests, median, 90th and 99th percentile, maximum, 5xx and 429 shares and the
+requests read after a stall, split by whether a pipeline run was open, then the period's stalled
+time, the slowest requests, the stalls with the top of their stacks, and the intervals no
+instance reported (`HOURS=`, default 24; `DAYS=7` for a week). Its query form is believed until
+its first run against the real Sentry.
 
 ## 3. Data rebuild flows
 
@@ -618,8 +636,8 @@ revision starts without them, and changing one is a one-line change to
 | `API_SLOW_S` | `1.0` | A request this slow or slower sends a slow-request line | 30 days of Cloud Run's request log: 649 requests a day over 1 s (3.0%, 0.29% of the 5 GB); below 1 s lies the ordinary work (the public API's 90th percentile with no run open is 0.34 s, and `team_year`'s shoulder of 1,221 requests a day at 0.5 to 1 s); above it, the requests delayed by runs, bursts and new instances. To be lowered to about 0.5 s once the server no longer stalls |
 | `API_SUMMARY_S` | `300` | The summary's interval, aligned to the clock | The tick's period; it resolves runs of 10 s to 17 min and stalls of 1 to 17 min; 970 summary lines a day measured |
 | `API_STALL_S` | `5` | The event loop not running this long with requests in flight is a stall: a `stall-start` line with the request thread's stack | Above any single ordinary read (the public API's 99th percentile is 3.2 s); the nightly freezes lasted 11 to 17 minutes |
-| `API_LINES_PER_DAY` | `5000` | Slow-request lines one process sends in a UTC day at most; past it they are counted (`slow_lines_held`) | Half again the worst day measured (3,370 on Fri 11-20); bounds a runaway at about 3.75 MB a day |
-| `API_STALLS_PER_DAY` | `100` | Stall pairs one process sends in a UTC day at most, besides one pair a minute; past it they are counted (`stall_pairs_held`) | About 6 stall episodes a day were measured; 100 pairs is at most 0.6 MB a day |
+| `API_LINES_PER_DAY` | `5000` | Slow-request lines one process sends in a UTC day at most; past it they are counted (`slow_lines_held`) | Half again the worst day measured (3,370 on Fri 11-20); no caller can make a line longer than about 1.1 KB, so a runaway is at most about 5.6 MB a day |
+| `API_STALLS_PER_DAY` | `100` | Stall pairs one process sends in a UTC day at most, besides one pair a minute; past it they are counted (`stall_pairs_held`) | About 6 stall episodes a day were measured; 100 pairs is at most about 0.34 MB a day |
 
 Other tunables have defaults that hold in production, and nothing
 sets them: `DUCKDB_SYNC_TTL` (30 s), `TBA_CACHE_DIR` (`/tmp/tba-cache`),

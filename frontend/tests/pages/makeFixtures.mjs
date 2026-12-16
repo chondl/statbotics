@@ -1,5 +1,5 @@
 // Turns the recorded prepared files (fixtures/recorded, see fixtures/README.md) into the
-// fixture seasons of the page suite: the objects the fake data address serves, in five
+// fixture seasons of the page suite: the objects the fake data address serves, in six
 // states.
 //
 // Seasons: 2027 current, with event 2027aaa unsettled at the test clock T0 and 2027bbb
@@ -18,7 +18,9 @@
 //   before  version A seen at T_BEFORE, before 2027aaa and 2026ccc start: neither has a
 //           live copy;
 //   lagging version B with the live set of T_BEFORE: the index names B, but 2027aaa's
-//           live copy still answers 404 (a copy not made yet, or a 404 kept at the edge).
+//           live copy still answers 404 (a copy not made yet, or a 404 kept at the edge);
+//   collected version B after the blob collection: A's versioned objects are gone, so an
+//           index of state A names files that answer 404.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -434,6 +436,8 @@ export async function makeFixtures() {
     closed: build(closed, kept),
     before: build(before),
     lagging: build(lagging, kept),
+    // B after the blob collection deleted A's versioned files.
+    collected: build(b),
   };
 
   function keyOf(state, path) {
