@@ -164,7 +164,7 @@ so that Sentry's mail alone says what went wrong and where:
 | a value not caught that is not an Error | by what arrived (`uncaughtOf`): `Unhandled rejection with no reason`; `Unhandled rejection whose reason is not an Error (string): "…"`; `Script error from another origin: the browser hides its message and place`; `Uncaught error event with no Error: <message> (<file>:<line>)` | `part`, `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`; a rejection's `value` (a rendering of at most 60 characters: an address without its query string, an e-mail address replaced); an error event's `message`, `file`, `line`, `column` where the browser gives them | one per kind: `["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`, `["uncaught", "error-event", <type>]` |
 | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (<kind>)`: the event's kind, `unknown` for a value pushed in the keeper's place | `part`, `kind`, `page`, `event`, `value_type` `unreadable` | `["uncaught", "unreadable", <kind>]` |
 | a report whose making or sending threw (Sentry's library failing on it) | `Report that could not be sent: <kind>` | `part`, `kind` `unsendable`, `report_kind`, `page` | `["report", "unsendable", <kind>]` |
-| a read past a browser store that did not answer within `STORE_WAIT_MS` (level `warning`: the visitor saw the data, from the network) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa`; second line: the wait, and to count these against page loads | `part`, `kind` `store-silent`, `subject` (the path), `page`, `waited_ms` | `["store-silent"]`: one issue whatever the file |
+| a page read past a browser store that had not answered within `STORE_SILENT_MS` (level `warning`), sent once the read has ended | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa`; second line: how the read ended (the data from the network, or the status line) and the wait; the count is of browsers a day, not page loads | `part`, `kind` `store-silent`, `subject` (the path), `page`, `waited_ms`, `outcome` (`data` or `status-line`), `read` (`page` or `intent`) | `["store-silent"]`: one issue whatever the file |
 | a read recovered through a stale index (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered`; second line: find what served an index older than its files | `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | `["stale-index-recovered"]`: one issue whatever the file |
 
 Reading or rendering a reported value never throws out of the collector: what arrived is
@@ -280,15 +280,24 @@ The order of one read:
 1. The in-memory memo, kept while the copy is current; reads of one file share one request.
 2. The store (IndexedDB, `idb-keyval`): one record `{ data, fetchedAt, checkedAt, address }` at
    `v7_${path}`. The index is never awaited before the store. The first idle moment of a
-   visit deletes every `v6_` entry once. A store that has not answered within
-   `STORE_WAIT_MS` (2 s, `store.ts`) is one that cannot be read: the read goes on as with
-   an empty store and the collector reports it (`store-silent`). Every wait of a page read
-   thus ends: the store's at that bound, the network's when the browser ends the fetch
-   (then the status line). A read that throws ends as a failed read does: `missing`, so
+   visit deletes every `v6_` entry once. **The store and the network race** (requirements
+   F15.3): when the store has not answered within `STORE_HEAD_START_MS` (100 ms,
+   `store.ts`; measured: a healthy store answers a small file in under 15 ms and a 3.4 MB
+   season list in under 100 ms at the 90th percentile under a 6x CPU throttle), the network
+   read starts too and the first usable answer wins; a stored copy is drawn only when the
+   fresh-or-settled rule takes it as current, and the page draws once. While one look at the
+   store is past its head start unanswered, a new look starts the network at once, so the
+   head starts of a page never add up. A failed network read waits for the store until
+   `STORE_SILENT_MS` (2 s), since a stored copy would answer it, then ends in the status
+   line. A page read past a store silent for `STORE_SILENT_MS` is reported once it ends
+   (`store-silent`, with how it ended). `peekStored` answers nothing past the head start;
+   the idle set's `headStart` waits up to `STORE_SILENT_MS` and loads nothing past a
+   silent store; neither reports. The store's timers are a dependency (`timer`, which
+   returns its cancel), so tests move them. A read that throws ends as a failed read does: `missing`, so
    the page shows its status line, and the error goes to `reportCaughtError`
-   (`readFreshOrSettled` in `store.ts`, on the allowed-fallbacks list). Without the bound a store that never answered (another tab of
+   (`readFreshOrSettled` in `store.ts`, on the allowed-fallbacks list). Without the race a store that never answered (another tab of
    the site holding a write on it, reproduced Tue 12-15) left the page with no request,
-   no data and no status line, and the collector started at its bound.
+   no data and no status line.
 3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):
    - **fixed**: the live copy `live/{path}.bin` (current season's top-100 file and season
      parts, a held fresh event of a live year) or the file's own address (`home/…`,
@@ -406,7 +415,8 @@ asked for, each with its own bound; the idle set starts only when told `drawn`, 
 its bound, so a page load whose content never drew starts none) and at an idle moment with no page read in flight (`whenQuiet` in
 `storage.tsx`), never under save-data or 2g (`savesData`, shared with intent reads). Each
 file goes through `headStart` (`store.ts`): nothing is requested for a file the page holds
-as current (memo or stored copy), otherwise `prefetchFile` loads its bytes without parsing
+as current (memo or stored copy) or whose store has not answered within `STORE_SILENT_MS`
+(a silent store must not become a download of every file), otherwise `prefetchFile` loads its bytes without parsing
 or storing them, at the address the page's read then asks for (`reader.prefetch` uses the
 live copy or own address of a fixed-address file). A failed head start shows nothing: the
 page that needs the file reads it and shows the status line if that read fails. The page

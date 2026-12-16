@@ -775,8 +775,8 @@ file still ends in data, the not-updated line or the status line (F6). When the 
 browser refuses its storage (private browsing, a full disk, site data blocked) or a prefetch
 fails, the page carries on without the speed-up. Raising would turn a browser's refusal into a
 broken page for data that can be read; reporting each to Sentry would spend the pages' report
-allowance on conditions the mirror cannot fix. So none is reported, and each is kept and
-tested where it happens:
+allowance on conditions the mirror cannot fix. So none is reported but a silent store (F15.3),
+and each is kept and tested where it happens:
 
 - **F15.1** A prefetch that fails, on the network (`makeReader.prefetch`) or before it
   (`makeStore.prefetchFile`), is dropped: the later read of the file asks again and ends in
@@ -785,7 +785,36 @@ tested where it happens:
   answers "unknown" (`makeReader.resolve`): the check reads the file itself.
 - **F15.3** A store that cannot be read (`makeStore.getRecord`) is read as empty: the page reads
   the network. The visitor loses the instant draw, and, when the data address also fails, the
-  stored copy (the status line instead of the not-updated line).
+  stored copy (the status line instead of the not-updated line). A store that is slow or never
+  answers (another tab of the site holding a write on it, a store slow to open) is raced by the
+  network, by the owner's decision of Tue 2026-12-15:
+  - A page read asks the store first. When the store has not answered within the head start
+    (`STORE_HEAD_START_MS`, 100 ms), the network read starts too, and the first usable answer
+    wins. A store that answers inside the head start causes no network request. The head
+    start covers a healthy store's read, measured in Chromium (cold and warm, unthrottled and
+    under a 4x and a 6x CPU throttle): a small file's record takes under 15 ms in every case,
+    the 3.4 MB record of a season's team list at most 74 ms unthrottled, at most 97 ms at 4x
+    and 97 ms at the 90th percentile at 6x. So a normal return visit sends no request a
+    stored copy answers, and a store that never answers costs a page 100 ms.
+  - The race changes when the network read starts, never which copy is current: a stored copy
+    is drawn only when the fresh-or-settled rule takes it as current, whenever it arrives. A
+    network answer the page uses is kept in the store as always; one that arrives after a
+    current stored copy was drawn is kept too, and is never drawn. A page draws once.
+  - The head starts of a page never add up: while one look at the store is past its head
+    start unanswered, every new look starts the network read at once (on the current-season
+    team page the peek of the season part pays the head start, and the reads after it do not).
+  - A network read that fails while the store has not answered waits for the store until
+    `STORE_SILENT_MS` (2 s), since a stored copy would answer it; then it ends in the status
+    line, which reports it (F13.6).
+  - A store that has not answered within `STORE_SILENT_MS` is a silent store. Each page read
+    past one is reported to Sentry at level warning (`store-silent`, one issue whatever the
+    file, at most one a day from each browser), once the read has ended, saying how it ended:
+    the data from the network, or the status line. So a stuck store stays visible though the
+    visitor does not wait for it. The peek of the current-season team page and the idle set
+    are not page reads and report nothing.
+  - The idle set waits for the store up to `STORE_SILENT_MS` and loads nothing for a file
+    whose store has not answered by then: a slow store must not become a download of every
+    idle-set file. The page that needs the file reads it.
 - **F15.4** A store that refuses a write, at once or later (`makeStore.keep`; the later refusal
   is a console line), keeps no copy: the read's result is unchanged, and the next visit has no
   stored copy of that file.
