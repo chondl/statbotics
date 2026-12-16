@@ -611,3 +611,27 @@ test("a read recovered through a fresh index is one warning issue, with the stal
     fresh_cycle: "2026-12-15T22:10:00+00:00",
   });
 });
+
+test("a read past a browser store that did not answer is one warning issue, with the file and the wait", async () => {
+  const p = pageLoad({ storage: memoryStorage(), page: "/teams?year=2026" });
+  const silent = { path: "team_years/2026.limit=100.metric=epa", waitedMs: 2000 };
+  p.reports.reportStoreSilent(silent); // kept until the start
+  await p.reports.start();
+  p.reports.reportStoreSilent({ ...silent, path: "team/254/2026" }); // the same issue: once a day
+  const [event, ...rest] = await p.events();
+  assert.equal(rest.length, 0);
+  assert.equal(
+    event.message,
+    "Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa\n" +
+      "First step: the visitor saw the data, read from the network after 2 s; count these against the page loads."
+  );
+  assert.equal(event.level, "warning");
+  assert.deepEqual(event.fingerprint, ["store-silent"]);
+  assert.deepEqual(event.tags, {
+    part: "pages",
+    kind: "store-silent",
+    subject: "team_years/2026.limit=100.metric=epa",
+    page: "/teams?year=2026",
+    waited_ms: "2000",
+  });
+});
