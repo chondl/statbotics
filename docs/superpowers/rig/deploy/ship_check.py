@@ -41,8 +41,9 @@ most --wait seconds (6). A page not drawn by then is waited for until it is, at 
 
 With --new-files OUT_DIR it is `files-check`, the step between the two-step upload's
 versions, and does nothing else: every file of the new build (OUT_DIR/.own-static.json) is
-asked at the site until each answers 200 with its type and keeping, for at most
---release-wait seconds; past the bound it ends `FILES CHECK FAILED: …; the new pages were
+asked at the site in whole rounds --poll seconds apart until every file answers 200 with
+its type and keeping in --steady-rounds rounds in a row (3), for at most --release-wait
+seconds; past the bound it ends `FILES CHECK FAILED: …; the new pages were
 not uploaded …` (new_files_problems; DEPLOY.md section 10, "The two-step upload").
 
 It reports; it does not roll back. Usage:
@@ -87,6 +88,7 @@ READ_TIMEOUT_S = 45.0   # one read's wait for its answer (a new instance: 16-20 
 PAGE_WAIT_S = 20.0      # for a page's content to be drawn (the page's own bound is 10 s)
 SETTLE_S = 6.0          # at most, for a page to be drawn and quiet (the former fixed wait)
 QUIET_S = 1.0           # with no new request once drawn, so a request just after drawing is judged
+STEADY_ROUNDS = 3       # files-check: whole rounds in a row in which every new file answers 200
 TRIES = 3               # tries of every other read
 WAITS_S = (2.0, 5.0)
 
@@ -378,26 +380,61 @@ OWN_LIST = ".own-static.json"  # the new build's id and files, written into the 
 
 
 def new_files_problems(read, site, out_dir, bound_s=RELEASE_WAIT_S, poll_s=POLL_S, clock=time.monotonic,
-                       sleep=time.sleep, say=print, workers=CARRIED_WORKERS):
+                       sleep=time.sleep, say=print, workers=CARRIED_WORKERS, rounds_needed=None):
     """`files-check`, between the upload's two steps: every file of the new build (its
-    `.own-static.json` in the export) is asked at the site with HEAD until each answers 200,
-    for at most `bound_s` seconds, then judged as a carried file. It proves the files are
-    served where the site was asked (the locations this machine's requests reach), not at
-    every location; DEPLOY.md section 10, "The two-step upload"."""
+    `.own-static.json` in the export) is asked at the site with HEAD, in whole rounds
+    `poll_s` seconds apart, until every file answers 200 in `rounds_needed` rounds in a row
+    (any other answer starts the count again), for at most `bound_s` seconds; the last
+    round is then judged as carried files are.
+
+    Why whole rounds: both versions answer at once during a roll-out (Wed 12-16 08:33 PT:
+    7 of 15 new scripts 404, 8 200, in one pass), so a file's first 200 proves only that one
+    request reached step one's version. A round in which all of them answer 200 is unlikely
+    while the previous version still answers a noticeable share of requests where asked,
+    and several in a row more so. It proves nothing about locations this machine's requests
+    do not reach; DEPLOY.md section 10, "The two-step upload"."""
+    needed = STEADY_ROUNDS if rounds_needed is None else rounds_needed
     with open(os.path.join(out_dir, OWN_LIST)) as f:
         own = json.load(f)
-    build_id, files = own["build_id"], own["files"]
-    late, took, problems = asked_files(read, site, sorted(files), files, bound_s, poll_s, clock, sleep, workers,
-                                       lambda p: f"/_next/static/{p} of build {build_id}")
-    if late and late["waiting"]:
-        n = len(late["waiting"])
-        say(f"files: {n} of {len(files)} files of build {build_id} still {'answers' if n == 1 else 'answer'} 404 "
-            f"after {late['took']:.0f} s of asking again (bound {bound_s:g} s)")
+    build_id, files = own["build_id"], sorted(own["files"])
+
+    def ask(path):
+        status, headers, _ = read(f"{site}/_next/static/{urllib.parse.quote(path)}", "HEAD")
+        return path, status, headers
+
+    start, answers, streak, best, rounds, ever = clock(), {}, 0, 0, 0, set()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for _ in range(int(bound_s / poll_s) + 2 if poll_s > 0 else 1):
+            answers = {p: (s, h) for p, s, h in pool.map(ask, files)}
+            rounds += 1
+            bad = {p for p in files if answers[p][0] != 200}
+            ever |= bad
+            streak = 0 if bad else streak + 1
+            best = max(best, streak)
+            if streak >= needed or clock() - start + poll_s > bound_s:
+                break
+            sleep(poll_s)
+    took = clock() - start
+    where = f"of build {build_id}"
+    problems = []
+    for path in files:
+        status, headers = answers[path]
+        found = file_problems(f"/_next/static/{path} {where}", path, status, headers)
+        if status != 200:
+            found = [f"{found[0]} in the last round, after {took:.0f} s (bound {bound_s:g} s)"]
+        problems += found
+    if streak < needed:
+        say(f"files: build {build_id}'s files did not answer 200 in {needed} whole rounds in a row within "
+            f"{bound_s:g} s ({rounds} rounds, at most {best} in a row): the previous version still answers where "
+            "asked")
+        if not problems:
+            problems.append(f"build {build_id}: its files answered 200 in at most {best} whole rounds in a row, "
+                            f"not {needed}, within {bound_s:g} s")
     elif not problems:
-        say(f"files: {len(files)} files of build {build_id} answer 200 with their type and a year's immutable "
-            f"keeping where asked, after {took:.0f} s"
-            + (f"; {len(late['paths'])} answered 404 at first (the new version not yet in place where asked) and "
-               f"were asked again {times(late['rounds'])}" if late else ""))
+        say(f"files: {len(files)} files {where} answered 200 with their type and a year's immutable keeping in "
+            f"{needed} whole rounds in a row, {poll_s:g} s apart, after {took:.0f} s ({rounds} rounds)"
+            + (f"; {len(ever)} answered 404 in an earlier round (the new version not yet in place where asked)"
+               if ever else ""))
     return problems
 
 
@@ -557,6 +594,8 @@ def parse_args(argv=None):
     ap.add_argument("--read-timeout", type=float, default=READ_TIMEOUT_S, help="seconds a read waits for its answer")
     ap.add_argument("--new-files", metavar="OUT_DIR",
                     help="only `files-check`: ask the new build's files (OUT_DIR/.own-static.json) until served")
+    ap.add_argument("--steady-rounds", type=int, default=STEADY_ROUNDS,
+                    help="files-check: whole rounds in a row in which every new file must answer 200")
     return ap.parse_args(argv)
 
 
@@ -564,7 +603,8 @@ def run_new_files(a, clock=time.monotonic, sleep=time.sleep, transport=http_read
     """`files-check`: the new build's files, asked until served (new_files_problems)."""
     read = http_reads.Reader(tries=TRIES, waits=WAITS_S, timeout_s=a.read_timeout, transport=transport,
                              clock=clock, sleep=sleep)
-    problems = new_files_problems(read, a.site, a.new_files, a.release_wait, a.poll, clock, sleep)
+    problems = new_files_problems(read, a.site, a.new_files, a.release_wait, a.poll, clock, sleep,
+                                  rounds_needed=a.steady_rounds)
     print(read.summary("files-check reads"))
     return problems
 

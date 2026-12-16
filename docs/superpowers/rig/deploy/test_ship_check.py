@@ -259,39 +259,61 @@ class NewFilesCheck(unittest.TestCase):
         (self.tmp / ".own-static.json").write_text(json.dumps(
             {"build_id": "new", "files": ["new/_buildManifest.js", "chunks/[team]-1.js", "css/a.css"]}))
 
-    def run_check(self, late, late_until, bound=60.0):
+    def run_check(self, late, late_until, bound=60.0, old_answers=None):
+        """`late` files answer 404 before `late_until`; `old_answers(round)` says whether the
+        previous version answers a late file's request in that round (both versions in
+        service, as seen Wed 12-16)."""
         clock = Clock()
         types = {"js": "text/javascript", "css": "text/css"}
 
         def read(url, method="GET", headers=None):
             path = urllib.parse.unquote(url[len(f"{SITE}/_next/static/"):])
-            if path in late and clock.t < late_until:
+            old = old_answers(clock.t) if old_answers else clock.t < late_until
+            if path in late and old:
                 return NOT_FOUND
             return (200, {"cache-control": STATIC_CC, "content-type": types[path.rsplit('.', 1)[1]]}, b"")
         out = []
-        problems = sc.new_files_problems(read, SITE, str(self.tmp), bound, 5.0, clock, clock.sleep, say=out.append)
+        problems = sc.new_files_problems(read, SITE, str(self.tmp), bound, 5.0, clock, clock.sleep, say=out.append,
+                                         rounds_needed=3)
         return problems, out, clock
 
-    def test_files_served_at_once_pass_with_no_wait(self):
+    def test_files_served_at_once_pass_after_three_whole_rounds(self):
         problems, out, clock = self.run_check(set(), 0)
-        self.assertEqual((problems, clock.waits), ([], []))
-        self.assertEqual(out, ["files: 3 files of build new answer 200 with their type and a year's immutable "
-                               "keeping where asked, after 0 s"])
+        self.assertEqual((problems, clock.waits), ([], [5.0, 5.0]))
+        self.assertEqual(out, ["files: 3 files of build new answered 200 with their type and a year's immutable "
+                               "keeping in 3 whole rounds in a row, 5 s apart, after 10 s (3 rounds)"])
 
-    def test_files_served_late_pass_saying_how_many_and_how_long(self):
+    def test_files_served_late_pass_once_three_whole_rounds_follow(self):
         problems, out, _ = self.run_check({"chunks/[team]-1.js", "css/a.css"}, 22.0)
         self.assertEqual(problems, [])
-        self.assertEqual(out, ["files: 3 files of build new answer 200 with their type and a year's immutable "
-                               "keeping where asked, after 25 s; 2 answered 404 at first (the new version not yet "
-                               "in place where asked) and were asked again 5 times"])
+        self.assertEqual(out, ["files: 3 files of build new answered 200 with their type and a year's immutable "
+                               "keeping in 3 whole rounds in a row, 5 s apart, after 35 s (8 rounds); 2 answered 404 "
+                               "in an earlier round (the new version not yet in place where asked)"])
+
+    def test_both_versions_answering_never_passes_though_every_file_answers_200_at_times(self):
+        """Review 2, F1: a file's first 200 proves only that one request reached the new
+        version. With the previous version answering every other round the files answer
+        200 again and again, and the check still fails at its bound."""
+        problems, out, _ = self.run_check({"css/a.css"}, 0, bound=60.0,
+                                          old_answers=lambda t: int(t / 5.0) % 2 == 0)
+        self.assertEqual(out, ["files: build new's files did not answer 200 in 3 whole rounds in a row within 60 s "
+                               "(13 rounds, at most 1 in a row): the previous version still answers where asked"])
+        self.assertEqual(problems, ["/_next/static/css/a.css of build new answers 404 in the last round, after "
+                                    "60 s (bound 60 s)"])
+
+    def test_a_streak_cut_by_a_404_starts_again(self):
+        # 200 in rounds 0 and 1, a 404 in round 2, then 200 on: passes at round 5.
+        problems, out, clock = self.run_check({"css/a.css"}, 0, old_answers=lambda t: t == 10.0)
+        self.assertEqual(problems, [])
+        self.assertEqual(sum(clock.waits), 25.0)
 
     def test_a_file_still_missing_at_the_bound_fails(self):
         problems, out, clock = self.run_check({"css/a.css"}, 1e9, bound=30.0)
         self.assertEqual(sum(clock.waits), 30.0)
-        self.assertEqual(problems, ["/_next/static/css/a.css of build new answers 404, still after 30 s of asking "
-                                    "again (bound 30 s)"])
-        self.assertEqual(out, ["files: 1 of 3 files of build new still answers 404 after 30 s of asking again "
-                               "(bound 30 s)"])
+        self.assertEqual(problems, ["/_next/static/css/a.css of build new answers 404 in the last round, after "
+                                    "30 s (bound 30 s)"])
+        self.assertIn("did not answer 200 in 3 whole rounds in a row within 30 s (7 rounds, at most 0 in a row)",
+                      out[0])
 
     def test_the_outcome_names_that_the_new_pages_were_not_uploaded(self):
         err = []

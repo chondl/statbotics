@@ -275,6 +275,9 @@ class StageAndShipped(unittest.TestCase):
 
 LIVE = "1ive" + "0" * 36
 SITE = "https://site.test"
+# The live build's manifest names its pages, as Next writes it.
+LIVE_MANIFEST = (b'self.__BUILD_MANIFEST=function(s){return{"/":[s],sortedPages:["/","/_app","/_error",'
+                 b'"/team/[team]"]}}(1);self.__BUILD_MANIFEST_CB&&self.__BUILD_MANIFEST_CB();')
 
 
 def page(commit, body=""):
@@ -324,7 +327,8 @@ class TwoStepUpload(unittest.TestCase):
             b1["pages"] = ["index.html", "team/[team].html", "spline.png", "_headers"]
             stored = {"B1/index.html": page(LIVE, "old home"), "B1/team/[team].html": page(LIVE, "old team"),
                       "B1/spline.png": b"png1", "B1/_headers": b"/*\n"}
-        return DictArchive(builds=[b1], files={"B1/_buildManifest.js": b"m1", "chunks/old.js": b"old"}, pages=stored)
+        return DictArchive(builds=[b1], files={"B1/_buildManifest.js": LIVE_MANIFEST, "chunks/old.js": b"old"},
+                           pages=stored)
 
     def test_shipped_keeps_the_build_s_pages_and_drops_the_previous_build_s(self):
         archive = self.live_archive()
@@ -394,26 +398,75 @@ class TwoStepUpload(unittest.TestCase):
         ss.step_one(archive, self.out, self.step, read=lambda url: (200, {}, served), site=SITE)
         self.assertEqual(tree(self.step)["index.html"], exported)
 
-    def test_a_page_new_in_this_build_is_left_out_of_step_one_by_the_site_s_404(self):
-        def read(url):
-            return (200, {}, page(LIVE)) if url == f"{SITE}/" else (404, {}, b"")
-        archive = self.live_archive(pages=False)
+    def seed(self, read, archive=None):
+        archive = archive or self.live_archive(pages=False)
         ss.stage(archive, self.out, T0)
         said = []
         with mock.patch.object(ss, "say", said.append):
             ss.step_one(archive, self.out, self.step, read=read, site=SITE)
-        self.assertNotIn("team/[team].html", tree(self.step))
-        self.assertIn("1 page new in this build left out (team/[team].html)", said[-1])
+        return said
 
-    def test_a_read_page_naming_another_commit_stops_step_one(self):
-        # Such a page may name a script the live version lacks: step one must not serve it.
-        def read(url):
-            return (200, {}, page(COMMIT))
-        archive = self.live_archive(pages=False)
-        ss.stage(archive, self.out, T0)
+    def stops(self, read, archive=None):
         with self.assertRaises(SystemExit) as cm:
-            ss.step_one(archive, self.out, self.step, read=read, site=SITE)
-        self.assertIn(f"names commit {COMMIT[:12]}, not the live build's {LIVE[:12]}", str(cm.exception))
+            self.seed(read, archive)
+        self.assertFalse(os.path.exists(os.path.join(self.step, "index.html")))
+        return str(cm.exception)
+
+    def test_a_page_new_in_this_build_is_left_out_of_step_one_by_the_site_s_404(self):
+        # records.html is not among the live build's pages (its manifest's sortedPages).
+        write(self.out, "records.html", page(COMMIT, "new page"))
+
+        def read(url):
+            return (404, {}, b"") if url == f"{SITE}/records" else (200, {}, page(LIVE))
+        said = self.seed(read)
+        self.assertNotIn("records.html", tree(self.step))
+        self.assertIn("1 page new in this build left out (records.html)", said[-1])
+
+    def test_a_404_for_a_page_the_live_build_has_stops_step_one(self):
+        """Review 2, F2: a 404 is a page new in this build only when the live build's
+        manifest does not name it; otherwise the site is failing or the address is wrong."""
+        msg = self.stops(lambda url: (404, {}, b"") if "team" in url else (200, {}, page(LIVE)))
+        self.assertIn("/team/%5Bteam%5D answered 404, but the live build has that page (its manifest names "
+                      "/team/[team])", msg)
+
+    def test_every_page_answering_404_stops_step_one(self):
+        msg = self.stops(lambda url: (404, {}, b""))
+        self.assertIn("answered 404, but the live build has that page", msg)
+
+    def test_a_shell_page_answering_404_stops_step_one(self):
+        write(self.out, "_shell/team.html", page(COMMIT, "shell"))
+        msg = self.stops(lambda url: (404, {}, b"") if "_shell" in url else (200, {}, page(LIVE)))
+        self.assertIn("/_shell/team answered 404", msg)
+
+    def test_without_the_live_build_s_manifest_step_one_stops(self):
+        archive = self.live_archive(pages=False)
+        archive.files["B1/_buildManifest.js"] = b"no list of pages"
+        msg = self.stops(lambda url: (200, {}, page(LIVE)), archive)
+        self.assertIn("no sortedPages", msg)
+
+    def test_pages_of_two_commits_stop_step_one(self):
+        # A mix: the site was mid-roll-out, so a page may name a script the other version lacks.
+        msg = self.stops(lambda url: (200, {}, page(LIVE if url == f"{SITE}/" else COMMIT)))
+        self.assertIn("name 2 commits", msg)
+
+    def test_a_page_naming_a_script_step_one_lacks_stops_it(self):
+        msg = self.stops(lambda url: (200, {}, page(LIVE, '<script src="/_next/static/chunks/gone.js"></script>')))
+        self.assertIn("names /_next/static/chunks/gone.js, which step one would not serve", msg)
+
+    def test_after_a_ship_whose_shipped_step_failed_the_served_build_s_pages_are_used(self):
+        """Review 2, F3: step two put build S live, then `shipped` failed, so the archive's
+        last shipped build is still B1, with no pages, and S is a staged entry. Every page
+        the site serves names S's commit; those pages come from the version in service and
+        name only S's files, which are carried (a staged build is retained), so step one
+        serves them and says so, and the next ship goes on."""
+        served = "5e7ed" + "0" * 35
+        archive = self.live_archive(pages=False)
+        archive.builds.append(build("S", T0 - timedelta(hours=1), None, ["S/_buildManifest.js", "chunks/s.js"]))
+        archive.files.update({"S/_buildManifest.js": b"ms", "chunks/s.js": b"s"})
+        body = page(served, '<script src="/_next/static/chunks/s.js"></script>')
+        said = self.seed(lambda url: (200, {}, body), archive)
+        self.assertEqual(tree(self.step)["index.html"], body)
+        self.assertTrue(any(f"the site serves commit {served[:12]}, not {LIVE[:12]}" in s for s in said), said)
 
     def test_a_read_page_answering_otherwise_stops_step_one(self):
         archive = self.live_archive(pages=False)
@@ -428,6 +481,17 @@ class TwoStepUpload(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             ss.step_one(archive, self.out, self.step, read=None, site=SITE)
         self.assertIn("no shipped build", str(cm.exception))
+
+    def test_staging_a_build_id_already_shipped_keeps_its_entry(self):
+        # Review 2, M2: replacing the entry would drop its commit and pages, sending the next
+        # ship to read pages from the site with nothing to check them against.
+        archive = self.live_archive()
+        again = make_out(os.path.join(self.tmp.name, "again"), "B1", {"chunks/new.js": b"new"})
+        ss.stage(archive, again, T0)
+        entry = next(b for b in archive.builds if b["build_id"] == "B1")
+        self.assertEqual((entry["commit"], entry["shipped_at"]), (LIVE, iso(T0 - DAY)))
+        self.assertIn("pages", entry)
+        self.assertIn("chunks/new.js", entry["files"])
 
     def test_copy_copies_the_pages_too(self):
         src, dst = self.live_archive(), DictArchive(builds=None)

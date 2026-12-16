@@ -93,7 +93,10 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
   again until it passes. The site is uploaded in two steps (DEPLOY.md §10, "The
   two-step upload"): `ship: failed (files-check)` means the new build's files were
   not served within the bound, so the new pages were not uploaded and the site
-  still shows the previous build (the new server is already rolled). The bounds and their evidence are in DEPLOY.md §1, "The
+  still shows the previous build (the new server is already rolled). A ship that
+  failed in `upload-pages` after its upload (at `shipped`) needs no repair by hand:
+  the next `make ship` recovers by itself (DEPLOY.md §10, "A ship that failed
+  after step two's upload"). The bounds and their evidence are in DEPLOY.md §1, "The
   checks inside make ship".
 
 ### Checking that the mirror runs well
