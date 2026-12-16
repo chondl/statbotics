@@ -16,6 +16,7 @@ import {
   orderInputsWhenReady,
   trailingOngoing,
   trailingStep,
+  trailingWantsIndex,
   trailingWindowOpen,
 } from "../src/pagesContent/events/order.ts";
 
@@ -285,23 +286,31 @@ test("the trailing season's events are read only while a trailing window holds n
   assert.equal(trailingWindowOpen({ a: [t + 1, t + 10], "2026isios": [t, t + 1] }, t), true);
 });
 
-// S2 and M2 of the deploy-2 review: the decision uses the index the reader holds once the
-// page's reads have answered, never a request of its own.
-test("the previous season's step: from the held index, unknown without one, missing without its windows", () => {
+test("the index is read for the previous season only while it can still be open", () => {
+  // The 2026 season closes Mon 2026-12-28 00:00 Pacific (08:00 UTC).
+  assert.equal(trailingWantsIndex(Date.parse("2026-12-12T20:00:00Z"), 2027), true);
+  assert.equal(trailingWantsIndex(Date.parse("2026-12-28T07:59:59Z"), 2027), true);
+  assert.equal(trailingWantsIndex(Date.parse("2026-12-28T08:00:00Z"), 2027), false);
+  assert.equal(trailingWantsIndex(NOW.getTime(), 2027), false);
+});
+
+test("the previous season's step: from the index read, missing when it failed or lacks its windows", () => {
   const t = NOW.getTime();
-  // No index held: the events file came from the store with no request (as built).
-  // What the held index's read asked for (the reader's heldIndex): its status line's report
-  // carries it, the index's age above all.
+  // What the index's read asked for: its status line's report carries it, the index's age
+  // above all.
   const read = { address: "manifest.bin", index: { cycle: "2027-03-15T09:00:00+00:00", from: "network" }, retried: false };
-  const held = (data) => ({ data, read });
-  assert.deepEqual(trailingStep(null, t), { kind: "unknown" });
-  assert.deepEqual(trailingStep(held({ trailing_windows: {} }), t), { kind: "none" });
-  assert.deepEqual(trailingStep(held({ trailing_windows: { "2026isios": [t - 10, t + 10] } }), t), { kind: "read" });
+  const ok = (data) => ({ status: "ok", data, read });
+  assert.deepEqual(trailingStep(ok({ trailing_windows: {} }), t), { kind: "none" });
+  assert.deepEqual(trailingStep(ok({ trailing_windows: { "2026isios": [t - 10, t] } }), t), { kind: "none" });
+  assert.deepEqual(trailingStep(ok({ trailing_windows: { "2026isios": [t - 10, t + 10] } }), t), { kind: "read" });
   // An index without the field the writer always writes: missing data, never "none".
-  assert.deepEqual(trailingStep(held({}), t), {
+  assert.deepEqual(trailingStep(ok({}), t), {
     kind: "missing",
     result: { status: "missing", path: "manifest", httpStatus: 200, read },
   });
+  // An index that could not be read: its read's result, the status line.
+  const failed = { status: "missing", path: "manifest", httpStatus: 503, read: { address: "manifest.bin", index: null, retried: false } };
+  assert.deepEqual(trailingStep(failed, t), { kind: "missing", result: failed });
 });
 
 test("of the trailing season's events, those being played join Ongoing by the same order", () => {
