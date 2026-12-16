@@ -6,7 +6,14 @@ import vm from "node:vm";
 
 import * as Sentry from "@sentry/browser";
 
-import { KEEPER_MAX_BYTES, keeperScript, makeErrorReports } from "../src/api/errorReports.ts";
+import {
+  KEEPER_MAX_BYTES,
+  VALUE_MAX,
+  indexAge,
+  keeperScript,
+  makeErrorReports,
+  uncaughtOf,
+} from "../src/api/errorReports.ts";
 
 const DSN = "http://publickey@127.0.0.1:6246/7";
 const RELEASE = "0123456789abcdef0123456789abcdef01234567";
@@ -132,13 +139,15 @@ test("a status line is titled by its message: no stack trace is attached to it",
   const p = pageLoad();
   await p.reports.start();
   p.reports.reportStatusLine("event/2018casj", 404);
-  p.global.__statbotics_errors.push("a rejection's reason, not an Error");
+  p.global.__statbotics_errors.push(["unhandledrejection", { reason: "a rejection's reason, not an Error" }]);
   const [line, reason] = await p.events();
   assert.equal(line.exception, undefined);
   assert.equal(line.logentry, undefined);
   assert.equal(line.message.split("\n")[0], "Page could not load its data: event/2018casj answered 404");
-  // An uncaught value with no stack of its own gets none from the collector either.
-  assert.equal(reason.exception.values[0].stacktrace, undefined);
+  // An uncaught value with no stack of its own is a message titled by what arrived, with no
+  // stack trace from the collector either.
+  assert.equal(reason.exception, undefined);
+  assert.equal(reason.message, 'Unhandled rejection whose reason is not an Error (string): "a rejection\'s reason, not an Error"');
   // A real error keeps its own stack trace.
   const q = pageLoad();
   await q.reports.start();
@@ -325,19 +334,143 @@ test("the keeper script is at most 400 bytes", () => {
   const script = keeperScript();
   assert.ok(Buffer.byteLength(script) <= KEEPER_MAX_BYTES, `${Buffer.byteLength(script)} bytes`);
   assert.equal(KEEPER_MAX_BYTES, 400);
-  // It keeps uncaught errors and rejections, and does nothing else.
+  // It keeps each error and rejection event as it came, with its kind, and does nothing else.
   const listeners = {};
   const window = { addEventListener: (type, fn) => (listeners[type] = fn) };
   vm.runInNewContext(script, { window });
   assert.deepEqual(Object.keys(listeners).sort(), ["error", "unhandledrejection"]);
-  const err = new Error("thrown");
-  listeners.error({ error: err, message: "Uncaught Error: thrown" });
-  listeners.error({ error: null, message: "Script error." });
-  listeners.unhandledrejection({ reason: "rejected" });
-  assert.deepEqual(Array.from(window.__statbotics_errors), [err, "Script error.", "rejected"]);
+  const thrown = { error: new Error("thrown"), message: "Uncaught Error: thrown" };
+  const crossOrigin = { error: null, message: "Script error.", filename: "", lineno: 0, colno: 0 };
+  const rejected = { reason: undefined };
+  listeners.error(thrown);
+  listeners.error(crossOrigin);
+  listeners.unhandledrejection(rejected);
+  const kept = Array.from(window.__statbotics_errors);
+  assert.equal(kept.length, 3);
+  assert.deepEqual(kept.map(([kind]) => kind), ["error", "error", "unhandledrejection"]);
+  assert.ok(kept[0][1] === thrown && kept[1][1] === crossOrigin && kept[2][1] === rejected, "the events themselves");
   // A collector that took over the list receives what comes later.
   const taken = [];
   window.__statbotics_errors = { push: (v) => taken.push(v) };
-  listeners.unhandledrejection({ reason: "later" });
-  assert.deepEqual(taken, ["later"]);
+  listeners.unhandledrejection(rejected);
+  assert.equal(taken.length, 1);
+  assert.equal(taken[0][0], "unhandledrejection");
+});
+
+test("a status line carries the address asked for, the index's cycle and age, how it was read and the retry", async () => {
+  const p = pageLoad({ clock: { t: Date.parse("2026-12-15T22:13:20Z") } });
+  await p.reports.start();
+  p.reports.reportStatusLine("event/2026laman", 404, {
+    address: "v2/event/2026laman.c8367b82fdd3.bin",
+    index: { cycle: "2026-12-11T03:25:25.748406+00:00", from: "fresh-address" },
+    retried: true,
+  });
+  // A live copy: an address and no index.
+  p.reports.reportStatusLine("home/live", 500, { address: "home/live.bin", index: null, retried: false });
+  const [stale, fixed] = await p.events();
+  assert.equal(stale.message.split("\n")[0], "Page could not load its data: event/2026laman answered 404");
+  assert.deepEqual(stale.tags, {
+    part: "pages",
+    kind: "status-line",
+    subject: "event/2026laman",
+    status: "404",
+    page: "/team/254",
+    address: "v2/event/2026laman.c8367b82fdd3.bin",
+    index_cycle: "2026-12-11T03:25:25.748406+00:00",
+    index_age: "4 d 18 h",
+    index_from: "fresh-address",
+    retried: "yes",
+  });
+  // One missing file stays one issue, whatever was asked.
+  assert.deepEqual(stale.fingerprint, ["status-line", "event/2026laman", "404"]);
+  assert.deepEqual(fixed.tags, {
+    part: "pages",
+    kind: "status-line",
+    subject: "home/live",
+    status: "500",
+    page: "/team/254",
+    address: "home/live.bin",
+    retried: "no",
+  });
+});
+
+test("indexAge reads minutes, hours and days off the cycle", () => {
+  const now = Date.parse("2026-12-15T12:00:00Z");
+  assert.equal(indexAge("2026-12-15T11:59:30Z", now), "0 min");
+  assert.equal(indexAge("2026-12-15T11:25:00Z", now), "35 min");
+  assert.equal(indexAge("2026-12-15T05:00:00Z", now), "7 h");
+  assert.equal(indexAge("2026-12-11T00:00:00Z", now), "4 d 12 h");
+  assert.equal(indexAge(null, now), null);
+  assert.equal(indexAge("not a time", now), null);
+});
+
+test("what arrived that is not an Error is titled by its kind, with one fingerprint per kind", () => {
+  // The report of Tue 12-15 14:50 PT, `Error: undefined`: a rejection with no reason.
+  assert.deepEqual(uncaughtOf(["unhandledrejection", { reason: undefined }]), {
+    title: "Unhandled rejection with no reason",
+    fingerprint: ["uncaught", "rejection", "undefined"],
+    tags: { event: "unhandledrejection", value_type: "undefined" },
+  });
+  // A script of another origin: the browser hides the message, the file and the place.
+  assert.deepEqual(uncaughtOf(["error", { error: null, message: "Script error.", filename: "", lineno: 0, colno: 0 }]), {
+    title: "Script error from another origin: the browser hides its message and place",
+    fingerprint: ["uncaught", "script-error-other-origin"],
+    tags: { event: "error", value_type: "null" },
+  });
+  // `throw undefined` in a script of the page's own origin: its message and place.
+  const file = "https://statbotics.example/_next/static/chunks/pages/team-0a1b2c.js?v=1#x";
+  assert.deepEqual(uncaughtOf(["error", { error: undefined, message: "Uncaught undefined", filename: file, lineno: 1, colno: 61277 }]), {
+    title: "Uncaught error event with no Error: Uncaught undefined (team-0a1b2c.js:1)",
+    fingerprint: ["uncaught", "error-event", "undefined"],
+    tags: {
+      event: "error",
+      value_type: "undefined",
+      message: "Uncaught undefined",
+      file: "https://statbotics.example/_next/static/chunks/pages/team-0a1b2c.js",
+      line: "1",
+      column: "61277",
+    },
+  });
+  // A rejection whose reason is a string or an object: its type and a short, scrubbed
+  // rendering; an address loses its query string, an e-mail address is replaced.
+  const s = uncaughtOf(["unhandledrejection", { reason: "failed https://x.example/a?token=1 for me@example.com" }]);
+  assert.equal(s.tags.value, '"failed https://x.example/a for <e-mail>"');
+  assert.deepEqual(s.fingerprint, ["uncaught", "rejection", "string"]);
+  const long = uncaughtOf(["unhandledrejection", { reason: "x".repeat(500) }]);
+  assert.ok(long.tags.value.length <= VALUE_MAX && long.title.length < 100, long.title);
+  const ev = uncaughtOf(["unhandledrejection", { reason: { type: "error", isTrusted: true } }]);
+  assert.equal(ev.tags.value, "Object");
+  assert.equal(uncaughtOf(["unhandledrejection", { reason: Object.create(null) }]).tags.value, "Object");
+  // A real Error, by either event, keeps being sent as the Error.
+  const err = new TypeError("real");
+  assert.deepEqual(uncaughtOf(["unhandledrejection", { reason: err }]), { error: err });
+  assert.deepEqual(uncaughtOf(["error", { error: err, message: "Uncaught TypeError: real" }]), { error: err });
+  assert.deepEqual(uncaughtOf(err), { error: err });
+});
+
+test("a rejection with no reason is sent as its own message, once a day, with no stack trace", async () => {
+  const storage = memoryStorage();
+  const p = pageLoad({ storage });
+  p.global.__statbotics_errors = [["unhandledrejection", { reason: undefined }]];
+  await p.reports.start();
+  p.global.__statbotics_errors.push(["unhandledrejection", { reason: undefined }]);
+  p.global.__statbotics_errors.push(["error", { error: null, message: "Script error.", filename: "" }]);
+  const events = await p.events();
+  assert.deepEqual(
+    events.map((e) => [e.message, e.exception, e.tags, e.fingerprint]),
+    [
+      [
+        "Unhandled rejection with no reason",
+        undefined,
+        { part: "pages", kind: "uncaught-error", page: "/team/254", event: "unhandledrejection", value_type: "undefined" },
+        ["uncaught", "rejection", "undefined"],
+      ],
+      [
+        "Script error from another origin: the browser hides its message and place",
+        undefined,
+        { part: "pages", kind: "uncaught-error", page: "/team/254", event: "error", value_type: "null" },
+        ["uncaught", "script-error-other-origin"],
+      ],
+    ]
+  );
 });
