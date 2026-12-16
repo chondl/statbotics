@@ -13,7 +13,9 @@ import {
   NEAR_MILES,
   orderEvents,
   withinNear,
+  orderReadsStart,
   orderStep,
+  orderStep as orderStepOf,
   trailingOngoing,
   trailingStep,
   trailingWantsIndex,
@@ -88,20 +90,23 @@ function past2024() {
 const placesOf = (events) =>
   Object.fromEntries(events.map((e) => [e.key, [PLACES[e.key.slice(4)].lat, PLACES[e.key.slice(4)].lng]]));
 const okFile = (data) => ({ status: "ok", data });
+// The step's input from a test's terms: `followReady: false` means the reads have not
+// started; otherwise the follows the reads started with.
+const stepInput = ({ followReady = true, followTeams = [], followEvents = ["2027upsj"], ...rest }) => ({
+  started: followReady ? { followTeams, followEvents } : null,
+  ...rest,
+});
 // The page's moment for another season: follows read, events file answered.
 const pastStep = (over) =>
   orderStep({
     year: PAST,
     currYear: CURR,
-    followReady: true,
-    followTeams: [],
-    followEvents: ["2027upsj"],
     eventsAnswered: true,
     teamEvents: null,
     placesAsked: false,
     places: null,
     place: null,
-    ...over,
+    ...stepInput(over),
   });
 const pastOrder = (events, step) => {
   assert.equal(step.kind, "order");
@@ -425,6 +430,7 @@ test("R3.3: the page orders once the follows, the events file and (for a followe
     places: null,
     place: null,
   };
+  const orderStep = (s) => orderStepOf(stepInput(s));
   // No followed team: team_to_events is not waited for; the place is not waited for.
   assert.deepEqual(orderStep(base), {
     kind: "order",
@@ -444,6 +450,37 @@ test("R3.3: the page orders once the follows, the events file and (for a followe
   // The place known at that moment is used; the current season reads no places file (its
   // events carry their coordinates).
   assert.deepEqual(orderStep({ ...base, place: SJC }).inputs, { ...orderStep(base).inputs, place: SJC });
+});
+
+test("R3.3: follows changed in another tab mid-load do not change this load's order or leave it waiting", () => {
+  // The page fixes its follows when the order's reads start (orderReadsStart); a follow made
+  // elsewhere afterwards (the storage event updates the page's follows) takes effect at the
+  // next load.
+  for (const year of [CURR, PAST]) {
+    const atStart = { teams: [], events: [] };
+    const start = orderReadsStart(year, CURR, atStart, null);
+    assert.deepEqual(start.files.teamEvents, null, "no team followed: no team_to_events read");
+    const later = { teams: [254], events: ["2027upsea"] };
+    void later; // the page's follows now: not an input of the step
+    const step = orderStep({
+      year,
+      currYear: CURR,
+      started: start.started,
+      eventsAnswered: true,
+      teamEvents: null,
+      placesAsked: start.files.places !== null,
+      places: null,
+      place: null,
+    });
+    assert.deepEqual(step, {
+      kind: "order",
+      inputs: { followTeams: [], followEvents: [], teamEvents: null, places: null, place: null },
+    }, String(year));
+  }
+  // A team followed at the start: its read is started and the step waits for exactly it.
+  const start = orderReadsStart(PAST, CURR, { teams: [254], events: [] }, SJC);
+  assert.deepEqual([start.files.teamEvents.path, start.files.places.path], ["team_to_events/2024", "event_places/2024"]);
+  assert.deepEqual(start.started, { followTeams: [254], followEvents: [] });
 });
 
 // Leftover 5.2 on the page: the trailing season's events being played join Ongoing, read

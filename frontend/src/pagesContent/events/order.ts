@@ -15,6 +15,8 @@ import { followedTeamAt, kmFromPlace } from "../../home/homeLogic.ts";
 import { isLiveYearAt } from "../../api/core/freshness.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { hasEventPlaces } from "../../api/core/teamEvents.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { eventsOrderFiles } from "../../api/core/pageReads.ts";
 
 // "Near you": in each group, at most NEAR_COUNT events within NEAR_MILES of the reader's
 // place, nearest first. An event farther away is never moved up or labelled.
@@ -161,26 +163,45 @@ export type OrderStep =
   | { kind: "missing"; result: Fetched<unknown> }
   | { kind: "order"; inputs: OrderInputs };
 
+// The follows a season's order uses, fixed when its reads start.
+export type OrderStart = { followTeams: number[]; followEvents: string[] };
+
+// When the page starts a season's order reads (the follows are read, the season is known):
+// the files to read for this reader (`eventsOrderFiles`) and the follows the order then
+// uses. A follow made in another tab afterwards changes neither: it takes effect at the
+// next load, and the step never waits for a read nobody started.
+export function orderReadsStart(
+  year: number,
+  currYear: number,
+  follow: { teams: number[]; events: string[] },
+  place: { lat: number; lon: number } | null
+): { files: ReturnType<typeof eventsOrderFiles>; started: OrderStart } {
+  return {
+    files: eventsOrderFiles(year, currYear, { followsTeam: follow.teams.length > 0, placeKnown: place !== null }),
+    started: { followTeams: follow.teams, followEvents: follow.events },
+  };
+}
+
 export function orderStep(s: {
   year: number;
   currYear: number;
-  followReady: boolean;
-  followTeams: number[];
-  followEvents: string[];
+  // The follows fixed when the reads started; null: not started yet.
+  started: OrderStart | null;
   eventsAnswered: boolean;
   teamEvents: TeamEventsResult | null;
   placesAsked: boolean;
   places: PlacesResult | null;
   place: { lat: number; lon: number } | null;
 }): OrderStep {
-  if (!s.followReady || !s.eventsAnswered) return { kind: "wait" };
-  const wantsTeamEvents = s.followTeams.length > 0;
+  if (s.started === null || !s.eventsAnswered) return { kind: "wait" };
+  const { followTeams, followEvents } = s.started;
+  const wantsTeamEvents = followTeams.length > 0;
   if (wantsTeamEvents && s.teamEvents === null) return { kind: "wait" };
   const teamEvents = wantsTeamEvents && s.teamEvents !== null && s.teamEvents.status === "ok" ? s.teamEvents.data.teams : null;
   const current = s.year === s.currYear;
   const common = {
-    followTeams: s.followTeams,
-    followEvents: current ? s.followEvents : [],
+    followTeams,
+    followEvents: current ? followEvents : [],
     teamEvents,
   };
   if (current) return { kind: "order", inputs: { ...common, places: null, place: s.place } };

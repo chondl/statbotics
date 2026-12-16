@@ -240,7 +240,9 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   `first_season`) `event_places/{year}` for a reader whose place is known, both started
   with the events file (`eventsOrderFiles` in `pageReads.ts`); its followed-events step is
   empty (followed events are of the current season only). The order is worked out once a
-  season (`orderStep`), when those files have answered, with the place known then; a place
+  season (`orderStep`), when those files have answered, with the follows fixed when its
+  reads started (`orderReadsStart`: a follow made in another tab mid-load takes effect at
+  the next load) and the place known then; a place
   that became known only after the reads started has the places file asked for then. A
   failed `team_to_events/{year}` is the kept degradation (no "Following" from teams,
   reported); a failed `event_places/{year}` is the status line. Before the trailing close instant (`trailingWantsIndex` in

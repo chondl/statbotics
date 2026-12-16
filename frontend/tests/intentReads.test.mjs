@@ -665,7 +665,8 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   assert.match(text("api/events.tsx"), /export function getYearEvents[\s\S]*?seasonEventsFile\(/);
   assert.match(text("api/events.tsx"), /export function getOrderFile[\s\S]*?readFile<T>\(f, readFreshOrSettled\)/);
   assert.match(text("api/matches.tsx"), /export function getUpcomingMatches[\s\S]*?upcomingFile\(/);
-  assert.match(text("pages/events/index.tsx"), /eventsOrderFiles\(/);
+  assert.match(text("pages/events/index.tsx"), /orderReadsStart\(/);
+  assert.match(text("pagesContent/events/order.ts"), /export function orderReadsStart[\s\S]*?eventsOrderFiles\(/);
   assert.deepEqual(callers(/\b(teamEventsPath|eventPlacesPath)\(/), ["api/core/pageReads.ts", "api/core/teamEvents.ts"]);
   assert.match(text("pagesContent/matches/upcoming.tsx"), /sortMatches: UPCOMING_FIRST_SORT/);
   assert.match(text("api/records.ts"), /readRecordsView</);

@@ -209,7 +209,8 @@ function DesktopMatchRow({ board, row, rank, year }: { board: Board; row: MatchR
 
 // ---------- Team boards ----------
 
-type Column<R> = { header: string; cell: (row: R) => React.ReactNode; value?: boolean };
+// `nowrap`: the cell's text is kept on one line.
+type Column<R> = { header: string; cell: (row: R) => React.ReactNode; value?: boolean; nowrap?: boolean };
 
 function epaCell(v: number | null | undefined, stats: Percentiles[string] | undefined) {
   if (typeof v !== "number") return "–";
@@ -290,7 +291,8 @@ function teamColumns(board: Board, variant: string, year: Year, file: any): Colu
         },
         { header: "First Match", cell: (r) => streakEndCell(r, "first", file.event_names) },
         { header: "Last Match", cell: (r) => streakEndCell(r, "last", file.event_names) },
-        { header: "Events", cell: (r) => (r.streak ? eventCount(r.streak_events) : "–") },
+        // "4 events" stays on one line.
+        { header: "Events", cell: (r) => (r.streak ? eventCount(r.streak_events) : "–"), nowrap: true },
       ];
     case "most_matches":
       return [
@@ -385,7 +387,10 @@ export function TeamBoardRows({
                   </Link>
                 </td>
                 {columns.map((c) => (
-                  <td key={c.header} className={classnames(td, c.value ? "font-bold text-green-800" : "")}>
+                  <td
+                    key={c.header}
+                    className={classnames(td, c.value && "font-bold text-green-800", c.nowrap && "whitespace-nowrap")}
+                  >
                     {c.cell(r)}
                   </td>
                 ))}

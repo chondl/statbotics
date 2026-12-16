@@ -6,7 +6,7 @@ import { useRouter } from "next/router";
 
 import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
-import { FileRead, eventPlacesFile, eventsOrderFiles } from "../../api/core/pageReads";
+import { FileRead, eventPlacesFile } from "../../api/core/pageReads";
 import { EventPlacesFile, TeamEventsFile } from "../../api/core/teamEvents";
 import { reportStatusLine } from "../../api/errorReports";
 import { getOrderFile, getYearEvents } from "../../api/events";
@@ -21,6 +21,8 @@ import { AppContext } from "../../pagesContent/context";
 import { isBeingPlayed, localDate } from "../../dates/beingPlayed";
 import {
   OrderInputs,
+  OrderStart,
+  orderReadsStart,
   orderStep,
   trailingOngoing,
   trailingStep,
@@ -121,7 +123,9 @@ const InnerPage = () => {
   // is known then (`eventsOrderFiles`).
   const { follow, ready: followReady } = useFollow();
   const key = String(year);
-  const [startedBy, setStartedBy] = useState<ByKey<true>>({});
+  // The follows each season's order uses, fixed when its reads start (R3.3): a follow made
+  // in another tab mid-load takes effect at the next load.
+  const [startedBy, setStartedBy] = useState<ByKey<OrderStart>>({});
   const [teamEventsBy, setTeamEventsBy] = useState<ByKey<Fetched<TeamEventsFile>>>({});
   const [placesAskedBy, setPlacesAskedBy] = useState<ByKey<true>>({});
   const [placesBy, setPlacesBy] = useState<ByKey<Fetched<EventPlacesFile>>>({});
@@ -138,11 +142,8 @@ const InnerPage = () => {
   useEffect(() => {
     if (!followReady || !yearKnown || resultAt(startedBy, key) !== null) return;
     const season = year;
-    const files = eventsOrderFiles(season, CURR_YEAR, {
-      followsTeam: follow.teams.length > 0,
-      placeKnown: place.current !== null,
-    });
-    setStartedBy((prev) => withResult(prev, String(season), true as const));
+    const { files, started } = orderReadsStart(season, CURR_YEAR, follow, place.current);
+    setStartedBy((prev) => withResult(prev, String(season), started));
     if (files.teamEvents !== null) {
       getOrderFile<TeamEventsFile>(files.teamEvents).then((result) => {
         // The design's degradation "team-events list unreadable": the page orders without
@@ -160,15 +161,14 @@ const InnerPage = () => {
   const teamEvents = resultAt(teamEventsBy, key);
   const placesAsked = resultAt(placesAskedBy, key) !== null;
   const places = resultAt(placesBy, key);
+  const started = resultAt(startedBy, key);
   useEffect(() => {
-    if (order !== null || orderMissing !== null || resultAt(startedBy, key) === null) return;
+    if (order !== null || orderMissing !== null || started === null) return;
     const season = year;
     const step = orderStep({
       year: season,
       currYear: CURR_YEAR,
-      followReady,
-      followTeams: follow.teams,
-      followEvents: follow.events,
+      started,
       eventsAnswered: yearAnswered,
       teamEvents,
       placesAsked,
@@ -178,7 +178,7 @@ const InnerPage = () => {
     if (step.kind === "read-places") askPlaces(season, eventPlacesFile(season));
     else if (step.kind === "missing") setOrderMissingBy((prev) => withResult(prev, String(season), step.result));
     else if (step.kind === "order") setOrderBy((prev) => withResult(prev, String(season), step.inputs));
-  }, [order, orderMissing, startedBy, key, year, followReady, follow, yearAnswered, teamEvents, placesAsked, places, askPlaces]);
+  }, [order, orderMissing, started, year, yearAnswered, teamEvents, placesAsked, places, askPlaces]);
 
   // Leftover 5.2: the trailing season's events being played join the current season's
   // Ongoing group. While the previous season can still be open (`trailingWantsIndex`), the
