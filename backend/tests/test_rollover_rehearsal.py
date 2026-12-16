@@ -357,6 +357,8 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
         for season_kind, kind in entry["resolve"].items():
             years = [None] if season_kind == "yearless" else seasons.get(season_kind, [])
             for year in years:
+                if year is not None and year < entry.get("first_season", 0):
+                    continue
                 for path in instances(entry, year, listed):
                     # The icon files are held in R2 only (F3.5).
                     in_google = not entry["path"].startswith("icons/")
