@@ -3,9 +3,9 @@
 Feedback round 3 is the owner's feedback of Tue 12-15 at about 23:45 PT, ten items. Nine were
 done, and every code change among them was reviewed and shipped in one release: pull request
 111, release `f7f6a16b6ab5`, merged Wed 12-16 01:46 PT and live at Wed 12-16 01:50 PT. Its
-ship ended `ship: ok`, and every check after it passed. The tenth was deliberately not done:
-the pipeline's bucket stays publicly readable, because the owner said to wait (Wed 12-16
-00:10 PT). Four choices wait for the owner, each set out below under
+ship ended `ship: ok`, and every check after it passed. One, item 7, was deliberately not
+done: the pipeline's bucket stays publicly readable, because the owner said to wait (Wed 12-16
+00:10 PT). Item 10's check was run, but the case it looks for never occurred. Four choices wait for the owner, each set out below under
 [Choices for the owner](#choices-for-the-owner).
 
 This report owns what was done in round 3 and its four choices. What stays open across rounds
@@ -141,7 +141,9 @@ Cloud Run's limit, one failed trailing-season update and one request cut off at 
 one-hour limit. No correct request had ever answered 500. The **code review** (the review of
 the whole release before it shipped) found that a few out-of-range numbers (an offset past 64
 bits, a negative limit) would still cause a 500 and a Sentry issue; every numeric parameter is
-now bounded and answers 422. After the release the new server answered no 5xx.
+now bounded and answers 422. After the release the new server answered no 5xx. Two answers
+are left as they are: a plural query for 2021 answers 200 with an empty list, and the
+Upcoming route's default order sorts nothing.
 
 ## Choices for the owner
 
@@ -221,7 +223,11 @@ the API's team-season figures.
 
 **What is measured.** The earlier analysis behind the predicted table, not this round, put the
 effect on these seasons' end-of-season EPA within 0.10; that was known when the owner chose the
-nine seasons. Their starting EPA was not measured this round.
+nine seasons. Their starting EPA was not measured this round. A season's starting EPA can
+change by more than the previous season's largest end change: among the republished seasons,
+2008's starting EPA changed by up to 0.89 where 2007's end values changed by up to 0.59, and
+2026's by up to 0.79 where 2025's changed by up to 0.51. So 0.39 and 0.30 do not bound how far
+the starting EPA of 2009 and 2020 is off.
 
 **Options.**
 
@@ -236,7 +242,8 @@ nine seasons. Their starting EPA was not measured this round.
 **Recommendation.** Leave them. The end-of-season change is within the 0.10 the owner accepted
 when choosing the nine seasons.
 
-**Not known.** How much these seasons' starting EPA differs from a republished value.
+**Not known.** How much these seasons' starting EPA differs from a republished value; 0.39
+and 0.30 are not a bound on it.
 
 ### Sentry's filters for missing chunks and hydration errors
 
@@ -275,7 +282,9 @@ The open-items page owns the list,
 From round 3 it holds: each new server instance still stalls on its first requests after a
 deploy (17 to 18 s after this release, clients waiting up to 28 s), removed only by a server
 change the owner deferred; why R2 refused a lone write is unknown, though the write is now
-retried and traceable; the path from a real server error to Sentry is shown by tests only; the
+retried and traceable; the pipeline's other R2 writes (the live copies and deletions) do not
+retry such a refusal; two API answers are left as they are (a plural query for 2021 answers
+200 with an empty list, and the Upcoming route's default order sorts nothing); the path from a real server error to Sentry is shown by tests only; the
 idle-instance handling is unproven; the ship check takes about 134 s; and five untracked files
 that this work did not create sit in the deploy checkout.
 
