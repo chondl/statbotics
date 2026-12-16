@@ -9,9 +9,10 @@ What was done in the feedback round of Tue 12-15, deploy by deploy, is in
 their commands and result lines, are in the [build record](build-record.md). All times are
 Pacific.
 
-Production runs release `1bd565738341` (Tue 12-15 22:42 PT). The release of feedback round 3
-is the next deploy; it carries what the section
-[Settled in feedback round 3](#settled-in-feedback-round-3) lists.
+Production runs release `f7f6a16b6ab5` (Wed 12-16 01:50 PT), the release of feedback round 3;
+it carries what the section [Settled in feedback round 3](#settled-in-feedback-round-3) lists.
+What was done in round 3, and the choices it leaves for the owner, are in
+[the report on feedback round 3](feedback-3-report.md).
 
 ## Settled in feedback round 3
 
@@ -66,6 +67,9 @@ The owner decided these on Wed 12-16; they are no longer open.
 
 - [Four degradations still undecided](undecided-degradations.md); each behaves as before this
   work.
+- Three choices from round 3 (the Simulation tab's schedules from GitHub, the seasons not
+  republished, Sentry's chunk-load and hydration filters):
+  [Choices for the owner](feedback-3-report.md#choices-for-the-owner).
 
 Three server changes are not open but deferred by the owner to a later session:
 [Deferred by the owner](feedback-report.md#deferred-by-the-owner). One of them, loading the
@@ -87,21 +91,16 @@ instance (below).
   read with no pipeline run open, and requests queue behind it. The ship check now waits it out
   instead of failing; visitors' API requests in those seconds still wait. Loading the tables
   before an instance takes requests (deferred) removes it.
-- **SERVER-7, a write R2 refused at the same key, is open until the fix is seen in
-  production.** On Tue 12-15 12:59 PT a full update of 2026 stopped with `write-failed
-  event/2026ncpem` ("Reduce your concurrent request rate for the same object"). R2 takes one
-  write a second to a key. `R2Mirror.put` now writes again after 1.5 s when R2 answers 429, three
-  writes in all. The two accounts of the answer differ: Sentry's event reads as a 503 after the
-  client's own retries, the fix's reading is a 429 the client does not retry; which one R2 sent
-  is not established, and if it was a 503 the fix does not cover it. The pipeline's other R2
-  writes (`copy_object` for the live copies, `delete_objects`) do not retry a same-key refusal,
-  and a failed call's `r2_retries` on the run line under-counts its retries.
-- **SERVER-D, the 2006 reprocess of Tue 12-15 23:51 PT, stopped** because The Blue Alliance did
-  not answer for a 2027 team list in the chained current-season re-render. It is resolved once
-  a 2006 reprocess finishes `ok` (the republish above).
-- **The API's new client errors are not yet seen in production**: after the deploy, a few of
-  the week's 500s (`/v3/year/2021`, `/v3/match/2018iri_qm14`) should answer 404 with a detail,
-  and `make api-latency` should show the 4xx share. A plural query for a season with no tables
+- **Why R2 refused a lone write is unknown.** On Tue 12-15 12:59 PT a full update of 2026
+  stopped with `write-failed event/2026ncpem` ("Reduce your concurrent request rate for the
+  same object"), a 429, with no other write of that key found. `R2Mirror.put` now writes again
+  after 1.5 s on that 429, three writes in all, counts each retry in `r2_retries`, and logs
+  Cloudflare's request id; SERVER-7 is resolved in release `f7f6a16b6ab5`. The pipeline's
+  other R2 writes (`copy_object` for the live copies, `delete_objects`) do not retry a
+  same-key refusal.
+- **The API's client errors are seen in production since Wed 12-16 01:54 PT**: a request for
+  something absent answers 404 with a detail, and `make api-latency` shows the 4xx share. A
+  plural query for a season with no tables
   (`/v3/team_years?year=2021`) answers 200 with an empty list, and the Upcoming route's default
   metric `predicted_time` orders nothing; both are left as they are.
 - **The store race is measured in a desktop browser with its processor throttled.** A real
@@ -128,7 +127,8 @@ instance (below).
 - **The Simulation tab reads match schedules from GitHub**
   (`raw.githubusercontent.com`, `frontend/src/pagesContent/event/[event_id]/worker.ts`), a
   request to an outside service the tenet's wording does not name; the page suite already
-  allows it.
+  allows it. The owner's choice:
+  [the Simulation tab](feedback-3-report.md#the-simulation-tab-reads-schedules-from-github).
 - **Deploys can be slow to go live:** feedback release 1 took 1,240 s on a busy machine; other
   deploys of Tue 12-15 took 227 to 450 s.
 
