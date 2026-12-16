@@ -235,7 +235,15 @@ class R2Mirror:
                     raise
                 # A refused write was not applied: writing it again is safe, a
                 # conditional one included (its condition is judged again).
-                print(f"R2 WRITE REFUSED for {key} (429, one write a second to a key); try {attempt + 2}")
+                # botocore's attempts and Cloudflare's request id: no second writer
+                # was found for the refusal of Tue 12-15, so a recurrence is R2's to
+                # explain, by the ray.
+                meta = e.response.get("ResponseMetadata", {})
+                print(
+                    f"R2 WRITE REFUSED for {key} (429, one write a second to a key); try {attempt + 2}"
+                    f" botocore_retries={meta.get('RetryAttempts')}"
+                    f" cf-ray={meta.get('HTTPHeaders', {}).get('cf-ray')}"
+                )
                 from src.failures import figures
 
                 figures.store_retried("r2")

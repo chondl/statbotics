@@ -140,7 +140,8 @@ def _client_error(status, code):
 
     return ClientError(
         {"Error": {"Code": code, "Message": "Reduce your concurrent request rate for the same object."},
-         "ResponseMetadata": {"HTTPStatusCode": status}},
+         "ResponseMetadata": {"HTTPStatusCode": status, "RetryAttempts": 0,
+                              "HTTPHeaders": {"cf-ray": "8f00aa11bb22cc33-SJC"}}},
         "PutObject",
     )
 
@@ -198,6 +199,19 @@ def test_a_write_r2_refuses_counts_as_a_store_retry_in_the_run(monkeypatch):
     finally:
         figures.close_store_figures(run)
     assert run.as_attributes()["r2_retries"] == 2
+    monkeypatch.setattr(site_store, "_r2", None)
+
+
+def test_a_refused_write_names_its_attempts_and_cloudflares_request(monkeypatch, capsys):
+    """Why R2 refused a write no other writer was found for (Tue 12-15 12:59 PT, one
+    attempt, one instance, one run) is R2's to answer: the line keeps botocore's attempts
+    and the `cf-ray` Cloudflare traces a request by."""
+    stub = RefusingS3(refusals=1)
+    _r2_mirror(monkeypatch, stub)
+    site_store.mirror_put("v2/a.1", b"z", site_store.IMMUTABLE_CACHE)
+    out = capsys.readouterr().out
+    assert "R2 WRITE REFUSED for v2/a.1.bin" in out
+    assert "botocore_retries=0 cf-ray=8f00aa11bb22cc33-SJC" in out
     monkeypatch.setattr(site_store, "_r2", None)
 
 
