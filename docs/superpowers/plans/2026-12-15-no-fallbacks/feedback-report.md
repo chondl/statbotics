@@ -55,7 +55,7 @@ check, and Sentry at 21 of 5,000 errors. Production runs the follow-up on top of
 105. The two sessions took turns to deploy, each asking for the turn and announcing when it
 had shipped.
 
-Result of the Tue 12-15 20:30 PT blob collection, and of its progress lines: to be added.
+**The blob collection of Tue 12-15 20:30 PT** (read at 20:52 PT): it finished in 9 seconds, listed 40,394 objects and deleted none. That is the new grace rule's first run: with no record yet of when each file stopped being named, every file's grace starts at this run, so the first deletions come at the next collection, Wed 12-16 20:30 PT. The API did not freeze: the only stalls near it were 3.3 seconds at 20:33 PT, behind a burst of large team-season queries with no pipeline run open. So this run shows the collection no longer blocks the API when it has nothing to delete; it does not yet show what a deleting run does. The failure check answered ok afterwards. Sentry stood at 24 of 5,000 errors, the newest a single visitor's page that got no answer for one event's file at 20:25 PT. One stall line with readable frames has arrived since the follow-up: 19 seconds at 19:56 PT, in a network read while a new instance took its first requests after a deploy.
 
 ## What the owner asked for, and what was done
 
@@ -76,7 +76,7 @@ production afterwards.
 | The proxy Worker's exported fields allowed | User agent, `accept` headers, city and region; the design says so | Live; wording only |
 | Season statistics count season events and teams only; off-season events may be shown | Accuracy, percentiles, ranks and normalised EPA count season events and teams only; an off-season event may still appear (a team's row in the Teams list, its next event). 2026 and 2025 were republished so everything changed at once | Live and verified (figures below). 2025's republish published its figures, then failed a health check: the match-order defect below |
 | Pipeline run lines | A start and a finish line for every run, ticks included; the leading-indicator notes (a run slow, memory high, storage retrying, a collection backlog) send no mail | Live and verified: the run summary reads from the real Sentry |
-| One-minute progress lines | An open run sends a line every minute with its figures so far | Live; not yet read. After feedback release 2 no run of this session's lasted over a minute until the other session's current-season republish of Tue 12-15 18:44–18:47 PT (about three minutes), whose progress lines nobody has read yet; the blob collection of Tue 12-15 20:30 PT will send them too (to be added, above) |
+| One-minute progress lines | An open run sends a line every minute with its figures so far | Live and seen in production: the current-season republish of Tue 12-15 18:44–18:47 PT sent "cycle-current running for 120 s: full, 354 files written of 8,774 built" before its finish line |
 | API latency measured | [The latency report](../../research/2026-12-15-api-latency/api-latency.md) | Done |
 | API latency in Sentry | A line per request of 1 s or more, a summary per route family every five minutes, a stall line naming where the server waits, and the leading-indicator note "API slow" | Live and verified: lines arrive, and every line that reports a stall matches a real one |
 | The match order | [Matches rated out of order](#matches-rated-out-of-order) | Live; seasons to republish wait for the owner |
