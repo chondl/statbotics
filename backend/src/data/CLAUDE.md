@@ -6,10 +6,13 @@ Before week 1 data exists, `avg.py` has a year-specific override block that hard
 
 The store is GCS Parquet: run the aggregates with DuckDB over `parquet/{YEAR}/matches.parquet`. The Parquet lives at a content-hashed key, so resolve it through the manifest first, then query the downloaded file (note: RP columns are booleans and require an `::int` cast):
 
+The bucket is private, so read it as a member of the project `statbotics-staging`
+(the manifest is stored gzip-compressed, and `gcloud storage cat` hands back the stored bytes):
+
 ```bash
-KEY=$(curl -s --compressed https://storage.googleapis.com/statbotics-staging-site/manifest.json \
-  | python3 -c "import json,sys; print(json.load(sys.stdin)['blobs']['parquet/{YEAR}/matches.parquet'])")
-curl -s -o matches.parquet "https://storage.googleapis.com/statbotics-staging-site/$KEY"
+KEY=$(gcloud storage cat gs://statbotics-staging-site/manifest.json --project statbotics-staging \
+  | gunzip | python3 -c "import json,sys; print(json.load(sys.stdin)['blobs']['parquet/{YEAR}/matches.parquet'])")
+gcloud storage cp "gs://statbotics-staging-site/$KEY" matches.parquet --project statbotics-staging
 ```
 
 ```sql
@@ -35,7 +38,5 @@ SELECT
 FROM read_parquet('matches.parquet')
 WHERE event = '{YEAR}week0' AND status = 'Completed';
 ```
-
-(To skip the download, `INSTALL httpfs; LOAD httpfs;` lets `read_parquet` take the `https://storage.googleapis.com/statbotics-staging-site/$KEY` URL directly.)
 
 Set `tiebreaker_mean` based on the year's specific tiebreaker rule — it is not always `no_foul_mean`. Check `clean_breakdown_{year}()` in `src/tba/breakdown.py` to confirm what value is assigned to `tiebreaker` for that year. Add a `# TODO: Remove once week 1 data is available` comment to the override block.

@@ -396,10 +396,12 @@ lists is something wrong now, fixed or resolved with a reason
 ([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)). A
 step of `make ship` that passes resolves its own `Deploy failed at <step>` issue. `make
 sentry-recent MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log
-lines, and
-`make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's logs to the
-server project, changing nothing else of the Worker (it needs the Cloudflare token with
-Workers Observability and Workers Scripts write).
+lines, and `make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's exceptions
+to the server project, changing nothing else of the Worker (it needs the Cloudflare token
+with Workers Observability and Workers Scripts write). Only exceptions are exported: the
+Worker's invocation logs (a line per request) are off and its sampling rates are 1, so an
+API request that does not throw sends nothing. An upload of the Worker's script resets the
+export, so `deploy.sh` (`dns-pp`, `proxy`) runs `proxy_logs.py` after each upload.
 
 **Run lines.** Every pipeline run sends Sentry a log line at its start and at its finish,
 ticks included, and a run skipped because the pipeline lock was held sends one; the finish
@@ -687,7 +689,7 @@ and API after each cycle.
 |----------|-------------|-------|
 | Backend container | **Cloud Run** `statbotics-api` | `--allow-unauthenticated`, min 0 / max 2, cpu 2 / mem 8Gi, timeout 3600. No Cloud SQL binding — removed 2026-07-27. |
 | Relational DB | **none** | Deleted 2026-07-27. Final `pg_dump` archived at `gs://statbotics-staging-db-final-export/` (private). |
-| Blob store | **GCS** bucket `statbotics-staging-site` | uniform access, `allUsers:objectViewer`. **World-readable — never put dumps or private data here.** |
+| Blob store | **GCS** bucket `statbotics-staging-site` | The pipeline's store. Private: uniform access, public access prevention enforced, no `allUsers` or `allAuthenticatedUsers` binding (`deploy.sh bucket`). The server and its jobs read and write it as the project's default compute service account (`roles/storage.objectAdmin`, `deploy.sh secrets`); the rig reads it through the operator's `gcloud`. No page or client reads it: pages read R2. |
 | Seed / stand-up | **Cloud Run job** `statbotics-seed` (created on demand by `deploy.sh seed`) | db-less: `reset_all_years` + `refresh_teams` + a trailing partial cycle. See also [historical-backfill.md](../../deliverables/historical-backfill.md). |
 | Static site | **Cloudflare** assets-only Worker `statbotics-site` (`frontend/wrangler.toml`: no `main`, assets from `./out`, `html_handling = "auto-trailing-slash"`, `not_found_handling = "404-page"`) | Built and uploaded by `make ship` (`ship-site`: `export-site` with `BACKEND_URL=https://api-statbotics.popcornpenguins.com/v3/site`, `BUCKET_URL=https://data-statbotics.popcornpenguins.com`, `PROD=True`, `RELEASE_COMMIT` (the release), `SENTRY_DSN` (`SENTRY_DSN_PAGES` of [ship.env](ship.env)) and `SENTRY_REPORT_SHARE`, without any of which the export refuses to build; then `wrangler deploy --name statbotics-site --domain preview-statbotics.popcornpenguins.com`). The site's address reaches it through the Worker route `statbotics.popcornpenguins.com/*` (§10). |
 | Edge blob store | **Cloudflare R2** bucket `statbotics-site`, custom domain `data-statbotics.popcornpenguins.com` (no Worker route) | Every site-read object is written there as key + `.bin`, plus the index `manifest.bin` (backend `src/google/site_store.py`); the icon files live only there. The server and its jobs require `R2_ACCOUNT_ID`, `R2_BUCKET` and the key pair below (`src/settings.py`); there is no mode without them. See [DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files). |
@@ -764,7 +766,7 @@ legacy zone is ever retired outright, those clients break — announce first.
 | Cloud Run (service) | **App Runner** / **ECS Fargate** | Same container; set `PORT`, env, VPC connector to RDS. |
 | Cloud Run job (seed) | **ECS RunTask** / CodeBuild | Same image + command override. |
 | ~~Cloud SQL Postgres~~ | — | No longer applicable: there is no database to port. |
-| GCS + public read | **S3** + **CloudFront** | Main surface: backend writes via `google-cloud-storage` (`src/google/storage.py`). Either run a GCS→S3 shim (client honors `STORAGE_EMULATOR_HOST`, as the local rig does against fake-gcs-server) or swap the ~5 call sites to `boto3`. Manifest/versioning logic in `publish.py` is pure/portable. |
+| GCS (private) | **S3** (private) | Main surface: backend writes via `google-cloud-storage` (`src/google/storage.py`). Either run a GCS→S3 shim (client honors `STORAGE_EMULATOR_HOST`, as the local rig does against fake-gcs-server) or swap the ~5 call sites to `boto3`. Manifest/versioning logic in `publish.py` is pure/portable. |
 | Cloud Scheduler | **EventBridge Scheduler** | cron `0 * * * *` → HTTP target. |
 | Secret Manager | **Secrets Manager** / SSM | Inject as container env. |
 | Artifact Registry | **ECR** | `docker push`. |
@@ -996,7 +998,8 @@ The tools this folder gives them:
 
 - `make site-route-show` (step 1) prints where the site's address points.
 - `./deploy.sh proxy` (step 2) uploads the proxy Worker's script once, its map
-  naming only `api-statbotics.popcornpenguins.com`, and changes nothing else.
+  naming only `api-statbotics.popcornpenguins.com`, sets again the log export the
+  upload resets (`proxy_logs.py`), and changes nothing else.
 - `./deploy.sh blobs-retire` (step 8) deletes, in each zone, the blob address's
   Worker routes, its DNS records and the account's `statbotics-blob-proxy`.
 - `make unversioned-delete` (step 9) deletes the unversioned copies from

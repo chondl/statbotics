@@ -102,7 +102,9 @@ Where files are kept:
   `statbotics-staging-site`) and Cloudflare R2. The pipeline's own files (`manifest.json`, the
   snapshots, the tables, the TBA cache archives) stay in Google's storage while the pipeline
   runs in Google Cloud. Everything this work adds goes to R2, and so does anything it has
-  reason to move.
+  reason to move. Google's bucket is private, with public access prevention enforced: only
+  the server and its jobs, as the project's service account, and the operator read it
+  (`deploy.sh bucket`; owner, Wed 2026-12-16).
 - **The site bucket** is the R2 bucket `statbotics-site`, publicly readable at the data
   address. **The private bucket** is a new R2 bucket, `statbotics-private`, with no public
   address; it holds the failure record, the evidence objects (kept copies of TBA answers the
@@ -339,7 +341,8 @@ Steps 5, 6 and 8 cannot be undone, and each comes after the step that shows noth
 it deletes.
 
 1. `make site-route-show` prints `statbotics.popcornpenguins.com/* -> statbotics-site`.
-2. `deploy.sh proxy` (F3.1: one checked upload of the `statbotics-proxy` script, nothing else).
+2. `deploy.sh proxy` (F3.1: one checked upload of the `statbotics-proxy` script, then the log
+   export the upload resets set again (F13.8), nothing else).
    Reading the script back shows a map with only `api-statbotics.popcornpenguins.com`; on Sat
    12-12 it also named the old service's `run.app` host. Reversible: Cloudflare keeps the
    earlier version.
@@ -425,8 +428,7 @@ carry only source, kind, subject and times, and each source's last run's outcome
 file's path, an event key or a season year. The full error and its traceback go to Sentry,
 which only the owner's account can read, and to the server's own log. No key, token, request
 header, cookie or visitor network address goes to either; a request's path and query string
-do, and the proxy Worker's exported log lines carry the visitor's user agent, `accept`
-headers and place (F13.3).
+do (F13.3).
 
 **TBA's answers.** Whether an answer from TBA is a note or a failure depends on what it says;
 [F2](#f2-tbas-answers-are-read-for-what-they-say-p7) gives the rule.
@@ -463,12 +465,9 @@ requirements below are shaped by that.
   is removed wherever it appears, a query string included, and so is an R2 storage address's
   host and query string (which could only be a request signature) and a Google storage
   address's query string (a resumable upload's `upload_id` or a signature, each standing for
-  authorisation to that object). The proxy Worker's log
-  lines, which Cloudflare's own export sends (F13.8), also carry the visitor's user agent,
-  the `accept`, `accept-encoding` and `accept-language` request headers, and the city,
-  region, country and time zone Cloudflare places the visitor in, with its data centre: none
-  is a secret or a network address, and they tell which clients and places a fault meets
-  (owner, Tue 2026-12-15). A test's failing fake
+  authorisation to that object). The proxy Worker's exception lines, which Cloudflare's own
+  export sends (F13.8), carry the exception's message and the Worker's name, version and
+  data centre, and no request header, address or place. A test's failing fake
   raises an error that holds a Cloudflare R2 host and the TBA key, and neither reaches
   Sentry, the failure check's answer or `/info`.
 - **F13.4** **Ships.** A step or check of `make ship` that fails goes to Sentry with the
@@ -518,8 +517,11 @@ requirements below are shaped by that.
   one is public by nature.
 - **F13.8** **The API's proxy Worker.** An exception in `statbotics-proxy` reaches Sentry
   through Cloudflare's own export of Worker logs, turned on by `make proxy-logs-export`
-  (`proxy_logs.py`), which changes nothing else of the Worker. Its lines carry what F13.3
-  lists for them, query strings included.
+  (`proxy_logs.py`), which changes nothing else of the Worker. Only exceptions are exported:
+  the Worker's invocation logs, one line per request, are off, as the API's own lines send
+  no line per request (F13.12), and both sampling rates are 1 so that no exception is
+  dropped. Its lines carry what F13.3 lists for them. An upload of the Worker's script
+  resets the export, so `deploy.sh` sets it again after each upload.
 - **F13.9** **GitHub workflows.** The repository has two: the weekly location workflow, which
   remakes the location tables every Monday and merges its own change, and upstream's lint
   check, which runs only for upstream's `master` and so never for the mirror's branch.
@@ -1002,7 +1004,7 @@ Five things come back to the owner only if something turns out other than expect
   public key for the robot photo and stays; a page's commit is public, as the repository is. The
   `/v3/data` routes are public today, and the failure check joins them. The failure record and
   the evidence objects are created in the private bucket, and the build archive moves there
-  out of Google's publicly readable bucket.
+  out of Google's bucket.
 - **Out of scope:** moving the pipeline's own files from Google's storage to R2; Cloudflare
   zone settings; the address the server uses to call itself, which passes through Cloudflare. **Not examined:** what the audit lists
   under "What was not examined".

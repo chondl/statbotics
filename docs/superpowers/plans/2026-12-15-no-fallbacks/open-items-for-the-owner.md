@@ -59,8 +59,10 @@ changes.
 - **A run's work was invisible:** every pipeline run sends a start and a finish line with its
   figures (`make runs`). The leading-indicator notes send no mail, by the owner's decision;
   the root `CLAUDE.md`'s paragraph "Checking that the mirror runs well" says how they are read.
-- **The proxy Worker's logs:** exported to Sentry since Tue 12-15 07:31 PT; the fields they
-  carry (user agent, `accept` headers, city and region) are allowed, and F13.3 says so.
+- **The proxy Worker's logs:** exported to Sentry since Tue 12-15 07:31 PT, one line per API
+  request until Tue 12-15 23:58 PT: 24,042 lines and 36.5 MB (0.73% of the month's 5 GB in
+  16 hours, about 32% a month at that rate), 94% of all log lines. Since then only the
+  Worker's exceptions are exported (F13.8), with no request header, address or place.
 
 ## Fixed in the second feedback release
 
@@ -209,8 +211,17 @@ be downloaded by anyone who knows the address, and they are written with
 reading `state/snapshot.2027` without naming a generation, it can be handed an earlier copy.
 That is the likeliest cause of the double rebuild of 2027 below (not proven: caching was shown
 on the read path, a stale copy was never caught). The other session's next deploy reads each
-of the pipeline's own objects by generation and writes them `no-store`. Whether `state/` should
-stay publicly readable at all is not decided by that change.
+of the pipeline's own objects by generation and writes them `no-store`.
+
+The owner decided on Wed 2026-12-16 to make the whole bucket private. Its setup
+(`deploy.sh bucket`) now enforces public access prevention and removes any `allUsers` or
+`allAuthenticatedUsers` binding. No code of the mirror reads the bucket without credentials:
+the server and its jobs read it as the project's service account, the rig through the
+operator's `gcloud`. The one reader without credentials is the pair of blob addresses
+(`blobs-statbotics.popcornpenguins.com` and `blobs-statbotics.iterativerefinement.com`,
+Worker `statbotics-blob-proxy`), which still answer from the bucket until the
+decommissioning deletes them (2 to 106 requests a day from Sat 12-12 to Tue 12-15, by UTC day, Cloudflare's count); making
+the bucket private turns their answers into refusals.
 
 ## What the API latency lines measure
 
