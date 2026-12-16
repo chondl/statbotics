@@ -57,6 +57,10 @@ offset_query = Query(
 # The filtered Upcoming answer (`/v3/site/upcoming_matches`).
 upcoming_limit_query = Query(100, ge=1, le=1000, description="Maximum number of matches.")
 
+# The filtered Noteworthy answer (`/v3/site/noteworthy_matches/{year}`): its week filter
+# takes 9 for offseason events (`src/site/records.py`, OFFSEASON_WEEK).
+noteworthy_week_query = Query(None, ge=0, le=9, description="Week of the season; 9 is offseason.")
+
 upcoming_minutes_query = Query(
     -1,
     ge=-1,

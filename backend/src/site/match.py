@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter
 
-from src.api.query import upcoming_limit_query, upcoming_minutes_query, week_query
+from src.api.query import noteworthy_week_query, upcoming_limit_query, upcoming_minutes_query
 from src.db.models import Match
 from src.site.backend import (
     get_completed_matches,
@@ -64,7 +64,7 @@ async def read_noteworthy_matches(
     state: Optional[str] = None,
     district: Optional[str] = None,
     elim: Elim = None,
-    week: Optional[int] = week_query,
+    week: Optional[int] = noteworthy_week_query,
     no_cache: bool = False,
 ) -> Any:
     # The match boards' one definition (R4.1) over the season's completed

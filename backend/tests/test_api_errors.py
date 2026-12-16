@@ -151,7 +151,7 @@ def test_no_parameter_value_a_caller_can_send_is_a_server_error(
         ("/v3/site/upcoming_matches?limit=100000", "limit"),
         ("/v3/site/upcoming_matches?minutes=-2", "minutes"),
         ("/v3/teams?offset=1000000001", "offset"),
-        ("/v3/site/noteworthy_matches/2026?week=9", "week"),
+        ("/v3/site/noteworthy_matches/2026?week=10", "week"),  # 9 is offseason
     ],
 )
 def test_a_number_out_of_range_answers_422_naming_the_parameter(client, sentry_sent, url, name):
