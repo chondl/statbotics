@@ -36,7 +36,18 @@ function lastDayRecording(e: LinkEvent): string | null {
     if (typeof w?.channel !== "string" || !YOUTUBE_ID.test(w.channel)) continue;
     if (best === null || (w.date ?? "") > (best.date ?? "")) best = w;
   }
-  return best ? `https://www.youtube.com/watch?v=${encodeURIComponent(best.channel)}` : null;
+  return best ? youtubeWatch(best.channel) : null;
+}
+
+// A YouTube video's own page, from its id.
+function youtubeWatch(id: string): string {
+  return `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`;
+}
+
+// A match's video on YouTube (a Records match board's Video column), from `Match.video`,
+// the YouTube id the match page embeds; null when the match has no video.
+export function matchVideo(video: string | null | undefined): string | null {
+  return video ? youtubeWatch(video) : null;
 }
 
 export function eventLinks(e: LinkEvent, now: Date): QuickLink[] {

@@ -7,6 +7,7 @@ import Link from "next/link";
 
 import { LIGHT_BLUE, LIGHT_GRAY, LIGHT_RED, PhoneMatchHeader, PhoneMatchRow, WIN_COLORS } from "../../components/PhoneMatchRow";
 import { CONDITIONAL_COLORS } from "../../components/Table/shared";
+import { matchVideo } from "../../components/quickLinks";
 import { epaColorLevel, rpColorLevel } from "../../components/Table/colorLevels";
 import { TeamIcon } from "../../components/TeamIcon";
 import { canadaOptions, districtOptions, usaOptions } from "../../components/filterConstants";
@@ -127,6 +128,7 @@ export function MatchBoardRows({ board, rows, year }: { board: Board; rows: Matc
 
 function DesktopMatchRow({ board, row, rank, year }: { board: Board; row: MatchRecord; rank: number; year: Year }) {
   const win = winCell(row, null);
+  const video = matchVideo(row.video);
   const teams = (color: "red" | "blue") => (
     <td className="px-1" style={{ backgroundColor: color === "red" ? LIGHT_RED : LIGHT_BLUE }}>
       <div className="flex justify-around gap-1">
@@ -160,10 +162,10 @@ function DesktopMatchRow({ board, row, rank, year }: { board: Board; row: MatchR
         {rank}. {valueText(board, row, "all")}
       </td>
       <td className={td}>
-        {row.video && (
-          <Link href={`/match/${row.key}`} aria-label="Video">
+        {video && (
+          <a href={video} target="_blank" rel="noopener noreferrer" aria-label="Video on YouTube">
             <BsPlayCircle className="inline text-blue-600 hover:text-blue-700" />
-          </Link>
+          </a>
         )}
       </td>
       <td className={classnames(td, "text-xs lg:text-sm leading-tight")}>
