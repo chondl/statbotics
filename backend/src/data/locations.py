@@ -101,8 +101,11 @@ def apply_locations(
     """Set ca_half on the year's TeamYear and Event objects (and on the Team
     rows when given). A team-year has a half only in the California district;
     an event only when the table gives one (California district events).
-    Every value is written, None where no half applies."""
-    loc = load_locations(year)
+    Every value is written, None where no half applies. A season before
+    2026 has no half, so its table (event coordinates alone, read only for
+    ``event_places/{year}``) is not read here: a malformed one fails that
+    file alone, recorded ``render-failed``, never the season's recompute."""
+    loc = load_locations(year) if year >= FIRST_HALF_YEAR else None
     for ty in objs[1].values():
         ty.ca_half = team_half(loc, ty.team) if ty.district == "ca" else None
     for event in objs[2].values():

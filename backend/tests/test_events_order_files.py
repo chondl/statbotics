@@ -220,6 +220,32 @@ def test_a_trailing_cycle_writes_its_files_with_windows(pipeline, bucket, monkey
         assert read(bucket.objects, path)["unsettled"], path
 
 
+def test_a_malformed_past_table_fails_only_the_places_file_recorded(
+    pipeline, bucket, monkeypatch, tmp_path, failures_seen
+):
+    """A table of 2012 to 2025 holds event coordinates alone, read only for
+    ``event_places/{year}``. One that does not parse stops neither the
+    season's recompute (the halves step reads no table before 2026) nor its
+    other files: its places file keeps its last copy, recorded
+    ``render-failed`` (failure record, Sentry), until the table is fixed."""
+    from src.data import locations
+
+    (tmp_path / f"{PAST}.json").write_text("{not json")
+    monkeypatch.setattr(locations, "TABLES_DIR", tmp_path)
+    locations.load_locations.cache_clear()
+    monkeypatch.setattr(eo, "load_locations", locations.load_locations)
+    monkeypatch.setattr(data_main, "apply_locations", locations.apply_locations)
+    pipeline[PAST] = season(PAST)
+    try:
+        with failures.run("job-reprocess"):
+            data_main.process_year(PAST, False, False, True, [], objs(PAST, [], []), {})
+    finally:
+        locations.load_locations.cache_clear()
+    assert ("job-reprocess", "fail", "render-failed", f"event_places/{PAST}") in failures_seen
+    assert f"event_places/{PAST}" not in bucket.objects
+    assert f"team_to_events/{PAST}" in bucket.objects
+
+
 # ------------------------------------------------------- filling the past
 
 
