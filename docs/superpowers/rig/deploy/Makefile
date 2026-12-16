@@ -740,16 +740,16 @@ sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and fil
 	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
 	$(SENTRY_SETUP) setup --failure-check-url $$url/v3/data/failures
 
-sentry-usage: ## The month's accepted Sentry errors per project, of the free plan's 5,000
+sentry-usage: ## The month's accepted Sentry errors: the mirror's two projects and their sum, then the whole organisation's, which the free plan's 5,000 counts
 	$(SENTRY_SETUP) usage
 
-sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
+sentry-recent: ## The mirror's Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
 	$(SENTRY_SETUP) recent --minutes $(or $(MIN),60)
 
-sentry-open: ## Is anything wrong now? Every unresolved Sentry issue: count, first and last seen, release, title (archives test reports, resolves alerts the failure check no longer names)
+sentry-open: ## Is anything wrong now? Every unresolved issue of the mirror's two Sentry projects: count, first and last seen, release, title (archives test reports, resolves alerts the failure check no longer names)
 	$(SENTRY_SETUP) open --failure-check-url $(API_URL)/v3/data/failures
 
-sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), every project: time, project, level, source, message
+sentry-recent-logs: ## The mirror's Sentry log lines of the last MIN minutes (default 60): time, project, level, source, message
 	$(SENTRY_SETUP) recent-logs --minutes $(or $(MIN),60)
 
 runs: ## The server's run lines of the last HOURS (default 24) per source: runs, ok, failed, stopped, slowest, last; then busy skips

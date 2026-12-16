@@ -137,6 +137,13 @@ class FakeSentry:
         " (after-setup-project-*.json)",
         "PUT projects/{org}/{slug}/ {'options': {NAME: false, ...}} answers 200 and changes only"
         " the options named; the project's other options stay (after-filters-off-project-pages.json)",
+        # Reads scoped to projects, Wed 12-16 10:5x PT (read-only; the organisation then held
+        # statbotics-server, statbotics-pages and penguinslicer, another session's project).
+        "a project's id in organizations/{org}/projects/ is a string",
+        "the issue search, dataset=errors and dataset=logs with project=ID repeated answer only"
+        " those projects' issues, events and lines; with project=-1, and dataset=errors with no"
+        " project, every project's (4 unresolved issues of penguinslicer listed with -1, none with"
+        " the mirror's two ids)",
     ]
     BELIEVED = [
         # From Sentry's documentation and its own tooling; not yet called for real.
@@ -385,7 +392,9 @@ class FakeSentry:
         if method == "GET" and r(f"organizations/{o}/issues/", path):
             self.issue_queries.append(query)
             limit = int(query.get("limit", ["100"])[0])  # one page (BELIEVED: at most 100, Sentry's documentation)
-            found = [self.issue_answer(i) for i in self.issues if self.issue_matches(i, query)]
+            scope = self.scope(query)
+            found = [self.issue_answer(i) for i in self.issues
+                     if (scope is None or i["project"]["slug"] in scope) and self.issue_matches(i, query)]
             return 200, found[:limit], "application/json"
         if method == "PUT" and r(f"organizations/{o}/issues/", path):
             changed = [i for i in self.issues if i["id"] in query["id"]]
@@ -407,7 +416,9 @@ class FakeSentry:
             self.stats_queries.append(query)
             if query["dataset"] == ["logs"]:
                 return 200, self.logs_answer(query), "application/json"
-            return 200, {"data": self.events, "meta": {}}, "application/json"
+            scope = self.scope(query)
+            rows = [e for e in self.events if scope is None or e["project"] in scope]
+            return 200, {"data": rows, "meta": {}}, "application/json"
         return 404, b"", "text/html; charset=utf-8"  # as alert-rules.json and subscription.json
 
     def add_issue(self, short: str, title: str, project: str = "statbotics-server", status: str = "unresolved",
@@ -419,6 +430,16 @@ class FakeSentry:
         self.issues.append(i)
         return i
 
+    def scope(self, query: dict) -> set[str] | None:
+        """The slugs of the projects a read covers: those whose ids `project` names (repeated),
+        or None, every project, for -1 or no `project` (SEEN Wed 12-16)."""
+        asked = query.get("project", ["-1"])
+        if asked == ["-1"]:
+            return None
+        by_id = {p["id"]: slug for slug, p in self.projects.items()}
+        assert all(a in by_id for a in asked), f"no project with id {asked}"
+        return {by_id[a] for a in asked}
+
     @staticmethod
     def issue_answer(i: dict) -> dict:
         """An issue as the list answers it: no tags and no release (SEEN)."""
@@ -428,7 +449,6 @@ class FakeSentry:
     def issue_matches(i: dict, query: dict) -> bool:
         """Sentry's issue search, as far as the rig uses it: `is:unresolved`, `has:TAG`, `TAG:VALUE`
         (all must hold), over the latest event's tags (SEEN Wed 12-16)."""
-        assert query["project"] == ["-1"], "every project"
         assert query["statsPeriod"] == [ss.ISSUE_PERIOD]
         for term in query["query"][0].split(" "):
             key, value = term.split(":", 1)
@@ -453,12 +473,12 @@ class FakeSentry:
     def logs_answer(self, query: dict) -> dict:
         read = self.log_reads
         self.log_reads += 1
-        assert query["project"] == ["-1"], "every project, as Sentry's own Logs page asks"
         if query.get("sampling") != ["HIGHEST_ACCURACY"]:
             # As Sentry answered once the proxy Worker's lines arrived: a partial scan
             # that missed the rare lines asked for.
             return {"data": [], "meta": {"dataset": "logs", "dataScanned": "partial"}}
-        rows = [row for at, row in self.log_lines if at <= read]
+        scope = self.scope(query)
+        rows = [row for at, row in self.log_lines if at <= read and (scope is None or row["project"] in scope)]
         q = query.get("query", [""])[0]
         m = re.fullmatch(r"message:\*(.+)\*", q)
         if m:
@@ -548,6 +568,24 @@ class Base(unittest.TestCase):
 
     def setup(self):
         return self.run_cmd("setup", "--failure-check-url", CHECK_URL)
+
+    OTHER = "penguinslicer"
+
+    def organisation(self):
+        """The organisation as on Wed 12-16: the mirror's two projects and another session's."""
+        for slug, platform in (("statbotics-server", "python"), ("statbotics-pages", "javascript"),
+                               (self.OTHER, "javascript")):
+            if slug not in self.fake.projects:
+                self.fake.add_project(slug, platform)
+
+    def mirror_ids(self) -> list[str]:
+        return sorted(self.fake.projects[s]["id"] for s in ("statbotics-server", "statbotics-pages"))
+
+    def assert_mirror_only(self, queries):
+        """Every read named the mirror's two projects, and no other."""
+        self.assertTrue(queries)
+        for q in queries:
+            self.assertEqual(sorted(q["project"]), self.mirror_ids(), q)
 
 
 class SetupTests(Base):
@@ -776,7 +814,8 @@ class UsageTests(Base):
             "Sentry errors accepted since Mon 12-14 (the billing month starts 2026-12-14):",
             "statbotics-server: 12 of 5,000",
             "statbotics-pages: 1,234 of 5,000",
-            "all projects: 1,246 of 5,000",
+            "the mirror: 1,246 of 5,000",
+            "the organisation: 1,246 of 5,000 (the free plan's limit counts every project's errors)",
         ])
         [q] = self.fake.stats_queries
         self.assertEqual(q["start"], ["2026-12-14T00:00:00Z"])
@@ -784,15 +823,34 @@ class UsageTests(Base):
         self.assertEqual(q["category"], ["error"])
         self.assertEqual(sorted(q["groupBy"]), ["outcome", "project"])
 
+    def test_usage_shows_the_whole_organisation_s_count_and_the_mirror_s_share(self):
+        # The plan's 5,000 is the organisation's, so another project's errors count against
+        # it too: shown, and named as not the mirror's.
+        self.organisation()
+        self.fake.accepted = {"statbotics-server": 12, "statbotics-pages": 1234, self.OTHER: 40}
+        code, out = self.run_cmd("usage")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[1:], [
+            "statbotics-server: 12 of 5,000",
+            "statbotics-pages: 1,234 of 5,000",
+            "the mirror: 1,246 of 5,000",
+            "penguinslicer: 40 (not the mirror's)",
+            "the organisation: 1,286 of 5,000 (the free plan's limit counts every project's errors)",
+        ])
+        self.assertEqual(self.fake.writes(), [])
+
     def test_usage_with_no_project_fails(self):
         code, out = self.run_cmd("usage")
         self.assertEqual(code, 1)
         self.assertIn("no projects", out)
 
     def test_recent_prints_title_project_release_and_last_seen(self):
+        self.organisation()
         self.fake.events = [{"title": "Test report from the server (release 0123456789ab)", "project": "statbotics-server",
                              "release": "0123456789ab" + "c" * 28, "last_seen()": "2026-12-15T19:41:07+00:00",
-                             "count()": 2}]
+                             "count()": 2},
+                            {"title": "TypeError: another project's", "project": self.OTHER, "release": None,
+                             "last_seen()": "2026-12-15T19:42:07+00:00", "count()": 1}]
         code, out = self.run_cmd("recent", "--minutes", "30")
         self.assertEqual(code, 0, out)
         self.assertEqual(out.splitlines(), [
@@ -801,8 +859,10 @@ class UsageTests(Base):
         [q] = self.fake.stats_queries
         self.assertEqual(q["statsPeriod"], ["30m"])
         self.assertEqual(sorted(q["field"]), ["count()", "last_seen()", "project", "release", "title"])
+        self.assert_mirror_only([q])
 
     def test_recent_with_nothing_says_so(self):
+        self.organisation()
         code, out = self.run_cmd("recent", "--minutes", "60")
         self.assertEqual((code, out), (0, "sentry-recent: nothing in the last 60 minutes\n"))
 
@@ -818,12 +878,14 @@ class LogTests(Base):
     def setUp(self):
         super().setUp()
         self.slept: list[float] = []
+        self.organisation()
 
     def test_recent_logs_prints_time_project_level_source_and_message(self):
         self.fake.add_log_line("tick: tba-unavailable 2027casf", source="tick", kind="tba-unavailable",
                                release="0123456789ab" + "c" * 28)
         self.fake.add_log_line("GET https://api-statbotics.popcornpenguins.com/v3/teams?limit=5",
                                severity="info", source="cloudflare-workers-observability")
+        self.fake.add_log_line("another project's line", project=self.OTHER, source="tick")
         code, out = self.run_logs("recent-logs", "--minutes", "30")
         self.assertEqual(code, 0, out)
         self.assertEqual(out.splitlines(), [
@@ -832,7 +894,35 @@ class LogTests(Base):
             "  GET https://api-statbotics.popcornpenguins.com/v3/teams?limit=5",
         ])
         [q] = self.fake.stats_queries
-        self.assertEqual((q["dataset"], q["statsPeriod"], q["project"]), (["logs"], ["30m"], ["-1"]))
+        self.assertEqual((q["dataset"], q["statsPeriod"]), (["logs"], ["30m"]))
+        self.assert_mirror_only([q])
+
+    def test_runs_api_latency_and_logs_arrived_read_only_the_mirror_s_lines(self):
+        # Another project's lines with the same attributes would count as the mirror's.
+        self.fake.add_log_line("tick finished in 900 s: elsewhere", project=self.OTHER, severity="info",
+                               source="tick", event="finish", outcome="failed")
+        self.fake.add_log_line("job-tba-sweep skipped: elsewhere", project=self.OTHER, severity="info",
+                               source="job-tba-sweep", event="skipped")
+        self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6}, 0.1)
+        self.fake.add_log_line("API latency: match", project=self.OTHER, severity="info", event="summary",
+                               family="match", state="none", interval_start="2026-12-15T19:00:00Z", interval_s=300,
+                               instance="x", count=4, count_4xx=0, count_5xx=4, count_429=0, max_s=99.0,
+                               **({b: 0 for b in ss.BUCKETS} | {"b_inf": 4}))
+        self.fake.add_log_line("Test log line elsewhere st-9", project=self.OTHER)
+        code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        rows = {line.split()[0]: line.split() for line in out.splitlines()[1:-1]}
+        self.assertEqual(rows["tick"][1:7], ["0", "0", "0", "0", "-", "none"])
+        self.assertEqual(out.splitlines()[-1], "skipped as busy: none")
+        code, out = self.run_logs("api-latency", "--hours", "1")
+        self.assertEqual(code, 0, out)
+        match = next(line.split() for line in out.splitlines() if line.startswith("match "))
+        self.assertEqual(match[1], "6")
+        self.assertNotIn("99.0", out)
+        code, out = self.run_logs("logs-arrived", "--mark", "st-9", "--expect", "1")
+        self.assertEqual(code, 1, out)
+        self.assert_mirror_only(self.fake.stats_queries)
+        self.assertEqual(self.fake.writes(), [])
 
     def test_recent_logs_with_nothing_says_so(self):
         code, out = self.run_logs("recent-logs", "--minutes", "60")
@@ -981,6 +1071,45 @@ class LogTests(Base):
 class OpenTests(Base):
     """`make sentry-open`: the issue hygiene design
     (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md)."""
+
+    def setUp(self):
+        super().setUp()
+        self.organisation()
+
+    def test_open_lists_and_changes_only_the_mirror_s_issues(self):
+        # Another project's issues of every kind open handles: listed, a test report, an alert
+        # whose source the failure check does not name. None is listed or changed.
+        self.healthy()
+        self.fake.add_issue("PENGUINSLICER-4", "TypeError: elsewhere", project=self.OTHER)
+        other_test = self.fake.add_issue("PENGUINSLICER-5", "Test report", project=self.OTHER, kind="test")
+        other_alert = self.fake.add_issue("PENGUINSLICER-6", "Job late", project=self.OTHER, source="tick",
+                                          reason="late")
+        mine = self.fake.add_issue("STATBOTICS-PAGES-3", "Error: a page", project="statbotics-pages")
+        code, out = self.open_()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("PENGUINSLICER", out)
+        self.assertTrue(out.startswith("STATBOTICS-PAGES-3  statbotics-pages  "), out)
+        self.assertEqual(out.splitlines()[-1][:20], "sentry-open: 1 open.")
+        self.assertEqual((other_test["status"], other_alert["status"], mine["status"]),
+                         ("unresolved", "unresolved", "unresolved"))
+        self.assertEqual(self.fake.writes(), [])
+        self.assert_mirror_only(self.fake.issue_queries)
+
+    def test_archiving_test_reports_leaves_another_project_s_alone(self):
+        other_test = self.fake.add_issue("PENGUINSLICER-5", "Test report", project=self.OTHER, kind="test")
+        mine = self.fake.add_issue("STATBOTICS-SERVER-2", "Test report from the deploy rig", kind="test")
+        code, out = self.run_cmd("archive-tests")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((other_test["status"], mine["status"]), ("unresolved", "ignored"))
+        self.assert_mirror_only(self.fake.issue_queries)
+
+    def test_a_missing_mirror_project_fails_naming_it(self):
+        del self.fake.projects["statbotics-pages"]
+        self.healthy()
+        code, out = self.open_()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out, "sentry-open: no project statbotics-pages in Sentry (make sentry-setup makes it)\n")
+        self.assertEqual(self.fake.issue_queries, [])
 
     def healthy(self):
         self.fake.failure_check_status = 200

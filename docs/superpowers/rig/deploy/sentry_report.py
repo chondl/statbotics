@@ -199,7 +199,12 @@ def resolve_passed_step(step, environ, opener):
     org = settings["SENTRY_ORG"]
     api = sentry_setup.Sentry(settings["SENTRY_HOST"], environ["SENTRY_AUTH_TOKEN"], opener)
     try:
-        status, found = sentry_setup._issues(api, org, f"is:unresolved kind:step-failed subject:{step}")
+        # Only the mirror's two projects: another project's issue with the same tags stays.
+        mirror, why = sentry_setup.mirror_projects(api, settings)
+        if mirror is None:
+            print(f"sentry: a passed step's issue not looked at: {why}", flush=True)
+            return
+        status, found = sentry_setup._issues(api, mirror, f"is:unresolved kind:step-failed subject:{step}")
         if status != 200:
             print(f"sentry: a passed step's issue not looked at: {sentry_setup.detail(status, found)}", flush=True)
             return

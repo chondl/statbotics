@@ -277,8 +277,10 @@ site's address.
       or changed catch, default, retry, skip or second address names what is
       absent or failing, why, and where the failure stays visible (the status
       line, a failing check, the failure record or Sentry).
-- [ ] **Sentry use read.** `make sentry-usage` prints each Sentry project's
-      accepted errors this month, of the free plan's 5,000. If the pages
+- [ ] **Sentry use read.** `make sentry-usage` prints the mirror's two Sentry
+      projects' accepted errors this month and their sum, then any other
+      project's and the whole organisation's, which is what the free plan's
+      5,000 counts (the limit is shared). If the pages
       project runs high, lower `SENTRY_REPORT_SHARE` in [ship.env](ship.env)
       (the share of browsers that report) in the same pull request.
 - [ ] **Shipped.** `make ship` from the deploy checkout ends with `ship: ok`.
@@ -406,7 +408,10 @@ deploy rig (release …)`, each followed by `make sentry-test`'s mark.
 the server (a one-off job) and from the rig, each ending in the mark `SENTRY_TEST_MARK`
 (default `st-<UTC time>`), then reads both log lines back by it and fails when either has
 not arrived; a line is readable about a minute after it was accepted, and then archives the
-test reports for good (environment `test`). `make sentry-open` lists every unresolved issue
+test reports for good (environment `test`). The organisation holds other projects than the
+mirror's (penguinslicer since Wed 12-16): every Sentry target but `sentry-usage` reads and
+changes only the mirror's two projects (`SENTRY_PROJECT_SERVER`, `SENTRY_PROJECT_PAGES` in
+[ship.env](ship.env)). `make sentry-open` lists every unresolved issue
 of both projects (count, first and last seen, release, title), after archiving test reports
 and resolving alerts of the failure check whose source it no longer names; each issue it
 lists is something wrong now, fixed or resolved with a reason
