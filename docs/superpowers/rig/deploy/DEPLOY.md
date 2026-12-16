@@ -295,8 +295,9 @@ the mail alone, by one rule, **the report rule**:
 
 | Sender | Report | Title | Tags besides `part` | First step |
 |---|---|---|---|---|
-| Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment) | open the page; run `make check-prepared` |
+| Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment); what the read asked for: `address` (the failed file's key at the data address, no host), `index_cycle` and `index_age` of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`), `retried` (`yes` when the index was read again at a fresh address after a 404) | open the page; run `make check-prepared` |
 | Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page` | — |
+| Page collector | a value not caught that is not an Error | `Unhandled rejection with no reason`, `Unhandled rejection whose reason is not an Error (string): "…"`, `Script error from another origin: the browser hides its message and place`, `Uncaught error event with no Error: <message> (<file>:<line>)` | `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`, and `value` or `message`, `file`, `line`, `column` where known | — |
 | Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
 | Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
 | Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
@@ -308,7 +309,10 @@ the mail alone, by one rule, **the report rule**:
 | Workflow | a failed GitHub workflow run | `Workflow failed: Location tables` | `kind` `workflow-failed`, `subject` (the workflow's name), `run` (the run's address), `job` | open the run |
 
 The fingerprints are those of the first reports, where there were any:
-`["status-line", <file>, <status>]` for a status line,
+`["status-line", <file>, <status>]` for a status line (whatever its address
+or index), one per kind for a value that is not an Error
+(`["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`,
+`["uncaught", "error-event", <type>]`),
 `["ship step failed: <step>"]`, `["workflow failed: <name>"]`,
 `["rig test error"]` and `["server test error"]`; a pipeline report with no
 error has `["pipeline", <source>, <kind>, <subject>]`, the alert

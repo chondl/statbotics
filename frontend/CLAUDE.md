@@ -97,14 +97,17 @@ Blue Alliance's API.
 
 The page collector (`src/api/errorReports.ts`) reports an error the page's code did not
 catch and every status line a page shows (`DataStatus` calls `reportStatusLine` with the
-file's path and the answer's status, `httpStatus` on `missing`, which the reader sets).
+file's path, the answer's status and what the read asked for: `httpStatus` and `read` on
+`missing`, which the reader sets; `read` is a `ReadNote` in `src/api/core/fetched.ts`).
 A status line drawn elsewhere reports the same way: pass the read's own result to
-`DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file
-and status from `liveStatusLine`). An error a part of a page catches and replaces with its
+`DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file,
+status and read from `liveStatusLine`). An error a part of a page catches and replaces with its
 status line (the home page's `Contain`) goes through `reportCaughtError`, under the same
 limits.
 Before content is drawn only the keeper runs: an inline script of at most 400 bytes in every
-page's head (`_document.tsx`) that pushes uncaught errors to `window.__statbotics_errors`.
+page's head (`_document.tsx`) that pushes each `error` and `unhandledrejection` event, as
+`[kind, event]`, to `window.__statbotics_errors` and does nothing else; the collector reads
+the events later (`uncaughtOf`).
 `_app.tsx` starts the collector after the load event, once the page's content is drawn and
 painted: the part of a page that shows its content renders `<ContentDrawn />`
 (`src/components/ContentDrawn.tsx`), whose effect marks the content in the document, and the
@@ -141,8 +144,14 @@ so that Sentry's mail alone says what went wrong and where:
 
 | Report | Title (the issue's) | Tags | Fingerprint |
 |---|---|---|---|
-| status line | `Page could not load its data: event/2018casj answered 404` (`got no answer` for `network`); the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`) | `["status-line", subject, status]`: the page is left out, so one missing file stays one issue whatever page or query string shows it |
+| status line | `Page could not load its data: event/2018casj answered 404` (`got no answer` for `network`); the message's second line is the first step: open the page; run `make check-prepared` | `part` `pages`, `kind` `status-line`, `subject` (the prepared file's path), `status`, `page` (`/event/2018casj?year=2018`); what the read asked for: `address` (the key of the file that failed at the data address, without the host: `v2/event/2026laman.c8367b82fdd3.bin`, a team part file, `live/…`), `index_cycle` and `index_age` (`4 d 18 h`) of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`) and `retried` (`yes` when the index was read again at a fresh address after a 404) | `["status-line", subject, status]`: the page is left out, so one missing file stays one issue whatever page or query string shows it |
 | error not caught, or caught by `Contain` | the error's type and message, with its own stack trace | `part` `pages`, `kind` `uncaught-error` or `caught-error`, `page` | Sentry's own |
+| a value not caught that is not an Error | by what arrived (`uncaughtOf`): `Unhandled rejection with no reason`; `Unhandled rejection whose reason is not an Error (string): "…"`; `Script error from another origin: the browser hides its message and place`; `Uncaught error event with no Error: <message> (<file>:<line>)` | `part`, `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`; a rejection's `value` (a rendering of at most 60 characters: an address without its query string, an e-mail address replaced); an error event's `message`, `file`, `line`, `column` where the browser gives them | one per kind: `["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`, `["uncaught", "error-event", <type>]` |
+
+A value that plainly comes from outside the mirror's code (another origin's script error, an
+extension's rejection with no reason) is sent, not dropped: each kind is one issue, under the
+same limits as every report (once a day per browser, five per page load), and the count tells
+whether one grows. Every tag value is capped at 200 characters.
 
 Sentry's library 11 attaches a synthetic stack trace to every message by default, and
 Sentry then titles the issue by the stack's top function (the first status-line issue was
@@ -231,6 +240,21 @@ The order of one read:
      (`src/api/core/resolve.ts`): a past year under `hist/{epoch}/…` by the epoch rule; a
      live year through the index `manifest.bin` (`blobs`), and `team/…` through the team
      part file named in `team_parts`.
+
+   **A stale index.** When a file the index named (the file or its team part file) answers
+   404, and only 404, the reader reads the index once more at an address no cache can hold,
+   `manifest.bin?fresh=<ms>` (`readAfter404` in `reader.ts`): the data address ignores the
+   query string and answers the current index, Cloudflare's cache keys on it, so a new value
+   is a miss there (both seen Tue 12-15), and a client that answers the plain address from
+   its own old copy whatever "no-cache" says (a crawler's renderer, seen in Sentry) cannot
+   hold it. When that index names another address the file is read there; when it names
+   the same one, or cannot be read, the read is missing as before, and its report says
+   `retried` `yes`. One fresh read per page load (per document), shared by every read
+   waiting on it; it replaces the held index, so later reads resolve through it. Every read
+   through the index takes this path: a page's reads, a probe's versioned file, team files
+   and their part, the past-season prefetch and intent reads. The ordinary path sends no
+   added request. It fixes the cause, an index older than the files it names, and a file
+   missing from the current index still ends in the status line and its report.
 
    A network answer reaches the page at once; the store record and the hint are written
    without being awaited. When the data address cannot be read, a stored copy of any age
