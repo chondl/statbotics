@@ -611,17 +611,20 @@ def _latency_row(name: str, t: dict) -> str:
     after = "-" if t["after"] is None else f"{t['after']:,}"
     return (f"{name:<20} {t['n']:>9,} {_secs(_percentile(counts, 0.5, t['max'])):>9}"
             f" {_secs(_percentile(counts, 0.9, t['max'])):>9} {_secs(_percentile(counts, 0.99, t['max'])):>9}"
-            f" {_secs(t['max']):>9} {_share(t['c5xx'], t['n']):>6} {_share(t['c429'], t['n']):>6} {after:>11}")
+            f" {_secs(t['max']):>9} {_share(t['c4xx'], t['n']):>6} {_share(t['c5xx'], t['n']):>6}"
+            f" {_share(t['c429'], t['n']):>6} {after:>11}")
 
 
 def _total() -> dict:
-    return {"n": 0, "c5xx": 0, "c429": 0, "max": 0.0, "counts": [0] * len(BUCKETS), "after": 0}
+    return {"n": 0, "c4xx": 0, "c5xx": 0, "c429": 0, "max": 0.0, "counts": [0] * len(BUCKETS), "after": 0}
 
 
 def _add(t: dict, row: dict) -> None:
     def f(name, how="sum"):
         return float(row[f"{how}({_num(name)})"])
     t["n"] += int(f("count"))
+    # 4xx counts the client errors (429 among them), 5xx the server's.
+    t["c4xx"] += int(f("count_4xx"))
     t["c5xx"] += int(f("count_5xx"))
     t["c429"] += int(f("count_429"))
     t["max"] = max(t["max"], f("max_s", "max"))
@@ -711,12 +714,12 @@ def _gaps(api: Sentry, org: str, minutes: int, now: datetime, report: Report) ->
 
 def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: datetime) -> int:
     """The API latency of the last `hours`, from Sentry's log lines: per route family and for
-    the public API together, requests, median, 90th and 99th percentile, maximum, 5xx and 429
-    shares, from the summed buckets of the summary lines; the same by state; the slowest
-    requests; the stalls; the gaps."""
+    the public API together, requests, median, 90th and 99th percentile, maximum, 4xx (client
+    errors), 5xx (server errors) and 429 shares, from the summed buckets of the summary lines;
+    the same by state; the slowest requests; the stalls; the gaps."""
     org = settings["SENTRY_ORG"]
     minutes = hours * 60
-    fields = ["family", "state", f"sum({_num('count')})", f"sum({_num('count_5xx')})",
+    fields = ["family", "state", f"sum({_num('count')})", f"sum({_num('count_4xx')})", f"sum({_num('count_5xx')})",
               f"sum({_num('count_429')})", f"max({_num('max_s')})", f"sum({_num('read_after_stall')})"] + [
         f"sum({_num(b)})" for b in BUCKETS]
     status, body = _log_rows(api, org, minutes, query="event:summary", fields=fields, sort="family")
@@ -736,7 +739,7 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
             _add(public, row)
             _add(by_state.setdefault(("public API", row["state"]), _total()), row)
     order = [f for f in FAMILIES if f in by_family] + sorted(f for f in by_family if f not in FAMILIES)
-    head = (f"{'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'5xx':>6} {'429':>6}"
+    head = (f"{'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'4xx':>6} {'5xx':>6} {'429':>6}"
             f" {'after stall':>11}")
     report.say(f"API latency, last {hours} h:")
     for line in LATENCY_MEANING:

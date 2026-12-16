@@ -166,7 +166,7 @@ measured as instance × family × state with a request in a five-minute interval
 | `family`, `state` | The route family, `open` or `none` |
 | `interval_start`, `interval_s` | The interval's start (UTC, ISO) and its length in seconds |
 | `count` | Requests answered in the interval |
-| `count_5xx`, `count_4xx`, `count_429` | Answers by status class |
+| `count_5xx`, `count_4xx`, `count_429` | Answers by status class: `count_4xx` the client errors (429 among them), `count_5xx` the server errors (section [Client errors and server errors](#client-errors-and-server-errors)) |
 | `p50_s`, `p90_s`, `p99_s` | Percentiles of the duration, from the histogram |
 | `max_s` | The longest duration, exact |
 | `read_after_stall`, `waited_max_s` | This line's requests read after a stall (their durations are upper bounds), and the longest `waited_s` among them |
@@ -209,6 +209,33 @@ to five minutes of that instance's requests, seen afterwards as a short count or
 slow-request lines the SDK still held (it sends log lines in batches every few seconds; a summary
 flush sends them at once) and the `stall-end` line; the `stall-start` line, flushed when it is
 sent, still says what happened.
+
+## Client errors and server errors
+
+A request is the client's error when it asks for something the mirror does not hold or asks
+in a way the API does not take; it is the server's error when an exception leaves its route.
+The two are kept apart so that Sentry holds only what the server must fix, while both stay
+countable.
+
+- **A client error answers 4xx with a short body naming what was wrong** (FastAPI's
+  `{"detail": …}`), and sends nothing to Sentry and records nothing in the failure record. A
+  season, event, match, team, team year or team event the mirror does not hold is 404 (`Year
+  2021 not found`, `Match 2018iri_qm14 not found`); a `metric` that is no column of the table is
+  400 (`metric comp_15_epa is not a column of team_years`, `main.refuse_invalid_metric`); a
+  parameter of the wrong type or outside its values (a year past the current season, an `elim`
+  other than `qual` or `elim` on the two filtered routes) is FastAPI's 422; a path no route
+  takes is 404.
+- **A server error answers 500 and is a Sentry error**, through `main.report_route_error` and
+  `sentry.route_error` (capped at `SENTRY_ERRORS_PER_DAY` a day per error type and top frame per
+  process, then a log line). Its fingerprint is `["api-request", <route pattern>, <error type>,
+  <function that raised it>]`, so one cause on one route is one issue whatever the address
+  asked (the function rather than its line, which moves between releases). Its title and tag
+  `subject` name the route pattern (`API request failed: /v3/team_year/{team}/{year}`); its
+  request keeps the address's path and query string, so the year and other parameters are in
+  the event; it carries the release. A season the table index lists without the table asked
+  (`TableMissing`) is a server error, never a 404: the writer failed.
+- **Both are counted** in every summary line's `count_4xx` and `count_5xx`, and `make
+  api-latency` prints each family's 4xx and 5xx shares, so a rise of either is seen.
 
 ## The loop-stall line
 
@@ -294,6 +321,12 @@ lines (`failures.record_note`: one read and one conditional write of `failures/a
 private bucket is never touched on the request path; the note is in `KINDS_NOTE`,
 `NOTE_TITLES` and the kinds table of the no-fallbacks details.
 
+**Server errors take no note.** Every 5xx the server answers comes from an exception in a
+request, and each is already a Sentry error (one issue per route pattern and cause, past the
+daily cap a log line), so a note on a sustained 5xx share would say again what Sentry says. A
+rise of client errors is no fault of the server; it is visible in `make api-latency`'s 4xx
+share.
+
 ## What it costs
 
 Billed size per line, scaled from what Sentry billed for lines measured on Tue 12-15 (380 bytes
@@ -334,7 +367,8 @@ after it (an upper bound), time before the process and requests never answered l
 that Cloud Run's request log remains the measure of what the client saw.
 
 1. For each route family, and for all of the public API together: requests, median, 90th and
-   99th percentile, maximum, 5xx share, 429 share and the requests read after a stall, from the
+   99th percentile, maximum, 4xx share (client errors), 5xx share (server errors), 429 share
+   and the requests read after a stall, from the
    summed buckets of the summary lines; then the same split by state (`open`, `none`); then the
    period's stalled time and stalls, each instance's interval counted once.
 2. The twenty slowest requests from the slow-request lines: time (Pacific, with weekday and date),
@@ -439,6 +473,12 @@ sections above describe what was built.
   summary's `stalled_s` and the stall lines' `stall_s` are the time it saw the loop held, so a
   process frozen between requests or starved is never a stall; the approved text counted any
   late heartbeat. A stall is booked to the summary interval it ended in.
+- **Client errors and server errors are told apart** (section [Client errors and server
+  errors](#client-errors-and-server-errors), Wed 12-16): the public and filtered routes no
+  longer turn every exception into 500 with `{}` or `[]` and send nothing to Sentry (in the
+  week to Wed 12-16 the 1,555 answers 500 of those routes were all requests for something
+  absent), a route error's Sentry issue is fingerprinted by route pattern and cause, and `make
+  api-latency` prints a 4xx share beside the 5xx share.
 - **Caller-sent values are cut in bytes** (path 200, user agent 80, `CF-Worker` 40) and the
   method is from a fixed list; the approved text cut only the path and user agent, in
   characters.

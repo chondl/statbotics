@@ -90,8 +90,10 @@ When asked whether the system is running smoothly, read, from
 `docs/superpowers/rig/deploy`: the failure check (`make failure-check`) and
 `/info` (`make info`); Sentry's recent issues (`make sentry-recent MIN=1440`);
 the run lines (`make runs`, `make sentry-recent-logs MIN=1440`); the API
-latency lines (`make api-latency`: the API's latency table, slow-request and
-loop-stall lines); and the leading-indicator notes `run-slow`, `memory-high`,
+latency lines (`make api-latency`: the API's latency table with each family's
+4xx share, the client errors, which send nothing to Sentry, and 5xx share, the
+server errors, each of which is a Sentry issue per route pattern and cause;
+slow-request and loop-stall lines); and the leading-indicator notes `run-slow`, `memory-high`,
 `store-retrying` and `collection-backlog` (in `/info`'s failure record and in
 the run lines) and `api-slow` (in `/info`'s failure record, source `api`). Read too the
 data note `health-check-noted` (an event a health check names, such as one
