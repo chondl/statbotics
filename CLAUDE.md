@@ -95,30 +95,35 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 
 ### Checking that the mirror runs well
 
-When asked whether the system is running smoothly, read, from
-`docs/superpowers/rig/deploy`: the failure check (`make failure-check`) and
-`/info` (`make info`); Sentry's unresolved issues (`make sentry-open`), each of
-which is something wrong now: fix it, or resolve it in Sentry with a comment
-saying why (resolved in the release that fixed it, where one did), so the list
-is empty when the mirror is healthy, and name an owner for any left open
-([the issue hygiene design](docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md));
-the run lines (`make runs`, `make sentry-recent-logs MIN=1440`); the API
-latency lines (`make api-latency`: the API's latency table with each family's
-4xx share, the client errors, which send nothing to Sentry, and 5xx share, the
-server errors, each of which is a Sentry issue per route pattern and cause;
-slow-request and loop-stall lines); and the leading-indicator notes `run-slow`, `memory-high`,
-`store-retrying` and `collection-backlog` (in `/info`'s failure record and in
-the run lines) and `api-slow` (in `/info`'s failure record, source `api`). Read too the
-data note `health-check-noted` (an event a health check names, such as one
-some of whose TBA match times the season's order did not keep: the check
-`match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
-the count) and any `health-check-failed`, whose `HEALTH FAIL` line names the
-check (`match_order` among them). For
-each note that stands, find its cause and fix it, or propose the change needed
-before it becomes a failure. By the owner's decision the notes send no mail,
-so this check is how they are heard. A test (`backend/tests/test_documents.py`)
-keeps this paragraph naming the five leading-indicator notes, the data note,
-the check `match_order` and the commands.
+When asked whether the system is running smoothly, read these, all from
+`docs/superpowers/rig/deploy`:
+
+- the failure check (`make failure-check`) and `/info` (`make info`);
+- Sentry's unresolved issues (`make sentry-open`). Each is something wrong
+  now: fix it, or resolve it in Sentry with a comment saying why (in the
+  release that fixed it, where one did), so the list is empty when the mirror
+  is healthy; name an owner for any left open
+  ([the issue hygiene design](docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md));
+- the run lines (`make runs`, `make sentry-recent-logs MIN=1440`);
+- the API latency lines (`make api-latency`): each route family's latency, its
+  4xx share (client errors, which send nothing to Sentry) and its 5xx share
+  (server errors, each of which is a Sentry issue per route pattern and
+  cause), and the slow-request and loop-stall lines;
+- the leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
+  `collection-backlog` (in `/info`'s failure record and in the run lines) and
+  `api-slow` (in `/info`'s failure record, source `api`);
+- the data note `health-check-noted` (an event a health check names, such as
+  one some of whose TBA match times the season's order did not keep: the check
+  `match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
+  the count) and any `health-check-failed`, whose `HEALTH FAIL` line names the
+  check (`match_order` among them).
+
+For each note that stands, find its cause and fix it, or propose the change
+needed before it becomes a failure. By the owner's decision the notes send no
+mail, so this check is how they are heard. A test
+(`backend/tests/test_documents.py`) keeps this paragraph naming the five
+leading-indicator notes, the data note, the check `match_order` and the
+commands.
 
 ## Tenet: pages read only static files
 
