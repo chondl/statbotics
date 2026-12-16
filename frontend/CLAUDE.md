@@ -290,6 +290,28 @@ current-season team page's event files come with them (the second stage). A faul
 than a failed network read is reported once with `console.warn`. Design:
 [intent reads](../docs/superpowers/specs/2026-12-12-intent-reads-design.md).
 
+**Header links and the idle set.** Links to the header's pages (Home, Teams, Events,
+Matches, Records) get intent reads too, under the same bounds: `destinationOf` gives them
+header destinations, and `pageFiles` in `pageReads.ts` lists each one's first files by the
+functions its fetcher reads them with (`homeFile`, `seasonTeamsFile`, `seasonEventsFile`,
+`teamEventsFile` with `wantsTeamEvents`, `upcomingFile`, and for Records the current
+season's holders file from `recordsSource`, never the server). **The idle set**
+(`src/api/core/idleSet.ts`, installed by `_app.tsx` through `src/api/idleSet.ts`) is the
+named subset `idleSetPages` of those lists: the Events, Teams, Home and Records pages' first
+files of the current season, `team_to_events` only for a reader who follows a team, and the
+visit's lookup of the reader's place (kept in session storage, so the Events page has it).
+It starts once per visit (session storage `statbotics.idleSet.v1`), after the first page's
+content is drawn (`whenContentDrawn`, the page collector's signal, which runs every start
+asked for) and at an idle moment with no page read in flight (`whenQuiet` in
+`storage.tsx`), never under save-data or 2g (`savesData`, shared with intent reads). Each
+file goes through `headStart` (`store.ts`): nothing is requested for a file the page holds
+as current (memo or stored copy), otherwise `prefetchFile` loads its bytes without parsing
+or storing them, at the address the page's read then asks for (`reader.prefetch` uses the
+live copy or own address of a fixed-address file). A failed head start shows nothing: the
+page that needs the file reads it and shows the status line if that read fails. The page
+suite opens every context as a visit whose idle set already ran, except
+`tests/pages/idleSet.test.mjs` (`S.open({ idleSet: true })`).
+
 The current-season team page (`src/api/core/teamYear.ts`) reads its season part
 `team_years/{year}.part={start}` and then the event files its row's `event_keys` names, with
 `team/{n}` and the index read beside them; event files the held season part names are

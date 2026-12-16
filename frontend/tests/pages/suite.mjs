@@ -71,14 +71,21 @@ async function start() {
 // A phone: a narrow touch screen.
 export const PHONE = { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true };
 
+// The tab's mark that its visit had its idle set (src/api/idleSet.ts).
+const IDLE_SET_KEY = "statbotics.idleSet.v1";
+
 // A new browser context (an empty store, an empty HTTP cache) with one page. Requests to any
 // address other than the two fakes cannot leave the container (no name resolves) and are
-// recorded in `outside`. `context`: options of the browser context (PHONE).
-async function openPage({ data, site, browser }, { context: contextOptions } = {}) {
+// recorded in `outside`. `context`: options of the browser context (PHONE). `idleSet`: the
+// visit has its idle set still to come; by default it is a visit whose idle set already ran,
+// so a test's request lists hold the page's own reads (the idle set's own page test is
+// idleSet.test.mjs).
+async function openPage({ data, site, browser }, { context: contextOptions, idleSet = false } = {}) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     ...contextOptions,
   });
+  if (!idleSet) await context.addInitScript((key) => sessionStorage.setItem(key, "true"), IDLE_SET_KEY);
   const outside = [];
   let pageRequests = [];
   let drawnAt = null;
