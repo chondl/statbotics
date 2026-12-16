@@ -266,8 +266,12 @@ the phone menu, with 19 boards:
 | A board's file cannot be read | The status line the site already uses: "Could not load this page's data" |
 
 **Where the data comes from.** Every board in its default view, the All records view, and
-team, event and region boards narrowed by region read the record files: four for each
-season (one for the All records view and one per board group), and one more for All time. The match boards' file holds only what a row shows: about 15 KB for
+team, event and region boards narrowed by region read the record files: one for the All
+records view and one per board group for each season, and one for All time. The team boards
+have two files each: a small one holding the first 30 teams of every ranking, which a
+board reads when no region is chosen (32 KB for 2026, 7 KB for All time), and a full one
+holding every team, read only when a region is chosen (402 KB for 2026, 467 KB for All
+time). The match boards' file holds only what a row shows: about 15 KB for
 2026 by estimate, against the Noteworthy file's 166 KB. The Noteworthy file itself is not
 changed, so a page a reader loaded before the deploy keeps working; it is deleted 7 days after
 the deploy that removes the Noteworthy tab, when those pages have aged out.
@@ -301,7 +305,8 @@ known.
 **The Matches page stays, under the name "Matches".** It holds the Upcoming list alone:
 up to 20 matches about to be played across every event, each with its predicted scores,
 its favorite and its expected start, sorted soonest first or by the strength or closeness
-of the match. With one list left, the page has no tab row. When no match is scheduled, as
+of the match. With one list left, the page has no tab row, and no year menu, since the
+list only ever holds the current season's matches. When no match is scheduled, as
 from the end of one season to the start of the next, the page shows a small box in place
 of the list:
 
@@ -394,7 +399,7 @@ each finds the cause first, under the fallback rule.
 | 5.3 | Twelve events of 2027 have no coordinates, so they are never "nearest" on the home page: all six in Israel, three in Brazil, two in Guangzhou and one in Taipei | Each has coordinates |
 | 5.4 | The home page's card for a week with nothing listed says how many events that week has only before the season's first event | The line is there all season |
 | 5.5 | In match tables from 2025 on, a four-digit score overlaps the edge of its cell by about 4 pixels at widths near 800 pixels, and a playoff row with three five-digit team numbers touches its neighbour | Neither overlaps or touches at any width |
-| 5.6 | A team with no matches shows the tab row until its data arrives; then the row goes and the contents jump up | Nothing moves when the data arrives |
+| 5.6 | A team with no matches shows the tab row until its data arrives; then the row goes and the contents jump up | The team page always shows its tab row. A season with no matches has the Overview tab alone, and the Figures tab appears once there are matches, so nothing moves and no space is left blank |
 | 5.7 | The page of a listed team with no season yet (89 teams by the page-load report's count, not rechecked; most of them 2027 rookies) says "Team not found" | The page shows the team's number, name and home, and the line "Team 11234 has not played a match yet." |
 | 5.8 | On the home page a week's line of event types ("13 district, 9 regional, 1 district championship") can wrap to two lines | It stays on one line |
 
@@ -551,6 +556,8 @@ in the Records edge table, the Matches page's box and its "No matches fit these 
 | The list of each team's events | Written; read by no page; due to be deleted by the no-fallbacks work (its requirement F3.3) | Kept; read by the Events page for a reader who follows a team; F3.3 and its unit C15 are withdrawn |
 | The reader's place | Looked up on every home page load; never kept | Kept in the browser until the tab is closed |
 | Prepared files | No record files | The record files in [the details](2026-12-15-remaining-features-design-details.md#new-entities-and-identifiers) |
+| Team page's tab row | Hidden for a season with one tab, after being drawn while loading | Always shown |
+| The pipeline's own stored state | Read without naming a version; served as cacheable for an hour | Read by exact version and written as not cacheable, so the pipeline never resumes from an older copy |
 | Noteworthy file | Read by the Noteworthy tab | Read by no page, and deleted once pages from before the deploy have aged out |
 | Header and phone menu | No Records link | Records, between Matches and Misc |
 | Matches page | Upcoming and Noteworthy tabs | The Upcoming list alone, with no tab row, and a box describing the page when no match is scheduled; old Noteworthy addresses redirect to Records |

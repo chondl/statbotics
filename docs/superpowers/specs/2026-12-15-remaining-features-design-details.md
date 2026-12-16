@@ -359,9 +359,12 @@ or a season's epoch.
 |---|---|---|---|---|
 | Record holders of a season: the first row of every board | `records/{year}/holders` | the pipeline | the All records view | current season: as the season's events file; other seasons: settled |
 | Match boards of a season: nine boards, 30 rows each, only the fields a row shows | `records/{year}/matches` | the pipeline | match boards | the same |
-| Team boards of a season | `records/{year}/teams` | the pipeline | team boards | the same |
+| Team boards of a season, the first 30 of every ranking | `records/{year}/teams` | the pipeline | team boards with no region chosen | the same |
+| Team boards of a season, every team | `records/{year}/teams_full` | the pipeline | team boards with a region chosen | the same |
 | Event and region boards of a season | `records/{year}/regions` | the pipeline | event and region boards | the same |
-| Team boards across seasons (All time) | `records/all/teams` | the pipeline, from the seasons' team records | the three All time boards | as the current season's |
+| Team boards across seasons (All time), the first 30 of every ranking | `records/all/teams` | the pipeline, from the seasons' team records | the three All time boards with no region chosen | as the current season's |
+| Team boards across seasons, every team | `records/all/teams_full` | the same | the three All time boards with a region chosen | as the current season's |
+| Previous-season events not yet settled | field `trailing_windows` of the index, `{event key: [from_ms, until_ms]}`, empty once the previous season closes | the previous season's publish | the Events page | as the index |
 | A board's address | `/records/{board}`; `/records` is the All records view | the site | readers, shared links | n/a |
 | A board address's parameters | `year` (a number, or `all` for All time), `week`, `country`, `state`, `district`, `playoff`, `side` (`above`, `below`), `part` (`auto`, `teleop`, `endgame`, `rp_1` to `rp_3`) | the site | the Records page | n/a |
 | Coordinates of an event | fields `lat`, `lng` on each event of the current season's `events/{year}`, null when not known, named as the home listing names them | the pipeline, from the location tables | the Events page | as the file |
