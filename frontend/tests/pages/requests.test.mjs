@@ -8,6 +8,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 
 import { CONTENT_DRAWN_LIMIT_MS } from "../../src/api/core/contentDrawn.ts";
+import { STORE_SILENT_MS } from "../../src/api/core/store.ts";
 import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
 import {
   DATA_ORIGIN,
@@ -634,8 +635,10 @@ test("a second load whose browser store does not answer draws from the network, 
   // The blank second load (Tue 12-15 18:20 PT): a settled Teams list stored by the first
   // load, so the head script sends nothing and the page asks the store first. Another tab of
   // the site holds a write on the store, which therefore does not answer. What only a real
-  // browser shows: IndexedDB's own locking between two documents, and the page drawn (not
-  // left blank with no request) once the store wait has passed.
+  // browser shows: IndexedDB's own locking between two documents, the page drawn from the
+  // network once the store's head start has passed (not left blank with no request), and the
+  // store-silent report once the page's own time passes STORE_SILENT_MS (the test moves it;
+  // no real wait).
   S.data.use("A");
   const pg = await S.open();
   const path = "/teams?year=2024";
@@ -664,13 +667,20 @@ test("a second load whose browser store does not answer draws from the network, 
     );
     const mark = S.sentry.mark();
     report = S.sentry.received((e) => e.tags?.kind === "store-silent", LIMIT_MS + 15000, mark);
-    // load() waits for content drawn: without the store wait it timed out, nothing drawn.
+    // load() waits for content drawn: before the store had a bound it timed out, nothing drawn.
     const c = await pg.load(path, { how: "reload" });
     // Read through the index (the versioned file may come from the browser's own cache).
     assert.ok(listed(c.before).includes("manifest"), JSON.stringify(c.before));
     assert.ok((await pg.page.locator("table tbody tr").count()) > 0, "the table is drawn");
+    // The page's time is moved past STORE_SILENT_MS, then runs on.
+    const pageNow = await pg.page.evaluate(() => Date.now());
+    await pg.context.clock.pauseAt(pageNow + 500);
+    await pg.context.clock.runFor(STORE_SILENT_MS);
+    await pg.context.clock.resume();
     const { event } = await report;
     assert.equal(event.tags.subject, "team_years/2024.limit=100.metric=epa");
+    assert.equal(event.tags.outcome, "data");
+    assert.equal(event.tags.read, "page");
     assert.equal(event.level, "warning");
   } finally {
     if (holder) await holder.evaluate(() => (window.__letGo = true)).catch(() => {});

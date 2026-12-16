@@ -845,7 +845,7 @@ test("an intent read past a silent store is reported as one", async () => {
   assert.deepEqual(w.silent, [{ path: BBB, waitedMs: STORE_SILENT_MS, outcome: "data", read: "intent" }]);
 });
 
-test("store waits never add up: with a silent store the current-season team page asks the network after one head start", async () => {
+test("head starts never add up: with a silent store the current-season team page asks the network after one head start", async () => {
   const w = world({ faults: ["getNever"] });
   w.live.set(PART0, part0(["2027aaa", "2027bbb"]));
   w.live.set(AAA, aaa(1));

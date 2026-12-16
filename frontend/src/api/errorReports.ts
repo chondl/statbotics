@@ -610,8 +610,8 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     reportRecoveredRead(recovered: RecoveredRead): void {
       offer({ recovered, kind: "stale-index-recovered", page: pagePath() });
     },
-    // A read of the browser's store that did not answer within the store wait: kept until
-    // reports start, then sent under the same limits.
+    // A page read past a store silent for STORE_SILENT_MS: kept until reports start, then
+    // sent under the same limits.
     reportStoreSilent(silent: StoreSilent): void {
       offer({ silent, kind: "store-silent", page: pagePath() });
     },
@@ -658,8 +658,8 @@ export function reportRecoveredRead(recovered: RecoveredRead): void {
   collector().reportRecoveredRead(recovered);
 }
 
-// A read of the browser's store that did not answer within the store wait: kept until
-// reports start, then sent (the store calls it, wired in storage.tsx).
+// A page read past a store silent for STORE_SILENT_MS: kept until reports start, then sent
+// (the store calls it, wired in storage.tsx).
 export function reportStoreSilent(silent: StoreSilent): void {
   collector().reportStoreSilent(silent);
 }
