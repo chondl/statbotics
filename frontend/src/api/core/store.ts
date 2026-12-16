@@ -140,12 +140,16 @@ export type StoreDeps = {
 // look starts the network read at once: the store's head starts of a page never add up.
 //
 // The head start is set by the kind of file the path names, so it is known before the store
-// answers. Measured in Chromium with the production files (Wed 12-16 15:25 PT, disk-backed
-// profile, 36 reads of each file per CPU throttle):
-// - STORE_HEAD_START_MS for every file but the large kinds below: a stored record of at
-//   most 435 KB of JSON (teams/all, a season's event list, a season part, the top-100 file,
-//   the Records page's files but teams_full, the home files) answered within 17 ms under a
-//   4x CPU throttle.
+// answers. Measured in Chromium with the production files (disk-backed profile, 36 reads of
+// each file per CPU throttle) on a shared machine: Wed 12-16 07:25 PT, moderately loaded,
+// and the season parts over 435 KB at Wed 12-16 08:18 PT, quiet:
+// - STORE_HEAD_START_MS for every file but the large kinds below, the largest a season part
+//   of 651 KB of JSON. On the loaded machine the files timed, at most 435 KB (teams/all, a
+//   season's event list, the season part part=0, the top-100 file, the Records page's files
+//   but teams_full, the home files), answered within 17 ms under a 4x CPU throttle. The
+//   651 KB season part answered within 17.4 ms under 4x on the quiet machine, and a 690 KB
+//   event file within 18.1 ms there, which passed 20 ms on 4 of 36 reads on the loaded
+//   one: on a loaded machine the largest season parts may pass 20 ms too.
 export const STORE_HEAD_START_MS = 20;
 // - STORE_HEAD_START_LARGE_MS for an event file (0.7 MB of JSON typical, 1.3 MB for a
 //   championship division), Noteworthy (1 MB) and the Records page's teams_full (2.2 to

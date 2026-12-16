@@ -19,8 +19,8 @@ How the documents divide the work:
 - The steps taken, with their commands and result lines, are in the
   [build record](build-record.md).
 
-Production runs release `f7f6a16b6ab5` (live Wed 12-16 01:50 PT), the release of feedback
-round 3.
+Before the release of feedback round 4, production ran release `f7f6a16b6ab5` (live
+Wed 12-16 01:50 PT), the release of feedback round 3.
 
 ## Settled in feedback round 3
 
@@ -53,8 +53,9 @@ longer open. Each is set out in the report on round 3.
 
 The owner decided round 3's four choices on Wed 12-16; they are no longer open.
 
-- **Seasons 2009 to 2016, 2020, 2022 and 2023 are not republished.** Each stays as published until the daily sweep next republishes it, which happens when The
-  Blue Alliance changes something in that season
+- **Seasons 2009 to 2016, 2020, 2022 and 2023 are not republished.** Each stays as
+  published until the daily sweep next republishes it, which happens when The Blue Alliance
+  changes something in that season
   ([the choice as it was set out](feedback-3-report.md#whether-to-republish-2009-to-2016-2020-2022-and-2023)).
 - **The schedule templates stay on GitHub, and the tenet names the read.** The event page's
   Simulation and SOS tabs read Cheesy Arena's match schedule templates from
@@ -65,20 +66,26 @@ The owner decided round 3's four choices on Wed 12-16; they are no longer open.
   [root CLAUDE.md](../../../../CLAUDE.md#tenet-pages-read-only-static-files) names the read
   among the tenet's exceptions, and a frontend guard keeps it to the tabs' worker
   (`frontend/src/pagesContent/event/[event_id]/worker.ts`).
-- **Sentry's inbound filters for missing chunks and hydration errors are off** in the pages
-  project, since Wed 12-16 07:12 PT, and `make sentry-setup` keeps them off and reports either
-  one found on. The hydration filter had dropped 13 events, real faults of three blog pages,
-  which are now fixed; the missing-chunk filter had dropped none. Old builds' files stay
-  served: every ship uploads every retained build's `_next/static/` files beside its own, and
-  a build is retained until 7 days after its successor shipped. The ship check asks every file
-  of every retained build. A lazily loaded part or worker whose code is not served shows "Could
-  not load this part of the page. Reload the page to load it again." and is reported
+- **Sentry's missing-chunk filter (`chunk-load-error`) and hydration filter are off** in the
+  pages project, since Wed 12-16 07:12 PT, and `make sentry-setup` keeps them off and
+  reports either one found on. The hydration filter had dropped 13 events, real faults of
+  three blog pages, which are now fixed; the missing-chunk filter had dropped none. Old
+  builds' files stay served: every ship uploads every retained build's `_next/static/`
+  files beside its own, and a build is retained until 7 days after its successor shipped
+  (the carry period). The ship check asks every file of every retained build. A lazily
+  loaded part or worker whose code is not served shows "Could not load this part of the
+  page. Reload the page to load it again." and is reported
   ([DEPLOY.md §10, "The carry period"](../../rig/deploy/DEPLOY.md#10-static-site)).
-- **The store race's head start goes by the kind of file**: 20 ms for most files (all at most
-  435 KB of JSON), 100 ms for an event file, Noteworthy and the Records page's `teams_full`
-  files, and 150 ms for the season list `team_years/{year}` (3.2 to 3.8 MB of JSON). Measured
-  on the production files in a desktop browser with its processor throttled 4x, no read
-  outlasted its kind's head start; at 6x every kind outlasts it on a share of reads (a quarter
+- **The store race's head start goes by the kind of file**: 20 ms for most files (at most
+  651 KB of JSON, the largest season part), 100 ms for an event file, Noteworthy and the
+  Records page's `teams_full` files, and 150 ms for the season list `team_years/{year}` (3.2
+  to 3.8 MB of JSON). Measured on the production files in a desktop browser with its
+  processor throttled 4x, on a moderately loaded machine, no read outlasted its kind's head
+  start: the 20 ms files timed there were at most 435 KB and answered within 17 ms. The
+  season parts over 435 KB (up to 651 KB) were timed only on a quiet machine, within
+  17.4 ms, where an event file of similar size that passed 20 ms under load also stayed
+  under it; under load the largest parts may pass 20 ms. On a busy machine reads outlasted
+  their head start at 4x too. At 6x every kind outlasts it on a share of reads (a quarter
   to a third of the reads of the 300 to 450 KB files pass 20 ms), and each such read also
   downloads the file. Storing the large files compressed was measured and not built: it made
   the visitor wait 2 to 3 times as long for the parsed data, to save about 0.5 MB of disk per
@@ -89,7 +96,7 @@ The owner decided round 3's four choices on Wed 12-16; they are no longer open.
 - [Four degradations still undecided](undecided-degradations.md); each behaves as before this
   work.
 - [Nothing protects an old tab from a prepared file whose shape changes](#an-old-tab-and-a-prepared-file-whose-shape-changes).
-- [A tab older than the 7-day period raises issues at Sentry](#a-tab-older-than-the-7-day-period).
+- [A tab older than the carry period raises issues at Sentry](#a-tab-older-than-the-carry-period).
 
 Three server changes are not open but deferred by the owner to a later session:
 [Deferred by the owner](feedback-report.md#deferred-by-the-owner). One of them, loading the
@@ -125,6 +132,18 @@ instance (below).
 - **Two API answers are left as they are**: a plural query for a season with no tables
   (`/v3/team_years?year=2021`) answers 200 with an empty list, and the Upcoming route's
   default metric `predicted_time` orders nothing.
+- **A simulation worker whose read from GitHub fails waits for ever, unreported.** The event
+  page's worker (`frontend/src/pagesContent/event/[event_id]/worker.ts`) runs its
+  simulation and strength-of-schedule work without catching a failure, so a failed read of
+  Cheesy Arena's schedule templates is an unhandled rejection inside the worker. It fires no
+  `error` event on the worker, so the Simulation or SOS tab neither shows its status line
+  nor reports; only a worker script that does not load, or throws at once, is reported. As
+  before this release.
+- **A request for a missing build file is answered 404 with a year's immutable keeping.**
+  `HEAD /_next/static/chunks/<absent>.js` at the site answers 404 with
+  `cache-control: public, max-age=31536000, immutable` (seen Wed 12-16 08:25 PT), so a
+  browser may keep the 404 for a year. A build file's name never comes back, so no visitor
+  is harmed by it as built; it comes from the site's header rule.
 - **The store race is measured in a desktop browser with its processor throttled.** A real
   phone's storage may be slower; the store-silent count in Sentry is the field measure.
 - **The API latency lines on an idle instance are not yet seen in production.** Cloud Run
@@ -170,7 +189,7 @@ addresses are safe at any age:
 
 What does not protect it is the shape of the data.
 
-**What the code does today.** No build checks a data format. The index type has `schema?`,
+**What the code does as built.** No build checks a data format. The index type has `schema?`,
 but nothing reads it. Fixed-address files and live copies are overwritten in place, and new
 versioned files take the newer pipeline's shape. If a newer pipeline renames, removes or
 redefines a field, an old tab's code misreads it for up to the carry period (7 days after its
@@ -182,28 +201,28 @@ tab and a new tab of one browser that share a `v7_` stored copy. Nothing is buil
 - **(a) Fields are only added.** A rule that a prepared file changes only by adding fields;
   a field is removed or renamed only after the carry period has passed since the last build
   that reads it. A test over the declared list's shapes backs it. This needs shape snapshots,
-  which the declared list does not hold today. A visitor sees nothing.
+  which the declared list does not hold as built. A visitor sees nothing.
 - **(b) A format number in the index.** The index's `schema` carries a number each build
   knows; a tab whose build expects an older number reloads into the newest build and sends a
   log line. A visitor with an old tab sees it reload once. The reload is a degradation, so
   it is the owner's call.
-- **(c) Keep today's state.** A visitor with an old tab may see an error or a wrong drawing
+- **(c) Keep the code as built.** A visitor with an old tab may see an error or a wrong drawing
   after a change of shape, until they reload.
 
 **Recommendation.** (a).
 
 **Not known.** How often the pipeline changed a file's shape in past rounds.
 
-## A tab older than the 7-day period
+## A tab older than the carry period
 
 **What it is.** A tab left open longer than the carry period finds its build's files gone
-(the period: a build is retained until 7 days after its successor shipped).
+(the carry period: a build is retained until 7 days after its successor shipped).
 
-**What the code does today.** A move to a page whose code the tab has not loaded reloads the
-tab into the newest build (Next's own behaviour, not reported). A lazily loaded part or
+**What the code does as built.** A move to a page whose code the tab has not loaded reloads
+the tab into the newest build (Next's own behaviour, not reported). A lazily loaded part or
 worker shows "Could not load this part of the page. Reload the page to load it again." and
-sends a `caught-error` to Sentry, one issue per cause by Sentry's grouping of
-`ChunkLoadError`. Under the
+sends a `caught-error` report to Sentry; how Sentry groups a `ChunkLoadError` across chunks
+and builds is not yet seen. Under the
 [issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md) an issue is
 something wrong now, which a tab more than 7 days old is not, so such an issue is noise.
 
@@ -212,8 +231,8 @@ something wrong now, which a tab more than 7 days old is not, so such an issue i
 - **(a) Resolve such an issue with a comment** when it comes. Nothing changes in the code; a
   person or agent spends a step on each.
 - **(b) The build's time as a seventh build setting.** A missing part in a build older than
-  the period then sends a log line instead of an issue, and still shows the status line. A
-  visitor sees the same as today.
+  the carry period then sends a log line instead of an issue, and still shows the status
+  line. A visitor sees the same as with the code as built.
 - **(c) Reload the page automatically** on a missing part. A visitor's old tab reloads into
   the newest build and loses its in-page state. It is a degradation.
 

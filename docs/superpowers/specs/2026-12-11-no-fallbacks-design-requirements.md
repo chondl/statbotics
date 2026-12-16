@@ -562,8 +562,8 @@ requirements below are shaped by that.
   with F13.5's values; the cron monitor with the location workflow's schedule; and mail to
   the owner on a new issue and on either monitor; Sentry's spike protection switched on for
   both projects; and Sentry's filters for web crawlers, browser extensions and old browsers
-  switched on for the pages project, and its filters for a script file that could not load
-  and for React's hydration errors switched off there (owner, Wed 2026-12-16; why, in
+  switched on for the pages project, and its missing-chunk filter (`chunk-load-error`) and
+  hydration filter (`react-hydration-errors`) switched off there (owner, Wed 2026-12-16; why, in
   [the issue hygiene design](2026-12-16-sentry-issue-hygiene-design.md)). The command prints
   what it found and what
   it changed, and fails naming anything Sentry's interface would not let it set, which the
@@ -827,11 +827,18 @@ and each is kept and tested where it happens:
     answers: 150 ms for the season list `team_years/{year}` (3.2 to 3.8 MB of JSON;
     `STORE_HEAD_START_SEASON_LIST_MS`), 100 ms for an event file (0.7 MB typical, 1.3 MB at
     most), Noteworthy (1 MB) and the Records page's `teams_full` (2.2 to 3 MB;
-    `STORE_HEAD_START_LARGE_MS`), and 20 ms for every other file (at most 435 KB;
-    `STORE_HEAD_START_MS`). Each covers a healthy store's read of its kind, measured in
-    Chromium with the production files (cold and warm, unthrottled and under a 4x CPU
-    throttle, Wed 2026-12-16): every other file within 17 ms, the large kinds within 74 ms,
-    the season list within 114 ms. So a normal return visit sends no request a stored copy
+    `STORE_HEAD_START_LARGE_MS`), and 20 ms for every other file (at most 651 KB, the
+    largest season part; `STORE_HEAD_START_MS`). Each is set to cover a healthy store's
+    read of its kind, measured in Chromium with the production files (cold and warm, on a
+    shared machine, Wed 2026-12-16). Under a 4x CPU throttle with the machine moderately
+    loaded: the other files timed (at most 435 KB) within 17 ms, the large kinds within
+    74 ms, the season list within 114 ms. The season parts over 435 KB were timed later with
+    the machine quiet: the 651 KB part within 17.4 ms under 4x, where a 690 KB event file
+    that passed 20 ms on 4 of 36 reads under load stayed within 18.1 ms, so under load the
+    largest parts may pass 20 ms. Unthrottled, every read stayed within its head start but
+    one in 36 of each of two small files (`teams/all`, which reached 24.9 ms, and
+    `events/2026`). On a busy machine reads outlasted their head start under 4x too (the
+    season list up to 348 ms). So a normal return visit sends no request a stored copy
     answers, and a store that never answers costs a page one head start.
   - The race changes when the network read starts, never which copy is current: a stored copy
     is drawn only when the fresh-or-settled rule takes it as current, whenever it arrives. A

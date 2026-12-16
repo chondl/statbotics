@@ -92,18 +92,18 @@ that still stands.
 - **Legacy browsers.** Sentry's legacy-browser filter stays on; it acts only where Sentry
   knows the browser.
 
-Sentry's filters for a script file that could not load (`chunk-load-error`) and for React's
-hydration errors (`react-hydration-errors`) stay off in the pages project; `make
+Sentry's missing-chunk filter (`chunk-load-error`) and hydration filter
+(`react-hydration-errors`) stay off in the pages project; `make
 sentry-setup` sets them off and reports either found on (Sentry starts both on in a new
 project). Neither comes from outside the mirror. A script file a page cannot load is one the
 deploy should still serve: each ship carries every retained build's files for 7 days after
 the build stopped being the newest ([DEPLOY.md, "The carry period"](../rig/deploy/DEPLOY.md#10-static-site)),
 and the ship check asks each of them. A hydration error means the page as exported and the
 page as first drawn in the browser disagree, a fault of that page; the page suite fails on
-one at every address it loads. So each is a real fault, reported as an issue grouped by its
-cause: a part of a page whose code did not load, or a simulation worker that did not start,
-shows its status line and sends a caught error; a hydration error arrives as React throws
-it.
+one at every address it loads. So each is a real fault, reported as an issue: a part of a page
+whose code did not load, or a simulation worker that did not start, shows its status line
+and sends a caught error; a hydration error arrives as React throws it. How Sentry groups a
+`ChunkLoadError` across chunks and builds is not yet seen.
 
 A report from outside the mirror that still arrives is resolved with a comment saying
 whose it is.

@@ -929,7 +929,7 @@ a list or any build file. The destination of `archive-copy` needs no
 
 **The carry period.** A shipped build is retained until 7 days after the next
 shipped build (`KEEP_S` in [site_static.py](site_static.py), the one setting of
-the period); the latest shipped build is always retained. A build staged but
+the carry period); the latest shipped build is always retained. A build staged but
 never marked shipped is retained until 7 days after the first build after it
 shipped: it may have gone live with only its `shipped` step failing. After a
 `shipped` failure, `make ship` again is safe. So a tab opened on any build keeps
@@ -943,18 +943,19 @@ retained build lists them, so no file a retained build names is ever dropped.
 in 6 s on Wed 12-16) and fails naming each file not served 200 with its kind's
 `Content-Type` and the year's immutable `Cache-Control`.
 `test_site_static.py` (`OldTabs`) plays forty ships over three weeks and fails
-when an upload lacks a file of a build live within the period.
+when an upload lacks a file of a build live within the carry period.
 
-**What a tab older than the period meets.** Its build's files are gone, and what
+**What a tab older than the carry period meets.** Its build's files are gone, and what
 it does depends on the request (seen Wed 12-16 against a test export with the
 build's files removed): a move to a page whose code it has not loaded makes
 Next's router load the new address as a new document, so the tab reloads into
 the newest build (the links in view were prefetched and move as before); a
 lazily loaded tab or chart shows "Could not load this part of the page. Reload
-the page to load it again." and reports the error (a `caught-error`, one Sentry
-issue for the cause); a simulation worker that does not start shows the same
-line and reports `Simulation worker failed: …` (or `SOS worker failed: …`); a
-font falls back to the browser's own.
+the page to load it again." and reports the error (a `caught-error`; how Sentry
+groups a `ChunkLoadError` across chunks and builds is not yet seen); a
+simulation worker that does not start shows the same line and reports
+`Simulation worker failed: …` (or `SOS worker failed: …`); a font falls back to
+the browser's own.
 
 **Cloudflare's limits.** A Worker version holds at most 20,000 files on the
 free plan (100,000 paid), each at most 25 MiB; there is no limit on their total

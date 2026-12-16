@@ -126,9 +126,12 @@ class CarriedFiles(unittest.TestCase):
             "/_next/static/css/old.css of build(s) old: Content-Type 'text/html' (want text/css)"])
 
     def test_no_list_no_files(self):
+        # An empty list asks nothing, and the ship log says that nothing was checked.
         read, asked = carried_site()
-        self.assertEqual(sc.carried_problems(read, SITE, [], say=lambda s: None), [])
+        out = []
+        self.assertEqual(sc.carried_problems(read, SITE, [], say=out.append), [])
         self.assertEqual(asked, [])
+        self.assertEqual(out, ["carried: 0 files of 0 builds (the archive lists none)"])
 
 
 DATA = "https://data.test"

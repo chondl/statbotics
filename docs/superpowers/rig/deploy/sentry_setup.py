@@ -78,8 +78,8 @@ USER_AGENT = "statbotics-rig/sentry-setup"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 PAGES_FILTERS = ("web-crawlers", "browser-extensions", "legacy-browsers")
-# Sentry's filters for a script file that could not load and for React's hydration errors
-# start on in a new javascript project, and are project options, not entries of filters/.
+# Sentry's missing-chunk filter and hydration filter (React's hydration errors) start on
+# in a new javascript project, and are project options, not entries of filters/.
 # Both stay off in the pages project: each such report is a fault of a page (the issue
 # hygiene design, "Reports from outside the mirror").
 PAGES_OFF_OPTIONS = ("filters:chunk-load-error", "filters:react-hydration-errors")

@@ -303,8 +303,10 @@ The order of one read:
    `STORE_HEAD_START_SEASON_LIST_MS`, 150 ms, for the season list `team_years/{year}`;
    `STORE_HEAD_START_LARGE_MS`, 100 ms, for an event file, Noteworthy and the Records page's
    `teams_full`; `STORE_HEAD_START_MS`, 20 ms, for every other file; measured with the
-   production files, a healthy store answers each kind within its head start unthrottled and
-   under a 4x CPU throttle), the network read starts too and the first usable answer wins; a stored copy is drawn only when the
+   production files under a 4x CPU throttle on a moderately loaded machine, a healthy store
+   answered each kind within its head start, the season parts over 435 KB (up to 651 KB)
+   timed only on a quiet one; unthrottled, all but one read in 36 of two small files, on a
+   shared machine; figures in requirements F15.3), the network read starts too and the first usable answer wins; a stored copy is drawn only when the
    fresh-or-settled rule takes it as current, and the page draws once. While one look at the
    store is past its head start unanswered, a new look starts the network at once, so the
    head starts of a page never add up. A failed network read waits for the store until

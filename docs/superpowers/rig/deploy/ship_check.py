@@ -289,6 +289,7 @@ def carried_problems(read, site, builds, say=print, workers=CARRIED_WORKERS):
         for p in b["files"]:
             owners.setdefault(p, []).append(b["build_id"])
     if not owners:
+        say(f"carried: 0 files of {len(builds)} builds (the archive lists none)")
         return []
 
     def ask(path):
@@ -480,7 +481,7 @@ def run(a, clock=time.monotonic, sleep=time.sleep, transport=http_reads.urlopen_
     for p in hosting_problems(as_text(read), a.site):
         failures.append(p)
         print(f"FAIL  hosting  {p}")
-    for p in carried_problems(read, a.site, builds):
+    for p in carried_problems(read, a.site, builds) if a.archive else []:
         failures.append(p)
         print(f"FAIL  carried  {p}")
 
