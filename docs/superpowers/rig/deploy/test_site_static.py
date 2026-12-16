@@ -616,8 +616,12 @@ class R2ListRead(unittest.TestCase):
         self.model.buckets["statbotics-private"]["site-builds/builds.json"] = (data, "application/json")
 
     def refused(self, archive=None):
+        archive = archive or r2_archive(self.model)
+        self.waits = []
+        archive.r2.sleep = self.waits.append  # r2_api's waits between tries, not real
+        archive.r2.say = self.waits.append
         with self.assertRaises(SystemExit) as cm:
-            (archive or r2_archive(self.model)).read_builds()
+            archive.read_builds()
         return str(cm.exception)
 
     def test_a_stored_empty_list_is_read_as_no_builds(self):
@@ -651,6 +655,10 @@ class R2ListRead(unittest.TestCase):
         msg = self.refused()
         self.assertIn("HTTP 503", msg)
         self.assertIn("fault at Cloudflare", msg)
+        # Tried again before it is judged: a passing fault does not stop the ship.
+        self.assertEqual([w for w in self.waits if isinstance(w, str)],
+                         [f"r2_api: GET answered 503; try {n} of {r2_api.TRIES}" for n in range(2, r2_api.TRIES + 1)])
+        self.assertEqual(len(self.model.requests), r2_api.TRIES)
 
     def test_a_network_fault_says_cloudflare_could_not_be_reached(self):
         def unreachable(req, timeout=None):

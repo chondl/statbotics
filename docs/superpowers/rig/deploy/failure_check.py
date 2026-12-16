@@ -92,6 +92,11 @@ def check(url, since, opener, timeout_s, wait):
         print(f"failing: no answer from the failure check after {TRIES} tries")
         print("failure-check: 1 failing", flush=True)
         sys.exit(1)
+    if not (isinstance(answer, dict) and isinstance(answer.get("failing"), list)
+            and isinstance(answer.get("standing"), list)):
+        print(f"failing: the failure check answered something other than its report: {str(answer)[:200]}")
+        print("failure-check: 1 failing", flush=True)
+        sys.exit(1)
     failing, standing = answer["failing"], answer["standing"]
     for it in failing:
         print(_line("failing", it))

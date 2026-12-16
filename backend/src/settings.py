@@ -72,6 +72,7 @@ ROLL_TUNABLES: Tuple[str, ...] = (
     "API_STALL_S",
     "API_LINES_PER_DAY",
     "API_STALLS_PER_DAY",
+    "RUN_PROGRESS_LINES_PER_DAY",
 )
 
 LOCAL_DEFAULTS: Dict[str, str] = {

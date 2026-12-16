@@ -80,6 +80,13 @@ class TheCheck(Base):
         self.assertEqual(self.log[0][2]["user-agent"], fc.USER_AGENT)
         self.assertTrue(fc.USER_AGENT.startswith("statbotics-rig/"))
 
+    def test_an_answer_that_is_not_the_report_is_failing_and_named_not_a_traceback(self):
+        self.mirror.failures = (200, {"detail": "Not Found"})
+        rc, lines = self.run_check("--url", URL)
+        self.assertEqual(rc, 1)
+        self.assertIn("answered something other than its report", lines[0])
+        self.assertEqual(lines[-1], "failure-check: 1 failing")
+
     def test_a_pause_window_is_printed(self):
         self.mirror.failures = (200, {"ok": True, "failing": [], "standing": [], "paused_until": "2026-12-16T09:00:00Z"})
         rc, lines = self.run_check("--url", URL)
