@@ -469,6 +469,22 @@ test("prefetch fetches the resolved bytes and parses nothing", async () => {
   assert.deepEqual(w.foreign, []);
 });
 
+test("a file read at a fixed address is prefetched there, the URL the page's read asks for, without the index", async () => {
+  const w = fakeWorld();
+  await w.reader.prefetch(`team_years/${CURR}.limit=100.metric=epa`);
+  await w.reader.prefetch("home/listing");
+  await w.reader.prefetch("records/2019/holders");
+  assert.deepEqual(
+    w.calls.map((c) => [c.key, c.init]),
+    [
+      [`live/team_years/${CURR}.limit=100.metric=epa.bin`, undefined],
+      ["home/listing.bin", undefined],
+      ["records/2019/holders.bin", undefined],
+    ]
+  );
+  assert.equal(w.inflated.length, 0, "nothing inflated");
+});
+
 test("a prefetch that fails on the network resolves, and the later read asks again", async () => {
   const w = fakeWorld();
   const file = `${w.manifest.blobs["team_years/2027"]}.bin`;

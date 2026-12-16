@@ -8,6 +8,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { startErrorReports } from "../api/errorReports";
+import { installIdleSet } from "../api/idleSet";
 import { installIntentReads } from "../api/intentReads";
 import { whenContentDrawn } from "../components/ContentDrawn";
 import { RELEASE_COMMIT } from "../constants";
@@ -17,6 +18,9 @@ import "../styles/globals.css";
 export default function RootLayout({ Component, pageProps }: AppProps) {
   // Intent reads: a link the visitor is about to follow starts its page's first reads.
   useEffect(() => installIntentReads(), []);
+  // The idle set: once the first page's content is drawn and the browser is idle, the
+  // header pages' first files (src/api/core/idleSet.ts).
+  useEffect(() => installIdleSet(), []);
 
   // The page collector starts once the content is drawn (requirements F13.6): after the
   // window's load event, once the part of the page that shows its content has been drawn

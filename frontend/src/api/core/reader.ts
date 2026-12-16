@@ -7,6 +7,8 @@ import type { Fetched } from "./fetched";
 import type { ManifestJson, ResolveDeps, Resolved, TeamPart } from "./resolve";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { liveKey } from "./resolve.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { addressFor } from "./paths.ts";
 
 export const INDEX_KEY = "manifest";
 export const INDEX_TTL_MS = 60 * 1000;
@@ -240,13 +242,16 @@ export function makeReader(deps: ReaderDeps): Reader {
       // index, its prefetch resolves with the browser's own copy of the index (no request
       // when the browser holds one): a prefetch alone never asks the data address for the
       // index. A stale copy costs at most a prefetch the later read does not use.
+      // A file the page reads at a fixed address (its live copy or its own address) is
+      // prefetched there, the URL the page's read then asks for, never through the index.
+      const fixed = addressFor(path, deps.currYear, deps.now(), null) === "fixed";
       const y = deps.yearFromPath(path);
       const past = y !== null && y < deps.currYear - 1;
       const cached =
-        past && !indexHeld()
+        past && !fixed && !indexHeld()
           ? getAnswer<ManifestJson>(`${deps.bucketUrl}/${INDEX_KEY}.bin`, false)
           : undefined;
-      const url = await resolveUrl(path, cached);
+      const url = fixed ? `${deps.bucketUrl}/${liveKey(path)}.bin` : await resolveUrl(path, cached);
       if (!url) return;
       try {
         // Reading the body puts the bytes in the browser's cache; they are not inflated.

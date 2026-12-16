@@ -89,3 +89,17 @@ test("a mark whose frames are pending when the bound passes still starts once", 
   w.frame();
   assert.deepEqual(ran, ["collector"]);
 });
+
+test("two starts asked for (the page collector and the idle set) each run once, after the paint", () => {
+  const w = world();
+  const ran = [];
+  w.gate.whenDrawn(() => ran.push("collector"));
+  w.gate.whenDrawn(() => ran.push("idle set"));
+  w.gate.mark();
+  w.frame();
+  assert.deepEqual(ran, []);
+  w.frame();
+  assert.deepEqual(ran, ["collector", "idle set"]);
+  w.advance(CONTENT_DRAWN_LIMIT_MS);
+  assert.deepEqual(ran, ["collector", "idle set"]);
+});

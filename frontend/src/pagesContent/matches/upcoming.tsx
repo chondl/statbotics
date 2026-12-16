@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import { Fetched } from "../../api/core/fetched";
+import { UPCOMING_FIRST_SORT } from "../../api/core/pageReads";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
 import { UpcomingSort, getUpcomingMatches } from "../../api/matches";
 import { getFilteredUpcomingMatches } from "../../api/serverExceptions";
@@ -85,7 +86,7 @@ const defaultFilters = {
   vbar: "", // draws vertical bar
   playoff: "",
   filterMatches: "",
-  sortMatches: "predicted_time",
+  sortMatches: UPCOMING_FIRST_SORT,
   refresh: 0,
 };
 

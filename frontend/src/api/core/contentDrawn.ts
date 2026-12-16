@@ -18,12 +18,19 @@ export function makeContentDrawn(deps: {
 }) {
   let marked = false;
   let painted = false;
-  let waiting: (() => void) | null = null;
+  // Every start asked for and not yet run (the page collector, the idle set), each once.
+  let waiting: (() => void)[] = [];
+
+  function runOne(fn: () => void) {
+    if (!waiting.includes(fn)) return;
+    waiting = waiting.filter((w) => w !== fn);
+    fn();
+  }
 
   function run() {
-    const fn = waiting;
-    waiting = null;
-    if (fn) fn();
+    const due = waiting;
+    waiting = [];
+    due.forEach((fn) => fn());
   }
 
   return {
@@ -44,8 +51,9 @@ export function makeContentDrawn(deps: {
         fn();
         return;
       }
-      waiting = fn;
-      deps.timer(run, CONTENT_DRAWN_LIMIT_MS);
+      const once = () => fn();
+      waiting.push(once);
+      deps.timer(() => runOne(once), CONTENT_DRAWN_LIMIT_MS);
     },
   };
 }

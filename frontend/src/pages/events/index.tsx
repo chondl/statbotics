@@ -6,6 +6,7 @@ import { useRouter } from "next/router";
 
 import { Fetched } from "../../api/core/fetched";
 import { ByKey, resultAt, withResult } from "../../api/core/keyed";
+import { wantsTeamEvents } from "../../api/core/pageReads";
 import { TeamEventsFile } from "../../api/core/teamEvents";
 import { reportStatusLine } from "../../api/errorReports";
 import { isLiveYearAt } from "../../api/core/freshness";
@@ -99,10 +100,10 @@ const InnerPage = () => {
   // load and never again when the place arrives later; a filter change re-applies the same
   // inputs.
   const { follow, ready: followReady } = useFollow();
-  const wantsTeamEvents = followReady && follow.teams.length > 0 && year === CURR_YEAR;
+  const readsTeamEvents = followReady && wantsTeamEvents(year, CURR_YEAR, follow.teams.length > 0);
   const [teamEvents, setTeamEvents] = useState<Fetched<TeamEventsFile> | null>(null);
   useEffect(() => {
-    if (!wantsTeamEvents) return;
+    if (!readsTeamEvents) return;
     let alive = true;
     getTeamEvents().then((result) => {
       if (!alive) return;
@@ -114,7 +115,7 @@ const InnerPage = () => {
     return () => {
       alive = false;
     };
-  }, [wantsTeamEvents]);
+  }, [readsTeamEvents]);
 
   // The reader's place: kept earlier in the visit, or looked up now (the first page of a
   // visit); used only if known when the page orders. The first draw never waits for it.

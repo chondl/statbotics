@@ -414,6 +414,25 @@ export function makeStore(deps: StoreDeps) {
     return deps.reader.prefetch(path).catch(() => undefined);
   }
 
+  // Whether the page holds the file as current: a memo entry it would use (or one in
+  // flight), or a stored copy it would draw at once with no request.
+  async function holdsCurrent<T>(path: string, freshness: Freshness<T>): Promise<boolean> {
+    const hit = memo.get(path);
+    if (hit && memoValid(hit, freshness)) return true;
+    const rec = await getRecord<T>(path);
+    if (!rec || windowsOf(freshness, rec.data) === LACKS_WINDOWS) return false;
+    const t = deps.now();
+    return t < currentUntil(heldWindows(freshness, rec.data), rec.checkedAt, t);
+  }
+
+  // A head start (the idle set): the file's bytes into the browser's cache by the byte-only
+  // path, unless the page holds it as current. Nothing is parsed or stored: the page that
+  // needs the file reads it by readFreshOrSettled with its own freshness.
+  async function headStart<T>(path: string, freshness: Freshness<T>): Promise<void> {
+    if (await holdsCurrent(path, freshness)) return;
+    return prefetchFile(path);
+  }
+
   // Writes the hint of a file the page already holds in memory again, judged by windows
   // the page has learned since it read the file (team/{n} by its season part, which can
   // arrive after it). The record is not touched.
@@ -433,7 +452,7 @@ export function makeStore(deps: StoreDeps) {
     return (await network<T>(path, null)).result;
   }
 
-  return { readFreshOrSettled, peekStored, prefetchFile, rehint, readNow };
+  return { readFreshOrSettled, peekStored, prefetchFile, headStart, rehint, readNow };
 }
 
 export type Store = ReturnType<typeof makeStore>;

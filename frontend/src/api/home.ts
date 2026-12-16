@@ -6,7 +6,7 @@ import { parseTraceColo, visitorPlaceFrom } from "../home/trace";
 import { HomeListing, HomeLive } from "../types/home";
 import { sessionStorageOrNull } from "../utils/safeStorage";
 import { Fetched } from "./core/fetched";
-import { OWN_WINDOWS } from "./core/store";
+import { homeFile, homePaths, readFile } from "./core/pageReads";
 import { readFixed, readFreshOrSettled } from "./storage";
 
 export { parseTraceColo };
@@ -19,17 +19,17 @@ const firstReadDone = new Set<string>();
 function readHomeFile<T>(path: string): Promise<Fetched<T>> {
   if (firstReadDone.has(path)) return readFixed<T>(path, { revalidate: true });
   firstReadDone.add(path);
-  return readFreshOrSettled<T>(path, OWN_WINDOWS);
+  return readFile<T>(homeFile(path), readFreshOrSettled);
 }
 
 export function getHomeListing(): Promise<Fetched<HomeListing>> {
-  return readHomeFile<HomeListing>("home/listing");
+  return readHomeFile<HomeListing>(homePaths.listing);
 }
 
 export function getHomeLive(): Promise<
   Fetched<HomeLive> & { visitor?: { lat: number; lng: number } | null }
 > {
-  return readHomeFile<HomeLive>("home/live");
+  return readHomeFile<HomeLive>(homePaths.live);
 }
 
 // The visitor's place (visitorPlaceFrom in home/trace.ts), read from the site's own
