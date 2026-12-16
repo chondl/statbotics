@@ -193,6 +193,29 @@ def test_a_division_whose_times_all_fall_after_einstein_fails_the_check(monkeypa
     assert r.count >= 1 and all(e.startswith("2024new_") for e in r.examples)
 
 
+def test_which_events_a_team_must_finish_first():
+    """Divisions before Einstein and district championship divisions before
+    their finals (in-season, same last day); any event before one that starts
+    after it ends; not two off-season events on one day, where TBA lists 5125
+    at both 2025mogw and 2025witw on 10-11."""
+    from src.types.enums import EventType
+
+    def ev(key, start, end, t):
+        e = event(key, start, end)
+        e.type = t
+        return e
+
+    division = ev("2024new", "2024-04-17", "2024-04-20", EventType.CHAMPS_DIV)
+    einstein = ev("2024cmptx", "2024-04-20", "2024-04-20", EventType.EINSTEIN)
+    assert inv._comes_before(division, einstein) and not inv._comes_before(einstein, division)
+    mogw = ev("2025mogw", "2025-10-10", "2025-10-11", EventType.OFFSEASON)
+    witw = ev("2025witw", "2025-10-11", "2025-10-11", EventType.OFFSEASON)
+    assert not inv._comes_before(mogw, witw) and not inv._comes_before(witw, mogw)
+    week1 = ev("2025abc", "2025-03-01", "2025-03-02", EventType.REGIONAL)
+    week2 = ev("2025def", "2025-03-08", "2025-03-09", EventType.REGIONAL)
+    assert inv._comes_before(week1, week2) and not inv._comes_before(week2, week1)
+
+
 def test_a_time_at_the_frame_s_end_keeps_what_follows_inside_the_frame():
     """The matches after one timed at the frame's last second, and an event
     on 12-31 whose first match is at 23:59:59, stay inside the frame and the

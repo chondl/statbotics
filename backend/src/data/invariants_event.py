@@ -192,12 +192,30 @@ def _schedule_breaks(seq: List[Match], sets_ordered: bool) -> List[str]:
     return out
 
 
+def _comes_before(a: Event, b: Event) -> bool:
+    """Whether a team's matches at ``a`` all come before its matches at
+    ``b``: ``a`` ends before ``b`` starts, or ``b`` is the one-day finals of
+    the divisions ``a`` belongs to (in-season events, ``a`` longer, ending
+    the day ``b`` is held: championship divisions and Einstein, district
+    championship divisions and their finals). Off-season events on the same
+    day are left alone: TBA lists one team at two of them (5125 at 2025mogw
+    and 2025witw on 10-11)."""
+    if a.end_date < b.start_date:
+        return True
+    in_season = EventType.OFFSEASON not in (a.type, b.type)
+    return (
+        in_season
+        and a.end_date == b.start_date == b.end_date
+        and a.start_date < a.end_date
+    )
+
+
 def match_order(objs: objs_type, year: int) -> Results:
     """The season's order (``src/data/match_order.py``) out of place: a
     match placed outside its event's frame or its season; an event's
     matches out of its schedule's order; or a team's matches at an event
-    rated after its matches at an event that starts on or after the first
-    one's last day (a division before Einstein, a team's events in the
+    rated after its matches at an event that comes after it
+    (``_comes_before``: a division before Einstein, a team's events in the
     order of their dates; placeholder robots 9970-9999 play everywhere and
     are left out). The examples are the matches. The events whose times the
     order did not all keep are noted, with the counts in a log line."""
@@ -235,8 +253,7 @@ def match_order(objs: objs_type, year: int) -> Results:
                     continue
                 if not (_date(ea.end_date) and _date(eb.start_date)):
                     continue
-                before = ea.end_date <= eb.start_date and not eb.end_date <= ea.start_date
-                if before and spans[(team, a)][1] > spans[(team, b)][0]:
+                if _comes_before(ea, eb) and spans[(team, a)][1] > spans[(team, b)][0]:
                     failing.append(spans[(team, a)][2])
     for event_key, n in sorted(placed.items()):
         print(f"MATCH ORDER {event_key} times_not_kept={n}")
