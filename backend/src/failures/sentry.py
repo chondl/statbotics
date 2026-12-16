@@ -320,11 +320,13 @@ def error(
     first_step: Optional[str] = None,
     tags: Optional[Dict[str, str]] = None,
     request_url: Optional[str] = None,
+    environment: Optional[str] = None,
 ) -> None:
     """One Sentry error, titled by the report rule (DEPLOY.md, "What a report
     says"): ``title`` says in plain words what happened, to what, and the
     cause where known; ``first_step``, when one is known, is the message's
     second line. ``extra`` (counts, subjects, never error text) goes with it.
+    ``environment`` ``test`` marks a test report (the issue hygiene design).
 
     With ``exc``, the event carries its traceback and Sentry groups it by that
     stack trace and the error's type, as before; Sentry titles such an issue
@@ -347,6 +349,8 @@ def error(
     event["tags"] = {"part": part, **_tags(source, kind, subject), **(tags or {})}
     if extra is not None:
         event["extra"] = extra
+    if environment is not None:
+        event["environment"] = environment
     if request_url is not None:
         # before_send keeps its path and query string alone.
         event["request"] = {"url": request_url}
@@ -454,6 +458,7 @@ def main(argv: Tuple[str, ...]) -> int:
             kind="test",
             # One issue for every test report, whatever its release or mark.
             fingerprint=["server test error"],
+            environment="test",
         )
         log(f"Test log line from the server (release {release[:12]}){mark}", part="server", kind="test")
         sentry_sdk.flush()
