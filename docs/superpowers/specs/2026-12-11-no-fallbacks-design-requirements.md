@@ -501,16 +501,22 @@ requirements below are shaped by that.
   A report is a request from a page to a third party, as is a team's robot photo, which the
   team and match pages fetch from The Blue Alliance (`/team/frc{n}/media/{year}`, with The
   Blue Alliance's public key written in `frontend/src/constants.tsx`) and then load from the
-  image host the answer names. So the tenet "pages read only static files" gains this
-  exception, exactly:
+  image host the answer names. So is the match page's video, which it shows in YouTube's
+  embedded player (`https://www.youtube.com/embed/{id}`), and the player loads its own scripts
+  and the video from YouTube and Google (owner, Wed 2026-12-16: the player stays, with no
+  change for a visitor). So the tenet "pages read only static files" gains this exception,
+  exactly:
 
-  > **A page may send error reports to Sentry, and may fetch a team's robot photo from The
-  > Blue Alliance and the image host it names. It sends nothing else to any outside
-  > service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
-  > sends error reports; it reads no data from Sentry, and before the page's content is drawn
-  > it does nothing but keep an error for later. The robot photo helper (`frontend/src/utils.tsx`)
-  > is the only code that reads from The Blue Alliance. A frontend test
-  > (`frontend/tests/guards.test.mjs`) keeps each the only one.
+  > **A page may send error reports to Sentry, may fetch a team's robot photo from The
+  > Blue Alliance and the image host it names, and the match page may show the match's video
+  > in YouTube's embedded player. It sends nothing else to any outside service.** The page
+  > collector (`frontend/src/api/errorReports.ts`) is the only code that sends error reports;
+  > it reads no data from Sentry, and before the page's content is drawn it does nothing but
+  > keep an error for later. The robot photo helper (`frontend/src/utils.tsx`) is the only
+  > code that reads from The Blue Alliance. The match page's video
+  > (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code that loads
+  > YouTube's player, which loads its own scripts and the video from YouTube and Google. A
+  > frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
   Ad blockers commonly block Sentry's address, and the usual way round them is a Worker of
   one's own, which the tenet forbids. So reports arrive from some visitors, not all. That is

@@ -92,10 +92,13 @@ bucket that throws on any other origin; a page reading a new file adds it to tha
 ## Error reports
 
 Outside the static files, a page may send error reports to Sentry and fetch a team's robot
-photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`); it sends nothing
-else to any outside service. `tests/guards.test.mjs` keeps `src/api/errorReports.ts` the
-only file naming Sentry's address or library and `src/utils.tsx` the only one naming The
-Blue Alliance's API.
+photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`), and the match page
+may show the match's video in YouTube's embedded player
+(`src/pagesContent/match/[match_id]/video.tsx`); it sends nothing else to any outside
+service (the root `CLAUDE.md`'s tenet). `tests/guards.test.mjs` keeps
+`src/api/errorReports.ts` the only file naming Sentry's address or library, `src/utils.tsx`
+the only one naming The Blue Alliance's API and the match page's video the only one naming
+YouTube's player.
 
 The page collector (`src/api/errorReports.ts`) reports an error the page's code did not
 catch and every status line a page shows (`DataStatus` calls `reportStatusLine` with the

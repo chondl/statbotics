@@ -93,7 +93,8 @@ The page-load measurements must show the time to content unchanged.
 **Privacy.** A report carries no cookie and nothing that identifies the visitor. Sentry sees
 the visitor's network address, as any server does, and is set not to store it. Besides a
 team's robot photo, which the team and match pages fetch from The Blue Alliance and the image
-host it names, this is the only request a page makes to an outside service. Both need an
+host it names, and the match page's video in YouTube's embedded player, this is the only
+request a page makes to an outside service. All three need an
 exception to the static-files rule, your rule that pages read only static files; the
 exception is under [Wording to approve](#wording-to-approve).
 
@@ -304,13 +305,16 @@ The three below go into the project's instruction file, where every agent reads 
 
 **The exception to the static-files rule:**
 
-> **A page may send error reports to Sentry, and may fetch a team's robot photo from The
-> Blue Alliance and the image host it names. It sends nothing else to any outside
-> service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
-> sends error reports; it reads no data from Sentry, and before the page's content is drawn
-> it does nothing but keep an error for later. The robot photo helper (`frontend/src/utils.tsx`)
-> is the only code that reads from The Blue Alliance. A frontend test
-> (`frontend/tests/guards.test.mjs`) keeps each the only one.
+> **A page may send error reports to Sentry, may fetch a team's robot photo from The
+> Blue Alliance and the image host it names, and the match page may show the match's video
+> in YouTube's embedded player. It sends nothing else to any outside service.** The page
+> collector (`frontend/src/api/errorReports.ts`) is the only code that sends error reports;
+> it reads no data from Sentry, and before the page's content is drawn it does nothing but
+> keep an error for later. The robot photo helper (`frontend/src/utils.tsx`) is the only
+> code that reads from The Blue Alliance. The match page's video
+> (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code that loads
+> YouTube's player, which loads its own scripts and the video from YouTube and Google. A
+> frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
 **The review question, for every build's review:**
 

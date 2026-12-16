@@ -140,15 +140,20 @@ starts from it.
 - The public API is not a page and is outside the rule; it stays on the
   mirror's server, which also runs the rebuild.
 
-Outside the mirror, a page reaches only Sentry and The Blue Alliance:
+Outside the mirror, a page reaches only Sentry, The Blue Alliance (with the image host it
+names) and, on the match page, YouTube's player (the player added by the owner on Wed
+2026-12-16, with no change for a visitor):
 
-> **A page may send error reports to Sentry, and may fetch a team's robot photo from The
-> Blue Alliance and the image host it names. It sends nothing else to any outside
-> service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
-> sends error reports; it reads no data from Sentry, and before the page's content is drawn
-> it does nothing but keep an error for later. The robot photo helper (`frontend/src/utils.tsx`)
-> is the only code that reads from The Blue Alliance. A frontend test
-> (`frontend/tests/guards.test.mjs`) keeps each the only one.
+> **A page may send error reports to Sentry, may fetch a team's robot photo from The
+> Blue Alliance and the image host it names, and the match page may show the match's video
+> in YouTube's embedded player. It sends nothing else to any outside service.** The page
+> collector (`frontend/src/api/errorReports.ts`) is the only code that sends error reports;
+> it reads no data from Sentry, and before the page's content is drawn it does nothing but
+> keep an error for later. The robot photo helper (`frontend/src/utils.tsx`) is the only
+> code that reads from The Blue Alliance. The match page's video
+> (`frontend/src/pagesContent/match/[match_id]/video.tsx`) is the only code that loads
+> YouTube's player, which loads its own scripts and the video from YouTube and Google. A
+> frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
 
 The guards: the declared list of prepared files
 (`backend/tests/data/prepared_files.json`, checked against real publishes by

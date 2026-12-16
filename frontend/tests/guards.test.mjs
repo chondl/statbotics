@@ -1,8 +1,9 @@
 // Guards that keep pages off the mirror's server (contract 4.2): pages read only
 // prepared files, and exactly two reads (a filtered match board of the Records page, the filtered
 // Upcoming list of the Matches page) go to the server, from one module. Outside the mirror a page reaches only Sentry
-// (from the page collector, src/api/errorReports.ts) and The Blue Alliance (from the robot
-// photo helper, src/utils.tsx) (requirements F13.6). The export's settings, the release in
+// (from the page collector, src/api/errorReports.ts), The Blue Alliance (from the robot
+// photo helper, src/utils.tsx) and YouTube's embedded player (from the match page's video,
+// src/pagesContent/match/[match_id]/video.tsx) (requirements F13.6). The export's settings, the release in
 // every page and the server exceptions' answers are checked here too.
 //
 // They are a fast check of the source text. Each rule names what may appear and in which
@@ -104,7 +105,8 @@ const RULES = [
     ],
   },
   // The exception to the tenet (requirements F13.6): error reports go to Sentry, robot
-  // photos come from The Blue Alliance, each from one file.
+  // photos come from The Blue Alliance, the match page's video plays in YouTube's player,
+  // each from one file.
   {
     name: "Sentry's address or library",
     re: /sentry\.io|@sentry\//i,
@@ -114,6 +116,12 @@ const RULES = [
     name: "The Blue Alliance's API address",
     re: /thebluealliance\.com\/api\b|\/api\/v3\/team\/frc/i,
     allowed: ["utils.tsx"],
+  },
+  {
+    // The player itself; a link to a video's own page (youtube.com/watch) loads nothing.
+    name: "YouTube's player",
+    re: /youtube(-nocookie)?\.com\/embed\b|youtube\.com\/iframe_api|ytimg\.com/i,
+    allowed: ["pagesContent/match/[match_id]/video.tsx"],
   },
 ];
 
@@ -223,15 +231,27 @@ test("the storage module has no query() and no fallback flag", () => {
   assert.doesNotMatch(text, /\bquery\b|checkBucket|BACKEND_URL/);
 });
 
-test("only `errorReports.ts` names Sentry's address; only `utils.tsx` names The Blue Alliance's", () => {
+test("only `errorReports.ts` names Sentry's address; only `utils.tsx` names The Blue Alliance's; only the match page's video names YouTube's player", () => {
   const rule = (name) => RULES.filter((r) => r.name === name);
   const sentry = rule("Sentry's address or library");
   const tba = rule("The Blue Alliance's API address");
-  assert.equal(sentry.length + tba.length, 2);
+  const player = rule("YouTube's player");
+  assert.equal(sentry.length + tba.length + player.length, 3);
+  const VIDEO = "pagesContent/match/[match_id]/video.tsx";
   for (const f of files) {
     assert.equal(sentry[0].re.test(f.text), f.rel === "api/errorReports.ts", `${f.rel}: Sentry`);
     assert.equal(tba[0].re.test(f.text), f.rel === "utils.tsx", `${f.rel}: The Blue Alliance's API`);
+    assert.equal(player[0].re.test(f.text), f.rel === VIDEO, `${f.rel}: YouTube's player`);
   }
+  assert.notDeepEqual(
+    breaches([{ rel: "components/x.tsx", text: '<iframe src={`https://www.youtube.com/embed/${id}`} />' }]),
+    []
+  );
+  // A link to a video's own page is not the player.
+  assert.deepEqual(
+    breaches([{ rel: "components/x.tsx", text: 'const u = `https://www.youtube.com/watch?v=${id}`;' }]),
+    []
+  );
   for (const text of [
     'import * as S from "@sentry/browser";',
     'fetch("https://o1.ingest.us.sentry.io/api/7/envelope/")',
