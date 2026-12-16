@@ -33,22 +33,24 @@ const Page = () => {
         When designing a strength of schedule metric, I prioritized certain attributes. This is
         neither a comprehensive nor objective list, but rather a list of attributes that I thought
         were important.
-        <ol>
-          <li>
-            <b>Explainable</b>: The metric should be easy to understand and have some real-world
-            interpretation. This allows for easy communication of the metric&apos;s meaning.
-          </li>
-          <li>
-            <b>Fair</b>: The metric should be indifferent to a team&apos;s EPA rating, allowing for
-            easy comparison between teams. A strong team does not have an &quot;easy&quot; schedule
-            just because they are projected to win more matches.
-          </li>
-          <li>
-            <b>Percentile Based</b>: Each metric should be a percentile, denoting what percentage of
-            random schedules are easier than the team&apos;s actual schedule. This also allows
-            multiple metrics to be averaged together to create a composite SOS metric.
-          </li>
-        </ol>
+      </p>
+      <ol>
+        <li>
+          <b>Explainable</b>: The metric should be easy to understand and have some real-world
+          interpretation. This allows for easy communication of the metric&apos;s meaning.
+        </li>
+        <li>
+          <b>Fair</b>: The metric should be indifferent to a team&apos;s EPA rating, allowing for
+          easy comparison between teams. A strong team does not have an &quot;easy&quot; schedule
+          just because they are projected to win more matches.
+        </li>
+        <li>
+          <b>Percentile Based</b>: Each metric should be a percentile, denoting what percentage of
+          random schedules are easier than the team&apos;s actual schedule. This also allows
+          multiple metrics to be averaged together to create a composite SOS metric.
+        </li>
+      </ol>
+      <p>
         Caleb Sykes also has a great post on{" "}
         <Link
           href="https://blog.thebluealliance.com/2019/02/04/schedule-strengths-1-of-3-finding-the-best-strength-of-schedule-metric/"
