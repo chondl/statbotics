@@ -165,8 +165,10 @@ events most recent first.
 
 - A season from 2012 gets "Near you" from the coordinates the mirror estimates for its
   events: FIRST's point for the event where FIRST lists one, otherwise the centre of the
-  event's city as FIRST's teams and events registered there place it. An event neither
-  places has no coordinates and is never one of the nearest.
+  event's city as FIRST's teams and events registered there place it (in the event's own
+  state or province). FIRST's point is refused when it lies more than 100 km from that
+  city, and a point known wrong is replaced by a correction kept with its reason. An
+  event none of these places has no coordinates and is never one of the nearest.
 - A season before 2012 has no "Near you": the mirror holds no coordinates for its events.
   Its order is step 1, then the base order.
 - On a closed season every event is completed, so "Near you" there means the 8 nearest
@@ -209,7 +211,7 @@ the place is looked up on every home page load and never kept.
   stored tables. The current season's file exists already; it is requested at the same
   moment as the events file.
 - On another season from 2012, a reader whose place is known also downloads that season's
-  places file, at the same moment as the events file: about 3.4 KB for 2026 (320 of its
+  places file, at the same moment as the events file: about 3.5 KB for 2026 (329 of its
   341 events placed), less for earlier seasons. A season before 2012 has no places file,
   and a reader who follows no team and whose place is not known requests nothing beyond
   the events file on any season.
@@ -618,4 +620,4 @@ in the Records edge table, the Matches page's box and its "No matches fit these 
 | Matches page | Upcoming and Noteworthy tabs | The Upcoming list alone, with no tab row, and a box describing the page when no match is scheduled; old Noteworthy addresses redirect to Records |
 | The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Names "a filtered match board on the Records page". |
 | Head starts | For team, event and match links only | Also the idle set after the first page of a visit, and the header's links |
-| Location tables | Twelve events of 2027 without coordinates; tables for 2026 and 2027 only | Coordinates for each, from corrections kept in the input of the program that makes the tables; event tables for every season from 2012 (no team before 2026), made once and not remade |
+| Location tables | Twelve events of 2027 without coordinates; tables for 2026 and 2027 only; a city search takes a same-named city of another state; FIRST's point is never checked, so Torreón, Monterrey, Istanbul and Ankara events and 2026scsc, 2026mexas, 2026txfar lie far from where they were held | Coordinates for each 2027 event, from corrections kept in the input of the program that makes the tables; event tables for every season from 2012 (no team before 2026), made once and not remade; a city search agrees with the event's state or province, FIRST's point farther than 100 km from the event's city is refused, and a correction may replace a source point known wrong |

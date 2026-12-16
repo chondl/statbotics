@@ -198,6 +198,16 @@ Never add a `/v3/site` route for a page to read.
   `lat`/`lng` on its events file. Past seasons' files are written from the
   stored Parquet (year, events, team events) by `make fill-events-order`
   (`fill_season`, `fill_seasons`).
+  The current season's cycles write its two files as well, though no page
+  reads them, so the new trailing season's files exist with their windows at
+  the rollover (the rehearsal checks them before any cycle of the new build).
+  Window close writes them settled only after the index write that retires the
+  season (`process_year(..., events_order=False)`, then `publish_events_order`
+  in `_close_trailing_year_held`): a page holding the older index reads a
+  trailing season's file without windows as missing, while one holding the
+  new index reads a file whose windows have all ended as settled. A malformed
+  table of 2012 to 2025 fails only `event_places/{year}` (`render-failed`):
+  `apply_locations` reads no table before 2026.
 - **The four Upcoming files** (`upcoming_matches.limit=20.metric={predicted_time,
   max_epa,sum_epa,diff_epa}`) hold both live seasons' upcoming matches while the
   trailing season is live, ranked together, whichever season's publish wrote
@@ -630,6 +640,45 @@ city at TBA and stay without coordinates.
   while the sources give no point for the event; an entry missing a field, an
   event corrected twice, or a correction naming an event TBA does not list
   fails the builder (`ShapeError`) with nothing written.
+  An entry with `"replaces": "source"` (any other value fails the builder)
+  replaces a point the sources do give, for a source point known wrong that
+  the distance rule below cannot catch; its `why` says what the source got
+  wrong.
+- **How a city search agrees** (`place_city`): a FIRST team or event counts
+  only when it has the event's city name, its country (TBA's spellings
+  "United States", "Usa", "US", "YSA", "Turkey", "AU", "CN" turned into
+  FIRST's) and, where the event names a state or province in a country whose
+  subdivisions both sides spell by one scheme (USA, Canada, Australia, Brazil,
+  Mexico, Türkiye: `subdivision`, abbreviations and spelled-out names alike),
+  the same one. With none, the city search gives no point: never another
+  state's city of the same name (Roseville MN was once placed between
+  Roseville CA and MI). A US event whose "city" is only its state's name
+  ("California", CA), or any event whose "city" is its country's name, has no
+  city to search (`is_region_name`; New York, NY is a city).
+- **FIRST's own point is checked** against the event's own city, as the city
+  search places it: farther than `MAX_SOURCE_KM` and it is refused, printed
+  by the script (`<year> <key>: FIRST's point … refused, <n> km from <city>`)
+  and the city's point is used. So the script asks the city of every event,
+  FIRST's listed ones included. `MAX_SOURCE_KM` is 100: over the 2,151
+  events of 2012 to 2027 with both points (Wed 2026-12-16), half lie within
+  2 km of their city's point, 99% within 76 km, and the largest distance of a
+  point that is right is 76 km (Kingsford MI); the smallest distance of a
+  point checked wrong is 105 km (Monterrey 2020). Every refusal of that sweep
+  was checked against the venue TBA records (2015pncmp Cheney, 2020incol
+  Columbus IN, 2023incmp Anderson, 2023midtr Detroit, 2025camb Hollister,
+  2026txfar and 2027txfar Farmersville). FIRST's own geocoding is wrong in
+  whole places, its teams' points with it, so the rule cannot see those:
+  Torreón (in Chiapas), Monterrey (about 115 km off) and Türkiye (Istanbul's
+  districts 150 to 470 km east, Gaziemir and Ankara's districts off) are
+  corrections with `"replaces": "source"`. The corrections file holds 171
+  entries (132 for 2012 to 2025, 19 for 2026, 20 for 2027), 66 of them
+  replacing a source point.
+- **The state and province test** (`tests/test_location_tables.py`, boxes in
+  `tests/data/region_boxes.json`): every committed point lies inside the box
+  of the US state, Canadian province, Mexican state, Turkish province (34, 06,
+  35, 33) or country (Türkiye, Israel) TBA names for the event, with a
+  half-degree margin; an event whose state at TBA is wrong is listed in the
+  test with the reason.
 - The current season's `events/{year}` carries each event's `lat` and `lng`
   from the location table (`site.event.coordinates`, null when not known), the
   same values the home listing carries; past and trailing seasons' events files

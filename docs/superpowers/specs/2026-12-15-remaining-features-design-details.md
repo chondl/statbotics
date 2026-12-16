@@ -152,7 +152,7 @@ season from 2012 (2021 had no season; a table before 2026 lists events alone); 2
 2027's 224 events had them when this was written (seen). Every other season's files are
 `team_to_events/{year}` (2002 to the previous season) and `event_places/{year}` (2012 to
 the previous season), written by `backend/src/site/events_order_publish.py`: about
-32 KB and 3.4 KB compressed for 2026, built from its stored tables.
+32 KB and 3.5 KB compressed for 2026, built from its stored tables.
 
 - **R3.1** The order within each event group is the design's table: after the follows,
   the nearest 8 events within 500 miles of the reader's place, labelled "Near you", then
