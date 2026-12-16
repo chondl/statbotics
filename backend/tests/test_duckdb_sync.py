@@ -62,3 +62,34 @@ def test_a_season_with_tables_and_no_file_is_an_error(tmp_path, monkeypatch):
         duck.get_events()
     # A season the index has no tables for has no rows.
     assert duck.get_team_years(year=2030) == []
+
+
+def test_the_downloaded_tables_are_removed_when_the_process_exits(tmp_path, monkeypatch):
+    # Each server or script that reads the tables downloads them (hundreds of MB) into a
+    # folder of its own; what it registers for its exit removes that folder.
+    at_exit = []
+    monkeypatch.setattr(duck.atexit, "register", lambda f, *a, **k: at_exit.append((f, a, k)))
+    monkeypatch.setattr(duck.tempfile, "tempdir", str(tmp_path))
+    root = duck._make_cache_root()
+    os.makedirs(os.path.join(root, "gen_1", duck.PARQUET_PREFIX))
+    assert os.path.dirname(root) == str(tmp_path)
+    for f, a, k in at_exit:
+        f(*a, **k)
+    assert os.listdir(tmp_path) == []
+
+
+def test_folders_of_ended_processes_are_removed_and_others_kept(tmp_path, monkeypatch):
+    # A server stopped by a signal never runs its exit; the next process to make its
+    # folder removes those whose process is gone, and keeps a running process's.
+    monkeypatch.setattr(duck.atexit, "register", lambda *a, **k: None)
+    monkeypatch.setattr(duck.tempfile, "tempdir", str(tmp_path))
+    with open("/proc/sys/kernel/pid_max") as f:
+        never_running = int(f.read()) + 1
+    ended = tmp_path / f"{duck.CACHE_PREFIX}{never_running}_abc"
+    running = tmp_path / f"{duck.CACHE_PREFIX}{os.getpid()}_def"
+    other = tmp_path / "duckdb_parquet_notapid"
+    for folder in (ended, running, other):
+        (folder / "gen_1").mkdir(parents=True)
+    root = duck._make_cache_root()
+    assert sorted(os.listdir(tmp_path)) == sorted(
+        [running.name, other.name, os.path.basename(root)])

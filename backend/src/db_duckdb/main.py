@@ -1,3 +1,4 @@
+import atexit
 import os
 import shutil
 import tempfile
@@ -33,6 +34,30 @@ def _connection() -> duckdb.DuckDBPyConnection:
     return _con
 
 
+CACHE_PREFIX = "duckdb_parquet_"
+
+
+def _make_cache_root() -> str:
+    """The folder of this process's downloaded tables (hundreds of MB), named by the
+    process's id. It is removed when the process exits; a process that never ran its exit
+    (a server stopped by a signal, which uvicorn re-raises, or killed) leaves its folder,
+    and the next process to make its own removes every folder whose process is gone."""
+    _remove_folders_of_ended_processes(tempfile.gettempdir())
+    root = tempfile.mkdtemp(prefix=f"{CACHE_PREFIX}{os.getpid()}_")
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    return root
+
+
+def _remove_folders_of_ended_processes(parent: str) -> None:
+    # Whether a process runs is read from /proc; where there is none, nothing is removed.
+    if not os.path.isdir("/proc/self"):
+        return
+    for name in os.listdir(parent):
+        pid = name[len(CACHE_PREFIX):].split("_", 1)[0]
+        if name.startswith(CACHE_PREFIX) and pid.isdigit() and not os.path.exists(f"/proc/{pid}"):
+            shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
+
+
 def _sync() -> str:
     global _cache_root, _current_dir, _prev_dir, _keys
     global _manifest_generation, _last_sync
@@ -50,7 +75,7 @@ def _sync() -> str:
         from src.google.storage import _bucket
 
         if _cache_root is None:
-            _cache_root = tempfile.mkdtemp(prefix="duckdb_parquet_")
+            _cache_root = _make_cache_root()
 
         # A failed read of the table index fails the read (F1.7): answering
         # from the tables of an older index would serve numbers that look
