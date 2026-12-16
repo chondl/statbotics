@@ -124,6 +124,9 @@ export type StoreDeps = {
   // A read of the store that did not answer within STORE_WAIT_MS: the page collector
   // reports it (reportStoreSilent).
   storeSilent: (s: StoreSilent) => void;
+  // An error a read threw, which the read turns into its missing result: the page
+  // collector reports it (reportCaughtError).
+  readThrew: (e: unknown) => void;
   log?: (...args: unknown[]) => void;
 };
 
@@ -431,7 +434,14 @@ export function makeStore(deps: StoreDeps) {
       }
       return hit.promise.then((a) => a.result as Fetched<T>);
     }
-    const entry: MemoEntry = { promise: load(path, freshness), done: null, intent: !!opts?.intent };
+    // A read that throws ends as a failed read does: missing, so the page shows its status
+    // line (which reports it), and the error itself is reported (readThrew, the collector's
+    // caught error). Left to reject, it left the page on "Loading" with neither.
+    const read = load(path, freshness).catch((e): Answer => {
+      deps.readThrew(e);
+      return { result: { status: "missing", path }, fetchedAt: deps.now() };
+    });
+    const entry: MemoEntry = { promise: read, done: null, intent: !!opts?.intent };
     memo.set(path, entry);
     entry.promise.then(
       (a) => {

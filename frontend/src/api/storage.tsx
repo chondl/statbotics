@@ -13,7 +13,7 @@ import { HeldIndex, Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
 import { earlyScript, makeEarlyHandover } from "./earlyReads";
-import { reportRecoveredRead, reportStoreSilent } from "./errorReports";
+import { reportCaughtError, reportRecoveredRead, reportStoreSilent } from "./errorReports";
 import { noteStoredCopy } from "./storedCopies";
 import { yearFromPath } from "./yearFromPath";
 
@@ -102,6 +102,7 @@ function getStore(): Store {
         setTimeout(fn, ms);
       },
       storeSilent: reportStoreSilent,
+      readThrew: reportCaughtError,
       log,
     });
   }

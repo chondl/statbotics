@@ -264,7 +264,9 @@ The order of one read:
    `STORE_WAIT_MS` (2 s, `store.ts`) is one that cannot be read: the read goes on as with
    an empty store and the collector reports it (`store-silent`). Every wait of a page read
    thus ends: the store's at that bound, the network's when the browser ends the fetch
-   (then the status line). Without the bound a store that never answered (another tab of
+   (then the status line). A read that throws ends as a failed read does: `missing`, so
+   the page shows its status line, and the error goes to `reportCaughtError`
+   (`readFreshOrSettled` in `store.ts`, on the allowed-fallbacks list). Without the bound a store that never answered (another tab of
    the site holding a write on it, reproduced Tue 12-15) left the page with no request,
    no data and no status line, and the collector started at its bound.
 3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):

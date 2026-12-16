@@ -460,6 +460,9 @@ function world() {
     idle: () => undefined,
     timer: () => undefined,
     storeSilent: () => undefined,
+    readThrew: (e) => {
+      throw e;
+    },
   });
   // The page's deps, and an intent read's: the same functions, its reads marked intent.
   const deps = {

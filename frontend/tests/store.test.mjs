@@ -172,6 +172,7 @@ function world({
   // The store wait's timers: none runs until the test runs them (runTimers).
   const timers = [];
   const silent = [];
+  const threw = [];
   const make = () =>
     makeStore({
       reader,
@@ -182,6 +183,7 @@ function world({
       idle: (fn) => idleQueue.push(fn),
       timer: (fn, ms) => timers.push({ fn, ms }),
       storeSilent: (s) => silent.push(s),
+      readThrew: (e) => threw.push(e),
       log: (...args) => logs.push(args.map(String).join(" ")),
     });
   const runTimers = async () => {
@@ -200,7 +202,7 @@ function world({
       release();
     };
   };
-  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs, timers, runTimers, silent };
+  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs, timers, runTimers, silent, threw };
 }
 
 const rec = (data, at, address) =>
@@ -485,6 +487,9 @@ test("no localStorage", async () => {
     idle: () => {},
     timer: () => {},
     storeSilent: () => {},
+    readThrew: (e) => {
+      throw e;
+    },
   });
   assert.deepEqual(await throwing.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
 });
@@ -689,6 +694,21 @@ test("every page read ends in data or a status line, the store silent or not", a
   assert.equal(await peek, null);
 });
 
+test("a read that throws ends in the missing result, and the error is reported", async () => {
+  // A stored copy whose windows are not pairs makes the rule throw: before, the read's
+  // promise rejected and the page that awaited it stayed on "Loading" with no status line.
+  const TOP24 = "team_years/2024.limit=100.metric=epa";
+  const w = world({ idb: new Map([[`v7_${TOP24}`, rec({ team_years: [], unsettled: [5] }, T0 - H)]]) });
+  const r = await w.store.readFreshOrSettled(TOP24, SEASON_FILE);
+  assert.deepEqual(r, { status: "missing", path: TOP24 });
+  assert.equal(w.threw.length, 1);
+  assert.ok(w.threw[0] instanceof TypeError, String(w.threw[0]));
+  // Not kept: the next read tries again.
+  w.idb.delete(`v7_${TOP24}`);
+  w.index.set(TOP24, { team_years: [], unsettled: [] });
+  assert.equal((await w.store.readFreshOrSettled(TOP24, SEASON_FILE)).status, "ok");
+});
+
 test("a store that refuses a write at once: the read's result is unchanged and the hint is written", async () => {
   const w = world({ faults: ["setNow"] });
   w.live.set(AAA, aaa(1));
@@ -737,6 +757,9 @@ test("a prefetch that fails before the network resolves, and the later read asks
     idle: () => {},
     timer: () => {},
     storeSilent: () => {},
+    readThrew: (e) => {
+      throw e;
+    },
   });
   assert.equal(await failing.prefetchFile("team_years/2026"), undefined);
   assert.deepEqual(await failing.readFreshOrSettled("team_years/2026", SETTLED), { status: "ok", data: { n: 1 } });
@@ -1156,6 +1179,9 @@ function realReaderWorld(early, idb = new Map(), offline = false) {
     idle: () => {},
     timer: () => {},
     storeSilent: () => {},
+    readThrew: (e) => {
+      throw e;
+    },
   });
   return { B, store, sent, early, send };
 }
