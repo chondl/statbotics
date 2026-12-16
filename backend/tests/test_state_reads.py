@@ -92,18 +92,40 @@ def test_a_generation_older_than_one_this_process_wrote_is_a_stale_read(bucket):
         state_objects.read(bucket, "state/x")
 
 
-def test_a_generation_replaced_during_the_read_is_a_stale_read(bucket):
-    """Without object versioning (the production bucket) a replaced
-    generation is gone: its download answers 404."""
-    g = bucket.put("state/x", b"one")
+def _replace_on_download(bucket, name, times):
+    """A concurrent writer: the first ``times`` downloads find the generation
+    they asked for replaced (without object versioning, the production
+    bucket, a replaced generation is gone and its download answers 404)."""
+    count = [0]
 
     def replaced(blob):
-        bucket.put("state/x", b"two")
-        del bucket.history[("state/x", g)]
+        if count[0] >= times:
+            return
+        count[0] += 1
+        old = bucket.generation_of(name)
+        bucket.put(name, f"write {count[0]}".encode())
+        del bucket.history[(name, old)]
 
     bucket.before_download.append(replaced)
+    return count
+
+
+def test_a_generation_replaced_during_the_read_is_read_again_at_the_live_generation(bucket):
+    """A concurrent writer, not an older copy: the read takes the live
+    generation again and returns the newer bytes."""
+    bucket.put("state/x", b"one")
+    _replace_on_download(bucket, "state/x", 2)
+    data, generation = state_objects.read(bucket, "state/x")
+    assert data == b"write 2"
+    assert generation == bucket.generation_of("state/x")
+
+
+def test_a_generation_replaced_at_every_try_is_a_stale_read_after_three(bucket):
+    bucket.put("state/x", b"one")
+    count = _replace_on_download(bucket, "state/x", 99)
     with pytest.raises(state_objects.StaleRead, match="replaced"):
         state_objects.read(bucket, "state/x")
+    assert count[0] == state_objects.READ_TRIES == 3
 
 
 def test_an_answer_naming_another_generation_is_a_stale_read(bucket):
@@ -138,6 +160,8 @@ def test_the_snapshot_s_copy_carries_no_store_and_its_generation_is_noted(bucket
     assert bucket.metadata[key]["cache_control"] == "no-store"
     assert [n for n in bucket.objects if n.endswith(".tmp")] == []
     assert state_objects._written[key] == bucket.generation_of(key)
+    # The deleted temporary object is not kept in the process's memory.
+    assert list(state_objects._written) == [key]
 
 
 def test_the_manifest_is_written_no_store_and_read_by_generation(bucket):
@@ -169,6 +193,34 @@ def test_a_tba_cache_archive_is_written_no_store_and_read_by_generation(bucket, 
         with pytest.raises(state_objects.StaleRead):
             tba_cache._download_archive("2027")
     assert ("cycle-current", "fail", "read-failed", None) in failures_seen
+
+
+def test_a_tba_cache_archive_that_could_not_be_read_is_read_again_at_the_next_run(bucket, monkeypatch, tmp_path):
+    """A hydrate that fails leaves the archive unread for this run only (and
+    persists nothing of it meanwhile): the next run's hydrate reads it again,
+    and once read it can be persisted."""
+    import src.tba.cache as tba_cache
+
+    monkeypatch.setattr(tba_cache, "_gcs_disabled", lambda: False)
+    monkeypatch.setattr(tba_cache, "_cache_dir", lambda: str(tmp_path))
+    tba_cache._upload_archive("2027", tba_cache.pack_archive("2027", str(tmp_path)))
+    reads = []
+    real = tba_cache._download_archive
+
+    def fails_once(name):
+        reads.append(name)
+        if len([n for n in reads if n == name]) == 1:
+            raise state_objects.StaleRead("replaced at every try")
+        return real(name)
+
+    monkeypatch.setattr(tba_cache, "_download_archive", fails_once)
+    tba_cache.hydrate(2027)
+    assert "2027" in tba_cache._blocked
+    tba_cache.hydrate(2027)
+    assert reads.count("2027") == 2
+    assert "2027" not in tba_cache._blocked
+    tba_cache.hydrate(2027)
+    assert reads.count("2027") == 2, "an archive read is read once a process"
 
 
 # ------------------------------------------- the pipeline's callers (a)-(d)

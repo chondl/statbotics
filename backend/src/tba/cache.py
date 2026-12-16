@@ -355,10 +355,14 @@ def hydrate(year: Optional[int] = None) -> None:
                 print(f"TBA cache: hydrated {name} ({len(manifest)} keys)")
         except Exception:
             # Run cold, and block persist for this archive so a partial local
-            # tree cannot clobber the stored one.
+            # tree cannot clobber the stored one. It is not marked hydrated:
+            # the next run reads it again, and a read that succeeds lifts the
+            # block.
             _blocked.add(name)
             print(f"WARNING: TBA cache hydrate failed for {name}; running cold")
             traceback.print_exc()
+            continue
+        _blocked.discard(name)
         _hydrated.add(name)
 
 

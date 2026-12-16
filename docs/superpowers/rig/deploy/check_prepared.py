@@ -17,7 +17,7 @@ resolved as a page resolves them from the index `manifest.bin`:
     read from the index and the team part files, with no request per entity, plus a
     sample of SAMPLE entity files (team, event, team season) read whole;
   * that every file a page judges by its own windows carries them (`unsettled`), read
-    whole: the home files and All time's record files, and each live season's season
+    whole: the home files, `team_to_events` and All time's record files, and each live season's season
     list, top-100 file, season parts, Noteworthy file, record files and its sampled
     team-year files (without them a page reads the file as missing); a past season's
     record files are settled and asked for with HEAD only;
@@ -59,9 +59,11 @@ FOR_EACH = {"listed_team": "{team}", "listed_event": "{event}"}
 # home files (always the current season's).
 WINDOWED = re.compile(r"team_years/\d{4}(\.limit=100\.metric=epa|\.part=\d+)?|noteworthy_matches/\d{4}"
                       r"|team/\d+/\d{4}|records/\d{4}/(holders|matches|teams|teams_full|regions)")
-# Files that carry their windows whatever the season: the home files (always the current
-# season's) and All time's record files (yearless; the windows of every live season).
-ALWAYS_WINDOWED = {"home/listing", "home/live", "records/all/teams", "records/all/teams_full"}
+# Files that carry their windows whatever the season: the home files and `team_to_events`
+# (always the current season's) and All time's record files (yearless; the windows of
+# every live season).
+ALWAYS_WINDOWED = {"home/listing", "home/live", "team_to_events", "records/all/teams",
+                   "records/all/teams_full"}
 
 
 def load_declared(path):

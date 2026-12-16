@@ -61,6 +61,12 @@ def wrote(name: str, generation: Optional[int]) -> None:
         _written[name] = generation
 
 
+def forget(name: str) -> None:
+    """Drop the generation noted for ``name``, an object this process
+    deleted (the snapshot's temporary object)."""
+    _written.pop(name, None)
+
+
 def check_generation(name: str, generation: int) -> None:
     """``StaleRead`` when ``generation`` is older than one this process
     wrote of ``name``."""
@@ -79,15 +85,26 @@ def live_generation(bucket: Any, name: str) -> Optional[int]:
     return int(live.generation)
 
 
+class Replaced(StaleRead):
+    """The generation asked for was replaced between the metadata call and
+    the download: another writer wrote the object (a reprocess job and the
+    service's tick, say). Not an older copy; ``read`` reads again."""
+
+
+# How many times ``read`` takes the live generation when a concurrent writer
+# keeps replacing it.
+READ_TRIES = 3
+
+
 def download_generation(bucket: Any, name: str, generation: int) -> bytes:
-    """The bytes of one generation of ``name``. ``StaleRead`` when it is
-    gone (replaced since its metadata was read) or the answer names another
-    generation."""
+    """The bytes of one generation of ``name``. ``Replaced`` when it is gone
+    (replaced since its metadata was read); ``StaleRead`` when the answer
+    names another generation."""
     blob = bucket.blob(name, generation=generation)
     try:
         raw = blob.download_as_bytes()
     except NotFound as e:
-        raise StaleRead(f"{name}: generation {generation} was replaced during the read") from e
+        raise Replaced(f"{name}: generation {generation} was replaced during the read") from e
     if blob.generation is None or int(blob.generation) != generation:
         raise StaleRead(f"{name}: asked for generation {generation}, the answer was {blob.generation}")
     return raw
@@ -95,11 +112,18 @@ def download_generation(bucket: Any, name: str, generation: int) -> bytes:
 
 def read(bucket: Any, name: str) -> Optional[Tuple[bytes, int]]:
     """(bytes, generation) of the live generation of ``name``; None when it
-    does not exist."""
-    generation = live_generation(bucket, name)
-    if generation is None:
-        return None
-    return download_generation(bucket, name, generation), generation
+    does not exist. A generation replaced during the read is read again at
+    the new live generation, ``READ_TRIES`` times in all; replaced at every
+    try is ``StaleRead``."""
+    for _ in range(READ_TRIES):
+        generation = live_generation(bucket, name)
+        if generation is None:
+            return None
+        try:
+            return download_generation(bucket, name, generation), generation
+        except Replaced:
+            continue
+    raise StaleRead(f"{name}: replaced during each of {READ_TRIES} reads")
 
 
 def upload(bucket: Any, name: str, data: Any, content_type: str, **kwargs: Any) -> Any:

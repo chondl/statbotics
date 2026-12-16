@@ -37,7 +37,8 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
     def put(key, body=None):
         if body is None:
             live_key = re.match(r"v2/(team_years|noteworthy_matches|team/\d+)/\d{4}", key)
-            body = windows if live_key or key.startswith("home/") else {}
+            team_events = key.startswith("v2/team_to_events.")
+            body = windows if live_key or team_events or key.startswith("home/") else {}
         w[f"{DATA}/{key}.bin"] = (200, {}, z(body))
 
     live = [CURR, TRAILING] if trailing_live else [CURR]
@@ -367,6 +368,7 @@ class CheckPrepared(unittest.TestCase):
             f"{DATA}/records/{TRAILING}/teams_full.bin",
             f"{DATA}/records/all/teams.bin",
             f"{DATA}/records/all/teams_full.bin",
+            f"{DATA}/v2/team_to_events.aa.bin",
         ]
         for url in bare:
             with self.subTest(url=url):

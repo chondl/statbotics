@@ -82,6 +82,7 @@ def write_snapshot(year: int, objs: objs_type, teams: List[Team]) -> None:
         copied = bucket.copy_blob(bucket.blob(tmp_key), bucket, key)
         state_objects.wrote(key, copied.generation)
         bucket.blob(tmp_key).delete()
+        state_objects.forget(tmp_key)
     except Exception:
         record("write-failed", key)
         raise
