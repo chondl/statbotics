@@ -198,9 +198,10 @@ UPLOAD_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
   $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) \
   && $(SITE_STATIC) shipped $(ARCHIVE_ARGS) --commit $(RELEASE) $(FRONTEND_DIR)/out
-SHIP_CHECK_CMD = python3 $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) \
+# Unbuffered (-u), so the ship log shows each line as it happens, the bounded waits included.
+SHIP_CHECK_CMD = python3 -u $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) \
   --api-host $(API_DOMAIN) --data-url https://$(DATA_DOMAIN) --archive $(SITE_ARCHIVE) --workers
-CHECK_PREPARED_CMD = python3 $(RIG_DIR)/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
+CHECK_PREPARED_CMD = python3 -u $(RIG_DIR)/check_prepared.py --data-url https://$(DATA_DOMAIN) --curr $(CURR_YEAR)
 SENTRY_RUN = $(SENTRY_REPORT) run --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
 SHIP_LOG_DIR ?= $(RIG_DIR)/ship-logs
 

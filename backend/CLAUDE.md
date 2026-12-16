@@ -832,7 +832,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   through `failures._progress_wait`. Every line goes through
   `sentry.run_line` (`RUN_LINE_SENDER`, scrubbed, at most
   `RUN_LINES_PER_DAY` = 3,000 start, finish and skip lines and the setting
-  `RUN_PROGRESS_LINES_PER_DAY` = 1,500 progress lines a day per process, so
+  `RUN_PROGRESS_LINES_PER_DAY` = 1,500 (a tunable the roll sets from `ship.env`) progress lines a day per process, so
   progress never silences a finish line; a progress line is built under
   `Run._lines_lock`, which `_close` takes, bounded by `LINES_WAIT_S`, to set
   the outcome, so none follows the finish line) and `flush_run_lines`

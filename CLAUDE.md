@@ -83,6 +83,15 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 - **Work a pre-deploy checklist every time.** Create the checklist from
   DEPLOY.md §2 as todos and complete each item, recording evidence, before
   calling a deploy finished.
+- **`ship: failed (<step>)` is a real problem with the release; treat it so.**
+  The verifying steps (`archive-check`, `ship-check`, `check-prepared`,
+  `failure-check`) wait, bounded, for what a healthy release takes time to show
+  (a new server instance's slow first answers, the new build reaching the home
+  page) and retry a slow or refused read, so a passing slowness does not fail
+  them; a missing file, a commit not served or a newly recorded failure does.
+  Read the step's lines in the ship log and fix the cause; do not run the check
+  again until it passes. The bounds and their evidence are in DEPLOY.md §1, "The
+  checks inside make ship".
 
 ### Checking that the mirror runs well
 

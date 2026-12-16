@@ -76,10 +76,11 @@ variables (§9). Its first part stops at the first step that fails:
 5. `upload-tool`: `wrangler --version`, which fetches the upload tool.
 6. `roll`: `gcloud run services update statbotics-api --image …
    --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN`,
-   `R2_PRIVATE_BUCKET` and the five API latency settings from
-   [ship.env](ship.env) (`API_SLOW_S`, `API_SUMMARY_S`, `API_STALL_S`,
-   `API_LINES_PER_DAY`, `API_STALLS_PER_DAY`; `python3 -m src.settings --list
-   roll`, §7); every other setting the service holds is kept.
+   `R2_PRIVATE_BUCKET`, the five API latency settings and the run lines'
+   progress ceiling from [ship.env](ship.env) (`API_SLOW_S`, `API_SUMMARY_S`,
+   `API_STALL_S`, `API_LINES_PER_DAY`, `API_STALLS_PER_DAY`,
+   `RUN_PROGRESS_LINES_PER_DAY`; `python3 -m src.settings --list roll`, §7);
+   every other setting the service holds is kept.
 7. `upload`: `site_static.py stage`, `wrangler deploy` to the Worker
    `statbotics-site`, then `site_static.py shipped`, which writes the commit and
    the time it went live into the build's `builds.json` entry (§10). Every
@@ -115,6 +116,54 @@ The last line is `ship: ok`, or `ship: failed (<the failed steps or checks>)`
 with a non-zero exit. A failed check leaves the release live and the ship
 failing: fix forward, or go back one release (ship the previous release's code
 again, through a pull request and `make ship`).
+
+### The checks inside make ship
+
+`ship: failed (…)` means the release has a problem, and `ship: ok` that it is
+healthy: no verifying step fails on a passing slowness, and none passes a real
+miss. Each waits, bounded, for what a healthy release takes time to show, then
+judges; every failure line says what was expected, what was seen, and whether it
+was a timeout or a miss, never a traceback. The bounds are command-line options of
+the scripts (tests set them to fractions of a second); the defaults come from these
+measurements:
+
+- a new server instance answers its first requests 16 to 20 s late (the latency
+  lines' stalls at every deploy of Tue 12-15; `/info` took 23.7 s at 22:02 PT
+  with 15 requests in flight);
+- the site's new build reaches the home page about a minute after the upload
+  (Tue 12-15 19:22 PT: the previous release's page seconds after it, the new one a
+  minute later);
+- a full `check-prepared` makes about 1,430 reads (Wed 12-16 00:10 PT: 1,429
+  requests in 39 s, 37 a second with 8 at once, the slowest 3.0 s, none retried);
+  seven runs in 15 minutes on Tue 12-15 17:48 to 18:00 PT, about 10,000 requests in
+  all, met reads of 4 to 30 s that one at a time took 0.2 to 0.8 s.
+
+| Step | What could fail on a healthy release | What it does | Bound, and why |
+|---|---|---|---|
+| `settings-check` | nothing of a passing kind: one read of the service's settings by `gcloud` | refuses the roll naming each missing setting | none |
+| `archive-check` | one failed read of `builds.json` in R2 | `r2_api.py` tries a call that gets no answer, a 429 or a 5xx again, 3 requests in all, 2 and 5 s apart; an absent list or a refusal still stops the ship | 7 s of waits |
+| `failure-init` | one failed R2 call | the same retry of `r2_api.py` | 7 s of waits |
+| `ship-check`: the commit rule | the new instance answering `/info` late (Tue 12-15 22:02 PT); the home page still the previous build (19:22 PT) | reads `/info` every 5 s, each read waiting 45 s for its answer, until it names the commit, for at most 180 s; then the home page the same way; prints how long each took | 180 s each: three times the minute the page took, and many times the 16 to 20 s stall; a read under way at the bound ends at its own 45 s |
+| `ship-check`: every other read | one slow or refused read (the Worker scripts list, the cache headers, the previous build's file, the inactive team's files) | 3 tries, 2 and 5 s apart, on a timeout or 429/5xx; a 404 is an answer at once | 7 s of waits a read |
+| `ship-check`: the pages | a page slower than the fixed wait | judges each page once its content is drawn (`data-collector-start`), waiting at most 20 s from its opening | twice the page's own 10 s bound |
+| `check-prepared` | one 30 s read timing out (Tue 12-15 17:50 PT), after repeated runs had slowed Cloudflare's answers | at most 100 reads a second, 8 at once; a read that times out or answers 429/5xx is tried again, 4 tries in all, 2, 5 and 10 s apart; a 404 is a miss at its first try; a read with no answer at its last try stops the check naming the file and that it timed out | 17 s of waits and four 30 s tries a read; 8 at once (16 before) set the pace measured, 37 a second, and the 100-a-second cap holds a faster answer from becoming a burst |
+| `failure-check` | the new instance answering late | 3 tries of up to 30 s, 10 s apart; an answer that is not the failure check's report is failing, named | 110 s |
+
+What stays a failure: the commit not served after its bound, a page making a
+request to the mirror's server or showing the status line, a prepared file
+absent (404), answering a fault at every try or never answering, a live season's
+file without its windows, and a failure recorded after the ship's start.
+
+**A release whose pages require something new of a prepared file.** The ship
+uploads the pages before any publish of the new code has run, so pages that read a
+file by a rule its writer meets only from this release on (a field the writer adds,
+windows on a file that had none) find the old file, and `check-prepared` fails on
+it: pages then show the status line until the next publish of that season, and the
+failure is real. Its miss line names the command whose publish writes the file again
+(`make reprocess-curr-year`, or `make reprocess-year YEAR=<trailing season>`). Such
+a change ships in two releases: first the writer (then its republish or fill), then
+the pages that require it (Tue 12-15 18:44 PT, release 6a003686b990: pages that read
+`team_to_events` by its windows shipped before a publish had written them).
 
 **The ship log.** The whole output goes to a new file
 `docs/superpowers/rig/deploy/ship-logs/<UTC YYYYMMDDTHHMMSSZ>-<commit 12>.log` in
@@ -490,7 +539,9 @@ a cached index or image does not hide a sheet R2 no longer holds. Every file a p
 judges by its own windows must carry them (`unsettled`): the home files and, for each
 live season, the season list, the top-100 file, the season parts, the Noteworthy file
 and the sampled team-year files; a page reads such a file without them as missing. It
-prints one line per miss.
+prints one line per miss, then a line counting its reads, requests, retries and slowest
+read; its pacing and retries are in §1, "The checks inside make ship". Run it at most
+once in 15 minutes: repeated runs in a short time slowed Cloudflare's answers on Tue 12-15.
 
 Before a deploy that changes how the manifest is written, take
 `make manifest-backup` (copies `manifest.json` to
@@ -643,10 +694,10 @@ and API after each cycle.
 every name of `REQUIRED_SERVICE` (`python3 -m src.settings --check server` in
 the image's start command refuses otherwise); a reprocess job those of
 `REQUIRED_JOB` (the same without `BACKEND_URL` and `RELEASE_COMMIT`). The roll
-sets `RELEASE_COMMIT`, `SENTRY_DSN` and `R2_PRIVATE_BUCKET`, and the five API
-latency settings below from [ship.env](ship.env) (`--list roll`); the others
+sets `RELEASE_COMMIT`, `SENTRY_DSN` and `R2_PRIVATE_BUCKET`, and the six
+tunables below from [ship.env](ship.env) (`--list roll`); the others
 the service keeps from before (`--list service`, read by the ship's
-`settings-check`). The API latency settings are tunables, not required: a
+`settings-check`). These tunables are not required: a
 revision starts without them, and changing one is a one-line change to
 `ship.env` and a ship.
 
@@ -657,6 +708,7 @@ revision starts without them, and changing one is a one-line change to
 | `API_STALL_S` | `5` | The event loop not running this long with requests in flight is a stall: a `stall-start` line with the request thread's stack | Above any single ordinary read (the public API's 99th percentile is 3.2 s); the nightly freezes lasted 11 to 17 minutes |
 | `API_LINES_PER_DAY` | `5000` | Slow-request lines one process sends in a UTC day at most; past it they are counted (`slow_lines_held`) | Half again the worst day measured (3,370 on Fri 11-20); no caller can make a line longer than about 1.1 KB, so a runaway is at most about 5.6 MB a day |
 | `API_STALLS_PER_DAY` | `100` | Stall pairs one process sends in a UTC day at most, besides one pair a minute; past it they are counted (`stall_pairs_held`) | About 6 stall episodes a day were measured; 100 pairs is at most about 0.34 MB a day |
+| `RUN_PROGRESS_LINES_PER_DAY` | `1500` | Progress lines of the run lines one process sends in a UTC day at most, apart from the 3,000 start, finish and skip lines | One run open all day sends 1,440 (one a minute, `RUN_PROGRESS_S`) |
 
 Other tunables have defaults that hold in production, and nothing
 sets them: `DUCKDB_SYNC_TTL` (30 s), `TBA_CACHE_DIR` (`/tmp/tba-cache`),
@@ -665,9 +717,7 @@ reprocess-year REFRESH_TBA=1` does), `SENTRY_ERRORS_PER_DAY` (10, the route-erro
 cap), `SENTRY_ERRORS_PER_RUN` (20, the most Sentry errors one run of the failure
 record sends; past it, log lines and one error saying how many were held),
 `RUN_PROGRESS_S` (60, the seconds between the progress lines of an open run; the run
-lines design), `RUN_PROGRESS_LINES_PER_DAY` (1,500, the progress lines one process sends
-in a UTC day at most, apart from the 3,000 start, finish and skip lines; one run open all
-day sends 1,440) and `PUBLISH_READ_RETRY_S` (`5,10,20`). `K_REVISION` (empty) is
+lines design) and `PUBLISH_READ_RETRY_S` (`5,10,20`). `K_REVISION` (empty) is
 set by Cloud Run itself in every instance (the revision's name, carried by the API
 latency lines as `revision`); nothing of ours sets it.
 
@@ -901,8 +951,9 @@ build answers other than 200 (it reads `builds.json` from `SITE_ARCHIVE`). With
 `--workers`, as inside `make ship`, it also fails when Cloudflare's
 configuration lets a Worker run on a request a page makes (a route on the
 site's or the data address's host naming another Worker, or a script on the
-site's Worker). With `--commit` it fails when the server's `/info` or the home
-page's `statbotics-release` meta names another commit. It reports and does not
+site's Worker). With `--commit` it waits, at most 180 s each, for the server's
+`/info` and then the home page's `statbotics-release` meta to name the commit, and
+fails when one does not (§1, "The checks inside make ship"). It reports and does not
 roll back; a failure is answered by a fix-forward ship.
 
 **Never add:**
