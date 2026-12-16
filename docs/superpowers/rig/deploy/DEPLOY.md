@@ -301,6 +301,7 @@ the mail alone, by one rule, **the report rule**:
 | Page collector | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (unhandledrejection)` (the event's kind, `unknown` when not known) | `kind`, `page`, `event`, `value_type` `unreadable` | — |
 | Page collector | a report whose making or sending threw | `Report that could not be sent: uncaught-error` (the report's kind) | `kind` `unsendable`, `report_kind`, `page` | — |
 | Page collector | a read that worked only through the index read again at a fresh address (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered` | `kind` `stale-index-recovered`, `subject` (the prepared file's path), `page`, `index_cycle`, `index_age` and `index_from` of the stale index, `address` (the key that answered 404: the file or its team part file), `fresh_address`, `fresh_cycle` | find what served an index older than its files (`index_age`, `index_from`) |
+| Page collector | a read whose browser store did not answer within `STORE_WAIT_MS` (2 s), read from the network instead (level `warning`: the visitor saw the data, later) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa` | `kind` `store-silent`, `subject` (the prepared file's path), `page`, `waited_ms` | count them against page loads: a growing count is browsers whose store stops answering |
 | Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
 | Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
 | Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
@@ -317,7 +318,7 @@ or index), one per kind for a value that is not an Error
 (`["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`,
 `["uncaught", "error-event", <type>]`, `["uncaught", "unreadable", <kind>]`),
 `["report", "unsendable", <kind>]`, `["stale-index-recovered"]` for every recovered
-read (one issue whatever the file),
+read (one issue whatever the file), `["store-silent"]` for every read past a silent store,
 `["ship step failed: <step>"]`, `["workflow failed: <name>"]`,
 `["rig test error"]` and `["server test error"]`; a pipeline report with no
 error has `["pipeline", <source>, <kind>, <subject>]`, the alert

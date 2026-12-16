@@ -629,6 +629,96 @@ test("a page whose content never draws starts the collector at the bound, and sa
   }
 });
 
+test("a second load whose browser store does not answer draws from the network, and reports it", async () => {
+  // The blank second load (Tue 12-15 18:20 PT): a settled Teams list stored by the first
+  // load, so the head script sends nothing and the page asks the store first. Another tab of
+  // the site holds a write on the store, which therefore does not answer. What only a real
+  // browser shows: IndexedDB's own locking between two documents, and the page drawn (not
+  // left blank with no request) once the store wait has passed.
+  S.data.use("A");
+  const pg = await S.open();
+  const path = "/teams?year=2024";
+  let holder = null;
+  let report = null;
+  try {
+    await pg.load(path, { clock: T0 });
+    holder = await pg.context.newPage();
+    await holder.goto(`${SITE_ORIGIN}/blog`, { waitUntil: "load" });
+    await holder.evaluate(
+      () =>
+        new Promise((held) => {
+          const req = indexedDB.open("keyval-store");
+          req.onsuccess = () => {
+            const s = req.result.transaction("keyval", "readwrite").objectStore("keyval");
+            // Kept open by chained requests until the test lets it go.
+            const spin = () => {
+              if (!window.__letGo) s.get("held").onsuccess = spin;
+            };
+            s.put(1, "held").onsuccess = () => {
+              held();
+              spin();
+            };
+          };
+        })
+    );
+    const mark = S.sentry.mark();
+    report = S.sentry.received((e) => e.tags?.kind === "store-silent", LIMIT_MS + 15000, mark);
+    // load() waits for content drawn: without the store wait it timed out, nothing drawn.
+    const c = await pg.load(path, { how: "reload" });
+    // Read through the index (the versioned file may come from the browser's own cache).
+    assert.ok(listed(c.before).includes("manifest"), JSON.stringify(c.before));
+    assert.ok((await pg.page.locator("table tbody tr").count()) > 0, "the table is drawn");
+    const { event } = await report;
+    assert.equal(event.tags.subject, "team_years/2024.limit=100.metric=epa");
+    assert.equal(event.level, "warning");
+  } finally {
+    if (holder) await holder.evaluate(() => (window.__letGo = true)).catch(() => {});
+    await report?.catch(() => {});
+    await pg.close();
+  }
+});
+
+test("a read that throws shows the status line, not Loading, and reports the error", async () => {
+  // The stored copy is replaced by one whose windows are not pairs, so the read's rule
+  // throws. What only a real browser shows: the page's own path from the store to the
+  // drawn status line and the collector's report of the error, through the real export.
+  S.data.use("A");
+  const pg = await S.open();
+  const path = "/teams?year=2024";
+  const file = "team_years/2024.limit=100.metric=epa";
+  let report = null;
+  try {
+    await pg.load(path, { clock: T0 });
+    await pg.page.evaluate(
+      (key) =>
+        new Promise((done) => {
+          const req = indexedDB.open("keyval-store");
+          req.onsuccess = () => {
+            const tx = req.result.transaction("keyval", "readwrite");
+            const s = tx.objectStore("keyval");
+            s.get(key).onsuccess = (e) => {
+              const rec = e.target.result;
+              s.put({ ...rec, data: { ...rec.data, unsettled: [5] } }, key);
+            };
+            tx.oncomplete = () => done();
+          };
+        }),
+      `v7_${file}`
+    );
+    const mark = S.sentry.mark();
+    report = S.sentry.received((e) => e.tags?.kind === "caught-error", LIMIT_MS + 15000, mark);
+    // The probe's "drawn" means data on screen, so the status line is waited for itself.
+    await pg.page.reload({ waitUntil: "commit" });
+    await pg.page.locator("[role=status]").waitFor({ timeout: LIMIT_MS });
+    assert.equal(await pg.page.getByText("Loading data, please wait").count(), 0);
+    const { event } = await report;
+    assert.equal(event.exception?.values?.[0]?.type, "TypeError");
+  } finally {
+    await report?.catch(() => {});
+    await pg.close();
+  }
+});
+
 test("the collector waits for the content however long its data takes: the Teams table held", async () => {
   // The Teams page starts its read one draw after the router is ready, so no count of the
   // page's reads tells when its table is drawn. The table's file is held while the page

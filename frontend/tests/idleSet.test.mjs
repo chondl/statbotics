@@ -181,6 +181,11 @@ function storeWorld({ prefetchFails = false } = {}) {
     now: () => clock.t,
     currYear: CURR,
     idle: () => undefined,
+    timer: () => undefined,
+    storeSilent: () => undefined,
+    readThrew: (e) => {
+      throw e;
+    },
   });
   const keep = (path, unsettled, checkedAt) =>
     idb.set(`v7_${path}`, { data: { unsettled, weeks: [] }, fetchedAt: checkedAt, checkedAt, address: null });

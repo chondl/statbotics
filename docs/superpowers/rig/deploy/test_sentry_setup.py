@@ -789,12 +789,15 @@ class LogTests(Base):
                                event="slow", duration_s=18.4, status=200, path="/v3/matches?year=2026",
                                pipeline_open="cycle-current", in_flight=23, first_request=True, waited_s=14.0,
                                timestamp="2026-12-15T19:30:00+00:00")
-        stack = "src/google/storage.py:120 list_blobs\nsrc/data/router.py:88 gc\nmain.py:1 run\nx.py:2 y"
+        # A stall line gives each frame its own attribute (stack_00 innermost); a frame that
+        # Sentry's scrubber filtered shows as such and costs only itself.
         self.fake.add_log_line("Server stalled", event="stall-start", stall="ab12cd34", stall_s=6.0,
-                               pipeline_open="job-blob-collection", stack=stack,
+                               pipeline_open="job-blob-collection", stack_00="src/google/storage.py:120 list_blobs",
+                               stack_01="[Filtered]", stack_02="main.py:1 run", stack_03="x.py:2 y",
                                timestamp="2026-12-15T19:20:41+00:00")
         self.fake.add_log_line("Server stall ended", event="stall-end", stall="ab12cd34", stall_s=840.0,
                                pipeline_open=None, stack=None)
+        # A line sent before (Tue 12-15) carries the joined stack.
         self.fake.add_log_line("Server stalled", event="stall-start", stall="99999999", stall_s=7.0,
                                pipeline_open="", stack="a.py:1 f", timestamp="2026-12-15T19:45:00+00:00")
         code, out = self.run_logs("api-latency", "--hours", "1")
@@ -819,7 +822,7 @@ class LogTests(Base):
                       "  23 in flight  first request", slow[0])
         self.assertIn("3.8 s  200  /v3/team/254  1 in flight", slow[1])
         self.assertIn("  Tue 12-15 11:20 PT  14 min  job-blob-collection  src/google/storage.py:120 list_blobs"
-                      " | src/data/router.py:88 gc | main.py:1 run", out)
+                      " | [Filtered] | main.py:1 run", out)
         self.assertIn("  Tue 12-15 11:45 PT  no end line (worker killed, or still stalled)  no run  a.py:1 f", out)
         self.assertEqual(out.splitlines()[-2:], ["gaps (no summary line from any instance):",
                                                  "  Tue 12-15 11:20 PT, 2 intervals (10 min)"])

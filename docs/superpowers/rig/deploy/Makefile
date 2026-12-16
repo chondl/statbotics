@@ -83,7 +83,6 @@ RIG_DIR      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 DEPLOY_SH    := $(RIG_DIR)/deploy.sh
 BILLING_ACCT ?= 01DAA6_73BA7B_54EFE1
 BILLING_TABLE ?= $(PROJECT_ID).billing_export.gcp_billing_export_v1_$(BILLING_ACCT)
-DAYS         ?= 30
 
 # The rig settings file (no secrets): the Sentry addresses, the private bucket,
 # the build archives. A command-line value overrides it.
@@ -431,12 +430,12 @@ run-job: ## Run a source's scheduled job once, now. Usage: make run-job SOURCE=j
 # Pause the five jobs around a manual data rebuild so their manifest writes
 # cannot race the rebuild's. The pause window (failures/pause.json in the
 # private bucket) keeps the failure check from counting the paused sources
-# late until it ends; an expired window is ignored.
-HOURS ?= 6
+# late until it ends; an expired window is ignored. Its default is its own: a
+# global HOURS default would leak into `make runs` and `make api-latency`.
 .PHONY: pause-cron resume-cron
 pause-cron: ## Pause the five scheduled jobs and write a pause window of HOURS (default 6)
 	@fail=0; \
-	$(FAILURE_CHECK) --pause $(HOURS) --by pause-cron $(PRIVATE_ARGS) || fail=1; \
+	$(FAILURE_CHECK) --pause $(or $(HOURS),6) --by pause-cron $(PRIVATE_ARGS) || fail=1; \
 	for j in $(SCHED_JOBS); do $(GC) scheduler jobs pause $$j --location $(REGION) || fail=1; done; \
 	exit $$fail
 
@@ -513,7 +512,9 @@ info: ## Show the deployed backend /info
 CREDS_ALL   = (SELECT IFNULL(SUM(c.amount),0) FROM UNNEST(credits) c)
 CREDS_FREE  = (SELECT IFNULL(SUM(c.amount),0) FROM UNNEST(credits) c WHERE c.type="DISCOUNT")
 CREDS_PROMO = (SELECT IFNULL(SUM(c.amount),0) FROM UNNEST(credits) c WHERE c.type="PROMOTION")
-BILL_WINDOW = WHERE DATE(usage_start_time) >= DATE_SUB(CURRENT_DATE(), INTERVAL $(DAYS) DAY)
+# The bill's window, DAYS (default 30): its default is its own, so it cannot leak into
+# another target's DAYS (`make api-latency`).
+BILL_WINDOW = WHERE DATE(usage_start_time) >= DATE_SUB(CURRENT_DATE(), INTERVAL $(or $(DAYS),30) DAY)
 BQ          = bq query --use_legacy_sql=false --project_id=$(PROJECT_ID) --format=pretty
 
 .PHONY: bill bill-services
@@ -699,8 +700,8 @@ sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), ev
 runs: ## The server's run lines of the last HOURS (default 24) per source: runs, ok, failed, stopped, slowest, last; then busy skips
 	$(SENTRY_SETUP) runs --hours $(or $(HOURS),24)
 
-api-latency: ## The API's latency of the last HOURS (default 24; DAYS=7 for a week) from Sentry: per family median, 90%, 99%, by run state; slowest requests; stalls; gaps
-	$(SENTRY_SETUP) api-latency --hours $(or $(HOURS),24)$(if $(DAYS), --days $(DAYS))
+api-latency: ## The API's latency of the last HOURS (default 24; DAYS=7 for a week; HOURS wins when both are given) from Sentry: per family median, 90%, 99%, by run state; slowest requests; stalls; gaps
+	$(SENTRY_SETUP) api-latency $(if $(HOURS),--hours $(HOURS),$(if $(DAYS),--days $(DAYS),--hours 24))
 
 proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
 	python3 $(RIG_DIR)/proxy_logs.py

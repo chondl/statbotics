@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime
 
 import test_fakes as fakes
 
@@ -510,6 +511,30 @@ class SentryTest(MakeCase):
             ["setup", "--failure-check-url", f"{RUN_APP}/v3/data/failures"],
             ["usage"], ["recent", "--minutes", "30"], ["recent", "--minutes", "60"],
             ["recent-logs", "--minutes", "30"]])
+
+    def test_the_spans_of_the_sentry_reading_targets_are_their_own(self):
+        # Another target's span (pause-cron's HOURS, bill's DAYS) never leaks in: each target
+        # takes its own default, and a HOURS given wins over a DAYS given.
+        for target, extra in (("runs", ()), ("runs", ("HOURS=3",)), ("api-latency", ()),
+                              ("api-latency", ("HOURS=1",)), ("api-latency", ("DAYS=7",)),
+                              ("api-latency", ("HOURS=1", "DAYS=7")), ("sentry-recent-logs", ())):
+            rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
+            self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
+            ["runs", "--hours", "24"], ["runs", "--hours", "3"], ["api-latency", "--hours", "24"],
+            ["api-latency", "--hours", "1"], ["api-latency", "--days", "7"],
+            ["api-latency", "--hours", "1"], ["recent-logs", "--minutes", "60"]])
+
+    def test_pause_cron_and_bill_keep_their_own_defaults(self):
+        rc, out, err = self.make("pause-cron")
+        self.assertEqual(rc, 0, out + err)
+        window = json.loads(self.services.cloudflare.buckets["statbotics-private"]["failures/pause.json"][0])
+        span = datetime.fromisoformat(window["until"]) - datetime.fromisoformat(window["written"])
+        self.assertEqual(round(span.total_seconds()), 6 * 3600)
+        # bill's query by a logging fake in bq's place.
+        rc, out, err = self.make("bill", "BQ=probe")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("INTERVAL 30 DAY", " ".join(self.calls("probe")[-1]["args"]))
 
 
 class Archives(MakeCase):

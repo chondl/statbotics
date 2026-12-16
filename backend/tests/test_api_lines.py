@@ -801,7 +801,10 @@ def test_a_stall_of_the_event_loop_sends_its_stack_and_its_end(api_lines, clocks
         a = start["attributes"]
         assert (a["event"], a["stall_s"], a["in_flight"], a["pipeline_run"]) == ("stall-start", 5.1, 3, "0badf00d")
         # Innermost first: the event's wait, then the call that waits on it.
-        frames = a["stack"].splitlines()
+        # One attribute per frame (stack_00 innermost), no joined stack.
+        assert "stack" not in a
+        frames = [a[f"stack_{i:02d}"] for i in range(a["frames"])]
+        assert f"stack_{a['frames']:02d}" not in a
         assert frames[0].startswith("threading.py:")
         assert any(f.endswith(" blocked_on_the_test_s_event") for f in frames[:3])
         assert a["frames"] <= al.STACK_FRAMES and a["part"] == "server"
@@ -993,6 +996,26 @@ def test_the_stack_is_bounded_and_carries_no_variables():
     assert len(frames) == al.STACK_FRAMES
     assert all(f.endswith(" deep") for f in frames[1:])
     assert all(":" in f and "=" not in f for f in frames)
+
+
+def test_each_frame_of_a_stall_s_stack_is_its_own_attribute():
+    # Sentry's server-side scrubber replaces a whole value that contains a word such as
+    # "auth", "secret" or "credentials" with "[Filtered]" (the stall of Tue 12-15 17:53 PT
+    # arrived so): a frame in google/auth/… must cost that frame alone, not the stack.
+    frames = ["google/auth/transport/requests.py:193 refresh", "src/google/storage.py:120 list_blobs",
+              "main.py:66 __call__"]
+    attrs = al.stack_attributes(frames)
+    assert attrs == {"stack_00": frames[0], "stack_01": frames[1], "stack_02": frames[2], "frames": 3}
+    assert sum("auth" in v for v in attrs.values() if isinstance(v, str)) == 1
+    assert al.stack_attributes([]) == {"frames": 0}
+
+
+def test_a_stall_s_frames_are_scrubbed_of_secrets_like_every_line(api_lines, monkeypatch):
+    monkeypatch.setattr(sentry, "_secrets", lambda: ("s3cr3tvalue",))
+    sentry.api_line("Server stalled", al.stack_attributes(["x/s3cr3tvalue.py:1 f", "main.py:2 g"]))
+    [line] = api_lines
+    assert line["attributes"]["stack_00"] == "x/[removed].py:1 f"
+    assert line["attributes"]["stack_01"] == "main.py:2 g"
 
 
 # --- the open runs ------------------------------------------------------------------------
