@@ -134,6 +134,81 @@ class CarriedFiles(unittest.TestCase):
         self.assertEqual(out, ["carried: 0 files of 0 builds (the archive lists none)"])
 
 
+# The build just shipped ("new", marked with the commit by site_static's `shipped`) names
+# two files no earlier build names; chunks/shared.js is in every build.
+ROLLOUT_COMMIT = "c" * 40
+ROLLOUT = [dict(b, commit=ROLLOUT_COMMIT) if b["build_id"] == "new" else dict(b) for b in CARRIED]
+NEW_OWN = [f"{SITE}/_next/static/new/_buildManifest.js", f"{SITE}/_next/static/chunks/%5Bteam%5D-1.js"]
+NOT_FOUND = (404, {"content-type": "text/html", "cache-control": STATIC_CC}, b"")
+
+
+class CarriedRollout(unittest.TestCase):
+    """Wed 12-16 08:33 PT: seconds after the upload, 7 of the 15 scripts new in the shipped
+    build answered 404 (HEAD, one location) and the same addresses answered 200 minutes
+    later. Cloudflare documents why: a deployment takes time to reach every location, and
+    meanwhile a request can be served by the previous version, whose manifest lacks the new
+    build's files. So a 404 for a file only the build just shipped names is asked again,
+    bounded; any other 404, or one past the bound, still fails."""
+
+    def check(self, late_until, commit=ROLLOUT_COMMIT, late=NEW_OWN, bound=60.0, poll=5.0):
+        clock = Clock()
+        read, asked = carried_site()
+
+        def rolling(url, method="GET", headers=None):
+            if url in late and clock.t < late_until:
+                asked.append((method, url))
+                return NOT_FOUND
+            return read(url, method, headers)
+        out = []
+        problems = sc.carried_problems(rolling, SITE, ROLLOUT, commit, bound, poll, clock, clock.sleep,
+                                       say=out.append)
+        return problems, out, clock, asked
+
+    def test_the_new_build_s_files_served_a_little_late_pass_saying_how_long(self):
+        problems, out, clock, asked = self.check(late_until=12.0)
+        self.assertEqual(problems, [])
+        self.assertEqual(clock.waits, [5.0, 5.0, 5.0])
+        self.assertEqual(len([u for _, u in asked if u in NEW_OWN]), 2 * 4)
+        self.assertEqual(out, [
+            "carried: 2 files new in build new answered 404 at first (the new version not yet in place "
+            "where asked); asked again 3 times over 15 s: all served",
+            "carried: 8 files of 3 builds answer 200 with their type and a year's immutable keeping"])
+
+    def test_a_new_file_still_missing_at_the_bound_fails(self):
+        problems, out, clock, _ = self.check(late_until=1e9, late=NEW_OWN[:1], bound=30.0)
+        self.assertEqual(sum(clock.waits), 30.0)
+        self.assertEqual(problems, ["/_next/static/new/_buildManifest.js of build(s) new answers 404, "
+                                    "still after 30 s of asking again (bound 30 s)"])
+        self.assertEqual(out, ["carried: 1 file new in build new answered 404 at first (the new version not yet "
+                               "in place where asked); asked again 6 times over 30 s: 1 still 404"])
+
+    def test_a_missing_file_an_earlier_build_also_names_fails_at_once(self):
+        # chunks/shared.js was served by the previous version too: its 404 is not the roll-out.
+        problems, out, clock, _ = self.check(late_until=1e9, late=[f"{SITE}/_next/static/chunks/shared.js"])
+        self.assertEqual(clock.waits, [])
+        self.assertEqual(problems, ["/_next/static/chunks/shared.js of build(s) old, staged, new answers 404"])
+
+    def test_without_the_commit_nothing_is_asked_again(self):
+        # `make ship-check` by hand: no build is the one just shipped, so a 404 is final.
+        problems, _, clock, _ = self.check(late_until=1e9, commit=None)
+        self.assertEqual(clock.waits, [])
+        self.assertEqual(len(problems), 2)
+
+    def test_a_new_file_served_late_is_judged_on_its_type_and_keeping(self):
+        clock = Clock()
+        read, _ = carried_site()
+        wrong = (200, {"content-type": "text/javascript", "cache-control": HTML_CC}, b"")
+
+        def rolling(url, method="GET", headers=None):
+            if url == NEW_OWN[0]:
+                return NOT_FOUND if clock.t < 5.0 else wrong
+            return read(url, method, headers)
+        problems = sc.carried_problems(rolling, SITE, ROLLOUT, ROLLOUT_COMMIT, 60.0, 5.0, clock, clock.sleep,
+                                       say=lambda s: None)
+        self.assertEqual(problems, [f"/_next/static/new/_buildManifest.js of build(s) new: Cache-Control "
+                                    f"{HTML_CC!r} (want {STATIC_CC!r})"])
+
+
 DATA = "https://data.test"
 
 

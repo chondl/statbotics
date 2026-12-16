@@ -12,7 +12,11 @@ browser (playwright-cli) and fails if
   * any file of any build the archive of carried build files lists (read through
     site_static.open_archive; only when --archive is given) answers other than 200, or
     with a Content-Type other than its kind's or a Cache-Control other than the year's
-    immutable one: a tab open on any retained build loads every file its build names, or
+    immutable one: a tab open on any retained build loads every file its build names (with
+    --commit, a 404 for a file only the build just shipped names is asked again every --poll
+    seconds for at most --release-wait seconds, since the new version of the site reaches
+    Cloudflare's locations one by one; the line `carried: N files new in build B answered 404
+    at first …` says how many and for how long), or
   * with --commit, the server's `/info` `RELEASE_COMMIT` or the home page's
     `statbotics-release` meta does not name the commit within its bound: each is read every
     --poll seconds until it names the commit, for at most --release-wait seconds each
@@ -278,12 +282,21 @@ FILE_TYPES = {"js": "text/javascript", "css": "text/css", "woff2": "font/woff2",
 CARRIED_WORKERS = 8
 
 
-def carried_problems(read, site, builds, say=print, workers=CARRIED_WORKERS):
+def carried_problems(read, site, builds, commit=None, bound_s=RELEASE_WAIT_S, poll_s=POLL_S,
+                     clock=time.monotonic, sleep=time.sleep, say=print, workers=CARRIED_WORKERS):
     """Every file of every build the archive lists (the retained builds, after `shipped`),
-    asked once with HEAD: each must answer 200 with its kind's Content-Type and STATIC_CACHE,
+    asked with HEAD: each must answer 200 with its kind's Content-Type and STATIC_CACHE,
     so a tab open on any retained build can still load every script, style, worker and font
     its build names. `read(url, method)` answers (status, headers, body) and may be called
-    from several threads (http_reads.Reader is)."""
+    from several threads (http_reads.Reader is).
+
+    The roll-out: a new version of the site's Worker takes time to reach every location,
+    and meanwhile a request may be served by the previous version, whose manifest lacks the
+    files new in the build just shipped (Cloudflare, "Version skew"). So with `commit`, a
+    404 for a file that only the build marked with that commit names is asked again every
+    `poll_s` seconds, for at most `bound_s` seconds, and the line `carried: N files new in
+    build B answered 404 at first …` says how many and for how long. Any other 404, and one
+    still answering at the bound, is a problem."""
     owners = {}
     for b in builds:
         for p in b["files"]:
@@ -291,6 +304,8 @@ def carried_problems(read, site, builds, say=print, workers=CARRIED_WORKERS):
     if not owners:
         say(f"carried: 0 files of {len(builds)} builds (the archive lists none)")
         return []
+    shipped = [b["build_id"] for b in builds if commit is not None and b.get("commit") == commit]
+    new = {p for p, o in owners.items() if shipped and o == shipped[-1:]}
 
     def ask(path):
         status, headers, _ = read(f"{site}/_next/static/{urllib.parse.quote(path)}", "HEAD")
@@ -298,11 +313,27 @@ def carried_problems(read, site, builds, say=print, workers=CARRIED_WORKERS):
 
     problems = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        answers = list(pool.map(ask, sorted(owners)))
-    for path, status, headers in answers:
+        answers = {p: (s, h) for p, s, h in pool.map(ask, sorted(owners))}
+        late = sorted(p for p in new if answers[p][0] == 404)
+        waiting, start, rounds = late, clock(), 0
+        for _ in range(int(bound_s / poll_s) + 1 if late and poll_s > 0 else 0):
+            if not waiting or clock() - start + poll_s > bound_s:
+                break
+            sleep(poll_s)
+            rounds += 1
+            answers.update({p: (s, h) for p, s, h in pool.map(ask, waiting)})
+            waiting = [p for p in waiting if answers[p][0] == 404]
+    took = clock() - start
+    if late:
+        say(f"carried: {len(late)} file{'s' if len(late) != 1 else ''} new in build {shipped[-1]} answered 404 "
+            f"at first (the new version not yet in place where asked); asked again {rounds} time{'s' if rounds != 1 else ''} over "
+            f"{took:.0f} s: " + (f"{len(waiting)} still 404" if waiting else "all served"))
+    for path in sorted(answers):
+        status, headers = answers[path]
         where = f"/_next/static/{path} of build(s) {', '.join(owners[path])}"
         if status != 200:
-            problems.append(f"{where} answers {status}")
+            again = f", still after {took:.0f} s of asking again (bound {bound_s:g} s)" if path in late else ""
+            problems.append(f"{where} answers {status}{again}")
             continue
         ctype = (headers.get("content-type") or "").split(";")[0].strip()
         want = FILE_TYPES.get(path.rsplit(".", 1)[-1])
@@ -481,7 +512,7 @@ def run(a, clock=time.monotonic, sleep=time.sleep, transport=http_reads.urlopen_
     for p in hosting_problems(as_text(read), a.site):
         failures.append(p)
         print(f"FAIL  hosting  {p}")
-    for p in carried_problems(read, a.site, builds) if a.archive else []:
+    for p in carried_problems(read, a.site, builds, a.commit, a.release_wait, a.poll, clock, sleep) if a.archive else []:
         failures.append(p)
         print(f"FAIL  carried  {p}")
 

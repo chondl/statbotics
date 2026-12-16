@@ -133,6 +133,13 @@ measurements:
 - the site's new build reaches the home page about a minute after the upload
   (Tue 12-15 19:22 PT: the previous release's page seconds after it, the new one a
   minute later);
+- the new build's own files are not yet served everywhere when its home page is:
+  Wed 12-16 08:33 PT, seconds after the home page named the release, 7 of the
+  15 scripts new in that build answered 404 at the site and 8 answered 200; at
+  08:37 PT all answered 200. Cloudflare documents the cause: a new version of a
+  Worker takes time to reach every location, and meanwhile a request may be
+  served by the previous version, whose list of files lacks the new build's
+  ("Version skew" in Cloudflare's Workers documentation);
 - a full `check-prepared` makes about 1,430 reads (Wed 12-16 00:10 PT: 1,429
   requests in 39 s, 37 a second with 8 at once, the slowest 3.0 s, none retried);
   seven runs in 15 minutes on Tue 12-15 17:48 to 18:00 PT, about 10,000 requests in
@@ -144,6 +151,7 @@ measurements:
 | `archive-check` | one failed read of `builds.json` in R2 | `r2_api.py` tries a call that gets no answer, a 429 or a 5xx again, 3 requests in all, 2 and 5 s apart; an absent list or a refusal still stops the ship | 7 s of waits |
 | `failure-init` | one failed R2 call | the same retry of `r2_api.py` | 7 s of waits |
 | `ship-check`: the commit rule | the new instance answering `/info` late (Tue 12-15 22:02 PT); the home page still the previous build (19:22 PT) | reads `/info` every 5 s, each read waiting 45 s for its answer, until it names the commit, for at most 180 s; then the home page the same way; prints how long each took | 180 s each: three times the minute the page took, and many times the 16 to 20 s stall; a read under way at the bound ends at its own 45 s |
+| `ship-check`: the carried files | a file new in the build just shipped answering 404 where the previous version still serves (Wed 12-16 08:33 PT) | asks every file of every retained build once (HEAD); a 404 for a file only the build marked with the shipped commit names is asked again every 5 s until it answers, for at most 180 s, and the line `carried: N files new in build B answered 404 at first …; asked again R times over S s` says how many and how long; any other 404, and one still answering 404 at the bound, fails | 180 s, the commit rule's bound (`--release-wait`, `--poll`): the same roll-out, which took under 4 minutes on Wed 12-16 |
 | `ship-check`: every other read | one slow or refused read (the Worker scripts list, the cache headers, the previous build's file, the inactive team's files) | 3 tries, 2 and 5 s apart, on a timeout or 429/5xx; a 404 is an answer at once | 7 s of waits a read |
 | `ship-check`: the pages | a page slower than the wait | judges each page once its content is drawn (`data-collector-start`) and it has made no new request for 1 s (`--quiet`), a wait that runs in the page for at most 6 s (`--wait`); a page not drawn by then is waited for until it is, at most 20 s from its opening (`--page-wait`) | 6 s, the fixed wait each page had before (32 pages at 6 s each were 192 s of a 288 s check, Wed 12-16); 20 s, twice the page's own 10 s bound |
 | `check-prepared` | one 30 s read timing out (Tue 12-15 17:50 PT), after repeated runs had slowed Cloudflare's answers | at most 100 reads a second, 8 at once; a read that times out or answers 429/5xx is tried again, 4 tries in all, 2, 5 and 10 s apart; a 404 is a miss at its first try; a read with no answer at its last try stops the check naming the file and that it timed out | 17 s of waits and four 30 s tries a read; 8 at once (16 before) set the pace measured, 37 a second, and the 100-a-second cap holds a faster answer from becoming a burst |
@@ -941,7 +949,10 @@ carried. A build's files are deleted only from the archive and only once no
 retained build lists them, so no file a retained build names is ever dropped.
 `make ship-check` asks every file of every retained build (HEAD, about 370 files
 in 6 s on Wed 12-16) and fails naming each file not served 200 with its kind's
-`Content-Type` and the year's immutable `Cache-Control`.
+`Content-Type` and the year's immutable `Cache-Control`. Inside `make ship`
+(with `--commit`) a 404 for a file only the build just shipped names is asked
+again, bounded, while the new version reaches Cloudflare's locations (§1, "The
+checks inside make ship").
 `test_site_static.py` (`OldTabs`) plays forty ships over three weeks and fails
 when an upload lacks a file of a build live within the carry period.
 
@@ -991,7 +1002,8 @@ configuration lets a Worker run on a request a page makes (a route on the
 site's or the data address's host naming another Worker, or a script on the
 site's Worker). With `--commit` it waits, at most 180 s each, for the server's
 `/info` and then the home page's `statbotics-release` meta to name the commit, and
-fails when one does not (§1, "The checks inside make ship"). It reports and does not
+fails when one does not, and asks again, within the same bound, a file new in
+the shipped build that answered 404 at first (§1, "The checks inside make ship"). It reports and does not
 roll back; a failure is answered by a fix-forward ship.
 
 **Never add:**
