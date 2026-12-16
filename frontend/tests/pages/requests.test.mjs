@@ -452,8 +452,9 @@ test("a semi-warm load within 4 hours sends no document request", async () => {
 // Requests a page makes to other addresses that are not reads of data: the robot photos
 // from The Blue Alliance (the photo helper in src/utils.tsx), a match's video, and the
 // match schedules the Simulation tab reads. None of them reaches anything in the suite:
-// no host name but 127.0.0.1 resolves in its browser. The site has no analytics script.
-// Error reports go to the fake Sentry (requirements F13.6).
+// no host name but 127.0.0.1 resolves in its browser. The export has no analytics script:
+// Cloudflare's Web Analytics beacon is written in by Cloudflare as it serves a page, so the
+// suite's site never carries it. Error reports go to the fake Sentry (requirements F13.6).
 const NOT_DATA = [
   new RegExp(`^${SENTRY_ORIGIN.replace(/\./g, "\\.")}/api/\\d+/envelope/`),
   /^https:\/\/www\.thebluealliance\.com\/api\/v3\/team\/frc\w+\/media\/\d{4}$/,

@@ -97,7 +97,10 @@ may show the match's video in YouTube's embedded player
 (`src/pagesContent/match/[match_id]/video.tsx`), and the event page's Simulation and SOS
 tabs may read Cheesy Arena's match schedule templates from GitHub (their worker,
 `src/pagesContent/event/[event_id]/worker.ts`; Cheesy Arena's licence does not clearly allow
-publishing them from the store); it sends nothing else to any outside
+publishing them from the store), and every page runs Cloudflare's Web Analytics beacon, which
+Cloudflare writes into each page it serves (no code here names it; it loads from
+`static.cloudflareinsights.com` and reports to the site's own `/cdn-cgi/rum`); it sends
+nothing else to any outside
 service ([the root CLAUDE.md's tenet](../CLAUDE.md#tenet-pages-read-only-static-files)). `tests/guards.test.mjs` keeps
 `src/api/errorReports.ts` the only file naming Sentry's address or library, `src/utils.tsx`
 the only one naming The Blue Alliance's API, the match page's video the only one naming

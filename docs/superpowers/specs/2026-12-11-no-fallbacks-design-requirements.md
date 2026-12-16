@@ -510,14 +510,21 @@ requirements below are shaped by that.
   in the tabs' worker). They are not in the store of prepared files because Cheesy Arena's
   licence allows redistribution only to contribute to Cheesy Arena, so publishing them from
   the mirror's public bucket is not clearly allowed (owner, Wed 2026-12-16: keep reading
-  GitHub, with no change for a visitor). So the tenet "pages read only static files" gains
-  this exception, exactly:
+  GitHub, with no change for a visitor). So is Cloudflare's Web Analytics beacon, which
+  Cloudflare writes into every page it serves to a browser, by a setting of the site's zone
+  (the export holds no such tag): a module script
+  (`<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/…"
+  data-cf-beacon='{"version":…,"token":…,"spa":2}'>`, before `</body>`), which loads from
+  `static.cloudflareinsights.com` and posts its report of the page's load to the site's own
+  address `/cdn-cgi/rum`, answered by Cloudflare (seen in a browser's load of the live home
+  page, Wed 2026-12-16; owner, the same day: it stays). So the tenet "pages read only static
+  files" gains this exception, exactly:
 
   > **A page may send error reports to Sentry, may fetch a team's robot photo from The
   > Blue Alliance and the image host it names, the match page may show the match's video
-  > in YouTube's embedded player, and the event page's Simulation and SOS tabs may read match
-  > schedule templates from Cheesy Arena on GitHub. It sends nothing else to any outside
-  > service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
+  > in YouTube's embedded player, the event page's Simulation and SOS tabs may read match
+  > schedule templates from Cheesy Arena on GitHub, and every page runs Cloudflare's Web
+  > Analytics beacon. It sends nothing else to any outside service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
   > sends error reports; it reads no data from Sentry, and before the page's content is drawn
   > it does nothing but keep an error for later. The robot photo helper
   > (`frontend/src/utils.tsx`) is the only code that reads from The Blue Alliance. The match
@@ -527,7 +534,11 @@ requirements below are shaped by that.
   > is the only code that reads the schedule templates, from
   > `raw.githubusercontent.com/Team254/cheesy-arena`; they are not in the store of prepared
   > files because Cheesy Arena's licence does not clearly allow redistributing them. A
-  > frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
+  > frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one. Cloudflare
+  > writes the Web Analytics beacon into every page it serves to a browser (a setting of the
+  > site's zone at Cloudflare; the export holds no such tag and no code of the site names it):
+  > a module script from `static.cloudflareinsights.com`, which reports the page's load to
+  > the site's own address `/cdn-cgi/rum`, answered by Cloudflare.
 
   Ad blockers commonly block Sentry's address, and the usual way round them is a Worker of
   one's own, which the tenet forbids. So reports arrive from some visitors, not all. That is

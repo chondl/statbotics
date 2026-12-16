@@ -93,9 +93,10 @@ The page-load measurements must show the time to content unchanged.
 **Privacy.** A report carries no cookie and nothing that identifies the visitor. Sentry sees
 the visitor's network address, as any server does, and is set not to store it. Besides a
 team's robot photo, which the team and match pages fetch from The Blue Alliance and the image
-host it names, the match page's video in YouTube's embedded player, and the match schedule
-templates the event page's Simulation and SOS tabs read from Cheesy Arena on GitHub, this is
-the only request a page makes to an outside service. All four need an
+host it names, the match page's video in YouTube's embedded player, the match schedule
+templates the event page's Simulation and SOS tabs read from Cheesy Arena on GitHub, and
+Cloudflare's Web Analytics beacon, which Cloudflare writes into every page it serves, this is
+the only request a page makes to an outside service. All five need an
 exception to the static-files rule, your rule that pages read only static files; the
 exception is under [Wording to approve](#wording-to-approve).
 
@@ -309,9 +310,9 @@ The three below go into the project's instruction file, where every agent reads 
 
 > **A page may send error reports to Sentry, may fetch a team's robot photo from The
 > Blue Alliance and the image host it names, the match page may show the match's video
-> in YouTube's embedded player, and the event page's Simulation and SOS tabs may read match
-> schedule templates from Cheesy Arena on GitHub. It sends nothing else to any outside
-> service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
+> in YouTube's embedded player, the event page's Simulation and SOS tabs may read match
+> schedule templates from Cheesy Arena on GitHub, and every page runs Cloudflare's Web
+> Analytics beacon. It sends nothing else to any outside service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
 > sends error reports; it reads no data from Sentry, and before the page's content is drawn
 > it does nothing but keep an error for later. The robot photo helper
 > (`frontend/src/utils.tsx`) is the only code that reads from The Blue Alliance. The match
@@ -321,7 +322,11 @@ The three below go into the project's instruction file, where every agent reads 
 > is the only code that reads the schedule templates, from
 > `raw.githubusercontent.com/Team254/cheesy-arena`; they are not in the store of prepared
 > files because Cheesy Arena's licence does not clearly allow redistributing them. A
-> frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
+> frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one. Cloudflare
+> writes the Web Analytics beacon into every page it serves to a browser (a setting of the
+> site's zone at Cloudflare; the export holds no such tag and no code of the site names it):
+> a module script from `static.cloudflareinsights.com`, which reports the page's load to
+> the site's own address `/cdn-cgi/rum`, answered by Cloudflare.
 
 **The review question, for every build's review:**
 
