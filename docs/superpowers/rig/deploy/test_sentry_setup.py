@@ -836,21 +836,23 @@ class LogTests(Base):
         self.assertEqual(self.fake.stats_queries[0]["statsPeriod"], ["1440m"])
 
     def summary(self, start, family, state, buckets, max_s, c5xx=0, c429=0, after=0, stalled_s=0.0, stalls=0,
-                old=False):
+                old=False, c4xx=0):
         """A summary line; ``old``, one sent before the server counted stalls."""
         attrs = {b: 0 for b in ss.BUCKETS} | buckets
         if not old:
             attrs |= {"read_after_stall": after, "stalled_s": stalled_s, "stalls": stalls}
         self.fake.add_log_line(f"API latency: {family}", severity="info", event="summary", family=family,
                                state=state, interval_start=start, interval_s=300, instance="00c61b117cab",
-                               count=sum(buckets.values()), count_5xx=c5xx, count_429=c429, max_s=max_s, **attrs)
+                               count=sum(buckets.values()), count_4xx=c4xx, count_5xx=c5xx, count_429=c429,
+                               max_s=max_s, **attrs)
 
     def test_api_latency_reads_percentiles_from_the_summed_buckets_and_lists_slowest_stalls_and_gaps(self):
         # One stall of 14 s in the 19:00 interval: both of its lines carry it, counted once.
         self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6, "b_0_25": 4}, 0.2,
                      stalled_s=14.0, stalls=1)
         self.summary("2026-12-15T19:00:00Z", "match", "open", {"b_30": 2}, 25.0, after=2, stalled_s=14.0, stalls=1)
-        self.summary("2026-12-15T19:05:00Z", "team_year", "none", {"b_0_5": 10}, 0.45, c5xx=1, old=True)
+        self.summary("2026-12-15T19:05:00Z", "team_year", "none", {"b_0_5": 10}, 0.45, c5xx=1, old=True,
+                     c4xx=3)
         for minute in (5, 10, 15, 30, 35, 40, 45, 50):  # none at 19:20 and 19:25
             self.summary(f"2026-12-15T19:{minute:02d}:00Z", "failure_check", "none", {"b_2": 1}, 1.2)
         self.fake.add_log_line("Slow API answer: GET /v3/team/{team} took 3.8 s (1 in flight)", event="slow",
@@ -881,7 +883,9 @@ class LogTests(Base):
                 rows.setdefault(" ".join(parts[:2]) if parts[0] == "public" else parts[0], parts)
         self.assertEqual(rows["public API"][2], "22")
         self.assertEqual(rows["match"][1:5], ["12", "0.10", "s", "16.0"])
-        self.assertEqual(rows["team_year"][-3:], ["10.0%", "0.0%", "-"])  # sent before stalls were counted
+        # Client errors (4xx) and server errors (5xx) apart; "-": sent before stalls were counted.
+        self.assertEqual(rows["team_year"][-4:], ["30.0%", "10.0%", "0.0%", "-"])
+        self.assertIn(" 4xx    5xx    429", out)
         self.assertEqual(rows["match"][-1], "2")
         self.assertIn("match open", out)
         self.assertIn("public API none", out)

@@ -101,6 +101,11 @@ class TableMissing(Exception):
     """The table index lists tables for a season but not this one (F1.7)."""
 
 
+class InvalidMetric(ValueError):
+    """A caller asked to sort by a metric that is no column of the table: the
+    caller's error, answered 400 (``main.refuse_invalid_metric``)."""
+
+
 def _source(base: str, table: str, year: Optional[int] = None) -> str:
     """The read of one table: one season's file, or every season's. A season
     the index has tables for, without this table's file, is an error, never
@@ -164,7 +169,7 @@ def _query(
     clauses = list(where)
     if metric is not None:
         if metric not in {c[0] for c in cols}:
-            raise ValueError(f"invalid metric: {metric}")
+            raise InvalidMetric(f"metric {metric} is not a column of {orm_type.__tablename__}")
         clauses.append(f'"{metric}" IS NOT NULL')
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)

@@ -778,7 +778,14 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
   and top frame per process (the text is left out, so a varying text cannot
   make every call new). A route error's event carries its request's path and
-  query string (`main.report_route_error` passes the address to `route_error`);
+  query string (`main.report_route_error` passes the address to `route_error`)
+  and the fingerprint `["api-request", <route pattern>, <error type>, <function
+  that raised it>]`, one issue per route and cause. A request for something the
+  mirror does not hold, or asked wrongly, is the client's error and never a
+  route error: routes answer it 404 (`HTTPException`), a `metric` that is no
+  column 400 (`main.refuse_invalid_metric`), a bad parameter 422; no route
+  catches its own exceptions (design: the API latency lines, "Client errors and
+  server errors");
   every event loses the rest of its request, its
   user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear,
   any R2 storage address's host and query string, and any Google storage
@@ -810,7 +817,7 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   | escaping exception (`run-failed`) | `<type>: Update stopped: an error no code caught, season 2024 (job-reprocess) — <text>` | Sentry's |
   | held back | `Errors held back: 4 more from cycle-current not sent (SENTRY_ERRORS_PER_RUN); see the log lines` | `["pipeline", source, "held-back"]` |
   | failure check alert | `Job late: job-icon-update has not finished for 26 h` (and `Cycle late`, `Run not finished`, `Failure check failing`, `Failure record unreadable`); tag `reason` | `["failure-check", source, reason]` |
-  | route error | `<type>: API request failed: /v3/team/254 — <text>`; `subject` the path | Sentry's |
+  | route error | `<type>: API request failed: /v3/team/{team} — <text>`; `subject` the route pattern | `["api-request", pattern, type, function]` |
   | `--test` | `Test report from the server (release <commit 12>)` | `["server test error"]` |
 
   A new failure kind needs its entry in `TITLES` (a test fails without one).

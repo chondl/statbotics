@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, HTTPException
 
 from src.api.query import (
     ascending_query,
@@ -18,10 +18,6 @@ from src.api.query import (
 from src.db.models import Match
 from src.api.backend import get_match, get_matches
 from src.utils.alru_cache import alru_cache
-from src.utils.decorators import (
-    async_fail_gracefully_plural,
-    async_fail_gracefully_singular,
-)
 
 router = APIRouter()
 
@@ -78,11 +74,10 @@ async def get_matches_cached(
     summary="Query a single match",
     description="Returns a single Match object. Requires a match key, e.g. `2019ncwak_f1m1`.",
 )
-@async_fail_gracefully_singular
-async def read_match(response: Response, match: str) -> Dict[str, Any]:
+async def read_match(match: str) -> Dict[str, Any]:
     match_obj: Optional[Match] = await get_match_cached(match=match)
     if match_obj is None:
-        raise Exception("Match not found")
+        raise HTTPException(status_code=404, detail=f"Match {match} not found")
 
     return match_obj.to_dict()
 
@@ -92,9 +87,7 @@ async def read_match(response: Response, match: str) -> Dict[str, Any]:
     summary="Query multiple matches",
     description="Returns up to 1000 matches at a time. Specify limit and offset to page through results.",
 )
-@async_fail_gracefully_plural
 async def read_matches(
-    response: Response,
     team: Optional[int] = team_query,
     year: Optional[int] = year_query,
     event: Optional[str] = event_query,

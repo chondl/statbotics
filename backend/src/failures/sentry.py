@@ -417,13 +417,16 @@ def route_error(
     kind: Optional[str] = None,
     subject: Optional[str] = None,
     request_url: Optional[str] = None,
+    fingerprint: Optional[List[str]] = None,
 ) -> None:
     """An error no code caught: a Sentry error titled ``title`` up to
     SENTRY_ERRORS_PER_DAY a day for each distinct (type, top frame) in this
     process, then a log line. An exception already reported (a run's,
     re-raised through its route) is not reported again. ``request_url``,
     the failing request's address, goes with the error as its path and
-    query string (``before_send``)."""
+    query string (``before_send``); ``fingerprint``, when given, is the
+    issue it belongs to (``main.report_route_error``: route pattern and
+    cause)."""
     if getattr(exc, _REPORTED, False):
         return
     setattr(exc, _REPORTED, True)
@@ -437,7 +440,8 @@ def route_error(
         _ROUTE_COUNTS[key] = n
     message = f"{name}: {exc}"
     if n <= int(settings.tunable("SENTRY_ERRORS_PER_DAY")):
-        error(exc, title, part=part, source=source, kind=kind, subject=subject, request_url=request_url)
+        error(exc, title, part=part, source=source, kind=kind, subject=subject, request_url=request_url,
+              fingerprint=fingerprint)
     else:
         log(message, part=part, source=source, kind=kind, subject=subject)
 

@@ -6,10 +6,9 @@ page read the second), and the builders of the matching prepared files
 No route serves the match page's shape: pages read the prepared files (F3.1).
 """
 
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from fastapi import APIRouter
-from fastapi.responses import Response
 
 from src.db.models import Match
 from src.site.backend import (
@@ -19,12 +18,12 @@ from src.site.backend import (
     get_upcoming_matches,
 )
 from src.site.records import RULE_FIELDS, Scope, filtered_answer
-from src.utils.decorators import (
-    async_fail_gracefully_plural,
-    async_fail_gracefully_singular,
-)
 
 router = APIRouter()
+
+# What the two routes take; any other value is the caller's error (422).
+Elim = Optional[Literal["qual", "elim"]]
+UpcomingMetric = Literal["predicted_time", "max_epa", "sum_epa", "diff_epa", "time"]
 
 
 def _read_upcoming_matches(
@@ -34,16 +33,14 @@ def _read_upcoming_matches(
 
 
 @router.get("/upcoming_matches")
-@async_fail_gracefully_plural
 async def read_upcoming_matches(
-    response: Response,
     country: Optional[str] = None,
     state: Optional[str] = None,
     district: Optional[str] = None,
-    elim: Optional[str] = None,
+    elim: Elim = None,
     minutes: int = -1,
     limit: int = 100,
-    metric: str = "predicted_time",
+    metric: UpcomingMetric = "predicted_time",
     no_cache: bool = False,
 ) -> Any:
     upcoming_matches = get_upcoming_matches(
@@ -60,14 +57,12 @@ async def read_upcoming_matches(
 
 
 @router.get("/noteworthy_matches/{year}")
-@async_fail_gracefully_singular
 async def read_noteworthy_matches(
-    response: Response,
     year: int,
     country: Optional[str] = None,
     state: Optional[str] = None,
     district: Optional[str] = None,
-    elim: Optional[str] = None,
+    elim: Elim = None,
     week: Optional[int] = None,
     no_cache: bool = False,
 ) -> Any:

@@ -1,7 +1,7 @@
 from datetime import timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, HTTPException
 
 from src.api.query import (
     ascending_query,
@@ -18,10 +18,6 @@ from src.api.query import (
 from src.db.models import Event
 from src.api.backend import get_event, get_events
 from src.utils.alru_cache import alru_cache
-from src.utils.decorators import (
-    async_fail_gracefully_plural,
-    async_fail_gracefully_singular,
-)
 
 router = APIRouter()
 
@@ -79,11 +75,10 @@ async def get_events_cached(
     summary="Query a single event",
     description="Returns a single Event object. Requires an event key, e.g. `2019ncwak`.",
 )
-@async_fail_gracefully_singular
-async def read_event(response: Response, event: str) -> Dict[str, Any]:
+async def read_event(event: str) -> Dict[str, Any]:
     event_obj: Optional[Event] = await get_event_cached(event=event)
     if event_obj is None:
-        raise Exception("Event not found")
+        raise HTTPException(status_code=404, detail=f"Event {event} not found")
 
     return event_obj.to_dict()
 
@@ -93,9 +88,7 @@ async def read_event(response: Response, event: str) -> Dict[str, Any]:
     summary="Query multiple events",
     description="Returns up to 1000 events at a time. Specify limit and offset to page through results.",
 )
-@async_fail_gracefully_plural
 async def read_events(
-    response: Response,
     year: Optional[int] = year_query,
     country: Optional[str] = country_query,
     state: Optional[str] = state_query,

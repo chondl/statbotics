@@ -47,10 +47,10 @@ def test_the_eleventh_error_of_one_kind_in_a_day_from_a_route_is_a_sentry_log_li
     assert kinds == ["error"] * 10 + ["log"]
     main_exc = sentry_sent[0]["exception"]["values"][-1]
     assert main_exc["type"] == "LookupError"
-    # Titled by what failed, in plain words; grouped by the stack trace (no fingerprint).
+    # Titled by what failed, in plain words; one issue per route pattern and cause.
     assert main_exc["value"] == "API request failed: /boom — no such season"
     assert sentry_sent[0]["tags"] == {"part": "server", "subject": "/boom"}
-    assert "fingerprint" not in sentry_sent[0]
+    assert sentry_sent[0]["fingerprint"] == ["api-request", "/boom", "LookupError", "boom"]
     # The cap is per UTC day: the next day starts again.
     clock["at"] = T0 + timedelta(hours=2)
     client.get("/boom")
