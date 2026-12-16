@@ -14,7 +14,7 @@ import { MatchRowData, winCell } from "../../components/matchRow";
 import { CURR_YEAR, RP_NAMES } from "../../constants";
 import { classnames, formatTeamNumber } from "../../utils";
 import { Board } from "./boards";
-import { Year, recordText, signed, streakSpan, valueText, weekLabel } from "./logic";
+import { Year, matchValueClass, recordText, signed, streakSpan, valueText, weekLabel } from "./logic";
 
 export type MatchRecord = MatchRowData & {
   event: string;
@@ -31,8 +31,6 @@ export type MatchRecord = MatchRowData & {
 type Percentiles = { [key: string]: { p99?: number; p90?: number; p75?: number; p25?: number } };
 
 const VALUE_BOX = "bg-green-100 text-green-800";
-const sideColor = (side: "red" | "blue" | null) =>
-  side === "red" ? "text-red-500" : side === "blue" ? "text-blue-600" : "";
 const fixed1 = (v: number | null | undefined) => (typeof v === "number" ? v.toFixed(1) : "–");
 const pct = (v: number | null | undefined) => (typeof v === "number" ? `${v.toFixed(1)}%` : "–");
 
@@ -118,7 +116,7 @@ export function MatchBoardRows({ board, rows, year }: { board: Board; rows: Matc
             <PhoneMatchRow
               row={row}
               showChips={false}
-              value={<span className={classnames("w-full h-full flex items-center justify-center", VALUE_BOX, sideColor(row.value_side))}>{valueText(board, row, "all")}</span>}
+              value={<span className={classnames("w-full h-full flex items-center justify-center", matchValueClass(row.value_side))}>{valueText(board, row, "all")}</span>}
             />
           </div>
         ))}
@@ -158,7 +156,7 @@ function DesktopMatchRow({ board, row, rank, year }: { board: Board; row: MatchR
   );
   return (
     <tr className="border-b border-gray-300">
-      <td className={classnames(td, VALUE_BOX, sideColor(row.value_side), "whitespace-nowrap")}>
+      <td className={classnames(td, matchValueClass(row.value_side), "whitespace-nowrap")}>
         {rank}. {valueText(board, row, "all")}
       </td>
       <td className={td}>

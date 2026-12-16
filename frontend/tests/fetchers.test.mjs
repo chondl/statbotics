@@ -303,16 +303,19 @@ test("a failed index read is not kept", async () => {
   assert.equal((await w.reader.read("events/2027")).status, "ok");
 });
 
-test("the index as a read's result: the held index, or missing with its path and status", async () => {
+test("the held index: the one a read fetched within the minute, never a request of its own", async () => {
   const w = fakeWorld();
+  assert.equal(w.reader.heldIndex(), null, "no index held before any read");
   await w.reader.read("events/2027");
-  const held = await w.reader.index();
-  assert.equal(held.status, "ok");
-  assert.equal(held.data.schema, 2);
-  assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1, "the held index is not asked again");
-  const fresh = fakeWorld();
-  fresh.objects.delete("manifest.bin");
-  assert.deepEqual(await fresh.reader.index(), { status: "missing", path: "manifest", httpStatus: 404 });
+  assert.equal(w.reader.heldIndex().schema, 2);
+  assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1);
+  w.advance(61_000);
+  assert.equal(w.reader.heldIndex(), null, "an index past its minute is not held");
+  assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1, "asking sends nothing");
+  const failed = fakeWorld();
+  failed.objects.delete("manifest.bin");
+  await failed.reader.read("events/2027");
+  assert.equal(failed.reader.heldIndex(), null, "a failed index read is not held");
 });
 
 test("a team part is read once for every team path it holds", async () => {

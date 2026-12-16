@@ -108,10 +108,10 @@ export function isLiveYear(year: number): Promise<boolean> {
   return track(getReader().isLiveYear(year));
 }
 
-// The index as the reader holds it (read again once older than INDEX_TTL_MS), as a read's
-// result: the Events page reads its `trailing_windows` (leftover 5.2).
-export function readIndex(): Promise<Fetched<ManifestJson>> {
-  return track(getReader().index());
+// The index the reader holds now, or null; never a request. The Events page reads its
+// `trailing_windows` (leftover 5.2) once its own reads have answered.
+export function heldIndex(): ManifestJson | null {
+  return getReader().heldIndex();
 }
 
 // Reads a prepared file by the fresh-or-settled rule (contract 2.3, 4.4): the memo, then

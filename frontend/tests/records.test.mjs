@@ -12,6 +12,7 @@ import {
   edgeLine,
   eventBoardRows,
   hrefFor,
+  matchValueClass,
   normalize,
   partsFor,
   queryString,
@@ -33,7 +34,7 @@ const teamsFull = fixture("records-2026-teams_full");
 const allTeamsFull = fixture("records-all-teams_full");
 
 const CURR = 2027;
-const ctx = (over = {}) => ({ currYear: CURR, defaultYear: CURR, breakdown: null, ...over });
+const ctx = (over = {}) => ({ currYear: CURR, currBreakdown: false, defaultYear: CURR, breakdown: null, ...over });
 const b = (slug) => boardBySlug(slug);
 
 test("the 19 boards in the interface's order, with their slugs, keys and groups", () => {
@@ -72,8 +73,14 @@ test("a season without a breakdown offers 16 boards: not the auto, teleop and en
   assert.equal(without.length, 16);
   assert.ok(!without.some((x) => /auto|teleop|endgame/.test(x.slug)));
   assert.equal(offeredIn(b("highest-scores"), false), true);
-  assert.equal(breakdownByYear(2015), false);
-  assert.equal(breakdownByYear(2016), true);
+  const curr = { currYear: CURR, currBreakdown: false };
+  assert.equal(breakdownByYear(2015, curr), false);
+  assert.equal(breakdownByYear(2016, curr), true);
+  assert.equal(breakdownByYear(2026, curr), true);
+  // Review M5: the current season before its game's breakdown is known (2027 until after
+  // kickoff) offers no auto, teleop or endgame board before its file answers either.
+  assert.equal(breakdownByYear(2027, curr), false);
+  assert.equal(breakdownByYear(2027, { currYear: CURR, currBreakdown: true }), true);
 });
 
 test("EPA leaders' parts: the season's, none without a breakdown", () => {
@@ -157,8 +164,14 @@ test("without a breakdown EPA leaders has no part", () => {
   assert.equal(p.part, null);
   assert.equal(queryString(b("epa-leaders"), p), "year=2027");
   assert.equal(variantOf(b("epa-leaders"), p, false), "total");
-  // Before the file says, a season from 2016 is taken to have one.
-  assert.equal(normalize(b("epa-leaders"), { year: "2027", part: "teleop" }, ctx()).part, "teleop");
+  // Before the file says, a past season from 2016 is taken to have one, and the current
+  // season only once its game's breakdown is known.
+  assert.equal(normalize(b("epa-leaders"), { year: "2026", part: "teleop" }, ctx()).part, "teleop");
+  assert.equal(normalize(b("epa-leaders"), { year: "2027", part: "teleop" }, ctx()).part, null);
+  assert.equal(
+    normalize(b("epa-leaders"), { year: "2027", part: "teleop" }, ctx({ currBreakdown: true })).part,
+    "teleop"
+  );
   assert.equal(normalize(b("epa-leaders"), { year: "2010", part: "teleop" }, ctx()).part, null);
 });
 
@@ -292,6 +305,36 @@ test("the edge lines: no matches played, no team at the minimum", () => {
   assert.equal(edgeLine(played, b("win-streaks"), 3, 2027), null);
   // A board offered with no qualifying row draws an empty table.
   assert.equal(edgeLine(played, b("most-unpredictable-events"), 0, 2027), null);
+});
+
+// Review M3: in 2002 teams have 12 matches but none has an earlier season to start from,
+// so the 12-match line would be untrue for Most improved teams.
+test("Most improved teams with an empty ranking in a played season says why", () => {
+  const played = { year: 2002, played: true, breakdown: false };
+  assert.equal(
+    edgeLine(played, b("most-improved-teams"), 0, 2002),
+    "No team is ranked in 2002 yet: Most improved teams needs 12 matches and an earlier season to start from."
+  );
+  assert.equal(edgeLine(played, b("win-streaks"), 0, 2002), "No team has played 12 matches yet in 2002");
+  assert.equal(edgeLine(played, b("most-improved-teams"), 5, 2002), null);
+  const unplayed = { year: 2027, played: false, breakdown: false };
+  assert.equal(edgeLine(unplayed, b("most-improved-teams"), 0, 2027), "No matches played yet in 2027");
+});
+
+// Review M4: counts carry a thousands separator, as the interfaces write them.
+test("the showing line separates thousands", () => {
+  assert.equal(showingLine(10, 2909), "Showing 10 of 2,909.");
+  assert.equal(showingLine(1000, 12345), "Showing 1,000 of 12,345.");
+});
+
+// Review S4: a match board's value has one text colour, the side's when it has one.
+test("a match board's value box carries one text colour", () => {
+  assert.equal(matchValueClass("red"), "bg-green-100 text-red-500");
+  assert.equal(matchValueClass("blue"), "bg-green-100 text-blue-600");
+  assert.equal(matchValueClass(null), "bg-green-100 text-green-800");
+  for (const side of ["red", "blue", null]) {
+    assert.equal(matchValueClass(side).split(" ").filter((c) => c.startsWith("text-")).length, 1, String(side));
+  }
 });
 
 test("a streak's events come from the file's names; a key the names lack is an error", () => {

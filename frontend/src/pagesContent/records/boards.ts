@@ -227,7 +227,10 @@ export function offeredIn(board: Board, breakdown: boolean): boolean {
 }
 
 // A season's score breakdown before its record file says (the file's `breakdown` field
-// decides once read): none before 2016.
-export function breakdownByYear(year: number): boolean {
+// decides once read): none before 2016, and the current season's only once its game's
+// breakdown is known (`currBreakdown`: the season is in BREAKDOWN_YEARS), so no board
+// appears and then goes when the file answers.
+export function breakdownByYear(year: number, curr: { currYear: number; currBreakdown: boolean }): boolean {
+  if (year === curr.currYear) return curr.currBreakdown;
   return year >= 2016;
 }

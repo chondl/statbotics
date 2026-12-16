@@ -27,7 +27,7 @@ import {
   weekOptions,
   yearOptions,
 } from "../../components/filterConstants";
-import { CURR_YEAR } from "../../constants";
+import { BREAKDOWN_YEARS, CURR_YEAR } from "../../constants";
 import { classnames } from "../../utils";
 import { AppContext } from "../context";
 import NotFound from "../shared/notFound";
@@ -212,7 +212,12 @@ const RecordsPage = ({ slug }: { slug: string | null }) => {
   const [breakdowns, setBreakdowns] = useState<{ [year: number]: boolean }>({});
   const queryYear = Number(router.query.year);
   const known = Number.isFinite(queryYear) && queryYear in breakdowns ? breakdowns[queryYear] : null;
-  const ctx: ParamsContext = { currYear: CURR_YEAR, defaultYear: appYear, breakdown: known };
+  const ctx: ParamsContext = {
+    currYear: CURR_YEAR,
+    currBreakdown: BREAKDOWN_YEARS.includes(CURR_YEAR),
+    defaultYear: appYear,
+    breakdown: known,
+  };
   const params = router.isReady && (slug === null || board) ? normalize(board, router.query, ctx) : null;
   const want = params ? hrefFor(board, params) : null;
 
@@ -262,7 +267,7 @@ const RecordsPage = ({ slug }: { slug: string | null }) => {
   if (slug !== null && !board) return <NotFound type="Board" drawn />;
 
   const year = params?.year;
-  const breakdown = typeof year === "number" ? known ?? breakdownByYear(year) : true;
+  const breakdown = typeof year === "number" ? known ?? breakdownByYear(year, ctx) : true;
   const offered = boardsOf(breakdown);
 
   const chooseYear = (value: string) => {

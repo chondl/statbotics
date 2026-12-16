@@ -188,9 +188,16 @@ test("no follows: the events file and nothing more; the first draw does not wait
     );
 
     // The next page of the visit: the place is kept, so it is not looked up, and the order
-    // has its Near you cards from the first draw.
+    // has its Near you cards from the first draw. The stored events file is current (its
+    // windows are all ahead), so the page draws with no request to the data address: the
+    // previous season's step asks for no index of its own (review S2).
     const mark = site.length;
-    await pg.load("/events", { how: "reload", settle: false });
+    const repeat = await pg.load("/events", { how: "reload" });
+    assert.deepEqual(
+      repeat.before.filter((r) => !/^(icons|icon_sheets)\//.test(r.path)),
+      [],
+      "a repeat visit with a current events file asked the data address before drawing"
+    );
     const again = await cardsDrawn(pg.page);
     assert.deepEqual(
       again.slice(0, 2).map((c) => [c.key, c.label]),
@@ -215,24 +222,55 @@ const FOLLOWER = () => {
   sessionStorage.setItem("statbotics.place.v1", JSON.stringify({ lat: 37.36, lon: -121.93 }));
 };
 
+test("a follower of a team: Following and Near you cards, team_to_events read", async () => {
+  const { pg, data } = await openEvents({ init: FOLLOWER });
+  try {
+    await pg.load("/events", { settle: false });
+    const cards = await cardsDrawn(pg.page);
+    assert.deepEqual(
+      cards.map((c) => [c.key, c.label]),
+      [
+        ["2027chi", "Following"],
+        ["2027sea", "Following"],
+        ["2027sj", "Near you"],
+        ["2027sac", "Near you"],
+        ["2027nyc", "Near you"],
+        ["2027tlv", "Near you"],
+      ]
+    );
+    assert.ok(data.includes("v2/team_to_events.e0e0e0.bin"), "team_to_events read for a follower");
+  } finally {
+    await pg.close();
+  }
+});
+
+// R3.7 needs labelled and unlabelled cards side by side: one followed event and no place
+// known (the place lookup is held), so one card reads "Following" and the rest nothing.
+const FOLLOWS_ONE_EVENT = () => {
+  localStorage.setItem("statbotics.follow.v1", JSON.stringify({ v: 1, events: ["2027sea"], teams: [], rows: {} }));
+};
+
 for (const width of [768, 1280]) {
   test(`a card's label does not change its height at ${width} px`, async () => {
-    const { pg, data } = await openEvents({ viewport: { width, height: 900 }, init: FOLLOWER });
+    const { pg, release } = await openEvents({
+      viewport: { width, height: 900 },
+      init: FOLLOWS_ONE_EVENT,
+      holdTrace: true,
+    });
     try {
       await pg.load("/events", { settle: false });
       const cards = await cardsDrawn(pg.page);
       assert.deepEqual(
         cards.map((c) => [c.key, c.label]),
         [
-          ["2027chi", "Following"],
           ["2027sea", "Following"],
-          ["2027sj", "Near you"],
-          ["2027sac", "Near you"],
-          ["2027nyc", "Near you"],
-          ["2027tlv", "Near you"],
+          ["2027tlv", ""],
+          ["2027nyc", ""],
+          ["2027chi", ""],
+          ["2027sac", ""],
+          ["2027sj", ""],
         ]
       );
-      assert.ok(data.includes("v2/team_to_events.e0e0e0.bin"), "team_to_events read for a follower");
       const heights = new Set(cards.map((c) => c.height));
       assert.equal(heights.size, 1, `card heights ${[...heights].join(", ")}`);
       assert.deepEqual(
@@ -241,6 +279,7 @@ for (const width of [768, 1280]) {
         "no card's content overflows it"
       );
     } finally {
+      release();
       await pg.close();
     }
   });
@@ -257,6 +296,19 @@ test("an open trailing window: the trailing season's event being played is Ongoi
     assert.match(ongoing, /Ongoing Events \(1\)/);
     assert.equal(await pg.page.$('a[href="/event/2026old"]'), null, "a finished trailing event is shown");
     assert.ok(data.includes("v2/events/2026.e0e0e0.bin"), "the trailing season's event list is read");
+
+    // A repeat visit whose events file is current in the store: no index is read before
+    // the draw, so the reader holds none and the page is drawn as built, without the
+    // previous season's event (trailingStep "unknown"); it appears at the next visit
+    // whose reads fetch the index.
+    const repeat = await pg.load("/events", { how: "reload" });
+    assert.deepEqual(
+      repeat.before.filter((r) => !/^(icons|icon_sheets)\//.test(r.path)),
+      [],
+      "the repeat visit asked the data address before drawing"
+    );
+    await cardsDrawn(pg.page);
+    assert.equal(await pg.page.$('a[href="/event/2026isr"]'), null, "drawn from an index it did not hold");
   } finally {
     await pg.close();
   }

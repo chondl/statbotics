@@ -396,6 +396,8 @@ function stateObjects(v, { closed = false, at = null } = {}) {
     hist_epoch: HIST_EPOCH,
     hist_epochs: histEpochs,
     trailing_year: closed ? null : TRAILING,
+    // As the pipeline writes it: always present, no window open at the fixtures' clocks.
+    trailing_windows: {},
     chain_pending: false,
     blobs,
     team_parts: teamParts,

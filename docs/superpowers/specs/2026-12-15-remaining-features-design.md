@@ -259,6 +259,7 @@ the phone menu, with 19 boards:
 |---|---|
 | A season with no matches played | "No matches played yet in 2027" on cards and boards |
 | A team board whose 12-match minimum no team has reached | "No team has played 12 matches yet in 2027" |
+| Most improved teams in a played season where no team is ranked (2002: no team has an earlier season to start from) | "No team is ranked in 2002 yet: Most improved teams needs 12 matches and an earlier season to start from." |
 | A narrow filter with fewer than 10 rows | The rows there are, and no Show More |
 | A win streak still going | The word "running" on its row |
 | A season before 2016, or one whose game has no score breakdown yet (2027 until after kickoff) | Score boards use full scores; the auto, teleop and endgame boards are not offered |

@@ -12,7 +12,7 @@ import { reportStatusLine } from "../../api/errorReports";
 import { isLiveYearAt } from "../../api/core/freshness";
 import { getTeamEvents, getYearEvents } from "../../api/events";
 import { keptVisitorPlace, visitorPlace } from "../../api/home";
-import { readIndex } from "../../api/storage";
+import { heldIndex } from "../../api/storage";
 import DataStatus from "../../components/DataStatus";
 import { validateFilters } from "../../components/filter";
 import { CURR_YEAR } from "../../constants";
@@ -24,7 +24,7 @@ import {
   OrderInputs,
   orderInputsWhenReady,
   trailingOngoing,
-  trailingWindowOpen,
+  trailingStep,
 } from "../../pagesContent/events/order";
 import Tabs from "../../pagesContent/events/tabs";
 import PageLayout from "../../pagesContent/shared/layout";
@@ -133,40 +133,45 @@ const InnerPage = () => {
     };
   }, []);
 
+  const currAnswered = !!eventDataDict[CURR_YEAR] || !!missingByYear[CURR_YEAR];
+
   // Leftover 5.2: the trailing season's events being played join the current season's
-  // Ongoing group. Before the trailing close instant the page reads the index; only while
-  // one of its `trailing_windows` holds now does it read the trailing season's event list
-  // (R5.3: no other request in any other week). The current season's cards wait for it.
-  // A read that fails is the page's status line, reported; there is no reduced view.
+  // Ongoing group. Once the season's events file has answered, before the trailing close
+  // instant, the page looks at the index the reader holds then (`trailingStep`: never a
+  // request of its own, so the first draw waits for no extra round trip); only while one
+  // of its `trailing_windows` holds now does it read the trailing season's event list
+  // (R5.3), and the cards wait for that. A read that fails, or an index without the
+  // field, is the page's status line, reported; there is no reduced view. With no index
+  // held (the events file came from the store with no request) the page is drawn as
+  // built, with no previous-season event.
   const [trailing, setTrailing] = useState<Fetched<EventsData> | "none" | null>(null);
-  const wantsTrailing = year === CURR_YEAR && trailing === null;
+  const decideTrailing = year === CURR_YEAR && trailing === null && currAnswered;
   useEffect(() => {
-    if (!wantsTrailing) return;
+    if (!decideTrailing) return;
     if (!isLiveYearAt(CURR_YEAR - 1, CURR_YEAR, Date.now())) {
       setTrailing("none");
       return;
     }
+    const step = trailingStep(heldIndex(), Date.now());
+    if (step.kind === "missing") {
+      setTrailing(step.result);
+      return;
+    }
+    if (step.kind !== "read") {
+      setTrailing("none");
+      return;
+    }
     let alive = true;
-    readIndex().then((index) => {
-      if (!alive) return;
-      if (index.status === "missing" || index.status === "not_found") {
-        setTrailing(index);
-      } else if (!trailingWindowOpen(index.data.trailing_windows, Date.now())) {
-        setTrailing("none");
-      } else {
-        getYearEvents(CURR_YEAR - 1).then((result) => {
-          if (alive) setTrailing(result);
-        });
-      }
+    getYearEvents(CURR_YEAR - 1).then((result) => {
+      if (alive) setTrailing(result);
     });
     return () => {
       alive = false;
     };
-  }, [wantsTrailing]);
+  }, [decideTrailing]);
   const trailingFailed = trailing !== null && trailing !== "none" && trailing.status !== "ok" ? trailing : null;
 
   const [order, setOrder] = useState<OrderInputs | null>(null);
-  const currAnswered = !!eventDataDict[CURR_YEAR] || !!missingByYear[CURR_YEAR];
   useEffect(() => {
     if (order !== null || year !== CURR_YEAR) return;
     const inputs = orderInputsWhenReady({

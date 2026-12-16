@@ -28,7 +28,8 @@ export type Query = { [key: string]: string | string[] | undefined };
 // currYear: the current season; defaultYear: the site's selected year, used when the
 // address names none (or one the site does not hold); breakdown: the season's, from its
 // record file once read, null before.
-export type ParamsContext = { currYear: number; defaultYear: number; breakdown: boolean | null };
+// `currBreakdown`: the current season's game has its score breakdown (BREAKDOWN_YEARS).
+export type ParamsContext = { currYear: number; currBreakdown: boolean; defaultYear: number; breakdown: boolean | null };
 
 // The Week filter's Offseason.
 export const OFFSEASON_WEEK = 9;
@@ -91,7 +92,7 @@ export function normalize(board: Board | null, query: Query, ctx: ParamsContext)
   if (board.playoff && (playoff === "qual" || playoff === "elim")) out.playoff = playoff;
   if (board.switch === "side" && one(query.side) === "below") out.side = "below";
   if (board.switch === "part" && year !== "all") {
-    const breakdown = ctx.breakdown === null ? breakdownByYear(year) : ctx.breakdown;
+    const breakdown = ctx.breakdown === null ? breakdownByYear(year, ctx) : ctx.breakdown;
     const parts = partsFor(year, breakdown);
     const part = one(query.part);
     out.part = parts.length === 0 ? null : part !== null && parts.includes(part) ? part : "auto";
@@ -257,8 +258,18 @@ export function visibleCount(board: Board, total: number, more: boolean): number
   return Math.min(FIRST_ROWS, total);
 }
 
+const count = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
 export function showingLine(shown: number, total: number): string {
-  return `Showing ${shown} of ${total}.`;
+  return `Showing ${count(shown)} of ${count(total)}.`;
+}
+
+// A match board's value box: the green box, with the text in the colour of the side that
+// holds the value (`value_side`), else the box's own green. One text colour, so the
+// stylesheet's order never decides it.
+export function matchValueClass(side: "red" | "blue" | null): string {
+  const text = side === "red" ? "text-red-500" : side === "blue" ? "text-blue-600" : "text-green-800";
+  return `bg-green-100 ${text}`;
 }
 
 // The line a board or card shows in place of rows: no matches played yet in the season,
@@ -272,6 +283,11 @@ export function edgeLine(
 ): string | null {
   const inYear = year === "all" ? "" : ` in ${year}`;
   if (!file.played) return `No matches played yet${inYear}`;
+  if (board.key === "most_improved" && qualifying === 0) {
+    // Teams can have their 12 matches with none ranked: a season with no earlier one to
+    // start from (2002).
+    return `No team is ranked${inYear} yet: Most improved teams needs 12 matches and an earlier season to start from.`;
+  }
   if (board.group === "team" && qualifying === 0) {
     const minimum = year === "all" && board.key === "best_records" ? 100 : 12;
     return `No team has played ${minimum} matches yet${inYear}`;

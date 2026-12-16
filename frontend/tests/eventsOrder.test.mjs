@@ -12,6 +12,7 @@ import {
   orderEvents,
   orderInputsWhenReady,
   trailingOngoing,
+  trailingStep,
   trailingWindowOpen,
 } from "../src/pagesContent/events/order.ts";
 
@@ -259,11 +260,25 @@ test("R3.3: the page orders once the follows, the events file and (for a followe
 // only while one of the index's trailing windows holds now.
 test("the trailing season's events are read only while a trailing window holds now", () => {
   const t = NOW.getTime();
-  assert.equal(trailingWindowOpen(undefined, t), false);
   assert.equal(trailingWindowOpen({}, t), false);
   assert.equal(trailingWindowOpen({ "2026isios": [t - 10, t] }, t), false);
   assert.equal(trailingWindowOpen({ "2026isios": [t + 1, t + 10] }, t), false);
   assert.equal(trailingWindowOpen({ a: [t + 1, t + 10], "2026isios": [t, t + 1] }, t), true);
+});
+
+// S2 and M2 of the deploy-2 review: the decision uses the index the reader holds once the
+// page's reads have answered, never a request of its own.
+test("the previous season's step: from the held index, unknown without one, missing without its windows", () => {
+  const t = NOW.getTime();
+  // No index held: the events file came from the store with no request (as built).
+  assert.deepEqual(trailingStep(null, t), { kind: "unknown" });
+  assert.deepEqual(trailingStep({ trailing_windows: {} }, t), { kind: "none" });
+  assert.deepEqual(trailingStep({ trailing_windows: { "2026isios": [t - 10, t + 10] } }, t), { kind: "read" });
+  // An index without the field the writer always writes: missing data, never "none".
+  assert.deepEqual(trailingStep({}, t), {
+    kind: "missing",
+    result: { status: "missing", path: "manifest", httpStatus: 200 },
+  });
 });
 
 test("of the trailing season's events, those being played join Ongoing by the same order", () => {

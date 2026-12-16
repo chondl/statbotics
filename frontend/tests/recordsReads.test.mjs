@@ -21,7 +21,7 @@ import { boardBySlug } from "../src/pagesContent/records/boards.ts";
 import { normalize } from "../src/pagesContent/records/logic.ts";
 
 const CURR = 2027;
-const ctx = { currYear: CURR, defaultYear: CURR, breakdown: null };
+const ctx = { currYear: CURR, currBreakdown: false, defaultYear: CURR, breakdown: null };
 const view = (slug, query) => {
   const board = slug ? boardBySlug(slug) : null;
   return { board, params: normalize(board, query, ctx) };

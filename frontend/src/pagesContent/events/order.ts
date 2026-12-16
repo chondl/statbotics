@@ -138,12 +138,40 @@ export function orderInputsWhenReady(s: {
 // Leftover 5.2 on the page: whether one of the index's `trailing_windows` (each a
 // trailing-season event's [from, until) in ms) holds now. Only then does the page read
 // the trailing season's events.
-export function trailingWindowOpen(
-  windows: { [key: string]: [number, number] } | null | undefined,
-  now: number
-): boolean {
-  if (!windows) return false;
+export function trailingWindowOpen(windows: { [key: string]: [number, number] }, now: number): boolean {
   return Object.keys(windows).some((k) => windows[k][0] <= now && now < windows[k][1]);
+}
+
+// What the current season's Events page does about the previous season, decided once its
+// own reads have answered, from the index the reader holds then (never a request of its
+// own, so the first draw waits for no extra round trip):
+//   - "unknown": the reader holds no index. The page's events file came from the store
+//     with no request and nothing else in the visit read the index, so it is drawn as
+//     built, with no previous-season event; one being played appears at the next visit
+//     whose reads fetch the index (a visit whose events file is no longer current, or one
+//     that reached the page from another within the index's minute).
+//   - "missing": the index carries no `trailing_windows`. The writer always writes the
+//     field (empty once no previous-season event is open), so its absence is missing
+//     data: the status line, reported for `manifest` (an answer of 200 without the field,
+//     as the store reports a file without its windows).
+//   - "read": one of its windows holds now: read the previous season's event list.
+//   - "none": none holds now.
+export type TrailingStep =
+  | { kind: "unknown" }
+  | { kind: "none" }
+  | { kind: "read" }
+  | { kind: "missing"; result: { status: "missing"; path: string; httpStatus: number } };
+
+export function trailingStep(
+  index: { trailing_windows?: { [key: string]: [number, number] } | null } | null,
+  now: number
+): TrailingStep {
+  if (index === null) return { kind: "unknown" };
+  const windows = index.trailing_windows;
+  if (windows === undefined || windows === null) {
+    return { kind: "missing", result: { status: "missing", path: "manifest", httpStatus: 200 } };
+  }
+  return trailingWindowOpen(windows, now) ? { kind: "read" } : { kind: "none" };
 }
 
 // The trailing season's events being played: they join the current season's Ongoing

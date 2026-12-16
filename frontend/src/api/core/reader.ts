@@ -55,9 +55,9 @@ export type Reader = {
   // nothing is inflated or parsed.
   prefetch(path: string): Promise<void>;
   manifest(): Promise<ManifestJson | null>;
-  // The index as a read's result: missing (path `manifest`, the answer's status) when it
-  // cannot be read, so a page shows and reports its status line.
-  index(): Promise<Fetched<ManifestJson>>;
+  // The index the reader holds now (answered less than INDEX_TTL_MS ago), or null; never
+  // a request.
+  heldIndex(): ManifestJson | null;
   isLiveYear(y: number): Promise<boolean>;
 };
 
@@ -67,7 +67,8 @@ export function makeReader(deps: ReaderDeps): Reader {
     currYear: deps.currYear,
     yearFromPath: deps.yearFromPath,
   };
-  let index: { promise: Promise<Answer<ManifestJson>>; at: number } | null = null;
+  // The index, read with `cache: "no-cache"` and kept INDEX_TTL_MS; `data` once it answered.
+  let index: { promise: Promise<Answer<ManifestJson>>; at: number; data: ManifestJson | null } | null = null;
   // Team part files are immutable (versioned keys): kept by URL for the visit.
   const parts: { [url: string]: Promise<Answer<TeamPart>> } = {};
   const inFlight: { [key: string]: Promise<unknown> } = {};
@@ -98,14 +99,24 @@ export function makeReader(deps: ReaderDeps): Reader {
     const t = deps.now();
     if (!index || t - index.at > INDEX_TTL_MS) {
       const promise = getAnswer<ManifestJson>(`${deps.bucketUrl}/${INDEX_KEY}.bin`, true);
-      const entry = { promise, at: t };
+      const entry: { promise: Promise<Answer<ManifestJson>>; at: number; data: ManifestJson | null } = {
+        promise,
+        at: t,
+        data: null,
+      };
       index = entry;
       // A failed read is not kept: the next call tries again.
       promise.then((a) => {
         if (a.data === null && index === entry) index = null;
+        else entry.data = a.data;
       });
     }
     return index.promise;
+  }
+
+  function heldIndex(): ManifestJson | null {
+    if (!index || deps.now() - index.at > INDEX_TTL_MS) return null;
+    return index.data;
   }
 
   function manifest(): Promise<ManifestJson | null> {
@@ -268,9 +279,7 @@ export function makeReader(deps: ReaderDeps): Reader {
       );
     },
     manifest,
-    async index() {
-      return fetched(INDEX_KEY, await indexAnswer());
-    },
+    heldIndex,
     async isLiveYear(y: number) {
       if (y === deps.currYear) return true;
       const m = await manifest();
