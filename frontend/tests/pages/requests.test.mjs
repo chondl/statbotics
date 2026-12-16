@@ -571,7 +571,8 @@ const ROUTES = {
     "/records/win-streaks?year=2026",
     "/records/best-team-of-each-region?year=2026",
   ],
-  "teams/index.tsx": ["/teams"],
+  // A season in the query string, as the ship check opens it.
+  "teams/index.tsx": ["/teams", "/teams?year=2026"],
   // 19999 (NEW_TEAM): a listed team that has not played a match.
   "team/[team]/index.tsx": ["/team/254", "/team/abc", "/team/19999"],
   "team/[team]/[year].tsx": ["/team/254/2024", "/team/254/1990"],
@@ -588,7 +589,12 @@ function pageRoutes(dir, rel = "") {
   return out;
 }
 
-test("the collector starts because the page marked its content drawn, on every page route", async () => {
+// React 18's hydration errors as the export's minified React throws them (#418 the HTML
+// differs, #419 and #421 a boundary switched to client rendering, #422 and #423 the root
+// rendered again on the client, #425 text differs) and as an unminified build words them.
+const HYDRATION_ERROR = /Minified React error #(418|419|421|422|423|425)\b|[Hh]ydrat(ion|ing)/;
+
+test("the collector starts because the page marked its content drawn, on every page route, with no hydration error", async () => {
   // Review finding 5 and re-review finding 4: the waits of the tests above outlast the
   // bound, so they pass on a page that never marks. Here the page's time never reaches the
   // bound: "drawn" can only come from the page's <ContentDrawn />. The static check
@@ -600,13 +606,23 @@ test("the collector starts because the page marked its content drawn, on every p
   // are per document); the page probe knows only the data pages' content, so each address
   // is loaded plainly and read for the start alone.
   const pg = await S.open();
+  // Every address is also drawn with no React hydration error: the exported HTML and the
+  // browser's first render agree. Hydration ends before the collector starts; the round
+  // trip after it delivers the page's events, so each is named by the address it came from.
+  const raised = [];
+  const hydration = [];
+  pg.page.on("pageerror", (e) => HYDRATION_ERROR.test(e.message) && raised.push(e.message.slice(0, 40)));
+  pg.page.on("console", (m) => m.type() === "error" && HYDRATION_ERROR.test(m.text()) && raised.push(m.text().slice(0, 40)));
   try {
     await pg.setClock(T0);
     await pg.context.clock.pauseAt(T0 + 1000);
     for (const path of Object.values(ROUTES).flat()) {
       await pg.page.goto(`${SITE_ORIGIN}${path}`, { waitUntil: "load" });
       assert.equal(await runUntilStarted(pg), "drawn", path);
+      await pg.page.evaluate(() => 0);
+      for (const r of raised.splice(0)) hydration.push(`${path}: ${r}`);
     }
+    assert.deepEqual([...new Set(hydration)], [], "hydration errors");
   } finally {
     await pg.close();
   }

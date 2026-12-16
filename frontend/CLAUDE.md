@@ -92,13 +92,16 @@ bucket that throws on any other origin; a page reading a new file adds it to tha
 ## Error reports
 
 Outside the static files, a page may send error reports to Sentry and fetch a team's robot
-photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`), and the match page
+photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`), the match page
 may show the match's video in YouTube's embedded player
-(`src/pagesContent/match/[match_id]/video.tsx`); it sends nothing else to any outside
+(`src/pagesContent/match/[match_id]/video.tsx`), and the event page's Simulation and SOS
+tabs may read Cheesy Arena's match schedule templates from GitHub (their worker,
+`src/pagesContent/event/[event_id]/worker.ts`; Cheesy Arena's licence does not clearly allow
+publishing them from the store); it sends nothing else to any outside
 service ([the root CLAUDE.md's tenet](../CLAUDE.md#tenet-pages-read-only-static-files)). `tests/guards.test.mjs` keeps
 `src/api/errorReports.ts` the only file naming Sentry's address or library, `src/utils.tsx`
-the only one naming The Blue Alliance's API and the match page's video the only one naming
-YouTube's player.
+the only one naming The Blue Alliance's API, the match page's video the only one naming
+YouTube's player and the event page's worker the only one naming GitHub's file address.
 
 The page collector (`src/api/errorReports.ts`) reports an error the page's code did not
 catch and every status line a page shows (`DataStatus` calls `reportStatusLine` with the
@@ -108,7 +111,13 @@ A status line drawn elsewhere reports the same way: pass the read's own result t
 `DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file,
 status and read from `liveStatusLine`). An error a part of a page catches and replaces with its
 status line (the home page's `Contain`) goes through `reportCaughtError`, under the same
-limits.
+limits. So does a part whose code is not served: every `next/dynamic` import takes
+`TabLoading` (a tab) or `PartLoading` (a part inside one, the line chart) as its `loading`,
+which on the import's `error` shows "Could not load this part of the page. Reload the page to
+load it again." (`PartNotLoaded`, `src/pagesContent/shared/tabLoading.tsx`) and reports the
+error once; a simulation worker (Simulation, SOS) listens for its `error` event and does the
+same (`workerError`). A new lazily loaded part or worker does likewise
+(`tests/pages/missingCode.test.mjs`).
 Before content is drawn only the keeper runs: an inline script of at most 400 bytes in every
 page's head (`_document.tsx`) that pushes each `error` and `unhandledrejection` event, as
 `[kind, event]`, to `window.__statbotics_errors` and does nothing else; the collector reads
@@ -289,10 +298,15 @@ The order of one read:
 2. The store (IndexedDB, `idb-keyval`): one record `{ data, fetchedAt, checkedAt, address }` at
    `v7_${path}`. The index is never awaited before the store. The first idle moment of a
    visit deletes every `v6_` entry once. **The store and the network race** (requirements
-   F15.3): when the store has not answered within `STORE_HEAD_START_MS` (100 ms,
-   `store.ts`; measured: a healthy store answers a small file in under 15 ms and a 3.4 MB
-   season list in under 100 ms at the 90th percentile under a 6x CPU throttle), the network
-   read starts too and the first usable answer wins; a stored copy is drawn only when the
+   F15.3): when the store has not answered within the file's head start
+   (`storeHeadStartMs` in `store.ts`, by the kind of file the path names:
+   `STORE_HEAD_START_SEASON_LIST_MS`, 150 ms, for the season list `team_years/{year}`;
+   `STORE_HEAD_START_LARGE_MS`, 100 ms, for an event file, Noteworthy and the Records page's
+   `teams_full`; `STORE_HEAD_START_MS`, 20 ms, for every other file; measured with the
+   production files under a 4x CPU throttle on a moderately loaded machine, a healthy store
+   answered each kind within its head start, the season parts over 435 KB (up to 651 KB)
+   timed only on a quiet one; unthrottled, all but one read in 36 of two small files, on a
+   shared machine; figures in requirements F15.3), the network read starts too and the first usable answer wins; a stored copy is drawn only when the
    fresh-or-settled rule takes it as current, and the page draws once. While one look at the
    store is past its head start unanswered, a new look starts the network at once, so the
    head starts of a page never add up. A failed network read waits for the store until

@@ -2,8 +2,9 @@
 // prepared files, and exactly two reads (a filtered match board of the Records page, the filtered
 // Upcoming list of the Matches page) go to the server, from one module. Outside the mirror a page reaches only Sentry
 // (from the page collector, src/api/errorReports.ts), The Blue Alliance (from the robot
-// photo helper, src/utils.tsx) and YouTube's embedded player (from the match page's video,
-// src/pagesContent/match/[match_id]/video.tsx) (requirements F13.6). The export's settings, the release in
+// photo helper, src/utils.tsx), YouTube's embedded player (from the match page's video,
+// src/pagesContent/match/[match_id]/video.tsx) and Cheesy Arena's schedule templates on GitHub
+// (from the event page's worker, src/pagesContent/event/[event_id]/worker.ts) (requirements F13.6). The export's settings, the release in
 // every page and the server exceptions' answers are checked here too.
 //
 // They are a fast check of the source text. Each rule names what may appear and in which
@@ -106,7 +107,7 @@ const RULES = [
   },
   // The exception to the tenet (requirements F13.6): error reports go to Sentry, robot
   // photos come from The Blue Alliance, the match page's video plays in YouTube's player,
-  // each from one file.
+  // the event page's schedule templates come from Cheesy Arena on GitHub, each from one file.
   {
     name: "Sentry's address or library",
     re: /sentry\.io|@sentry\//i,
@@ -122,6 +123,12 @@ const RULES = [
     name: "YouTube's player",
     re: /youtube(-nocookie)?\.com\/embed\b|youtube\.com\/iframe_api|ytimg\.com/i,
     allowed: ["pagesContent/match/[match_id]/video.tsx"],
+  },
+  {
+    // GitHub's file address; a link to a page of github.com (the SOS article's) reads nothing.
+    name: "GitHub's schedule templates",
+    re: /raw\.githubusercontent\.com/i,
+    allowed: ["pagesContent/event/[event_id]/worker.ts"],
   },
 ];
 
@@ -231,18 +238,30 @@ test("the storage module has no query() and no fallback flag", () => {
   assert.doesNotMatch(text, /\bquery\b|checkBucket|BACKEND_URL/);
 });
 
-test("only `errorReports.ts` names Sentry's address; only `utils.tsx` names The Blue Alliance's; only the match page's video names YouTube's player", () => {
+test("only `errorReports.ts` names Sentry's address; only `utils.tsx` names The Blue Alliance's; only the match page's video names YouTube's player; only the event page's worker names GitHub's file address", () => {
   const rule = (name) => RULES.filter((r) => r.name === name);
   const sentry = rule("Sentry's address or library");
   const tba = rule("The Blue Alliance's API address");
   const player = rule("YouTube's player");
-  assert.equal(sentry.length + tba.length + player.length, 3);
+  const schedules = rule("GitHub's schedule templates");
+  assert.equal(sentry.length + tba.length + player.length + schedules.length, 4);
   const VIDEO = "pagesContent/match/[match_id]/video.tsx";
+  const WORKER = "pagesContent/event/[event_id]/worker.ts";
   for (const f of files) {
     assert.equal(sentry[0].re.test(f.text), f.rel === "api/errorReports.ts", `${f.rel}: Sentry`);
     assert.equal(tba[0].re.test(f.text), f.rel === "utils.tsx", `${f.rel}: The Blue Alliance's API`);
     assert.equal(player[0].re.test(f.text), f.rel === VIDEO, `${f.rel}: YouTube's player`);
+    assert.equal(schedules[0].re.test(f.text), f.rel === WORKER, `${f.rel}: GitHub's schedule templates`);
   }
+  assert.notDeepEqual(
+    breaches([{ rel: "components/x.tsx", text: 'fetch(`https://raw.githubusercontent.com/Team254/cheesy-arena/main/schedules/${n}.csv`)' }]),
+    []
+  );
+  // A link to a page of github.com is not a read.
+  assert.deepEqual(
+    breaches([{ rel: "components/x.tsx", text: '<a href="https://github.com/Team254/cheesy-arena/tree/main/schedules">' }]),
+    []
+  );
   assert.notDeepEqual(
     breaches([{ rel: "components/x.tsx", text: '<iframe src={`https://www.youtube.com/embed/${id}`} />' }]),
     []

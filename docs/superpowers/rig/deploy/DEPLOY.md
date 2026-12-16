@@ -350,7 +350,7 @@ the mail alone, by one rule, **the report rule**:
 | Page collector | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (unhandledrejection)` (the event's kind, `unknown` when not known) | `kind`, `page`, `event`, `value_type` `unreadable` | — |
 | Page collector | a report whose making or sending threw | `Report that could not be sent: uncaught-error` (the report's kind) | `kind` `unsendable`, `report_kind`, `page` | — |
 | Page collector | a note, not an issue: a read that worked only through the index read again at a fresh address (a log line at level `warn`: the visitor saw the data; the first step in the attribute `first_step`) | `Page read through a stale index: event/2026laman recovered` | `kind` `stale-index-recovered`, `subject` (the prepared file's path), `page`, `index_cycle`, `index_age` and `index_from` of the stale index, `address` (the key that answered 404: the file or its team part file), `fresh_address`, `fresh_cycle` | find what served an index older than its files (`index_age`, `index_from`) |
-| Page collector | a note, not an issue: a page read past a browser store that had not answered within `STORE_SILENT_MS` (2 s; the network read started after a 100 ms head start), sent once the read has ended (a log line at level `warn`; the first step in the attribute `first_step`) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa` | `kind` `store-silent`, `subject` (the prepared file's path), `page`, `waited_ms`, `outcome` (`data`: the visitor saw the data, from the network; `status-line`: the network read failed too), `read` (`page` or `intent`) | the count is of browsers a day, not page loads: a growing count is more browsers whose store stops answering; an `outcome` `status-line` has its own status-line report |
+| Page collector | a note, not an issue: a page read past a browser store that had not answered within `STORE_SILENT_MS` (2 s; the network read started after the file's head start, 20 ms to 150 ms by its kind), sent once the read has ended (a log line at level `warn`; the first step in the attribute `first_step`) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa` | `kind` `store-silent`, `subject` (the prepared file's path), `page`, `waited_ms`, `outcome` (`data`: the visitor saw the data, from the network; `status-line`: the network read failed too), `read` (`page` or `intent`) | the count is of browsers a day, not page loads: a growing count is more browsers whose store stops answering; an `outcome` `status-line` has its own status-line report |
 | Server | error no route caught | `<type>: API request failed: /v3/team/254 — <text>` | `subject` (the request's path) | — |
 | Pipeline | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error, e.g. `Health check failed: season 2026 (cycle-trailing)` | `source`, `kind`, `subject` | `make health-check-live` for `health-check-failed` |
 | Pipeline | files that could not be built, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | `source`, `kind` | — |
@@ -927,13 +927,42 @@ empty `builds.json` at `SITE_ARCHIVE` and refuses an archive that already holds
 a list or any build file. The destination of `archive-copy` needs no
 `archive-init`: its first copy writes the list.
 
-A shipped build is retained until 7 days after the next shipped build; the
-latest shipped build is always retained. A build staged but never marked shipped
-is retained until 7 days after the first build after it shipped: it may have
-gone live with only its `shipped` step failing. After a `shipped` failure,
-`make ship` again is safe. `make ship-check` requests one file of the previous
-shipped build that the new build does not also have, and fails unless it
-answers 200.
+**The carry period.** A shipped build is retained until 7 days after the next
+shipped build (`KEEP_S` in [site_static.py](site_static.py), the one setting of
+the carry period); the latest shipped build is always retained. A build staged but
+never marked shipped is retained until 7 days after the first build after it
+shipped: it may have gone live with only its `shipped` step failing. After a
+`shipped` failure, `make ship` again is safe. So a tab opened on any build keeps
+every file it can ask for for 7 days after that build stopped being the newest
+(less the 4 hours a browser may keep the build's HTML), whatever the number of
+ships in between: every page chunk, lazily loaded tab and chart, simulation
+worker, style sheet and font of a build lives under `_next/static/` and is
+carried. A build's files are deleted only from the archive and only once no
+retained build lists them, so no file a retained build names is ever dropped.
+`make ship-check` asks every file of every retained build (HEAD, about 370 files
+in 6 s on Wed 12-16) and fails naming each file not served 200 with its kind's
+`Content-Type` and the year's immutable `Cache-Control`.
+`test_site_static.py` (`OldTabs`) plays forty ships over three weeks and fails
+when an upload lacks a file of a build live within the carry period.
+
+**What a tab older than the carry period meets.** Its build's files are gone, and what
+it does depends on the request (seen Wed 12-16 against a test export with the
+build's files removed): a move to a page whose code it has not loaded makes
+Next's router load the new address as a new document, so the tab reloads into
+the newest build (the links in view were prefetched and move as before); a
+lazily loaded tab or chart shows "Could not load this part of the page. Reload
+the page to load it again." and reports the error (a `caught-error`; how Sentry
+groups a `ChunkLoadError` across chunks and builds is not yet seen); a
+simulation worker that does not start shows the same line and reports
+`Simulation worker failed: …` (or `SOS worker failed: …`); a font falls back to
+the browser's own.
+
+**Cloudflare's limits.** A Worker version holds at most 20,000 files on the
+free plan (100,000 paid), each at most 25 MiB; there is no limit on their total
+size. A build is 179 files (9.5 MB, the largest a 3.4 MB image), 134 of them
+under `_next/static/` (4.5 MB); 17 retained builds (Fri 12-11 to Wed 12-16) list
+370 distinct files, about 16 new files a ship. Even if every ship changed all
+134, more than 140 builds fit in one version.
 
 **Addresses.**
 
@@ -954,8 +983,9 @@ kind, for the live seasons and three past ones, in a real browser
 server, shows the status line "Could not load this page's data", or is nearly
 empty. Before the browser it also fails when a page's HTML is not sent exactly
 `public, max-age=14400`, when a `/_next/static/` file is not sent exactly
-`public, max-age=31536000, immutable`, or when a file of the previous shipped
-build answers other than 200 (it reads `builds.json` from `SITE_ARCHIVE`). With
+`public, max-age=31536000, immutable`, or when any file of a retained build is
+not served with its type and that keeping (it reads `builds.json` from
+`SITE_ARCHIVE`; "The carry period" above). With
 `--workers`, as inside `make ship`, it also fails when Cloudflare's
 configuration lets a Worker run on a request a page makes (a route on the
 site's or the data address's host naming another Worker, or a script on the
