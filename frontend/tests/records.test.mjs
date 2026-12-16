@@ -11,6 +11,8 @@ import {
   boardsOf,
   edgeLine,
   eventBoardRows,
+  eventCount,
+  streakEnd,
   hrefFor,
   matchValueClass,
   normalize,
@@ -344,6 +346,32 @@ test("a streak's events come from the file's names; a key the names lack is an e
   assert.throws(() => streakSpan(names, { streak_first_event: "2026aaa", streak_last_event: "2026zzz" }));
   // The fixtures' names cover every row's events.
   for (const f of [teams, allTeams]) for (const r of f.teams) if (r.streak) streakSpan(f.event_names, r);
+});
+
+test("Win streaks: each end names its event with its match; Events is the count alone", () => {
+  const names = { "2026aaa": "Alpha Event", "2026bbb": "Beta Event" };
+  const r = {
+    streak: 14,
+    streak_events: 4,
+    streak_first: "2026aaa_qm3",
+    streak_first_name: "Quals 3",
+    streak_first_event: "2026aaa",
+    streak_last: "2026bbb_f1m2",
+    streak_last_name: "Final 2",
+    streak_last_event: "2026bbb",
+  };
+  assert.deepEqual(streakEnd(names, r, "first"), { href: "/match/2026aaa_qm3", event: "Alpha Event", match: "Quals 3" });
+  assert.deepEqual(streakEnd(names, r, "last"), { href: "/match/2026bbb_f1m2", event: "Beta Event", match: "Final 2" });
+  // A streak inside one event names that event at both ends.
+  const one = { ...r, streak_events: 1, streak_last: "2026aaa_qm9", streak_last_name: "Quals 9", streak_last_event: "2026aaa" };
+  assert.equal(streakEnd(names, one, "first").event, "Alpha Event");
+  assert.equal(streakEnd(names, one, "last").event, "Alpha Event");
+  assert.equal(eventCount(4), "4 events");
+  assert.equal(eventCount(1), "1 event");
+  // The fixtures' rows all resolve.
+  for (const f of [teams, allTeams]) {
+    for (const t of f.teams) if (t.streak) for (const end of ["first", "last"]) assert.ok(streakEnd(f.event_names, t, end).event);
+  }
 });
 
 test("each board's value as the green box shows it", () => {

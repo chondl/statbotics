@@ -353,6 +353,33 @@ export function streakSpan(names: { [key: string]: string }, r: { streak_first_e
   return first === last ? first : `${first} to ${last}`;
 }
 
+// One end of a win streak, as its First Match or Last Match cell shows it: the match's
+// page, the event's name, and the match's name under it.
+export type StreakRow = {
+  streak_first: string;
+  streak_first_name: string;
+  streak_first_event: string;
+  streak_last: string;
+  streak_last_name: string;
+  streak_last_event: string;
+};
+export function streakEnd(
+  names: { [key: string]: string },
+  r: StreakRow,
+  end: "first" | "last"
+): { href: string; event: string; match: string } {
+  const [key, match, event] =
+    end === "first"
+      ? [r.streak_first, r.streak_first_name, r.streak_first_event]
+      : [r.streak_last, r.streak_last_name, r.streak_last_event];
+  return { href: `/match/${key}`, event: eventNameOf(names, event), match };
+}
+
+// "4 events", "1 event".
+export function eventCount(n: number): string {
+  return `${n} ${n === 1 ? "event" : "events"}`;
+}
+
 // "Week 3", or "Offseason".
 export function weekLabel(week: number): string {
   return week === OFFSEASON_WEEK ? "Offseason" : `Week ${week}`;

@@ -9,7 +9,7 @@ import type { Gate } from "./core/intent";
 import { makeQuiet } from "./core/idleSet";
 import { Destination, FileRead, readPageFirst } from "./core/pageReads";
 import { followsTeam } from "../home/useFollow";
-import { HeldIndex, Reader, makeReader } from "./core/reader";
+import { IndexResult, Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
 import { earlyScript, makeEarlyHandover } from "./earlyReads";
@@ -115,11 +115,11 @@ export function isLiveYear(year: number): Promise<boolean> {
   return track(getReader().isLiveYear(year));
 }
 
-// The index the reader holds now, with what its read asked for, or null; never a request.
-// The Events page reads its `trailing_windows` (leftover 5.2) once its own reads have
-// answered.
-export function heldIndex(): HeldIndex | null {
-  return getReader().heldIndex();
+// The index as a read's result, with what its read asked for: the one of the minute, else a
+// request. The Events page reads its `trailing_windows` (leftover 5.2) while the previous
+// season can still be open.
+export function readIndex(): Promise<IndexResult> {
+  return track(getReader().index());
 }
 
 // Reads a prepared file by the fresh-or-settled rule (contract 2.3, 4.4): the memo, then

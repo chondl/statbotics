@@ -154,13 +154,20 @@ season from 2012 (2021 had no season; a table before 2026 lists events alone); 2
 the previous season), written by `backend/src/site/events_order_publish.py`: about
 32 KB and 3.4 KB compressed for 2026, built from its stored tables.
 
-- **R3.1** The order within each event group is the design's table. It is one pure
-  function of (events, followed teams, followed events, each team's events, reader's
-  place, now), tested without a browser, covering: no follows and no place gives the base
-  order (the design's term for each event group's order as built); an event in step 1 is not repeated in step 2 or 3; events without coordinates;
-  fewer than 8 events with coordinates; filters applied before ordering; another season
-  orders by its own files, `team_to_events/{year}` for step 1 and, from 2012,
-  `event_places/{year}` for step 3, with step 2 empty; a season before 2012 has no step 3.
+- **R3.1** The order within each event group is the design's table: after the follows,
+  the nearest 8 events within 500 miles of the reader's place, labelled "Near you", then
+  the rest in the base order (the design's term for each event group's order as built).
+  The two figures are named settings, 8 (`NEAR_COUNT`) and 500 miles (`NEAR_MILES`,
+  converted to kilometres once). It is one pure function of (events, followed teams,
+  followed events, each team's events, reader's place, now), tested without a browser,
+  covering: no follows and no place gives the base order; an event in step 1 is not
+  repeated in step 2 or 3; events without coordinates; an event within 500 miles and one
+  just over; exactly 500 miles counts as in range; a week's filter leaving two events in
+  range labels two; a whole season with twenty in range labels the nearest 8 and leaves
+  the other twelve in the base order; no event in range gives no "Near you"; filters
+  applied before ordering; another season orders by its own files,
+  `team_to_events/{year}` for step 1 and, from 2012, `event_places/{year}` for step 3,
+  with step 2 empty; a season before 2012 has no step 3.
 - **R3.2** The distance test and the "is a followed team registered at this event" test
   are shared with the home page, not copied: one definition each.
 - **R3.3** The page computes the order once per load, when the events file, for a
@@ -312,9 +319,20 @@ later document or pull request mentions a fix and the code was not traced. Paths
   to be gone.
 - **R5.2** Each fix is at the cause. 5.2 and 5.4 are faults in what the pipeline
   writes; the page is not taught to correct the file.
-- **R5.3** 5.2: in a week when no event of the previous season is being played, the
-  Events page and the Matches page request no file they do not request as built. The
-  harness run of R3.8 covers it.
+- **R5.3** 5.2: every reader sees a previous-season event being played. While the
+  previous season can still be open (from the rollover until its close, the site's one
+  rule for a live trailing season, `isLiveYearAt`), the current season's Events page reads
+  the index (the one read within the minute, else one request) and waits for it before
+  its first draw; only while one of the index's `trailing_windows` holds now does it read
+  `events/{year}` of the previous season, whose events being played join the Ongoing
+  group before ordering. A failed read, or an index without `trailing_windows`, is the
+  status line, reported. The rest of the year the Events page reads no index for it and
+  does not wait, and the Matches page requests no file it does not request as built.
+  Verification: a pure test of the decision (in the period and outside it; a window open,
+  closed, or the field missing) and page tests of the Events page's requests on made-up
+  dates: in the period a repeat visit makes exactly one request, for the index, before
+  drawing and shows the previous-season event when its window is open; outside the period
+  a repeat visit draws with no request.
 - **R5.4** 5.3: the corrections live in the input of `backend/scripts/make_location_tables.py`
   (a list of event key and corrected city or coordinates), so the weekly remake keeps them
   and the test that the tables equal a remake still passes.

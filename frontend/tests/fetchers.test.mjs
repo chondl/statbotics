@@ -327,19 +327,27 @@ test("a failed index read is not kept", async () => {
   assert.equal((await w.reader.read("events/2027")).status, "ok");
 });
 
-test("the held index: the one a read fetched within the minute, never a request of its own", async () => {
+test("the index as a read's result: the one of the minute, else one request; missing when it cannot be read", async () => {
   const w = fakeWorld();
-  assert.equal(w.reader.heldIndex(), null, "no index held before any read");
+  const indexCount = () => w.calls.filter((c) => c.key === "manifest.bin").length;
+  const first = await w.reader.index();
+  assert.equal(first.status, "ok");
+  assert.equal(first.data.schema, 2);
+  assert.equal(indexCount(), 1, "no index held: one request");
   await w.reader.read("events/2027");
-  assert.equal(w.reader.heldIndex().data.schema, 2);
-  assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1);
+  assert.equal((await w.reader.index()).status, "ok");
+  assert.equal(indexCount(), 1, "within the minute: no other request");
   w.advance(61_000);
-  assert.equal(w.reader.heldIndex(), null, "an index past its minute is not held");
-  assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1, "asking sends nothing");
+  await w.reader.index();
+  assert.equal(indexCount(), 2, "past its minute: read again");
   const failed = fakeWorld();
   failed.objects.delete("manifest.bin");
-  await failed.reader.read("events/2027");
-  assert.equal(failed.reader.heldIndex(), null, "a failed index read is not held");
+  assert.deepEqual(await failed.reader.index(), {
+    status: "missing",
+    path: "manifest",
+    httpStatus: 404,
+    read: { address: "manifest.bin", index: null, retried: false },
+  });
 });
 
 test("a team part is read once for every team path it holds", async () => {
@@ -789,22 +797,21 @@ test("a file the index names that answers 404 is read again through the index as
   ]);
 });
 
-test("the index read again at a fresh address becomes the held index, and the held index says how it was read", async () => {
+test("the index read again at a fresh address becomes the index of the minute, and the index's result says how it was read", async () => {
   const w = staleWorld(["events/2027"]);
   await w.reader.read("events/2027");
-  const held = w.reader.heldIndex();
+  const calls = w.calls.length;
+  const held = await w.reader.index();
+  assert.equal(w.calls.length, calls, "asking within the minute sends nothing");
   assert.equal(held.data.cycle, w.manifest.cycle, "the fresh index, not the stale one");
   assert.deepEqual(held.read, {
     address: `manifest.bin?fresh=${1_000_000}`,
     index: { cycle: w.manifest.cycle, from: "fresh-address" },
     retried: true,
   });
-  const calls = w.calls.length;
-  w.reader.heldIndex();
-  assert.equal(w.calls.length, calls, "asking sends nothing");
   const plain = fakeWorld();
   await plain.reader.read("events/2027");
-  assert.deepEqual(plain.reader.heldIndex().read, {
+  assert.deepEqual((await plain.reader.index()).read, {
     address: "manifest.bin",
     index: { cycle: plain.manifest.cycle, from: "network" },
     retried: false,

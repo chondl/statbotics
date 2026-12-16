@@ -7,6 +7,7 @@ import Link from "next/link";
 
 import { LIGHT_BLUE, LIGHT_GRAY, LIGHT_RED, PhoneMatchHeader, PhoneMatchRow, WIN_COLORS } from "../../components/PhoneMatchRow";
 import { CONDITIONAL_COLORS } from "../../components/Table/shared";
+import { matchVideo } from "../../components/quickLinks";
 import { epaColorLevel, rpColorLevel } from "../../components/Table/colorLevels";
 import { TeamIcon } from "../../components/TeamIcon";
 import { canadaOptions, districtOptions, usaOptions } from "../../components/filterConstants";
@@ -14,7 +15,17 @@ import { MatchRowData, winCell } from "../../components/matchRow";
 import { CURR_YEAR, RP_NAMES } from "../../constants";
 import { classnames, formatTeamNumber } from "../../utils";
 import { Board } from "./boards";
-import { Year, matchValueClass, recordText, signed, streakSpan, valueText, weekLabel } from "./logic";
+import {
+  Year,
+  eventCount,
+  matchValueClass,
+  recordText,
+  signed,
+  streakEnd,
+  streakSpan,
+  valueText,
+  weekLabel,
+} from "./logic";
 
 export type MatchRecord = MatchRowData & {
   event: string;
@@ -127,6 +138,7 @@ export function MatchBoardRows({ board, rows, year }: { board: Board; rows: Matc
 
 function DesktopMatchRow({ board, row, rank, year }: { board: Board; row: MatchRecord; rank: number; year: Year }) {
   const win = winCell(row, null);
+  const video = matchVideo(row.video);
   const teams = (color: "red" | "blue") => (
     <td className="px-1" style={{ backgroundColor: color === "red" ? LIGHT_RED : LIGHT_BLUE }}>
       <div className="flex justify-around gap-1">
@@ -160,10 +172,10 @@ function DesktopMatchRow({ board, row, rank, year }: { board: Board; row: MatchR
         {rank}. {valueText(board, row, "all")}
       </td>
       <td className={td}>
-        {row.video && (
-          <Link href={`/match/${row.key}`} aria-label="Video">
+        {video && (
+          <a href={video} target="_blank" rel="noopener noreferrer" aria-label="Video on YouTube">
             <BsPlayCircle className="inline text-blue-600 hover:text-blue-700" />
-          </Link>
+          </a>
         )}
       </td>
       <td className={classnames(td, "text-xs lg:text-sm leading-tight")}>
@@ -218,9 +230,24 @@ function partCell(row: any, part: string, percentiles: Percentiles) {
   return epaCell(v, percentiles[`${part}_points`]);
 }
 
+// The phone row's detail: the streak's events and their count.
 function eventsSpan(row: any, names: { [key: string]: string }) {
   if (!row.streak) return "–";
-  return `${streakSpan(names, row)} (${row.streak_events} ${row.streak_events === 1 ? "event" : "events"})`;
+  return `${streakSpan(names, row)} (${eventCount(row.streak_events)})`;
+}
+
+// A Win streaks First Match or Last Match cell, as the match boards' Match column: the
+// event's name, the match's name under it, the cell linking to the match.
+function streakEndCell(row: any, end: "first" | "last", names: { [key: string]: string }) {
+  if (!row.streak) return "–";
+  const e = streakEnd(names, row, end);
+  return (
+    <Link href={e.href} className="inline-block text-xs lg:text-sm leading-tight text-blue-600 hover:text-blue-700">
+      {e.event}
+      <br />
+      {e.match}
+    </Link>
+  );
 }
 
 function teamColumns(board: Board, variant: string, year: Year, file: any): Column<any>[] {
@@ -231,14 +258,6 @@ function teamColumns(board: Board, variant: string, year: Year, file: any): Colu
   const epa: Column<any>[] = allTime ? [] : [{ header: "EPA", cell: (r) => epaCell(r.epa, percentiles.total_points) }];
   const record = (r: any) => recordText(off ? r.off : r);
   const valueCol = (header: string): Column<any> => ({ header, cell: (r) => valueText(board, r, variant), value: true });
-  const matchLink = (key: string, name: string) =>
-    key ? (
-      <Link href={`/match/${key}`} className="text-blue-600 hover:text-blue-700">
-        {name}
-      </Link>
-    ) : (
-      "–"
-    );
   switch (board.key) {
     case "best_records":
       return [
@@ -269,9 +288,9 @@ function teamColumns(board: Board, variant: string, year: Year, file: any): Colu
             </>
           ),
         },
-        { header: "First Match", cell: (r) => matchLink(r.streak_first, r.streak_first_name) },
-        { header: "Last Match", cell: (r) => matchLink(r.streak_last, r.streak_last_name) },
-        { header: "Events", cell: (r) => eventsSpan(r, file.event_names) },
+        { header: "First Match", cell: (r) => streakEndCell(r, "first", file.event_names) },
+        { header: "Last Match", cell: (r) => streakEndCell(r, "last", file.event_names) },
+        { header: "Events", cell: (r) => (r.streak ? eventCount(r.streak_events) : "–") },
       ];
     case "most_matches":
       return [
