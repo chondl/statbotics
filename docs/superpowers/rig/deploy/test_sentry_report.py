@@ -13,6 +13,7 @@ from unittest import mock
 
 import sentry_report as sr
 import test_fakes as fakes
+import test_sentry_setup as tss
 
 DSN = "https://abc123@o42.ingest.us.sentry.io/7"
 COMMIT = "a" * 40
@@ -142,6 +143,8 @@ class Refusals(unittest.TestCase):
         self.assertEqual(ev["logentry"]["formatted"], "Test report from the deploy rig (release aaaaaaaaaaaa)")
         self.assertEqual(ev["tags"], {"part": "deploy", "kind": "test"})
         self.assertEqual(ev["fingerprint"], ["rig test error"])
+        # A test report is no fault of production: its own environment.
+        self.assertEqual(ev["environment"], "test")
         model.refuse = 429
         rc, out = quiet(sr.main, ["test", "--dsn", DSN, "--release", COMMIT], opener=fakes.opener(model))
         self.assertEqual(rc, 1)
@@ -194,10 +197,48 @@ class Run(unittest.TestCase):
 
     def test_a_passing_command_sends_nothing(self):
         model = fakes.SentryModel()
-        rc, _ = quiet(sr.main, ["run", "--dsn", DSN, "--release", COMMIT, "--step", "s", "--log", "l.log", "--",
-                                sys.executable, "-c", "print(1)"],
-                      opener=fakes.opener(model))
+        rc, out = quiet(sr.main, ["run", "--dsn", DSN, "--release", COMMIT, "--step", "s", "--log", "l.log", "--",
+                                  sys.executable, "-c", "print(1)"],
+                        opener=fakes.opener(model), environ={})
         self.assertEqual((rc, model.envelopes), (0, []))
+        # Without the token the step's issue is not looked at, and the line says so.
+        self.assertIn("sentry: a passed step's issue not looked at: SENTRY_AUTH_TOKEN is not set", out)
+
+    def passing(self, step, fake, environ=None):
+        return quiet(sr.main, ["run", "--dsn", DSN, "--release", COMMIT, "--step", step, "--log", "l.log", "--",
+                               sys.executable, "-c", "print(1)"],
+                     opener=fake, environ={"SENTRY_AUTH_TOKEN": tss.TOKEN} if environ is None else environ)
+
+    def test_a_passing_step_resolves_its_own_open_issue_and_no_other(self):
+        """The issue hygiene design: a deploy failure is resolved when the same step next
+        passes; a later failure of the step reopens it as a regression."""
+        fake = tss.FakeSentry()
+        mine = fake.add_issue("STATBOTICS-SERVER-C", "Deploy failed at ship-check (release 52c59dec961e)",
+                              part="deploy", kind="step-failed", subject="ship-check")
+        other = fake.add_issue("STATBOTICS-SERVER-B", "Deploy failed at check-prepared (release 6a003686b990)",
+                               part="deploy", kind="step-failed", subject="check-prepared")
+        rc, out = self.passing("ship-check", fake)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual((mine["status"], other["status"]), ("resolved", "unresolved"))
+        self.assertIn("sentry: resolved STATBOTICS-SERVER-C: ship-check passed", out)
+        self.assertNotIn(tss.TOKEN, out)
+
+    def test_a_passing_step_with_no_open_issue_changes_nothing_and_prints_nothing(self):
+        fake = tss.FakeSentry()
+        rc, out = self.passing("upload", fake)
+        self.assertEqual((rc, out.strip(), fake.writes()), (0, "1", []))
+
+    def test_a_passing_step_keeps_its_code_when_sentry_cannot_be_asked(self):
+        def hangs(req, timeout=None):
+            raise socket.timeout("timed out")
+        rc, out = self.passing("upload", hangs)
+        self.assertEqual(rc, 0)
+        self.assertIn("sentry: a passed step's issue not looked at: timeout", out)
+        fake = tss.FakeSentry()
+        fake.refuse[("GET", f"organizations/{tss.ORG}/issues/")] = (500, {"detail": "down"})
+        rc, out = self.passing("upload", fake)
+        self.assertEqual(rc, 0)
+        self.assertIn("sentry: a passed step's issue not looked at: 500: down", out)
 
     def test_run_from_the_command_line_against_a_refusing_sentry_keeps_the_command_s_code(self):
         services = fakes.FakeServices()

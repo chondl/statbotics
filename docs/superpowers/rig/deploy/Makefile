@@ -719,7 +719,7 @@ ifndef SENTRY_TEST_MARK
 SENTRY_TEST_MARK := st-$(shell date -u +%Y%m%d%H%M%S)
 endif
 SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
-.PHONY: sentry-setup sentry-usage sentry-recent sentry-recent-logs runs api-latency proxy-logs-export sentry-test
+.PHONY: sentry-setup sentry-usage sentry-recent sentry-open sentry-recent-logs runs api-latency proxy-logs-export sentry-test
 sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
 	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
 	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
@@ -730,6 +730,9 @@ sentry-usage: ## The month's accepted Sentry errors per project, of the free pla
 
 sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
 	$(SENTRY_SETUP) recent --minutes $(or $(MIN),60)
+
+sentry-open: ## Is anything wrong now? Every unresolved Sentry issue: count, first and last seen, release, title (archives test reports, resolves alerts the failure check no longer names)
+	$(SENTRY_SETUP) open --failure-check-url $(API_URL)/v3/data/failures
 
 sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), every project: time, project, level, source, message
 	$(SENTRY_SETUP) recent-logs --minutes $(or $(MIN),60)
@@ -753,7 +756,8 @@ sentry-test: ## Send one test error and one test log line from the server (a one
 	  --cpu 1 --memory 2Gi --task-timeout 300 --max-retries 0; \
 	$(GC) run jobs execute $(SENTRY_TEST_JOB) --region $(REGION) --wait; \
 	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE) --mark $(SENTRY_TEST_MARK); \
-	$(SENTRY_SETUP) logs-arrived --mark $(SENTRY_TEST_MARK) --expect 2
+	$(SENTRY_SETUP) logs-arrived --mark $(SENTRY_TEST_MARK) --expect 2; \
+	$(SENTRY_SETUP) archive-tests
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.

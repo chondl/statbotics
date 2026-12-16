@@ -344,8 +344,8 @@ the mail alone, by one rule, **the report rule**:
 
 | Sender | Report | Title | Tags besides `part` | First step |
 |---|---|---|---|---|
-| Page collector | status line | `Page could not load its data: event/2018casj answered 404` (or `got no answer`) | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment); what the read asked for: `address` (the failed file's key at the data address, no host), `index_cycle` and `index_age` of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`), `retried` (`yes` when the index was read again at a fresh address after a 404) | open the page; run `make check-prepared` |
-| Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page` | — |
+| Page collector | status line, one issue per kind of file and answer (fingerprint `["status-line", "event/…", "404"]`) | `Page could not load its data: event/… answered 404` (or `got no answer`; the kind of file: the path's first segment and "/…") | `kind` `status-line`, `subject` (the prepared file's path), `status` (HTTP status or `network`), `page` (the page's path and query string, no fragment); what the read asked for: `address` (the failed file's key at the data address, no host), `index_cycle` and `index_age` of the index it resolved through, `index_from` (`network`, `fresh-address` or `browser-copy`), `retried` (`yes` when the index was read again at a fresh address after a 404) | open the page; run `make check-prepared` |
+| Page collector | error the page did not catch, or caught in place of a part | the error's type and message | `kind` `uncaught-error` or `caught-error`, `page`; for an Error kept from an `error` event, `event` `error` and the event's `file`, `line`, `column` where the browser gives them | — |
 | Page collector | a value not caught that is not an Error | `Unhandled rejection with no reason`, `Unhandled rejection whose reason is not an Error (string): "…"`, `Script error from another origin: the browser hides its message and place`, `Uncaught error event with no Error: <message> (<file>:<line>)` | `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`, and `value` or `message`, `file`, `line`, `column` where known | — |
 | Page collector | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (unhandledrejection)` (the event's kind, `unknown` when not known) | `kind`, `page`, `event`, `value_type` `unreadable` | — |
 | Page collector | a report whose making or sending threw | `Report that could not be sent: uncaught-error` (the report's kind) | `kind` `unsendable`, `report_kind`, `page` | — |
@@ -388,8 +388,15 @@ deploy rig (release …)`, each followed by `make sentry-test`'s mark.
 **The Sentry targets.** `make sentry-test` sends one test error and one test log line from
 the server (a one-off job) and from the rig, each ending in the mark `SENTRY_TEST_MARK`
 (default `st-<UTC time>`), then reads both log lines back by it and fails when either has
-not arrived; a line is readable about a minute after it was accepted. `make sentry-recent
-MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log lines, and
+not arrived; a line is readable about a minute after it was accepted, and then archives the
+test reports for good (environment `test`). `make sentry-open` lists every unresolved issue
+of both projects (count, first and last seen, release, title), after archiving test reports
+and resolving alerts of the failure check whose source it no longer names; each issue it
+lists is something wrong now, fixed or resolved with a reason
+([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)). A
+step of `make ship` that passes resolves its own `Deploy failed at <step>` issue. `make
+sentry-recent MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log
+lines, and
 `make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's logs to the
 server project, changing nothing else of the Worker (it needs the Cloudflare token with
 Workers Observability and Workers Scripts write).
@@ -781,7 +788,7 @@ the operator's environment.
 | `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` | `make ship` (the upload to `statbotics-site`, the build archive in the private bucket, `failures/_started.json`); `make ship-check` (the Worker rule); `make private-bucket`, `archive-init`, `archive-copy`, `archive-compare`; `make pause-cron`, `resume-cron`, `reprocess-year` (the pause window); `make site-route-show`; `deploy.sh dns-pp`, `proxy` and `blobs-retire` (PRIMARY zone popcornpenguins.com) |
 | `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` | the same targets; also the R2 account id (`R2_ACCOUNT_ID`) given to reprocess jobs, `make sentry-test`'s job and `make private-bucket-check` |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `deploy.sh secrets` (writes them to Secret Manager as `r2-access-key-id` and `r2-secret-access-key`, which the mirror's server and the reprocess jobs read; `make private-bucket-check` reads them from there) |
-| `SENTRY_AUTH_TOKEN` | `make sentry-setup`, `sentry-usage`, `sentry-recent`: reading and setting up Sentry through its interface. Never printed or written. `make ship` and the workflows do not need it: the two reporting addresses are plain settings in [ship.env](ship.env) |
+| `SENTRY_AUTH_TOKEN` | `make sentry-setup`, `sentry-usage`, `sentry-recent`, `sentry-open`, `sentry-test`: reading and setting up Sentry through its interface. Never printed or written. `make ship` reports without it (the two reporting addresses are plain settings in [ship.env](ship.env)) and uses it, where present, only to resolve a passed step's issue; the workflows do not need it |
 | `CLOUDFLARE_API_TOKEN` | `deploy.sh dns-legacy` and `blobs-retire` (legacy zone iterativerefinement.com) |
 | `CLOUDFLARE_ACCOUNT_ID` | `deploy.sh dns-legacy` and `blobs-retire` |
 

@@ -270,6 +270,8 @@ def test_the_test_entry_sends_one_error_and_one_log_line_titled_as_a_test_from_t
     assert event["message"] == "Test report from the server (release 000000000000)"
     assert event["tags"] == {"part": "server", "kind": "test"}
     assert event["fingerprint"] == ["server test error"]
+    # A test report is no fault of production: its own environment (the issue hygiene design).
+    assert event["environment"] == "test"
     assert line["type"] == "log"
     assert line["body"] == "Test log line from the server (release 000000000000)"
     assert line["attributes"] == {"part": "server", "kind": "test", "release": "0" * 40}

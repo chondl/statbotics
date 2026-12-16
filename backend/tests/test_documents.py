@@ -234,9 +234,12 @@ def test_the_root_claude_md_says_how_to_check_that_the_mirror_runs_well():
     )
     for named in ("`health-check-failed`", "`match_order`", "`MATCH ORDER <event> times_not_kept=<n>`"):
         assert named in paragraph, named
-    for command in ("make failure-check", "make info", "make sentry-recent", "make runs",
+    for command in ("make failure-check", "make info", "make sentry-open", "make runs",
                     "make sentry-recent-logs", "make api-latency"):
         assert f"`{command}" in paragraph, command
+    # The issue hygiene design: whoever checks leaves Sentry's issue list empty when the
+    # mirror is healthy, each issue fixed or resolved with a reason.
+    assert "resolve" in paragraph and "empty" in paragraph
 
 
 def test_tba_key_appears_in_no_document():
