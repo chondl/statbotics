@@ -577,7 +577,7 @@ made relative).
   a request in flight at SIGTERM gets its answer; a worker class that is absent, or whose
   module raises on import, exits non-zero at once naming it. The worker timeout is not in
   the suite (gunicorn's clock includes the app's import, so a short timeout kills a worker
-  still importing on a loaded machine); compared by hand at `-t 6`, Tue 12-15 20:43 PT, load
+  still importing on a loaded machine); compared by hand at `-t 6`, Tue 12-15 12:43 PT, load
   6.1: with `src.serving.Worker` and with the stock `UvicornWorker` alike, a request holding
   the event loop ends `RemoteDisconnected` at the timeout, one `WORKER TIMEOUT` and SIGABRT,
   a new worker boots and answers 200, SIGTERM exits 0. The same disconnect and SIGTERM tests
@@ -585,9 +585,9 @@ made relative).
   in the first runs; the test now starts servers with no core file allowed.
 - **Latency research.** The first requests of new instances were listed one per request
   (time, path); they are now an aggregate. `pull.py` no longer pulls the visitor's address.
-- **Suite times.** Backend alone, Tue 12-15 20:37 PT, load 2.6: 1,014 tests in 19.4 s; the
+- **Suite times.** Backend alone, Tue 12-15 12:37 PT, load 2.6: 1,014 tests in 19.4 s; the
   slowest ten are the real-server tests (2.7, 1.9, 1.4 s) and existing ones under 1 s; no
-  test of the API latency lines is among them. Gate, 20:46 to 20:56 PT, load 7.2 to 9.2:
+  test of the API latency lines is among them. Gate, 12:46 to 12:56 PT, load 7.2 to 9.2:
   backend 128 s (1,013 tests), frontend 30 s, deploy 24 s, pages 308 s (63 tests), 490 s in
   all. Pins: backend kept 24, baseline 16, unfixed 0; frontend kept 35, baseline 5,
   unfixed 3.
