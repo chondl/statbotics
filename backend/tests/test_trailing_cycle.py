@@ -66,6 +66,9 @@ def make_match(key, event, red, blue, time, red_score=100):
         red_score=red_score,
         blue_score=90,
         time=time,
+        # The EPA replay predicts every match (stubbed here, so given).
+        epa_win_prob=0.6,
+        epa_winner=MatchWinner.RED,
     )
 
 
@@ -331,14 +334,15 @@ def test_trailing_cycle_writes_no_hist(pipe, bucket, trailing_open):
     data_main.update_trailing_year(full=False)
 
     assert not any(n.startswith("hist/") for n in bucket.objects)
-    # Only versioned objects, the manifest, the snapshot and the status: no
-    # unversioned legacy copies of logical paths.
+    # Only versioned objects, the manifest, the snapshot, the status and the
+    # fixed record files: no unversioned legacy copies of logical paths.
     for name in bucket.uploads:
         assert (
             name.startswith("v2/")
             or name == MANIFEST_OBJECT
             or name.startswith("state/")
             or name == tp.TRAILING_STATUS_OBJECT
+            or name.startswith(f"records/{Y}/")
         ), name
 
 
@@ -362,15 +366,21 @@ def test_chain_is_its_own_request(monkeypatch):
     calls = []
     done = threading.Event()
 
-    def fake_get(url, timeout=None):
-        calls.append((url, timeout, threading.current_thread().daemon))
+    def fake_get(url, timeout=None, headers=None):
+        calls.append((url, timeout, headers, threading.current_thread().daemon))
         done.set()
 
     monkeypatch.setattr(data_main.requests, "get", fake_get)
     data_main._schedule_reset_curr_year()
     assert done.wait(5)
+    # Its run lines say a chain started it (main.RunTrigger).
     assert calls == [
-        (f"{data_main.constants.backend_url()}/v3/data/reset_curr_year", (5, 5), True)
+        (
+            f"{data_main.constants.backend_url()}/v3/data/reset_curr_year",
+            (5, 5),
+            {"X-Statbotics-Trigger": "chain"},
+            True,
+        )
     ]
 
 
@@ -390,7 +400,7 @@ def test_a_chain_call_that_times_out_reading_is_let_go_and_any_other_error_is_pr
             self.target()
 
     def answer(error):
-        def get(url, timeout=None):
+        def get(url, timeout=None, headers=None):
             raise error
 
         return get
@@ -571,6 +581,10 @@ def test_close_not_needed_when_done(pipe, bucket):
 def assert_retired(bucket, rendered_paths) -> Manifest:
     m = stored(bucket)
     assert m.trailing_year is None
+    assert m.trailing_windows == {}
+    for path in storage.UPCOMING_PATHS.values():
+        if path in m.blobs:
+            assert decode(bucket.objects[m.blobs[path]]) == []
     assert [
         k for k in m.blobs
         if tp.year_from_path(k) == Y and not k.startswith("parquet/")
@@ -588,6 +602,17 @@ def test_close_retires_year(pipe, bucket, monkeypatch, capsys):
     # Stale hist blobs from before the trailing window (the incident).
     bucket.put(historical_key(HIST_EPOCH, f"events/{Y}"), b"stale")
     bootstrap_open(monkeypatch)
+    # An event still unsettled at the last trailing publish, and its match
+    # still in the Upcoming files (leftover 5.2): window close removes both.
+    storage.update_manifest(lambda m: setattr(m, "trailing_windows", {f"{Y}cc": [1, 2]}))
+    stale = [{"match": {"key": f"{Y}cc_qm9", "year": Y}, "event_name": "Chezy Champs"}]
+    storage._publish(
+        tp.plan_uploads(
+            {p: storage.compress(stale) for p in storage.UPCOMING_PATHS.values()},
+            stored(bucket),
+            "",
+        )
+    )
     pipe.source = make_source(casj_score=150)
     pipe.tba_calls.clear()
     pipe.load_teams_calls.clear()
@@ -629,7 +654,11 @@ def test_close_drops_the_season_s_render_failed_paths_and_clears_their_failures(
     storage.update_manifest(listed)
     data_main.close_trailing_year()
     assert stored(bucket).render_failed == [other]
-    cleared = {s for src, w, k, s in failures_seen if w == "clear" and k == "render-failed"}
+    cleared = {
+        s for src, w, k, s in failures_seen
+        if w == "clear" and k == "render-failed"
+        and not s.startswith(("records/", "state/records/"))
+    }
     assert cleared == {f"event/{Y}casj", f"team/254/{Y}"}
 
 
@@ -944,7 +973,7 @@ def test_full_curr_year_publish_clears_chain_pending(bucket, monkeypatch):
     monkeypatch.setattr(home, "prev_season", lambda y: {"last_champions": None, "last_top": []})
     objs = (Year(year=CURR_YEAR), {}, {}, {}, {}, {})
     with failures.run("cycle-current", long=True):
-        data_main.publish_curr_year(objs, [])
+        data_main.publish_curr_year(objs, [], {})
     assert stored(bucket).chain_pending is False
 
 
@@ -969,7 +998,7 @@ def test_inline_chain_clears_chain_pending(pipe, bucket, monkeypatch, trailing_o
 
     def fake_held(partial, tba_partial):
         seen.append((partial, tba_partial))
-        data_main.publish_curr_year((Year(year=CURR_YEAR), {}, {}, {}, {}, {}), [])
+        data_main.publish_curr_year((Year(year=CURR_YEAR), {}, {}, {}, {}, {}), [], {})
 
     monkeypatch.setattr(data_main, "_update_curr_year_held", fake_held)
     monkeypatch.setattr(data_main, "_refresh_teams_held", lambda: {})

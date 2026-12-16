@@ -39,6 +39,11 @@ function update(next: FollowState) {
   listeners.forEach((l) => l(next));
 }
 
+// Whether the reader follows a team now (head starts read team_to_events for one).
+export function followsTeam(): boolean {
+  return current().teams.length > 0;
+}
+
 export const followActions = {
   toggleEvent: (key: string) => update(toggleEvent(current(), key)),
   toggleTeam: (team: number) => update(toggleTeam(current(), team)),

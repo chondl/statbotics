@@ -3,7 +3,6 @@ files and team-part garbage collection."""
 
 import json
 import zlib
-from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -109,12 +108,24 @@ def test_failed_put_raises(mirror):
 class StubS3:
     def __init__(self):
         self.calls = []
+        self.hooks = []
 
         class Exc:
             class NoSuchKey(Exception):
                 pass
 
         self.exceptions = Exc
+        stub = self
+
+        class Events:
+            def register(self, name, handler):
+                stub.hooks.append(name)
+
+        class Meta:
+            events = Events()
+
+        # The run lines count every call (failures.figures.count_r2).
+        self.meta = Meta()
 
     def put_object(self, **kw):
         self.calls.append(("put", kw))
@@ -144,6 +155,7 @@ def test_r2_mode_calls_the_s3_api(monkeypatch):
     assert seen["service"] == "s3"
     assert seen["endpoint_url"] == "https://acct123.r2.cloudflarestorage.com"
     assert seen["aws_access_key_id"] == "kid"
+    assert stub.hooks == ["before-call.s3", "after-call.s3", "after-call-error.s3"]
     kind, put = stub.calls[0]
     assert kind == "put"
     assert put == {
@@ -178,20 +190,35 @@ def test_index_parts_first_then_index_and_parts_written_once(mirror):
     assert mirror.puts[1] == "manifest.bin"
 
 
-def test_gc_team_parts_keeps_referenced_and_recent(mirror):
-    old = datetime.now(timezone.utc) - timedelta(hours=100)
-    for key in ("v2/manifest/teams/0.a", "v2/manifest/teams/0.b", "v2/manifest/teams/0.c"):
-        site_store.mirror_put(key, b"p", site_store.IMMUTABLE_CACHE)
-    mirror.created["v2/manifest/teams/0.a.bin"] = old
-    mirror.created["v2/manifest/teams/0.b.bin"] = old
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=48)
+def test_a_deleted_team_part_is_written_again_when_an_index_names_it_again(mirror):
+    """The collection's rule is tested in test_blob_collection.py; here, a
+    part it deletes is no longer taken as written by this process."""
+    m = Manifest(blobs={"team/254": "v2/team/254.aaaaaaaaaaaa"})
+    site_store.publish_index(m)
+    part = next(k for k, _ in site_store.list_team_parts() if k.startswith("v2/manifest/teams/0."))
+    site_store.delete_team_parts([part])
+    assert part + ".bin" not in mirror.objects
+    site_store.publish_index(m)
+    assert part + ".bin" in mirror.objects
 
-    dry = site_store.gc_team_parts({"v2/manifest/teams/0.b"}, cutoff, dry_run=True)
-    assert dry == {"scanned": 3, "deleted": 1}
-    assert "v2/manifest/teams/0.a.bin" in mirror.objects
 
-    site_store.gc_team_parts({"v2/manifest/teams/0.b"}, cutoff, dry_run=False)
-    assert sorted(mirror.objects) == ["v2/manifest/teams/0.b.bin", "v2/manifest/teams/0.c.bin"]
+def test_a_team_part_named_again_after_an_index_that_did_not_name_it_is_written_again(mirror):
+    """The blob collection restarts a file's grace only when it was written
+    again since its entry (``unnamed_since``). A part this process wrote,
+    left unnamed by its next index and then named again, is put again, so a
+    collection that saw it unnamed counts its grace from now."""
+    a = Manifest(blobs={"team/254": "v2/team/254.aaaaaaaaaaaa"})
+    b = Manifest(blobs={"team/254": "v2/team/254.bbbbbbbbbbbb"})
+    site_store.publish_index(a)
+    part_a = next(k for k in mirror.puts if k.startswith("v2/manifest/teams/0."))
+    site_store.publish_index(b)
+    mirror.puts.clear()
+    site_store.publish_index(a)
+    assert part_a in mirror.puts
+    # Named by two indexes in a row, it is not written again.
+    mirror.puts.clear()
+    site_store.publish_index(a)
+    assert mirror.puts == ["manifest.bin"]
 
 
 def test_put_fixed_writes_both_stores_only_on_change(bucket, mirror):

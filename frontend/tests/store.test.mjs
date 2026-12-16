@@ -7,13 +7,15 @@ import { deflateSync, inflateSync } from "node:zlib";
 
 import { makeReader } from "../src/api/core/reader.ts";
 import { resolvePath } from "../src/api/core/resolve.ts";
-import { isFresh } from "../src/api/core/freshness.ts";
+import { eventWindow, isFresh } from "../src/api/core/freshness.ts";
+import { readTeamPage } from "../src/api/core/pageReads.ts";
 import {
   LIVE_LIST,
   OWN_WINDOWS,
+  SEASON_FILE,
+  STORE_WAIT_MS,
   eventFreshness,
   makeStore,
-  noteworthyFreshness,
   seasonEventsFreshness,
   windowsOf,
 } from "../src/api/core/store.ts";
@@ -68,8 +70,24 @@ const eventFresh = {
 };
 const SETTLED = { kind: "given", windows: [] };
 
-function world({ idb = new Map(), local = new Map(), noLocal = false, setNever = false } = {}) {
-  const clock = { t: T0 };
+// faults: the browser's store or localStorage failing, as the designed degradations of
+// the page's storage meet them: "get" (a read throws), "setNow" (a write throws at once),
+// "setLater" (a write is refused after it was accepted), "keys" (listing the store
+// fails), "hint" (localStorage throws on every write), "getNever" (a read is never answered,
+// as when another tab of the site holds a write on the store).
+function world({
+  idb = new Map(),
+  local = new Map(),
+  noLocal = false,
+  setNever = false,
+  faults = [],
+  currYear = CURR,
+  at = T0,
+  // The index the reader holds: its trailing_year names the live trailing season.
+  manifest = { schema: 2, trailing_year: null },
+} = {}) {
+  const logs = [];
+  const clock = { t: at };
   const calls = [];
   const index = new Map(); // logical path -> data, read through the index
   const live = new Map(); // logical path -> data, at its live copy
@@ -113,7 +131,7 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
     },
     manifest: () => {
       calls.push("manifest");
-      return gates.get("manifest") ?? Promise.resolve({ schema: 2 });
+      return gates.get("manifest") ?? Promise.resolve(manifest);
     },
     prefetch: async (p) => {
       calls.push(`prefetch ${p}`);
@@ -124,10 +142,14 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
   const store = {
     get: async (k) => {
       gets.push(k);
+      if (faults.includes("get")) throw new DOMException("The store cannot be read", "UnknownError");
+      if (faults.includes("getNever")) return new Promise(() => {});
       return structuredClone(idb.get(k));
     },
     set: (k, v) => {
       sets.push(k);
+      if (faults.includes("setNow")) throw new DOMException("The store is blocked", "InvalidStateError");
+      if (faults.includes("setLater")) return Promise.reject(new DOMException("The disk is full", "QuotaExceededError"));
       if (setNever) return new Promise(() => {});
       idb.set(k, structuredClone(v));
       return Promise.resolve();
@@ -136,17 +158,38 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
       dels.push(k);
       idb.delete(k);
     },
-    keys: async () => [...idb.keys()],
+    keys: async () => {
+      if (faults.includes("keys")) throw new DOMException("The store cannot be listed", "UnknownError");
+      return [...idb.keys()];
+    },
   };
+  const hintStorage = {
+    setItem: (k, v) => {
+      if (faults.includes("hint")) throw new DOMException("localStorage is full", "QuotaExceededError");
+      local.set(k, v);
+    },
+  };
+  // The store wait's timers: none runs until the test runs them (runTimers).
+  const timers = [];
+  const silent = [];
+  const threw = [];
   const make = () =>
     makeStore({
       reader,
       store,
-      hints: () => (noLocal ? null : { setItem: (k, v) => local.set(k, v) }),
+      hints: () => (noLocal ? null : hintStorage),
       now: () => clock.t,
-      currYear: CURR,
+      currYear,
       idle: (fn) => idleQueue.push(fn),
+      timer: (fn, ms) => timers.push({ fn, ms }),
+      storeSilent: (s) => silent.push(s),
+      readThrew: (e) => threw.push(e),
+      log: (...args) => logs.push(args.map(String).join(" ")),
     });
+  const runTimers = async () => {
+    while (timers.length) timers.shift().fn();
+    await tick();
+  };
   const flushIdle = async () => {
     while (idleQueue.length) await idleQueue.shift()();
     await tick();
@@ -159,7 +202,7 @@ function world({ idb = new Map(), local = new Map(), noLocal = false, setNever =
       release();
     };
   };
-  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf };
+  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs, timers, runTimers, silent, threw };
 }
 
 const rec = (data, at, address) =>
@@ -442,6 +485,11 @@ test("no localStorage", async () => {
     now: () => T0,
     currYear: CURR,
     idle: () => {},
+    timer: () => {},
+    storeSilent: () => {},
+    readThrew: (e) => {
+      throw e;
+    },
   });
   assert.deepEqual(await throwing.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
 });
@@ -476,8 +524,8 @@ test("a stored copy served after a failed read carries its time", async () => {
 });
 
 test("such a file without windows is missing", async () => {
-  // The current season's season-wide files (season parts, the season list, the top-100
-  // file, the home files) carry their windows (F6.3); one without them is missing data.
+  // A live season's season-wide files (season parts, the season list, the top-100 file,
+  // the home files) carry their windows (F6.3); one without them is missing data.
   const bare = { ...part0([]) };
   delete bare.unsettled;
   for (const freshness of [OWN_WINDOWS, seasonPartFreshness]) {
@@ -576,6 +624,147 @@ test("v6 entries are deleted once, at the first idle moment", async () => {
   assert.deepEqual(w.dels, ["v6_event/2026casj", "v6_event/2026casj_expiry"]);
 });
 
+// The designed degradations of the browser's storage (requirements, "The browser's own
+// storage and the prefetch"): each failure costs speed or a later visit's copy, never the
+// data this read gets.
+
+test("old store entries that cannot be deleted stay for a later visit and change no read", async () => {
+  const idb = new Map([["v6_event/2026casj", 1]]);
+  const w = world({ idb, faults: ["keys"] });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await w.flushIdle();
+  assert.ok(idb.has("v6_event/2026casj"));
+  assert.deepEqual(w.dels, []);
+});
+
+test("a store that cannot be read: the network read and its result, as with an empty store", async () => {
+  const held = new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 30_000)]]);
+  const w = world({ idb: held, faults: ["get"] });
+  w.live.set(AAA, aaa(2));
+  const empty = world();
+  empty.live.set(AAA, aaa(2));
+  const r = await w.store.readFreshOrSettled(AAA, eventFresh);
+  assert.deepEqual(r, await empty.store.readFreshOrSettled(AAA, eventFresh));
+  assert.deepEqual(r, { status: "ok", data: aaa(2) });
+  assert.deepEqual(w.calls, empty.calls);
+});
+
+// The blank second load (Tue 12-15 18:20 PT): the Teams page's stored copy is settled, so the
+// head script sends nothing and the page's read asks the store first. A store that never
+// answered left the read pending for ever: no request, no data, no status line.
+test("a store that does not answer: after STORE_WAIT_MS the read goes on as with an empty store, and says so", async () => {
+  const TOP26 = "team_years/2026.limit=100.metric=epa";
+  const top26 = { team_years: [{ team: 254 }], year: 2026, unsettled: [[T0 - 400 * H, T0 - 300 * H]] };
+  const w = world({ idb: new Map([[`v7_${TOP26}`, rec(top26, T0 - H)]]), faults: ["getNever"] });
+  w.index.set(TOP26, top26);
+  let result = null;
+  const read = w.store.readFreshOrSettled(TOP26, SEASON_FILE).then((r) => (result = r));
+  await tick();
+  assert.equal(result, null, "the read waits for the store first");
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.timers.map((t) => t.ms), [STORE_WAIT_MS]);
+  await w.runTimers();
+  await read;
+  assert.deepEqual(result, { status: "ok", data: top26 });
+  assert.deepEqual(w.calls, [`read ${TOP26}`]);
+  assert.deepEqual(w.silent, [{ path: TOP26, waitedMs: STORE_WAIT_MS }]);
+});
+
+test("a store that answers within STORE_WAIT_MS is used, and nothing is said", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - H)]]) });
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  await w.runTimers();
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.silent, []);
+});
+
+test("every page read ends in data or a status line, the store silent or not", async () => {
+  // The invariant: no wait of a read is left without an end. A store that never answers
+  // and a data address that answers nothing (the browser ends such a fetch: a rejection)
+  // end in the status line's result.
+  const w = world({ faults: ["getNever"] });
+  w.index.set(BBB, new Error("Failed to fetch"));
+  const read = w.store.readFreshOrSettled(BBB, eventFresh);
+  await w.runTimers();
+  assert.deepEqual(await read, { status: "missing", path: BBB });
+  // peekStored and the idle set's look at the store are bounded alike.
+  const peek = w.store.peekStored(BBB);
+  await w.runTimers();
+  assert.equal(await peek, null);
+});
+
+test("a read that throws ends in the missing result, and the error is reported", async () => {
+  // A stored copy whose windows are not pairs makes the rule throw: before, the read's
+  // promise rejected and the page that awaited it stayed on "Loading" with no status line.
+  const TOP24 = "team_years/2024.limit=100.metric=epa";
+  const w = world({ idb: new Map([[`v7_${TOP24}`, rec({ team_years: [], unsettled: [5] }, T0 - H)]]) });
+  const r = await w.store.readFreshOrSettled(TOP24, SEASON_FILE);
+  assert.deepEqual(r, { status: "missing", path: TOP24 });
+  assert.equal(w.threw.length, 1);
+  assert.ok(w.threw[0] instanceof TypeError, String(w.threw[0]));
+  // Not kept: the next read tries again.
+  w.idb.delete(`v7_${TOP24}`);
+  w.index.set(TOP24, { team_years: [], unsettled: [] });
+  assert.equal((await w.store.readFreshOrSettled(TOP24, SEASON_FILE)).status, "ok");
+});
+
+test("a store that refuses a write at once: the read's result is unchanged and the hint is written", async () => {
+  const w = world({ faults: ["setNow"] });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await tick();
+  assert.equal(w.idb.has(`v7_${AAA}`), false);
+  assert.equal(w.local.get(`${HINT}${AAA}`), String(T0 + 60_000));
+});
+
+test("a store that refuses a write later: the read's result is unchanged and a console line says so", async () => {
+  const w = world({ faults: ["setLater"] });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await tick();
+  assert.equal(w.idb.has(`v7_${AAA}`), false);
+  assert.deepEqual(w.logs.filter((l) => l.startsWith("Error setting")).length, 1);
+});
+
+test("a localStorage that throws on a hint's write: the read's result is unchanged and the copy is kept", async () => {
+  const w = world({ faults: ["hint"] });
+  w.live.set(AAA, aaa(1));
+  assert.deepEqual(await w.store.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
+  await tick();
+  assert.deepEqual(w.idb.get(`v7_${AAA}`), rec(aaa(1), T0, null));
+  assert.equal(w.local.size, 0);
+});
+
+test("a prefetch that fails before the network resolves, and the later read asks again", async () => {
+  const w = world();
+  w.index.set("team_years/2026", { n: 1 });
+  const failing = makeStore({
+    reader: {
+      readWithAddress: async (p) => ({ result: { status: "ok", data: w.index.get(p) }, address: `${p}@1` }),
+      resolve: async () => null,
+      readLive: async (p) => ({ status: "missing", path: p }),
+      readProbe: async (p) => ({ result: { status: "missing", path: p }, address: null }),
+      manifest: async () => null,
+      prefetch: async () => {
+        throw new TypeError("Failed to fetch the index");
+      },
+    },
+    store: { get: async () => undefined, set: async () => {}, del: async () => {}, keys: async () => [] },
+    hints: () => null,
+    now: () => T0,
+    currYear: CURR,
+    idle: () => {},
+    timer: () => {},
+    storeSilent: () => {},
+    readThrew: (e) => {
+      throw e;
+    },
+  });
+  assert.equal(await failing.prefetchFile("team_years/2026"), undefined);
+  assert.deepEqual(await failing.readFreshOrSettled("team_years/2026", SETTLED), { status: "ok", data: { n: 1 } });
+});
+
 test("peekStored gives the stored copy of any age; prefetchFile is the reader's prefetch", async () => {
   const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), 5)]]) });
   assert.deepEqual(await w.store.peekStored(AAA), { data: aaa(1), fetchedAt: 5 });
@@ -614,10 +803,171 @@ test("a season's event list is fresh while one of its events is unsettled, settl
   assert.equal(isFresh(windowsOf(seasonEventsFreshness, list([{ key: "x" }])), T0), false);
 });
 
-test("Upcoming Matches and the current season's Noteworthy are fresh; other seasons' Noteworthy is settled", async () => {
+// The live seasons' own windows (F6.3), at the rollover rehearsal's three dates
+// (backend/tests/test_rollover_rehearsal.py): in season (Sat 2026-03-21, 2026 current), the
+// trailing window open (Sun 2026-11-01, 2027 current, 2026 trailing) and after it closed
+// (Tue 2027-01-05, 2026 past). The index's trailing_year names the live trailing season.
+const IN_SEASON = { currYear: 2026, at: Date.UTC(2026, 2, 21, 18), manifest: { schema: 2, trailing_year: 2025 } };
+const TRAILING_OPEN = { currYear: 2027, at: Date.UTC(2026, 10, 1, 18), manifest: { schema: 2, trailing_year: 2026 } };
+const AFTER_CLOSE = { currYear: 2027, at: Date.UTC(2027, 0, 5, 18), manifest: { schema: 2, trailing_year: null } };
+// 2026's regional (closed in March) and an offseason event open on 11-01.
+const REGIONAL = eventWindow("2026-03-20", "2026-03-22");
+const OFFSEASON = eventWindow("2026-10-31", "2026-11-01");
+const TY = "team/254/2026";
+const TOP_2026 = "team_years/2026.limit=100.metric=epa";
+const teamYear = (unsettled, n = 1) => ({
+  team: { team: 254 },
+  team_year: { team: 254, year: 2026, epa: n },
+  team_events: [],
+  matches: [],
+  team_matches: [],
+  ...(unsettled === undefined ? {} : { unsettled }),
+});
+
+test("every season's files are judged by the one rule: their own windows, settled when the index names their season past", async () => {
+  for (const path of [TY, TOP_2026, "noteworthy_matches/2026", "team_years/2026"]) {
+    // In season: the current season's file inside its window is fresh.
+    const live = world(IN_SEASON);
+    live.index.set(path, teamYear([REGIONAL]));
+    live.live.set(path, teamYear([REGIONAL]));
+    assert.equal((await live.store.readFreshOrSettled(path, SEASON_FILE)).status, "ok", path);
+    live.clock.t += 61_000;
+    live.index.set(path, teamYear([REGIONAL], 2));
+    live.live.set(path, teamYear([REGIONAL], 2));
+    assert.equal((await live.store.readFreshOrSettled(path, SEASON_FILE)).data.team_year.epa, 2, path);
+    // A live season's file without windows is missing data, at every date it is live.
+    for (const date of [IN_SEASON, TRAILING_OPEN]) {
+      const bare = world(date);
+      bare.index.set(path, teamYear(undefined));
+      bare.live.set(path, teamYear(undefined));
+      assert.deepEqual(await bare.store.readFreshOrSettled(path, SEASON_FILE), {
+        status: "missing",
+        path,
+        httpStatus: 200,
+      });
+      assert.deepEqual(bare.sets, [], "a file without windows is not stored");
+    }
+  }
+});
+
+test("a trailing team page: drawn at once when its windows are all closed, read fresh while one is open", async () => {
+  // A returning visitor whose copy was checked after its last window closed.
+  const settled = world({ ...TRAILING_OPEN, idb: new Map([[`v7_${TY}`, rec(teamYear([REGIONAL]), REGIONAL[1] + H)]]) });
+  const drawn = await readTeamPage(254, 2026, { currYear: 2027, read: (p, f) => settled.store.readFreshOrSettled(p, f), peek: settled.store.peekStored });
+  assert.deepEqual(drawn, { status: "ok", data: teamYear([REGIONAL]) });
+  assert.deepEqual(settled.calls, []);
+  // An offseason event is open: the copy read two minutes ago is not drawn; one wait, current data.
+  const open = world({
+    ...TRAILING_OPEN,
+    idb: new Map([[`v7_${TY}`, rec(teamYear([REGIONAL, OFFSEASON]), TRAILING_OPEN.at - 120_000)]]),
+  });
+  open.index.set(TY, teamYear([REGIONAL, OFFSEASON], 2));
+  const fresh = await readTeamPage(254, 2026, { currYear: 2027, read: (p, f) => open.store.readFreshOrSettled(p, f), peek: open.store.peekStored });
+  assert.equal(fresh.data.team_year.epa, 2);
+  assert.deepEqual(open.calls, [`read ${TY}`]);
+  await tick();
+  assert.equal(open.local.get(`${HINT}${TY}`), String(TRAILING_OPEN.at + 60_000));
+  // The same copy once the event's window has closed and it was checked after: drawn at once,
+  // and its hint holds until no window lies ahead.
+  const later = world({ ...TRAILING_OPEN, at: OFFSEASON[1] + 2 * H, idb: open.idb });
+  later.index.set(TY, teamYear([REGIONAL, OFFSEASON], 2));
+  assert.deepEqual(await later.store.readFreshOrSettled(TY, SEASON_FILE), { status: "ok", data: teamYear([REGIONAL, OFFSEASON], 2) });
+  assert.deepEqual(later.calls, [`read ${TY}`], "checked before the window closed: read once more");
+  await tick();
+  const next = world({ ...TRAILING_OPEN, at: OFFSEASON[1] + 3 * H, idb: later.idb });
+  assert.equal((await next.store.readFreshOrSettled(TY, SEASON_FILE)).data.team_year.epa, 2);
+  assert.deepEqual(next.calls, []);
+  assert.equal(later.local.get(`${HINT}${TY}`), String(Number.MAX_SAFE_INTEGER));
+});
+
+test("the season list and top-100 file follow whatever windows the backend gives them", async () => {
+  for (const path of [TOP_2026, "team_years/2026"]) {
+    // The trailing season's files with its season events' windows alone (an offseason event
+    // changes no byte of them): settled once the regional's closed, drawn at once in November.
+    const settled = world({ ...TRAILING_OPEN, idb: new Map([[`v7_${path}`, rec(teamYear([REGIONAL]), REGIONAL[1] + H)]]) });
+    assert.equal((await settled.store.readFreshOrSettled(path, SEASON_FILE)).status, "ok", path);
+    assert.deepEqual(settled.calls, [], path);
+    // The same files with an offseason event's window too: fresh while it is open, so a copy
+    // past its minute waits for current data.
+    const open = world({
+      ...TRAILING_OPEN,
+      idb: new Map([[`v7_${path}`, rec(teamYear([REGIONAL, OFFSEASON]), TRAILING_OPEN.at - 61_000)]]),
+    });
+    open.index.set(path, teamYear([REGIONAL, OFFSEASON], 2));
+    assert.equal((await open.store.readFreshOrSettled(path, SEASON_FILE)).data.team_year.epa, 2, path);
+    assert.deepEqual(open.calls, [`read ${path}`], path);
+  }
+  // The current season's files keep every event's windows, offseason ones included: an
+  // open offseason event of the current season keeps its top-100 file fresh.
+  const autumn = { currYear: 2026, at: OFFSEASON[0] + H, manifest: { schema: 2, trailing_year: null } };
+  const curr = world({ ...autumn, idb: new Map([[`v7_${TOP_2026}`, rec(teamYear([REGIONAL, OFFSEASON]), autumn.at - 61_000)]]) });
+  curr.live.set(TOP_2026, teamYear([REGIONAL, OFFSEASON], 2));
+  curr.index.set(TOP_2026, teamYear([REGIONAL, OFFSEASON], 2));
+  assert.equal((await curr.store.readFreshOrSettled(TOP_2026, SEASON_FILE)).data.team_year.epa, 2);
+  assert.equal(curr.calls.length, 1);
+});
+
+test("a stored trailing copy kept by the code that read the trailing season as settled is not drawn", async () => {
+  // Its copy carries no windows: it is read again, and the current file's windows decide.
+  const w = world({ ...TRAILING_OPEN, idb: new Map([[`v7_${TOP_2026}`, rec(teamYear(undefined), TRAILING_OPEN.at - 24 * H)]]) });
+  w.index.set(TOP_2026, teamYear([REGIONAL], 2));
+  assert.equal((await w.store.readFreshOrSettled(TOP_2026, SEASON_FILE)).data.team_year.epa, 2);
+  assert.deepEqual(w.calls, [`read ${TOP_2026}`]);
+  // While the index names 2026 trailing, a current file without windows is missing data,
+  // never answered by the old copy.
+  const bare = world({ ...TRAILING_OPEN, idb: new Map([[`v7_${TOP_2026}`, rec(teamYear(undefined), TRAILING_OPEN.at - 24 * H)]]) });
+  bare.index.set(TOP_2026, teamYear(undefined, 2));
+  assert.deepEqual(await bare.store.readFreshOrSettled(TOP_2026, SEASON_FILE), {
+    status: "missing",
+    path: TOP_2026,
+    httpStatus: 200,
+  });
+});
+
+test("a past season's file is recorded settled: drawn at once on every later load", async () => {
+  for (const [date, path] of [[AFTER_CLOSE, TY], [AFTER_CLOSE, "noteworthy_matches/2026"], [TRAILING_OPEN, "team/254/2024"], [IN_SEASON, "team_years/2024"]]) {
+    const w = world(date);
+    w.index.set(path, teamYear(undefined));
+    assert.deepEqual(await w.store.readFreshOrSettled(path, SEASON_FILE), { status: "ok", data: teamYear([]) }, path);
+    assert.deepEqual(w.calls, [`read ${path}`, "manifest"], path);
+    await tick();
+    assert.deepEqual(w.idb.get(`v7_${path}`), rec(teamYear([]), date.at, w.addressOf(path)));
+    assert.equal(w.local.get(`${HINT}${path}`), String(Number.MAX_SAFE_INTEGER));
+    const again = world({ ...date, at: date.at + 30 * 24 * H, idb: w.idb });
+    assert.deepEqual(await again.store.readFreshOrSettled(path, SEASON_FILE), { status: "ok", data: teamYear([]) });
+    assert.deepEqual(again.calls, []);
+  }
+  // A copy read while 2026 was live keeps its windows after the close: all closed, it is drawn
+  // at once, and its background check records the past season's copy, settled.
+  const held = new Map([[`v7_${TY}`, rec(teamYear([REGIONAL, OFFSEASON]), Date.UTC(2026, 11, 20), "v2-address")]]);
+  const w = world({ ...AFTER_CLOSE, idb: held });
+  w.index.set(TY, teamYear(undefined, 3));
+  assert.equal((await w.store.readFreshOrSettled(TY, SEASON_FILE)).data.team_year.epa, 1);
+  assert.deepEqual(w.calls, []);
+  await w.flushIdle();
+  assert.deepEqual(w.calls, [`read ${TY}`, "manifest"]);
+  assert.deepEqual(w.idb.get(`v7_${TY}`).data, teamYear([], 3));
+});
+
+test("an index that cannot be read leaves a file without windows unjudged: missing", async () => {
+  const w = world(AFTER_CLOSE);
+  w.index.set(TY, teamYear(undefined));
+  w.gates.set("manifest", Promise.resolve(null));
+  assert.deepEqual(await w.store.readFreshOrSettled(TY, SEASON_FILE), { status: "missing", path: TY, httpStatus: 200 });
+});
+
+test("Noteworthy follows its own windows in every season; Upcoming Matches is fresh", async () => {
+  const nw = "noteworthy_matches/2026";
+  // The trailing season's Noteworthy holds no offseason event: its window closed in March.
+  const settled = world({ ...TRAILING_OPEN, idb: new Map([[`v7_${nw}`, rec({ high_score: [], unsettled: [REGIONAL] }, REGIONAL[1])]]) });
+  assert.equal((await settled.store.readFreshOrSettled(nw, SEASON_FILE)).status, "ok");
+  assert.deepEqual(settled.calls, []);
+  // The current season's Noteworthy in its window is fresh.
+  const live = world({ ...IN_SEASON, idb: new Map([[`v7_${nw}`, rec({ high_score: [], unsettled: [REGIONAL] }, IN_SEASON.at - 61_000)]]) });
+  live.index.set(nw, { high_score: [1], unsettled: [REGIONAL] });
+  assert.deepEqual((await live.store.readFreshOrSettled(nw, SEASON_FILE)).data.high_score, [1]);
+  assert.deepEqual(live.calls, [`read ${nw}`]);
   assert.equal(isFresh(windowsOf(LIVE_LIST, []), T0), true);
-  assert.equal(isFresh(windowsOf(noteworthyFreshness(CURR, CURR), {}), T0), true);
-  assert.equal(isFresh(windowsOf(noteworthyFreshness(CURR - 1, CURR), {}), T0), false);
   // A stored live list past its minute is not drawn: the page waits for the network.
   const path = "upcoming_matches.limit=20.metric=predicted_time";
   const w = world({ idb: new Map([[`v7_${path}`, rec([1], T0 - 61_000)]]) });
@@ -827,6 +1177,11 @@ function realReaderWorld(early, idb = new Map(), offline = false) {
     now: () => T0,
     currYear: CURR,
     idle: () => {},
+    timer: () => {},
+    storeSilent: () => {},
+    readThrew: (e) => {
+      throw e;
+    },
   });
   return { B, store, sent, early, send };
 }

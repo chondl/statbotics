@@ -12,8 +12,10 @@ import orjson
 import src.constants as constants
 from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud import storage
-from src import settings
+from src import failures, settings
 from src.constants import HIST_EPOCH
+from src.failures import figures
+from src.data import trailing
 from src.data.backend import get_events as get_events_db
 from src.data.backend import get_team_years as get_team_years_db
 from src.data.utils import nan_safe_eq, objs_type
@@ -27,12 +29,20 @@ from src.google.publish import (
     plan_uploads,
     versioned_key,
 )
-from src.google import site_store
+from src.google import site_store, state_objects
 from src.google.store_calls import read_tables, record
 from src.google.team_parts import TEAM_PART_STARTS, build_r2_index, team_part_start
-from src.site.event import _read_all_events, _read_event, _read_events
+from src.site.event import _read_all_events, _read_event, _read_events, _read_team_to_events
 from src.site.freshness import event_window, season_windows
-from src.site.noteworthy import UPCOMING_LIMIT, render_noteworthy, render_upcoming
+from src.site.home import _places
+from src.types.enums import EventType
+from src.site.noteworthy import (
+    UPCOMING_LIMIT,
+    render_noteworthy,
+    render_upcoming,
+    upcoming_events,
+    upcoming_seasons,
+)
 from src.site.team import _read_all_teams, _read_team, _read_team_year
 from src.site.team_year import _read_team_years
 
@@ -46,10 +56,34 @@ BUCKET_NAME = settings.required("GCS_BUCKET")
 UPLOAD_WORKERS = 32
 
 IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
-MANIFEST_CACHE = "public, max-age=60"
+# No page reads manifest.json (pages read R2's manifest.bin); the pipeline
+# reads it back, so no cache may hold it (src/google/state_objects.py).
+MANIFEST_CACHE = state_objects.NO_STORE
 
-GC_GRACE_HOURS = 48
-GC_BATCH_SIZE = 100
+# The blob collection (gc_versioned_blobs) deletes a versioned file, or an R2
+# team part file, only once BLOB_GRACE has passed since the index stopped
+# naming it. A page resolves a file through an index it read at most a minute
+# before (the reader's INDEX_TTL_MS, frontend/src/api/core/reader.ts), asked
+# with "no-cache" past a browser's copy, which Cloudflare's edge may serve up
+# to the max-age manifest.bin is written with (site_store.INDEX_CACHE, 60 s):
+# about two minutes in all. A browser keeps its own copy of the index for the
+# zone's Browser Cache TTL, which rewrites that max-age to 4 hours (seen Fri
+# 12-11); no page resolves a live season's file from that copy today, and the
+# grace covers it anyway, Cloudflare's minute added, twice over (8 h 2 min).
+# A test checks it against the header, the zone's TTL as the pages' fake data
+# address serves it, and the reader's TTL.
+INDEX_EDGE_S = int(site_store.INDEX_CACHE.split("max-age=")[1])
+INDEX_BROWSER_S = 14400
+BLOB_GRACE = timedelta(seconds=2 * (INDEX_EDGE_S + INDEX_BROWSER_S))
+# The collection's record, in the pipeline's store: the first run that saw
+# each file unnamed (epoch seconds). Counted from the file's creation instead,
+# the grace let a run delete a file the index had named for days and had
+# replaced minutes before (Tue 12-15).
+COLLECTION_RECORD = "state/blob_collection"
+COLLECTION_RECORD_SCHEMA = 1
+GC_BATCH_SIZE = 1000
+# Google deletes one object per request: parallel, as uploads are.
+GC_DELETE_WORKERS = 32
 
 
 def compress(data: Any) -> bytes:
@@ -64,7 +98,10 @@ def compress(data: Any) -> bytes:
 
 
 def _bucket() -> Any:
-    return storage.Client().bucket(BUCKET_NAME)
+    client = storage.Client()
+    # Every answer of Google's storage is counted in the run lines.
+    figures.count_gcs(client._http)
+    return client.bucket(BUCKET_NAME)
 
 
 def _upload_bytes(
@@ -142,34 +179,37 @@ def _parse_manifest(raw: bytes) -> Manifest:
 
 
 def read_manifest(bucket: Any = None) -> Optional[Manifest]:
-    """The live manifest; None only when it does not exist. Any other failure
-    raises ManifestReadError (fail closed)."""
+    """The live manifest, read by generation (``state_objects.read``); None
+    only when it does not exist. Any other failure, a read that would get an
+    older copy included, raises ManifestReadError (fail closed)."""
     try:
         bucket = bucket or _bucket()
-        raw = bucket.blob(MANIFEST_OBJECT).download_as_bytes()
-    except NotFound:
-        return None
+        pinned = state_objects.read(bucket, MANIFEST_OBJECT)
     except Exception as e:
         raise ManifestReadError(f"manifest read failed: {e}") from e
-    return _parse_manifest(raw)
+    return None if pinned is None else _parse_manifest(pinned[0])
 
 
 def _read_manifest_pinned(bucket: Any) -> Optional[Tuple[Manifest, int]]:
     """(manifest, generation) read pinned to one generation, (Manifest(), 0)
-    when absent, or None when the pinned generation vanished (retry)."""
+    when absent, or None when the pinned generation vanished (retry). A live
+    generation older than one this process wrote, or an answer naming
+    another generation, raises ManifestReadError."""
     try:
-        live = bucket.get_blob(MANIFEST_OBJECT)
+        generation = state_objects.live_generation(bucket, MANIFEST_OBJECT)
     except Exception as e:
         raise ManifestReadError(f"manifest metadata read failed: {e}") from e
-    if live is None:
+    if generation is None:
         return Manifest(), 0
-    generation = live.generation
+    blob = bucket.blob(MANIFEST_OBJECT, generation=generation)
     try:
-        raw = bucket.blob(MANIFEST_OBJECT, generation=generation).download_as_bytes()
+        raw = blob.download_as_bytes()
     except NotFound:
         return None
     except Exception as e:
         raise ManifestReadError(f"manifest read failed: {e}") from e
+    if blob.generation != generation:
+        raise ManifestReadError(f"manifest read asked for generation {generation}, the answer was {blob.generation}")
     return _parse_manifest(raw), generation
 
 
@@ -218,10 +258,12 @@ def update_manifest(
         except Exception:
             record("write-failed", MANIFEST_OBJECT)
             raise
+        state_objects.wrote(MANIFEST_OBJECT, blob.generation)
         # The R2 index (manifest.bin and its team parts) follows the Google
         # index it is built from, so it never names an object R2 lacks; the
         # live copies follow manifest.bin.
         site_store.publish_index(manifest, bucket)
+        failures.gauge("index_entries", len(manifest.blobs))
         return manifest
     else:
         raise _manifest_conflict()
@@ -247,15 +289,7 @@ def _publish(
     error raised: the cycle stops before the index (F1.1). Only versioned
     objects are written: no unversioned copy of a logical path."""
     bucket = _bucket()
-
-    jobs: List[Any] = [(versioned, data, IMMUTABLE_CACHE) for versioned, data in plan.uploads.items()]
-    if jobs:
-        with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as executor:
-            try:
-                list(executor.map(lambda job: _upload_site(bucket, *job), jobs))
-            except UploadFailed as e:
-                record("write-failed", e.path)
-                raise e.error
+    upload_plan(plan, bucket)
 
     # manifest is written last so readers always resolve a complete blob set
     def apply(manifest: Manifest) -> None:
@@ -264,6 +298,22 @@ def _publish(
             mutate(manifest)
 
     return update_manifest(apply, bucket)
+
+
+def upload_plan(plan: UploadPlan, bucket: Any = None) -> None:
+    """The plan's objects, before any manifest write names them; an object
+    that cannot be written is recorded ``write-failed`` and its error raised."""
+    bucket = bucket or _bucket()
+    jobs: List[Any] = [(versioned, data, IMMUTABLE_CACHE) for versioned, data in plan.uploads.items()]
+    if jobs:
+        with ThreadPoolExecutor(max_workers=UPLOAD_WORKERS) as executor:
+            try:
+                list(executor.map(lambda job: _upload_site(bucket, *job), jobs))
+            except UploadFailed as e:
+                record("write-failed", e.path)
+                raise e.error
+        failures.count("files_written", len(jobs))
+        failures.count("bytes_written", sum(len(data) for _, data, _ in jobs))
 
 
 def _fold_parquet(
@@ -408,7 +458,6 @@ class Rendered:
     def many(self, paths: List[str], build: Callable[[], Dict[str, Any]]) -> None:
         """``build()`` returns several files at once; when it raises, each of
         ``paths`` fails."""
-        from src import failures
         from src.google.store_calls import subject_of
 
         try:
@@ -421,6 +470,7 @@ class Rendered:
                 self.failed.add(path)
             return
         self.files.update(built)
+        failures.count("files_built", len(built))
 
     def apply(self, manifest: Manifest) -> None:
         """The index's ``render_failed`` after this publish: what it built
@@ -431,11 +481,72 @@ class Rendered:
 
     def clear_built(self) -> None:
         """A file of the list that built this time: its failure clears."""
-        from src import failures
         from src.google.store_calls import subject_of
 
         for path in sorted(self.retry & set(self.files)):
             failures.current().clear("render-failed", subject_of(path))
+
+
+UPCOMING_PATHS = {
+    m: f"upcoming_matches.limit={UPCOMING_LIMIT}.metric={m}"
+    for m in ("predicted_time", "max_epa", "sum_epa", "diff_epa")
+}
+
+
+def _read_published(prev: Manifest, logical: str) -> Any:
+    """A prepared file as the index names it; a read that fails is recorded
+    (``read-failed``) and stops the publish (F1.1)."""
+    try:
+        return orjson.loads(zlib.decompress(_bucket().blob(prev.blobs[logical]).download_as_bytes()))
+    except Exception:
+        record("read-failed", logical)
+        raise
+
+
+def other_season_upcoming(
+    prev: Optional[Manifest], year: Optional[int], now_s: float
+) -> List[Tuple[Dict[str, Any], str]]:
+    """The upcoming matches of the other live season ``year`` (None when it is
+    not live), with their event names, from its published files: its events
+    list, then the event file of each event whose matches can be in an
+    Upcoming file (``upcoming_events``). A week with no such event reads
+    only the events list. A season with no events list published yet has no
+    match to add."""
+    if year is None or prev is None or f"events/{year}" not in prev.blobs:
+        return []
+    events = _read_published(prev, f"events/{year}")["events"]
+    out: List[Tuple[Dict[str, Any], str]] = []
+    for key in upcoming_events(events, now_s):
+        page = _read_published(prev, f"event/{key}")
+        out += [(m, page["event"]["name"]) for m in page["matches"]]
+    return out
+
+
+def upcoming_files(
+    objs: objs_type, prev: Optional[Manifest], other_year: Optional[int]
+) -> Tuple[List[str], Callable[[], Dict[str, Any]]]:
+    """The four Upcoming files' paths and builder: this season's upcoming
+    matches with those of ``other_year``, the other live season (leftover
+    5.2). The other season's files are read here, before building, so a
+    failed read stops the publish rather than keeping the files' last copy."""
+    now_s = time.time()
+    others = other_season_upcoming(prev, other_year, now_s)
+    return list(UPCOMING_PATHS.values()), lambda: {
+        UPCOMING_PATHS[m]: rows for m, rows in render_upcoming(objs, now_s, others).items()
+    }
+
+
+def current_season_upcoming(prev: Optional[Manifest]) -> Dict[str, bytes]:
+    """The four Upcoming files with the current season's matches alone, read
+    from its published files: window close writes them, so no match of the
+    retired season stays in them until the current season's next publish."""
+    now_s = time.time()
+    others = other_season_upcoming(prev, constants.CURR_YEAR, now_s)
+    no_own = (None, {}, {}, {}, {}, {})
+    return {
+        UPCOMING_PATHS[m]: compress(rows)
+        for m, rows in render_upcoming(no_own, now_s, others).items()
+    }
 
 
 def _read_prev_manifest() -> Optional[Manifest]:
@@ -489,9 +600,10 @@ def write_objs(
     all_events = read_tables("events/all", get_events_db)
     out.one("events/all", lambda: _read_all_events(all_events))
 
-    # events/{CURR_YEAR}
+    # events/{CURR_YEAR}, with each event's coordinates for the Events page
+    # (only the current season's: past files keep their bytes)
     events = list(objs[2].values())
-    out.one(f"events/{year}", lambda: _read_events(year_obj, events))
+    out.one(f"events/{year}", lambda: _read_events(year_obj, events, place=_places(year)))
 
     # event/{event.key}
     event_to_matches = defaultdict(list)
@@ -530,11 +642,11 @@ def write_objs(
                 ),
             )
 
-    # team_to_events
-    team_to_events = defaultdict(list)
-    for team_event in objs[3].values():
-        team_to_events[team_event.team].append(team_event.event)
-    out.one("team_to_events", lambda: team_to_events)
+    # team_to_events, with the windows of events/{CURR_YEAR} (the Events page)
+    out.one(
+        "team_to_events",
+        lambda: _read_team_to_events(year_obj, events, list(objs[3].values())),
+    )
 
     # team/{team.team} — gated: on partial cycles only render teams whose blob
     # could have changed (current-year TeamYear or team row vs cycle start, or
@@ -571,18 +683,12 @@ def write_objs(
             )
 
     # noteworthy_matches/{year} and the four Upcoming files, from the
-    # cycle's own objects (F1.8): no read that can fail.
-    out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs))
-    upcoming_paths = {
-        m: f"upcoming_matches.limit={UPCOMING_LIMIT}.metric={m}"
-        for m in ("predicted_time", "max_epa", "sum_epa", "diff_epa")
-    }
-    out.many(
-        list(upcoming_paths.values()),
-        lambda: {
-            upcoming_paths[m]: rows for m, rows in render_upcoming(objs, time.time()).items()
-        },
-    )
+    # cycle's own objects (F1.8): no read of the API's tables. While the
+    # trailing season is live, the Upcoming files also hold its matches,
+    # read from its published files (leftover 5.2).
+    out.one(f"noteworthy_matches/{year}", lambda: render_noteworthy(objs, live=True))
+    others = [y for y in upcoming_seasons() if y != year]
+    out.many(*upcoming_files(objs, prev, others[0] if others else None))
 
     cycle = datetime.now(timezone.utc).isoformat()
     plan = plan_uploads(out.files, prev, cycle)
@@ -647,17 +753,112 @@ def publish_team_artifacts(
     _publish(plan)
 
 
-def gc_versioned_blobs(
-    grace_hours: int = GC_GRACE_HOURS, dry_run: bool = False
-) -> Dict[str, Any]:
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _read_collection_record(bucket: Any, dry_run: bool) -> Tuple[Dict[str, int], int]:
+    """(the collection record's entries, its generation); ({}, 0) when it
+    does not exist, so every unnamed file's grace starts at this run. A read
+    that fails is recorded ``read-failed`` and raised: the run deletes
+    nothing. A record that cannot be parsed is the same failure, and is
+    replaced first by an empty one (not in a dry run), so the next run
+    starts every clock again (it never reads as "delete everything")."""
+    try:
+        pinned = state_objects.read(bucket, COLLECTION_RECORD)
+    except Exception:
+        record("read-failed", COLLECTION_RECORD)
+        raise
+    if pinned is None:
+        print(f"GC {VERSION_PREFIX}/: no collection record; every unnamed file's grace starts now")
+        return {}, 0
+    raw, generation = pinned
+    try:
+        body = orjson.loads(zlib.decompress(raw))
+        if body["schema"] != COLLECTION_RECORD_SCHEMA:
+            raise ValueError(f"collection record schema {body['schema']}")
+        entries = {str(k): int(v) for k, v in body["unnamed"].items()}
+    except Exception:
+        record("read-failed", COLLECTION_RECORD)
+        if not dry_run:
+            _write_collection_record(bucket, {}, generation)
+        raise
+    return entries, generation
+
+
+def _write_collection_record(bucket: Any, entries: Dict[str, int], generation: int) -> None:
+    """Write the record only if it is still the generation this run read (0:
+    absent). Another collection running at once wins or loses here, before
+    either deletes anything: the loser's write fails, recorded
+    ``write-failed``, and it deletes nothing."""
+    body = {"schema": COLLECTION_RECORD_SCHEMA, "unnamed": dict(sorted(entries.items()))}
+    try:
+        state_objects.upload(
+            bucket,
+            COLLECTION_RECORD,
+            zlib.compress(orjson.dumps(body)),
+            "application/octet-stream",
+            if_generation_match=generation,
+        )
+    except Exception:
+        record("write-failed", COLLECTION_RECORD)
+        raise
+
+
+def unnamed_since(
+    listed: List[Tuple[str, Optional[datetime]]],
+    named: Set[str],
+    stored: Dict[str, int],
+    now: datetime,
+) -> Tuple[Dict[str, int], List[str]]:
+    """The collection rule. ``listed``: every file it may delete, with its
+    creation time; ``named``: what the index names; ``stored``: the record,
+    the first run that saw each file unnamed. Returns (the new record, the
+    files due for deletion).
+
+    A file the index names is never due and leaves the record. An unnamed
+    file is first seen now unless the record already holds it from a run
+    after its creation (a file written again since, because a publish named
+    it again, starts again). It is due once it was first seen BLOB_GRACE
+    ago; until then it stays in the record."""
+    record_out: Dict[str, int] = {}
+    due: List[str] = []
+    now_s = int(now.timestamp())
+    for key, created in listed:
+        if key in named:
+            continue
+        first = stored.get(key)
+        if first is None or created is None or created.timestamp() > first:
+            first = now_s
+        if now_s - first >= BLOB_GRACE.total_seconds():
+            due.append(key)
+        else:
+            record_out[key] = first
+    return record_out, due
+
+
+def _delete_listed(bucket: Any, name: str, generation: Optional[int]) -> Optional[str]:
+    """Delete the generation of ``name`` the collection listed; None when it
+    is gone, or was written again since (a publish named it again: the new
+    generation stays)."""
+    try:
+        bucket.blob(name, generation=generation).delete()
+    except NotFound:
+        return None
+    return name
+
+
+def gc_versioned_blobs(dry_run: bool = False, now: Optional[datetime] = None) -> Dict[str, Any]:
     """The nightly blob collection, inside its run (job-blob-collection):
     the TBA evidence of closed seasons in the private bucket (F2.5), then
-    the versioned objects and team part files no index names. Without a
-    readable manifest nothing is provably unreferenced: it deletes nothing
-    there and fails, recorded. It deletes only under ``v2/`` in Google's
-    storage, their R2 copies and R2's team part files: never ``icons/``,
-    ``hist/`` or a fixed-name file."""
-    from src import failures
+    the versioned objects and team part files the index has not named for
+    BLOB_GRACE (``unnamed_since``, its record ``COLLECTION_RECORD``).
+    Without a readable manifest nothing is provably unreferenced, and
+    without a readable record nothing is provably past its grace: it deletes
+    nothing there and fails, recorded. It deletes only under ``v2/`` in
+    Google's storage, their R2 copies and R2's team part files: never
+    ``icons/``, ``hist/`` or a fixed-name file. ``now``: the clock (tests)."""
+    now = now or _now()
     from src.data import trailing
 
     live = {constants.CURR_YEAR}
@@ -665,6 +866,7 @@ def gc_versioned_blobs(
         live.add(trailing.trailing_year())
     evidence = site_store.gc_evidence(live, dry_run)
     print(f"GC evidence: scanned {evidence['scanned']}, deleted {evidence['deleted']}")
+    failures.count("evidence_deleted", evidence["deleted"])
 
     bucket = _bucket()
     try:
@@ -677,47 +879,68 @@ def gc_versioned_blobs(
         print(f"GC {VERSION_PREFIX}/: refused, no manifest")
         failures.current().fail("run-failed")
         return {"status": "refused", "reason": "no manifest"}
-    referenced = set(manifest.blobs.values())
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=grace_hours)
+    stored, generation = _read_collection_record(bucket, dry_run)
 
-    scanned = 0
-    kept = 0
-    freed = 0
-    stale: List[Any] = []
-    for blob in bucket.list_blobs(prefix=f"{VERSION_PREFIX}/"):
-        scanned += 1
-        created = blob.time_created
-        if blob.name in referenced or (created is not None and created > cutoff):
-            kept += 1
-            continue
-        stale.append(blob)
-        freed += blob.size or 0
-
-    if not dry_run:
-        for i in range(0, len(stale), GC_BATCH_SIZE):
-            batch = stale[i : i + GC_BATCH_SIZE]
-            bucket.delete_blobs(batch)
-            # The R2 copies go with them.
-            site_store.mirror_delete(
-                [b.name for b in batch if is_site_object(b.name)]
-            )
-
-    # Team part files live only in R2: keep the ones the current index names.
+    # Named: every file the index names, and the team part files (R2 only)
+    # its manifest.bin names.
     _, parts = build_r2_index(manifest)
-    part_gc = site_store.gc_team_parts(set(parts), cutoff, dry_run)
+    named = set(manifest.blobs.values()) | set(parts)
+    listed = {b.name: b for b in bucket.list_blobs(prefix=f"{VERSION_PREFIX}/")}
+    part_files = site_store.list_team_parts()
+    entries, due = unnamed_since(
+        [(n, b.time_created) for n, b in listed.items()] + part_files, named, stored, now
+    )
+    due_blobs = [listed[k] for k in due if k in listed]
+    due_parts = [k for k in due if k not in listed]
+    freed = sum(b.size or 0 for b in due_blobs)
+    # The run line's figures, of the versioned objects (the team part files
+    # are team_parts_deleted): listed, named by the index, unnamed and still
+    # in their grace (in the record), due for deletion. The backlog left
+    # falls as each batch goes, so a run stopped part way says how much it
+    # left.
+    failures.gauge("objects_listed", len(listed))
+    failures.gauge("objects_referenced", sum(1 for n in listed if n in named))
+    failures.gauge("objects_in_grace", sum(1 for n in entries if n in listed))
+    failures.gauge("objects_stale", len(due_blobs))
+    failures.gauge("bytes_freed", freed)
+    failures.gauge("backlog_left", len(due_blobs))
+
+    deleted: List[str] = []
+    if dry_run:
+        deleted = [b.name for b in due_blobs]
+    else:
+        # The record first: a collection running at once loses here and
+        # deletes nothing; a run that stops while deleting leaves files the
+        # record no longer holds, whose grace the next run starts again.
+        _write_collection_record(bucket, entries, generation)
+        with ThreadPoolExecutor(max_workers=GC_DELETE_WORKERS) as executor:
+            for i in range(0, len(due_blobs), GC_BATCH_SIZE):
+                batch = due_blobs[i : i + GC_BATCH_SIZE]
+                gone = [
+                    n
+                    for n in executor.map(lambda b: _delete_listed(bucket, b.name, b.generation), batch)
+                    if n is not None
+                ]
+                # The R2 copies of what Google deleted go with them.
+                site_store.mirror_delete([n for n in gone if is_site_object(n)])
+                deleted.extend(gone)
+                failures.count("objects_deleted", len(gone))
+                failures.gauge("backlog_left", len(due_blobs) - i - len(batch))
+        site_store.delete_team_parts(due_parts)
+        failures.count("team_parts_deleted", len(due_parts))
 
     print(
-        f"GC {VERSION_PREFIX}/: scanned {scanned}, kept {kept}, "
-        f"deleted {len(stale)}{' (dry run)' if dry_run else ''}, freed {freed} bytes; "
-        f"R2 team parts scanned {part_gc['scanned']}, deleted {part_gc['deleted']}"
+        f"GC {VERSION_PREFIX}/: scanned {len(listed)}, unnamed within the grace {len(entries)}, "
+        f"deleted {len(deleted)}{' (dry run)' if dry_run else ''}, freed {freed} bytes; "
+        f"R2 team parts scanned {len(part_files)}, deleted {len(due_parts)}"
     )
     return {
-        "scanned": scanned,
-        "kept": kept,
-        "deleted": len(stale),
+        "scanned": len(listed),
+        "kept": len(listed) - len(deleted),
+        "deleted": len(deleted),
         "bytes_freed": freed,
         "dry_run": dry_run,
-        "team_parts_deleted": part_gc["deleted"],
+        "team_parts_deleted": len(due_parts),
         "evidence_deleted": evidence["deleted"],
     }
 
@@ -760,9 +983,14 @@ def render_site_blobs(
                                                objects, not DuckDB)
 
     ``live`` (the trailing publish, while the trailing season is a live
-    season): the season list and its top-100 file carry the season windows
-    as ``unsettled`` (F6.3), as the current season's do. A past season's
-    files carry none, so their bytes, and its year epoch, do not move.
+    season): every file a page judges by its windows carries them as
+    ``unsettled`` (F6.3): the season list and its top-100 file the season
+    windows, as the current season's do; each ``team/{num}/{year}`` the
+    windows of the team's own events (offseason EPA is sandboxed per event,
+    so nothing else changes a team's season file, and a team that plays no
+    more events is settled while others still play); the Noteworthy file
+    those of the events it is drawn from. A past season's files carry none,
+    so their bytes, and its year epoch, do not move.
 
     ``out`` (the trailing publish): files are built through it, so one that
     cannot be built keeps its last copy (F1.9); without it a builder that
@@ -799,7 +1027,11 @@ def render_site_blobs(
         season_list = _read_team_years(year, year_obj, team_years)
         top_100 = _top_100(season_list)
         if live:
-            windows = season_windows(events)
+            # The windows of the events that can change these files: the season
+            # events. An offseason event changes no season figure and, outside
+            # the current season, no row (only teams with a season match are
+            # listed, and no row names a next event).
+            windows = season_windows([e for e in events if e.type != EventType.OFFSEASON])
             season_list = {**season_list, "unsettled": windows}
             top_100 = {**top_100, "unsettled": windows}
         return {
@@ -812,7 +1044,7 @@ def render_site_blobs(
         ([f"events/{year}"], lambda: {f"events/{year}": _read_events(year_obj, events)}),
         (
             [f"noteworthy_matches/{year}"],
-            lambda: {f"noteworthy_matches/{year}": render_noteworthy(objs)},
+            lambda: {f"noteworthy_matches/{year}": render_noteworthy(objs, live=live)},
         ),
     ]
     for event in events:
@@ -830,6 +1062,17 @@ def render_site_blobs(
                 },
             )
         )
+    events_by_key = {e.key: e for e in events}
+
+    def team_year_file(ty: Any, team_obj: Team) -> Dict[str, Any]:
+        own_events = team_events_by_team.get(ty.team, [])
+        page = _read_team_year(
+            year_obj, team_obj, ty, own_events, matches_by_team.get(ty.team, [])
+        )
+        if live:
+            page["unsettled"] = season_windows([events_by_key[te.event] for te in own_events])
+        return page
+
     for ty in team_years:
         team_obj = teams_by_num.get(ty.team)
         if team_obj is None:
@@ -839,13 +1082,7 @@ def render_site_blobs(
             (
                 [path],
                 lambda path=path, ty=ty, team_obj=team_obj: {
-                    path: _read_team_year(
-                        year_obj,
-                        team_obj,
-                        ty,
-                        team_events_by_team.get(ty.team, []),
-                        matches_by_team.get(ty.team, []),
-                    )
+                    path: team_year_file(ty, team_obj)
                 },
             )
         )

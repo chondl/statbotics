@@ -1,5 +1,5 @@
 // Turns the recorded prepared files (fixtures/recorded, see fixtures/README.md) into the
-// fixture seasons of the page suite: the objects the fake data address serves, in five
+// fixture seasons of the page suite: the objects the fake data address serves, in six
 // states.
 //
 // Seasons: 2027 current, with event 2027aaa unsettled at the test clock T0 and 2027bbb
@@ -18,7 +18,9 @@
 //   before  version A seen at T_BEFORE, before 2027aaa and 2026ccc start: neither has a
 //           live copy;
 //   lagging version B with the live set of T_BEFORE: the index names B, but 2027aaa's
-//           live copy still answers 404 (a copy not made yet, or a 404 kept at the edge).
+//           live copy still answers 404 (a copy not made yet, or a 404 kept at the edge);
+//   collected version B after the blob collection: A's versioned objects are gone, so an
+//           index of state A names files that answer 404.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -49,6 +51,8 @@ export const ROOKIES = { A: 4271, B: 5813 };
 export const GONE_TEAM = 6631;
 // A team entered in the recorded 2024casj.
 export const CASJ_TEAM = 6918;
+// A listed team that has not played a match: its team/{n} holds no season.
+export const NEW_TEAM = 19999;
 
 const EPOCH = { A: 3, B: 4 };
 const CLOSED_EPOCH_2026 = 3;
@@ -209,7 +213,7 @@ function filesAt(v) {
     const keys = eventKeysOf(row.team);
     if (keys.length) teamToEvents[String(row.team)] = keys;
   }
-  files["team_to_events"] = teamToEvents;
+  files["team_to_events"] = { teams: teamToEvents, unsettled: windows };
 
   const past = markSeason(recorded("team-years-2024"), v);
   files[`team_years/${PAST}`] = past;
@@ -230,6 +234,13 @@ function filesAt(v) {
   gone.team = { ...gone.team, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
   gone.team_year = { ...gone.team_year, team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}` };
   files[`team/${GONE_TEAM}/2024`] = gone;
+  // A listed team with no season yet: its team/{n} as the writer gives it before the
+  // team's first season.
+  files[`team/${NEW_TEAM}`] = {
+    ...team,
+    team: { ...team.team, team: NEW_TEAM, name: `New Robots ${MARK[v]}`, active: true },
+    team_years: [],
+  };
   // A team entered in 2024casj, whose 2024 page links to that event, as the event page
   // links to it (the intent read tests move between the two).
   const casj = files["event/2024casj"];
@@ -245,12 +256,20 @@ function filesAt(v) {
   casjTeamYear.team_matches = clone(casj.team_matches.filter((tm) => tm.team === CASJ_TEAM));
   files[`team/${CASJ_TEAM}/2024`] = casjTeamYear;
 
+  // The current season's event list (the Events page): its two events, with no
+  // coordinates known.
+  files[`events/${CURR}`] = {
+    year: { year: CURR },
+    events: currEvents.map((k) => ({ ...events[k].event, lat: null, lng: null })),
+  };
+
   files["teams/all"] = [
     ...recorded("teams-all").map((t) =>
       t.team === 254 ? { ...t, name: `${t.name} ${MARK[v]}` } : t
     ),
     // Listed (it has a team page), inactive, and its team/{n} is not in the bucket.
     { team: GONE_TEAM, name: `Gone Robotics ${MARK[v]}`, active: false },
+    { team: NEW_TEAM, name: `New Robots ${MARK[v]}`, active: true },
   ];
   files["events/all"] = [
     ...Object.keys(EVENTS).map((key) => ({ key, name: events[key].event.name })),
@@ -260,13 +279,35 @@ function filesAt(v) {
   const listing = recorded("home-listing");
   listing.preseason.counts.rookies = ROOKIES[v];
   listing.unsettled = windows;
+  // The pipeline writes the season's weeks at the top level all season (leftover 5.4); the
+  // recording predates that and holds them only in its preseason part.
+  listing.weeks = listing.preseason.weeks;
   files["home/listing"] = listing;
   const live = recorded("home-live");
   live.checked_at = `2026-12-12T19:5${v === "A" ? 0 : 5}:00+00:00`;
   live.unsettled = windows;
   files["home/live"] = live;
+
+  // The record files (the Records page), made-up data from tests/fixtures/records/, the
+  // same in every version.
+  for (const [path, name] of Object.entries(RECORD_FILES)) {
+    files[path] = JSON.parse(
+      readFileSync(new URL(`../fixtures/records/${name}.json`, import.meta.url), "utf8")
+    );
+  }
   return files;
 }
+
+export const RECORD_FILES = {
+  "records/2026/holders": "records-2026-holders",
+  "records/2026/matches": "records-2026-matches",
+  "records/2026/teams": "records-2026-teams",
+  "records/2026/teams_full": "records-2026-teams_full",
+  "records/2026/regions": "records-2026-regions",
+  "records/all/teams": "records-all-teams",
+  "records/all/teams_full": "records-all-teams_full",
+  "records/2027/holders": "records-2027-holders",
+};
 
 // --- icons: the recorded data-URI file, and a 2-cell sheet made from its two icons ---
 
@@ -328,7 +369,7 @@ function stateObjects(v, { closed = false, at = null } = {}) {
   const partBlobs = {};
   for (const [path, data] of Object.entries(files)) {
     const body = zip(data);
-    if (path.startsWith("home/")) {
+    if (path.startsWith("home/") || path.startsWith("records/")) {
       objects[`${path}.bin`] = { body, kind: "fixed" };
       continue;
     }
@@ -370,6 +411,8 @@ function stateObjects(v, { closed = false, at = null } = {}) {
     hist_epoch: HIST_EPOCH,
     hist_epochs: histEpochs,
     trailing_year: closed ? null : TRAILING,
+    // As the pipeline writes it: always present, no window open at the fixtures' clocks.
+    trailing_windows: {},
     chain_pending: false,
     blobs,
     team_parts: teamParts,
@@ -403,6 +446,8 @@ export async function makeFixtures() {
     closed: build(closed, kept),
     before: build(before),
     lagging: build(lagging, kept),
+    // B after the blob collection deleted A's versioned files.
+    collected: build(b),
   };
 
   function keyOf(state, path) {

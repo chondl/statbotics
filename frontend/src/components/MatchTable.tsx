@@ -25,17 +25,30 @@ export type MatchValueColumn = {
   value: (match: APIMatch) => React.ReactNode;
 };
 
-// "2026cancmp Playoff Match 4" on the Noteworthy boards.
+// "2026cancmp Playoff Match 4" on the Records match boards.
 const rawMatchTitle = (match: APIMatch) => `${match.event} ${match.display_name}`;
 
 // Column shares of the table's flexible part in the computer layout, in percent: the
-// Match column, one alliance, one score cell (Scores, Score Preds and Win Pred are two
-// score cells each). A table whose Match cell also names the event keeps a wider Match
-// column; the others give that room to the team numbers.
-type Shares = { match: number; side: number; score: number };
-const SHARES: Shares = { match: 12, side: 22.5, score: 43 / 6 };
-const SHARES_WITH_EVENT: Shares = { match: 100 / 7, side: 300 / 14, score: 100 / 14 };
+// Match column, one alliance, and one cell of each of Scores, Score Preds and Win Pred
+// (two cells each). They are set so that at the table's narrowest (800 px, with the team
+// page's EPA change column) a bold four-digit score with three dots fits its cell, Score
+// Preds' double border included, and three five-digit team numbers with an alliance chip
+// stay apart. A table whose Match cell also names the event keeps a wider Match column.
+type Shares = { match: number; side: number; score: number; pred: number; win: number };
+const SHARES: Shares = { match: 10, side: 23.5, score: 7.2, pred: 7.9, win: 6.4 };
+const SHARES_WITH_EVENT: Shares = {
+  match: 100 / 7,
+  side: 300 / 14,
+  score: 100 / 14,
+  pred: 100 / 14,
+  win: 100 / 14,
+};
 const pct = (n: number) => ({ width: `${n}%` });
+
+// The computer table is the container its text size follows: 14 px, and 16 px only when
+// the table itself is wide enough for that size, whatever the window's width (the team
+// page's table is at its narrowest in windows from 800 to past 1100 px wide).
+const WIDE_TEXT = "[@container(min-width:880px)]:text-base";
 
 // Ranking-point dots earned by each side (qualification matches, 2016 on).
 const rpDots = (year: number, match: APIMatch) => {
@@ -221,7 +234,9 @@ const MatchRow = ({
     ) : (
       <div
         className={classnames(
-          "flex justify-center items-center text-xs lg:text-base",
+          "flex justify-center items-center text-xs",
+          !stacked && WIDE_TEXT,
+          stacked && "lg:text-base",
           stacked && "w-2/9"
         )}
         style={stacked ? undefined : pct(2 * shares.score)}
@@ -238,7 +253,7 @@ const MatchRow = ({
     <>
       <div
         className={stacked ? "w-1/9 flex flex-col" : "flex"}
-        style={stacked ? undefined : pct(2 * shares.score)}
+        style={stacked ? undefined : pct(2 * shares.pred)}
       >
         {(["red", "blue"] as const).map((color) => (
           <React.Fragment key={color}>
@@ -257,7 +272,7 @@ const MatchRow = ({
       </div>
       <div
         className={stacked ? "w-1/9 flex flex-col" : "flex"}
-        style={stacked ? undefined : pct(2 * shares.score)}
+        style={stacked ? undefined : pct(2 * shares.win)}
       >
         <div
           className={classnames(
@@ -345,7 +360,7 @@ const MatchTable = ({
   groups?: MatchGroup[];
   alliances?: EventAlliances | null;
   valueColumn?: MatchValueColumn | null;
-  // False where rows come from many events (Noteworthy, Upcoming): a chip there names an
+  // False where rows come from many events (the Records match boards, Upcoming): a chip there names an
   // alliance out of its event and pushes only some rows' team numbers sideways.
   showChips?: boolean;
   // True where the words around the table already say playoff: "Match 12".
@@ -393,15 +408,17 @@ const MatchTable = ({
       </div>
       <div
         className={classnames(
-          "hidden md:flex flex-col border-2 border-gray-300 lg:text-base",
-          stacked ? "text-xs md:text-sm min-w-[300px]" : "text-sm min-w-[800px]"
+          "hidden md:flex flex-col border-2 border-gray-300",
+          stacked
+            ? "text-xs md:text-sm lg:text-base min-w-[300px]"
+            : "text-sm min-w-[800px] [container-type:inline-size]"
         )}
         key={`match-table-${matches?.[0]?.key ?? ""}`}
       >
         {showHeaders && (
           <div
             style={{ backgroundColor: LIGHT_GRAY }}
-            className="w-full h-8 flex text-center items-center"
+            className={classnames("w-full h-8 flex text-center items-center", !stacked && WIDE_TEXT)}
           >
             {showVideo && <div className="w-12 flex-none" />}
             <div className="flex-grow flex">
@@ -418,8 +435,8 @@ const MatchTable = ({
                   <div style={pct(shares.side)}>Red Alliance</div>
                   <div style={pct(shares.side)}>Blue Alliance</div>
                   <div style={pct(2 * shares.score)}>Scores</div>
-                  <div style={pct(2 * shares.score)}>Score Preds</div>
-                  <div style={pct(2 * shares.score)}>Win Pred</div>
+                  <div style={pct(2 * shares.pred)}>Score Preds</div>
+                  <div style={pct(2 * shares.win)}>Win Pred</div>
                 </>
               )}
             </div>
@@ -427,7 +444,7 @@ const MatchTable = ({
           </div>
         )}
         {shownGroups.map((group) => (
-          <div key={`section-${group.key}`}>
+          <div key={`section-${group.key}`} className={stacked ? undefined : WIDE_TEXT}>
             {withHeadings && group.title && <GroupHeading title={group.title} tall={stacked} />}
             {group.matches.map((match, i) => (
               <MatchRow

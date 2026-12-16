@@ -7,6 +7,7 @@ import { useRouter } from "next/router";
 import { Fetched } from "../../api/core/fetched";
 import { Keyed, resultFor } from "../../api/core/keyed";
 import { getEvent } from "../../api/event";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { QuickLinks, eventLinks } from "../../components/QuickLinks";
 import SiteLayout from "../../layouts/siteLayout";
@@ -38,7 +39,13 @@ const InnerPage = () => {
     return <DataStatus result={fetched} />;
   }
   if (fetched?.status !== "ok") {
-    return <NotFound type="Event" />;
+    // Shown while the event is read too; only a known answer is the page's content.
+    return (
+      <>
+        {fetched?.status === "not_found" && <ContentDrawn />}
+        <NotFound type="Event" />
+      </>
+    );
   }
   const data = fetched.data;
 

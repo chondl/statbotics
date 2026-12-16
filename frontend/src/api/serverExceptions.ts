@@ -1,5 +1,7 @@
-// The only two page reads that reach the server: filtered Noteworthy and filtered
-// Upcoming Matches. tests/guards.test.mjs holds this file to exactly two exports
+// The only two page reads that reach the server: a filtered match board of the Records
+// page and the filtered Upcoming list of the Matches page. The first asks the server's
+// filtered Noteworthy route (`/noteworthy_matches/{year}`), whose answer carries the
+// Records boards under `records`. tests/guards.test.mjs holds this file to exactly two exports
 // and keeps BACKEND_URL out of every other data module. Everything else a page
 // shows is a prepared file read through storage.tsx. With no filter set, neither
 // asks the server: the unfiltered views read their prepared files.
@@ -13,7 +15,7 @@ async function readServer<T>(suffix: string | null): Promise<Fetched<T>> {
   return readServerAnswer<T>(fetch, `${BACKEND_URL}${suffix}`, suffix);
 }
 
-export async function getFilteredNoteworthyMatches(
+export async function getFilteredRecordMatches(
   year: number,
   f: {
     country: string | null;

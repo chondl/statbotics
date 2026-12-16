@@ -18,6 +18,9 @@ export const EARLY_SCRIPT_MAX_BYTES = 1200;
 //   file, at its live copy for the current season; any other view the index.
 //   "/team/{digits}[/{Y}]": the current season reads its season part's live copy and the
 //   index; another season the index. Part start = min(10, floor((n % 65536) / 1000)) * 1000.
+//   A hint follows its file's own windows (store.ts), so a trailing season's top-100 file
+//   or team-year file with an open window asks again after a minute, and one whose windows
+//   have all closed asks nothing until the next opens.
 //   "/event/{key}", "/match/{key}_…": a live year probes (absent hint: live copy and index;
 //   expired: live copy; current: none); another season the index. (The pattern also takes
 //   "/match/{key}" and "/event/{key}_…", which no page links to: at worst one unused read.)
@@ -76,9 +79,7 @@ export function makeEarlyHandover<R>(
   idle: (fn: () => void) => void
 ) {
   let inFlight = 0;
-  let tracked = 0;
   let dropped = false;
-  const afterReads: (() => void)[] = [];
 
   function dropWhenQuiet() {
     idle(() => {
@@ -86,27 +87,16 @@ export function makeEarlyHandover<R>(
       dropped = true;
       const table = early();
       if (table) for (const url of Object.keys(table)) delete table[url];
-      for (const fn of afterReads.splice(0)) idle(fn);
     });
   }
 
   return {
-    // Runs `fn` at an idle moment after the page's first reads are done (the page collector
-    // starts then, after the content they bring is drawn); on a page that has read nothing
-    // by the next idle moment, at the one after.
-    afterFirstReads(fn: () => void): void {
-      idle(() => {
-        if (dropped || tracked === 0) idle(fn);
-        else afterReads.push(fn);
-      });
-    },
     take(url: string, init: { cache?: "no-cache" } | undefined): Promise<R> | undefined {
       return dropped ? undefined : takeEarly(url, init, early());
     },
     track<P>(read: Promise<P>): Promise<P> {
       if (dropped) return read;
       inFlight += 1;
-      tracked += 1;
       return read.finally(() => {
         inFlight -= 1;
         if (inFlight === 0) dropWhenQuiet();

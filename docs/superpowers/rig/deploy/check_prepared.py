@@ -7,7 +7,8 @@ resolved as a page resolves them from the index `manifest.bin`:
 
   * every file the list names, for every season it is listed for (current, trailing,
     past) and every team part start: among them the 11 icon files and the 11 sheet
-    indexes of every season (2021 has none), the home files, Noteworthy and Upcoming;
+    indexes of every season (2021 has none), the home files, Noteworthy, Upcoming, and the
+    record files of every season and of All time;
   * each sheet index's sheet image, for the copy of the index Cloudflare serves and for
     R2's own copy past the cache (a query string Cloudflare has not seen answers MISS,
     seen Tue 12-15), the image asked for past the cache as well;
@@ -15,6 +16,11 @@ resolved as a page resolves them from the index `manifest.bin`:
     event `events/all` lists in a live season, its `event/{key}` in the index: presence
     read from the index and the team part files, with no request per entity, plus a
     sample of SAMPLE entity files (team, event, team season) read whole;
+  * that every file a page judges by its own windows carries them (`unsettled`), read
+    whole: the home files, `team_to_events` and All time's record files, and each live season's season
+    list, top-100 file, season parts, Noteworthy file, record files and its sampled
+    team-year files (without them a page reads the file as missing); a past season's
+    record files are settled and asked for with HEAD only;
   * for each unsettled event of a live season, its live copy; for one settled event, that
     its live address answers 404 twice (the second answer's `cf-cache-status` is printed).
 
@@ -49,6 +55,15 @@ DECLARED_PATH = Path(__file__).resolve().parents[4] / "backend" / "tests" / "dat
 DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 TEAM_SEASON = re.compile(r"team/(\d+)/(\d{4})")
 FOR_EACH = {"listed_team": "{team}", "listed_event": "{event}"}
+# The files a page judges by their own windows (F6.3) when their season is live, and the
+# home files (always the current season's).
+WINDOWED = re.compile(r"team_years/\d{4}(\.limit=100\.metric=epa|\.part=\d+)?|noteworthy_matches/\d{4}"
+                      r"|team/\d+/\d{4}|records/\d{4}/(holders|matches|teams|teams_full|regions)")
+# Files that carry their windows whatever the season: the home files and `team_to_events`
+# (always the current season's) and All time's record files (yearless; the windows of
+# every live season).
+ALWAYS_WINDOWED = {"home/listing", "home/live", "team_to_events", "records/all/teams",
+                   "records/all/teams_full"}
 
 
 def load_declared(path):
@@ -190,8 +205,17 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             return (key, None) if key else (None, "not in its team part file")
         raise ValueError(f"unknown resolve kind {kind}")
 
+    def needs_windows(path, year):
+        """A file a page judges by its own windows: without them it is missing data."""
+        return path in ALWAYS_WINDOWED or (year in live_index and WINDOWED.fullmatch(path) is not None)
+
+    def has_windows(u, body):
+        data = decode(body)
+        if not isinstance(data, dict) or not isinstance(data.get("unsettled"), list):
+            miss(u, "a live season's file without its windows (`unsettled`): pages read it as missing")
+
     # Every file of the declared list that is not one per listed entity.
-    fixed_files, sheet_indexes, entity_entries = [], [], []
+    fixed_files, windowed_files, sheet_indexes, entity_entries = [], [], [], []
     for entry in declared["files"]:
         path = entry["path"]
         if path == "manifest.json":
@@ -209,9 +233,14 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
                     key, why = resolve(p, kind, y)
                     if why:
                         miss(p, why)
+                    elif key and p.startswith("icon_sheets/"):
+                        sheet_indexes.append(url(key))
                     elif key:
-                        (sheet_indexes if p.startswith("icon_sheets/") else fixed_files).append(url(key))
+                        (windowed_files if needs_windows(p, y) else fixed_files).append(url(key))
     want(fixed_files, method="HEAD")
+    for u, (st, _, b) in zip(windowed_files, want(windowed_files)):
+        if st == 200:
+            has_windows(u, b)
 
     # Sheet indexes are read twice, each copy naming its sheet image: the copy Cloudflare
     # serves a visitor (cached up to a day, and a browser keeps it a day more) and R2's
@@ -245,7 +274,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
 
     teams = listed("teams/all")
     events = listed("events/all")
-    team_keys, event_keys, season_keys = [], [], []
+    team_keys, event_keys, season_keys, live_season_keys = [], [], [], set()
     if teams is not None:
         numbers = sorted({int(t["team"]) for t in teams})
         absent = []
@@ -281,8 +310,11 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
         for season_kind, kind in entry["resolve"].items():
             for y in by_kind[season_kind]:
                 if kind == "team_part":
-                    season_keys += sorted(v for part in part_blobs.values() for p, v in part.items()
-                                          if TEAM_SEASON.fullmatch(p) and p.endswith(f"/{y}"))
+                    keys = sorted(v for part in part_blobs.values() for p, v in part.items()
+                                  if TEAM_SEASON.fullmatch(p) and p.endswith(f"/{y}"))
+                    season_keys += keys
+                    if y in live_index:
+                        live_season_keys.update(keys)
                 elif kind == "hist" and hist_epoch is not None:
                     season_keys.append(f"hist/{epoch(y)}/team/{SAMPLE_TEAM}/{y}")
 
@@ -294,10 +326,12 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
             if g and len(chosen) < sample:
                 chosen.append(g.pop(0))
     chosen_urls = [url(k) for k in chosen]
-    for u, (st, _, b) in zip(chosen_urls, ask(chosen_urls, "GET")):
+    for k, u, (st, _, b) in zip(chosen, chosen_urls, ask(chosen_urls, "GET")):
         if st != 200:
             miss(u, f"answers {st}, want 200")
             continue
+        if k in live_season_keys:
+            has_windows(u, b)
         decode(b)  # a file that does not decode raises: the check cannot judge it
         judged[0] += 1
 

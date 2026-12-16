@@ -15,9 +15,10 @@ import {
   showingLine,
   shownEvents,
 } from "./groups";
+import { CardLabel, OrderInputs } from "./order";
 import EventsLayout, { groupHeadingId } from "./shared";
 
-const EventCard = ({ event }: { event: APIEvent }) => {
+const EventCard = ({ event, label }: { event: APIEvent; label?: CardLabel }) => {
   const formatDates = (start: Date, end: Date) => {
     const startMonth = start.toUTCString().split(" ")[2];
     const endMonth = end.toUTCString().split(" ")[2];
@@ -34,8 +35,11 @@ const EventCard = ({ event }: { event: APIEvent }) => {
   return (
     <Link href={`/event/${event.key}`}>
       <div className="h-auto md:h-40 m-2 p-4 rounded flex flex-col border-[1px] shadow hover:bg-blue-100 cursor-pointer">
-        <div className="w-full flex-grow text-lg font-bold mb-4">
-          {formatEventName(event.name, 45)}
+        <div className="w-full flex-grow text-lg font-bold">{formatEventName(event.name, 45)}</div>
+        {/* The Events order's label sits in a line every card has, so a labelled card is as
+            tall as one without (R3.7). */}
+        <div className="w-full h-4 text-xs leading-4 font-semibold text-blue-700" data-card-label>
+          {label ?? ""}
         </div>
         <div className="w-full mb-2">
           {weekStr}, {formatDates(new Date(event.start_date), new Date(event.end_date))}
@@ -69,10 +73,12 @@ const SummarySection = ({
   name,
   data,
   help,
+  labels,
 }: {
   name: string;
   data: EventsData;
   help?: React.ReactNode;
+  labels?: { [key: string]: CardLabel };
 }) => {
   const [expanded, setExpanded] = useState(false);
   const events = data?.events || [];
@@ -103,7 +109,7 @@ const SummarySection = ({
       <div className="w-full flex flex-wrap justify-center items-center mb-4">
         {shown.map((event) => (
           <div key={event.key} className="w-full md:w-1/2 lg:w-1/4">
-            <EventCard event={event} />
+            <EventCard event={event} label={labels?.[event.key]} />
           </div>
         ))}
       </div>
@@ -127,10 +133,12 @@ const Summary = ({
   data,
   filters,
   setFilters,
+  order,
 }: {
   data: EventsData;
   filters: { [key: string]: any };
   setFilters: (filters: { [key: string]: any }) => void;
+  order: OrderInputs | null;
 }) => {
   return (
     <EventsLayout
@@ -140,6 +148,7 @@ const Summary = ({
       SectionComponent={SummarySection}
       showJumpList
       panel="events.summary"
+      order={order}
     />
   );
 };

@@ -19,7 +19,7 @@ and the failure check reads it. Times are UTC, as Cloud Scheduler reads them.
 | `cycle-current` | — | a current-season cycle, partial or full, with its health check results | when the tick records a change seen, or `chain_pending` is set | a change seen 20 min ago with no cycle finished since (two ticks, the longest full cycle seen, 464 s for the trailing season, and margin); or a run started 20 min ago and not finished | 1 h; a `render-failed` failure until that file builds |
 | `cycle-trailing` | — | a trailing-season cycle while the window is open, with its health check results | when the tick's hourly trailing gate probe sees a change | as `cycle-current` | 1 h |
 | `job-blob-collection` | `statbotics-gc` | the nightly blob collection | `30 4 * * *`, route `/v3/data/gc_blobs`, deadline 1800 s | no run finished for 26 h | 26 h |
-| `job-tba-sweep` | `statbotics-tba-sweep` | the daily sweep | `30 5 * * *`, route `/v3/data/revalidate_tba`, deadline 1800 s | no run finished for 26 h | a failed season stays failing until that season next reprocesses successfully |
+| `job-tba-sweep` | `statbotics-tba-sweep` | the daily sweep | `30 5 * * *`, route `/v3/data/revalidate_tba`, deadline 1800 s | no run finished for 26 h | a failed season stays failing until that season next reprocesses successfully; a `tba-gone` failure until it clears |
 | `job-team-refresh` | `statbotics-refresh-teams` | the daily team refresh | `30 6 * * *`, route `/v3/data/refresh_teams`, deadline 1800 s | no run finished for 26 h | 26 h |
 | `job-icon-update` | `statbotics-update-icons` | the daily icon update | `30 7 * * *`, route `/v3/data/update_icons`, deadline 1800 s | no run finished for 26 h | 26 h |
 | `job-reprocess` | — | `make reprocess-year`, run by the operator; subject the season | not scheduled | never late | not counted: the operator's terminal shows the job's result; kept for `/info` and sent to Sentry |
@@ -46,11 +46,20 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `snapshot-absent`, `snapshot-refused` | no snapshot, or one this code refuses; the gate starts a full cycle, whose own lateness shows if it never finishes | note |
 | `live-copy-behind` | a live copy differs from the index; counted once it is 15 min old | failure |
 | `health-check-failed` | a health check fails; the subject is the season, the check's name is in the log | failure |
+| `health-check-noted` | a health check met, at a settled off-season event, data TBA lacks (requirements F14.3), or the check `match_order` found an event some of whose TBA match times the season's order did not keep (`MATCH ORDER <event> times_not_kept=<n>` in the log); the subject is the event, the check's name is in the log | note, dropped after 7 days |
 | `tba-rejected` | TBA answered 401 or 403 | failure |
 | `tba-unreadable` | TBA answered something else the code cannot read (F2.3); clears with the next readable answer for that event, or 48 h after its end | failure |
+| `tba-gone` | TBA no longer has it: TBA answered 404 for a path the mirror holds; the subject is the path (it names the event when the path is an event's); the stored answer and all published from it stay (F2.2); stands until TBA answers the path again or a person adds it to the settled paths (`backend/src/tba/settled_paths.json`), and does not make its run's season fail | failure |
 | `tba-unavailable` | TBA answered 5xx, timed out or did not answer | note, dropped after 7 days |
 | `tba-limited` | TBA answered 429 | note, dropped after 7 days |
 | `evidence-refused` | an unreadable answer was not kept as evidence (not JSON, or over 1 MB) | note |
+| `run-failed` | an exception no code caught left the run; the subject is the run's season when it has one | failure |
+| `run-slow`, `memory-high`, `store-retrying`, `collection-backlog` | a run crossed a leading indicator's threshold ([the run lines design](2026-12-15-pipeline-run-lines-design.md), "Leading indicators"); its log line is sent once while the note stands | note, dropped after 7 days |
+| `api-slow` | in a five-minute interval the public API's 90th percentile was over 5 s, with at least 10 requests ([the API latency lines design](2026-12-15-api-latency-lines-design.md), "The leading indicator `api-slow`"); recorded against the source `api`, outside any run; its log line is sent once while the note stands | note, dropped after 7 days |
+
+Every failure's Sentry title comes from `failures.TITLES` and every leading indicator's note's log
+line from `failures.NOTE_TITLES` (the report rule, DEPLOY.md "What a report says"); a test
+fails on a kind without one, and on a kind this table and the code's lists do not both hold.
 
 ### Writing the record
 
@@ -137,7 +146,7 @@ A row that says "cannot" is a change that must ship in two releases (F12.3).
 | Ten page routes and the site router's root [C10] | go (U8) | read by the old frontend and by `make smoke`, `verify/trailing.py`, `verify/capture_baseline.py` and `verify/compare_verification.py`; the first two move to the index and the public API (and `trailing.py`'s fallback to the site API goes: a miss fails), the last two are deleted |
 | Icon files `icons/{year}/{start}` in Google's storage [C7] | go (operator, decommissioning step 10, one release after the switch) | their one home becomes the R2 copies; the release before the switch reads these |
 | Their copies in Cloudflare R2, `icons/{year}/{start}.bin` | stay, kept for good, written and read only there | the pipeline reads them for a team's earlier icon (`avatars.py`), for seasons before 2018, and to build icon sheets (`icons.py`); check-prepared checks every season's 11 (2021 has none); earlier site builds read them |
-| `team_to_events` [C15] | goes (U8) at the first ship at which `builds.json` retains no build older than `DEIkw-IAEQy8sVABxMlKz` | read only by site builds before it |
+| `team_to_events` [C15] | stays, with its `unsettled` windows | read by the Events page for a reader who follows a team (F3.3) |
 | The server routes of the two filtered tabs | stay | the tenet's two exceptions |
 | The file builders in `backend/src/site/` | stay | the pipeline builds prepared files with them at every cycle |
 | The full `manifest.json` | stays | the pipeline's own index |
@@ -368,11 +377,12 @@ What F3.5 rests on, as listed and checked on Sat 12-12.
 | C12 legacy domains and aliases | **Not fixed** for the old API name and the old site redirect, which are in use; the two blob addresses are retired | F3.2, F3.7 |
 | C13 `/apikey` redirect | **Not fixed**: permanent, an old link | — |
 | C14 Parquet before `ca_half` answers no rows | Removed after confirmation | F8.3 |
-| C15 `team_to_events` for older builds | Removed when no retained build reads it | F3.3 |
+| C15 `team_to_events` | **Kept**: the Events page reads it | F3.3 |
 
-Tally: fixed or removed, 30 masking items and 13 shims, 43 in all; fixed before this work, M32;
-kept, the 14 designed degradations; not fixed, M27, C12 (its blob addresses apart) and C13.
-43 + 1 + 14 + 3 = 61.
+Tally: fixed or removed, 30 masking items and 12 shims, 42 in all; fixed before this work, M32;
+kept, the 14 designed degradations and C15, which has a reader; not fixed, M27, C12 (its blob
+addresses apart) and C13.
+42 + 1 + 15 + 3 = 61.
 
 ## New entities and identifiers
 
@@ -496,7 +506,8 @@ tests.
 | F1.7 | `test_publish_failures.py` "a partial seed read fails the cycle"; `test_duckdb_sync.py` "a failed index read fails the read"; "a season with tables and no file is an error" | backend |
 | F1.8 | `test_noteworthy_render.py` "the current season's Noteworthy and Upcoming files come from the cycle's objects" | backend |
 | F1.9 | `test_rollover_rehearsal.py` "a file that cannot be built keeps its old copy and every other file publishes"; "every later cycle builds it again until it builds" | backend |
-| F2.1, F2.2 | `test_offseason_ingest.py` "an outage or a 429 keeps the previous inclusion and is a note"; "a 404 or an empty list is not viable"; `test_tba_sweep.py` "an outage leaves the viability probe without a result"; `test_tba_fetch.py` "an outage keeps the stored rankings" | backend |
+| F2.1, F2.2 | `test_offseason_ingest.py` "an outage or a 429 keeps the previous inclusion and is a note"; "a 404 or an empty list is not viable"; `test_tba_sweep.py` "an outage leaves the viability probe without a result"; "each fault is read as the reader reads it and keeps what is stored"; "a 404 for a held path keeps it and is one standing failure naming it"; "a gone path clears when TBA answers it again"; "a settled path is not asked and its failure clears"; `test_tba_fetch.py` "an outage keeps the stored rankings"; "a 404 for a held path keeps what is stored at the tick" and "in a full cycle"; "a first 404 for something never held is no such thing"; "the team refresh keeps a held page TBA no longer has"; `test_team_icons.py` "an error answer to a media read keeps every icon"; `test_route_failures.py` "a sweep that recorded a failure answers 500 and one with only notes 200" | backend |
+| F2.3 (the sweep, the team refresh) | `test_tba_sweep.py` "a refused key stops the visit at the first refusal"; `test_tba_fetch.py` "a refused key fails the team refresh as `tba-rejected`" | backend |
 | F2.3 | `test_tba_fetch.py` "a 401 or 403 is `tba-rejected`"; "an unidentifiable ranking row is a failure"; `test_offseason_ingest.py` "an unparseable match is not counted and is a failure"; "the failure clears with a readable answer or 48 hours after the event" | backend |
 | F2.4, F6.3, F6.4 | `test_invariants.py` "an unknown district, an event without valid dates and an invalid time zone each fail" | backend |
 | F2.5 | `test_tba_evidence.py` "one object per distinct body per path per day, with four headers, never the request's"; "a body not JSON or over 1 MB is refused with a note"; "the blob collection deletes evidence of a closed season" | backend |

@@ -19,7 +19,7 @@ from src.data.tba import check_year_partial as check_year_partial_tba
 from src.google.snapshot import Absent, Loaded, Refused, Unreadable, read_snapshot
 from src.google import site_store
 from src.google import storage as gcs_storage
-from src.google.storage import GC_GRACE_HOURS, gc_versioned_blobs
+from src.google.storage import gc_versioned_blobs
 from src.site import home
 
 data_router = APIRouter()
@@ -31,7 +31,8 @@ site_router = APIRouter()
 # (src/failures; interfaces 3.3): a route answers 500 when its run recorded a
 # failure or an exception escaped it; notes never make it 5xx. A route that
 # skips because PIPELINE_LOCK is held tries the lock before it enters its run,
-# so a busy skip writes nothing to the record.
+# so a busy skip writes nothing to the record; it sends one run line
+# (failures.skipped), so a skipped daily job is seen the day it happens.
 
 
 @data_router.get("/")
@@ -59,6 +60,7 @@ def _held_run(source: str, work: Any) -> Any:
     with try_hold() as held:
         if not held:
             print(f"PIPELINE BUSY: skipped {source}")
+            failures.skipped(source)
             return dict(BUSY_RESPONSE)
         try:
             with failures.run(source, long=True) as run:
@@ -148,9 +150,11 @@ def update_icons_endpoint(full: Optional[bool] = None):
 
 
 @data_router.get("/gc_blobs")
-def gc_blobs_endpoint(grace_hours: int = GC_GRACE_HOURS, dry_run: bool = False):
+def gc_blobs_endpoint(dry_run: bool = False):
+    """The grace is the collection's own (storage.BLOB_GRACE), counted from
+    when the index stopped naming a file; no request shortens it."""
     with failures.run("job-blob-collection", long=True) as run:
-        result = {"status": "success", **gc_versioned_blobs(grace_hours=grace_hours, dry_run=dry_run)}
+        result = {"status": "success", **gc_versioned_blobs(dry_run=dry_run)}
     return _answer(result, run.failed)
 
 
@@ -182,20 +186,28 @@ def close_trailing_year_endpoint():
     return _trailing_answer(data_main.close_trailing_year)
 
 
+# The tick's own calls say so (main.RunTrigger): their runs' lines carry
+# trigger "tick".
+TICK_STARTED = {"X-Statbotics-Trigger": "tick"}
+
+
 def update_curr_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/update_curr_year")
+    requests.get(f"{constants.backend_url()}/v3/data/update_curr_year", headers=TICK_STARTED)
 
 
 def update_trailing_year_background(full: bool):
-    requests.get(f"{constants.backend_url()}/v3/data/update_trailing_year?full={int(full)}")
+    requests.get(
+        f"{constants.backend_url()}/v3/data/update_trailing_year?full={int(full)}",
+        headers=TICK_STARTED,
+    )
 
 
 def close_trailing_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/close_trailing_year")
+    requests.get(f"{constants.backend_url()}/v3/data/close_trailing_year", headers=TICK_STARTED)
 
 
 def reset_curr_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year")
+    requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", headers=TICK_STARTED)
 
 
 def chain_gate_pending() -> bool:
@@ -254,9 +266,25 @@ def trailing_gate_action() -> Optional[str]:
     event_objs = list(state.objs[2].values())
     etags = list(state.objs[5].values())
     _remember_windows(year, event_objs)
-    if check_year_partial_tba(year, event_objs, etags):
+    if _probe(year, event_objs, etags):
         return "partial"
     return None
+
+
+def _probe(year: int, event_objs: List[Any], etags: List[Any]) -> bool:
+    """One season's TBA probe, counted in the tick's run line."""
+    failures.count("probes")
+    changed = bool(check_year_partial_tba(year, event_objs, etags))
+    if changed:
+        failures.count("probes_changed")
+    return changed
+
+
+def _start(background_tasks: BackgroundTasks, call: Any, *args: Any) -> None:
+    """A cycle or chain the tick starts after it answers, counted in its run
+    line."""
+    failures.count("scheduled")
+    background_tasks.add_task(call, *args)
 
 
 def _probe_failed(name: str, e: BaseException, season: int) -> None:
@@ -277,9 +305,9 @@ def _schedule_trailing(background_tasks: BackgroundTasks) -> Optional[str]:
         _probe_failed("TRAILING GATE", e, trailing.trailing_year())
         raise
     if action == "close":
-        background_tasks.add_task(close_trailing_year_background)
+        _start(background_tasks, close_trailing_year_background)
     elif action in ("full", "partial"):
-        background_tasks.add_task(update_trailing_year_background, action == "full")
+        _start(background_tasks, update_trailing_year_background, action == "full")
     if action is not None:
         # Each trailing action is a cycle-trailing run the tick expects.
         failures.change_seen(trailing.trailing_year())
@@ -308,7 +336,7 @@ def _schedule_chain(
     failures.change_seen(constants.CURR_YEAR)
     if trailing_action is not None or curr_cycle_started or PIPELINE_LOCK.locked():
         return False
-    background_tasks.add_task(reset_curr_year_background)
+    _start(background_tasks, reset_curr_year_background)
     return True
 
 
@@ -431,6 +459,7 @@ def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: boo
     # can read a settled baseline. Skip without probing, and without entering
     # the tick's run; the next tick runs.
     if PIPELINE_LOCK.locked():
+        failures.skipped("tick")
         return dict(GATE_BUSY)
     # Raising drops the background tasks (Starlette runs them only after a
     # response is sent), so a tick whose end write fails answers 500 with
@@ -470,6 +499,7 @@ def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
     # The five-minute tick between hourly probes while no event is within
     # its dates. force=1 (make update-curr-year) always probes.
     if not force and not _probe_due_now():
+        failures.gauge("idle", 1)
         return {"status": "skipped", "reason": "idle", "trailing": None, "chain": False}
     global _last_probe_mono
     _last_probe_mono = time.monotonic()
@@ -499,18 +529,18 @@ def _curr_year_gate(background_tasks: BackgroundTasks) -> Dict[str, Any]:
     if isinstance(state, (Absent, Refused)):
         _note_snapshot(state, year)
         failures.change_seen(year)
-        background_tasks.add_task(reset_curr_year_background)
+        _start(background_tasks, reset_curr_year_background)
         reason = "snapshot-absent" if isinstance(state, Absent) else "snapshot-refused"
         return {"status": "backgrounded", "reason": reason}
     assert isinstance(state, Loaded)
     event_objs = list(state.objs[2].values())
     etags = list(state.objs[5].values())
     _remember_windows(year, event_objs)
-    is_new_data = check_year_partial_tba(year, event_objs, etags)
+    is_new_data = _probe(year, event_objs, etags)
     if not is_new_data:
         _stamp_home_checked()
         return {"status": "skipped"}
 
     failures.change_seen(year)
-    background_tasks.add_task(update_curr_year_background)
+    _start(background_tasks, update_curr_year_background)
     return {"status": "backgrounded"}

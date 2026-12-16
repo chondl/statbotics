@@ -8,6 +8,7 @@
 //   - JSON.parse inputs of at least PARSE_MIN characters (the full season's text);
 //   - the first table's text at content drawn (tableAtDrawn);
 //   - Web Workers started;
+//   - the page's fetches, started and not yet settled (fetches, fetchesOpen);
 //   - early reads the page dropped without taking them (earlyDropped): the head script's
 //     table window.__statboticsEarly is wrapped so that a key deleted without first being
 //     read (the handover reads, then deletes; the drop only deletes) is recorded.
@@ -64,6 +65,8 @@
     if (p.startsWith("/event/"))
       return has("tbody tr") && /Team Insights|Match Predictions|Insights/.test(t);
     if (p.startsWith("/match/")) return has("tbody tr") && /Win Probability/.test(t);
+    if (p === "/events") return has('a[href^="/event/"]');
+    if (p === "/records" || p.startsWith("/records/")) return has("[data-records-drawn]");
     return false;
   }
 
@@ -98,6 +101,25 @@
     }
     return parse.call(this, s, r);
   };
+
+  // The page's fetches: every one started (fetches) and those not yet settled
+  // (fetchesOpen), so the suite can wait for the page's own work to end rather than for a
+  // stretch of real time without requests.
+  S.fetches = 0;
+  S.fetchesOpen = 0;
+  const F = window.fetch;
+  if (F) {
+    window.fetch = function (...args) {
+      S.fetches += 1;
+      S.fetchesOpen += 1;
+      const p = F.apply(this, args);
+      const done = () => {
+        S.fetchesOpen -= 1;
+      };
+      p.then(done, done);
+      return p;
+    };
+  }
 
   const W = window.Worker;
   if (W) {

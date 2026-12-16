@@ -89,6 +89,7 @@ def build_r2_index(manifest: Any) -> Tuple[bytes, Dict[str, bytes]]:
         "hist_epoch": manifest.hist_epoch,
         "hist_epochs": dict(manifest.hist_epochs),
         "trailing_year": manifest.trailing_year,
+        "trailing_windows": dict(manifest.trailing_windows),
         "chain_pending": manifest.chain_pending,
         "blobs": rest,
         "team_parts": team_parts,

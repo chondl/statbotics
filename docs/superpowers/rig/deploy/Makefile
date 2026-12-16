@@ -83,7 +83,6 @@ RIG_DIR      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 DEPLOY_SH    := $(RIG_DIR)/deploy.sh
 BILLING_ACCT ?= 01DAA6_73BA7B_54EFE1
 BILLING_TABLE ?= $(PROJECT_ID).billing_export.gcp_billing_export_v1_$(BILLING_ACCT)
-DAYS         ?= 30
 
 # The rig settings file (no secrets): the Sentry addresses, the private bucket,
 # the build archives. A command-line value overrides it.
@@ -187,11 +186,13 @@ EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interact
   SENTRY_DSN=$(SENTRY_DSN_PAGES) SENTRY_REPORT_SHARE=$(SENTRY_REPORT_SHARE) \
   NODE_OPTIONS=--max_old_space_size=3072 yarn export
 # The roll sets exactly the names `python3 -m src.settings --list roll` prints
-# (SET_BY_ROLL) and keeps every other setting the service holds.
-ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)
+# (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings, from
+# ship.env) and keeps every other setting the service holds.
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY)
 ROLL_CMD = $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
   --update-env-vars "$(ROLL_ENV)"
 ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
+ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
 UPLOAD_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
   && cd $(FRONTEND_DIR) && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
@@ -219,10 +220,13 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # THE deploy path (interfaces 7.2, DEPLOY.md §1). One recipe; its whole output
 # goes to a new ship log, ship-logs/<UTC time>-<commit 12>.log. Each step runs
 # inside `sentry_report.py run`, which sends a failed step's last lines to
-# Sentry and keeps its exit code (a report Sentry refuses is printed only).
+# Sentry, titled `Deploy failed at <step> (release <commit 12>)` with the ship
+# log's name, and keeps its exit code (a report Sentry refuses is printed only).
 #
 # First part, which stops at the first failed step: settings-check (the live
-# service holds every setting it must; read-only), build-api, export-site,
+# service holds every setting it must; read-only), archive-check (each build
+# archive's builds.json reads; an archive without its list stops the ship
+# before anything is built or written), build-api, export-site,
 # upload-tool (fetches wrangler), roll, upload. Both halves are built before
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
@@ -246,9 +250,10 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	{ \
 	  echo "ship: release $(RELEASE), started $$start_iso, log $$log"; \
 	  failed=""; \
-	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n -- "$$@" || failed="$$failed $$n"; }; \
+	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n --log "$$log" -- "$$@" || failed="$$failed $$n"; }; \
 	  first() { [ -z "$$failed" ] && step "$$@"; }; \
 	  first settings-check $(SETTINGS_CHECK); \
+	  first archive-check $(ARCHIVE_CHECK_CMD); \
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
@@ -368,6 +373,43 @@ reprocess-year: require-YEAR ## Reprocess ONE historical year end-to-end, then c
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
 	$(GC) run jobs execute $(JOB_NAME) --region $(REGION) --wait
 
+# Record files of past seasons as a Cloud Run job: YEAR=<season> runs
+# src.site.records_publish.fill_season(<season>) (its five record files and its
+# summary state/records/<season>); YEAR=all runs fill_seasons() (every season
+# but the current one, then the marker state/records_all_time_started and the
+# All time pair records/all/{teams,teams_full}). Both run inside
+# failures.run("job-reprocess", long=True), read the season tables from the
+# stored Parquet named by manifest.json, and recompute nothing.
+#
+# No pause: the fill takes no pipeline lock and writes neither manifest.json,
+# manifest.bin nor any year epoch; it writes only fixed-address record files
+# (site_store.put_fixed, skipped when unchanged) and its own state objects.
+# So the scheduled jobs keep running and the failure check sees no pause
+# window. The one overlap: a daily sweep that recomputes a past season after
+# the fill has read that season's tables and before it writes, whose record
+# files the fill then overwrites from the older tables; the trailing season's
+# next cycle rewrites its own, a past season's wait for its next recompute
+# (or `make fill-records YEAR=<season>` again).
+FILL_JOB_NAME = statbotics-fill-records-$(YEAR)
+FILL_DRIVER = import src.db.models, src.site.records_publish as rp; $(if $(filter all,$(YEAR)),rp.fill_seasons(),rp.fill_season($(YEAR))); print('FILL_RECORDS_$(YEAR)_COMPLETE')
+
+.PHONY: fill-records
+fill-records: require-YEAR ## Write past seasons' record files from the stored tables, as a Cloud Run job. Usage: make fill-records YEAR=2019 | YEAR=all
+	@set -e; \
+	case "$(YEAR)" in all|[12][0-9][0-9][0-9]) ;; *) echo "ERROR: YEAR must be a season (e.g. 2019) or all, not '$(YEAR)'" >&2; exit 1;; esac; \
+	$(REQUIRE_JOB_SETTINGS); \
+	echo "Filling record files for $(YEAR) as a Cloud Run job..."; \
+	if $(GC) run jobs describe $(FILL_JOB_NAME) --region $(REGION) >/dev/null 2>&1; then \
+	  $(GC) run jobs delete $(FILL_JOB_NAME) --region $(REGION) --quiet; \
+	fi; \
+	$(GC) run jobs create $(FILL_JOB_NAME) \
+	  --image $(IMAGE_API) --region $(REGION) \
+	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" \
+	  --set-secrets "$(JOB_SECRETS)" \
+	  --command python --args "^@@@^-c@@@$(FILL_DRIVER)" \
+	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
+	$(GC) run jobs execute $(FILL_JOB_NAME) --region $(REGION) --wait
+
 # --------------------------------- SCHEDULER ---------------------------------
 # The five Cloud Scheduler jobs are the sources table's (sources.json): name,
 # schedule, route, each on the server's run.app address, deadline 1800 s, no
@@ -388,12 +430,12 @@ run-job: ## Run a source's scheduled job once, now. Usage: make run-job SOURCE=j
 # Pause the five jobs around a manual data rebuild so their manifest writes
 # cannot race the rebuild's. The pause window (failures/pause.json in the
 # private bucket) keeps the failure check from counting the paused sources
-# late until it ends; an expired window is ignored.
-HOURS ?= 6
+# late until it ends; an expired window is ignored. Its default is its own: a
+# global HOURS default would leak into `make runs` and `make api-latency`.
 .PHONY: pause-cron resume-cron
 pause-cron: ## Pause the five scheduled jobs and write a pause window of HOURS (default 6)
 	@fail=0; \
-	$(FAILURE_CHECK) --pause $(HOURS) --by pause-cron $(PRIVATE_ARGS) || fail=1; \
+	$(FAILURE_CHECK) --pause $(or $(HOURS),6) --by pause-cron $(PRIVATE_ARGS) || fail=1; \
 	for j in $(SCHED_JOBS); do $(GC) scheduler jobs pause $$j --location $(REGION) || fail=1; done; \
 	exit $$fail
 
@@ -470,7 +512,9 @@ info: ## Show the deployed backend /info
 CREDS_ALL   = (SELECT IFNULL(SUM(c.amount),0) FROM UNNEST(credits) c)
 CREDS_FREE  = (SELECT IFNULL(SUM(c.amount),0) FROM UNNEST(credits) c WHERE c.type="DISCOUNT")
 CREDS_PROMO = (SELECT IFNULL(SUM(c.amount),0) FROM UNNEST(credits) c WHERE c.type="PROMOTION")
-BILL_WINDOW = WHERE DATE(usage_start_time) >= DATE_SUB(CURRENT_DATE(), INTERVAL $(DAYS) DAY)
+# The bill's window, DAYS (default 30): its default is its own, so it cannot leak into
+# another target's DAYS (`make api-latency`).
+BILL_WINDOW = WHERE DATE(usage_start_time) >= DATE_SUB(CURRENT_DATE(), INTERVAL $(or $(DAYS),30) DAY)
 BQ          = bq query --use_legacy_sql=false --project_id=$(PROJECT_ID) --format=pretty
 
 .PHONY: bill bill-services
@@ -607,8 +651,13 @@ private-bucket-check: ## Test that the server's R2 key can write the private buc
 
 # ------------------------------ BUILD ARCHIVE ---------------------------------
 # F12.5: the coordinator copies SITE_ARCHIVE to SITE_ARCHIVE_ALSO once before
-# the seeing ship; archive-compare shows both hold the same builds.
-.PHONY: archive-copy archive-compare
+# the seeing ship; archive-compare shows both hold the same builds. Every target
+# that reads an archive's builds.json fails when it is absent; archive-init is
+# the one step that starts a list, in a new archive (DEPLOY.md §10).
+.PHONY: archive-init archive-copy archive-compare
+archive-init: ## Start a new, empty build archive at SITE_ARCHIVE (an empty builds.json); refuses an archive holding a list or any build file
+	$(SITE_STATIC) init --archive $(SITE_ARCHIVE)
+
 archive-copy: ## Copy every build file and builds.json from SITE_ARCHIVE to SITE_ARCHIVE_ALSO (safe to rerun)
 	@test -n "$(SITE_ARCHIVE_ALSO)" || { echo "ERROR: SITE_ARCHIVE_ALSO is empty in ship.env; there is no second archive" >&2; exit 1; }
 	$(SITE_STATIC) copy --from $(SITE_ARCHIVE) --to $(SITE_ARCHIVE_ALSO)
@@ -622,12 +671,18 @@ archive-compare: ## List the builds of both archives and compare; exit 1 on a di
 	else echo "archive-compare: the archives differ ($(SITE_ARCHIVE) first):"; diff <(printf '%s\n' "$$a") <(printf '%s\n' "$$b") || true; exit 1; fi
 
 # ---------------------------------- SENTRY ------------------------------------
-# One test error from the server (a one-off Cloud Run job from :latest that
-# runs `python -m src.failures.sentry --test`, deleted after) and one from the
-# rig. Read them back with `make sentry-recent MIN=30`.
+# One test error and one test log line from the server (a one-off Cloud Run
+# job from :latest that runs `python -m src.failures.sentry --test`, deleted
+# after) and from the rig, all four ending in one mark; the target then reads
+# the two log lines back from Sentry by that mark (a line is readable about a
+# minute after Sentry accepts it). Read the errors back with
+# `make sentry-recent MIN=30`, log lines with `make sentry-recent-logs MIN=30`.
 SENTRY_TEST_JOB ?= statbotics-sentry-test
+ifndef SENTRY_TEST_MARK
+SENTRY_TEST_MARK := st-$(shell date -u +%Y%m%d%H%M%S)
+endif
 SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
-.PHONY: sentry-setup sentry-usage sentry-recent proxy-logs-export sentry-test
+.PHONY: sentry-setup sentry-usage sentry-recent sentry-recent-logs runs api-latency proxy-logs-export sentry-test
 sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
 	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
 	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
@@ -639,19 +694,29 @@ sentry-usage: ## The month's accepted Sentry errors per project, of the free pla
 sentry-recent: ## Sentry issues seen in the last MIN minutes (default 60): title, project, release, last seen
 	$(SENTRY_SETUP) recent --minutes $(or $(MIN),60)
 
+sentry-recent-logs: ## Sentry log lines of the last MIN minutes (default 60), every project: time, project, level, source, message
+	$(SENTRY_SETUP) recent-logs --minutes $(or $(MIN),60)
+
+runs: ## The server's run lines of the last HOURS (default 24) per source: runs, ok, failed, stopped, slowest, last; then busy skips
+	$(SENTRY_SETUP) runs --hours $(or $(HOURS),24)
+
+api-latency: ## The API's latency of the last HOURS (default 24; DAYS=7 for a week; HOURS wins when both are given) from Sentry: per family median, 90%, 99%, by run state; slowest requests; stalls; gaps
+	$(SENTRY_SETUP) api-latency $(if $(HOURS),--hours $(HOURS),$(if $(DAYS),--days $(DAYS),--hours 24))
+
 proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
 	python3 $(RIG_DIR)/proxy_logs.py
 
-sentry-test: ## Send one test error from the server (a one-off job) and one from the rig
+sentry-test: ## Send one test error and one test log line from the server (a one-off job) and from the rig; read the log lines back
 	@set -e; \
 	$(REQUIRE_JOB_SETTINGS); \
 	trap 'rc=$$?; $(GC) run jobs delete $(SENTRY_TEST_JOB) --region $(REGION) --quiet || rc=1; exit $$rc' EXIT; \
 	$(GC) run jobs create $(SENTRY_TEST_JOB) --image $(IMAGE_API) --region $(REGION) \
 	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" --set-secrets "$(JOB_SECRETS)" \
-	  --command python --args "^@@@^-m@@@src.failures.sentry@@@--test" \
+	  --command python --args "^@@@^-m@@@src.failures.sentry@@@--test@@@--mark@@@$(SENTRY_TEST_MARK)" \
 	  --cpu 1 --memory 2Gi --task-timeout 300 --max-retries 0; \
 	$(GC) run jobs execute $(SENTRY_TEST_JOB) --region $(REGION) --wait; \
-	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
+	$(SENTRY_REPORT) test --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE) --mark $(SENTRY_TEST_MARK); \
+	$(SENTRY_SETUP) logs-arrived --mark $(SENTRY_TEST_MARK) --expect 2
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.

@@ -14,8 +14,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working in the 
 A page of the site reads only static files served by Cloudflare. No page asks
 the mirror's server for data and no page has a fallback to it; no Cloudflare
 Worker runs on a request a page makes. The only exceptions are the filtered
-Noteworthy and filtered Upcoming Matches tabs (the `/v3/site/noteworthy_matches`
-and `/v3/site/upcoming_matches` routes with a filter), a list of two that a
+match boards of the Records page and the filtered Upcoming list of the Matches
+page (the `/v3/site/noteworthy_matches` and `/v3/site/upcoming_matches` routes
+with a filter), a list of two that a
 frontend test keeps from growing. The public API is outside the rule. See the
 repository's [CLAUDE.md](../CLAUDE.md#tenet-pages-read-only-static-files).
 
@@ -43,7 +44,10 @@ Never add a `/v3/site` route for a page to read.
   written in R2 only (`src/google/icons.py`, below).
 - `publish_index` writes the R2 index after `manifest.json`: team part files
   (`src/google/team_parts.py`, split by `TEAM_PART_STARTS` on `num % 65536`),
-  then `manifest.bin` (schema 2), then the live copies.
+  then `manifest.bin` (schema 2), then the live copies. A part is written
+  unless this process wrote it and its previous index named it too: a part
+  named again after an index that left it out is written again, so the blob
+  collection's grace for it starts again.
 - **A cycle stops when a store fails** (requirements F1). A store call that
   still fails after its retries is recorded with the file's path
   (`read-failed`, `write-failed`; `src/google/store_calls.py`) and raised;
@@ -90,12 +94,56 @@ Never add a `/v3/site` route for a page to read.
   with no published `team/{n}`, and a full current-year cycle renders every listed
   team (the digest skip uploads only changes). The rehearsal checks it against the
   published `teams/all`, and `check_prepared.py` on the live data.
-- **Season windows**: the current season's `team_years/{CURR_YEAR}`, its
-  top-100 file, its season parts and both home files carry `unsettled`
-  (`season_windows`); the frontend checks the same rule against
+- **Windows in the files** (F6.3): every file a page judges by its own windows
+  carries them as `unsettled` while its season is live, and no past season's
+  file does (its bytes and year epoch stay put). A file's windows are those of
+  the events that can change it, and nothing else. The current season's
+  `team_years/{year}`, top-100 file, season parts and both home files hold the
+  season windows (`season_windows`, every event): its rows list every team
+  year, a team seen only offseason included, and name each team's next event,
+  offseason ones included (`competing`). The trailing season's `team_years/{year}`
+  and top-100 file hold the windows of its season events alone (every event but
+  offseason ones): they list only teams with a season match and name no next
+  event, and the season's figures never count offseason events (below), so they
+  are settled once the last season event has (`tests/test_offseason_season_files.py`);
+  each trailing `team/{n}/{year}` holds the windows of the
+  team's own events (offseason EPA is sandboxed per event, so a team that plays
+  no more events is settled while others still play); each live season's
+  `noteworthy_matches/{year}` holds the windows of the events its boards are drawn
+  from, every event but offseason ones; the current season's `team_to_events`
+  (`{teams, unsettled}`) holds the season windows of the events `events/{year}`
+  holds. Pages judge every season's files by
+  the windows the file carries and read a live season's file without them as
+  missing (the status line); `check_prepared.py`, in `make ship`, fails on
+  one. A file published by
+  code older than its windows gets them at the next publish of its season: `make
+  reprocess-year YEAR=<trailing year>` (a full trailing cycle) or `make
+  reprocess-curr-year`. The frontend checks the window rule against
   `tests/data/freshness_vectors.json`. Each season part also carries
   `event_windows`, the window (`event_window`) of every event its rows name, so the
   current-season team page reads each event by one request with no probe.
+- **The blob collection** (`storage.gc_versioned_blobs`, `/v3/data/gc_blobs`,
+  nightly, source `job-blob-collection`) deletes a `v2/` file (with its R2
+  copy) or an R2 team part file only once `BLOB_GRACE` (8 h 2 min) has passed
+  since the index stopped naming it. Its record `state/blob_collection`
+  (Google's storage, `{"schema": 1, "unnamed": {key: epoch s}}`) holds the
+  first run that saw each file unnamed; the rule is `unnamed_since`. Never
+  count a grace from a file's creation: a file named for days and replaced
+  minutes before a run would go while Cloudflare's copy of the index, or a
+  page holding it, still names it (Tue 12-15). `BLOB_GRACE` is derived from
+  the index's `max-age` at Cloudflare (60 s) and a browser's copy (the zone's
+  4-hour Browser Cache TTL), twice over; a test checks it against them and
+  the page reader's `INDEX_TTL_MS`. A file written again since its entry (a
+  publish named it again) starts again; deletes name the generation listed,
+  so one written during the run stays. The record is written (conditional on
+  its generation) before anything is deleted: a second collection at once
+  loses, `write-failed`, and deletes nothing. An unreadable record is
+  `read-failed`, deletes nothing and is replaced by an empty one, so every
+  grace starts again; an absent one (the first run) starts every grace. One
+  run: one index read, one record read and write, a listing of `v2/` (a
+  call per 1,000) and of the R2 parts, one Google call per deleted file (32
+  at a time) and one R2 call per 1,000.
+- **The pipeline's reads of its own objects are by generation** (`src/google/state_objects.py`): the snapshots, `manifest.json`, everything under `state/`, the TBA cache archives (`tba-cache/`) and `trailing/status.json`. The bucket is publicly readable, and Google's storage may serve a cached older copy of a public object for up to its `max-age` (default `public, max-age=3600`). So each read takes the live generation from a metadata call and downloads that generation (two store calls), and each write is `Cache-Control: no-store` (`state_objects.upload`; the snapshot's copy keeps its temporary object's header). A generation replaced between the two calls (another writer) is read again at the new live generation, three tries in all (`READ_TRIES`). Replaced at every try, an answer naming another generation, or a generation older than one this process wrote is `StaleRead`, recorded `read-failed`, never a use of the older bytes; a TBA cache archive that could not be read is read again at the next run (`cache.hydrate`), and nothing of it is persisted meanwhile. A check in `tests/conftest.py` fails any test that writes such an object without `no-store`; a new object of this kind goes under one of `state_objects.READ_BACK`.
 - R2 is required in production: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
   `R2_SECRET_ACCESS_KEY` and `R2_BUCKET` are required settings
   (`src/settings.py`), and there is no mode in which the pipeline stops
@@ -106,6 +154,51 @@ Never add a `/v3/site` route for a page to read.
   every test.
 - The current season is read as `constants.CURR_YEAR` at call time on the
   publishing path, so tests can set it.
+- **The record files** (`src/site/records_publish.py`): `records/{year}/{holders,
+  matches,teams,teams_full,regions}` and `records/all/{teams,teams_full}` are
+  fixed-name files (`put_fixed`, skipped when unchanged), outside the index and
+  the year epochs, written at every publish of their season: each current-season
+  and trailing cycle and each recompute of a past season (`publish_records` in
+  `src/data/main.py`). Each board's rule has one definition in
+  `src/site/records*.py` (the match boards in `records.py`), used for the
+  record files, for `noteworthy_matches/{year}` (`src/site/noteworthy.py`) and
+  for the server's filtered answer (`src/site/match.py`, key `records`). Each
+  season's summary for All time is kept in Google's storage at
+  `state/records/{year}`. The All time pair is rebuilt by every publish once
+  `fill_seasons` has written the marker `state/records_all_time_started`;
+  without the marker a publish leaves the pair alone and records nothing, so
+  deleting the marker silently stops the pair's updates. Past seasons' files and
+  summaries are written from the stored Parquet by `make fill-records`
+  (`fill_season`, `fill_seasons`). The record files are in the declared list
+  (`tests/data/prepared_files.json`, page kind `records`), for every season and All
+  time; `noteworthy_matches/{year}` stays written for pages of the previous build
+  (page kind `older_builds`) until its removal.
+  Most improved teams ranks only teams whose starting EPA the model made from an
+  earlier season of the team's own (`starts_from_earlier_season` in
+  `src/models/epa/init.py`, the model's own choice of earlier seasons). Region
+  boards leave out, and print (`RECORDS {year} region: …`), a team with no
+  country or, in the USA and Canada, no state. The server's filtered Upcoming
+  answer reads the seasons of `noteworthy.upcoming_seasons()`, the same as the
+  Upcoming files' writer.
+- **The four Upcoming files** (`upcoming_matches.limit=20.metric={predicted_time,
+  max_epa,sum_epa,diff_epa}`) hold both live seasons' upcoming matches while the
+  trailing season is live, ranked together, whichever season's publish wrote
+  them last (`tests/test_previous_season_upcoming.py`). Each writer builds them
+  from its own season's objects and the other live season's published files
+  (`storage.upcoming_files`, `other_season_upcoming`): the current season's
+  `write_objs` reads the trailing season's, only while the trailing window is
+  open; the trailing publish reads the current season's. The other season's
+  files read are its `events/{year}` and the `event/{key}` of each of its events
+  whose matches can be in the files (`noteworthy.upcoming_events`: not completed,
+  starting no later than the day after the files' span); a week with none reads
+  only the events list. A failed read is recorded `read-failed` with its path
+  and stops that publish, whose files keep their last copy; a season with no
+  `events/{year}` published adds nothing. The trailing publish also sets the
+  index's `trailing_windows`, the window of each trailing-season event whose
+  window has not ended. Window close (`close_trailing_year`) rewrites the four
+  files with the current season's matches alone, read from its published files,
+  and empties `trailing_windows`, in the same index write that retires the
+  season.
 
 ## Commands (run from `backend/`)
 
@@ -127,7 +220,7 @@ Three FastAPI routers are mounted at `/v3` in `main.py`:
 |--------|-------|---------|
 | `src/api/` | `/v3` | **Public REST API** — consumed by external users and the Python package. One file per entity: `team`, `year`, `team_year`, `event`, `team_event`, `match`, `team_match`. |
 | `src/data/` | `/v3/data` | **ETL triggers** — internal endpoints that run the data pipeline. `update_curr_year` does a partial (incremental) refresh; `reset_curr_year` does a full refresh; `reset_all_years` rebuilds from 2002. |
-| `src/site/` | `/v3/site` | **The gate and the two filtered tabs** — `GET /v3/site/update_curr_year` (the five-minute tick's gate, in `src/data/router.py`) and the filtered Noteworthy and Upcoming Matches routes, the tenet's two exceptions. The modules also hold the builders (`_read_*`) that turn the pipeline's data into the prepared files pages read. |
+| `src/site/` | `/v3/site` | **The gate and the two filtered routes** — `GET /v3/site/update_curr_year` (the five-minute tick's gate, in `src/data/router.py`) and the filtered Noteworthy route (read by the Records page's filtered match boards) and Upcoming Matches route, the tenet's two exceptions. The modules also hold the builders (`_read_*`) that turn the pipeline's data into the prepared files pages read. |
 
 In dev, the data router calls back to `http://localhost:8001` (a second uvicorn process). **Production (staging) serves all three routers from one Cloud Run container** — see [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) and [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md). The leftover App Engine service/dispatch YAML in `deploy/` belongs to the upstream split-service layout and is unused here.
 
@@ -286,6 +379,8 @@ and does not advance a year epoch.
 ## TBA API (`src/tba/`)
 
 - `main.py` — `get_tba()` wraps TBA HTTP calls with etag support and a local pickle cache (`cache/` dir). Every answer is read for what it says (`read_answer`): data, a 304, "no such thing" (a 404), or a fault raised — `TBAUnavailable` (5xx, a timeout, no answer: note `tba-unavailable`), `TBALimited` (429: note `tba-limited`), `TBARejected` (401, 403: failure `tba-rejected`), `TBAUnreadable` (anything else: failure `tba-unreadable`). A read that is not answered leaves its decision as it was (the previous inclusion, the stored rankings or alliances); `record` writes the fault to the run in progress and `answered` does both. A readable answer clears its event's `tba-unreadable`.
+- **No error answer from TBA removes stored or published data** (owner, Tue 2026-12-15). A 404 for a path the mirror holds (its pickle exists) is not "no such thing": `get_tba` serves the stored answer as unchanged and `gone` records the failure `tba-gone` naming the path, which stands (one Sentry error, then log lines) until TBA answers the path again to any source (`answered_again`) or a person adds it to `src/tba/settled_paths.json` (path, date decided, why) and ships; a settled path's 404 is no failure and the sweep no longer asks it. Either way it clears from every source's record, whichever recorded it (`Run.clear_everywhere`: after its end write the run removes it from each other record that holds it), so a failure recorded by a source that stopped reading the path (the tick after its event completed, a trailing cycle after the window closed) still clears; settled paths clear at the entry of every run (`failures.OPEN_HOOKS`), from other records once per process. A first 404 for a path never held stays "no such thing". `tba-gone` does not make its run's season fail (`failures.NOT_THE_SEASON`). Steps for the owner: [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
+- **The daily sweep** (`src/data/sweep.py`) reads every answer through these types: an outage or a 429 is a note naming the season, a 401 or 403 is `tba-rejected` naming the season and ends the visit, an unreadable answer is recorded by `record` (evidence kept), a 404 for a held path is `tba-gone`; in each case the path's pickle and etag stay, so the next visit of the season asks again. A run that recorded a failure answers 500; notes alone answer 200 (`unanswered` and `gone` list the paths).
 - `evidence.py` — an unreadable answer is kept in the private bucket as `evidence/tba/{day}/{path}.{sha256 first 12}.json` (status, body, four headers, never the request's); a body that is not JSON or is over 1 MB is not kept (note `evidence-refused`). The blob collection deletes evidence of a closed season.
 - `read_tba.py` — higher-level functions that call `get_tba()` and return typed objects.
 - `breakdown.py` — game-specific score breakdown parsing (see above).
@@ -332,6 +427,41 @@ Containment lives in `src/data/epa/agg.py` — see the
 > fork evolving. That fallback now runs inside `model._sandbox(...)`. If you
 > add another `qual_count`-gated branch, decide explicitly what it should do
 > for offseason events.
+
+**The rule: off-season events never affect statistics; they may be shown**
+(owner, Tue 2026-12-15). Ranks, EPA, normalised EPA, the season's prediction
+accuracy and its percentiles count season events and season teams only. An
+off-season event may appear: a team can have a row in the Teams list because
+it attended one, and a team's next event can be one. Tests that hold it:
+`tests/test_offseason_season_files.py` ("the season's figures count only
+season matches and season teams"; "an offseason event leaves the trailing
+season files byte identical"; "the current season's list changes only by the
+offseason teams' rows"), `tests/test_offseason_epa_containment.py` and
+`tests/test_offseason_sandbox_epa.py` (an offseason match moves no season
+rating), and, against production, `scripts/verify_offseason_isolation.py`.
+
+**The season's figures count season events and season teams only** (owner,
+Tue 2026-12-15): its prediction accuracy (`Year.count`, `epa_acc`, … in
+`src/data/epa/metrics.py`, `year.metrics` in the files, `/v3/year`), its EPA
+percentiles (`epa_99p`, …, `year.percentiles`), every team year's ranks
+(`epa.ranks.*`) and `norm_epa`'s scale (`src/data/epa/agg.py`). A season event
+is any event but an offseason one, a season team one with a team event at a
+season event (`season_event_keys`, `season_teams` in `src/data/utils.py`; a
+roster makes one before any match). An offseason event's own accuracy stays
+on the event. A team seen only offseason gets `norm_epa` on the season's scale
+but no rank. A season with no season team yet has no season figure (`None`).
+`norm_epa` seeds the next seasons' start EPAs (`src/models/epa/init.py`).
+
+**`Year.derived_percentiles`** holds the 99th, 90th, 75th and 25th percentiles
+(`p99`, `p90`, `p75`, `p25`) of each derived breakdown column of the season
+(`derived_breakdown` in `src/breakdown.py`, such as 2025's `total_coral_points`) over the season
+teams, computed in `src/data/epa/agg.py` with the other season figures; `None`
+for a season with no derived column. `Year.to_dict()` merges it into
+`year.percentiles`. A new field is a model change: the snapshot fingerprint of
+the models' field names (`src/google/snapshot.py`) differs, so stored snapshots
+are refused and both live seasons rebuild in full at the first run after the
+deploy that adds it. A past season's stored `year` table without the column
+reads as `None`; the season gets the field when it is next reprocessed.
 
 Verify isolation with
 `PYTHONPATH=. PROD=False GCS_BUCKET=statbotics-staging-site poetry run python
@@ -464,6 +594,20 @@ half, before 2026.
   (`location_invariants`). FIRST does not list every offseason event; one
   placed by TBA's city alone can stay without coordinates (11 of 362 in 2026,
   misspelt cities among them).
+- **Location corrections**: an event neither FIRST nor a city search places
+  (FIRST answers lat 0, lon 0 for its venue and for every team and event in its
+  city) is placed by hand in `scripts/data/location_corrections.json`, by season,
+  one entry per event with `key`, `lat`, `lng`, `place` (the venue, or the city
+  when the venue's point is not known) and `why`. A correction is used only
+  while the sources give no point for the event; an entry missing a field, an
+  event corrected twice, or a correction naming an event TBA does not list
+  fails the builder (`ShapeError`) with nothing written.
+- The current season's `events/{year}` carries each event's `lat` and `lng`
+  from the location table (`site.event.coordinates`, null when not known), the
+  same values the home listing carries; past and trailing seasons' events files
+  carry none. The home listing (`home/listing`) carries `weeks`
+  (`home.season_weeks`: each week's first and last start dates, event count,
+  types and countries) all season.
 
 **Team icons** (`src/data/avatars.py`, `src/google/icons.py`). Avatars come
 from TBA's `/event/{key}/team_media` (one request per event) and
@@ -547,7 +691,8 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   entry of `_alerted.json`, is kept for `RETAIN` (7 days) after it was last
   seen, beyond its visibility, so a fault met only at the hourly probe or
   once a cycle is still one Sentry error; the failure check and `/info`
-  judge by visibility alone. `render-failed` stays recorded per file, but the
+  judge by visibility alone. `render-failed` and `tba-gone` stand until
+  cleared, whatever the source's window. `render-failed` stays recorded per file, but the
   new ones of one run are one Sentry error per fault (error type and the line
   it was raised at), sent at the run's end with their count and five sample
   paths; each file is a log line. One run sends at most
@@ -555,12 +700,167 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   run's end one error saying how many were held back. An error no route catches goes through
   `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
   and top frame per process (the text is left out, so a varying text cannot
-  make every call new). Every event loses its request (but
-  the path), its user, the values of `TBA_AUTH_KEY` and the R2 keys, and any
-  R2 storage host; frame variables are never collected. A send that fails is
-  printed `sentry: not sent: …` and never fails a run.
-- **Tests** assert on `failures_seen` (every start, fail, note and clear)
-  and `sentry_sent` (every event), both fixtures in `tests/conftest.py`,
+  make every call new). A route error's event carries its request's path and
+  query string (`main.report_route_error` passes the address to `route_error`);
+  every event loses the rest of its request, its
+  user, the values of `TBA_AUTH_KEY` and the R2 keys wherever they appear,
+  any R2 storage address's host and query string, and any Google storage
+  address's query string (`STORAGE_QUERY`: a resumable upload's `upload_id`
+  stands for authorisation to the object); frame variables are never
+  collected. An error or log line the SDK loses (a failed send, a 429, a rate
+  limit it holds back for, a full queue) is printed `sentry: not sent: …`,
+  counted in `DROPS` and never fails a run. Besides the run lines (below),
+  log lines are for standing failures, notes and errors past a cap; a line
+  is readable in Sentry about a minute after it was accepted. `make
+  sentry-test` sends and reads back a log line; `make sentry-recent-logs`
+  prints recent ones.
+- **What a report says** follows the report rule
+  ([DEPLOY.md, "What a report says"](../docs/superpowers/rig/deploy/DEPLOY.md#what-a-report-says)):
+  a title in plain words (`failures.TITLES`, `failures.title`,
+  `failures.check_title`), the first step as the message's second line where
+  one is known (`FIRST_STEPS`), and tags `part` (`pipeline` for every run and
+  the failure check's alerts, `server` for a route error and the test entry),
+  `source`, `kind`, `subject`. With an error, Sentry titles the issue
+  `<type>: <value>` and groups it by the stack trace, so `sentry.error` puts
+  the title at the head of the error's value and sends no fingerprint; with
+  none, it must be given a fingerprint naming the fault (it raises without
+  one), never the title's words.
+
+  | Report | Title | Fingerprint |
+  |---|---|---|
+  | failure first recorded | `<type>: Update stopped: could not write manifest.json (cycle-current) — <text>`; with no error `Health check failed: season 2026 (cycle-trailing)` | Sentry's (stack trace); with no error `["pipeline", source, kind, subject]` |
+  | `render-failed`, one fault | `<type>: File not rebuilt: could not build 3000 files, team/1 among them (cycle-current) — <text>` | Sentry's |
+  | escaping exception (`run-failed`) | `<type>: Update stopped: an error no code caught, season 2024 (job-reprocess) — <text>` | Sentry's |
+  | held back | `Errors held back: 4 more from cycle-current not sent (SENTRY_ERRORS_PER_RUN); see the log lines` | `["pipeline", source, "held-back"]` |
+  | failure check alert | `Job late: job-icon-update has not finished for 26 h` (and `Cycle late`, `Run not finished`, `Failure check failing`, `Failure record unreadable`); tag `reason` | `["failure-check", source, reason]` |
+  | route error | `<type>: API request failed: /v3/team/254 — <text>`; `subject` the path | Sentry's |
+  | `--test` | `Test report from the server (release <commit 12>)` | `["server test error"]` |
+
+  A new failure kind needs its entry in `TITLES` (a test fails without one).
+  Log lines of failures and notes keep their text `source: kind subject`;
+  the log line of a leading indicator's note (below) is titled by the same rule
+  (`failures.NOTE_TITLES`, `failures.note_title`), e.g. `Run slow: it
+  used 15% of its time limit or more (tick)`, and the run lines keep their
+  own message form (`tick finished in 14 s: …`). The tags are the same
+  everywhere: `part`, `source`, `kind`, `subject`.
+- **Run lines** ([the run lines design](../docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md)):
+  `failures.run` sends a Sentry log line (level info, structured
+  attributes) at every run's start and finish, and a progress line (`event`
+  `progress`, the finish line's attributes as the run stands) every
+  `RUN_PROGRESS_S` (60 s) while it is open, from one daemon thread per run
+  (`failures._Progress`) that copies the run's figures under the run's lock,
+  takes no pipeline lock, stops when the run closes (also on an exception),
+  is flushed at once, and is dropped while another progress line is still
+  being sent (so a hung Sentry holds one thread); tests drive the interval
+  through `failures._progress_wait`. Every line goes through
+  `sentry.run_line` (`RUN_LINE_SENDER`, scrubbed, at most
+  `RUN_LINES_PER_DAY` = 3,000 start, finish and skip lines and the setting
+  `RUN_PROGRESS_LINES_PER_DAY` = 1,500 progress lines a day per process, so
+  progress never silences a finish line; a progress line is built under
+  `Run._lines_lock`, which `_close` takes, bounded by `LINES_WAIT_S`, to set
+  the outcome, so none follows the finish line) and `flush_run_lines`
+  (at most `RUN_FLUSH_S` = 2 s, inside the request: Cloud Run gives the
+  SDK's batching thread no CPU after the answer). A joined run sends none;
+  a busy skip sends one through `failures.skipped(source)`. The message and
+  attributes are built in `src/failures/run_lines.py`; a line that cannot be
+  built is printed and counted, never failing the run (`_emit`, on the
+  allowed-fallbacks list). The trigger comes from `main.RunTrigger`
+  (`X-Statbotics-Trigger` on the server's own calls, Cloud Scheduler's user
+  agent). Leading indicators (`run_lines.trends`) record the notes
+  `run-slow`, `memory-high`, `store-retrying`, `collection-backlog`, whose
+  log line is sent once while the note stands (`Run._trend`). `/info` shows
+  each source's `last_run`. `make runs` prints a day's finish lines per
+  source.
+- **API latency lines** ([the API latency lines design](../docs/superpowers/specs/2026-12-15-api-latency-lines-design.md),
+  `src/failures/api_lines.py`): the middleware `api_lines.ApiLatency` (the
+  outermost of `main.py`'s) times every request from when the HTTP protocol read
+  its bytes (`src/serving.py`: gunicorn runs `-k src.serving.Worker`, whose
+  protocol puts a `serving.Read` in the context variable `RECEIVED` and counts
+  the request in flight from then, through `serving.HOOK`, which `api_lines`
+  installs) to its answer's last byte. A **stall** is the loop's heartbeat
+  overdue by 0.1 s or more while the watchdog thread ran on time: the watchdog
+  reads every `WATCH_S` (0.1 s) and keeps its own heartbeat, and a step of
+  its own longer than `WATCH_S + WATCH_SLACK_S` (the process frozen between
+  requests, as Cloud Run freezes it, or starved) adds nothing
+  (`Watchdog.observe`, published as `Latency.observed`). So the first request
+  after an idle stretch or a cold start carries no wait. A request first seen
+  during a stall, or within `AFTER_STALL_S` after one, was read after a
+  stall: it carries the time since the loop was last seen running, at most
+  the time the watchdog saw it held, as `waited_s`, an upper bound, inside its
+  duration (`timed_from: stall`); summary lines carry `stalled_s`, `stalls`
+  (each stall booked to the interval it ended in), `read_after_stall`. A
+  call that holds the interpreter lock stops the watchdog too and is not
+  seen as a stall. Tests move the clocks in watchdog steps (`hold` in
+  `tests/test_api_lines.py`). It
+  counts each request into a fixed histogram per route family and state
+  (a run open in the process when it arrived, from `src/failures/open_runs.py`,
+  which `failures.run` writes). A request of `API_SLOW_S` (1 s) or more sends a
+  slow-request line (the pipeline's own requests excepted), at most
+  `API_LINES_PER_DAY` (5,000) a UTC day; every `API_SUMMARY_S` (300 s) the first
+  request to finish in a new interval hands the closed interval's summary lines
+  to the sender thread and waits for them at most `RUN_FLUSH_S`, after its
+  answer, without holding the loop; a clean shutdown sends the open interval.
+  The event loop beats every 0.5 s (`main.py`'s startup event); a watchdog thread
+  sends `stall-start` with the loop thread's stack when it has seen the loop held
+  for `API_STALL_S` (5 s) with requests in flight, and `stall-end` when it beats
+  again (one pair a minute, `API_STALLS_PER_DAY` = 100 a day). An interval whose
+  public API 90th percentile is over 5 s with at least 10 requests records the
+  note `api-slow` against the source `api` (`failures.record_note`, outside any
+  run; no schedule, never counted). Nothing on the request path reads a store,
+  a file or the network; lines go through `sentry.api_line` (`part: server`,
+  scrubbed, `API_LINE_SENDER`), and a line that cannot be built or sent is
+  printed and counted (`api_lines._safely`, on the allowed-fallbacks list). The
+  settings are tunables the roll sets from `ship.env`. `make api-latency` prints
+  the table from Sentry. Tests read the lines from the `api_lines` fixture and
+  set the clocks `api_lines._mono` and `_wall`; `tests/test_startup.py` runs the
+  Dockerfile's `CMD` with the real gunicorn and `src.serving.Worker` on the real
+  app (lines at a fake Sentry, SIGTERM, a client gone, a worker class that
+  cannot load). Caller-sent values on a slow line are cut in UTF-8 bytes
+  (`PATH_BYTES`, `CLIENT_BYTES`, `CF_WORKER_BYTES`) and the method is from
+  `METHODS`, so a line stays under `MAX_LINE_BYTES` (tested).
+- **What the run lines and the API latency lines share**: the SDK's log sender
+  (separate test hooks, `RUN_LINE_SENDER` and `API_LINE_SENDER`), the drop count
+  `sentry.DROPS` (under a lock: four threads count into it) and the flush
+  `flush_run_lines`. The SDK's flush holds its worker's lock for all of its wait,
+  so `flush_run_lines` lets one flush run at a time and counts the wait for it
+  toward the caller's `RUN_FLUSH_S`: against a hung Sentry no caller waits more
+  than 2 s, and each sender keeps a fixed number of threads (one progress line in
+  flight per process, one sender and one watchdog thread). The ceilings are
+  separate: `RUN_LINES_PER_DAY` (3,000) counts start, finish and skip lines only,
+  `RUN_PROGRESS_LINES_PER_DAY` (1,500) progress lines only; `API_LINES_PER_DAY`
+  (5,000) slow-request lines only; `API_STALLS_PER_DAY` (100) stall pairs only;
+  summary lines have no ceiling of their own, being at most one per route family
+  and state per `API_SUMMARY_S`.
+- **Adding a work figure to a source**: declare it in `FIGURES`
+  (`src/failures/figures.py`, a count or a gauge, with a line of help); add
+  it to the source's `SOURCE_FIGURES` when the source's finish line should
+  always carry it (0 when not counted); call `failures.count("name", n)` or
+  `failures.gauge("name", value)` with the literal name in the thread that
+  entered the run, never in a pool's worker (the run is per thread; outside
+  a run the call does nothing). A gauge of one season is set with
+  `season=` (`process_year`'s `full`, `events`, `matches`): a run of
+  another season ignores it, so the reprocess job's line carries its own
+  season's events and matches, not those of the current-season re-render it
+  chains inside its run. `tests/test_run_lines.py` fails on an
+  undeclared or non-literal name and on a declared name no code counts. The
+  store figures (`gcs_*`, `r2_*`) are counted by hooks on the two clients
+  (`figures.count_gcs` in `storage._bucket`, `figures.count_r2` in
+  `R2Mirror`), for every run open meanwhile. The names:
+
+  | Source | Figures |
+  |---|---|
+  | every source | `duration_s`, `limit_s`, `limit_share`, `outcome`, `failures`, `notes`, `failure_kinds`, `note_kinds`, `errors_sent`, `gcs_calls`, `gcs_faults`, `gcs_slowest_s`, `r2_calls`, `r2_retries`, `r2_slowest_s`, `rss_peak_mb`, `mem_limit_mb`, `mem_share`, `instance_age_s`, `cold`, `sentry_drops`, `run_lines_held`; `unread`, the process figures that could not be read (`run_lines.process_figures`: left out, named here and in the message, never failing the run) |
+  | `tick` | `probes`, `probes_changed`, `scheduled`, `idle`, `live_copied`, `live_deleted` |
+  | cycles | `full`, `events`, `matches`, `files_built`, `files_unchanged`, `files_written`, `bytes_written`, `index_entries`, `snapshot_bytes`, `health_checks`, `health_checks_failed`, `live_copied`, `live_deleted` |
+  | `job-blob-collection` | `objects_listed`, `objects_referenced`, `objects_in_grace`, `objects_stale`, `objects_deleted`, `backlog_left`, `bytes_freed`, `team_parts_deleted`, `evidence_deleted` |
+  | `job-tba-sweep` | `paths_checked`, `paths_changed`, `paths_unanswered`, `paths_gone` |
+  | `job-team-refresh` | `teams_read`, `teams_changed`, `files_written`, `bytes_written` |
+  | `job-icon-update` | `avatars_read`, `avatar_paths_failed`, `icon_files_written`, `icon_sheets_written`, `icon_sheets_deleted` |
+  | `job-reprocess` | `events`, `matches`, `files_built`, `files_written`, `bytes_written`, `health_checks`, `health_checks_failed` |
+  | TBA's answers, every source that asks | `tba_200`, `tba_304`, `tba_404`, `tba_429`, `tba_fault` |
+- **Tests** assert on `failures_seen` (every start, fail, note and clear),
+  `sentry_sent` (every event), `run_lines` (every run line) and `api_lines` (every
+  API latency line), fixtures in `tests/conftest.py`,
   which also makes the record's waits 0. Only `test_failures.py` and its
   neighbours read the stored objects.
 
@@ -609,9 +909,69 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   `invalid_time_zone` (a zone that is set and is not an IANA zone; an event
   with no zone uses the UTC date by design). A failing check logs
   `HEALTH FAIL invariant …` and records `health-check-failed` with the season
-  in its cycle's run; a check that raises fails the run. `make
+  in its cycle's run; a check that raises fails the run. A check may also
+  note events (`InvariantResult.noted`): `HEALTH NOTE invariant …` and the
+  note `health-check-noted` per event, never counted. `make
   health-check-live` (`scripts/check_health.py`) runs every check read-only
   over the live seasons' snapshots in production.
+- **Settled events** (owner decision Tue 2026-12-15, requirements F14). Once an
+  event is settled (`freshness.is_settled`: its unsettled window has ended), an
+  Ongoing event is Completed, whatever its playoffs; an event that played no
+  match keeps its status. `settle_events` in `src/data/tba.py` applies it at
+  the end of every `process_year` ingest, to the event and its team events, so
+  a partial cycle that passes an event over completes it too. Off-season
+  events need it: TBA may never get their playoffs (2026catstd and six others
+  had none; 2026kylou, 2026rsr and 2026wvrox have matches never filled in).
+  The checks follow it: `live_event_past_end_not_completed` fails for any
+  event still Ongoing once settled, and for an in-season one a day after its
+  end; `playoff_team_without_alliance` notes, not fails, a settled off-season
+  event whose playoff team no alliance can be found for.
+- **A robot TBA's alliance list does not name** that played a playoff match in
+  another's place (no `backup` at 2026isios and 2026sunshow) is on the alliance
+  of the side it played on (`apply_to_team_events`); a placeholder robot
+  (9970-9999) is on none.
+- **The season's order** (owner, Tue 2026-12-15; `src/data/match_order.py`,
+  tests in `tests/test_match_order.py`) is computed where it is needed and
+  never stored. `Match.time` stays TBA's scheduled time (or the reader's
+  stand-in where TBA has none) and is what the API and the files publish.
+  Within an event the schedule decides what it knows: qualification matches
+  by number, rounds in turn, a set's matches by number, and in the
+  8-alliance double elimination bracket the sets in set order; TBA's times
+  decide the rest (a round's sets in other formats: best of three, 2026azrl's
+  two-match series, 2026miwyo's 4-alliance bracket that played sf4 before
+  sf3). The matches whose times form the longest run that agrees with that
+  order, inside the event's frame (its dates widened by three days, inside its
+  season), keep them; every other match is placed just after the kept match
+  before it, so one wrong time moves only itself and no match leaves its
+  frame. TBA's `time` goes wrong in blocks (2025alhu's qm59-81, 2024micmp2's
+  playoffs a day early, 2019isde3's qualifications 12 hours late, 2006nh's
+  playoffs in 1900, which production rated before every 2006 match); the
+  match number does not. `actual_time` is not used; a replayed match is rated
+  in its slot. The ingest (`read_tba.get_event_matches`) is production's:
+  nothing writes a placed time into `Match.time` or publishes one
+  (`tests/test_match_time_unchanged.py`). By the owner's rule a question of
+  sequence uses the order and a question of clock time uses `Match.time`.
+  Sequence readers use the order (`season_order`, `in_event_order`,
+  `placement`; `in_event_order` takes the event as a required argument, so
+  its frame and bracket rule are the season order's, and a test checks it
+  against the season's order after a full and a partial cycle): the EPA replay, `agg.py` (pre-playoff EPA, a team year's
+  `team_matches`), `playoffs.py` (latest robots fielded, a substitute's
+  alliance), the checks, and the Records boards (`records_teams.
+  season_team_records`: a team's runs of wins and a run's `start`, so a
+  mistyped time neither breaks nor makes a streak; `records.match_boards`:
+  "ties go to the earlier match", the order computed over the season's
+  completed matches so the files and the server's filtered answer agree).
+  Clock readers use `Match.time`: the public API and its sort (`/v3/matches`,
+  `/v3/team_matches`), the page builders and the frontend's sorts (a team's
+  match list, `site/team.py`; an event's match list), upcoming matches and
+  "being played" (the Upcoming files, the filtered Upcoming answer),
+  `defer_missing_breakdown`. The health check `match_order` fails for a
+  match outside its frame, an event out of its schedule, or a team's
+  matches at an event rated after its matches at an event that comes after
+  it (`_comes_before`: one ends before the other starts, or in-season
+  divisions before their one-day finals); it notes each event whose times
+  were not all kept (`health-check-noted`, subject the event), with a
+  `MATCH ORDER <event> times_not_kept=<n>` log line.
 
 ## Gotchas met while shipping community round 1 (Fri 2026-12-11)
 

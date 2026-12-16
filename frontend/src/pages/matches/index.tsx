@@ -1,29 +1,36 @@
 "use client";
 
-import React, { useCallback, useContext, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 
 import { useRouter } from "next/router";
 
 import { validateFilters } from "../../components/filter";
+import { CURR_YEAR } from "../../constants";
 import SiteLayout from "../../layouts/siteLayout";
-import { AppContext } from "../../pagesContent/context";
+import { recordsRedirect } from "../../pagesContent/matches/recordsRedirect";
 import Tabs from "../../pagesContent/matches/tabs";
 import PageLayout from "../../pagesContent/shared/layout";
 
 const InnerPage = () => {
-  const { year, setYear } = useContext(AppContext);
-  const [error, setError] = useState(false);
-
   const router = useRouter();
-  const { year: queryYear, week, country, state, district } = router.query;
+  const { week, country, state, district } = router.query;
 
   useEffect(() => {
     document.title = "Matches - Statbotics";
   }, []);
 
+  // R4.8: the Noteworthy tab and a past season's Matches page open the Records page. The
+  // page decides from its own address (the hash never reaches a server) and replaces the
+  // history entry, so Back does not return here. Nothing is drawn until it has decided.
+  const [stays, setStays] = useState(false);
+  useEffect(() => {
+    const target = recordsRedirect(window.location, CURR_YEAR);
+    if (target === null) setStays(true);
+    else router.replace(target);
+  }, [router]);
+
   const getFilters = useCallback(() => {
     const filters = {
-      year: queryYear,
       week,
       country,
       state,
@@ -34,31 +41,18 @@ const InnerPage = () => {
       refresh: 0,
     };
 
-    return validateFilters(
-      filters,
-      ["year", "week", "country", "state", "district"],
-      [undefined, "", "", "", ""]
-    );
-  }, [queryYear, week, country, state, district]);
+    return validateFilters(filters, ["week", "country", "state", "district"], ["", "", "", ""]);
+  }, [week, country, state, district]);
 
   const [filters, setFilters] = useState(getFilters);
 
   useEffect(() => {
-    if (queryYear) {
-      const filterYear = parseInt(queryYear as string);
-      if (filterYear !== year) setYear(filterYear);
-    }
-
     setFilters(getFilters());
-  }, [queryYear, year, setYear, getFilters]);
-
-  useEffect(() => {
-    setError(false);
-  }, [year]);
+  }, [getFilters]);
 
   return (
-    <PageLayout title="Matches" year={year} setYear={setYear}>
-      <Tabs year={year} error={error} filters={filters} setFilters={setFilters} />
+    <PageLayout title="Matches">
+      {stays && <Tabs error={false} filters={filters} setFilters={setFilters} />}
     </PageLayout>
   );
 };

@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from src.constants import EPS
-from src.data.utils import objs_type
+from src.data.utils import objs_type, season_event_keys
 from src.db.models import Match
 from src.types.enums import MatchStatus, MatchWinner
 from src.utils.utils import r
@@ -133,7 +133,12 @@ def process_year(objs: objs_type) -> objs_type:
     # YEAR
     year = objs[0]
 
-    season_matches = [m for m in matches if m.status == MatchStatus.COMPLETED]
+    # The season's accuracy counts season events' matches only; an offseason
+    # event's accuracy stays with the event (EVENTS below).
+    season_events = season_event_keys(objs)
+    season_matches = [
+        m for m in matches if m.status == MatchStatus.COMPLETED and m.event in season_events
+    ]
     champs_matches = [m for m in season_matches if m.week == 8]
     season_qual_matches = [m for m in season_matches if not m.elim]
     champs_qual_matches = [m for m in champs_matches if not m.elim]

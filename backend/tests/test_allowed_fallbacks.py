@@ -47,7 +47,7 @@ RIG_PREFIX = "docs/superpowers/rig/"
 
 # Each status's count among this guard's entries. The coordinator sets these at
 # each merge from the units' reported counts; a unit never edits them.
-PINNED = {"kept": 19, "baseline": 16, "unfixed": 0}
+PINNED = {"kept": 24, "baseline": 16, "unfixed": 0}
 
 # Round 2's end state: no baseline entry left under these paths (details,
 # "The fallback guards: counts, shapes and rounds").
@@ -67,8 +67,9 @@ FIELDS = {
     "unfixed": {"status", "file", "function", "snippet", "kind", "item", "decided_in"},
 }
 # An `unfixed` entry is one of M27's three sites (the shape above) or a site awaiting
-# the owner's decision: behaviour unchanged, named with what fails and what is lost, and
-# `awaiting` names its section in the undecided degradations.
+# the owner's decision (none since Tue 2026-12-15, when the owner kept the nine page sites):
+# behaviour unchanged, named with what fails and what is lost, and `awaiting` names its
+# section in the undecided degradations.
 AWAITING = "docs/superpowers/plans/2026-12-15-no-fallbacks/undecided-degradations.md"
 UNFIXED_AWAITING = {"status", "file", "function", "snippet", "kind", "awaiting", "condition"}
 

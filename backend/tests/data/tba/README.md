@@ -21,6 +21,36 @@ Fetched Thu 2026-12-10 23:48 PT (Fri 07:48 UTC): `event/2022cmptx`, `event/2019c
 `event/2015casj` (event objects; 2019casj has `playoff_type` null), and
 `event/2026isios/matches` (full matches with score breakdowns, for item 15's records).
 
+## Fetched Tue 2026-12-15 07:33 PT (15:33 UTC)
+
+Off-season events of 2026 that failed health checks in production, long after each ended
+(requirements F14, `tests/test_settled_events.py`).
+
+| Path | Why |
+|---|---|
+| `event/{key}/matches/simple` for 2026catstd, 2026gasuw, 2026pacra, 2026paphi1, 2026txdri1, 2026txman1, 2026wieau | Qualification matches only: TBA never got the playoffs |
+| `event/{key}/matches/simple` for 2026kylou, 2026rsr, 2026wvrox | Matches TBA never filled in (2026kylou's sf8m1 scored -1) |
+| `event/2026aroz/matches/simple`, `…/alliances` | Placeholder robot 9999 playing as the third robot of three alliances of two |
+| `event/2026nydix/matches/simple`, `…/alliances` | A list of seven alliances; the eighth, placeholders 9990 to 9992, played |
+| `event/2026sunshow/matches/simple`, `…/alliances` | Robots 4186 and 10339 played in others' places; the list names no `backup` |
+| `event/2026miwyo/matches/simple` | Finals with `time` null |
+
+## Fetched Tue 2026-12-15 19:50 PT (Wed 12-16 03:50 UTC)
+
+The Rocket City Regional of 2025, which failed `epa_pre_elim_mismatch` in production
+([`tests/test_match_order.py`](../../test_match_order.py)).
+
+| Path | Why |
+|---|---|
+| `events/2025` | Only `2025alhu`'s entry, from `GET /event/2025alhu` (not the season's list) |
+| `event/2025alhu/matches` | Qualification matches 59 to 81 keep scheduled Saturday times among the playoff matches, though their `actual_time` is Friday evening. Trimmed: qualification matches 55 onwards and every playoff match, without `videos` |
+| `event/2024micmp2/matches` | The simple form (`/matches/simple`): the playoff matches carry Friday times, a day before they were played |
+| `event/2019isde3/matches` | The simple form: qualification matches 33 to 57 timed twelve hours late |
+| `event/2006nh/matches` | The simple form: every playoff match timed 1900-01-01 |
+| `event/2024lake/matches` | The simple form: qm13 replayed two hours after its slot; one record, the slot's `time`, the replay's result |
+| `event/2024new/matches`, `event/2024cmptx/matches` | The simple form: the Newton division and Einstein, three teams in both (one wrong time must not move the division after Einstein) |
+| `event/2026azrl/matches` | The simple form: an off-season double elimination played as two-match series, round by round |
+
 ## Recorded during the event: `recordings/2026isios/`
 
 Copied from the spec's evidence folder

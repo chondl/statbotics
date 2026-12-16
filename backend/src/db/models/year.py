@@ -1,8 +1,8 @@
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 import numpy as np
-from sqlalchemy import Float, Integer
-from sqlalchemy.orm import mapped_column
+from sqlalchemy import JSON, Float, Integer
+from sqlalchemy.orm import Mapped, mapped_column
 
 from src.breakdown import key_to_name
 from src.db.main import Base
@@ -158,6 +158,14 @@ class YearORM(Base, ModelORM):
     epa_champs_rp_3_error: MOF = mapped_column(Float, nullable=True, default=None)
     epa_champs_rp_3_acc: MOF = mapped_column(Float, nullable=True, default=None)
 
+    """DERIVED BREAKDOWN PERCENTILES"""
+    # {derived name: {"p99", "p90", "p75", "p25"}} for the season's
+    # derived_breakdown columns (src/breakdown.py), over the season teams, as
+    # every season figure (src/data/epa/agg.py); None for a season with none.
+    derived_percentiles: Mapped[Optional[Dict[str, Dict[str, Optional[float]]]]] = mapped_column(
+        JSON, nullable=True, default=None
+    )
+
 
 _Year = generate_attr_class("Year", YearORM)
 
@@ -274,6 +282,10 @@ class Year(_Year, Model):
                         "p75": getattr(self, f"{key}_epa_75p"),
                         "p25": getattr(self, f"{key}_epa_25p"),
                     }
+            # Written by every cycle since leftover 5.1; a season's Parquet
+            # written before it has none until the season is processed again.
+            if self.derived_percentiles is not None:
+                clean["percentiles"].update(self.derived_percentiles)
 
             rp_1_name = key_to_name[self.year]["rp_1"]
             rp_2_name = key_to_name[self.year]["rp_2"]

@@ -84,6 +84,27 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
   DEPLOY.md §2 as todos and complete each item, recording evidence, before
   calling a deploy finished.
 
+### Checking that the mirror runs well
+
+When asked whether the system is running smoothly, read, from
+`docs/superpowers/rig/deploy`: the failure check (`make failure-check`) and
+`/info` (`make info`); Sentry's recent issues (`make sentry-recent MIN=1440`);
+the run lines (`make runs`, `make sentry-recent-logs MIN=1440`); the API
+latency lines (`make api-latency`: the API's latency table, slow-request and
+loop-stall lines); and the leading-indicator notes `run-slow`, `memory-high`,
+`store-retrying` and `collection-backlog` (in `/info`'s failure record and in
+the run lines) and `api-slow` (in `/info`'s failure record, source `api`). Read too the
+data note `health-check-noted` (an event a health check names, such as one
+some of whose TBA match times the season's order did not keep: the check
+`match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
+the count) and any `health-check-failed`, whose `HEALTH FAIL` line names the
+check (`match_order` among them). For
+each note that stands, find its cause and fix it, or propose the change needed
+before it becomes a failure. By the owner's decision the notes send no mail,
+so this check is how they are heard. A test (`backend/tests/test_documents.py`)
+keeps this paragraph naming the five leading-indicator notes, the data note,
+the check `match_order` and the commands.
+
 ## Tenet: pages read only static files
 
 Set by the owner on Thu 2026-12-10 (community round 1, item 16); every design
@@ -96,8 +117,9 @@ starts from it.
   to it.** A missing file is a defect: the page shows its status line and a
   test or the ship check fails.
 - **No Cloudflare Worker runs on a request a page makes.**
-- **The only exceptions are the filtered Noteworthy tab and the filtered
-  Upcoming Matches tab**, which call the mirror's server as before. They are a
+- **The only exceptions are the filtered match boards of the Records page and
+  the filtered Upcoming list of the Matches page**, which call the mirror's
+  server as before. They are a
   list of two in `frontend/src/api/serverExceptions.ts`, and a frontend test
   (`frontend/tests/guards.test.mjs`) keeps the list from growing.
 - The public API is not a page and is outside the rule; it stays on the
@@ -176,11 +198,13 @@ review lens's to find.
 Each entry of the list is one line: `kept` (a designed degradation, with its condition,
 where it stays visible, its test and the design section that decided it), `baseline` (not
 yet classified; none is left after the one-address ship) or `unfixed` (M27's three
-frontend sites, plus sites awaiting the owner's decision, each named with its `condition`
-(what fails and what the visitor loses) and with `awaiting`, the link to its section of the
-undecided degradations, which the guard checks; their behaviour stays as it is until the owner
-decides, see
-[the undecided degradations](docs/superpowers/plans/2026-12-15-no-fallbacks/undecided-degradations.md)).
+frontend sites). A flagged site awaiting the owner's decision is `unfixed` too, named with
+its `condition` (what fails and what the visitor loses) and with `awaiting`, the link to its
+section of
+[the undecided degradations](docs/superpowers/plans/2026-12-15-no-fallbacks/undecided-degradations.md),
+which the guard checks; its behaviour stays as it is until the owner decides. None is
+awaiting since the owner kept the nine page sites on Tue 2026-12-15; the sites left
+undecided are ones the guards do not flag.
 A change that adds, removes or moves a flagged site updates its entries
 (a moved line changes its `snippet`, a renamed function its `function`) and the guard's
 `PINNED` counts. In a build of several units each unit edits only the entries of files it

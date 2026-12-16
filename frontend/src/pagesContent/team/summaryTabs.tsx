@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react";
 
 import { Fetched } from "../../api/core/fetched";
 import { getTeam } from "../../api/team";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { APITeam } from "../../types/api";
 import TabsSection from "../shared/tabs";
@@ -50,7 +51,13 @@ const SummaryTabs = ({ team }: { team: number }) => {
   const tabs = [{ title: "Overview", content: MemoizedSummaryOverviewSection }];
 
   if (error && failed) {
-    return <DataStatus result={failed.result} />;
+    // A not_found answer draws nothing more: the tab as it is is the content.
+    return (
+      <>
+        {failed.result.status === "not_found" && <ContentDrawn />}
+        <DataStatus result={failed.result} />
+      </>
+    );
   }
 
   return (

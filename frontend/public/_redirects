@@ -3,3 +3,4 @@
 /team/:team           /_shell/team            200
 /event/:event_id      /_shell/event           200
 /match/:match_id      /_shell/match           200
+/records/:board       /_shell/records-board   200

@@ -50,12 +50,14 @@ def test_the_two_filtered_routes_answer(monkeypatch):
         asked["upcoming"] = kwargs
         return [(_Match("2027casf_qm1"), "Silicon Valley")]
 
-    def noteworthy(**kwargs):
-        asked["noteworthy"] = kwargs
-        return {"high_score": [_Match("2027casf_qm2")]}
+    def noteworthy(year, scope, matches, events, whole):
+        asked["noteworthy"] = {"year": year, "scope": scope}
+        return {"high_score": [{"key": "2027casf_qm2"}]}
 
     monkeypatch.setattr(site_match, "get_upcoming_matches", upcoming)
-    monkeypatch.setattr(site_match, "get_noteworthy_matches", noteworthy)
+    monkeypatch.setattr(site_match, "get_events", lambda year: [])
+    monkeypatch.setattr(site_match, "get_completed_matches", lambda year, fields: [])
+    monkeypatch.setattr(site_match, "filtered_answer", noteworthy)
     client = TestClient(main.app)
 
     res = client.get("/v3/site/upcoming_matches?country=USA&elim=qual&limit=5")
@@ -69,5 +71,5 @@ def test_the_two_filtered_routes_answer(monkeypatch):
     assert res.status_code == 200
     assert res.json() == {"high_score": [{"key": "2027casf_qm2"}]}
     assert asked["noteworthy"]["year"] == 2027
-    assert asked["noteworthy"]["district"] == "fim"
-    assert asked["noteworthy"]["week"] == 3
+    assert asked["noteworthy"]["scope"].district == "fim"
+    assert asked["noteworthy"]["scope"].week == 3

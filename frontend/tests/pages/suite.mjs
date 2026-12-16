@@ -15,8 +15,11 @@ import { makeFixtures } from "./makeFixtures.mjs";
 export const OUT_DIR = fileURLToPath(new URL("../../out", import.meta.url));
 const PROBE = readFileSync(new URL("./pageProbe.js", import.meta.url), "utf8");
 const DRAWN_LIMIT_MS = 20000;
-const QUIET_MS = 300;
-const SETTLE_LIMIT_MS = 5000;
+// waitQuiet: idle moments per round, the pause between rounds (not a pass criterion), and
+// its bound (it returns at the bound; a later assertion then names what is missing).
+const IDLE_DEPTH = 3;
+const ROUND_MS = 50;
+const SETTLE_LIMIT_MS = 20000;
 
 // Objects the request lists leave out: icon sheets, sheet indexes and data-URI icon files
 // (their own tests are in firstLoad.test.mjs).
@@ -68,14 +71,21 @@ async function start() {
 // A phone: a narrow touch screen.
 export const PHONE = { viewport: { width: 390, height: 800 }, hasTouch: true, isMobile: true };
 
+// The tab's mark that its visit had its idle set (src/api/idleSet.ts).
+const IDLE_SET_KEY = "statbotics.idleSet.v1";
+
 // A new browser context (an empty store, an empty HTTP cache) with one page. Requests to any
 // address other than the two fakes cannot leave the container (no name resolves) and are
-// recorded in `outside`. `context`: options of the browser context (PHONE).
-async function openPage({ data, site, browser }, { context: contextOptions } = {}) {
+// recorded in `outside`. `context`: options of the browser context (PHONE). `idleSet`: the
+// visit has its idle set still to come; by default it is a visit whose idle set already ran,
+// so a test's request lists hold the page's own reads (the idle set's own page test is
+// idleSet.test.mjs).
+async function openPage({ data, site, browser }, { context: contextOptions, idleSet = false } = {}) {
   const context = await browser.newContext({
     viewport: { width: 1280, height: 900 },
     ...contextOptions,
   });
+  if (!idleSet) await context.addInitScript((key) => sessionStorage.setItem(key, "true"), IDLE_SET_KEY);
   const outside = [];
   let pageRequests = [];
   let drawnAt = null;
@@ -174,17 +184,27 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
     }
   }
 
-  // Waits until the page has had an idle moment and the data address has had no request
-  // for QUIET_MS: the background checks of settled copies run then.
+  // Waits until the page's own work is over: after IDLE_DEPTH idle moments, each asked for
+  // inside the one before (the background check of a settled copy starts at the second
+  // idle moment after its read), the page has no fetch unsettled and started none since
+  // the previous round, and the data address has none in flight. It follows the page's
+  // order of work, not a stretch of real time without requests, which a loaded machine
+  // can leave between a draw and the check that follows it.
   async function waitQuiet() {
     const end = Date.now() + SETTLE_LIMIT_MS;
+    let last = -1;
     while (Date.now() < end) {
-      await page.evaluate(
-        () =>
-          new Promise((r) => (window.requestIdleCallback ? requestIdleCallback(() => r()) : r()))
+      const s = await page.evaluate(
+        (depth) =>
+          new Promise((r) => {
+            const idle = (n) => requestIdleCallback(() => (n > 1 ? idle(n - 1) : r()));
+            idle(depth);
+          }).then(() => ({ open: window.__ps.fetchesOpen, total: window.__ps.fetches })),
+        IDLE_DEPTH
       );
-      await new Promise((r) => setTimeout(r, QUIET_MS));
-      if (data.quiet(QUIET_MS)) return;
+      if (s.open === 0 && s.total === last && data.quiet(0)) return;
+      last = s.open === 0 ? s.total : -1;
+      await new Promise((r) => setTimeout(r, ROUND_MS));
     }
   }
 
@@ -196,8 +216,10 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
     const afterList = [];
     const sentBefore = pageRequests.slice(0, drawnAt ?? pageRequests.length);
     for (const e of data.since(dataMark)) {
-      const i = sentBefore.indexOf(e.path);
-      const item = { path: e.path.replace(/\.bin$/, ""), status: e.status };
+      const i = sentBefore.indexOf(e.path + (e.search ?? ""));
+      // A query string is listed by its name alone (`manifest?fresh`): its value is a time.
+      const query = e.search ? e.search.replace(/=[^&]*/g, "") : "";
+      const item = { path: e.path.replace(/\.bin$/, "") + query, status: e.status };
       if (i >= 0) {
         sentBefore.splice(i, 1);
         before.push(item);
@@ -216,6 +238,12 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
 
   const probe = () => page.evaluate(() => window.__ps);
 
+  // The page's clock `ms` from now. The clock runs from each time it is set, so the page
+  // read its files some time after the clock time a load was given, more on a slow
+  // machine: "after the minute" is measured from the page's clock now, never from the
+  // clock time given to the earlier load, or a copy read late is still inside its minute.
+  const later = async (ms) => (await page.evaluate(() => Date.now())) + ms;
+
   return {
     context,
     page,
@@ -226,6 +254,7 @@ async function openPage({ data, site, browser }, { context: contextOptions } = {
     setClock,
     waitQuiet,
     probe,
+    later,
     // Every test closes its page in a finally: whatever it held or set to fail at the fake
     // data address is undone then, so a failing test leaves nothing for the next one.
     close: async () => {

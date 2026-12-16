@@ -73,6 +73,27 @@ def test_manifest_round_trips_chain_pending():
     assert json.loads(Manifest().to_json())["chain_pending"] is False
 
 
+def test_trailing_windows_cross_the_roll_both_ways():
+    """Leftover 5.2's index hint during a roll. A manifest the previous
+    release wrote has no key: it reads as no trailing event named, which is
+    what that release published (its pages read no previous-season event),
+    until the new trailing publish writes the key (it writes whenever the
+    windows differ from the manifest's). The previous release reads a manifest
+    with the key as an unknown field, carried through ``extra`` untouched."""
+    m = Manifest(trailing_windows={"2026isios": [1, 2]})
+    assert json.loads(m.to_json())["trailing_windows"] == {"2026isios": [1, 2]}
+    assert Manifest.from_json(m.to_json()) == m
+    old = Manifest.from_json('{"schema": 1, "cycle": "", "hist_epoch": 2, "blobs": {}}')
+    assert old.trailing_windows == {}
+    # As the previous release parses it: the key is not among its fields.
+    import src.google.publish as publish
+
+    known = publish._KNOWN_FIELDS - {"trailing_windows"}
+    data = json.loads(m.to_json())
+    previous = {k: v for k, v in data.items() if k not in known}
+    assert previous == {"trailing_windows": {"2026isios": [1, 2]}}
+
+
 def test_effective_epoch_max_rule():
     m = Manifest(hist_epoch=2, hist_epochs={"2026": 3, "2024": 1})
     assert effective_hist_epoch(m, 2026) == 3
@@ -249,7 +270,7 @@ def test_gc_refuses_without_manifest(bucket):
 
     bucket.put("v2/old.abc", b"x")
     with failures.run("job-blob-collection", long=True) as run:
-        assert storage.gc_versioned_blobs(grace_hours=0)["status"] == "refused"
+        assert storage.gc_versioned_blobs()["status"] == "refused"
     assert run.failed
     assert "v2/old.abc" in bucket.objects
 
@@ -266,7 +287,7 @@ def test_gc_refuses_on_read_error(bucket):
     bucket.before_download.append(boom)
     with pytest.raises(storage.ManifestReadError):
         with failures.run("job-blob-collection", long=True):
-            storage.gc_versioned_blobs(grace_hours=0)
+            storage.gc_versioned_blobs()
     assert ("job-blob-collection", "fail", "read-failed", "manifest") in failures.OBSERVED
     assert "v2/old.abc" in bucket.objects
 

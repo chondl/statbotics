@@ -6,6 +6,7 @@ import Link from "next/link";
 
 import { Fetched } from "../../api/core/fetched";
 import { getHomeListing, getHomeLive, visitorPlace } from "../../api/home";
+import ContentDrawn from "../../components/ContentDrawn";
 import DataStatus from "../../components/DataStatus";
 import { HelpOverride } from "../../components/Help/helpContext";
 import StoredCopyNotice from "../../components/StoredCopyNotice";
@@ -187,6 +188,7 @@ export default function HomeMain() {
         <Intro />
         {(title || L) && <HeadLine title={title} updated={updated} />}
         <StoredCopyNotice />
+        {body !== null && <ContentDrawn />}
         <Contain resetKey={dataKey}>{body}</Contain>
       </div>
     </HelpOverride.Provider>

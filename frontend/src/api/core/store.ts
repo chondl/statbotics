@@ -14,6 +14,8 @@ import { addressFor } from "./paths.ts";
 import { isFixedPath } from "./resolve.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { HINT_PREFIX } from "../earlyReads.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { yearFromPath } from "../yearFromPath.ts";
 
 export const STORE_VERSION = "v7";
 const OLD_PREFIX = "v6_";
@@ -24,16 +26,17 @@ export const LACKS_WINDOWS = "lacks-windows";
 export type Windows = UnsettledWindow[] | null | typeof LACKS_WINDOWS;
 
 // Where a file's unsettled windows come from (contract 2.3): the file holds them, or the
-// caller supplies them (null: fresh; [] : settled).
+// caller supplies them (null: fresh; [] : settled), or the file is a season file.
 export type Freshness<T> =
   | { kind: "own"; windows: (data: T) => Windows }
-  | { kind: "given"; windows: UnsettledWindow[] | null };
+  | { kind: "given"; windows: UnsettledWindow[] | null }
+  | { kind: "season" };
 
 // A settled file: no windows (contract 2.3, "every other file").
 export const SETTLED: { kind: "given"; windows: UnsettledWindow[] } = { kind: "given", windows: [] };
 
-// The windows a file holds in its `unsettled` field. The current season's season-wide
-// files always carry it; without it the file lacks its windows.
+// The windows a file holds in its `unsettled` field. A live season's season files, its
+// season parts and the home files always carry it; without it the file lacks its windows.
 export function ownWindows(data: unknown): UnsettledWindow[] | typeof LACKS_WINDOWS {
   const windows = (data as { unsettled?: UnsettledWindow[] | null } | null)?.unsettled;
   return Array.isArray(windows) ? windows : LACKS_WINDOWS;
@@ -41,6 +44,15 @@ export function ownWindows(data: unknown): UnsettledWindow[] | typeof LACKS_WIND
 
 // A file whose `unsettled` field gives its windows.
 export const OWN_WINDOWS = { kind: "own" as const, windows: ownWindows };
+
+// A season file, in every season: the season list `team_years/{year}`, its top-100 file,
+// a team's season `team/{n}/{year}` and Noteworthy `noteworthy_matches/{year}`. While its
+// season is live (the current season, or the index's trailing_year) the backend writes its
+// windows into it (F6.3) and one without them is missing data. A past season's file
+// carries none: read when the index names its season past, it is recorded settled
+// (`unsettled: []`, `recordPast`), so a stored copy without windows is one this rule
+// never kept and is read again.
+export const SEASON_FILE: { kind: "season" } = { kind: "season" };
 
 // An event file's own window; a missing or malformed date is fresh.
 export const eventFreshness: Freshness<{ event: { start_date?: string; end_date?: string } }> = {
@@ -61,14 +73,18 @@ export const seasonEventsFreshness: Freshness<{
   windows: (data) => (Array.isArray(data?.events) ? seasonWindows(data.events) : LACKS_WINDOWS),
 };
 
-// Live lists whose files hold no windows (Upcoming Matches, and Noteworthy of the current
-// season): fresh, since no file the page holds says when the season's events are settled.
-export const LIVE_LIST: { kind: "given"; windows: null } = { kind: "given", windows: null };
+// The home listing: its own windows, and its `weeks`, which the writer gives it all season
+// (leftover 5.4). A listing without them was written before they existed (a copy stored
+// by an earlier build, still current by its windows) and is missing data, as a season's
+// event list without its `events` is: never drawn or kept, read again.
+export const homeListingFreshness: Freshness<{ weeks?: unknown; unsettled?: UnsettledWindow[] | null }> = {
+  kind: "own",
+  windows: (data) => (Array.isArray(data?.weeks) ? ownWindows(data) : LACKS_WINDOWS),
+};
 
-// Noteworthy of a season: a live list for the current season, settled for every other.
-export function noteworthyFreshness(year: number, currYear: number): Freshness<unknown> {
-  return year === currYear ? LIVE_LIST : SETTLED;
-}
+// A live list whose files hold no windows (Upcoming Matches): fresh, since no file the
+// page holds says when the season's events are settled.
+export const LIVE_LIST: { kind: "given"; windows: null } = { kind: "given", windows: null };
 
 // The record kept in the store at `v7_${path}`. `address`: the URL the data was read from
 // through the index (a versioned or epoch key, so it names the content); absent or null
@@ -103,15 +119,37 @@ export type StoreDeps = {
   currYear: number;
   // Runs fn after the page's next idle moment.
   idle: (fn: () => void) => void;
+  // Runs fn after ms (the store wait, STORE_WAIT_MS).
+  timer: (fn: () => void, ms: number) => void;
+  // A read of the store that did not answer within STORE_WAIT_MS: the page collector
+  // reports it (reportStoreSilent).
+  storeSilent: (s: StoreSilent) => void;
+  // An error a read threw, which the read turns into its missing result: the page
+  // collector reports it (reportCaughtError).
+  readThrew: (e: unknown) => void;
   log?: (...args: unknown[]) => void;
 };
+
+// How long a read waits for the browser's store (IndexedDB) to answer. A store that has not
+// answered by then is one that cannot be read (F15.3): the read goes on as with an empty
+// store. Without the bound, a store that never answered (another tab of the site holding a
+// write on it, a store slow to open) left the read pending with no request sent: the page
+// showed neither its data nor its status line (the blank second load, Tue 12-15 18:20 PT).
+// A store answers in milliseconds; the bound leaves the page drawn well inside the page
+// collector's own bound (CONTENT_DRAWN_LIMIT_MS, 10 s).
+export const STORE_WAIT_MS = 2_000;
+
+export type StoreSilent = { path: string; waitedMs: number };
+
+const SILENT = Symbol("store-silent");
 
 type Answer = { result: Fetched<unknown>; fetchedAt: number };
 // intent: started by an intent read.
 type MemoEntry = { promise: Promise<Answer>; done: Answer | null; intent: boolean };
 
 export function windowsOf<T>(freshness: Freshness<T>, data: T): Windows {
-  return freshness.kind === "given" ? freshness.windows : freshness.windows(data);
+  if (freshness.kind === "given") return freshness.windows;
+  return freshness.kind === "season" ? ownWindows(data) : freshness.windows(data);
 }
 
 // The windows of a copy that has them (it was checked when read).
@@ -194,9 +232,22 @@ export function makeStore(deps: StoreDeps) {
 
   const storeKey = (path: string) => `${STORE_VERSION}_${path}`;
 
+  // The store's answer, or SILENT when it has not answered within STORE_WAIT_MS.
+  function storeAnswer(key: string): Promise<unknown> {
+    const silent = new Promise<typeof SILENT>((resolve) => deps.timer(() => resolve(SILENT), STORE_WAIT_MS));
+    return Promise.race([deps.store.get(key), silent]);
+  }
+
+  // Every read of the store ends: with the record, or with none when the store cannot be
+  // read, which includes a store that does not answer within STORE_WAIT_MS (reported).
   async function getRecord<T>(path: string): Promise<StoreRecord<T> | null> {
     try {
-      const rec = (await deps.store.get(storeKey(path))) as StoreRecord<T> | undefined;
+      const rec = (await storeAnswer(storeKey(path))) as StoreRecord<T> | typeof SILENT | undefined;
+      if (rec === SILENT) {
+        log(`The browser's store did not answer within ${STORE_WAIT_MS} ms: ${path}`);
+        deps.storeSilent({ path, waitedMs: STORE_WAIT_MS });
+        return null;
+      }
       if (!rec || typeof rec !== "object" || !("data" in rec)) return null;
       return rec;
     } catch (e) {
@@ -266,6 +317,19 @@ export function makeStore(deps: StoreDeps) {
     }
   }
 
+  // A season file that answered without windows (SEASON_FILE): when the index names its
+  // season past (neither the current season nor its trailing_year), it is recorded
+  // settled. While its season is live, or when the index cannot be read to say, it stays
+  // without them: missing data.
+  async function recordPast<T>(path: string, freshness: Freshness<T>, data: T): Promise<T> {
+    if (freshness.kind !== "season" || ownWindows(data) !== LACKS_WINDOWS) return data;
+    const year = yearFromPath(path);
+    if (year === null || year === deps.currYear) return data;
+    const index = await deps.reader.manifest();
+    if (!index || index.trailing_year === year) return data;
+    return { ...data, unsettled: [] };
+  }
+
   // The background check of a settled copy: at most once per minute per file; it writes
   // the store and the hint, never the memo. It waits for two idle moments: the first can
   // come between the answer and the page drawing it, and the check must not compete with
@@ -288,9 +352,11 @@ export function makeStore(deps: StoreDeps) {
         }
       }
       const { result, address } = await network<T>(path, false);
-      if (result.status !== "ok" || windowsOf(freshness, result.data) === LACKS_WINDOWS) return;
+      if (result.status !== "ok") return;
+      const data = await recordPast(path, freshness, result.data);
+      if (windowsOf(freshness, data) === LACKS_WINDOWS) return;
       const at = deps.now();
-      keep(path, { data: result.data, fetchedAt: at, checkedAt: at, address }, freshness);
+      keep(path, { data, fetchedAt: at, checkedAt: at, address }, freshness);
     };
     deps.idle(() => deps.idle(check));
   }
@@ -314,9 +380,13 @@ export function makeStore(deps: StoreDeps) {
       }
     }
     const read = await network<T>(path, heldFresh);
-    const lacking = read.result.status === "ok" && windowsOf(freshness, read.result.data) === LACKS_WINDOWS;
+    const answer: Fetched<T> =
+      read.result.status === "ok"
+        ? { status: "ok", data: await recordPast(path, freshness, read.result.data) }
+        : read.result;
+    const lacking = answer.status === "ok" && windowsOf(freshness, answer.data) === LACKS_WINDOWS;
     // The file answered 200 without its windows: the status line reports that answer.
-    const result: Fetched<T> = lacking ? { status: "missing", path, httpStatus: 200 } : read.result;
+    const result: Fetched<T> = lacking ? { status: "missing", path, httpStatus: 200 } : answer;
     if (result.status === "ok") {
       learn(path, result.data);
       keep(path, { data: result.data, fetchedAt: t, checkedAt: t, address: read.address }, freshness);
@@ -364,7 +434,14 @@ export function makeStore(deps: StoreDeps) {
       }
       return hit.promise.then((a) => a.result as Fetched<T>);
     }
-    const entry: MemoEntry = { promise: load(path, freshness), done: null, intent: !!opts?.intent };
+    // A read that throws ends as a failed read does: missing, so the page shows its status
+    // line (which reports it), and the error itself is reported (readThrew, the collector's
+    // caught error). Left to reject, it left the page on "Loading" with neither.
+    const read = load(path, freshness).catch((e): Answer => {
+      deps.readThrew(e);
+      return { result: { status: "missing", path }, fetchedAt: deps.now() };
+    });
+    const entry: MemoEntry = { promise: read, done: null, intent: !!opts?.intent };
     memo.set(path, entry);
     entry.promise.then(
       (a) => {
@@ -387,6 +464,25 @@ export function makeStore(deps: StoreDeps) {
     return deps.reader.prefetch(path).catch(() => undefined);
   }
 
+  // Whether the page holds the file as current: a memo entry it would use (or one in
+  // flight), or a stored copy it would draw at once with no request.
+  async function holdsCurrent<T>(path: string, freshness: Freshness<T>): Promise<boolean> {
+    const hit = memo.get(path);
+    if (hit && memoValid(hit, freshness)) return true;
+    const rec = await getRecord<T>(path);
+    if (!rec || windowsOf(freshness, rec.data) === LACKS_WINDOWS) return false;
+    const t = deps.now();
+    return t < currentUntil(heldWindows(freshness, rec.data), rec.checkedAt, t);
+  }
+
+  // A head start (the idle set): the file's bytes into the browser's cache by the byte-only
+  // path, unless the page holds it as current. Nothing is parsed or stored: the page that
+  // needs the file reads it by readFreshOrSettled with its own freshness.
+  async function headStart<T>(path: string, freshness: Freshness<T>): Promise<void> {
+    if (await holdsCurrent(path, freshness)) return;
+    return prefetchFile(path);
+  }
+
   // Writes the hint of a file the page already holds in memory again, judged by windows
   // the page has learned since it read the file (team/{n} by its season part, which can
   // arrive after it). The record is not touched.
@@ -406,7 +502,7 @@ export function makeStore(deps: StoreDeps) {
     return (await network<T>(path, null)).result;
   }
 
-  return { readFreshOrSettled, peekStored, prefetchFile, rehint, readNow };
+  return { readFreshOrSettled, peekStored, prefetchFile, headStart, rehint, readNow };
 }
 
 export type Store = ReturnType<typeof makeStore>;

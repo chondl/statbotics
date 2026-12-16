@@ -84,13 +84,24 @@ class R2Api:
 
     # ------------------------------------------------------------------ objects
     def get(self, key):
-        """The object's bytes, or None when it does not exist."""
+        """The object's bytes, or None when it does not exist.
+
+        Only a 404 with error code 10007 (testdata/r2/object-absent.json) means the object does
+        not exist; any other 404, such as an absent bucket (code 10006), raises R2Error with
+        Cloudflare's errors, and every other refusal raises its HTTPError."""
         try:
             return self.call("GET", self._object_url(key))[2]
         except urllib.error.HTTPError as e:
-            if e.code == 404:
+            if e.code != 404:
+                raise
+            body = e.read()
+            try:
+                errors = json.loads(body).get("errors") or []
+            except ValueError:
+                raise R2Error(f"get {key}: Cloudflare answered 404 with {body[:200]!r}") from None
+            if [x.get("code") for x in errors] == [ABSENT_KEY]:
                 return None
-            raise
+            raise R2Error(f"get {key}: Cloudflare answered 404 with {errors}") from None
 
     def put(self, key, data, content_type="application/json"):
         self._result(self.call("PUT", self._object_url(key), data, content_type)[2], f"put {key}")

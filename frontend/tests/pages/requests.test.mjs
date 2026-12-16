@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 
+import { CONTENT_DRAWN_LIMIT_MS } from "../../src/api/core/contentDrawn.ts";
 import { GONE_TEAM, MARK, T0, T_BEFORE, T_CLOSED } from "./makeFixtures.mjs";
 import {
   DATA_ORIGIN,
@@ -182,7 +183,7 @@ for (const sc of scenarios()) {
         );
       assert.deepEqual(inside.dropped, [], `${sc.id} inside the minute: early reads not taken`);
 
-      const warm = await pg.load(sc.path, { clock: t + 61_000, how: "reload" });
+      const warm = await pg.load(sc.path, { clock: await pg.later(61_000), how: "reload" });
       assert.deepEqual(
         listed(warm.before),
         [...sc.warm].sort(),
@@ -235,7 +236,7 @@ test("a 404 kept from before an event started never hides current data", async (
     await shows("B");
 
     S.data.use("B");
-    const live = await pg.load("/event/2027aaa", { clock: T0 + 61_000, how: "reload" });
+    const live = await pg.load("/event/2027aaa", { clock: await pg.later(61_000), how: "reload" });
     assert.deepEqual(listed(live.before), ["live/event/2027aaa"], "unsettled: the live copy");
     await shows("B");
   } finally {
@@ -247,7 +248,9 @@ test("a 404 kept from before an event started never hides current data", async (
 // the live copy's answer is still on its way. The fake holds that answer until it has
 // received the versioned request (a broken page never sends it, and the wait fails), so
 // the test reads the order in which requests start, not how long they took.
-const LIMIT_MS = 5000;
+// A failure bound only: a passing test never waits it out, and a loaded machine (the
+// suite was run with the CPU overloaded six to seven times) must not fail on it.
+const LIMIT_MS = 20000;
 const LIVE_BBB = "live/event/2027bbb.bin";
 
 async function versionedBeforeProbeAnswer(start) {
@@ -501,7 +504,7 @@ test("no request for the collector's script starts before content is drawn, and 
   // of the site, and that the real page asks for it only after its content is drawn.
   assert.ok(COLLECTOR_CHUNKS.length >= 1, "the export has no chunk with Sentry's library");
   S.data.use("A");
-  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa"]) {
+  for (const path of ["/", "/teams", "/team/254", "/event/2027aaa", "/events", "/records?year=2026"]) {
     const pg = await S.open();
     try {
       const asked = pg.page.waitForRequest((r) => isCollector(r.url().slice(SITE_ORIGIN.length)), {
@@ -519,19 +522,272 @@ test("no request for the collector's script starts before content is drawn, and 
   }
 });
 
+// The page's clock is paused through each load below, so the bound (10 s of the page's own
+// time) cannot pass however slow the machine; the test then lets the page's time run in
+// steps of STEP_MS, the frames that follow a mark, and reads which of the two started the
+// collector (data-collector-start, recorded by _app.tsx). Never more than MAX_STEPS steps:
+// 5 s of the page's time, half the bound.
+const STEP_MS = 100;
+const MAX_STEPS = 50;
+const collectorStart = (pg) => pg.page.evaluate(() => document.documentElement.dataset.collectorStart ?? null);
+
+async function runUntilStarted(pg) {
+  await pg.page.waitForFunction(() => document.readyState === "complete");
+  for (let i = 0; i < MAX_STEPS; i += 1) {
+    const start = await collectorStart(pg);
+    if (start !== null) return start;
+    await pg.context.clock.runFor(STEP_MS);
+  }
+  return collectorStart(pg);
+}
+
+// Every page route of the export, by its file under src/pages, at an address of the fixture;
+// a page file with no address here fails the test below, so a new page is visited too. The
+// team page's two "Team not found" answers that read nothing (a team that is not a number, a
+// season outside the seasons) are pages of their own (re-review finding 8).
+const ROUTES = {
+  "404.tsx": ["/no-such-page"],
+  "blog/epa/index.tsx": ["/blog/epa"],
+  "blog/index.tsx": ["/blog"],
+  "blog/intro/index.tsx": ["/blog/intro"],
+  "blog/models/index.tsx": ["/blog/models"],
+  "blog/sos/index.tsx": ["/blog/sos"],
+  "blog/v2/index.tsx": ["/blog/v2"],
+  "compare/index.tsx": ["/compare"],
+  "docs/api.tsx": ["/docs/api"],
+  "docs/python.tsx": ["/docs/python"],
+  "docs/rest.tsx": ["/docs/rest"],
+  "event/[event_id].tsx": ["/event/2027aaa"],
+  "events/index.tsx": ["/events"],
+  "index.tsx": ["/"],
+  "matches/index.tsx": ["/matches"],
+  "match/[match_id].tsx": ["/match/2027aaa_qm1"],
+  "records/index.tsx": ["/records", "/records?year=2026"],
+  // One board of each group: match records, team records, event and region records.
+  "records/[board].tsx": [
+    "/records/biggest-upsets?year=2026",
+    "/records/win-streaks?year=2026",
+    "/records/best-team-of-each-region?year=2026",
+  ],
+  "teams/index.tsx": ["/teams"],
+  // 19999 (NEW_TEAM): a listed team that has not played a match.
+  "team/[team]/index.tsx": ["/team/254", "/team/abc", "/team/19999"],
+  "team/[team]/[year].tsx": ["/team/254/2024", "/team/254/1990"],
+};
+
+function pageRoutes(dir, rel = "") {
+  const out = [];
+  for (const name of readdirSync(dir)) {
+    const p = `${dir}/${name}`;
+    const r = rel ? `${rel}/${name}` : name;
+    if (statSync(p).isDirectory()) out.push(...pageRoutes(p, r));
+    else if (name.endsWith(".tsx") && !/^_(app|document)\.tsx$/.test(name)) out.push(r);
+  }
+  return out;
+}
+
+test("the collector starts because the page marked its content drawn, on every page route", async () => {
+  // Review finding 5 and re-review finding 4: the waits of the tests above outlast the
+  // bound, so they pass on a page that never marks. Here the page's time never reaches the
+  // bound: "drawn" can only come from the page's <ContentDrawn />. The static check
+  // (contentDrawn.test.mjs) is the first net; this shows each page's real content marks.
+  const files = pageRoutes(new URL("../../src/pages", import.meta.url).pathname).sort();
+  assert.deepEqual(files, Object.keys(ROUTES).sort(), "every page file has its address in ROUTES");
+  S.data.use("A");
+  // One browser page, a new document per address (the collector, its start and the bound
+  // are per document); the page probe knows only the data pages' content, so each address
+  // is loaded plainly and read for the start alone.
+  const pg = await S.open();
+  try {
+    await pg.setClock(T0);
+    await pg.context.clock.pauseAt(T0 + 1000);
+    for (const path of Object.values(ROUTES).flat()) {
+      await pg.page.goto(`${SITE_ORIGIN}${path}`, { waitUntil: "load" });
+      assert.equal(await runUntilStarted(pg), "drawn", path);
+    }
+  } finally {
+    await pg.close();
+  }
+});
+
+test("a page whose content never draws starts the collector at the bound, and says so", async () => {
+  // The Teams table's file held: the page shows no content, so nothing marks; at the bound
+  // of the page's time the collector starts, recorded as "bound".
+  S.data.use("A");
+  const pg = await S.open();
+  const release = S.data.hold(`live/${TOP}.bin`);
+  try {
+    await pg.setClock(T0);
+    await pg.context.clock.pauseAt(T0 + 1000);
+    await pg.page.goto(`${SITE_ORIGIN}/teams`, { waitUntil: "load" });
+    assert.equal(await runUntilStarted(pg), null, "started before the bound with no content drawn");
+    await pg.context.clock.runFor(CONTENT_DRAWN_LIMIT_MS);
+    assert.equal(await collectorStart(pg), "bound");
+  } finally {
+    release();
+    await pg.close();
+  }
+});
+
+test("a second load whose browser store does not answer draws from the network, and reports it", async () => {
+  // The blank second load (Tue 12-15 18:20 PT): a settled Teams list stored by the first
+  // load, so the head script sends nothing and the page asks the store first. Another tab of
+  // the site holds a write on the store, which therefore does not answer. What only a real
+  // browser shows: IndexedDB's own locking between two documents, and the page drawn (not
+  // left blank with no request) once the store wait has passed.
+  S.data.use("A");
+  const pg = await S.open();
+  const path = "/teams?year=2024";
+  let holder = null;
+  let report = null;
+  try {
+    await pg.load(path, { clock: T0 });
+    holder = await pg.context.newPage();
+    await holder.goto(`${SITE_ORIGIN}/blog`, { waitUntil: "load" });
+    await holder.evaluate(
+      () =>
+        new Promise((held) => {
+          const req = indexedDB.open("keyval-store");
+          req.onsuccess = () => {
+            const s = req.result.transaction("keyval", "readwrite").objectStore("keyval");
+            // Kept open by chained requests until the test lets it go.
+            const spin = () => {
+              if (!window.__letGo) s.get("held").onsuccess = spin;
+            };
+            s.put(1, "held").onsuccess = () => {
+              held();
+              spin();
+            };
+          };
+        })
+    );
+    const mark = S.sentry.mark();
+    report = S.sentry.received((e) => e.tags?.kind === "store-silent", LIMIT_MS + 15000, mark);
+    // load() waits for content drawn: without the store wait it timed out, nothing drawn.
+    const c = await pg.load(path, { how: "reload" });
+    // Read through the index (the versioned file may come from the browser's own cache).
+    assert.ok(listed(c.before).includes("manifest"), JSON.stringify(c.before));
+    assert.ok((await pg.page.locator("table tbody tr").count()) > 0, "the table is drawn");
+    const { event } = await report;
+    assert.equal(event.tags.subject, "team_years/2024.limit=100.metric=epa");
+    assert.equal(event.level, "warning");
+  } finally {
+    if (holder) await holder.evaluate(() => (window.__letGo = true)).catch(() => {});
+    await report?.catch(() => {});
+    await pg.close();
+  }
+});
+
+test("a read that throws shows the status line, not Loading, and reports the error", async () => {
+  // The stored copy is replaced by one whose windows are not pairs, so the read's rule
+  // throws. What only a real browser shows: the page's own path from the store to the
+  // drawn status line and the collector's report of the error, through the real export.
+  S.data.use("A");
+  const pg = await S.open();
+  const path = "/teams?year=2024";
+  const file = "team_years/2024.limit=100.metric=epa";
+  let report = null;
+  try {
+    await pg.load(path, { clock: T0 });
+    await pg.page.evaluate(
+      (key) =>
+        new Promise((done) => {
+          const req = indexedDB.open("keyval-store");
+          req.onsuccess = () => {
+            const tx = req.result.transaction("keyval", "readwrite");
+            const s = tx.objectStore("keyval");
+            s.get(key).onsuccess = (e) => {
+              const rec = e.target.result;
+              s.put({ ...rec, data: { ...rec.data, unsettled: [5] } }, key);
+            };
+            tx.oncomplete = () => done();
+          };
+        }),
+      `v7_${file}`
+    );
+    const mark = S.sentry.mark();
+    report = S.sentry.received((e) => e.tags?.kind === "caught-error", LIMIT_MS + 15000, mark);
+    // The probe's "drawn" means data on screen, so the status line is waited for itself.
+    await pg.page.reload({ waitUntil: "commit" });
+    await pg.page.locator("[role=status]").waitFor({ timeout: LIMIT_MS });
+    assert.equal(await pg.page.getByText("Loading data, please wait").count(), 0);
+    const { event } = await report;
+    assert.equal(event.exception?.values?.[0]?.type, "TypeError");
+  } finally {
+    await report?.catch(() => {});
+    await pg.close();
+  }
+});
+
+test("the collector waits for the content however long its data takes: the Teams table held", async () => {
+  // The Teams page starts its read one draw after the router is ready, so no count of the
+  // page's reads tells when its table is drawn. The table's file is held while the page
+  // passes idle moments and frames: the order of the collector's request and the table
+  // then does not depend on the machine's speed.
+  S.data.use("A");
+  const pg = await S.open();
+  const held = `live/${TOP}.bin`;
+  const release = S.data.hold(held);
+  const collectorAt = [];
+  pg.page.on("request", (r) => {
+    if (isCollector(r.url().slice(SITE_ORIGIN.length))) collectorAt.push(r.url());
+  });
+  let loaded = null;
+  try {
+    const asked = S.data.received((p) => p === held, LIMIT_MS);
+    loaded = pg.load("/teams", { clock: T0 });
+    await asked;
+    await pg.page.waitForFunction(() => window.next?.router?.isReady === true);
+    for (let i = 0; i < 4; i += 1) {
+      await pg.page.evaluate(
+        () =>
+          new Promise((r) => requestIdleCallback(() => requestAnimationFrame(() => requestIdleCallback(() => r()))))
+      );
+    }
+    assert.deepEqual(collectorAt, [], "Sentry's library asked for while the Teams table's file is held");
+    release();
+    const c = await loaded;
+    assert.deepEqual(c.siteBefore.filter(isCollector), [], "asked before content drawn");
+  } finally {
+    release();
+    await loaded?.catch(() => {});
+    await pg.close();
+  }
+});
+
 test("a missing file's status line reaches the fake Sentry with its path", async () => {
   // The fixture lists the team and holds no team/{n}: the page shows the status line.
   S.data.use("A");
   const pg = await S.open();
   const path = `team/${GONE_TEAM}`;
   try {
-    const report = S.sentry.received((e) => e.tags?.path === path, LIMIT_MS + 15000);
+    const report = S.sentry.received((e) => e.tags?.subject === path, LIMIT_MS + 15000, S.sentry.mark());
     await pg.setClock(T0);
-    await pg.page.goto(`${SITE_ORIGIN}/${path}`, { waitUntil: "commit" });
+    await pg.page.goto(`${SITE_ORIGIN}/${path}?from=search#top`, { waitUntil: "commit" });
     const { event, cookie } = await report;
-    assert.equal(event.message, `status line: ${path}`);
+    // What Sentry titles the issue by: with no exception and no logentry, the message's first
+    // line (the first report, built with the library's defaults, carried a synthetic stack
+    // trace and was titled by its top function, `send`).
+    assert.equal(event.exception, undefined);
+    assert.equal(event.logentry, undefined);
+    assert.equal(event.message.split("\n")[0], `Page could not load its data: ${path} answered 404`);
     assert.equal(event.level, "error");
-    assert.deepEqual(event.tags, { path, status: "404" });
+    // The index's age is read off the page's clock, which runs on from T0.
+    assert.match(event.tags.index_age ?? "", /^\d+ min$/);
+    assert.deepEqual(event.tags, {
+      part: "pages",
+      kind: "status-line",
+      subject: path,
+      status: "404",
+      // The query string stays (it names the data shown); the fragment does not.
+      page: `/${path}?from=search`,
+      // The index names no such file (no address, so no 404 of a file to read again for).
+      index_from: "network",
+      index_cycle: S.fx.states.A.index.cycle,
+      index_age: event.tags.index_age,
+      retried: "no",
+    });
+    assert.doesNotMatch(JSON.stringify(event), /#top/);
     assert.deepEqual(event.fingerprint, ["status-line", path, "404"]);
     assert.equal(event.release, SITE_RELEASE);
     assert.equal(cookie, null);
@@ -541,28 +797,39 @@ test("a missing file's status line reaches the fake Sentry with its path", async
   }
 });
 
-test("the Matches tabs' status lines reach the fake Sentry with the file's path and status", async () => {
+test("the Matches and Records status lines reach the fake Sentry with the file's path and status", async () => {
   // Seeing-ship review, finding 5: these status lines were reported under a path of their
-  // own with no status. The fixture holds no Upcoming or Noteworthy file (404). (The home
-  // page's live status line is not drawn at the fixtures' clock, which is before the
-  // season: its file and status are tested in home.test.mjs, liveStatusLine.)
+  // own with no status. The fixture holds no Upcoming file and no record file of 2024
+  // (404); a past season's Matches page opens the Records page (R4.8), whose address the
+  // report names. (The home page's live status line is not drawn at the fixtures' clock,
+  // which is before the season: its file and status are tested in home.test.mjs,
+  // liveStatusLine.)
   S.data.use("A");
   const cases = [
     { url: "/matches", path: "upcoming_matches.limit=20.metric=predicted_time", status: "404" },
-    { url: "/matches?year=2024", path: "noteworthy_matches/2024", status: "404" },
+    {
+      url: "/matches?year=2024",
+      path: "records/2024/matches",
+      status: "404",
+      page: "/records/highest-scores?year=2024",
+    },
   ];
   for (const c of cases) {
     const pg = await S.open();
     try {
       const mark = S.sentry.mark();
-      const report = S.sentry.received((e) => e.tags?.path === c.path, LIMIT_MS + 15000);
+      const report = S.sentry.received((e) => e.tags?.subject === c.path, LIMIT_MS + 15000, mark);
       await pg.setClock(T0);
       await pg.page.goto(`${SITE_ORIGIN}${c.url}`, { waitUntil: "commit" });
       const { event } = await report.catch((e) => {
         const got = S.sentry.since(mark).map((r) => r.event.tags ?? r.event.message);
         throw new Error(`${c.url}: ${e.message}; received ${JSON.stringify(got)}`);
       });
-      assert.deepEqual(event.tags, { path: c.path, status: c.status }, c.url);
+      assert.deepEqual(
+        [event.tags.subject, event.tags.status, event.tags.page],
+        [c.path, c.status, c.page ?? c.url],
+        c.url
+      );
       assert.match(await pg.page.innerText("body"), /Could not load/, `${c.url}: no status line`);
     } finally {
       await pg.close();
@@ -602,6 +869,58 @@ test("a robot photo The Blue Alliance does not answer leaves the team page drawn
     assert.deepEqual(pageErrors.filter((e) => !e.includes("sentinel")), []);
     assert.equal(await pg.page.locator('img[src*="imgur"]').count(), 0, "a photo is shown");
     assert.match(await pg.page.innerText("body"), /Worldwide/, "the team page is drawn");
+  } finally {
+    await pg.close();
+  }
+});
+
+// A client that answers the index from its own old copy whatever "no-cache" says (a
+// crawler's renderer, seen in Sentry on Tue 12-15) resolves files the blob collection has
+// deleted. What no faster test can show: that in a real browser over the real export the
+// head script's early index, the store and the reader's request at the fresh address reach
+// the data address past the browser's own cache, and the page draws the current file with
+// no status line and no report.
+test("a page given an old copy of the index reads the file the index at a fresh address names, and reports the recovery", async () => {
+  const ev = "event/2027bbb";
+  S.data.use("collected");
+  S.data.clientCopyOfIndex("A");
+  assert.notEqual(k(ev, "A"), k(ev, "collected"), "the fixture's two versions differ");
+  const pg = await S.open();
+  try {
+    const started = pg.page.waitForRequest((r) => isCollector(r.url().slice(SITE_ORIGIN.length)), {
+      timeout: LIMIT_MS + 15000,
+    });
+    const mark = S.sentry.mark();
+    const c = await pg.load(`/${ev}`, { clock: T0 });
+    assert.deepEqual(
+      listed(c.before),
+      [
+        `live/${ev} 404`,
+        "manifest",
+        `${k(ev, "A")} 404`,
+        "manifest?fresh",
+        k(ev, "collected"),
+      ].sort(),
+      "the old index, its file's 404, the index at a fresh address, the current file"
+    );
+    const texts = (await pg.probe()).texts.map((x) => x.text);
+    assert.ok(texts.some((x) => x.includes(MARK.B)), "the current version is on screen");
+    assert.doesNotMatch(await pg.page.innerText("body"), /Could not load/);
+    await started;
+    // A sentinel error after the collector started: once it arrives, every earlier report
+    // has arrived too.
+    await pg.page.evaluate(() => setTimeout(() => Promise.reject(new Error("sentinel"))));
+    await S.sentry.received((e) => JSON.stringify(e.exception ?? "").includes("sentinel"), LIMIT_MS);
+    const others = S.sentry
+      .since(mark)
+      .filter((r) => !JSON.stringify(r.event.exception ?? "").includes("sentinel"));
+    // No status line, and one warning saying the page was read through a stale index
+    // (re-review finding 2), so a fault that hands browsers an old index is heard.
+    assert.deepEqual(
+      others.map((r) => [r.event.message?.split("\n")[0], r.event.level, r.event.tags?.kind, r.event.tags?.index_from]),
+      [[`Page read through a stale index: ${ev} recovered`, "warning", "stale-index-recovered", "network"]],
+      "reports"
+    );
   } finally {
     await pg.close();
   }

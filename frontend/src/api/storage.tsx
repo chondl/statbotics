@@ -3,13 +3,17 @@ import pako from "pako";
 
 import { BUCKET_URL, CURR_YEAR } from "../constants";
 import { log } from "../utils";
+import { localStorageOrNull } from "../utils/safeStorage";
 import { Fetched } from "./core/fetched";
 import type { Gate } from "./core/intent";
-import { Destination, readPageFirst } from "./core/pageReads";
-import { Reader, makeReader } from "./core/reader";
+import { makeQuiet } from "./core/idleSet";
+import { Destination, FileRead, readPageFirst } from "./core/pageReads";
+import { followsTeam } from "../home/useFollow";
+import { HeldIndex, Reader, makeReader } from "./core/reader";
 import { resolvePath } from "./core/resolve";
 import { Freshness, STORE_VERSION, Store, makeStore } from "./core/store";
 import { earlyScript, makeEarlyHandover } from "./earlyReads";
+import { reportCaughtError, reportRecoveredRead, reportStoreSilent } from "./errorReports";
 import { noteStoredCopy } from "./storedCopies";
 import { yearFromPath } from "./yearFromPath";
 
@@ -41,10 +45,17 @@ function afterIdle(fn: () => void) {
 // The page's first reads take the head script's requests; the rest are dropped after them.
 const handover = makeEarlyHandover<Response>(earlyReads, afterIdle);
 
-// Runs `fn` at an idle moment after the page's first reads are done (the page collector's
-// start, _app.tsx).
-export function afterFirstReads(fn: () => void): void {
-  handover.afterFirstReads(fn);
+// The page's reads in flight, for the idle set, which starts at an idle moment with none.
+const quiet = makeQuiet(afterIdle);
+
+// A page read: counted by the early-read handover and by the idle set's quiet.
+function track<P>(read: Promise<P>): Promise<P> {
+  return quiet.track(handover.track(read));
+}
+
+// Runs fn at the browser's next idle moment with no page read in flight.
+export function whenQuiet(fn: () => void): void {
+  quiet.when(fn);
 }
 
 // The reader's requests: one the head script already sent is taken (once) instead of
@@ -65,17 +76,10 @@ function getReader(): Reader {
       yearFromPath,
       now: () => Date.now(),
       resolvePath,
+      recovered: reportRecoveredRead,
     });
   }
   return reader;
-}
-
-function localStorageOrNull(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch (e) {
-    return null;
-  }
 }
 
 let store: Store | null = null;
@@ -94,6 +98,11 @@ function getStore(): Store {
       now: () => Date.now(),
       currYear: CURR_YEAR,
       idle: afterIdle,
+      timer: (fn, ms) => {
+        setTimeout(fn, ms);
+      },
+      storeSilent: reportStoreSilent,
+      readThrew: reportCaughtError,
       log,
     });
   }
@@ -103,7 +112,14 @@ function getStore(): Store {
 // A live year refreshes continuously: the current year, or the trailing year
 // while the backend's trailing window is open (manifest.trailing_year).
 export function isLiveYear(year: number): Promise<boolean> {
-  return handover.track(getReader().isLiveYear(year));
+  return track(getReader().isLiveYear(year));
+}
+
+// The index the reader holds now, with what its read asked for, or null; never a request.
+// The Events page reads its `trailing_windows` (leftover 5.2) once its own reads have
+// answered.
+export function heldIndex(): HeldIndex | null {
+  return getReader().heldIndex();
 }
 
 // Reads a prepared file by the fresh-or-settled rule (contract 2.3, 4.4): the memo, then
@@ -111,7 +127,7 @@ export function isLiveYear(year: number): Promise<boolean> {
 // checked after its data settled is drawn at once and checked in the background. When the data address cannot be read,
 // a stored copy of any age is served, with its time, and the page says so (storedCopies.ts).
 export function readFreshOrSettled<T>(path: string, freshness: Freshness<T>): Promise<Fetched<T>> {
-  return handover.track(getStore().readFreshOrSettled<T>(path, freshness)).then((result) => {
+  return track(getStore().readFreshOrSettled<T>(path, freshness)).then((result) => {
     if (result.status === "ok" && result.storedAt !== undefined) noteStoredCopy(result.storedAt);
     return result;
   });
@@ -129,7 +145,14 @@ export function startIntentRead(destination: Destination, gate: Gate): Promise<u
       gate(path, () => s.readFreshOrSettled<T>(path, freshness, { intent: true })),
     peek: s.peekStored,
     rehint: s.rehint,
+    followsTeam: followsTeam(),
   });
+}
+
+// A head start of the idle set (core/idleSet.ts): the file's bytes by the byte-only path,
+// unless the page holds the file as current. Not a page read: not tracked.
+export function headStart(f: FileRead): Promise<void> {
+  return getStore().headStart(f.path, f.freshness);
 }
 
 // The file as the data address gives it now: no memo, no stored copy, nothing written.
@@ -146,7 +169,7 @@ export function rehint<T>(path: string, freshness: Freshness<T>): void {
 // (the current-season team page peeks before it reads), so the page collector does not
 // start while it is on its way.
 export function peekStored<T>(path: string): Promise<{ data: T; fetchedAt: number } | null> {
-  return handover.track(getStore().peekStored<T>(path));
+  return track(getStore().peekStored<T>(path));
 }
 
 // Loads a file's bytes into the browser's cache without inflating or parsing them.
@@ -157,7 +180,7 @@ export function prefetchFile(path: string): Promise<void> {
 // Reads a file at a fixed address (home/…, icons/…, icon_sheets/…). With revalidate, the
 // browser asks the data address whether its copy is current (`cache: "no-cache"`).
 export function readFixed<T>(path: string, opts?: { revalidate?: boolean }): Promise<Fetched<T>> {
-  return handover.track(getReader().readFixed<T>(path, opts));
+  return track(getReader().readFixed<T>(path, opts));
 }
 
 // The address of an icon sheet image from its key in a sheet index.

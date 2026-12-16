@@ -254,28 +254,3 @@ test("a read the page starts before the idle moment still takes its early read",
   w.flushIdle();
   assert.equal(w.h.take(`${B}/a.bin`, w.NC), undefined);
 });
-
-test("work kept for after the first reads runs at an idle moment after they end, and once", async () => {
-  const { h, flushIdle } = handoverWorld();
-  const ran = [];
-  let done;
-  h.track(new Promise((r) => (done = r)));
-  h.afterFirstReads(() => ran.push("collector"));
-  flushIdle();
-  assert.deepEqual(ran, [], "not while a first read is on its way");
-  done();
-  await settle();
-  flushIdle();
-  assert.deepEqual(ran, ["collector"]);
-  // Asked again once the first reads are over: at the next idle moment.
-  h.afterFirstReads(() => ran.push("late"));
-  assert.deepEqual(ran, ["collector"]);
-  flushIdle();
-  assert.deepEqual(ran, ["collector", "late"]);
-  // A page with no read at all (a blog page): at an idle moment.
-  const empty = handoverWorld();
-  const none = [];
-  empty.h.afterFirstReads(() => none.push("collector"));
-  empty.flushIdle();
-  assert.deepEqual(none, ["collector"]);
-});

@@ -3,6 +3,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set
 
+from src import failures
 from src.google.year_path import effective_hist_epoch, year_from_path
 
 __all__ = [
@@ -32,6 +33,7 @@ _KNOWN_FIELDS = {
     "hist_epochs",
     "chain_pending",
     "render_failed",
+    "trailing_windows",
 }
 
 
@@ -72,6 +74,12 @@ class Manifest:
     # cycle's own manifest write; a release that does not know the key
     # carries it through ``extra``.
     render_failed: List[str] = field(default_factory=list)
+    # The trailing season's events whose unsettled window had not ended at
+    # its last publish, by key, each with its window (freshness.event_window)
+    # (leftover 5.2): the index carries it, so a current-season page reads
+    # the trailing season's events file only while one of these is open.
+    # Written by the trailing publish; emptied at window close.
+    trailing_windows: Dict[str, List[int]] = field(default_factory=dict)
     # Unknown top-level keys, carried through untouched so an older writer
     # never strips a newer writer's fields.
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -94,6 +102,7 @@ class Manifest:
                 "hist_epochs": self.hist_epochs,
                 "chain_pending": self.chain_pending,
                 "render_failed": self.render_failed,
+                "trailing_windows": self.trailing_windows,
             }
         )
         return json.dumps(data, sort_keys=True)
@@ -126,6 +135,10 @@ class Manifest:
             },
             chain_pending=bool(data.get("chain_pending", False)),
             render_failed=sorted(str(p) for p in data.get("render_failed") or []),
+            trailing_windows={
+                str(k): [int(w) for w in v]
+                for k, v in (data.get("trailing_windows") or {}).items()
+            },
             extra={k: v for k, v in data.items() if k not in _KNOWN_FIELDS},
         )
 
@@ -167,4 +180,5 @@ def plan_uploads(
             uploads[key] = data
             blob_updates[logical_path] = key
 
+    failures.count("files_unchanged", len(rendered) - len(uploads))
     return UploadPlan(uploads=uploads, blob_updates=blob_updates)

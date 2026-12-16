@@ -16,14 +16,25 @@ import {
   makeIntentReads,
 } from "../src/api/core/intent.ts";
 import {
+  UPCOMING_FIRST_SORT,
   destinationKey,
   destinationOf,
+  homeFile,
+  homePaths,
   lastSeasonOf,
   readEventFile,
+  readFile,
   readPageFirst,
   readTeamPage,
+  recordsFirstSource,
+  seasonEventsFile,
+  seasonTeamsFile,
+  teamEventsFile,
   teamPageYear,
+  upcomingFile,
+  wantsTeamEvents,
 } from "../src/api/core/pageReads.ts";
+import { readRecordsView } from "../src/api/core/records.ts";
 import { maxRequests } from "../src/api/core/paths.ts";
 import { makeStore } from "../src/api/core/store.ts";
 
@@ -40,7 +51,12 @@ const tick = () => new Promise((r) => setImmediate(r));
 const filesOf = (key) => {
   const team = /^team\/(\d+)\/(\d{4})$/.exec(key);
   if (team && Number(team[2]) === CURR) return [[`team_years/${CURR}.part=0`, `team/${team[1]}`], ["event/2027aaa", "event/2027bbb", "event/2027ccc"]];
-  return [[key]];
+  const header = {
+    [`teams/${CURR}`]: `team_years/${CURR}.limit=100.metric=epa`,
+    matches: "upcoming_matches.limit=20.metric=predicted_time",
+    [`records:records/${CURR}/holders`]: `records/${CURR}/holders`,
+  };
+  return [[header[key] ?? key]];
 };
 
 function intents({ shown = "/event/2024casj", connection = null, read } = {}) {
@@ -245,9 +261,32 @@ test("a current-season team page's event files wait for room; never more than th
   assert.ok(w.most() <= INTENT_MAX_REQUESTS, `most in flight ${w.most()}`);
 });
 
+test("header links: one intent read per page per minute, none for the page shown", async () => {
+  const w = intents({ shown: "/" });
+  for (const path of ["/", "/teams", "/events", "/matches", "/records"]) w.intent.press(path);
+  w.intent.hover("/events");
+  w.advance(INTENT_DWELL_MS);
+  assert.deepEqual(w.reads, ["teams/2027", "events/2027", "matches", "records:records/2027/holders"]);
+  // Their files' requests (1, 2, 2 and 1) fill the bound of 6 together.
+  assert.deepEqual(w.asked().sort(), [
+    "events/2027",
+    "records/2027/holders",
+    "team_years/2027.limit=100.metric=epa",
+    "upcoming_matches.limit=20.metric=predicted_time",
+  ]);
+  assert.equal(w.most(), INTENT_MAX_REQUESTS);
+  await w.answerAll();
+  w.advance(FRESH_MS);
+  w.intent.press("/events");
+  assert.deepEqual(w.reads.at(-1), "events/2027");
+  assert.equal(w.reads.length, 5);
+});
+
 test("save-data and slow connections start none", () => {
   for (const connection of [{ saveData: true }, { effectiveType: "2g" }, { effectiveType: "slow-2g" }]) {
     const w = intents({ connection });
+    w.intent.press("/teams");
+    w.intent.press("/records");
     w.intent.press("/team/254/2024");
     w.intent.hover("/event/2024casj");
     w.intent.focus("/event/2024cada");
@@ -306,7 +345,7 @@ test("an unexpected error in the intent path is reported once per visit", async 
 
 test("addresses that show no data page start nothing", () => {
   const w = intents();
-  for (const path of ["/", "/teams", "/events", "/compare", "/team/frc254", "/team/254b", "/blog/epa"]) {
+  for (const path of ["/compare", "/team/frc254", "/team/254b", "/blog/epa", "/records/epa", "/docs/api"]) {
     w.intent.press(path);
   }
   assert.deepEqual(w.reads, []);
@@ -338,8 +377,17 @@ test("destinationOf: the page each address shows", () => {
   assert.equal(d("/team/254b"), null);
   assert.deepEqual(d("/event/2024casj"), { kind: "event", key: "2024casj" });
   assert.deepEqual(d("/match/2024casj_qm1"), { kind: "match", key: "2024casj_qm1", event: "2024casj" });
-  assert.equal(d("/teams"), null);
   assert.equal(d("/team/254/2024/extra"), null);
+  // The header's pages: the current season, and the Records page's All records view,
+  // whose one source is its record holders file (never the mirror's server).
+  assert.deepEqual(d("/"), { kind: "home" });
+  assert.deepEqual(d("/teams"), { kind: "teams", year: CURR });
+  assert.deepEqual(d("/events/"), { kind: "events", year: CURR });
+  assert.deepEqual(d("/matches"), { kind: "matches" });
+  assert.deepEqual(d("/records"), { kind: "records", source: { kind: "file", path: `records/${CURR}/holders` } });
+  assert.equal(d("/compare"), null);
+  const keys = ["/", "/teams", "/events", "/matches", "/records", "/event/2027aaa"].map((p) => destinationKey(d(p)));
+  assert.equal(new Set(keys).size, keys.length, "each header page its own destination");
   assert.equal(destinationKey(d("/match/2024casj_qm1")), destinationKey(d("/event/2024casj")));
   assert.equal(teamPageYear(undefined, CURR), CURR);
   assert.equal(teamPageYear(["2024"], CURR), CURR);
@@ -410,6 +458,11 @@ function world() {
     now: () => T0,
     currYear: CURR,
     idle: () => undefined,
+    timer: () => undefined,
+    storeSilent: () => undefined,
+    readThrew: (e) => {
+      throw e;
+    },
   });
   // The page's deps, and an intent read's: the same functions, its reads marked intent.
   const deps = {
@@ -485,6 +538,53 @@ test("an intent read and then the page's own read make each request once", async
   }
 });
 
+test("a header link's intent read and then the page's own reads make each request once", async () => {
+  const fillHeader = (w) => {
+    w.live.set("home/listing", { unsettled: OPEN, weeks: [] });
+    w.live.set("home/live", { unsettled: OPEN });
+    w.live.set(`team_years/${CURR}.limit=100.metric=epa`, { team_years: [], unsettled: OPEN });
+    w.index.set(`events/${CURR}`, { events: [{ key: "2027aaa", start_date: "2027-03-05", end_date: "2027-03-07" }] });
+    w.index.set("team_to_events", { teams: { 254: ["2027aaa"] }, unsettled: OPEN });
+    w.index.set(`upcoming_matches.limit=20.metric=${UPCOMING_FIRST_SORT}`, []);
+    w.live.set(`records/${CURR}/holders`, { unsettled: OPEN });
+  };
+  // The page's own reads, as its fetchers make them (api/home.ts, teams.tsx, events.tsx,
+  // matches.tsx, records.ts), by the same functions.
+  const pageReads = {
+    "/": (read) => [homeFile(homePaths.listing), homeFile(homePaths.live)].map((f) => readFile(f, read)),
+    "/teams": (read) => [readFile(seasonTeamsFile(CURR, 100, CURR), read)],
+    "/events": (read, follows) => [
+      readFile(seasonEventsFile(CURR), read),
+      ...(wantsTeamEvents(CURR, CURR, follows) ? [readFile(teamEventsFile, read)] : []),
+    ],
+    "/matches": (read) => [readFile(upcomingFile(UPCOMING_FIRST_SORT), read)],
+    "/records": (read) => [
+      readRecordsView(recordsFirstSource(CURR), {
+        currYear: CURR,
+        read,
+        readServer: () => assert.fail("a head start never asks the mirror's server"),
+      }),
+    ],
+  };
+  for (const [address, follows, expected] of [
+    ["/", false, ["live home/listing", "live home/live"]],
+    ["/teams", false, [`live team_years/${CURR}.limit=100.metric=epa`]],
+    ["/events", false, [`read events/${CURR}`]],
+    ["/events", true, [`read events/${CURR}`, "read team_to_events"]],
+    ["/matches", false, [`read upcoming_matches.limit=20.metric=${UPCOMING_FIRST_SORT}`]],
+    ["/records", false, [`live records/${CURR}/holders`]],
+  ]) {
+    const w = world();
+    fillHeader(w);
+    await readPageFirst(destinationOf(address, CURR), { ...w.intentDeps, followsTeam: follows });
+    await tick();
+    assert.deepEqual([...w.calls].sort(), [...expected].sort(), `${address}: intent read`);
+    const results = await Promise.all(pageReads[address](w.deps.read, follows));
+    assert.deepEqual(results.map((r) => r.status), results.map(() => "ok"), address);
+    assert.deepEqual([...w.calls].sort(), [...expected].sort(), `${address}: page read`);
+  }
+});
+
 test("an intent read still in flight is shared by the page's own read", async () => {
   const w = world();
   fill(w);
@@ -556,6 +656,28 @@ test("the page's fetchers and intent reads use the one function per page kind", 
   assert.match(text("pages/team/[team]/index.tsx"), /teamPageYear\(/);
   assert.match(text("pagesContent/team/main.tsx"), /teamPageReadable\(/);
   assert.match(text("pagesContent/team/main.tsx"), /lastSeasonOf\(/);
+  // The header pages: each fetcher reads its file by the page kind's function, and no
+  // other file names those paths or freshness rules.
+  assert.match(text("api/home.ts"), /readFile<T>\(homeFile\(path\)/);
+  assert.match(text("api/home.ts"), /homePaths\.listing[\s\S]*homePaths\.live/);
+  assert.match(text("api/teams.tsx"), /export function getYearTeamYears[\s\S]*?seasonTeamsFile\(/);
+  assert.match(text("api/events.tsx"), /export function getYearEvents[\s\S]*?seasonEventsFile\(/);
+  assert.match(text("api/events.tsx"), /export function getTeamEvents[\s\S]*?teamEventsFile/);
+  assert.match(text("api/matches.tsx"), /export function getUpcomingMatches[\s\S]*?upcomingFile\(/);
+  assert.match(text("pages/events/index.tsx"), /wantsTeamEvents\(/);
+  assert.match(text("pagesContent/matches/upcoming.tsx"), /sortMatches: UPCOMING_FIRST_SORT/);
+  assert.match(text("api/records.ts"), /readRecordsView</);
+  assert.match(text("pagesContent/records/page.tsx"), /recordsSource\(/);
+  assert.deepEqual(callers(/"home\/(listing|live)"/), ["api/core/pageReads.ts", "api/earlyReads.ts", "home/homeLogic.ts"]);
+  assert.deepEqual(callers(/\b(seasonEventsFreshness|teamEventsFreshness|LIVE_LIST)\b/), [
+    "api/core/pageReads.ts",
+    "api/core/store.ts",
+    "api/core/teamEvents.ts",
+  ]);
+  assert.deepEqual(callers(/\bpaths\.(yearEvents|upcoming)\(/), ["api/core/pageReads.ts"]);
+  assert.deepEqual(callers(/\bpaths\.yearTeamYears\(/), ["api/core/pageReads.ts", "pages/teams/index.tsx"]);
+  assert.deepEqual(callers(/\bidleSetFiles\(/), ["api/core/idleSet.ts"]);
+  assert.match(text("api/core/idleSet.ts"), /flatMap\(\(d\) => pageFiles\(d, ctx\)\)/);
   assert.match(text("api/intentReads.ts"), /makeIntentReads\(\{[\s\S]*read: startIntentRead/);
   assert.match(text("api/storage.tsx"), /export function startIntentRead[\s\S]*?readPageFirst\(/);
 });

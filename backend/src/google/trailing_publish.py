@@ -9,19 +9,20 @@ trailing publish that commits after the window closed aborts (Review Focus
 """
 
 import json
+import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Set
 
-from google.api_core.exceptions import NotFound
-
+import src.constants as constants
 from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
-from src.google import storage
+from src.google import state_objects, storage
 from src.google.store_calls import record
 from src.google.parquet import build_parquet_uploads, parquet_logical
 from src.google.publish import Manifest, plan_uploads
 from src.google.year_path import year_from_path
+from src.site.freshness import event_window
 
 TRAILING_STATUS_OBJECT = "trailing/status.json"
 
@@ -40,6 +41,18 @@ def _require_live(year: int) -> None:
         raise TrailingClosed(f"trailing window closed for {year}")
 
 
+def unsettled_windows(events: List[Any], now_ms: int) -> Dict[str, List[int]]:
+    """The window of each event whose window has not ended at ``now_ms``, by
+    key (``Manifest.trailing_windows``). An event without two valid dates
+    has no window and fails the health check ``event_without_valid_dates``."""
+    out: Dict[str, List[int]] = {}
+    for e in sorted(events, key=lambda e: e.key):
+        window = event_window(e.start_date, e.end_date)
+        if window is not None and now_ms < window[1]:
+            out[e.key] = list(window)
+    return out
+
+
 def trailing_publish(year: int, objs: objs_type, teams: List[Team]) -> bool:
     """Publish the trailing year's site blobs and Parquet in one manifest
     write; unchanged paths upload nothing. Returns whether
@@ -52,23 +65,36 @@ def trailing_publish(year: int, objs: objs_type, teams: List[Team]) -> bool:
     prev = storage._read_prev_manifest()
     out = storage.Rendered(prev)
     rendered = storage.render_site_blobs(year, objs, teams, live=True, out=out)
+    # The four Upcoming files hold the live seasons' matches together (leftover
+    # 5.2): this season's from its objects, the current season's from its
+    # published files. ``rendered`` is ``out.files``, so they join the plan.
+    out.many(*storage.upcoming_files(objs, prev, constants.CURR_YEAR))
     parquet = build_parquet_uploads(year, objs, teams)
 
     cycle = datetime.now(timezone.utc).isoformat()
     plan = plan_uploads(rendered, prev, cycle)
     storage._fold_parquet(plan, prev, parquet)
     team_years_changed = parquet_logical(year, "team_years") in plan.blob_updates
+    windows = unsettled_windows(list(objs[2].values()), int(time.time() * 1000))
 
     def mutate(m: Manifest) -> None:
         _require_live(year)
         out.apply(m)
+        m.trailing_windows = windows
         # Same write as the digest change: a crash before the chained
         # current-year re-render leaves the gate a record to act on.
         if team_years_changed:
             m.chain_pending = True
 
     list_changes = bool(out.failed or (out.retry & set(out.files)))
-    if plan.uploads or plan.blob_updates or plan.blob_removals or list_changes:
+    windows_changed = prev is None or prev.trailing_windows != windows
+    if (
+        plan.uploads
+        or plan.blob_updates
+        or plan.blob_removals
+        or list_changes
+        or windows_changed
+    ):
         # The plan's delta is applied only to the in-memory copy; the guard
         # raising aborts the whole write.
         storage._publish(plan, mutate=mutate)
@@ -113,23 +139,22 @@ def write_trailing_status(status: Dict[str, Any]) -> None:
     """``trailing/status.json`` (no-store), read by /info. A write that
     fails is recorded (``write-failed``) and raised: it stops the trailing
     cycle like any other store call (F1.1)."""
-    blob = storage._bucket().blob(TRAILING_STATUS_OBJECT)
-    blob.cache_control = "no-store"
     try:
-        blob.upload_from_string(json.dumps(status), "application/json")
+        state_objects.upload(storage._bucket(), TRAILING_STATUS_OBJECT, json.dumps(status), "application/json")
     except Exception:
         record("write-failed", TRAILING_STATUS_OBJECT)
         raise
 
 
 def read_trailing_status() -> Optional[Dict[str, Any]]:
-    """``trailing/status.json`` for /info; None when it does not exist. A
-    read that fails, or a status that is not an object, raises."""
-    try:
-        raw = storage._bucket().blob(TRAILING_STATUS_OBJECT).download_as_bytes()
-    except NotFound:
+    """``trailing/status.json`` for /info, read by generation
+    (``state_objects``); None when it does not exist. A read that fails (a
+    read that would get an older copy included: ``StaleRead``), or a status
+    that is not an object, raises."""
+    pinned = state_objects.read(storage._bucket(), TRAILING_STATUS_OBJECT)
+    if pinned is None:
         return None
-    status = json.loads(raw)
+    status = json.loads(pinned[0])
     if not isinstance(status, dict):
         raise ValueError(f"{TRAILING_STATUS_OBJECT} is not an object")
     return status

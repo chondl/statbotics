@@ -268,7 +268,7 @@ def test_backup_robot_belongs_to_its_alliance():
     t2a = playoffs.team_to_alliance(alliances)
     assert t2a[(1 << 16) | 604] == 1
     te = TeamEvent(team=(1 << 16) | 604, event="2026x")
-    playoffs.apply_to_team_events(Event(key="2026x", alliances=alliances), [te])
+    playoffs.apply_to_team_events(Event(key="2026x", alliances=alliances), [te], [])
     assert (te.elim_alliance, te.is_captain) == ("Alliance 1", False)
 
 
@@ -277,7 +277,7 @@ def test_team_event_alliance_and_captain_filled():
     against integer lookups). Now from the stored list."""
     event = recorded_event("2026cancmp", 10)
     tes = [TeamEvent(team=t, event="2026cancmp") for t in (254, 1323, 6036, 5940, 9999)]
-    playoffs.apply_to_team_events(event, tes)
+    playoffs.apply_to_team_events(event, tes, [])
     assert [(te.elim_alliance, te.is_captain) for te in tes] == [
         ("Alliance 1", True),
         ("Alliance 1", False),
@@ -287,7 +287,7 @@ def test_team_event_alliance_and_captain_filled():
     ]
     unnamed = recorded_event("2026isios", 10)
     te = TeamEvent(team=1690, event="2026isios")
-    playoffs.apply_to_team_events(unnamed, [te])
+    playoffs.apply_to_team_events(unnamed, [te], [])
     assert (te.elim_alliance, te.is_captain) == ("Alliance 1", True)
 
 
@@ -443,6 +443,30 @@ def test_event_predictions_rules():
     finals = [_played(f"2026x_f1m{i}", [254, 1323, 6238], [9470, 1678, 6665], "red",
                       level="f", m=i, t=i) for i in (1, 2)]
     assert playoffs.event_predictions(event, finals, predictor, live=True) == (None, None)
+
+
+def test_fielded_teams_reads_the_latest_match_in_the_season_s_order():
+    """The robots an alliance is predicted to field come from its latest
+    match in the season's order, the order every sequence reader uses
+    (``match_order``): in the 8-alliance double elimination bracket sets go in
+    set order, so ``sf7`` timed before ``sf1`` is still the later match."""
+    from src.data import match_order as mo
+    from src.data.utils import create_objs
+
+    alliances = [{"picks": [10 * a + 1, 10 * a + 2, 10 * a + 3, 10 * a + 4]} for a in range(1, 9)]
+    event = Event(key="2026x", year=2026, playoff_type=10, alliances=alliances,
+                  start_date="2026-03-12", end_date="2026-03-15", status=EventStatus.ONGOING)
+    t = 1773532800  # 2026-03-15 00:00 UTC
+    sf1 = _played("2026x_sf1m1", [11, 12, 13], [81, 82, 83], "red", s=1, t=t + 100)
+    sf7 = _played("2026x_sf7m1", [11, 12, 14], [41, 42, 43], "red", s=7, t=t + 50)
+    matches = [sf1, sf7]
+    t2a = playoffs.team_to_alliance(alliances)
+    assert playoffs.fielded_teams(alliances[0], 1, event, matches, t2a) == [11, 12, 14]
+    objs = create_objs(2026)
+    objs[2][event.key] = event
+    objs[4].update({m.key: m for m in matches})
+    season = [m.key for m in mo.season_order(objs)]
+    assert [m.key for m in mo.in_event_order(matches, event)] == season == ["2026x_sf1m1", "2026x_sf7m1"]
 
 
 def test_event_file_additions_complete_list():

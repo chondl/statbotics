@@ -16,11 +16,19 @@ The caller decides what an unanswered read means for its decision (F2.1: the
 decision stays as it was); ``record`` writes the fault to the failure record
 of the run in progress, and ``answered`` does both for a read whose decision
 can wait.
+
+A 404 for a path the mirror holds (its stored answer, the pickle) means TBA
+no longer has what it had: no error answer removes stored or published data,
+so the stored answer stays and ``gone`` records the failure ``tba-gone``
+naming the path (F2.2). It stands until TBA answers that path again
+(``answered_again``) or a person settles it in ``settled_paths.json``, and
+then clears from every source's record, whichever source recorded it.
 """
 
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any, Callable, Optional, Tuple, TypeVar, Union
 
 import requests
@@ -44,6 +52,17 @@ session = Session()
 session.headers.update(
     {"X-TBA-Auth-Key": settings.required("TBA_AUTH_KEY"), "X-TBA-Auth-Id": ""}
 )
+
+
+def _settled() -> frozenset:
+    raw = json.loads((Path(__file__).parent / "settled_paths.json").read_text(encoding="utf-8"))
+    return frozenset(entry["path"] for entry in raw["settled"])
+
+
+# Paths a person has settled after TBA stopped answering them (each with the
+# date and the reason, in settled_paths.json): the sweep no longer asks them,
+# their stored answer stays, and a 404 for one is no failure.
+SETTLED = _settled()
 
 _SUBJECT_EVENT = re.compile(r"\d{4}[a-z0-9]+")
 _SUBJECT_YEAR = re.compile(r"\d{4}")
@@ -114,20 +133,27 @@ def read_answer(
     etag)`` for a 304 to a conditional request, ``(False, None)`` for a 404;
     any other answer raises its ``TBAFault``."""
     status = response.status_code
+    # Each answer is counted by its kind in the run line's figures.
     if status == 304 and etag is not None:
+        failures.count("tba_304")
         return True, etag
     if status == 200:
         try:
             data = response.json()
         except ValueError as e:
+            failures.count("tba_fault")
             raise TBAUnreadable(url, status, response.content, response.headers) from e
+        failures.count("tba_200")
         return data, response.headers.get("ETag")
     if status == 404:
+        failures.count("tba_404")
         return False, None
+    if status == 429:
+        failures.count("tba_429")
+        raise TBALimited(url, status)
+    failures.count("tba_fault")
     if status in (401, 403):
         raise TBARejected(url, status)
-    if status == 429:
-        raise TBALimited(url, status)
     if status >= 500:
         raise TBAUnavailable(url, status)
     raise TBAUnreadable(url, status, response.content, response.headers)
@@ -143,6 +169,7 @@ def _get_tba(
     try:
         response = session.get(read_prefix + url, headers=headers, timeout=TIMEOUT_S)
     except requests.RequestException as e:
+        failures.count("tba_fault")
         raise TBAUnavailable(url, None) from e
     return read_answer(url, response, etag)
 
@@ -187,6 +214,52 @@ def clear_unreadable(subject: Optional[str]) -> None:
     run = open_run()
     if run is not None:
         run.clear("tba-unreadable", subject)
+
+
+def gone(path: str) -> None:
+    """TBA answered 404 for a path the mirror holds: the caller keeps the
+    stored answer, and the run in progress records ``tba-gone`` naming the
+    path, unless a person has settled it. Outside a run (a script) the line
+    in the log is the record."""
+    print(f"TBA GONE {path}: TBA answered 404 for a path the mirror holds; the stored answer stays")
+    run = open_run()
+    if run is None:
+        return
+    if path in SETTLED:
+        run.clear("tba-gone", path)
+    else:
+        run.fail("tba-gone", path)
+
+
+def answered_again(path: str) -> None:
+    """TBA answered a path (data or a 304): its ``tba-gone`` failure, if any,
+    clears in the run in progress and in every other source's record, so a
+    failure recorded by a source that no longer reads the path (the tick
+    after its event completed, a trailing cycle after the window closed)
+    clears when any source reads it."""
+    run = open_run()
+    if run is not None:
+        run.clear_everywhere("tba-gone", path)
+
+
+def clear_settled() -> None:
+    """Clear every settled path's ``tba-gone`` in the run in progress."""
+    run = open_run()
+    if run is not None:
+        _clear_settled_in(run)
+
+
+def _clear_settled_in(run: failures.Run) -> None:
+    """Every settled path's ``tba-gone`` clears in ``run`` and, once per
+    process, in every other source's record (SETTLED is code: no run of this
+    release records a settled path)."""
+    for path in sorted(SETTLED):
+        run.clear_everywhere("tba-gone", path, once=True)
+
+
+# At the entry of every run, whatever its source: settling a path and
+# shipping clears its failure at the next run, whichever source recorded it.
+failures.OPEN_HOOKS.append(_clear_settled_in)
 
 
 class Unanswered:
@@ -252,7 +325,17 @@ def get_tba(
     # A fault raises here, leaving the pickle and the manifest as they were.
     data, new_etag = _get_tba(url, send_etag)
 
-    # Either Etag (304) or no such thing (404)
+    if data is False and has_pickle:
+        # A 404 for a path the mirror holds: TBA no longer has it. No error
+        # answer removes stored or published data (the owner's decision, Tue
+        # 2026-12-15), so the stored answer stays, as unchanged, and the
+        # failure names the path until someone decides (F2.2).
+        gone(url)
+        return load_cache(cache_path), None
+    if data is not False:
+        answered_again(url)
+
+    # Either Etag (304) or no such thing (404, for a path never held)
     if type(data) is bool:
         if data is True:
             tba_cache.record_not_modified(url, new_etag)

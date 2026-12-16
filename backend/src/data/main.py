@@ -9,6 +9,7 @@ from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 import requests
 
 import src.constants as constants
+import src.tba.main as tba_main
 from src import failures
 from src.constants import DISABLE_GCS
 from src.failures import sentry
@@ -35,7 +36,13 @@ from src.google.parquet import build_parquet_uploads, write_parquet
 from src.google.snapshot import Absent, Loaded, Unreadable, read_snapshot, write_snapshot
 from src.google.store_calls import read_tables, subject_of
 from src.google.storage import publish_team_artifacts, render_site_blobs
-from src.google.storage import _read_prev_manifest, update_manifest
+from src.google.publish import plan_uploads
+from src.google.storage import (
+    _read_prev_manifest,
+    current_season_upcoming,
+    update_manifest,
+    upload_plan,
+)
 from src.google.storage import write_objs as write_objs_storage
 from src.google.trailing_publish import (
     chain_pending_now,
@@ -46,6 +53,7 @@ from src.google.trailing_publish import (
 from src.google.year_epoch import publish_past_year
 from src.google.year_path import year_from_path
 from src.site.home import publish_home
+from src.site.records_publish import publish_records
 from src.tba import cache as tba_cache
 from src.tba.clean_data import clean_district
 
@@ -141,6 +149,9 @@ def process_year(
     # (Team rows get theirs in refresh_teams, with their other TBA fields.)
     apply_locations(objs, year_num)
     timer.print(str(year_num) + " TBA")
+    failures.gauge("full", 0 if partial else 1, season=year_num)
+    failures.gauge("events", len(objs[2]), season=year_num)
+    failures.gauge("matches", len(objs[4]), season=year_num)
 
     year_obj = process_year_avg(objs[0], list(objs[4].values()))
     timer.print(str(year_num) + " AVG")
@@ -180,6 +191,9 @@ def process_year(
         publish_home(objs, teams, run=failures.current())
         timer.print(str(year_num) + " Write Home Files")
 
+        publish_records(objs, teams, live=True, earlier_seasons=all_team_years)
+        timer.print(str(year_num) + " Write Record Files")
+
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
@@ -204,6 +218,10 @@ def process_year(
         trailing_publish(year_num, objs, teams)
         timer.print(str(year_num) + " Trailing Publish")
 
+        # The record files sit at fixed addresses, outside the index (R4.7).
+        publish_records(objs, None, live=True, earlier_seasons=all_team_years)
+        timer.print(str(year_num) + " Write Record Files")
+
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
@@ -213,6 +231,11 @@ def process_year(
 
         publish_past_year(year_num, render_site_blobs(year_num, objs, teams))
         timer.print(str(year_num) + " Write Hist Blobs")
+
+        # Outside the year epoch: they move no epoch and rewrite no other file
+        # of the season (R4.6, R4.7).
+        publish_records(objs, None, live=False, earlier_seasons=all_team_years)
+        timer.print(str(year_num) + " Write Record Files")
 
     # Re-pack + upload only dirty TBA cache archives now that the year's
     # outputs (snapshot / storage / parquet) are written. Never raises.
@@ -255,10 +278,14 @@ def _clear_chain_pending(manifest: Any) -> None:
     manifest.chain_pending = False
 
 
-def publish_curr_year(objs: objs_type, teams: List[Team]) -> List[Team]:
+def publish_curr_year(
+    objs: objs_type, teams: List[Team], all_team_years: Dict[int, Dict[int, TeamYear]]
+) -> List[Team]:
     """Full-cycle current-year GCS publish (snapshot, Parquet, site blobs),
     run AFTER post_process so the Team fields it mutates always reach GCS —
     in both DB and db-less modes (DB retirement Phase 1 item 1).
+    ``all_team_years``: the earlier seasons' team years the season's EPA
+    started from (the record files' Most improved field).
 
     Renders with orig baselines None (full render-all): the team-blob change
     gate only gates partial cycles, whose orig_teams baseline is captured at
@@ -300,6 +327,9 @@ def publish_curr_year(objs: objs_type, teams: List[Team]) -> List[Team]:
     publish_home(objs, teams, run=failures.current())
     timer.print(str(constants.CURR_YEAR) + " Write Home Files")
 
+    publish_records(objs, teams, live=True, earlier_seasons=all_team_years)
+    timer.print(str(constants.CURR_YEAR) + " Write Record Files")
+
     write_snapshot(constants.CURR_YEAR, objs, teams)
     timer.print(str(constants.CURR_YEAR) + " Write Snapshot")
 
@@ -339,7 +369,7 @@ def _reset_all_years():
     # Full cycles publish the current year AFTER post_process (Phase 1 item 1)
     # so post-processed Team fields reach the snapshot/Parquet/blobs.
     if curr_objs is not None:
-        publish_curr_year(curr_objs, teams)
+        publish_curr_year(curr_objs, teams, all_team_years)
 
     # Catch-all for anything dirtied after the last per-year persist (e.g.
     # the global teams archive written by load_teams on a cold start).
@@ -426,7 +456,7 @@ def _update_curr_year_held(partial: bool, tba_partial: bool):
                 all_team_years[ty.year][ty.team] = ty
         all_team_years[year] = {ty.team: ty for ty in objs[1].values()}
         teams = post_process(teams, all_team_years)
-        publish_curr_year(objs, teams)
+        publish_curr_year(objs, teams, all_team_years)
 
 
 def reprocess_year(year_num: int) -> None:
@@ -506,9 +536,12 @@ def refresh_teams() -> Dict[str, Any]:
 def _refresh_teams_held() -> Dict[str, Any]:
     timer = Timer()
 
-    fresh_teams = load_teams_tba(cache=False)
+    # A fault is recorded under its own name (a refused key is tba-rejected),
+    # then fails the run: nothing is refreshed from an unanswered list.
+    fresh_teams = tba_main.recorded(lambda: load_teams_tba(cache=False))
     fresh_team_map: Dict[int, Team] = {t.team: t for t in fresh_teams}
     timer.print("Fetch TBA Teams")
+    failures.gauge("teams_read", len(fresh_teams))
 
     # The snapshot (not the DuckDB Parquet cache) is the diff basis when
     # available: DuckDB's sync TTL can serve the pre-publish generation for up
@@ -604,6 +637,7 @@ def _refresh_teams_held() -> Dict[str, Any]:
 
         if dirty:
             teams_to_update[t.team] = t
+    failures.gauge("teams_changed", len(teams_to_update))
 
     # Persistence: republish exactly the affected artifacts — the snapshot's
     # teams, the current-year teams Parquet, teams/all, and the changed
@@ -656,7 +690,11 @@ def _schedule_reset_curr_year() -> None:
 
     def call() -> None:
         try:
-            requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", timeout=(5, 5))
+            requests.get(
+                f"{constants.backend_url()}/v3/data/reset_curr_year",
+                timeout=(5, 5),
+                headers={"X-Statbotics-Trigger": "chain"},
+            )
         except requests.exceptions.ReadTimeout:
             pass
 
@@ -682,6 +720,7 @@ def _run_with_chain(
     with try_hold() as held:
         if not held:
             print(f"PIPELINE BUSY: skipped {name}")
+            failures.skipped("cycle-trailing")
             return {"status": "busy"}
         # The run is entered after the lock (a busy skip writes nothing) and
         # left before the HTTP chain: the chained request is its own run.
@@ -849,6 +888,7 @@ def _close_trailing_year_held() -> Dict[str, Any]:
 
         def clear(m: Any) -> None:
             m.trailing_year = None
+            m.trailing_windows = {}
             # The past-year render above built every file of the season (a
             # builder that raises stops it), and none is built again: the
             # season's paths leave the index's render_failed list.
@@ -856,7 +896,18 @@ def _close_trailing_year_held() -> Dict[str, Any]:
             dropped.update(gone)
             m.render_failed = sorted(set(m.render_failed) - gone)
 
-        chain = update_manifest(clear).chain_pending
+        # The Upcoming files lose the retired season's matches in the same
+        # manifest write (leftover 5.2): the current season's alone, read from
+        # its published files.
+        prev = _read_prev_manifest()
+        upcoming = plan_uploads(current_season_upcoming(prev), prev, "")
+        upload_plan(upcoming)
+
+        def close(m: Any) -> None:
+            upcoming.apply(m)
+            clear(m)
+
+        chain = update_manifest(close).chain_pending
         for path in sorted(dropped):
             failures.current().clear("render-failed", subject_of(path))
     except Exception as e:

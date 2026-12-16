@@ -160,6 +160,7 @@ def test_the_real_modules_supply_every_contract_check():
         "played_team_without_record",
         "playoff_team_without_alliance",
         "epa_pre_elim_mismatch",
+        "match_order",
         "unknown_district",
         "event_without_valid_dates",
         "invalid_time_zone",

@@ -1,9 +1,10 @@
 from src.db_duckdb.main import (
+    get_completed_matches,
     get_event,
     get_events,
     get_match,
     get_matches,
-    get_noteworthy_matches,
+    get_matches_by_key,
     get_team,
     get_team_event,
     get_team_event_teams,
@@ -17,11 +18,12 @@ from src.db_duckdb.main import (
 )
 
 __all__ = [
+    "get_completed_matches",
     "get_event",
     "get_events",
     "get_match",
     "get_matches",
-    "get_noteworthy_matches",
+    "get_matches_by_key",
     "get_team_event",
     "get_team_event_teams",
     "get_team_events",

@@ -33,9 +33,33 @@ const WIRING = {
   "team.figures": "pagesContent/team/figures.tsx",
   match: "pagesContent/match/[match_id]/summary.tsx",
   "matches.upcoming": "pagesContent/matches/tabs.tsx",
-  "matches.noteworthy": "pagesContent/matches/noteworthy.tsx",
   "compare.this_year": "pagesContent/compare/tabs.tsx",
   "compare.all_time": "pagesContent/compare/tabs.tsx",
+  // Each Records board names its panel in the board table; the board's title line
+  // (pagesContent/records/board.tsx) places the help button of the open board.
+  ...Object.fromEntries(
+    [
+      "high_score",
+      "combined_score",
+      "losing_score",
+      "high_auto_score",
+      "high_teleop_score",
+      "high_endgame_score",
+      "upsets",
+      "blowouts",
+      "closest_playoff",
+      "best_records",
+      "win_rate_vs_expected",
+      "win_streaks",
+      "most_matches",
+      "epa_leaders",
+      "most_improved",
+      "unpredictable_events",
+      "best_team_by_region",
+      "strongest_countries",
+      "districts_vs_regionals",
+    ].map((k) => [`records.${k}`, "pagesContent/records/boards.ts"])
+  ),
 };
 
 function sourceFiles(dir) {
@@ -94,20 +118,22 @@ test("no tab repeats its name as a heading", () => {
   }
 });
 
-// The event page's team tables open at 50 rows; the same tables elsewhere keep 10.
-test("the event page's team tables set their rows per page; others do not", () => {
+// The event page's team tables open at 50 rows, and so do the Teams page's (their own
+// setting, tested in firstView.test.mjs); the Events page's table and the team page's
+// summary keep the default of 10.
+test("the event page's team tables set their rows per page; the Events page's table and the team summary do not", () => {
   for (const f of ["insightsTable", "sos", "simulation", "tabs"]) {
     const text = readFileSync(join(SRC, "pagesContent/event/[event_id]", `${f}.tsx`), "utf8");
     assert.ok(text.includes("rowsPerPage={EVENT_ROWS_PER_PAGE}"), `${f}.tsx opens at the default`);
   }
-  for (const f of ["pagesContent/teams/insightsTable.tsx", "pagesContent/events/insightsTable.tsx", "pagesContent/team/summaryOverview.tsx"]) {
+  for (const f of ["pagesContent/events/insightsTable.tsx", "pagesContent/team/summaryOverview.tsx"]) {
     assert.ok(!readFileSync(join(SRC, f), "utf8").includes("rowsPerPage"), `${f} changes its rows per page`);
   }
 });
 
 // Tables whose rows come from many events draw no alliance chips.
-test("the Noteworthy and Upcoming tabs draw no alliance chips; the team match list does", () => {
-  for (const f of ["pagesContent/matches/noteworthy.tsx", "pagesContent/matches/upcoming.tsx"]) {
+test("the Records match boards and the Upcoming list draw no alliance chips; the team match list does", () => {
+  for (const f of ["pagesContent/records/rows.tsx", "pagesContent/matches/upcoming.tsx"]) {
     assert.ok(readFileSync(join(SRC, f), "utf8").includes("showChips={false}"), `${f} draws chips`);
   }
   assert.ok(!readFileSync(join(SRC, "pagesContent/team/overview.tsx"), "utf8").includes("showChips"));

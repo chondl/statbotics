@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime
 
 import test_fakes as fakes
 
@@ -53,6 +54,11 @@ def env_names(value):
     if value.startswith("^"):
         sep, value = value[1], value[3:]
     return [kv.split("=", 1)[0] for kv in value.split(sep) if kv]
+
+
+def real_site_static(services):
+    """The make override that runs the real site_static.py against the faked Cloudflare."""
+    return f"SITE_STATIC=python3 {os.path.join(HERE, 'site_static.py')} --api {services.cf_api}"
 
 
 class MakeCase(unittest.TestCase):
@@ -175,6 +181,8 @@ class Ship(MakeCase):
         stage = self.index("site_static", "stage")
         upload = self.index("wrangler", "deploy")
         shipped = self.index("site_static", "shipped")
+        check = self.index("site_static", "check", "--write-also")
+        self.assertLess(check, min(build, export, tool))
         self.assertLess(max(build, export, tool), roll)
         self.assertLess(roll, stage)
         self.assertLess(stage, upload)
@@ -232,6 +240,12 @@ class Ship(MakeCase):
         self.assertEqual(env_names(value), settings_list("roll"))
         self.assertIn(f"RELEASE_COMMIT={COMMIT}", value)
         self.assertIn(f"SENTRY_DSN={self.services.dsn('1')}", value)
+        # The API latency lines' settings come from ship.env, so changing one is a
+        # one-line change there and a ship.
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        for name in settings_list("roll")[3:]:
+            self.assertIn(f"{name}={env[name]}", value.split(","))
         for flag in ("--set-env-vars", "--clear-env-vars", "--remove-env-vars", "--set-secrets", "--env-vars-file"):
             self.assertNotIn(flag, args)
         self.assertNotIn("deploy", args)
@@ -272,7 +286,13 @@ class Ship(MakeCase):
         events = self.services.sentry.events()
         self.assertEqual(len(events), 1)
         ev = events[0]
-        self.assertEqual(ev["logentry"]["formatted"], "ship step failed: check-prepared")
+        title, first_step = ev["logentry"]["formatted"].split("\n")
+        self.assertEqual(title, f"Deploy failed at check-prepared (release {COMMIT[:12]})")
+        log = ev["tags"]["ship_log"]
+        self.assertRegex(log, rf"^\d{{8}}T\d{{6}}Z-{COMMIT[:12]}\.log$")
+        [named] = [line for line in out.splitlines() if line.startswith("ship: release ")]
+        self.assertTrue(named.endswith(f"/ship-logs/{log}"), named)  # the log the ship names
+        self.assertEqual(first_step, f"First step: read the ship log {log}; run `make check-prepared`.")
         self.assertEqual(ev["release"], COMMIT)
         self.assertIn("check-prepared: 3 misses", ev["extra"]["lines"])
         self.assertEqual(self.services.sentry.envelopes[0][0], "1")  # the server project
@@ -297,6 +317,22 @@ class Ship(MakeCase):
         self.assertIn("sentry: not sent: HTTP 429", out_refused)
         self.assertEqual(rc_refused, rc_accepted)
         self.assertEqual(out_refused.splitlines()[-1], out_accepted.splitlines()[-1])
+
+    def test_an_archive_without_its_list_stops_the_ship_before_it_builds_rolls_uploads_or_records(self):
+        # The real site_static.py against the faked Cloudflare: the fake command cannot show that
+        # the recipe stops on the script's own exit before the first write anywhere.
+        private = self.services.cloudflare.buckets["statbotics-private"]
+        private["site-builds/files/B1/_buildManifest.js"] = (b"m", "application/octet-stream")
+        before = dict(private)
+        rc, out, _ = self.make("ship", real_site_static(self.services))
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (archive-check)")
+        self.assertIn("r2://statbotics-private/site-builds has no builds.json", out)
+        self.assertFalse(self.calls("yarn") or self.calls("wrangler"))
+        self.assertEqual([c["args"] for c in self.calls("gcloud")
+                          if {"submit", "update", "storage", "deploy"} & set(c["args"])], [])
+        self.assertEqual([r[:2] for r in self.services.cloudflare.requests if r[0] != "GET"], [])
+        self.assertEqual(private, before)
 
     def test_an_empty_dsn_stops_the_ship_naming_it(self):
         rc, out, err = self.make("ship", "SENTRY_DSN_PAGES=")
@@ -380,6 +416,35 @@ class Scheduler(MakeCase):
         self.assertIn(f"RELEASE_COMMIT={COMMIT}", create[create.index("--set-env-vars") + 1])
         self.assertIn("statbotics-reprocess-2025", create)
 
+    def fill_records_create(self, year):
+        rc, out, err = self.make("fill-records", f"YEAR={year}")
+        self.assertEqual(rc, 0, out + err)
+        return [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]][0]
+
+    def test_fill_records_runs_one_season_s_fill_as_a_job_with_every_required_setting_and_pauses_nothing(self):
+        create = self.fill_records_create(2019)
+        names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
+        self.assertEqual(sorted(names), sorted(set(settings_list("job")) | {"RELEASE_COMMIT"}))
+        self.assertIn(f"RELEASE_COMMIT={COMMIT}", create[create.index("--set-env-vars") + 1])
+        self.assertIn("statbotics-fill-records-2019", create)
+        self.assertIn("rp.fill_season(2019)", create[create.index("--args") + 1])
+        self.assertLess(self.index("gcloud", "create"), self.index("gcloud", "execute", "--wait"))
+        # The fill takes no pipeline lock and writes no index: the scheduled jobs keep running.
+        gcloud = self.calls("gcloud")
+        self.assertFalse([c for c in gcloud if c["args"][:2] == ["scheduler", "jobs"]])
+        self.assertNotIn("failures/pause.json", self.services.cloudflare.buckets["statbotics-private"])
+
+    def test_fill_records_all_runs_every_season_s_fill(self):
+        create = self.fill_records_create("all")
+        self.assertIn("statbotics-fill-records-all", create)
+        self.assertIn("rp.fill_seasons()", create[create.index("--args") + 1])
+
+    def test_fill_records_refuses_a_year_that_is_neither_a_season_nor_all(self):
+        rc, out, err = self.make("fill-records", "YEAR=last")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("YEAR", out + err)
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
+
 
 class PrivateBucket(MakeCase):
     def test_private_bucket_creates_the_bucket_once_with_no_public_address(self):
@@ -414,27 +479,62 @@ class PrivateBucket(MakeCase):
 
 class SentryTest(MakeCase):
     def test_sentry_test_creates_the_job_with_list_job_s_settings_plus_release_commit_and_sentry_dsn_and_deletes_it(self):
-        rc, out, err = self.make("sentry-test")
+        rc, out, err = self.make("sentry-test", "SENTRY_SETUP=sentry_setup", "SENTRY_TEST_MARK=st-1")
         self.assertEqual(rc, 0, out + err)
         gcloud = self.calls("gcloud")
         create = [c["args"] for c in gcloud if c["args"][:3] == ["run", "jobs", "create"]][0]
         names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
         self.assertEqual(sorted(names), sorted(set(settings_list("job")) | {"RELEASE_COMMIT", "SENTRY_DSN"}))
-        self.assertIn("src.failures.sentry", create[create.index("--args") + 1])
-        self.assertIn("--test", create[create.index("--args") + 1])
+        self.assertEqual(create[create.index("--args") + 1], "^@@@^-m@@@src.failures.sentry@@@--test@@@--mark@@@st-1")
         self.assertLess(self.index("gcloud", "create"), self.index("gcloud", "execute"))
         self.assertLess(self.index("gcloud", "execute"), self.index("gcloud", "delete"))
         titles = [e["logentry"]["formatted"] for e in self.services.sentry.events()]
-        self.assertEqual(titles, ["rig test error"])
+        self.assertEqual(titles, [f"Test report from the deploy rig (release {COMMIT[:12]}) st-1"])
+        self.assertEqual([l["body"] for l in self.services.sentry.logs()],
+                         [f"Test log line from the deploy rig (release {COMMIT[:12]}) st-1"])
+        # Both log lines, the server's and the rig's, are read back from Sentry.
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")],
+                         [["logs-arrived", "--mark", "st-1", "--expect", "2"]])
+
+    def test_sentry_test_fails_when_its_log_lines_are_not_read_back(self):
+        self.answer("sentry_setup", ["logs-arrived"], "only 1 of 2\n", 1)
+        rc, _, _ = self.make("sentry-test", "SENTRY_SETUP=sentry_setup", "SENTRY_TEST_MARK=st-1")
+        self.assertNotEqual(rc, 0)
+        self.assertTrue([c for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "delete"]])
 
     def test_the_sentry_targets_give_the_setup_script_its_arguments(self):
         for target, extra in (("sentry-setup", ()), ("sentry-usage", ()), ("sentry-recent", ("MIN=30",)),
-                              ("sentry-recent", ())):
+                              ("sentry-recent", ()), ("sentry-recent-logs", ("MIN=30",))):
             rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
             self.assertEqual(rc, 0, out + err)
         self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
             ["setup", "--failure-check-url", f"{RUN_APP}/v3/data/failures"],
-            ["usage"], ["recent", "--minutes", "30"], ["recent", "--minutes", "60"]])
+            ["usage"], ["recent", "--minutes", "30"], ["recent", "--minutes", "60"],
+            ["recent-logs", "--minutes", "30"]])
+
+    def test_the_spans_of_the_sentry_reading_targets_are_their_own(self):
+        # Another target's span (pause-cron's HOURS, bill's DAYS) never leaks in: each target
+        # takes its own default, and a HOURS given wins over a DAYS given.
+        for target, extra in (("runs", ()), ("runs", ("HOURS=3",)), ("api-latency", ()),
+                              ("api-latency", ("HOURS=1",)), ("api-latency", ("DAYS=7",)),
+                              ("api-latency", ("HOURS=1", "DAYS=7")), ("sentry-recent-logs", ())):
+            rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
+            self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
+            ["runs", "--hours", "24"], ["runs", "--hours", "3"], ["api-latency", "--hours", "24"],
+            ["api-latency", "--hours", "1"], ["api-latency", "--days", "7"],
+            ["api-latency", "--hours", "1"], ["recent-logs", "--minutes", "60"]])
+
+    def test_pause_cron_and_bill_keep_their_own_defaults(self):
+        rc, out, err = self.make("pause-cron")
+        self.assertEqual(rc, 0, out + err)
+        window = json.loads(self.services.cloudflare.buckets["statbotics-private"]["failures/pause.json"][0])
+        span = datetime.fromisoformat(window["until"]) - datetime.fromisoformat(window["written"])
+        self.assertEqual(round(span.total_seconds()), 6 * 3600)
+        # bill's query by a logging fake in bq's place.
+        rc, out, err = self.make("bill", "BQ=probe")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("INTERVAL 30 DAY", " ".join(self.calls("probe")[-1]["args"]))
 
 
 class Archives(MakeCase):
@@ -454,6 +554,28 @@ class Archives(MakeCase):
         self.assertEqual(self.calls("site_static")[-1]["args"],
                          ["copy", "--from", "r2://statbotics-private/site-builds",
                           "--to", "gs://statbotics-staging-site/site-builds"])
+
+    def test_archive_init_starts_a_new_archive_once_and_no_target_reads_a_source_without_a_list(self):
+        # The real site_static.py against the faked Cloudflare, both archives in the private
+        # bucket: the targets' arguments and exit codes as make runs the script.
+        real, other = real_site_static(self.services), "SITE_ARCHIVE_ALSO=r2://statbotics-private/copy"
+        private = self.services.cloudflare.buckets["statbotics-private"]
+        for target in ("archive-compare", "archive-copy"):
+            rc, out, err = self.make(target, real, other)
+            self.assertNotEqual(rc, 0, target)
+            self.assertIn("r2://statbotics-private/site-builds has no builds.json", out + err)
+        self.assertEqual(private, {})
+        rc, out, err = self.make("archive-init", real)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(private["site-builds/builds.json"][0]), [])
+        rc, out, err = self.make("archive-init", real)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("already holds builds.json", out + err)
+        # The destination of the first copy has no list yet; that is expected.
+        for target in ("archive-copy", "archive-compare"):
+            rc, out, err = self.make(target, real, other)
+            self.assertEqual(rc, 0, out + err)
+        self.assertEqual(json.loads(private["copy/builds.json"][0]), [])
 
 
 class ReadOnlyChecks(MakeCase):

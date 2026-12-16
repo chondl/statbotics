@@ -1,4 +1,5 @@
 import { matchesDistrict } from "./caHalf";
+import { inEurope } from "./europe";
 import {
   canadaOptions,
   competingOptions,
@@ -106,55 +107,7 @@ export const filterData = (data: any[] | undefined, filter: any) => {
       } else if (key === "district") {
         filteredData = filteredData.filter((datum) => matchesDistrict(datum, value));
       } else if (key === "country" && value === "Europe") {
-        let countries = [
-          "albania",
-          "andorra",
-          "austria",
-          "belarus",
-          "belgium",
-          "bosnia-herzegovina",
-          "bulgaria",
-          "croatia",
-          "cyprus",
-          "czech republic",
-          "denmark",
-          "estonia",
-          "finland",
-          "france",
-          "germany",
-          "greece",
-          "hungary",
-          "iceland",
-          "ireland",
-          "italy",
-          "kosovo",
-          "latvia",
-          "liechtenstein",
-          "lithuania",
-          "luxembourg",
-          "malta",
-          "moldova",
-          "monaco",
-          "montenegro",
-          "netherlands",
-          "macedonia",
-          "norway",
-          "poland",
-          "portugal",
-          "romania",
-          "san marino",
-          "serbia",
-          "slovakia",
-          "slovenia",
-          "spain",
-          "sweden",
-          "switzerland",
-          "ukraine",
-          "united kingdom",
-        ];
-        filteredData = filteredData.filter((datum) =>
-          countries.includes(datum["country"]?.toLowerCase())
-        );
+        filteredData = filteredData.filter((datum) => inEurope(datum["country"]));
       } else {
         filteredData = filteredData.filter((datum) => datum[key] === value);
       }

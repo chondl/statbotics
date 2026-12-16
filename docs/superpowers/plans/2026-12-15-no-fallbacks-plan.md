@@ -646,12 +646,8 @@ merged failing ship's list: today `backend/src/tba`, `backend/src/utils`, the ri
 
 ### U8-C15 `team_to_events` (F3.3)
 
-Joins the first ship at which `python3 docs/superpowers/rig/deploy/site_static.py list
---archive r2://statbotics-private/site-builds` lists no build older than
-`DEIkw-IAEQy8sVABxMlKz`, no earlier than Fri 12-18 20:01 PT; the one-address ship if it comes
-after that, else a later ship. Tests: `test_declared_list.py` and the rehearsal without the
-entry; `test_team_parts.py` keeps its `team_to_events` case. The coordinator records the
-`list` output before the merge.
+No work: F3.3 keeps the file, which the Events page reads for a reader who follows a team
+(remaining features, section 3).
 
 ### By hand around the one-address ship
 
@@ -718,7 +714,7 @@ spec's details name it, with the file moves of decision 11), the command and the
 | F3.7, F3.8 | `test_retirement.py` "`blobs-retire` deletes …"; "`unversioned-delete` deletes exactly the paths the index lists and no other object" | D | U8 |
 | F4.1 | `test_failures.py` (the lateness, record, race, window, `since`, pause and nesting cases of U1's first task); `test_ship_target.py` "`pause-cron` and `resume-cron` …; `reprocess-year` resumes them on failure" | B, D | U1, U6a |
 | F4.2 | `test_failures.py` "a trailing cycle's health check results leave the current season's in place" | B | U1 |
-| F4.3, F13.3 | `test_failures.py` "a failing fake whose error holds a Cloudflare R2 host and the TBA key, in its message and in a frame's local variable, sends neither …"; `test_sentry_server.py` "no request header, query string or user reaches the sender" | B | U1 |
+| F4.3, F13.3 | `test_failures.py` "a failing fake whose error holds a Cloudflare R2 host and the TBA key, in its message and in a frame's local variable, sends neither …"; `test_sentry_server.py` "no request header, cookie, user or secret reaches the sender" and "a secret value in a query string is removed" | B | U1 |
 | F4.4 | `test_failure_check.py` "a failure for this release exits non-zero; a standing one is printed and does not"; "`--init` writes `_started.json` only if absent"; "it sends its own user agent"; `test_ship_target.py` "the second part runs all three checks and the last line is `ship: failed (…)` …" | D | U6a |
 | F4.5 | `test_route_failures.py` the five "a failed … answers 5xx" cases | B | U2-S |
 | F4.6 | `test_snapshot_format.py` "each of the three states gives its outcome at each caller" | B | U2-S |

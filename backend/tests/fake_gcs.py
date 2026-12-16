@@ -11,7 +11,33 @@ them:
   ``PreconditionFailed`` unless the live generation is ``g`` (``0`` means
   "must not exist");
 - a download of a missing object (or missing generation) raises ``NotFound``;
-- ``blob.md5_hash`` is the base64 of the binary MD5 of the stored bytes.
+- ``blob.md5_hash`` is the base64 of the binary MD5 of the stored bytes;
+- listed blobs carry their generation, and ``blob.delete()`` on a blob naming a
+  generation deletes only that generation: once the object has been written
+  again it raises ``NotFound`` and the new generation stays; a missing object
+  raises ``NotFound`` (believed, from Google's documentation of a delete with
+  ``generation``; the production bucket keeps no older generation).
+
+- a download sets the blob's ``generation`` to the generation it served, as
+  the client does from the answer's ``X-Goog-Generation``;
+- ``bucket.copy_blob`` returns the new blob with its generation, and the copy
+  keeps the source's metadata (Google's copy with no request body; seen in
+  google-cloud-storage 3.1.0's ``copy_blob``, which sends none, and in
+  Google's documentation of the copy, believed for the stored result);
+- a blob returned by ``get_blob`` or listed carries its generation, so its
+  download is pinned (the real client downloads through the ``mediaLink``,
+  which names the generation: seen on Tue 12-15).
+
+``bucket.stale_unpinned = True`` stands for Google's built-in cache of a
+publicly readable object (its documentation: "downloads might continue to
+receive earlier versions of an object, even after uploading a newer
+version"): a download that names no generation then serves the generation
+before the live one, when there is one. A download naming a generation is
+never served from it (a different address; believed).
+
+``bucket.writes`` records each write through the client surface (upload and
+copy) as ``(name, cache_control)``; ``put`` and seeding ``objects`` stand for
+other writers and are not recorded. Every bucket made is in ``MADE``.
 
 Hooks for fault injection: ``bucket.before_download`` and
 ``bucket.before_upload`` are lists of callables ``(blob) -> None`` run before
@@ -49,7 +75,13 @@ class FakeBlob:
         if self.generation is None:
             if self.name not in self.bucket.objects:
                 raise NotFound(f"No such object: {self.name}")
-            return self.bucket.objects[self.name]
+            served = self.bucket.generation_of(self.name)
+            if self.bucket.stale_unpinned:
+                earlier = [g for (n, g) in self.bucket.history if n == self.name and g < served]
+                if earlier:
+                    served = max(earlier)
+            self.generation = served
+            return self.bucket.history[(self.name, served)]
         key = (self.name, self.generation)
         if key not in self.bucket.history:
             raise NotFound(f"No such object: {self.name}#{self.generation}")
@@ -96,9 +128,17 @@ class FakeBlob:
             content_type=content_type or None,
         )
         self.bucket.uploads.append(self.name)
+        self.bucket.writes.append((self.name, self.cache_control))
         self.generation = self.bucket.generation_of(self.name)
 
     def delete(self) -> None:
+        """As Google's: a blob naming a generation deletes only that
+        generation, so once the object has been written again (a bucket
+        without versioning keeps no older generation) it raises NotFound and
+        the new one stays; a missing object raises NotFound."""
+        live = self.bucket.generation_of(self.name)
+        if live == 0 or (self.generation is not None and self.generation != live):
+            raise NotFound(f"No such object: {self.name}#{self.generation}")
         self.bucket.objects.pop(self.name, None)
         self.bucket.generations.pop(self.name, None)
 
@@ -116,7 +156,10 @@ class FakeBucket:
         self.downloads: List[Tuple[str, Optional[int]]] = []
         self.before_download: List[Callable[[FakeBlob], None]] = []
         self.before_upload: List[Callable[[FakeBlob], None]] = []
+        self.writes: List[Tuple[str, Optional[str]]] = []
+        self.stale_unpinned = False
         self._next_generation = 1
+        MADE.append(self)
 
     # ----------------------------------------------------------- helpers
     def _new_generation(self) -> int:
@@ -164,11 +207,21 @@ class FakeBucket:
         return blob
 
     def list_blobs(self, prefix: str = "") -> List[FakeBlob]:
-        return [self.blob(n) for n in sorted(self.objects) if n.startswith(prefix)]
+        """Listed blobs carry their live generation, as Google's do."""
+        return [
+            self.blob(n, self.generation_of(n)) for n in sorted(self.objects) if n.startswith(prefix)
+        ]
 
     def delete_blobs(self, blobs: List[FakeBlob]) -> None:
         for b in blobs:
             b.delete()
 
-    def copy_blob(self, blob: FakeBlob, bucket: "FakeBucket", new_name: str) -> None:
-        bucket.put(new_name, self.objects[blob.name], **self.metadata.get(blob.name, {}))
+    def copy_blob(self, blob: FakeBlob, bucket: "FakeBucket", new_name: str) -> FakeBlob:
+        meta = self.metadata.get(blob.name, {})
+        g = bucket.put(new_name, self.objects[blob.name], **meta)
+        bucket.writes.append((new_name, meta.get("cache_control")))
+        return FakeBlob(bucket, new_name, g)
+
+
+# Every FakeBucket made, so a check after a test can read each one's writes.
+MADE: List[FakeBucket] = []

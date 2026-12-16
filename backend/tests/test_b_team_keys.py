@@ -177,6 +177,7 @@ def test_synthetic_teams_excluded_from_year_population():
     import src.data.epa.agg as agg
 
     src = open(agg.__file__).read()
-    assert "if is_synthetic_team(ty.team):" in src
+    # The population is the season teams less the synthetic ones.
+    assert "population = {t for t in season_teams(objs) if not is_synthetic_team(t)}" in src
     # The guard sits after the per-team fields are computed.
-    assert src.index("ty.team_matches = ") < src.index("if is_synthetic_team(ty.team):")
+    assert src.index("ty.team_matches = ") < src.index("if ty.team not in population:")

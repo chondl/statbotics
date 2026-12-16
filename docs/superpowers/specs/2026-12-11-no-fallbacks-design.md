@@ -177,9 +177,18 @@ with a failure depends on the cause.
 ## Degradations you are deciding to keep
 
 A **degradation** is keeping on in a reduced way when something is missing. The rule this
-work adds says each one is your decision. Approving the design decides these 16:
+work adds says each one is your decision. Approving the design decides these 18:
 
 - **One page's bad data does not stop the rest** (the third row above).
+- **A settled event goes with the data it has.** Once an event has settled, 48 hours after
+  its end, it is Completed even when TBA never got its playoffs. At an off-season event, a
+  playoff team TBA puts on no alliance is a note naming the event, not mail. The page shows
+  the event without an error
+  ([requirements F14](2026-12-11-no-fallbacks-design-requirements.md#f14-settled-events)).
+- **A browser that refuses its storage only costs speed.** When a visitor's browser cannot
+  read or write its store or localStorage, or a request made ahead of need fails, the page
+  reads the data as it would without them and draws it somewhat later; nothing is reported
+  ([requirements F15](2026-12-11-no-fallbacks-design-requirements.md#f15-the-browsers-own-storage-and-the-prefetch)).
 - **Sentry being down never stops the mirror.** A report Sentry refuses is printed and
   dropped; the deploy or the job carries on.
 - **The 14 the audit found stay.** Eight are things a visitor can meet: a saved copy shown
@@ -192,7 +201,7 @@ work adds says each one is your decision. Approving the design decides these 16:
   tools, and a page reading a finished event through a second address.
 
 The code holds these at about 25 places, since one degradation can sit at several. Sorting
-those places may also turn up a degradation that is not one of the 16; that is the list that
+those places may also turn up a degradation that is not one of the 18; that is the list that
 could come back to you.
 
 ## What is retired

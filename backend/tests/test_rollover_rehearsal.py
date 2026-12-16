@@ -102,6 +102,8 @@ def season_source(y: int):
             red_1=254, red_2=1678, blue_1=6238, blue_2=118, red_dq="",
             red_surrogate="", blue_dq="", blue_surrogate="", red_score=100,
             blue_score=90, red_no_foul=95, blue_no_foul=85, time=events[ev].time + 10,
+            # The EPA replay predicts every match (stubbed here, so given).
+            epa_win_prob=0.6, epa_winner=MatchWinner.RED,
         )
         for ev in events
     }
@@ -213,6 +215,30 @@ def run_past_reprocess(year: int) -> None:
     """The sweep's and `make reprocess-year`'s driver: the year's hist
     pages, its icon files, then the chained current-year re-render."""
     data_main.reprocess_year(year)
+
+
+def run_records_fill(monkeypatch: Any, first: int) -> None:
+    """The end of rollout step 2 of the record files as production ran it (`make
+    fill-records`, `records_publish.fill_seasons`): the All time pair's marker, which
+    every later publish follows, and the pair built from the seasons' summaries. The
+    seasons' own files and summaries are already written by the rehearsal's publishes
+    (each publish of a season writes them), so the fill's per-season reads of the stored
+    tables are not repeated. Production holds every season from 2002; the rehearsal's
+    seasons start at ``first``. A later publish that rebuilds the pair without a cycle's
+    own Team rows (a trailing cycle, window close) reads them from the stored tables,
+    which this rehearsal's fake store does not serve to DuckDB: it gets the rehearsal's
+    teams, the rows `teams/all` is built from (as tests/test_records_files.py does)."""
+    from src.site import records_publish
+
+    monkeypatch.setattr(
+        records_publish,
+        "seasons",
+        lambda: [y for y in range(first, constants.CURR_YEAR + 1) if y != 2021],
+    )
+    monkeypatch.setattr(records_publish, "_read_teams", lambda: list(TEAMS))
+    with failures.run("job-reprocess", long=True):
+        records_publish._start_all_time()
+        records_publish.publish_all_time(list(TEAMS))
 
 
 def run_icon_job() -> None:
@@ -368,6 +394,7 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch, failu
     run_past_reprocess(2025)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2024)
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2024, 2025]}) == []
     assert recorded_failures(failures_seen) == []
     # The week 1 regional is being played: its live copy exists; the
@@ -409,8 +436,10 @@ def season_wide_file(bucket: FakeBucket, path: str) -> Dict[str, Any]:
 def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch):
     """F6.3: while a season is live, its season list, its top-100 file, its
     season parts (current season) and the home files carry the season
-    windows as ``unsettled``, so a page can tell fresh from settled; a past
-    season's files carry none (their bytes, and the year epoch, stay put)."""
+    windows as ``unsettled``, each trailing team-year file the windows of the
+    team's own events and each Noteworthy file those of the events it is drawn
+    from, so a page can tell fresh from settled; a past season's files carry
+    none (their bytes, and the year epoch, stay put)."""
     bucket = rig
     # Sun 2026-11-01: 2027 is current, 2026 the trailing season, 2025 past.
     at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
@@ -419,26 +448,69 @@ def test_the_live_seasons_season_wide_files_carry_their_windows(rig, monkeypatch
     assert data_main.update_trailing_year(full=True)["status"] == "success"
     run_current_cycle()
 
-    def windows_of(year: int) -> List[List[int]]:
+    def windows_of(year: int, season_events_only: bool = False) -> List[List[int]]:
         events = season_source(year)[2].values()
+        if season_events_only:
+            events = [e for e in events if e.type != EventType.OFFSEASON]
         return [list(w) for w in sorted(event_window(e.start_date, e.end_date) for e in events)]
 
-    live = [f"team_years/{y}" for y in (2027, 2026)]
-    live += [f"team_years/{y}.limit=100.metric=epa" for y in (2027, 2026)]
+    live = [f"team_years/2027", "team_years/2027.limit=100.metric=epa"]
     live += [f"team_years/2027.part={s}" for s in DECLARED["team_part_starts"]]
+    # Every fixture team plays both events, so its own events' windows are the season's.
+    live += [f"team/{t.team}/2026" for t in TEAMS]
     for path in live:
-        year = int(path[len("team_years/") :][:4])
+        year = year_from_path(path)
         assert season_wide_file(bucket, path).get("unsettled") == windows_of(year), path
+    # The trailing season's list and top-100 file change only by its season events.
+    for path in ("team_years/2026", "team_years/2026.limit=100.metric=epa"):
+        assert season_wide_file(bucket, path)["unsettled"] == windows_of(2026, True), path
     for path in ("home/listing", "home/live"):
         assert season_wide_file(bucket, path)["unsettled"] == windows_of(2027), path
-    past = json.loads(
-        zlib.decompress(
-            bucket.objects[
-                f"hist/{effective_hist_epoch(Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT])), 2025)}/team_years/2025"
-            ]
-        )
+    # Noteworthy is drawn from every event but offseason ones: the regional's window.
+    for year in (2027, 2026):
+        casj = season_source(year)[2][f"{year}casj"]
+        assert season_wide_file(bucket, f"noteworthy_matches/{year}")["unsettled"] == [
+            list(event_window(casj.start_date, casj.end_date))
+        ]
+    epoch = effective_hist_epoch(
+        Manifest.from_json(gzip.decompress(bucket.objects[MANIFEST_OBJECT])), 2025
     )
-    assert "unsettled" not in past
+    for path in ("team_years/2025", "team/254/2025", "noteworthy_matches/2025"):
+        past = json.loads(zlib.decompress(bucket.objects[f"hist/{epoch}/{path}"]))
+        assert "unsettled" not in past, path
+
+
+def _match_times(value: Any, out: Dict[str, List[Any]]) -> None:
+    """Every published match row's ``time``, by match key (``key`` of a match
+    row, ``match`` of a team's match row)."""
+    if isinstance(value, dict):
+        key = value.get("match") if "match" in value else value.get("key")
+        if isinstance(key, str) and "_qm" in key and "time" in value:
+            out.setdefault(key, []).append(value["time"])
+        for v in value.values():
+            _match_times(v, out)
+    elif isinstance(value, list):
+        for v in value:
+            _match_times(v, out)
+
+
+def test_every_published_match_time_is_the_stored_time(rig, mirror, monkeypatch):
+    """The season's order is computed, never stored or published: every
+    match row of every file a page reads, in a past, the trailing and the
+    current season, carries the match's stored ``time`` (here a time outside
+    the event's dates, which the order would place)."""
+    at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    run_past_reprocess(2025)
+    run_current_cycle()
+    assert data_main.update_trailing_year(full=True)["status"] == "success"
+    run_current_cycle()
+    stored = {m.key: m.time for y in (2025, 2026, 2027) for m in season_source(y)[4].values()}
+    seen: Dict[str, List[Any]] = {}
+    for key, body in mirror.objects.items():
+        if key.endswith(".bin") and not key.startswith(("icons/", "icon_sheets/")):
+            _match_times(json.loads(zlib.decompress(body)), seen)
+    assert set(seen) == set(stored)
+    assert {k: set(ts) for k, ts in seen.items()} == {k: {t} for k, t in stored.items()}
 
 
 def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):
@@ -449,6 +521,7 @@ def test_a_file_nothing_writes_is_caught(rig, mirror, monkeypatch):
     run_past_reprocess(2025)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2025)
     for name in [n for n in bucket.objects if n.endswith("noteworthy_matches/2025")]:
         del bucket.objects[name]
         del mirror.objects[name + ".bin"]
@@ -464,6 +537,7 @@ def test_a_missing_live_copy_or_sheet_image_is_caught(rig, mirror, monkeypatch):
     at(monkeypatch, datetime(2026, 3, 21, 18, 0, tzinfo=timezone.utc), 2026)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2026)
     del mirror.objects["live/event/2026casj.bin"]
     del mirror.objects["live/team_years/2026.part=0.bin"]
     sheet_index = json.loads(zlib.decompress(bucket.objects["icon_sheets/2026/0"]))
@@ -609,6 +683,7 @@ def test_the_next_cycle_writes_what_the_stopped_one_did_not_follow_on_files_incl
     run_past_reprocess(2025)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2025)
     snapshot_before = bucket.objects[SNAPSHOT_2026]
     live_before = bucket.objects["home/live"]
 
@@ -823,6 +898,7 @@ def test_the_awkward_cases_publish_every_declared_file(rig, mirror, monkeypatch,
     run_past_reprocess(2025)
     run_current_cycle()
     run_icon_job()
+    run_records_fill(monkeypatch, 2025)
     assert check_declared(bucket, mirror, {"current": [2026], "past": [2025]}) == []
     assert recorded_failures(failures_seen) == []
     from src.data.sweep import normalize_cursor

@@ -1,6 +1,6 @@
 // Guards that keep pages off the mirror's server (contract 4.2): pages read only
-// prepared files, and exactly two reads (filtered Noteworthy, filtered Upcoming
-// Matches) go to the server, from one module. Outside the mirror a page reaches only Sentry
+// prepared files, and exactly two reads (a filtered match board of the Records page, the filtered
+// Upcoming list of the Matches page) go to the server, from one module. Outside the mirror a page reaches only Sentry
 // (from the page collector, src/api/errorReports.ts) and The Blue Alliance (from the robot
 // photo helper, src/utils.tsx) (requirements F13.6). The export's settings, the release in
 // every page and the server exceptions' answers are checked here too.
@@ -161,7 +161,7 @@ test("the server exceptions are exactly two", () => {
   const text = files.find((f) => f.rel === "api/serverExceptions.ts").text;
   const exports = text.match(/^\s*export\b.*$/gm) ?? [];
   assert.equal(exports.length, 2, exports.join("\n"));
-  assert.match(text, /export async function getFilteredNoteworthyMatches\(/);
+  assert.match(text, /export async function getFilteredRecordMatches\(/);
   assert.match(text, /export async function getFilteredUpcomingMatches\(/);
   // Their paths come from the tested builder, which gives none without a filter.
   assert.match(text, /from "\.\/core\/serverQuery"/);
@@ -191,7 +191,7 @@ test("with no filter set the exceptions have no server path: unfiltered reads go
 });
 
 test("the server failing on a filtered tab gives the status line with the answer's status", async () => {
-  // D9: the filtered Noteworthy and Upcoming Matches tabs show the status line, never an
+  // D9: the filtered match boards and the filtered Upcoming list show the status line, never an
   // empty list, when the server cannot be reached, answers an error or answers unreadably.
   const answer = (status, json) => async () => ({ ok: status === 200, status, json });
   const path = "/noteworthy_matches/2026?week=3";

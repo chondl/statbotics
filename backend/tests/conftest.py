@@ -47,6 +47,30 @@ def sentry_sent(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def run_lines(monkeypatch):
+    """Every run line the server would send to Sentry, as dicts (the run
+    lines design), apart from ``sentry_sent``; the day's ceiling is reset."""
+    sent: list = []
+    monkeypatch.setattr(sentry, "RUN_LINE_SENDER", sent.append)
+    sentry.reset_run_lines()
+    return sent
+
+
+@pytest.fixture(autouse=True)
+def api_lines(monkeypatch):
+    """Every API latency line the server would send to Sentry, as dicts (the
+    API latency lines design), apart from ``sentry_sent``; a fresh count of
+    requests and intervals, and no open run, per test."""
+    sent: list = []
+    monkeypatch.setattr(sentry, "API_LINE_SENDER", sent.append)
+    from src.failures import api_lines as al, open_runs
+
+    open_runs.reset_for_tests()
+    al.reset_for_tests()
+    return sent
+
+
+@pytest.fixture(autouse=True)
 def _gate_always_probes(request, monkeypatch):
     """Gate tests probe on every call unless they test the five-minute
     cadence itself (marker ``cadence``)."""
@@ -105,6 +129,33 @@ def _no_tba_network(monkeypatch):
     import src.tba.main as tba_main
 
     monkeypatch.setattr(tba_main, "session", _NoNetworkSession())
+
+
+@pytest.fixture(autouse=True)
+def _read_back_objects_no_store():
+    """Every write the suite makes to an object the pipeline reads back
+    (``state_objects.READ_BACK``: the snapshots, all of ``state/``, the TBA
+    cache archives, ``trailing/status.json``, ``manifest.json``) carries
+    ``Cache-Control: no-store``, so Google's storage never serves a cached
+    older copy. Checked on the fake bucket's record of writes, after every
+    test, so a new writer of such an object cannot forget the header.
+    The generations this process wrote are forgotten between tests."""
+    from src.google import state_objects
+    from tests import fake_gcs
+
+    state_objects.reset_for_tests()
+    fake_gcs.MADE.clear()
+    yield
+    missing = sorted(
+        {
+            (name, cache_control)
+            for bucket in fake_gcs.MADE
+            for name, cache_control in bucket.writes
+            if state_objects.reads_back(name) and cache_control != state_objects.NO_STORE
+        }
+    )
+    fake_gcs.MADE.clear()
+    assert not missing, f"written without Cache-Control: no-store: {missing}"
 
 
 @pytest.fixture(autouse=True)

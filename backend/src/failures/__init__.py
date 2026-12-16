@@ -13,11 +13,19 @@ A failure first recorded is one Sentry error; a repeat while it stands, and
 every note, a Sentry log line (F13.2). A failure or note carries only a kind
 and a subject that matches ``SUBJECT_PATTERNS``, never error text, so nothing
 the failure check or ``/info`` shows can hold a key or a host (F13.3).
+
+Every run that is not joined to another sends a run line at its start and
+one at its finish, the finish line with the run's outcome, time and work
+figures (``count``, ``gauge``; ``src/failures/run_lines.py``), even when an
+exception stops it; a figure that crosses a leading indicator's threshold is
+a note of its own kind, sent once while it stands (the run lines design).
 """
 
+import contextvars
 import copy
 import json
 import re
+import secrets
 import sys
 import threading
 import time
@@ -28,7 +36,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Set, Tuple
 
-from src.failures import sentry
+from src.failures import figures, run_lines, sentry
+from src.failures import open_runs
+
+# The API's leading indicator (src/failures/api_lines.py), a note recorded
+# outside any run (``record_note``) against the source ``api``.
+API_TRENDS = ("api-slow",)
 
 KINDS_FAILURE = (
     "read-failed",
@@ -39,6 +52,7 @@ KINDS_FAILURE = (
     "health-check-failed",
     "tba-rejected",
     "tba-unreadable",
+    "tba-gone",
     "run-failed",
 )
 KINDS_NOTE = (
@@ -47,8 +61,111 @@ KINDS_NOTE = (
     "tba-unavailable",
     "tba-limited",
     "evidence-refused",
-)
+    "health-check-noted",
+) + run_lines.TRENDS + API_TRENDS
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
+
+# A failure's Sentry title (the report rule, DEPLOY.md "What a report says"):
+# what happened, to what, and where, as "<head>: <what> (<source>)". Per
+# kind: the head, the rest with a subject ({} is the subject in words) and
+# the rest without one.
+TITLES = {
+    "read-failed": ("Update stopped", "could not read {}", "could not read a file"),
+    "write-failed": ("Update stopped", "could not write {}", "could not write a file"),
+    "render-failed": ("File not rebuilt", "could not build {}", "could not build a file"),
+    "snapshot-unreadable": (
+        "Snapshot unreadable",
+        "could not read the snapshot of {}",
+        "could not read a snapshot",
+    ),
+    "live-copy-behind": (
+        "Live copies behind",
+        "they have differed from the index for over 15 minutes",
+        "they have differed from the index for over 15 minutes",
+    ),
+    "health-check-failed": ("Health check failed", "{}", "a check failed"),
+    "tba-rejected": ("TBA refused the mirror's key", "reading {}", "reading TBA"),
+    "tba-unreadable": ("TBA answer not readable", "{}", "an answer"),
+    "tba-gone": (
+        "TBA no longer has it",
+        "404 for {}; the stored answer stays",
+        "404 for a path the mirror holds; the stored answer stays",
+    ),
+    "run-failed": ("Update stopped", "an error no code caught, {}", "an error no code caught"),
+}
+# The first thing to do, where it is known: the report's second line.
+FIRST_STEPS = {"health-check-failed": "First step: run `make health-check-live`."}
+FAILURE_CHECK_FIRST_STEP = "First step: run `make failure-check`."
+
+
+def _in_words(subject: str) -> str:
+    """A subject as a title says it: a season, an event, or a file's path."""
+    if re.fullmatch(r"\d{4}", subject):
+        return f"season {subject}"
+    if re.fullmatch(r"\d{4}[a-z0-9]+", subject):
+        return f"event {subject}"
+    return subject
+
+
+def title(source: str, kind: str, subject: Optional[str]) -> str:
+    """A failure's Sentry title, e.g. ``Update stopped: could not write
+    manifest.json (cycle-current)``."""
+    head, with_subject, without = TITLES[kind]
+    what = without if subject is None else with_subject.format(_in_words(subject))
+    return f"{head}: {what} ({source})"
+
+
+# A leading indicator's note title (run_lines.TRENDS), by the same rule; its log
+# line is sent once while the note stands. ``{share}`` is the source's slow
+# share in words.
+NOTE_TITLES = {
+    "run-slow": ("Run slow", "it used {share} of its time limit or more"),
+    "memory-high": (
+        "Memory high",
+        f"the process used {int(run_lines.MEMORY_SHARE * 100)}% of its memory limit or more",
+    ),
+    "store-retrying": ("Store retrying", "store calls failed and were tried again"),
+    "collection-backlog": (
+        "Collection backlog",
+        f"{run_lines.COLLECTION_BACKLOG:,} objects or more were found to delete",
+    ),
+    # api_lines.NOTE_P90_S; a test keeps the two equal.
+    "api-slow": ("API slow", "90% of requests took over 5 s in five minutes"),
+}
+
+
+def note_title(source: str, kind: str) -> str:
+    """A leading indicator's note title, e.g. ``Run slow: it used 15% of its time
+    limit or more (tick)``."""
+    head, what = NOTE_TITLES[kind]
+    share = run_lines.SLOW_SHARE.get(source, run_lines.SLOW_SHARE_DEFAULT)
+    return f"{head}: {what.format(share=f'{round(share * 100)}%')} ({source})"
+
+
+def _duration(minutes: int) -> str:
+    return f"{minutes // 60} h" if minutes % 60 == 0 else f"{minutes} min"
+
+
+def check_title(item: "Item") -> str:
+    """The Sentry title of an item the failure check finds newly failing."""
+    src = SOURCES.get(item.source)
+    if item.reason == "late" and src is not None:
+        late = src.late
+        if late["rule"] == "change-seen":
+            return (
+                f"Cycle late: {item.source} has not finished "
+                f"{_duration(late['minutes'])} after a change at TBA was seen"
+            )
+        return f"Job late: {item.source} has not finished for {_duration(late['minutes'])}"
+    if item.reason == "not-finished" and src is not None:
+        return (
+            f"Run not finished: {item.source} started and has not finished "
+            f"within {_duration(src.late['minutes'])}"
+        )
+    if item.reason == "failed" and item.kind is not None:
+        return f"Failure check failing: {title(item.source, item.kind, item.subject)}"
+    key = {"_started": STARTED_KEY, "pause": PAUSE_KEY}.get(item.source, _key(item.source))
+    return f"Failure record unreadable: {key}"
 SUBJECT_PATTERNS = (r"\d{4}", r"\d{4}[a-z0-9]+", r"[a-z_]+(/[A-Za-z0-9_.=\-]+)*")
 
 SCHEMA = 1
@@ -66,9 +183,38 @@ RETRY_WAIT_S: float = 1.0
 # limit is one write a second per object, believed); tests set 0.
 MIN_WRITE_GAP_S: float = 1.0
 # Notes dropped this long after they last occurred.
-NOTE_DROP = {"tba-unavailable": timedelta(days=7), "tba-limited": timedelta(days=7)}
+NOTE_DROP = {
+    "tba-unavailable": timedelta(days=7),
+    "tba-limited": timedelta(days=7),
+    "health-check-noted": timedelta(days=7),
+    **{kind: timedelta(days=7) for kind in run_lines.TRENDS},
+    **{kind: timedelta(days=7) for kind in API_TRENDS},
+}
+# What started a run, for its run lines: the request's
+# ``X-Statbotics-Trigger`` (the server calling itself: ``tick``, ``chain``),
+# Cloud Scheduler's user agent (``scheduler``), any other request (``hand``);
+# without a request, a Cloud Run job (``job``). Set per request by main.py.
+TRIGGERS = ("scheduler", "tick", "chain", "hand", "job")
+TRIGGER: contextvars.ContextVar[str] = contextvars.ContextVar("statbotics_trigger", default="job")
+
+
+def trigger_of(headers: Dict[str, str]) -> str:
+    """A request's trigger from its headers (lower-case names)."""
+    own = headers.get("x-statbotics-trigger", "")
+    if own in ("tick", "chain"):
+        return own
+    if headers.get("user-agent", "").startswith("Google-Cloud-Scheduler"):
+        return "scheduler"
+    return "hand"
+
+
 # A failure that stays until it is cleared, whatever its source's window.
-UNTIL_CLEARED = ("render-failed",)
+UNTIL_CLEARED = ("render-failed", "tba-gone")
+# A failure that names a path and clears by its own rule, not with its
+# season: it does not stop the run's season counting as successful, so it
+# holds no season-named failure of its source standing with it. ``tba-gone``
+# recurs at every visit of its season until it clears.
+NOT_THE_SEASON = ("tba-gone",)
 # How long a stored failure, and an entry of ``_alerted.json``, is kept after
 # it was last seen, beyond its visibility: longer than any gap between two
 # runs of a source (daily jobs, hourly probes, cycles hours apart), so a
@@ -89,12 +235,22 @@ GROUP_SAMPLE = 5
 
 _sleep: Callable[[float], None] = time.sleep
 _monotonic: Callable[[], float] = time.monotonic
+# A run's duration, for its run lines; tests set it.
+_run_clock: Callable[[], float] = time.monotonic
 
 # Test hook, off (None) outside tests: (source, "start", None, None) at every
 # run's entry, joined runs included, and (source, "fail" | "note" | "clear",
 # kind, subject) on every call. The conftest fixture ``failures_seen`` sets
 # it to a new list per test.
 OBSERVED: Optional[List[Tuple[str, str, Optional[str], Optional[str]]]] = None
+
+# Called with the run at every run's entry, joined runs excepted, whatever
+# its source. The reader of TBA registers one (src/tba/main.py): a settled
+# path's ``tba-gone`` clears at the next run of any source.
+OPEN_HOOKS: List[Callable[["Run"], None]] = []
+# Failures this process has cleared from every source's record with
+# ``once=True`` (``Run.clear_everywhere``): not read for again.
+_CLEARED_ELSEWHERE: Set[Tuple[str, Optional[str]]] = set()
 
 
 def _observe(source: str, call: str, kind: Optional[str], subject: Optional[str]) -> None:
@@ -405,10 +561,14 @@ class Run:
         self.long = long
         self.season = season
         self.failed = False
+        # Whether the run's season failed: any failure but NOT_THE_SEASON's.
+        self.season_failed = False
         self.started = iso(now())
         self.failures: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
         self.notes: Dict[Tuple[str, Optional[str]], Dict[str, Any]] = {}
         self.cleared: Set[Tuple[str, Optional[str]]] = set()
+        self.cleared_elsewhere: Set[Tuple[str, Optional[str]]] = set()
+        self._once_elsewhere: Set[Tuple[str, Optional[str]]] = set()
         self.change_seen: Dict[str, str] = {}
         self._stored: Optional[Set[Tuple[str, Optional[str]]]] = None
         self._sent: Set[Tuple[str, Optional[str]]] = set()
@@ -417,15 +577,35 @@ class Run:
         # Sentry errors this run sent, and those held back past its limit.
         self._errors_sent = 0
         self._errors_held = 0
+        # The run lines: what started it, its clock, its figures.
+        self.trigger = TRIGGER.get()
+        self.id = secrets.token_hex(4)
+        self._t0 = _run_clock()
+        self.figures: Dict[str, float] = {}
+        self._store = figures.open_store_figures()
+        self._stored_notes: Set[Tuple[str, Optional[str]]] = set()
+        self._trends_sent: Set[str] = set()
+        self.outcome: Optional[str] = None
+        self.closing: Dict[str, Any] = {}
+        self.instance_age_s, self.cold = run_lines.started_one()
+        # Held while the run's thread changes its figures, failures or notes,
+        # and while a progress line copies them from its own thread: the copy
+        # is the run as it stood at one moment, never half of one change.
+        self._lock = threading.Lock()
+        # Held while a progress line is built and handed to the SDK, and while
+        # ``_close`` sets the outcome (``_progress_line``). Taken before
+        # ``_lock``, never after it.
+        self._lines_lock = threading.Lock()
 
     def _add(self, entries: Dict[Tuple[str, Optional[str]], Dict[str, Any]], kind: str, subject: Optional[str]) -> None:
         at = iso(now())
-        e = entries.get((kind, subject))
-        if e is None:
-            entries[(kind, subject)] = {"kind": kind, "subject": subject, "first": at, "last": at, "count": 1}
-        else:
-            e["last"] = at
-            e["count"] += 1
+        with self._lock:
+            e = entries.get((kind, subject))
+            if e is None:
+                entries[(kind, subject)] = {"kind": kind, "subject": subject, "first": at, "last": at, "count": 1}
+            else:
+                e["last"] = at
+                e["count"] += 1
 
     def _standing(self) -> Set[Tuple[str, Optional[str]]]:
         """The failures the stored object already holds (visible, or kept for
@@ -441,6 +621,9 @@ class Run:
                 self._stored = {
                     (e["kind"], e["subject"]) for e in obj["failures"] if _retained(src, e, at, ok)
                 }
+                self._stored_notes = {
+                    (e["kind"], e["subject"]) for e in obj["notes"] if _note_kept(e, at)
+                }
         return self._stored
 
     def _repeat(self, kind: str, subject: Optional[str]) -> bool:
@@ -455,10 +638,10 @@ class Run:
     def _report(self, kind: str, subject: Optional[str], exc: Optional[BaseException]) -> None:
         message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
         if self._repeat(kind, subject):
-            sentry.log(message, source=self.source, kind=kind, subject=subject)
+            sentry.log(message, part="pipeline", source=self.source, kind=kind, subject=subject)
             return
         if kind in GROUPED_KINDS:
-            sentry.log(message, source=self.source, kind=kind, subject=subject)
+            sentry.log(message, part="pipeline", source=self.source, kind=kind, subject=subject)
             group = self._groups.setdefault(
                 (kind, sentry.fault_of(exc)), {"exc": exc, "count": 0, "sample": []}
             )
@@ -466,7 +649,7 @@ class Run:
             if len(group["sample"]) < GROUP_SAMPLE:
                 group["sample"].append(subject)
             return
-        self._error(exc, message, kind, subject)
+        self._error(exc, title(self.source, kind, subject), kind, subject)
 
     def _limit(self) -> bool:
         """Whether this run has sent its SENTRY_ERRORS_PER_RUN errors; one
@@ -482,16 +665,31 @@ class Run:
     def _error(
         self,
         exc: Optional[BaseException],
-        message: str,
+        text: str,
         kind: str,
         subject: Optional[str],
         extra: Optional[Dict[str, Any]] = None,
+        fault: str = "",
     ) -> None:
-        """A Sentry error, or past the run's limit a log line."""
+        """A Sentry error titled ``text``, or past the run's limit a log line
+        (whose text stays ``source: kind subject``). Without an error, the
+        fingerprint names the fault: the source, the kind, and the subject or
+        the grouped fault."""
         if self._limit():
-            sentry.log(message, source=self.source, kind=kind, subject=subject)
+            message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
+            sentry.log(message, part="pipeline", source=self.source, kind=kind, subject=subject)
             return
-        sentry.error(exc, message, source=self.source, kind=kind, subject=subject, extra=extra)
+        sentry.error(
+            exc,
+            text,
+            part="pipeline",
+            source=self.source,
+            kind=kind,
+            subject=subject,
+            extra=extra,
+            fingerprint=None if exc is not None else ["pipeline", self.source, kind, subject or fault],
+            first_step=FIRST_STEPS.get(kind),
+        )
 
     def _send_held(self) -> None:
         """At the run's end: one error per group of failures, then, when the
@@ -500,16 +698,24 @@ class Run:
         for (kind, fault), group in groups.items():
             count, sample = group["count"], group["sample"]
             subject = sample[0] if count == 1 else None
-            message = f"{self.source}: {kind} " + (
-                str(sample[0]) if count == 1 else f"x{count} ({fault}): {', '.join(map(str, sample))}"
+            if count == 1:
+                text = title(self.source, kind, subject)
+            else:
+                head, with_subject, _ = TITLES[kind]
+                files = f"{count} files, {sample[0]} among them"
+                text = f"{head}: {with_subject.format(files)} ({self.source})"
+            self._error(
+                group["exc"], text, kind, subject, extra={"count": count, "sample": sample}, fault=fault
             )
-            self._error(group["exc"], message, kind, subject, extra={"count": count, "sample": sample})
         if self._errors_held:
             held, self._errors_held = self._errors_held, 0
             sentry.error(
                 None,
-                f"{self.source}: {held} more errors not sent (SENTRY_ERRORS_PER_RUN); see the log lines",
+                f"Errors held back: {held} more from {self.source} not sent "
+                "(SENTRY_ERRORS_PER_RUN); see the log lines",
+                part="pipeline",
                 source=self.source,
+                fingerprint=["pipeline", self.source, "held-back"],
             )
 
     def fail(self, kind: str, subject: Optional[str] = None) -> None:
@@ -517,7 +723,10 @@ class Run:
         _observe(self.source, "fail", kind, subject)
         self._add(self.failures, kind, subject)
         self.cleared.discard((kind, subject))
+        self.cleared_elsewhere.discard((kind, subject))
         self.failed = True
+        if kind not in NOT_THE_SEASON:
+            self.season_failed = True
         self._report(kind, subject, sys.exc_info()[1])
 
     def note(self, kind: str, subject: Optional[str] = None) -> None:
@@ -525,14 +734,205 @@ class Run:
         _observe(self.source, "note", kind, subject)
         self._add(self.notes, kind, subject)
         message = f"{self.source}: {kind}" + ("" if subject is None else f" {subject}")
-        sentry.log(message, source=self.source, kind=kind, subject=subject)
+        sentry.log(message, part="pipeline", source=self.source, kind=kind, subject=subject)
+
+    def _trend(self, kind: str) -> None:
+        """A leading indicator crossed: a note of its kind, recorded like any
+        note, whose Sentry log line is sent only when the stored record does
+        not already hold it (sent once while it stands)."""
+        _check(kind, KINDS_NOTE, None)
+        _observe(self.source, "note", kind, None)
+        self._add(self.notes, kind, None)
+        self._standing()
+        if (kind, None) in self._stored_notes or kind in self._trends_sent:
+            return
+        self._trends_sent.add(kind)
+        sentry.log(note_title(self.source, kind), part="pipeline", source=self.source, kind=kind)
+
+    def _close(self, stopped_by: Optional[BaseException]) -> None:
+        """At the run's end, before its record is written: its time, its
+        figures and the process's, the leading indicators it crosses (each a
+        note), and its outcome (``ok``, ``failed``, or ``stopped`` when an
+        exception left it)."""
+        if self.outcome is not None:
+            return
+        figures.close_store_figures(self._store)
+        attrs = self._measure()
+        for kind in run_lines.trends(self.source, attrs):
+            self._trend(kind)
+        self.closing = attrs
+        self.stopped_by = None if stopped_by is None else type(stopped_by).__name__
+        # A progress line being handed to the SDK is let finish first, so the
+        # finish line follows it; a send that does not return within
+        # LINES_WAIT_S (a Sentry that does not take it) never holds the run.
+        took = self._lines_lock.acquire(timeout=LINES_WAIT_S)
+        self.outcome = "stopped" if stopped_by is not None else ("failed" if self.failed else "ok")
+        if took:
+            self._lines_lock.release()
+        else:
+            print(f"RUN {self.source}: a progress line still in its send after {LINES_WAIT_S} s; the run closes")
+
+    def _measure(self) -> Dict[str, Any]:
+        """The run's time, the process's figures, the stores' and the work
+        figures counted so far (the finish and progress lines)."""
+        seconds = max(0.0, _run_clock() - self._t0)
+        limit = run_lines.limit_s(SOURCES[self.source])
+        attrs: Dict[str, Any] = {
+            "duration_s": round(seconds, 1),
+            "limit_s": limit,
+            "limit_share": round(seconds / limit, 3),
+            "instance_age_s": self.instance_age_s,
+            "cold": self.cold,
+            # A figure that cannot be read is left out and named in
+            # ``unread``; it never fails or changes the run.
+            **run_lines.process_figures(),
+        }
+        attrs.update(self._store.as_attributes())
+        with self._lock:
+            counted = dict(self.figures)
+        attrs.update(run_lines.figure_attributes(self.source, counted))
+        return attrs
+
+    def _progress_line(self) -> None:
+        """A progress line: the finish line's attributes as the run stands,
+        with ``event`` ``progress`` and ``outcome`` ``running``. It records
+        nothing: no note, no outcome. None once the run's outcome is set: it
+        is built and handed to the SDK under ``_lines_lock``, which ``_close``
+        takes to set the outcome, so no progress line follows the finish
+        line or says ``running`` of a closed run."""
+        with self._lines_lock:
+            if self.outcome is not None:
+                return
+            self._send_progress_line()
+
+    def _send_progress_line(self) -> None:
+        measured = self._measure()
+        with self._lock:
+            failures_n = sum(int(e["count"]) for e in self.failures.values())
+            notes_n = sum(int(e["count"]) for e in self.notes.values())
+            failure_kinds = run_lines.kinds_text(self.failures)
+            note_kinds = run_lines.kinds_text(self.notes)
+            counted = dict(self.figures)
+        attrs: Dict[str, Any] = {
+            "source": self.source,
+            "event": "progress",
+            "run": self.id,
+            "trigger": self.trigger,
+            "outcome": "running",
+            "failures": failures_n,
+            "notes": notes_n,
+            "failure_kinds": failure_kinds,
+            "note_kinds": note_kinds,
+            "errors_sent": self._errors_sent,
+            "sentry_drops": sentry.DROPS,
+            "run_lines_held": sentry.RUN_LINES_HELD,
+            **measured,
+        }
+        if self.season is not None:
+            attrs["season"] = self.season
+        message = run_lines.progress_message(
+            self.source, float(measured["duration_s"]), counted, self.season
+        )
+        sentry.run_line(message, attrs, progress=True)
+
+    def _start_line(self) -> None:
+        attrs: Dict[str, Any] = {
+            "source": self.source,
+            "event": "start",
+            "run": self.id,
+            "trigger": self.trigger,
+            "instance_age_s": self.instance_age_s,
+            "cold": self.cold,
+        }
+        if self.season is not None:
+            attrs["season"] = self.season
+        sentry.run_line(run_lines.start_message(self.source, self.trigger, self.season), attrs)
+
+    def _finish_line(self, stopped_by: Optional[BaseException]) -> None:
+        self._close(stopped_by)
+        if stopped_by is not None:
+            # An exception left the run, or its record could not be read or
+            # written after the work was done.
+            self.outcome = "stopped"
+        if isinstance(stopped_by, RecordUnwritable):
+            self.stopped_by = "the failure record could not be read or written"
+        failed = [k for k in self.failures]
+        attrs: Dict[str, Any] = {
+            "source": self.source,
+            "event": "finish",
+            "run": self.id,
+            "trigger": self.trigger,
+            "outcome": self.outcome,
+            "failures": sum(int(e["count"]) for e in self.failures.values()),
+            "notes": sum(int(e["count"]) for e in self.notes.values()),
+            "failure_kinds": run_lines.kinds_text(self.failures),
+            "note_kinds": run_lines.kinds_text(self.notes),
+            "errors_sent": self._errors_sent,
+            "sentry_drops": sentry.DROPS,
+            "run_lines_held": sentry.RUN_LINES_HELD,
+            **self.closing,
+        }
+        if self.season is not None:
+            attrs["season"] = self.season
+        message = run_lines.finish_message(
+            self.source,
+            str(self.outcome),
+            float(self.closing["duration_s"]),
+            self.figures,
+            self.season,
+            failed,
+            sorted({k for k, _ in self.notes}),
+            self.stopped_by,
+        )
+        if "unread" in self.closing:
+            message += f" (figures not read: {self.closing['unread']})"
+        print(f"RUN {message}")
+        sentry.run_line(message, attrs)
 
     def clear(self, kind: str, subject: Optional[str] = None) -> None:
         _check(kind, KINDS_FAILURE + KINDS_NOTE, subject)
         _observe(self.source, "clear", kind, subject)
-        self.failures.pop((kind, subject), None)
-        self.notes.pop((kind, subject), None)
+        with self._lock:
+            self.failures.pop((kind, subject), None)
+            self.notes.pop((kind, subject), None)
         self.cleared.add((kind, subject))
+
+    def clear_everywhere(self, kind: str, subject: Optional[str] = None, *, once: bool = False) -> None:
+        """Clear a failure in this run and, after its end write, in every
+        other source's record that holds it: for a failure about the world,
+        not the source (``tba-gone``: TBA answers the path again, or a
+        person settled it), which a source that no longer reads its subject
+        could never clear. ``once``: this process clears it elsewhere once
+        (a failure no run records any more, such as a settled path's)."""
+        self.clear(kind, subject)
+        key = (kind, subject)
+        if not (once and key in _CLEARED_ELSEWHERE):
+            self.cleared_elsewhere.add(key)
+            if once:
+                self._once_elsewhere.add(key)
+
+    def _write_elsewhere(self) -> None:
+        """Remove the failures cleared everywhere from every other source's
+        record, written only where one is held (a read of each record, no
+        read at all when the run cleared none)."""
+        gone = set(self.cleared_elsewhere)
+        if not gone:
+            return
+        for name in sorted(SOURCES):
+            if name == self.source:
+                continue
+
+            def apply(current: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+                if current is None:
+                    return None
+                kept = [e for e in current["failures"] if (e["kind"], e["subject"]) not in gone]
+                if len(kept) == len(current["failures"]):
+                    return None
+                current["failures"] = kept
+                return current
+
+            _write(_key(name), lambda raw, name=name: _parse_record(raw, name), apply)
+        _CLEARED_ELSEWHERE.update(self._once_elsewhere)
 
     def _escaped_subject(self) -> Optional[str]:
         return None if self.season is None else str(self.season)
@@ -546,12 +946,26 @@ class Run:
         _observe(self.source, "fail", "run-failed", subject)
         self._add(self.failures, "run-failed", subject)
         self.failed = True
+        self.season_failed = True
         if self._repeat("run-failed", subject) or self._limit():
             sentry.mark_reported(exc)
             message = f"{self.source}: run-failed" + ("" if subject is None else f" {subject}")
-            sentry.log(f"{message}: {type(exc).__name__}", source=self.source, kind="run-failed", subject=subject)
+            sentry.log(
+                f"{message}: {type(exc).__name__}",
+                part="pipeline",
+                source=self.source,
+                kind="run-failed",
+                subject=subject,
+            )
             return
-        sentry.route_error(exc, source=self.source, kind="run-failed", subject=subject)
+        sentry.route_error(
+            exc,
+            title=title(self.source, "run-failed", subject),
+            part="pipeline",
+            source=self.source,
+            kind="run-failed",
+            subject=subject,
+        )
 
     def _apply_start(self, current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         obj = current or _blank(self.source)
@@ -574,8 +988,16 @@ class Run:
                 seen[season] = _later(seen.get(season), when)
         if normal:
             obj["last_finished"] = _later(obj["last_finished"], t)
-            if self.season is not None and not self.failed:
+            if self.season is not None and not self.season_failed:
                 obj.setdefault("last_ok_by_season", {})[str(self.season)] = t
+        if self.outcome is not None:
+            last = obj.get("last_run")
+            if not (isinstance(last, dict) and isinstance(last.get("at"), str) and last["at"] > t):
+                obj["last_run"] = {
+                    "at": t,
+                    "outcome": self.outcome,
+                    "duration_s": self.closing["duration_s"],
+                }
         ok = dict(obj.get("last_ok_by_season", {}))
         obj["failures"] = [e for e in obj["failures"] if _retained(src, e, at, ok)]
         obj["notes"] = [e for e in obj["notes"] if _note_kept(e, at)]
@@ -598,6 +1020,7 @@ _local = threading.local()
 def reset_for_tests() -> None:
     with _pace_lock:
         _last_put.clear()
+    _CLEARED_ELSEWHERE.clear()
 
 
 @contextmanager
@@ -613,30 +1036,198 @@ def run(source: str, *, long: bool = False, season: Optional[int] = None) -> Ite
         yield outer
         return
     r = Run(source, long, season)
-    if long:
-        _unwritable_on_error(r._write_start)
-    _local.run = r
+    open_runs.opened(id(r), source, r.id)
+    for hook in OPEN_HOOKS:
+        hook(r)
+    _emit(r._start_line, flush=long)
+    progress = _Progress(r)
+    stopped_by: Optional[BaseException] = None
     try:
-        yield r
-    except BaseException as exc:
-        _local.run = None
+        if long:
+            _unwritable_on_error(r._write_start)
+        _local.run = r
         try:
-            r._escaped(exc)
-            r._send_held()
-            r._write_end(normal=False)
-        except Exception as record_error:
-            # The record could not be read or written. The run's own error
-            # stays the one raised, reported under the route cap unless
-            # already reported; the record's error is in the log and chained
-            # to it.
-            traceback.print_exc()
-            r._send_held()
-            sentry.route_error(exc, source=source, kind="run-failed", subject=r._escaped_subject())
-            raise exc from record_error
+            yield r
+        except BaseException as exc:
+            _local.run = None
+            try:
+                r._escaped(exc)
+                r._close(exc)
+                r._send_held()
+                r._write_end(normal=False)
+                r._write_elsewhere()
+            except Exception as record_error:
+                # The record could not be read or written. The run's own error
+                # stays the one raised, reported under the route cap unless
+                # already reported; the record's error is in the log and chained
+                # to it.
+                traceback.print_exc()
+                r._send_held()
+                subject = r._escaped_subject()
+                sentry.route_error(
+                    exc,
+                    title=title(source, "run-failed", subject),
+                    part="pipeline",
+                    source=source,
+                    kind="run-failed",
+                    subject=subject,
+                )
+                raise exc from record_error
+            raise
+        _local.run = None
+        _unwritable_on_error(lambda: r._close(None))
+        r._send_held()
+        _unwritable_on_error(lambda: r._write_end(normal=True))
+        _unwritable_on_error(r._write_elsewhere)
+    except BaseException as e:
+        stopped_by = e
         raise
-    _local.run = None
-    r._send_held()
-    _unwritable_on_error(lambda: r._write_end(normal=True))
+    finally:
+        _local.run = None
+        progress.stop()
+        open_runs.closed(id(r))
+        figures.close_store_figures(r._store)
+        _emit(lambda: r._finish_line(stopped_by), flush=True)
+
+
+# How long a closing run waits for a progress line being handed to the SDK
+# (``Run._close``); tests of a hung send set it small.
+LINES_WAIT_S: float = sentry.RUN_FLUSH_S
+
+
+# The wait between two progress lines; tests replace it to drive the interval
+# themselves. True when the run has closed (``stop`` set) instead.
+def _progress_wait(stop: threading.Event, seconds: float) -> bool:
+    return stop.wait(seconds)
+
+
+# Whether a progress line is being sent, in any run of the process. While one
+# is (a Sentry that does not answer), every other run's progress line is
+# dropped and counted, so a hung Sentry holds at most one progress thread in a
+# send however many runs pass meanwhile.
+_progress_sending = threading.Lock()
+
+
+class _Progress:
+    """The progress lines of one open run: a daemon thread that sends one
+    each RUN_PROGRESS_S while the run is open, flushed at once like the start
+    line, so a run stopped or killed at its limit leaves its figures so far.
+    It reads the run under the run's lock and takes no other lock of the
+    pipeline; it changes nothing the run does or records; ``stop`` (in the
+    run's ``finally``, so also when the run raises) ends it without waiting
+    for it. A run shorter than the interval sends none."""
+
+    def __init__(self, run_: Run) -> None:
+        from src import settings
+
+        self._run = run_
+        self._stop = threading.Event()
+        self._seconds = float(settings.tunable("RUN_PROGRESS_S"))
+        self._thread = threading.Thread(
+            target=self._loop, name=f"run-progress-{run_.source}", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _loop(self) -> None:
+        while not _progress_wait(self._stop, self._seconds):
+            if self._stop.is_set():
+                return
+            if not _progress_sending.acquire(blocking=False):
+                sentry._dropped()
+                print("sentry: not sent: progress line (a progress line is still being sent)")
+                continue
+            try:
+                _emit(self._run._progress_line, flush=True)
+            finally:
+                _progress_sending.release()
+
+
+def _emit(line: Callable[[], None], flush: bool) -> None:
+    """Build and send a run line, then, when ``flush``, hand what the SDK
+    holds to Sentry (bounded by RUN_FLUSH_S). A line never changes what the
+    run does: one that cannot be built is printed with its traceback and
+    counted as a drop (DROPS), and the run, its record and its route's
+    answer are unchanged (the run lines design, "What a line never does")."""
+    try:
+        line()
+        if flush:
+            sentry.flush_run_lines()
+    except Exception:
+        traceback.print_exc()
+        sentry._dropped()
+        print("sentry: not sent: run line")
+
+
+def count(name: str, n: float = 1) -> None:
+    """Add ``n`` to the counter ``name`` (declared in figures.FIGURES) of the
+    run open on this thread; nothing outside a run. Count in the thread that
+    entered the run, never in a pool's worker (the run is per thread)."""
+    figures.check(name, figures.COUNT)
+    r: Optional[Run] = getattr(_local, "run", None)
+    if r is not None:
+        with r._lock:
+            r.figures[name] = r.figures.get(name, 0) + n
+
+
+def gauge(name: str, value: float, season: Optional[int] = None) -> None:
+    """Set the gauge ``name`` (declared in figures.FIGURES) of the run open
+    on this thread; nothing outside a run. With ``season``, the value is of
+    that season and is not set in a run of another season: the reprocess
+    job of 2025 chains the current season's re-render inside its run, whose
+    figures (2027's events and matches) are not the job's."""
+    figures.check(name, figures.GAUGE)
+    r: Optional[Run] = getattr(_local, "run", None)
+    if r is not None and (season is None or r.season is None or r.season == season):
+        with r._lock:
+            r.figures[name] = value
+
+
+def skipped(source: str, reason: str = "pipeline-busy") -> None:
+    """A run of ``source`` that did not start because another pipeline held
+    the lock: one run line, and nothing written to the record (a busy skip is
+    not a run)."""
+    if source not in SOURCES:
+        raise KeyError(f"unknown source: {source}")
+    trigger = TRIGGER.get()
+
+    def line() -> None:
+        sentry.run_line(
+            f"{source} skipped ({trigger}): pipeline busy",
+            {"source": source, "event": "skipped", "trigger": trigger, "reason": reason},
+        )
+
+    _emit(line, flush=True)
+
+
+def record_note(source: str, kind: str) -> None:
+    """A note recorded outside any run: the API's leading indicator
+    ``api-slow`` (the API latency lines design), written to its source's
+    record as a run's note is (merged, kept NOTE_DROP after it last occurred)
+    and, like a run's leading indicator, a Sentry log line titled by the
+    report rule only when the record did not already hold it (sent once
+    while it stands). Never a failure. A record that cannot be written
+    raises (``RecordUnwritable``)."""
+    if source not in SOURCES:
+        raise KeyError(f"unknown source: {source}")
+    _check(kind, KINDS_NOTE, None)
+    _observe(source, "note", kind, None)
+    at = now()
+    t = iso(at)
+    standing: List[bool] = []
+
+    def apply(current: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        obj = current or _blank(source)
+        standing[:] = [any(e["kind"] == kind and e["subject"] is None and _note_kept(e, at) for e in obj["notes"])]
+        _merge(obj["notes"], {"kind": kind, "subject": None, "first": t, "last": t, "count": 1})
+        obj["notes"] = [e for e in obj["notes"] if _note_kept(e, at)]
+        return obj
+
+    _write(_key(source), lambda raw: _parse_record(raw, source), apply)
+    if not standing[0]:
+        sentry.log(note_title(source, kind), part="server", source=source, kind=kind)
 
 
 def _unwritable_on_error(write: Callable[[], None]) -> None:
@@ -799,10 +1390,15 @@ def alert(v: Verdict) -> None:
         i = items[k]
         sentry.error(
             None,
-            f"failure check: {i.source} {i.reason}",
+            check_title(i),
+            part="pipeline",
             source=i.source,
             kind=i.kind,
             subject=i.subject,
+            # One issue per source and reason, as the alert itself is sent.
+            fingerprint=["failure-check", i.source, i.reason],
+            first_step=FAILURE_CHECK_FIRST_STEP,
+            tags={"reason": i.reason},
         )
 
 
@@ -822,7 +1418,9 @@ def public_record() -> dict:
             shown = dict(obj, failures=[e for e in obj["failures"] if _visible(src, e, at, ok)])
             out[name] = {
                 k: shown[k]
-                for k in ("last_started", "last_finished", "last_ok_by_season", "failures", "notes")
+                for k in (
+                    "last_started", "last_finished", "last_run", "last_ok_by_season", "failures", "notes"
+                )
                 if k in shown
             }
     return out

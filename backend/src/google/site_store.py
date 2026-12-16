@@ -95,6 +95,7 @@ class FakeMirror:
         self.deletes: List[str] = []
         self.before_put: List[Any] = []
         self.written_parts: Set[str] = set()
+        self.named_parts: Set[str] = set()
         self._lock = threading.Lock()
 
     def put(
@@ -186,6 +187,12 @@ class R2Mirror:
             ),
         )
         self.written_parts: Set[str] = set()
+        # The team parts the last index this process wrote names.
+        self.named_parts: Set[str] = set()
+        # Every call, its time and its retries are counted in the run lines.
+        from src.failures import figures
+
+        figures.count_r2(self.client)
 
     def put(
         self,
@@ -374,7 +381,11 @@ def publish_index(manifest: Any, bucket: Any = None) -> None:
     backend = _backend()
     index, parts = build_r2_index(manifest)
     for key, data in parts.items():
-        if key in backend.written_parts:
+        # A part this process wrote is skipped only while every index since
+        # named it. One the last index left unnamed may have been seen
+        # unnamed by the blob collection; written again, its grace starts
+        # again (``storage.unnamed_since``).
+        if key in backend.written_parts and key in backend.named_parts:
             continue
         try:
             mirror_put(key, data, IMMUTABLE_CACHE)
@@ -387,6 +398,7 @@ def publish_index(manifest: Any, bucket: Any = None) -> None:
     except MirrorWriteError:
         record("write-failed", INDEX_KEY)
         raise
+    backend.named_parts = set(parts)
     try:
         result = sync_live_copies(manifest, bucket=bucket)
     except MirrorWriteError as e:
@@ -639,6 +651,10 @@ def sync_live_copies(
 
 
 def live_copies_synced(result: Dict[str, int]) -> None:
+    from src import failures  # failures reads the private bucket through this module
+
+    failures.count("live_copied", result["copied"])
+    failures.count("live_deleted", result["deleted"])
     if result["copied"] or result["deleted"]:
         print(f"LIVE COPIES copied={result['copied']} deleted={result['deleted']}")
 
@@ -713,26 +729,20 @@ def delete_images(keys: List[str]) -> None:
         raise MirrorWriteError(f"R2 delete failed: {type(e).__name__}: {e}") from e
 
 
-def gc_team_parts(referenced: Set[str], cutoff: datetime, dry_run: bool) -> Dict[str, int]:
-    """Delete team part files (R2 only) that ``referenced`` (Google-storage
-    style keys, without ``.bin``) does not name and that are older than
-    ``cutoff``. Returns counts."""
-    backend = _backend()
-    listed = backend.list("v2/manifest/teams/")
-    keep = {r2_key(k) for k in referenced}
-    stale = [
-        k for k, created in listed
-        if k not in keep and (created is None or created <= cutoff)
-    ]
-    if stale and not dry_run:
-        try:
-            backend.delete(stale)
-        except MirrorWriteError:
-            raise
-        except Exception as e:
-            raise MirrorWriteError(f"R2 delete failed: {type(e).__name__}: {e}") from e
-        backend.written_parts.difference_update(k[: -len(SUFFIX)] for k in stale)
-    return {"scanned": len(listed), "deleted": len(stale)}
+TEAM_PART_PREFIX = "v2/manifest/teams/"
+
+
+def list_team_parts() -> List[Tuple[str, Optional[datetime]]]:
+    """The team part files in R2 (they live only there): (key without
+    ``.bin``, the time of its last put)."""
+    return [(k[: -len(SUFFIX)], created) for k, created in _backend().list(TEAM_PART_PREFIX)]
+
+
+def delete_team_parts(keys: List[str]) -> None:
+    """Delete team part files (keys without ``.bin``) from R2; this process
+    writes them again when an index names them again."""
+    mirror_delete(keys)
+    _backend().written_parts.difference_update(keys)
 
 
 # TBA evidence (interfaces 2, F2.5) in the private bucket:
