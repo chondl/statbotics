@@ -10,7 +10,7 @@ their commands and result lines, are in the [build record](build-record.md). All
 Pacific.
 
 Production runs release `1bd565738341` (Tue 12-15 22:42 PT). The release of feedback round 3
-(branch `release/feedback-3`) is the next deploy; it carries what the section
+is the next deploy; it carries what the section
 [Settled in feedback round 3](#settled-in-feedback-round-3) lists.
 
 ## Settled in feedback round 3
