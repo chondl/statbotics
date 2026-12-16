@@ -82,7 +82,10 @@ Every board starts with the rank (`#`). The **value** is the number in the green
 phone, and on the All records card); on match boards it is the green column at the left,
 as on the Noteworthy boards.
 
-**Match boards** (MatchRow), on a computer: value column, Video (`video`), Match
+**Match boards** (MatchRow), on a computer: value column, Video (a play icon linking to
+`https://www.youtube.com/watch?v={video}` in a new tab, `target="_blank"
+rel="noopener noreferrer"`, built by `matchVideo` in `frontend/src/components/quickLinks.ts`;
+no icon when `video` is null), Match
 (`event_name` and `name`, link `/match/{key}`), Red (`red`, chip `red_alliance`), Blue
 (`blue`, chip `blue_alliance`), Scores (`red_score`, `blue_score`, `winner` in bold),
 Score Preds (`red_score_pred`, `blue_score_pred`), Win Pred (`red_win_prob`, `pred_winner`
@@ -108,7 +111,7 @@ with the 20 px icon square) and Name (`name`):
 | `best_records` | EPA (`epa`), Record (`w`-`l`-`t`), Matches (`matches`), Win Rate (`win_rate`) | `win_rate` |
 | `best_records`, Offseason | EPA (`epa`), Record (`off.w`-`off.l`-`off.t`), Matches (`off.matches`), Win Rate (`off.win_rate`) | `off.win_rate` |
 | `win_rate_vs_expected` | EPA, Record, Won (`win_rate`), Expected (`expected`), Gap (`gap`), Extra Wins (`extra_wins`) | `gap` |
-| `win_streaks` | EPA, Length (`streak`, and "running" when `running`), First Match (`streak_first_name`, link `/match/{streak_first}`), Last Match (`streak_last_name`, link `/match/{streak_last}`), Events (`event_names[streak_first_event]` to `event_names[streak_last_event]`, `streak_events` events) | `streak` |
+| `win_streaks` | EPA, Length (`streak`, and "running" when `running`), First Match (`event_names[streak_first_event]` with `streak_first_name` under it, link `/match/{streak_first}`), Last Match (`event_names[streak_last_event]` with `streak_last_name` under it, link `/match/{streak_last}`), Events (`streak_events` alone: "4 events", "1 event") | `streak` |
 | `most_matches` | EPA, Matches (`matches`), Events (`events`), Record | `matches` |
 | `most_matches`, Offseason | EPA, Matches (`off.matches`), Events (`off.events`), Record (`off.*`) | `off.matches` |
 | `epa_leaders` | {Part} EPA (`parts[part]`), Total EPA (`epa`); without breakdown: EPA (`epa`) alone | `parts[part]`, or `epa` |
@@ -122,7 +125,7 @@ as the Teams table colors them.
 | Board | Columns after Number, Name | Value |
 |---|---|---|
 | `best_records` | Record, Matches, Win Rate | `win_rate` |
-| `win_streaks` | Length (and "running"), First Match, Last Match, Events | `streak` |
+| `win_streaks` | Length (and "running"), First Match, Last Match (each the event's name with the match's name under it), Events (the count) | `streak` |
 | `most_matches` | Matches, Events, Record | `matches` |
 
 **Event and region boards**:

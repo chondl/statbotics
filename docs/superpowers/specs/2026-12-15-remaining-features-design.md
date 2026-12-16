@@ -132,8 +132,7 @@ applied:
 
 | Event group | Order |
 |---|---|
-| Ongoing | 1. events a followed team is registered at; 2. followed events; 3. every other event, nearest to the reader's place first |
-| Upcoming, Completed | 1. events a followed team is registered at; 2. followed events; 3. the 8 nearest other events, nearest first; 4. every other event in the base order (by date) |
+| Ongoing, Upcoming, Completed | 1. events a followed team is registered at; 2. followed events; 3. the nearest 8 other events within 500 miles of the reader's place, nearest first; 4. every other event in the base order |
 
 Each event group has a **base order**, the order the page uses as built: Ongoing events
 playing matches first, then the strongest field; Upcoming events soonest first; Completed
@@ -141,11 +140,15 @@ events most recent first.
 
 - Inside step 1, and inside step 2, events are in the base order. A reader who follows
   teams registered at four Upcoming events sees those four first, soonest first.
-- When the reader's place is not known, the events after steps 1 and 2 are in the base
-  order.
-- An event whose coordinates are not known is never one of the nearest; in Ongoing it
-  comes after the events that have coordinates.
-- A card placed by step 1 or 2 carries the word "Following"; a card placed by distance
+- Step 3 takes at most 8 events, and only events within 500 miles. An event farther away
+  is never moved up, even when fewer than 8 are in range: a week's filter that leaves two
+  events in range shows two; a whole season with twenty in range shows the nearest 8, and
+  the other twelve stay in the base order. An event exactly 500 miles away is in range.
+  The two figures, 8 and 500 miles, are each one named setting.
+- When the reader's place is not known, or no event is within 500 miles, there is no step
+  3: the events after steps 1 and 2 are in the base order.
+- An event whose coordinates are not known is never one of the nearest.
+- A card placed by step 1 or 2 carries the word "Following"; a card placed by step 3
   carries "Near you". Without the words the order would look arbitrary where the dates
   start again.
 - A reader with no follows and no known place sees exactly the base order.
@@ -174,7 +177,7 @@ the place is looked up on every home page load and never kept.
   of each team's events: 19.6 KB for 2027, measured. The file exists already and no page
   reads it; it is requested at the same moment as the events file.
 - The first draw waits for nothing it does not wait for now, apart from that file for a
-  reader who follows a team.
+  reader who follows a team, and, in November and December only, the index (leftover 5.2).
 - The build measures the Events page with the page-load harness before and after, on a
   first and a repeat visit, with and without follows. A time to content slower than
   before, beyond the spread between runs, is a defect the build fixes before it ships.
@@ -210,6 +213,11 @@ the phone menu, with 19 boards:
   phone one drop-down list replaces them.
 - **A board** shows 10 rows and a Show More button that grows it to 30, with a line such
   as "Showing 10 of 30." Its rules are in its help panel, not on the page.
+- **A match board's Video icon** opens the match's video on YouTube in a new tab; a match
+  with no video shows no icon. The Match column's link opens the match's own page.
+- **Win streaks names each end's event with its match.** The First Match and Last Match
+  cells show the event's name with the match's name under it, as a match board's Match
+  column does, and link to the match. The Events column is the count alone ("4 events").
 
   | Desktop | Phone |
   |---|---|
@@ -396,7 +404,7 @@ each finds the cause first, under the fallback rule.
 | # | What a visitor sees as of Tue 12-15 | After |
 |---|---|---|
 | 5.1 | On the Teams page's Breakdown tab for 2026, the Total Fuel, Teleop Fuel and Total Tower columns have no color | Colored by percentile, like the other columns |
-| 5.2 | Between the rollover to a new season and the close of the previous one (early November to late December), an event of the previous season that is being played is missing from the Events page and the Matches page unless the reader picks the previous year. In 2026 this was the FIRST Israel Off Season | It is in the Ongoing event group, and its matches are on the Upcoming tab, while it is being played |
+| 5.2 | Between the rollover to a new season and the close of the previous one (early November to late December), an event of the previous season that is being played is missing from the Events page and the Matches page unless the reader picks the previous year. In 2026 this was the FIRST Israel Off Season | It is in the Ongoing event group for every reader, and its matches are on the Upcoming tab, while it is being played. In November and December a returning reader's Events page waits for one request, for the index (9 KB), before drawing |
 | 5.3 | Twelve events of 2027 have no coordinates, so they are never "nearest" on the home page: all six in Israel, three in Brazil, two in Guangzhou and one in Taipei | Each has coordinates |
 | 5.4 | The home page's card for a week with nothing listed says how many events that week has only before the season's first event | The line is there all season |
 | 5.5 | In match tables from 2025 on, a four-digit score overlaps the edge of its cell by about 4 pixels at widths near 800 pixels, and a playoff row with three five-digit team numbers touches its neighbour | Neither overlaps or touches at any width |
@@ -406,11 +414,15 @@ each finds the cause first, under the fallback rule.
 
 Two of these carry more than their line suggests:
 
-- **5.2 must not slow the Events page.** A reader downloads nothing more than now in any
-  week when no event of the previous season is being played. It cannot be seen on the
-  live site again before November 2027, so it is proved by a test on made-up dates.
-  Such an event is placed in the Ongoing event group by the same order as the current
-  season's events.
+- **5.2 on the Events page.** Every reader sees a previous-season event being played,
+  placed in the Ongoing event group by the same order as the current season's events. The
+  page learns of such an event from the index, the small file that names every prepared
+  file (9 KB). From the rollover to the close of the previous season (November and
+  December) a returning reader's first draw waits for one request, for the index; the
+  page then reads the previous season's events file only while one of its events is being
+  played. The rest of the year the page requests nothing more than as built. It cannot be
+  seen on the live site again before November 2027, so it is proved by tests on made-up
+  dates.
 - **5.3 matters to item 3.** Until it is fixed, a reader in Israel would see distant
   events marked "Near you" and none of their own.
 
@@ -488,44 +500,6 @@ Events, Home to Teams, a team page to Records) before and after, and the first p
 time to content, which must not get slower: the idle set starts only after the first
 page's content is drawn.
 
-## A choice for you: a returning reader and a previous-season event on the Events page
-
-**What it is.** From early November to late December an event of the previous season can
-be played while the site shows the new season (leftover 5.2). The Events page learns that
-such an event is being played from the index, the small file that names every prepared
-file (9 KB). The next case is the Bunnybots event `2026orbb`, Sat 12-19; after Mon 12-28
-none can occur until November 2027.
-
-**What the code does today (before this work).** The Events page never shows such an
-event. A returning reader whose browser already holds the season's events file gets the
-cards with no request at all.
-
-**The conflict.** A first-time reader's page reads the index anyway, so it shows the
-event at no cost. A returning reader's page does not read the index, so to show the event
-it must either ask for the index before drawing or draw without knowing.
-
-**Options.**
-
-- **Draw at once from what the browser holds (as built).** No request is added and
-  nothing is slower. A returning reader who opens the Events page directly does not see
-  the previous-season event; a first-time reader, and a reader who arrives from another
-  page of the site within a minute, does. The Matches page lists the event's matches for
-  every reader. The home page does not list a previous-season event, before or after
-  this work.
-- **Wait for the index.** Every reader sees the event. A returning reader's first draw
-  waits for one request (9 KB) that the page as built does not make, in November and
-  December only.
-- **Draw at once, then add the event.** No wait. When the index arrives a moment later
-  and names an event being played, its card is added to the Ongoing group, which moves
-  the cards below it once. This happens only in the few weeks when such an event exists.
-
-**Recommendation.** Draw at once, then add the event: nothing is slower, every reader
-sees the event, and the one movement happens on a handful of days a year. It is not
-built; the first option is, because it keeps the page's speed and its rule that the
-order is computed once.
-
-**Not known.** How many readers return to the Events page directly during those weeks.
-
 ## Degradations you are deciding to keep
 
 This design has four degradations:
@@ -590,7 +564,7 @@ in the Records edge table, the Matches page's box and its "No matches fit these 
 |---|---|---|
 | Team season page | The photo box exists only once a photo has arrived | The box is always in the wide layout; on a narrower screen the photo is after the matches |
 | Teams page | Tables start at 10 rows | Tables start at 50 rows |
-| Events page, Summary tab, current season | Order by state of play, strength and date | Follows and distance first, per the table in section 3; cards carry "Following" or "Near you" |
+| Events page, Summary tab, current season | Order by state of play, strength and date | Follows first, then the nearest 8 events within 500 miles, per the table in section 3; cards carry "Following" or "Near you" |
 | Current season's events file | No coordinates | Each event's coordinates |
 | The list of each team's events | Written; read by no page; due to be deleted by the no-fallbacks work (its requirement F3.3) | Kept; read by the Events page for a reader who follows a team; F3.3 and its unit C15 are withdrawn |
 | The reader's place | Looked up on every home page load; never kept | Kept in the browser until the tab is closed |

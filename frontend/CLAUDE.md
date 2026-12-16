@@ -229,16 +229,16 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   current-season team page and is settled everywhere else. A season's event list
   `events/{year}` takes the merged windows of the events it holds (`seasonWindows`).
   `team_to_events` holds its windows in `unsettled` (as the events file's), read by the
-  Events page only for a reader with a followed team. Before the trailing close instant
-  the current season's Events page, once its events file has answered, looks at the index
-  the reader holds then (`heldIndex`, never a request; `trailingStep` in
-  `pagesContent/events/order.ts`) and reads the trailing season's `events/{year}` only
-  while one of its `trailing_windows` holds now; those events being played join the
-  Ongoing group. A failed read, or an index without `trailing_windows`, is the status
-  line; the latter's report carries the held index's read (its address, cycle and how it
-  was read: an index the stale-index read replaced is the held one). With no index held (the events file came from the store with no request) the page
-  is drawn as built, with no previous-season event, which appears at the next visit
-  whose reads fetch the index.
+  Events page only for a reader with a followed team. Before the trailing close instant (`trailingWantsIndex` in
+  `pagesContent/events/order.ts`, on `isLiveYearAt`) the current season's Events
+  page reads the index (`readIndex` in `storage.tsx`: the one read within the
+  minute, else one request) and waits for it before its first draw, then reads the
+  trailing season's `events/{year}` only while one of its `trailing_windows` holds
+  now (`trailingStep`); those events being played join the Ongoing group. A failed
+  read, or an index without `trailing_windows`, is the status line; its report
+  carries the index's read (its address, cycle and how it was read; an index the
+  stale-index read replaced is the one used). After the close instant the page
+  reads no index for it and does not wait.
   Upcoming Matches holds no windows
   and is always fresh. Every other file (`teams/all`,
   `events/all`, a past season's event files and event list) is settled.

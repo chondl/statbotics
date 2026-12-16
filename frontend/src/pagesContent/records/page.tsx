@@ -218,7 +218,13 @@ const RecordsPage = ({ slug }: { slug: string | null }) => {
     defaultYear: appYear,
     breakdown: known,
   };
-  const params = router.isReady && (slug === null || board) ? normalize(board, router.query, ctx) : null;
+  // The first client render is the exported HTML's: Next's router is ready at once at
+  // /records with no query string (a page that is not dynamic), but the export rendered
+  // it not ready, so the address is read only after hydration.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  const params =
+    hydrated && router.isReady && (slug === null || board) ? normalize(board, router.query, ctx) : null;
   const want = params ? hrefFor(board, params) : null;
 
   useEffect(() => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { eventLinks, homeWebcast, teamLinks } from "../src/components/quickLinks.ts";
+import { eventLinks, homeWebcast, matchVideo, teamLinks } from "../src/components/quickLinks.ts";
 
 const tba = JSON.parse(readFileSync(new URL("./fixtures/tba-events.json", import.meta.url), "utf8"));
 
@@ -152,4 +152,14 @@ test("team links: FIRST from 2015 on, none for a second robot", () => {
   assert.deepEqual(kinds(teamLinks(604 + 65536, 2026)), [
     "tba https://www.thebluealliance.com/team/604/2026",
   ]);
+});
+
+// A Records match board's Video column: the match's video on YouTube, from the row's
+// `video` (the YouTube id the match page embeds); no video, no address.
+test("a match's video address on YouTube; none without a video", () => {
+  assert.equal(matchVideo("dQw4w9WgXcQ"), "https://www.youtube.com/watch?v=dQw4w9WgXcQ");
+  assert.equal(matchVideo("a b&c"), "https://www.youtube.com/watch?v=a%20b%26c");
+  assert.equal(matchVideo(null), null);
+  assert.equal(matchVideo(undefined), null);
+  assert.equal(matchVideo(""), null);
 });

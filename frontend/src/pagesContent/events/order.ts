@@ -1,6 +1,7 @@
 // The Events order (design section 3, R3.1): within each event group of the current
-// season, events a followed team is registered at, then followed events, then by distance
-// from the reader's place; a past season keeps the base order (groups.ts). Import-free,
+// season, events a followed team is registered at, then followed events, then the nearest
+// events within NEAR_MILES of the reader's place, then the rest in the base order; a past
+// season keeps the base order (groups.ts). Import-free,
 // erasable TypeScript, tested by tests/eventsOrder.test.mjs. The two tests it shares with
 // the home page (distance, registration) are homeLogic.ts's, one definition each.
 import type { ReadNote } from "../../api/core/fetched";
@@ -9,10 +10,20 @@ import type { BeingPlayedRule, GroupName, GroupedEvent } from "./groups";
 import { GROUP_NAMES, groupEvents } from "./groups.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { followedTeamAt, kmFromPlace } from "../../home/homeLogic.ts";
+// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
+import { isLiveYearAt } from "../../api/core/freshness.ts";
 
-// Upcoming and Completed move this many nearest events up; Ongoing orders every event by
-// distance, and its first this many carry "Near you".
+// "Near you": in each group, at most NEAR_COUNT events within NEAR_MILES of the reader's
+// place, nearest first. An event farther away is never moved up or labelled.
 export const NEAR_COUNT = 8;
+export const NEAR_MILES = 500;
+const KM_PER_MILE = 1.609344;
+export const NEAR_KM = NEAR_MILES * KM_PER_MILE;
+
+// Whether an event this far away (km) is within reach of "Near you"; exactly NEAR_MILES is.
+export function withinNear(km: number): boolean {
+  return km <= NEAR_KM;
+}
 
 export type CardLabel = "Following" | "Near you";
 
@@ -47,7 +58,6 @@ function teamsByEvent(teamEvents: { [team: string]: string[] }): { [key: string]
 }
 
 function orderGroup<T extends OrderedEvent>(
-  name: GroupName,
   base: T[],
   inputs: OrderInputs,
   teamsAt: { [key: string]: number[] },
@@ -72,20 +82,20 @@ function orderGroup<T extends OrderedEvent>(
   const rest = base.filter((e) => !placed.has(e.key));
   if (!inputs.place) return [...step1, ...step2, ...rest];
 
-  // Nearest first; equal distances keep the base order (the sort is stable).
+  // The events within NEAR_MILES, nearest first (equal distances keep the base order: the
+  // sort is stable), at most NEAR_COUNT; every other event stays in the base order.
   const km = new Map<string, number>();
   rest.forEach((e) => {
     const d = kmFromPlace(inputs.place, e);
-    if (d !== null) km.set(e.key, d);
+    if (d !== null && withinNear(d)) km.set(e.key, d);
   });
-  const byDistance = rest
-    .filter((e) => km.has(e.key))
-    .sort((a, b) => (km.get(a.key) as number) - (km.get(b.key) as number));
-  if (name === "Ongoing") {
-    take(byDistance.slice(0, NEAR_COUNT), "Near you");
-    return [...step1, ...step2, ...byDistance, ...rest.filter((e) => !km.has(e.key))];
-  }
-  const nearest = take(byDistance.slice(0, NEAR_COUNT), "Near you");
+  const nearest = take(
+    rest
+      .filter((e) => km.has(e.key))
+      .sort((a, b) => (km.get(a.key) as number) - (km.get(b.key) as number))
+      .slice(0, NEAR_COUNT),
+    "Near you"
+  );
   return [...step1, ...step2, ...nearest, ...rest.filter((e) => !placed.has(e.key))];
 }
 
@@ -103,7 +113,7 @@ export function orderEvents<T extends OrderedEvent>(
   const teamsAt = inputs.teamEvents ? teamsByEvent(inputs.teamEvents) : {};
   const groups = {} as { [name in GroupName]: T[] };
   for (const name of GROUP_NAMES) {
-    groups[name] = orderGroup(name, base[name], inputs, teamsAt, labels);
+    groups[name] = orderGroup(base[name], inputs, teamsAt, labels);
   }
   return { groups, labels };
 }
@@ -143,36 +153,36 @@ export function trailingWindowOpen(windows: { [key: string]: [number, number] },
   return Object.keys(windows).some((k) => windows[k][0] <= now && now < windows[k][1]);
 }
 
-// What the current season's Events page does about the previous season, decided once its
-// own reads have answered, from the index the reader holds then (never a request of its
-// own, so the first draw waits for no extra round trip):
-//   - "unknown": the reader holds no index. The page's events file came from the store
-//     with no request and nothing else in the visit read the index, so it is drawn as
-//     built, with no previous-season event; one being played appears at the next visit
-//     whose reads fetch the index (a visit whose events file is no longer current, or one
-//     that reached the page from another within the index's minute).
-//   - "missing": the index carries no `trailing_windows`. The writer always writes the
-//     field (empty once no previous-season event is open), so its absence is missing
-//     data: the status line, reported for `manifest` (an answer of 200 without the field,
-//     as the store reports a file without its windows), with what the held index's read
-//     asked for (its address, its cycle and how it was read), so the report tells an old
-//     index from a writer that left the field out.
+// Whether the current season's Events page reads the index for the previous season: only
+// while the previous season can still be open (it is a live year: from the rollover until
+// its close instant, freshness.ts). The rest of the year the page requests nothing more.
+export function trailingWantsIndex(now: number, currYear: number): boolean {
+  return isLiveYearAt(currYear - 1, currYear, now);
+}
+
+// What the page does about the previous season once the index has answered:
+//   - "missing": the index could not be read (its read's result), or it carries no
+//     `trailing_windows`. The writer always writes the field (empty once no
+//     previous-season event is open), so its absence is missing data: the status line,
+//     reported for `manifest` (an answer of 200 without the field, as the store reports a
+//     file without its windows), with what the index's read asked for (its address, its
+//     cycle and how it was read), so the report tells an old index from a writer that
+//     left the field out.
 //   - "read": one of its windows holds now: read the previous season's event list.
 //   - "none": none holds now.
-export type TrailingStep =
-  | { kind: "unknown" }
-  | { kind: "none" }
-  | { kind: "read" }
-  | { kind: "missing"; result: { status: "missing"; path: string; httpStatus: number; read: ReadNote } };
+type MissingResult = { status: "missing"; path: string; httpStatus: number | null; read: ReadNote };
+export type TrailingStep = { kind: "none" } | { kind: "read" } | { kind: "missing"; result: MissingResult };
 
 export function trailingStep(
-  held: { data: { trailing_windows?: { [key: string]: [number, number] } | null }; read: ReadNote } | null,
+  index:
+    | { status: "ok"; data: { trailing_windows?: { [key: string]: [number, number] } | null }; read: ReadNote }
+    | MissingResult,
   now: number
 ): TrailingStep {
-  if (held === null) return { kind: "unknown" };
-  const windows = held.data.trailing_windows;
+  if (index.status === "missing") return { kind: "missing", result: index };
+  const windows = index.data.trailing_windows;
   if (windows === undefined || windows === null) {
-    return { kind: "missing", result: { status: "missing", path: "manifest", httpStatus: 200, read: held.read } };
+    return { kind: "missing", result: { status: "missing", path: "manifest", httpStatus: 200, read: index.read } };
   }
   return trailingWindowOpen(windows, now) ? { kind: "read" } : { kind: "none" };
 }

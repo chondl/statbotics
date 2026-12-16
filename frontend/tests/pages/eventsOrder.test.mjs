@@ -117,10 +117,10 @@ S.fx.states.trailingMissing = withTrailing({ withFile: false });
 const TRACE_SJC = "h=127.0.0.1\nloc=US\ncolo=SJC\n";
 const CARD = 'a[href^="/event/2027"] > div';
 
-// Opens a page with the clock at T0; the trace answers SJC (the fake site's own trace names
+// Opens a page with the clock at `clock` (T0 unless given); the trace answers SJC (the fake site's own trace names
 // a data center the table does not hold). `holdTrace`: the trace is answered only when the
 // returned release is called.
-async function openEvents({ viewport, init, holdTrace = false, state = "events" } = {}) {
+async function openEvents({ viewport, init, holdTrace = false, state = "events", clock = T0 } = {}) {
   S.data.use(state);
   const pg = await S.open({ context: viewport ? { viewport } : undefined });
   if (init) await pg.context.addInitScript(init);
@@ -130,7 +130,7 @@ async function openEvents({ viewport, init, holdTrace = false, state = "events" 
     if (holdTrace) await held;
     await route.fulfill({ status: 200, contentType: "text/plain", body: TRACE_SJC });
   });
-  await pg.setClock(T0);
+  await pg.setClock(clock);
   const data = [];
   const site = [];
   pg.page.on("request", (req) => {
@@ -189,14 +189,14 @@ test("no follows: the events file and nothing more; the first draw does not wait
 
     // The next page of the visit: the place is kept, so it is not looked up, and the order
     // has its Near you cards from the first draw. The stored events file is current (its
-    // windows are all ahead), so the page draws with no request to the data address: the
-    // previous season's step asks for no index of its own (review S2).
+    // windows are all ahead), so the page asks the data address for one file before
+    // drawing: the index, since at T0 (December) the previous season can still be open.
     const mark = site.length;
     const repeat = await pg.load("/events", { how: "reload" });
     assert.deepEqual(
       repeat.before.filter((r) => !/^(icons|icon_sheets)\//.test(r.path)),
-      [],
-      "a repeat visit with a current events file asked the data address before drawing"
+      [{ path: "manifest", status: 200 }],
+      "a repeat visit in December asks for the index alone before drawing"
     );
     const again = await cardsDrawn(pg.page);
     assert.deepEqual(
@@ -234,8 +234,9 @@ test("a follower of a team: Following and Near you cards, team_to_events read", 
         ["2027sea", "Following"],
         ["2027sj", "Near you"],
         ["2027sac", "Near you"],
-        ["2027nyc", "Near you"],
-        ["2027tlv", "Near you"],
+        // Over 500 miles away: unlabelled, in the base order.
+        ["2027tlv", ""],
+        ["2027nyc", ""],
       ]
     );
     assert.ok(data.includes("v2/team_to_events.e0e0e0.bin"), "team_to_events read for a follower");
@@ -297,18 +298,39 @@ test("an open trailing window: the trailing season's event being played is Ongoi
     assert.equal(await pg.page.$('a[href="/event/2026old"]'), null, "a finished trailing event is shown");
     assert.ok(data.includes("v2/events/2026.e0e0e0.bin"), "the trailing season's event list is read");
 
-    // A repeat visit whose events file is current in the store: no index is read before
-    // the draw, so the reader holds none and the page is drawn as built, without the
-    // previous season's event (trailingStep "unknown"); it appears at the next visit
-    // whose reads fetch the index.
+    // A repeat visit whose events file is current in the store: the page reads the index
+    // (one request) and waits for it; the previous season's event list comes from the store,
+    // so the event being played is shown from the first draw.
+    const repeat = await pg.load("/events", { how: "reload" });
+    assert.deepEqual(
+      repeat.before.filter((r) => !/^(icons|icon_sheets)\//.test(r.path)),
+      [{ path: "manifest", status: 200 }],
+      "the repeat visit asks for the index alone before drawing"
+    );
+    await cardsDrawn(pg.page);
+    assert.notEqual(await pg.page.$('a[href="/event/2026isr"]'), null, "the previous season's event being played");
+  } finally {
+    await pg.close();
+  }
+});
+
+// After the previous season closes (Mon 2026-12-28 00:00 Pacific) the page reads no index
+// for it and does not wait: a repeat visit with a current events file asks for nothing.
+test("after the previous season closes: a repeat visit draws with no request", async () => {
+  const { pg } = await openEvents({ clock: Date.parse("2027-01-05T20:00:00Z") });
+  try {
+    await pg.load("/events");
     const repeat = await pg.load("/events", { how: "reload" });
     assert.deepEqual(
       repeat.before.filter((r) => !/^(icons|icon_sheets)\//.test(r.path)),
       [],
       "the repeat visit asked the data address before drawing"
     );
-    await cardsDrawn(pg.page);
-    assert.equal(await pg.page.$('a[href="/event/2026isr"]'), null, "drawn from an index it did not hold");
+    // The place found on the first visit is kept: the two events in range come first.
+    assert.deepEqual(
+      (await cardsDrawn(pg.page)).map((c) => c.key),
+      ["2027sj", "2027sac", "2027tlv", "2027nyc", "2027chi", "2027sea"]
+    );
   } finally {
     await pg.close();
   }

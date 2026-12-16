@@ -63,15 +63,18 @@ export type Reader = {
   // nothing is inflated or parsed.
   prefetch(path: string): Promise<void>;
   manifest(): Promise<ManifestJson | null>;
-  // The index the reader holds now (answered less than INDEX_TTL_MS ago, including one read
-  // again at a fresh address after a 404), or null; never a request.
-  heldIndex(): HeldIndex | null;
+  // The index as a read's result, with what its read asked for: the one read within
+  // INDEX_TTL_MS (including one read again at a fresh address after a 404), else a request.
+  // Missing (path `manifest`, the answer's status) when it cannot be read.
+  index(): Promise<IndexResult>;
   isLiveYear(y: number): Promise<boolean>;
 };
 
-// The index the reader holds, with what its read asked for (the address, the index's cycle
-// and how it was read): a status line drawn from the held index reports it.
-export type HeldIndex = { data: ManifestJson; read: ReadNote };
+// The index read, with what its read asked for (the address, the index's cycle and how it
+// was read): a status line drawn from the index reports it.
+export type IndexResult =
+  | { status: "ok"; data: ManifestJson; read: ReadNote }
+  | { status: "missing"; path: string; httpStatus: number | null; read: ReadNote };
 
 // One read of the index: its URL, its answer, when it was asked and how (IndexFrom);
 // `data` once it answered.
@@ -145,19 +148,18 @@ export function makeReader(deps: ReaderDeps): Reader {
     return index;
   }
 
-  // The held index is the plain read of the minute or, once read, the fresh one that
-  // replaced it (freshIndexAfter).
-  function heldIndex(): HeldIndex | null {
-    if (!index || deps.now() - index.at > INDEX_TTL_MS || index.data === null) return null;
-    const m = index.data;
-    return {
-      data: m,
-      read: {
-        address: addressKey(index.url),
-        index: { cycle: typeof m.cycle === "string" ? m.cycle : null, from: index.from },
-        retried: index.from === "fresh-address",
-      },
-    };
+  // The index of the minute: the plain read or, once read, the fresh one that replaced it
+  // (freshIndexAfter).
+  async function indexResult(): Promise<IndexResult> {
+    const entry = indexRead();
+    const a = await entry.promise;
+    const address = addressKey(entry.url);
+    const retried = entry.from === "fresh-address";
+    if (a.data === null) {
+      return { status: "missing", path: INDEX_KEY, httpStatus: a.httpStatus, read: { address, index: null, retried } };
+    }
+    const cycle = typeof a.data.cycle === "string" ? a.data.cycle : null;
+    return { status: "ok", data: a.data, read: { address, index: { cycle, from: entry.from }, retried } };
   }
 
   function manifest(): Promise<ManifestJson | null> {
@@ -421,7 +423,7 @@ export function makeReader(deps: ReaderDeps): Reader {
       return dedupe<Fetched<T>>(`fixed:${revalidate}:${path}`, () => readAt<T>(path, path, revalidate));
     },
     manifest,
-    heldIndex,
+    index: indexResult,
     async isLiveYear(y: number) {
       if (y === deps.currYear) return true;
       const m = await manifest();
