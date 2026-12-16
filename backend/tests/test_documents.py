@@ -42,9 +42,9 @@ BRIEF_LINE = (
 TENET_EXCEPTION = (
     "**A page may send error reports to Sentry, may fetch a team's robot photo from The "
     "Blue Alliance and the image host it names, the match page may show the match's video "
-    "in YouTube's embedded player, and the event page's Simulation and SOS tabs may read match "
-    "schedule templates from Cheesy Arena on GitHub. It sends nothing else to any outside "
-    "service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that "
+    "in YouTube's embedded player, the event page's Simulation and SOS tabs may read match "
+    "schedule templates from Cheesy Arena on GitHub, and every page runs Cloudflare's Web "
+    "Analytics beacon. It sends nothing else to any outside service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that "
     "sends error reports; it reads no data from Sentry, and before the page's content is drawn "
     "it does nothing but keep an error for later. The robot photo helper "
     "(`frontend/src/utils.tsx`) is the only code that reads from The Blue Alliance. The match "
@@ -54,7 +54,11 @@ TENET_EXCEPTION = (
     "is the only code that reads the schedule templates, from "
     "`raw.githubusercontent.com/Team254/cheesy-arena`; they are not in the store of prepared "
     "files because Cheesy Arena's licence does not clearly allow redistributing them. A "
-    "frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one."
+    "frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one. Cloudflare "
+    "writes the Web Analytics beacon into every page it serves to a browser (a setting of the "
+    "site's zone at Cloudflare; the export holds no such tag and no code of the site names it): "
+    "a module script from `static.cloudflareinsights.com`, which reports the page's load to "
+    "the site's own address `/cdn-cgi/rum`, answered by Cloudflare."
 )
 SETTINGS_FILES = ("backend/src/settings.py", "frontend/next.config.js")
 

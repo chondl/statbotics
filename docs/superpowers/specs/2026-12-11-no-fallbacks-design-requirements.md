@@ -137,8 +137,9 @@ Releases:
   The **test gate** is `make test`, the contained suite, run before a pull request is merged.
 - The **build archive** is where each ship keeps its site build's script files; its
   `builds.json` lists the retained builds. A **retained build** is an earlier site build whose
-  script files are still uploaded with each ship, until 7 days after the next shipped build,
-  so pages a browser loaded from it keep working. The **rig** is the deploy tooling in
+  script files are still uploaded with each ship, until 7 days after the next shipped build
+  (the **carry period**, `KEEP_S` in `docs/superpowers/rig/deploy/site_static.py`), so pages
+  a browser loaded from it keep working; F12.6 holds the prepared files to the same period. The **rig** is the deploy tooling in
   `docs/superpowers/rig/`.
 - The **declared list** (`backend/tests/data/prepared_files.json`) names every prepared file
   by its path pattern and the pages that read it. The **rehearsal**
@@ -246,6 +247,33 @@ just shipped. Anything more involved is fixed and shipped as a new release.
   the private bucket's: the ship stops before the roll, with nothing built or written, and
   the error names the archive and what to check. Only a new archive starts with no list, by
   one deliberate step that writes an empty one (decided Tue 12-15).
+- **F12.6** **Prepared files change only by adding, for at least the carry period** (owner,
+  Wed 2026-12-16). A tab of any retained build runs that build's code for as long as the
+  build is retained, and reads the prepared files as they are written now; a new page reads
+  files written before its pipeline changed (past seasons' settled files, files not yet
+  rewritten, the browser's stored copies). So every prepared file stays readable in both
+  directions:
+  - **Allowed at any time:** adding a field, or adding a file. Code that does not know a
+    field ignores it (every page reads a file with `JSON.parse` and no check of its keys).
+  - **Not allowed while a retained build reads it:** removing or renaming a field, changing
+    a field's type or meaning, changing a file's address or structure (a list made a map,
+    a field moved into another), or removing a file.
+  - **A removal** goes in three steps: ship the code that stops reading the part; wait until
+    no retained build reads it, that is 7 days (the carry period) after the first build
+    whose code does not read it was marked shipped in `builds.json` (its ship log's
+    `site_static: build … shipped` line), with no ship of code that still reads it since (a
+    going back, F12.2, starts the wait again); then ship the writer without it. A rename is
+    an addition, a move of every reader, and a removal.
+  - **A page that needs a new field** ships after the writer and after every file it reads
+    carries the field, past seasons' files included (F12.3; the two releases in
+    [DEPLOY.md §1](../rig/deploy/DEPLOY.md#the-checks-inside-make-ship)). A page does not
+    cope with a file that lacks it: that is a fallback.
+  - The pipeline's own reads of its published files (the Upcoming files read the other live
+    season's `events/{year}` and `event/{key}`) follow the same rule.
+
+  A tab open longer than the carry period is not covered: its build's files are gone too
+  ([DEPLOY.md §10, "The carry period"](../rig/deploy/DEPLOY.md#10-static-site)). No test
+  checks the rule: the declared list names files, not their fields.
 
 **Measured time.** `make ship` took 3 min 21 s, 3 min 24 s and 3 min 34 s to live on Fri 12-11
 (the page-load work's ship records); the image build was 1 min 37 s to 1 min 51 s of that, from
@@ -510,14 +538,21 @@ requirements below are shaped by that.
   in the tabs' worker). They are not in the store of prepared files because Cheesy Arena's
   licence allows redistribution only to contribute to Cheesy Arena, so publishing them from
   the mirror's public bucket is not clearly allowed (owner, Wed 2026-12-16: keep reading
-  GitHub, with no change for a visitor). So the tenet "pages read only static files" gains
-  this exception, exactly:
+  GitHub, with no change for a visitor). So is Cloudflare's Web Analytics beacon, which
+  Cloudflare writes into every page it serves to a browser, by a setting of the site's zone
+  (the export holds no such tag): a module script
+  (`<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/…"
+  data-cf-beacon='{"version":…,"token":…,"spa":2}'>`, before `</body>`), which loads from
+  `static.cloudflareinsights.com` and posts its report of the page's load to the site's own
+  address `/cdn-cgi/rum`, answered by Cloudflare (seen in a browser's load of the live home
+  page, Wed 2026-12-16; owner, the same day: it stays). So the tenet "pages read only static
+  files" gains this exception, exactly:
 
   > **A page may send error reports to Sentry, may fetch a team's robot photo from The
   > Blue Alliance and the image host it names, the match page may show the match's video
-  > in YouTube's embedded player, and the event page's Simulation and SOS tabs may read match
-  > schedule templates from Cheesy Arena on GitHub. It sends nothing else to any outside
-  > service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
+  > in YouTube's embedded player, the event page's Simulation and SOS tabs may read match
+  > schedule templates from Cheesy Arena on GitHub, and every page runs Cloudflare's Web
+  > Analytics beacon. It sends nothing else to any outside service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
   > sends error reports; it reads no data from Sentry, and before the page's content is drawn
   > it does nothing but keep an error for later. The robot photo helper
   > (`frontend/src/utils.tsx`) is the only code that reads from The Blue Alliance. The match
@@ -527,7 +562,11 @@ requirements below are shaped by that.
   > is the only code that reads the schedule templates, from
   > `raw.githubusercontent.com/Team254/cheesy-arena`; they are not in the store of prepared
   > files because Cheesy Arena's licence does not clearly allow redistributing them. A
-  > frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
+  > frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one. Cloudflare
+  > writes the Web Analytics beacon into every page it serves to a browser (a setting of the
+  > site's zone at Cloudflare; the export holds no such tag and no code of the site names it):
+  > a module script from `static.cloudflareinsights.com`, which reports the page's load to
+  > the site's own address `/cdn-cgi/rum`, answered by Cloudflare.
 
   Ad blockers commonly block Sentry's address, and the usual way round them is a Worker of
   one's own, which the tenet forbids. So reports arrive from some visitors, not all. That is

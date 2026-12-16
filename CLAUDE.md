@@ -157,15 +157,15 @@ starts from it.
   mirror's server, which also runs the rebuild.
 
 Outside the mirror, a page reaches only Sentry, The Blue Alliance (with the image host it
-names), on the match page YouTube's player, and on the event page Cheesy Arena's match
-schedule templates on GitHub (both added by the owner on Wed 2026-12-16, with no change for
-a visitor):
+names), on the match page YouTube's player, on the event page Cheesy Arena's match
+schedule templates on GitHub, and on every page Cloudflare's Web Analytics beacon (these
+three added by the owner on Wed 2026-12-16, with no change for a visitor):
 
 > **A page may send error reports to Sentry, may fetch a team's robot photo from The
 > Blue Alliance and the image host it names, the match page may show the match's video
-> in YouTube's embedded player, and the event page's Simulation and SOS tabs may read match
-> schedule templates from Cheesy Arena on GitHub. It sends nothing else to any outside
-> service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
+> in YouTube's embedded player, the event page's Simulation and SOS tabs may read match
+> schedule templates from Cheesy Arena on GitHub, and every page runs Cloudflare's Web
+> Analytics beacon. It sends nothing else to any outside service.** The page collector (`frontend/src/api/errorReports.ts`) is the only code that
 > sends error reports; it reads no data from Sentry, and before the page's content is drawn
 > it does nothing but keep an error for later. The robot photo helper
 > (`frontend/src/utils.tsx`) is the only code that reads from The Blue Alliance. The match
@@ -175,7 +175,11 @@ a visitor):
 > is the only code that reads the schedule templates, from
 > `raw.githubusercontent.com/Team254/cheesy-arena`; they are not in the store of prepared
 > files because Cheesy Arena's licence does not clearly allow redistributing them. A
-> frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one.
+> frontend test (`frontend/tests/guards.test.mjs`) keeps each the only one. Cloudflare
+> writes the Web Analytics beacon into every page it serves to a browser (a setting of the
+> site's zone at Cloudflare; the export holds no such tag and no code of the site names it):
+> a module script from `static.cloudflareinsights.com`, which reports the page's load to
+> the site's own address `/cdn-cgi/rum`, answered by Cloudflare.
 
 The guards: the declared list of prepared files
 (`backend/tests/data/prepared_files.json`, checked against real publishes by
@@ -185,6 +189,31 @@ exists for every listed team or event, checked by
 `backend/tests/test_declared_list.py`); the frontend import and `fetch(`
 guards; the allowed-fallbacks list and its two fallback guards (section
 [Fallbacks](#fallbacks)); and the checks inside `make ship`.
+
+### Prepared files change only by adding
+
+Owner's rule, Wed 2026-12-16
+([requirements F12.6](docs/superpowers/specs/2026-12-11-no-fallbacks-design-requirements.md#releases-and-rollback)).
+A tab open on an older build keeps running that build's code for the carry period (7 days
+after its build's successor shipped, DEPLOY.md §10) while it reads files the newest
+pipeline writes; a new page reads files written before the pipeline changed (past
+seasons' settled files, files not yet rewritten, a browser's stored copies). Both
+directions must hold for every prepared file:
+
+- **Allowed:** adding a field; adding a file. Old code ignores what it does not know.
+- **Not allowed while any retained build reads it:** removing or renaming a field;
+  changing a field's type or meaning; changing a file's address or structure; removing a
+  file.
+- **Removing something:** (1) ship the code that stops reading it; (2) wait 7 days from the
+  first ship of that code whose `shipped` step succeeded (the ship log's `site_static:
+  build … shipped` line), with no ship of code that still reads it since (going back
+  restarts the wait); (3) ship the writer without it. A rename is an addition, then every
+  reader moved, then a removal.
+- **A page that needs a new field** ships after the writer and after every file it reads
+  carries the field, past seasons' included (DEPLOY.md §1, the two releases). The page
+  never copes with a file lacking it: that would be a fallback.
+- The pipeline's reads of its own published files (the Upcoming files read the other
+  season's `events/{year}` and `event/{key}`) follow the same rule.
 
 ## Fallbacks
 

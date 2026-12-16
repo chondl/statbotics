@@ -209,24 +209,47 @@ class Run(unittest.TestCase):
                                sys.executable, "-c", "print(1)"],
                      opener=fake, environ={"SENTRY_AUTH_TOKEN": tss.TOKEN} if environ is None else environ)
 
+    @staticmethod
+    def organisation():
+        """A FakeSentry holding the mirror's two projects and another session's."""
+        fake = tss.FakeSentry()
+        for slug, platform in (("statbotics-server", "python"), ("statbotics-pages", "javascript"),
+                               ("penguinslicer", "javascript")):
+            fake.add_project(slug, platform)
+        return fake
+
     def test_a_passing_step_resolves_its_own_open_issue_and_no_other(self):
         """The issue hygiene design: a deploy failure is resolved when the same step next
-        passes; a later failure of the step reopens it as a regression."""
-        fake = tss.FakeSentry()
+        passes; a later failure of the step reopens it as a regression. Another project's
+        issue with the same tags is not the mirror's and stays."""
+        fake = self.organisation()
         mine = fake.add_issue("STATBOTICS-SERVER-C", "Deploy failed at ship-check (release 52c59dec961e)",
                               part="deploy", kind="step-failed", subject="ship-check")
         other = fake.add_issue("STATBOTICS-SERVER-B", "Deploy failed at check-prepared (release 6a003686b990)",
                                part="deploy", kind="step-failed", subject="check-prepared")
+        elsewhere = fake.add_issue("PENGUINSLICER-2", "Deploy failed at ship-check", project="penguinslicer",
+                                   part="deploy", kind="step-failed", subject="ship-check")
         rc, out = self.passing("ship-check", fake)
         self.assertEqual(rc, 0, out)
-        self.assertEqual((mine["status"], other["status"]), ("resolved", "unresolved"))
+        self.assertEqual((mine["status"], other["status"], elsewhere["status"]),
+                         ("resolved", "unresolved", "unresolved"))
         self.assertIn("sentry: resolved STATBOTICS-SERVER-C: ship-check passed", out)
         self.assertNotIn(tss.TOKEN, out)
+        mirror = sorted(fake.projects[s]["id"] for s in ("statbotics-server", "statbotics-pages"))
+        self.assertEqual([sorted(q["project"]) for q in fake.issue_queries], [mirror])
 
     def test_a_passing_step_with_no_open_issue_changes_nothing_and_prints_nothing(self):
-        fake = tss.FakeSentry()
+        fake = self.organisation()
         rc, out = self.passing("upload", fake)
         self.assertEqual((rc, out.strip(), fake.writes()), (0, "1", []))
+
+    def test_a_passing_step_without_the_mirror_s_projects_says_so_and_keeps_its_code(self):
+        fake = tss.FakeSentry()
+        rc, out = self.passing("upload", fake)
+        self.assertEqual(rc, 0)
+        self.assertIn("sentry: a passed step's issue not looked at: no project statbotics-server,"
+                      " statbotics-pages in Sentry", out)
+        self.assertEqual(fake.issue_queries, [])
 
     def test_a_passing_step_keeps_its_code_when_sentry_cannot_be_asked(self):
         def hangs(req, timeout=None):
@@ -234,7 +257,7 @@ class Run(unittest.TestCase):
         rc, out = self.passing("upload", hangs)
         self.assertEqual(rc, 0)
         self.assertIn("sentry: a passed step's issue not looked at: timeout", out)
-        fake = tss.FakeSentry()
+        fake = self.organisation()
         fake.refuse[("GET", f"organizations/{tss.ORG}/issues/")] = (500, {"detail": "down"})
         rc, out = self.passing("upload", fake)
         self.assertEqual(rc, 0)

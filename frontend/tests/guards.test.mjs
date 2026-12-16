@@ -4,7 +4,9 @@
 // (from the page collector, src/api/errorReports.ts), The Blue Alliance (from the robot
 // photo helper, src/utils.tsx), YouTube's embedded player (from the match page's video,
 // src/pagesContent/match/[match_id]/video.tsx) and Cheesy Arena's schedule templates on GitHub
-// (from the event page's worker, src/pagesContent/event/[event_id]/worker.ts) (requirements F13.6). The export's settings, the release in
+// (from the event page's worker, src/pagesContent/event/[event_id]/worker.ts) (requirements F13.6).
+// Cloudflare's Web Analytics beacon, the fifth, is written into each page by Cloudflare as it
+// serves it; no source names it, so no rule here covers it. The export's settings, the release in
 // every page and the server exceptions' answers are checked here too.
 //
 // They are a fast check of the source text. Each rule names what may appear and in which

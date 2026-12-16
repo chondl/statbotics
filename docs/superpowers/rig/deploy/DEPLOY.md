@@ -277,8 +277,10 @@ site's address.
       or changed catch, default, retry, skip or second address names what is
       absent or failing, why, and where the failure stays visible (the status
       line, a failing check, the failure record or Sentry).
-- [ ] **Sentry use read.** `make sentry-usage` prints each Sentry project's
-      accepted errors this month, of the free plan's 5,000. If the pages
+- [ ] **Sentry use read.** `make sentry-usage` prints the mirror's two Sentry
+      projects' accepted errors this month and their sum, then any other
+      project's and the whole organisation's, which is what the free plan's
+      5,000 counts (the limit is shared). If the pages
       project runs high, lower `SENTRY_REPORT_SHARE` in [ship.env](ship.env)
       (the share of browsers that report) in the same pull request.
 - [ ] **Shipped.** `make ship` from the deploy checkout ends with `ship: ok`.
@@ -406,7 +408,10 @@ deploy rig (release …)`, each followed by `make sentry-test`'s mark.
 the server (a one-off job) and from the rig, each ending in the mark `SENTRY_TEST_MARK`
 (default `st-<UTC time>`), then reads both log lines back by it and fails when either has
 not arrived; a line is readable about a minute after it was accepted, and then archives the
-test reports for good (environment `test`). `make sentry-open` lists every unresolved issue
+test reports for good (environment `test`). The organisation holds other projects than the
+mirror's (penguinslicer since Wed 12-16): every Sentry target but `sentry-usage` reads and
+changes only the mirror's two projects (`SENTRY_PROJECT_SERVER`, `SENTRY_PROJECT_PAGES` in
+[ship.env](ship.env)). `make sentry-open` lists every unresolved issue
 of both projects (count, first and last seen, release, title), after archiving test reports
 and resolving alerts of the failure check whose source it no longer names; each issue it
 lists is something wrong now, fixed or resolved with a reason
@@ -1100,6 +1105,20 @@ again, bounded, while the new version reaches Cloudflare's locations (§1, "The
 checks inside make ship").
 `test_site_static.py` (`OldTabs`) plays forty ships over three weeks and fails
 when an upload lacks a file of a build live within the carry period.
+
+**Prepared files change only by adding, for the same carry period**
+([requirements F12.6](../../specs/2026-12-11-no-fallbacks-design-requirements.md#releases-and-rollback)).
+A tab of a retained build runs its build's code against the prepared files as the
+pipeline writes them now, so carrying the build's script files is only half of
+keeping it working. Adding a field or a file is safe at any time. Removing or
+renaming a field, changing a field's type or meaning, changing a file's address or
+structure, or removing a file waits until no retained build reads it: ship the
+code that stops reading it, wait 7 days from the first ship of such code whose
+`shipped` step succeeded (the `site_static: build … shipped` line; `shipped_at`
+in `builds.json`), with no ship of code that still reads it in between, then
+ship the writer without it. The other direction holds too: a page that needs a
+new field ships only once every file it reads carries it, past seasons' files
+included (the two releases in §1, "The checks inside make ship").
 
 **What a tab older than the carry period meets.** Its build's files are gone, and what
 it does depends on the request (seen Wed 12-16 against a test export with the

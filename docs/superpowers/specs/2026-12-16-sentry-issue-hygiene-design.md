@@ -110,7 +110,8 @@ whose it is.
 
 ## The check: `make sentry-open`
 
-`make sentry-open` lists every unresolved issue of both projects: its id, project, event
+`make sentry-open` lists every unresolved issue of the mirror's two projects, and of no other
+project of the organisation: its id, project, event
 count, first seen with its age, last seen and the release of its latest event, then its
 title; its last line is `sentry-open: nothing open` or the count. Sentry's search answers at
 most 100 issues; a full page ends the list with a line saying more may be unresolved than

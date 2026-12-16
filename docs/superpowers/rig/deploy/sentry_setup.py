@@ -38,9 +38,17 @@ It prints one line per item, `found`, `created`, `changed (…)`, `not created (
 `refused (…)`, and exits 1 naming every item Sentry refused. Run it again after a refusal:
 it only changes what still differs.
 
-`usage` prints the billing month's accepted errors per project, of the free plan's 5,000.
+The organisation holds projects other than the mirror's (penguinslicer, Wed 12-16). Every
+read but `usage` names the mirror's two projects, `SENTRY_PROJECT_SERVER` and
+`SENTRY_PROJECT_PAGES` (by id, from `organizations/{org}/projects/`), so no other project's
+issue, event or log line is listed, counted or changed; a missing one stops the read naming
+it. `usage` reads the whole organisation, because the free plan's limit is shared.
+
+`usage` prints the billing month's accepted errors of the mirror's two projects and their
+sum, of the free plan's 5,000, then any other project's, named as not the mirror's, and the
+organisation's total, which is what the limit counts.
 `recent` prints the issues seen in the last N minutes: last seen, project, release, title.
-`recent-logs` prints the log lines of the last N minutes, of every project: time, project,
+`recent-logs` prints the log lines of the last N minutes: time, project,
 level, source, message. `logs-arrived` reads until N log lines whose message holds M are
 readable (Sentry makes a line readable about a minute after accepting it), up to 5 minutes,
 and exits 1 when fewer arrived. `runs` prints the server's run lines of the last N hours as a
@@ -67,6 +75,7 @@ import urllib.parse
 import urllib.request
 import time
 from datetime import datetime, timezone
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ship.env")
@@ -224,7 +233,8 @@ class Setup:
         self.cron(server)
         self.uptime(server, failure_check_url)
         self.alerts(server, pages)
-        if archive_tests(self.api, self.org, self.r, prefix="test reports: ") == 0:
+        mirror = Mirror(self.org, [str(p["id"]) for p in (server, pages) if p is not None])
+        if archive_tests(self.api, mirror, self.r, prefix="test reports: ") == 0:
             self.r.item("test reports", "none open")
 
     # -- projects ---------------------------------------------------------------------
@@ -428,7 +438,37 @@ def pacific(iso: str) -> str:
     return t.strftime("%a %m-%d %H:%M PT")
 
 
+def mirror_slugs(settings: dict) -> list[str]:
+    """The mirror's two Sentry projects, from the rig settings: the only list of them."""
+    return [settings["SENTRY_PROJECT_SERVER"], settings["SENTRY_PROJECT_PAGES"]]
+
+
+class Mirror(NamedTuple):
+    """Where a read of the mirror's issues, events and log lines looks: the organisation and
+    the ids of the mirror's two projects."""
+    org: str
+    projects: list[str]
+
+
+def mirror_projects(api: Sentry, settings: dict) -> tuple[Mirror | None, str]:
+    """(the mirror, "") or (None, why). The organisation holds other projects (penguinslicer,
+    Wed 12-16), so every read but `usage` names these two ids (`project`, repeated) and never
+    asks the whole organisation (`-1`)."""
+    org = settings["SENTRY_ORG"]
+    status, projects = api.call("GET", f"organizations/{org}/projects/")
+    if status != 200:
+        return None, f"projects answered {detail(status, projects)}"
+    ids = {p["slug"]: str(p["id"]) for p in projects}
+    missing = [s for s in mirror_slugs(settings) if s not in ids]
+    if missing:
+        return None, f"no project {', '.join(missing)} in Sentry (make sentry-setup makes it)"
+    return Mirror(org, [ids[s] for s in mirror_slugs(settings)]), ""
+
+
 def usage(api: Sentry, settings: dict, report: Report, now: datetime) -> int:
+    """The month's accepted errors. The free plan's limit is the organisation's, so this one
+    read covers every project: the mirror's two, their sum, any other project named as not the
+    mirror's, and the organisation's total."""
     org = settings["SENTRY_ORG"]
     status, projects = api.call("GET", f"organizations/{org}/projects/")
     if status != 200:
@@ -458,18 +498,21 @@ def usage(api: Sentry, settings: dict, report: Report, now: datetime) -> int:
             accepted[slug] = accepted.setdefault(slug, 0) + g["totals"]["sum(quantity)"]
     day = datetime.strptime(start, "%Y-%m-%d").strftime("%a %m-%d")
     report.say(f"Sentry errors accepted since {day} (the billing month starts {start}):")
-    first = [settings["SENTRY_PROJECT_SERVER"], settings["SENTRY_PROJECT_PAGES"]]
-    for slug in [s for s in first if s in accepted] + sorted(s for s in accepted if s not in first):
-        report.say(f"{slug}: {accepted[slug]:,} of {MONTHLY_ERRORS:,}")
-    report.say(f"all projects: {sum(accepted.values()):,} of {MONTHLY_ERRORS:,}")
+    mirror = mirror_slugs(settings)
+    for slug in mirror:
+        report.say(f"{slug}: {accepted.get(slug, 0):,} of {MONTHLY_ERRORS:,}")
+    report.say(f"the mirror: {sum(accepted.get(s, 0) for s in mirror):,} of {MONTHLY_ERRORS:,}")
+    for slug in sorted(s for s in accepted if s not in mirror):
+        report.say(f"{slug}: {accepted[slug]:,} (not the mirror's)")
+    report.say(f"the organisation: {sum(accepted.values()):,} of {MONTHLY_ERRORS:,}"
+               " (the free plan's limit counts every project's errors)")
     return 0
 
 
-def recent(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
-    org = settings["SENTRY_ORG"]
-    status, body = api.call("GET", f"organizations/{org}/events/", query={
+def recent(api: Sentry, mirror: Mirror, report: Report, minutes: int) -> int:
+    status, body = api.call("GET", f"organizations/{mirror.org}/events/", query={
         "dataset": "errors", "field": ["title", "project", "release", "last_seen()", "count()"],
-        "statsPeriod": f"{minutes}m", "sort": "-last_seen", "per_page": "100"})
+        "statsPeriod": f"{minutes}m", "sort": "-last_seen", "per_page": "100", "project": mirror.projects})
     if status != 200:
         report.say(f"sentry-recent: Sentry answered {detail(status, body)}")
         return 1
@@ -485,25 +528,25 @@ def recent(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
 LOG_FIELDS = ["timestamp", "project", "severity", "message", "source"]
 
 
-def _log_rows(api: Sentry, org: str, minutes: int, query: str | None = None, fields=None,
+def _log_rows(api: Sentry, mirror: Mirror, minutes: int, query: str | None = None, fields=None,
               sort: str = "-timestamp", per_page: int = 100, cursor: str | None = None):
     # Without HIGHEST_ACCURACY Sentry scans only part of the lines once there are many, and
     # misses a rare one (seen Tue 12-15, when the proxy Worker's lines arrived).
-    q = {"dataset": "logs", "field": fields or LOG_FIELDS, "statsPeriod": f"{minutes}m", "project": "-1",
-         "sort": sort, "per_page": str(per_page), "sampling": "HIGHEST_ACCURACY"}
+    q = {"dataset": "logs", "field": fields or LOG_FIELDS, "statsPeriod": f"{minutes}m",
+         "project": mirror.projects, "sort": sort, "per_page": str(per_page), "sampling": "HIGHEST_ACCURACY"}
     if query is not None:
         q["query"] = query
     if cursor is not None:
         q["cursor"] = cursor
-    return api.call("GET", f"organizations/{org}/events/", query=q)
+    return api.call("GET", f"organizations/{mirror.org}/events/", query=q)
 
 
 def _log_text(row: dict) -> str:
     return f"{pacific(row['timestamp'])}  {row['project']}  {row['severity']}  {row['source'] or '-'}  {row['message']}"
 
 
-def recent_logs(api: Sentry, settings: dict, report: Report, minutes: int) -> int:
-    status, body = _log_rows(api, settings["SENTRY_ORG"], minutes)
+def recent_logs(api: Sentry, mirror: Mirror, report: Report, minutes: int) -> int:
+    status, body = _log_rows(api, mirror, minutes)
     if status != 200:
         report.say(f"sentry-recent-logs: Sentry answered {detail(status, body)}")
         return 1
@@ -515,14 +558,14 @@ def recent_logs(api: Sentry, settings: dict, report: Report, minutes: int) -> in
     return 0
 
 
-def logs_arrived(api: Sentry, settings: dict, report: Report, mark: str, expect: int, sleep) -> int:
+def logs_arrived(api: Sentry, mirror: Mirror, report: Report, mark: str, expect: int, sleep) -> int:
     """Read Sentry until `expect` log lines whose message holds `mark` are readable, for up to
     LOG_WAIT_S: a line becomes readable about a minute after Sentry accepted it (seen Tue 12-15)."""
     rows: list = []
     for attempt in range(LOG_WAIT_S // LOG_POLL_S + 1):
         if attempt:
             sleep(LOG_POLL_S)
-        status, body = _log_rows(api, settings["SENTRY_ORG"], 60, query=f"message:*{mark}*")
+        status, body = _log_rows(api, mirror, 60, query=f"message:*{mark}*")
         if status != 200:
             report.say(f"sentry-logs-arrived: Sentry answered {detail(status, body)}")
             return 1
@@ -557,15 +600,14 @@ def _seconds(message: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def runs(api: Sentry, settings: dict, report: Report, hours: int) -> int:
+def runs(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
     """The run lines of the last `hours` (the run lines design): per source, the finish
     lines read (the newest 100 at most, `100+` when there are more), how many ended ok,
     failed and stopped, the slowest, and the last; then the skip lines."""
-    org = settings["SENTRY_ORG"]
     minutes = hours * 60
     report.say(f"{'source':<20} {'runs':>5} {'ok':>4} {'failed':>6} {'stopped':>7} {'slowest':>8}  last finish")
     for source in _sources():
-        status, body = _log_rows(api, org, minutes, query=f"event:finish source:{source}", fields=RUN_FIELDS)
+        status, body = _log_rows(api, mirror, minutes, query=f"event:finish source:{source}", fields=RUN_FIELDS)
         if status != 200:
             report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
             return 1
@@ -577,7 +619,7 @@ def runs(api: Sentry, settings: dict, report: Report, hours: int) -> int:
         last = pacific(rows[0]["timestamp"]) if rows else "none"
         report.say(f"{source:<20} {n:>5} {count['ok']:>4} {count['failed']:>6} {count['stopped']:>7}"
                    f" {slowest:>8}  {last}")
-    status, body = _log_rows(api, org, minutes, query="event:skipped", fields=RUN_FIELDS)
+    status, body = _log_rows(api, mirror, minutes, query="event:skipped", fields=RUN_FIELDS)
     if status != 200:
         report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
         return 1
@@ -676,12 +718,12 @@ LATENCY_MEANING = (
 )
 
 
-def _stalled(api: Sentry, org: str, minutes: int, report: Report) -> int:
+def _stalled(api: Sentry, mirror: Mirror, minutes: int, report: Report) -> int:
     """The period's stalls from the summary lines, each instance's interval counted once (every
     line of an interval carries the instance's `stalled_s` and `stalls`)."""
     total_s, count, known = 0.0, 0, False
     for page in range(GAP_PAGES):
-        status, body = _log_rows(api, org, minutes, query="event:summary",
+        status, body = _log_rows(api, mirror, minutes, query="event:summary",
                                  fields=["instance", "interval_start", f"max({_num('stalled_s')})",
                                          f"max({_num('stalls')})"],
                                  sort="interval_start", cursor=f"0:{page * PAGE}:0")
@@ -704,13 +746,13 @@ def _stalled(api: Sentry, org: str, minutes: int, report: Report) -> int:
     return 0
 
 
-def _gaps(api: Sentry, org: str, minutes: int, now: datetime, report: Report) -> int:
+def _gaps(api: Sentry, mirror: Mirror, minutes: int, now: datetime, report: Report) -> int:
     """Intervals of the period with no summary line from any instance. The last two intervals
     are left out: their lines leave with the next request and are readable a minute later."""
     seen: set[int] = set()
     interval_s = 0
     for page in range(GAP_PAGES):
-        status, body = _log_rows(api, org, minutes, query="event:summary",
+        status, body = _log_rows(api, mirror, minutes, query="event:summary",
                                  fields=["interval_start", _num("interval_s"), "count()"],
                                  sort="interval_start", cursor=f"0:{page * PAGE}:0")
         if status != 200:
@@ -744,17 +786,16 @@ def _gaps(api: Sentry, org: str, minutes: int, now: datetime, report: Report) ->
     return 0
 
 
-def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: datetime) -> int:
+def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: datetime) -> int:
     """The API latency of the last `hours`, from Sentry's log lines: per route family and for
     the public API together, requests, median, 90th and 99th percentile, maximum, 4xx (client
     errors), 5xx (server errors) and 429 shares, from the summed buckets of the summary lines;
     the same by state; the slowest requests; the stalls; the gaps."""
-    org = settings["SENTRY_ORG"]
     minutes = hours * 60
     fields = ["family", "state", f"sum({_num('count')})", f"sum({_num('count_4xx')})", f"sum({_num('count_5xx')})",
               f"sum({_num('count_429')})", f"max({_num('max_s')})", f"sum({_num('read_after_stall')})"] + [
         f"sum({_num(b)})" for b in BUCKETS]
-    status, body = _log_rows(api, org, minutes, query="event:summary", fields=fields, sort="family")
+    status, body = _log_rows(api, mirror, minutes, query="event:summary", fields=fields, sort="family")
     if status != 200:
         report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
         return 1
@@ -787,10 +828,10 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
         for state in ("open", "none"):
             if (f, state) in by_state:
                 report.say(_latency_row(f"{f} {state}", by_state[(f, state)]))
-    if _stalled(api, org, minutes, report):
+    if _stalled(api, mirror, minutes, report):
         return 1
 
-    status, body = _log_rows(api, org, minutes, query="event:slow", per_page=SLOWEST,
+    status, body = _log_rows(api, mirror, minutes, query="event:slow", per_page=SLOWEST,
                              sort=f"-{_num('duration_s')}",
                              fields=["timestamp", _num("duration_s"), _num("status"), "path", "pipeline_open",
                                      _num("in_flight"), "first_request", _num("waited_s")])
@@ -812,7 +853,7 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
 
     stalls = {}
     for event in ("stall-start", "stall-end"):
-        status, body = _log_rows(api, org, minutes, query=f"event:{event}",
+        status, body = _log_rows(api, mirror, minutes, query=f"event:{event}",
                                  fields=["timestamp", "stall", _num("stall_s"), "pipeline_open", *STALL_TOP,
                                          "stack"])
         if status != 200:
@@ -834,7 +875,7 @@ def api_latency(api: Sentry, settings: dict, report: Report, hours: int, now: da
             frames = " | ".join(top or (start["stack"] or "").splitlines()[:3])
             run = start["pipeline_open"] or "no run"
             report.say(f"  {pacific(start['timestamp'])}  {length}  {run}  {frames}")
-    return _gaps(api, org, minutes, now, report)
+    return _gaps(api, mirror, minutes, now, report)
 
 
 # -- the issue list (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md) --------
@@ -846,10 +887,12 @@ TITLE_MAX = 100
 ISSUE_PAGE = 100  # the most issues one search answers
 
 
-def _issues(api: Sentry, org: str, query: str):
-    """(status, issues) of Sentry's issue search over every project, one page of ISSUE_PAGE."""
-    return api.call("GET", f"organizations/{org}/issues/",
-                    query={"query": query, "project": "-1", "statsPeriod": ISSUE_PERIOD, "limit": str(ISSUE_PAGE)})
+def _issues(api: Sentry, mirror: Mirror, query: str):
+    """(status, issues) of Sentry's issue search over the mirror's two projects, one page of
+    ISSUE_PAGE. No other project's issue is listed or changed."""
+    return api.call("GET", f"organizations/{mirror.org}/issues/",
+                    query={"query": query, "project": mirror.projects, "statsPeriod": ISSUE_PERIOD,
+                           "limit": str(ISSUE_PAGE)})
 
 
 def _latest(api: Sentry, org: str, issue: dict):
@@ -874,16 +917,17 @@ def _short_title(issue: dict) -> str:
     return t if len(t) <= TITLE_MAX else t[:TITLE_MAX - 1] + "…"
 
 
-def archive_tests(api: Sentry, org: str, report: Report, prefix: str = "") -> int:
-    """Archive for good every unresolved test report (tag `kind` `test`): a later test adds an
-    event to it and opens nothing, mails nothing. Answers how many were archived."""
-    status, found = _issues(api, org, "is:unresolved kind:test")
+def archive_tests(api: Sentry, mirror: Mirror, report: Report, prefix: str = "") -> int:
+    """Archive for good every unresolved test report (tag `kind` `test`) of the mirror's
+    projects: a later test adds an event to it and opens nothing, mails nothing. Answers how
+    many were archived."""
+    status, found = _issues(api, mirror, "is:unresolved kind:test")
     if status != 200:
         report.refuse("test reports", status, found)
         return 0
     n = 0
     for issue in found:
-        if _change(api, org, issue, ARCHIVED_FOR_GOOD, report):
+        if _change(api, mirror.org, issue, ARCHIVED_FOR_GOOD, report):
             report.say(f"{prefix}archived {issue['shortId']}: a test report ({_short_title(issue)})")
             n += 1
     return n
@@ -908,13 +952,14 @@ def _age(first: str, now: datetime) -> str:
     return f"{s // 60} min" if h < 1 else f"{h} h" if h < 48 else f"{h // 24} d"
 
 
-def open_issues(api: Sentry, settings: dict, report: Report, failure_check_url: str, now: datetime) -> int:
-    """Is anything wrong now? Every unresolved issue of both projects, after two mechanical
-    tidyings: a test report is archived for good, and an alert of the failure check (tag
-    `reason`) whose source the failure check no longer names is resolved (its state cleared;
-    a new alert reopens it as a regression). Every other issue is listed for a person."""
-    org = settings["SENTRY_ORG"]
-    status, found = _issues(api, org, "is:unresolved")
+def open_issues(api: Sentry, mirror: Mirror, report: Report, failure_check_url: str, now: datetime) -> int:
+    """Is anything wrong now? Every unresolved issue of the mirror's two projects, after two
+    mechanical tidyings: a test report is archived for good, and an alert of the failure check
+    (tag `reason`) whose source the failure check no longer names is resolved (its state
+    cleared; a new alert reopens it as a regression). Every other issue is listed for a
+    person."""
+    org = mirror.org
+    status, found = _issues(api, mirror, "is:unresolved")
     if status != 200:
         report.say(f"sentry-open: Sentry answered {detail(status, found)}")
         return 1
@@ -986,31 +1031,36 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     report = Report(out, token)
     if args.command == "usage":
         return usage(api, settings, report, now())
-    if args.command == "recent":
-        return recent(api, settings, report, args.minutes)
-    if args.command == "recent-logs":
-        return recent_logs(api, settings, report, args.minutes)
-    if args.command == "runs":
-        return runs(api, settings, report, args.hours)
-    if args.command == "api-latency":
-        return api_latency(api, settings, report, args.days * 24 if args.days else args.hours, now())
-    if args.command == "open":
-        if not args.failure_check_url:
-            sys.exit("sentry-open: --failure-check-url is needed")
-        return open_issues(api, settings, report, args.failure_check_url, now())
-    if args.command == "archive-tests":
-        archive_tests(api, settings["SENTRY_ORG"], report)
-        return 1 if report.refused else 0
-    if args.command == "logs-arrived":
-        if not args.mark:
-            sys.exit("sentry-logs-arrived: --mark is needed")
-        return logs_arrived(api, settings, report, args.mark, args.expect, sleep)
-    Setup(api, settings, args.settings, report, opener).run(args.failure_check_url)
-    if report.refused:
-        report.say(f"sentry-setup: refused: {', '.join(report.refused)}")
+    if args.command == "setup":
+        Setup(api, settings, args.settings, report, opener).run(args.failure_check_url)
+        if report.refused:
+            report.say(f"sentry-setup: refused: {', '.join(report.refused)}")
+            return 1
+        report.say("sentry-setup: ok")
+        return 0
+    if args.command == "open" and not args.failure_check_url:
+        sys.exit("sentry-open: --failure-check-url is needed")
+    if args.command == "logs-arrived" and not args.mark:
+        sys.exit("sentry-logs-arrived: --mark is needed")
+    # Every other command reads only the mirror's two projects.
+    mirror, why = mirror_projects(api, settings)
+    if mirror is None:
+        report.say(f"sentry-{args.command}: {why}")
         return 1
-    report.say("sentry-setup: ok")
-    return 0
+    if args.command == "recent":
+        return recent(api, mirror, report, args.minutes)
+    if args.command == "recent-logs":
+        return recent_logs(api, mirror, report, args.minutes)
+    if args.command == "runs":
+        return runs(api, mirror, report, args.hours)
+    if args.command == "api-latency":
+        return api_latency(api, mirror, report, args.days * 24 if args.days else args.hours, now())
+    if args.command == "open":
+        return open_issues(api, mirror, report, args.failure_check_url, now())
+    if args.command == "archive-tests":
+        archive_tests(api, mirror, report)
+        return 1 if report.refused else 0
+    return logs_arrived(api, mirror, report, args.mark, args.expect, sleep)
 
 
 if __name__ == "__main__":
