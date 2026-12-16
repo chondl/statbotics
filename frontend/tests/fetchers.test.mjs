@@ -331,7 +331,7 @@ test("the held index: the one a read fetched within the minute, never a request 
   const w = fakeWorld();
   assert.equal(w.reader.heldIndex(), null, "no index held before any read");
   await w.reader.read("events/2027");
-  assert.equal(w.reader.heldIndex().schema, 2);
+  assert.equal(w.reader.heldIndex().data.schema, 2);
   assert.equal(w.calls.filter((c) => c.key === "manifest.bin").length, 1);
   w.advance(61_000);
   assert.equal(w.reader.heldIndex(), null, "an index past its minute is not held");
@@ -787,6 +787,28 @@ test("a file the index names that answers 404 is read again through the index as
       address: `${w.manifest.blobs["events/2027"]}.bin`,
     },
   ]);
+});
+
+test("the index read again at a fresh address becomes the held index, and the held index says how it was read", async () => {
+  const w = staleWorld(["events/2027"]);
+  await w.reader.read("events/2027");
+  const held = w.reader.heldIndex();
+  assert.equal(held.data.cycle, w.manifest.cycle, "the fresh index, not the stale one");
+  assert.deepEqual(held.read, {
+    address: `manifest.bin?fresh=${1_000_000}`,
+    index: { cycle: w.manifest.cycle, from: "fresh-address" },
+    retried: true,
+  });
+  const calls = w.calls.length;
+  w.reader.heldIndex();
+  assert.equal(w.calls.length, calls, "asking sends nothing");
+  const plain = fakeWorld();
+  await plain.reader.read("events/2027");
+  assert.deepEqual(plain.reader.heldIndex().read, {
+    address: "manifest.bin",
+    index: { cycle: plain.manifest.cycle, from: "network" },
+    retried: false,
+  });
 });
 
 test("a read that stays missing after the fresh index is not recovered", async () => {

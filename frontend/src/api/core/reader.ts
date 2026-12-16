@@ -65,13 +65,18 @@ export type Reader = {
   manifest(): Promise<ManifestJson | null>;
   // The index the reader holds now (answered less than INDEX_TTL_MS ago, including one read
   // again at a fresh address after a 404), or null; never a request.
-  heldIndex(): ManifestJson | null;
+  heldIndex(): HeldIndex | null;
   isLiveYear(y: number): Promise<boolean>;
 };
 
-// One read of the index: its answer, when it was asked and how (IndexFrom); `data` once it
-// answered.
+// The index the reader holds, with what its read asked for (the address, the index's cycle
+// and how it was read): a status line drawn from the held index reports it.
+export type HeldIndex = { data: ManifestJson; read: ReadNote };
+
+// One read of the index: its URL, its answer, when it was asked and how (IndexFrom);
+// `data` once it answered.
 type IndexRead = {
+  url: string;
   promise: Promise<Answer<ManifestJson>>;
   at: number;
   from: IndexFrom;
@@ -120,7 +125,7 @@ export function makeReader(deps: ReaderDeps): Reader {
 
   // A read of the index; a failed one is not kept as the held index.
   function readIndex(url: string, revalidate: boolean, from: IndexFrom): IndexRead {
-    const entry: IndexRead = { promise: getAnswer<ManifestJson>(url, revalidate), at: deps.now(), from, data: null };
+    const entry: IndexRead = { url, promise: getAnswer<ManifestJson>(url, revalidate), at: deps.now(), from, data: null };
     entry.promise.then((a) => {
       entry.data = a.data;
     });
@@ -140,9 +145,19 @@ export function makeReader(deps: ReaderDeps): Reader {
     return index;
   }
 
-  function heldIndex(): ManifestJson | null {
-    if (!index || deps.now() - index.at > INDEX_TTL_MS) return null;
-    return index.data;
+  // The held index is the plain read of the minute or, once read, the fresh one that
+  // replaced it (freshIndexAfter).
+  function heldIndex(): HeldIndex | null {
+    if (!index || deps.now() - index.at > INDEX_TTL_MS || index.data === null) return null;
+    const m = index.data;
+    return {
+      data: m,
+      read: {
+        address: addressKey(index.url),
+        index: { cycle: typeof m.cycle === "string" ? m.cycle : null, from: index.from },
+        retried: index.from === "fresh-address",
+      },
+    };
   }
 
   function manifest(): Promise<ManifestJson | null> {

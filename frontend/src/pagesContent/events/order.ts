@@ -3,6 +3,7 @@
 // from the reader's place; a past season keeps the base order (groups.ts). Import-free,
 // erasable TypeScript, tested by tests/eventsOrder.test.mjs. The two tests it shares with
 // the home page (distance, registration) are homeLogic.ts's, one definition each.
+import type { ReadNote } from "../../api/core/fetched";
 import type { BeingPlayedRule, GroupName, GroupedEvent } from "./groups";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { GROUP_NAMES, groupEvents } from "./groups.ts";
@@ -153,23 +154,25 @@ export function trailingWindowOpen(windows: { [key: string]: [number, number] },
 //   - "missing": the index carries no `trailing_windows`. The writer always writes the
 //     field (empty once no previous-season event is open), so its absence is missing
 //     data: the status line, reported for `manifest` (an answer of 200 without the field,
-//     as the store reports a file without its windows).
+//     as the store reports a file without its windows), with what the held index's read
+//     asked for (its address, its cycle and how it was read), so the report tells an old
+//     index from a writer that left the field out.
 //   - "read": one of its windows holds now: read the previous season's event list.
 //   - "none": none holds now.
 export type TrailingStep =
   | { kind: "unknown" }
   | { kind: "none" }
   | { kind: "read" }
-  | { kind: "missing"; result: { status: "missing"; path: string; httpStatus: number } };
+  | { kind: "missing"; result: { status: "missing"; path: string; httpStatus: number; read: ReadNote } };
 
 export function trailingStep(
-  index: { trailing_windows?: { [key: string]: [number, number] } | null } | null,
+  held: { data: { trailing_windows?: { [key: string]: [number, number] } | null }; read: ReadNote } | null,
   now: number
 ): TrailingStep {
-  if (index === null) return { kind: "unknown" };
-  const windows = index.trailing_windows;
+  if (held === null) return { kind: "unknown" };
+  const windows = held.data.trailing_windows;
   if (windows === undefined || windows === null) {
-    return { kind: "missing", result: { status: "missing", path: "manifest", httpStatus: 200 } };
+    return { kind: "missing", result: { status: "missing", path: "manifest", httpStatus: 200, read: held.read } };
   }
   return trailingWindowOpen(windows, now) ? { kind: "read" } : { kind: "none" };
 }

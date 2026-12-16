@@ -234,7 +234,8 @@ Every fetcher reads through one function, `readFreshOrSettled(path, freshness)` 
   `pagesContent/events/order.ts`) and reads the trailing season's `events/{year}` only
   while one of its `trailing_windows` holds now; those events being played join the
   Ongoing group. A failed read, or an index without `trailing_windows`, is the status
-  line. With no index held (the events file came from the store with no request) the page
+  line; the latter's report carries the held index's read (its address, cycle and how it
+  was read: an index the stale-index read replaced is the held one). With no index held (the events file came from the store with no request) the page
   is drawn as built, with no previous-season event, which appears at the next visit
   whose reads fetch the index.
   Upcoming Matches holds no windows
