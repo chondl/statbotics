@@ -488,6 +488,43 @@ Events, Home to Teams, a team page to Records) before and after, and the first p
 time to content, which must not get slower: the idle set starts only after the first
 page's content is drawn.
 
+## A choice for you: a returning reader and a previous-season event on the Events page
+
+**What it is.** From early November to late December an event of the previous season can
+be played while the site shows the new season (leftover 5.2). The Events page learns that
+such an event is being played from the index, the small file that names every prepared
+file (9 KB). The next case is the Bunnybots event `2026orbb`, Sat 12-19; after Mon 12-28
+none can occur until November 2027.
+
+**What the code does today (before this work).** The Events page never shows such an
+event. A returning reader whose browser already holds the season's events file gets the
+cards with no request at all.
+
+**The conflict.** A first-time reader's page reads the index anyway, so it shows the
+event at no cost. A returning reader's page does not read the index, so to show the event
+it must either ask for the index before drawing or draw without knowing.
+
+**Options.**
+
+- **Draw at once from what the browser holds (as built).** No request is added and
+  nothing is slower. A returning reader who opens the Events page directly does not see
+  the previous-season event; a first-time reader, and a reader who arrives from another
+  page of the site within a minute, does. The Matches page lists the event's matches for
+  every reader, and the home page lists the event as it does any event being played.
+- **Wait for the index.** Every reader sees the event. A returning reader's first draw
+  waits for one request (9 KB) that the page as built does not make, in November and
+  December only.
+- **Draw at once, then add the event.** No wait. When the index arrives a moment later
+  and names an event being played, its card is added to the Ongoing group, which moves
+  the cards below it once. This happens only in the few weeks when such an event exists.
+
+**Recommendation.** Draw at once, then add the event: nothing is slower, every reader
+sees the event, and the one movement happens on a handful of days a year. It is not
+built; the first option is, because it keeps the page's speed and its rule that the
+order is computed once.
+
+**Not known.** How many readers return to the Events page directly during those weeks.
+
 ## Degradations you are deciding to keep
 
 This design has four degradations:
