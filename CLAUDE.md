@@ -88,7 +88,11 @@ see [`docs/superpowers/rig/DATA-REFRESH.md`](docs/superpowers/rig/DATA-REFRESH.m
 
 When asked whether the system is running smoothly, read, from
 `docs/superpowers/rig/deploy`: the failure check (`make failure-check`) and
-`/info` (`make info`); Sentry's recent issues (`make sentry-recent MIN=1440`);
+`/info` (`make info`); Sentry's unresolved issues (`make sentry-open`), each of
+which is something wrong now: fix it, or resolve it in Sentry with a comment
+saying why (resolved in the release that fixed it, where one did), so the list
+is empty when the mirror is healthy, and name an owner for any left open
+([the issue hygiene design](docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md));
 the run lines (`make runs`, `make sentry-recent-logs MIN=1440`); the API
 latency lines (`make api-latency`: the API's latency table, slow-request and
 loop-stall lines); and the leading-indicator notes `run-slow`, `memory-high`,
