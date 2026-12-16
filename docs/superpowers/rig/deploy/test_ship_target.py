@@ -111,7 +111,9 @@ class MakeCase(unittest.TestCase):
             json.dump(self.answers, f)
         # A suite run by `make test-deploy` must not hand its make's flags (such as -w,
         # which prints "Entering directory") to the make under test.
-        inherited = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
+        # Nor Sentry's token: with it a passed step would ask the real Sentry for its issue.
+        inherited = {k: v for k, v in os.environ.items()
+                     if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "SENTRY_AUTH_TOKEN")}
         env = dict(inherited, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
                    FAKE_ANSWERS=os.path.join(self.tmp, "answers.json"), FAKE_ENV=fake_env,
                    TBA_AUTH_KEY=TBA_KEY, POPCORNPENGUINS_CLOUDFLARE_API_TOKEN=CF_TOKEN,
@@ -520,9 +522,10 @@ class SentryTest(MakeCase):
         self.assertEqual(titles, [f"Test report from the deploy rig (release {COMMIT[:12]}) st-1"])
         self.assertEqual([l["body"] for l in self.services.sentry.logs()],
                          [f"Test log line from the deploy rig (release {COMMIT[:12]}) st-1"])
-        # Both log lines, the server's and the rig's, are read back from Sentry.
+        # Both log lines, the server's and the rig's, are read back from Sentry; then the test
+        # reports are archived for good, so the issue list stays empty of them.
         self.assertEqual([c["args"] for c in self.calls("sentry_setup")],
-                         [["logs-arrived", "--mark", "st-1", "--expect", "2"]])
+                         [["logs-arrived", "--mark", "st-1", "--expect", "2"], ["archive-tests"]])
 
     def test_sentry_test_fails_when_its_log_lines_are_not_read_back(self):
         self.answer("sentry_setup", ["logs-arrived"], "only 1 of 2\n", 1)
@@ -532,13 +535,15 @@ class SentryTest(MakeCase):
 
     def test_the_sentry_targets_give_the_setup_script_its_arguments(self):
         for target, extra in (("sentry-setup", ()), ("sentry-usage", ()), ("sentry-recent", ("MIN=30",)),
-                              ("sentry-recent", ()), ("sentry-recent-logs", ("MIN=30",))):
+                              ("sentry-recent", ()), ("sentry-recent-logs", ("MIN=30",)), ("sentry-open", ())):
             rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
             self.assertEqual(rc, 0, out + err)
         self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
             ["setup", "--failure-check-url", f"{RUN_APP}/v3/data/failures"],
             ["usage"], ["recent", "--minutes", "30"], ["recent", "--minutes", "60"],
-            ["recent-logs", "--minutes", "30"]])
+            ["recent-logs", "--minutes", "30"],
+            # The failure check at the public address (a read only; no token goes to it).
+            ["open", "--failure-check-url", f"{self.services.url}/v3/data/failures"]])
 
     def test_the_spans_of_the_sentry_reading_targets_are_their_own(self):
         # Another target's span (pause-cron's HOURS, bill's DAYS) never leaks in: each target
