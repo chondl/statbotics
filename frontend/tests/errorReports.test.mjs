@@ -612,9 +612,9 @@ test("a read recovered through a fresh index is one warning issue, with the stal
   });
 });
 
-test("a read past a browser store that did not answer is one warning issue, with the file and the wait", async () => {
+test("a read past a browser store that did not answer is one warning issue, with the file, the wait and how the read ended", async () => {
   const p = pageLoad({ storage: memoryStorage(), page: "/teams?year=2026" });
-  const silent = { path: "team_years/2026.limit=100.metric=epa", waitedMs: 2000 };
+  const silent = { path: "team_years/2026.limit=100.metric=epa", waitedMs: 2000, outcome: "data", read: "page" };
   p.reports.reportStoreSilent(silent); // kept until the start
   await p.reports.start();
   p.reports.reportStoreSilent({ ...silent, path: "team/254/2026" }); // the same issue: once a day
@@ -623,7 +623,8 @@ test("a read past a browser store that did not answer is one warning issue, with
   assert.equal(
     event.message,
     "Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa\n" +
-      "First step: the visitor saw the data, read from the network after 2 s; count these against the page loads."
+      "First step: the visitor saw the data, from the network; the store had not answered after 2 s. " +
+      "The count is of browsers a day, not of page loads: a growing count is more browsers whose store stops answering."
   );
   assert.equal(event.level, "warning");
   assert.deepEqual(event.fingerprint, ["store-silent"]);
@@ -633,5 +634,22 @@ test("a read past a browser store that did not answer is one warning issue, with
     subject: "team_years/2026.limit=100.metric=epa",
     page: "/teams?year=2026",
     waited_ms: "2000",
+    outcome: "data",
+    read: "page",
   });
+});
+
+test("a read past a silent store whose network read failed says the visitor saw the status line", async () => {
+  const p = pageLoad({ storage: memoryStorage(), page: "/event/2026casj" });
+  await p.reports.start();
+  p.reports.reportStoreSilent({ path: "event/2026casj", waitedMs: 2000, outcome: "status-line", read: "intent" });
+  const [event] = await p.events();
+  assert.equal(
+    event.message,
+    "Page read past a browser store that did not answer: event/2026casj\n" +
+      "First step: the network read failed too, so the visitor saw the status line (its own report names the file); " +
+      "the store had not answered after 2 s."
+  );
+  assert.equal(event.tags.outcome, "status-line");
+  assert.equal(event.tags.read, "intent");
 });

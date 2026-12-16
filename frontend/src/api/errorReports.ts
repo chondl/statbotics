@@ -65,16 +65,28 @@ type Report =
   | { recovered: RecoveredRead; kind: "stale-index-recovered"; page: string }
   | { silent: StoreSilent; kind: "store-silent"; page: string };
 
-// A read of the browser's store that did not answer within the store wait (core/store.ts
-// StoreSilent, repeated here).
-export type StoreSilent = { path: string; waitedMs: number };
+// A page read past a browser store that had not answered within STORE_SILENT_MS, and how the
+// read ended (core/store.ts StoreSilent, repeated here).
+export type StoreSilent = {
+  path: string;
+  waitedMs: number;
+  outcome: "data" | "status-line";
+  read: "page" | "intent";
+};
 
 // A silent store's title and first step: one issue whatever the file (STORE_SILENT_FINGERPRINT).
 export function storeSilentTitle(path: string): string {
   return `Page read past a browser store that did not answer: ${path}`;
 }
-export function storeSilentFirstStep(waitedMs: number): string {
-  return `First step: the visitor saw the data, read from the network after ${waitedMs / 1000} s; count these against the page loads.`;
+export function storeSilentFirstStep(s: StoreSilent): string {
+  const waited = `the store had not answered after ${s.waitedMs / 1000} s`;
+  if (s.outcome === "status-line") {
+    return `First step: the network read failed too, so the visitor saw the status line (its own report names the file); ${waited}.`;
+  }
+  return (
+    `First step: the visitor saw the data, from the network; ${waited}. ` +
+    "The count is of browsers a day, not of page loads: a growing count is more browsers whose store stops answering."
+  );
 }
 export const STORE_SILENT_FINGERPRINT = ["store-silent"];
 
@@ -493,12 +505,20 @@ export function makeErrorReports(deps: ErrorReportDeps) {
       return;
     }
     if ("silent" in r) {
-      // The visitor saw the data, later: a warning, so its count says how often a store
-      // stops answering in the field.
+      // A warning, so its count says how often a store stops answering in the field; the
+      // read's own failure, if it failed, is its status line's report.
       const s = r.silent;
-      sentry.captureMessage(`${storeSilentTitle(s.path)}\n${storeSilentFirstStep(s.waitedMs)}`, {
+      sentry.captureMessage(`${storeSilentTitle(s.path)}\n${storeSilentFirstStep(s)}`, {
         level: "warning",
-        tags: { part: "pages", kind: r.kind, subject: cap(s.path, TAG_MAX), page: r.page, waited_ms: String(s.waitedMs) },
+        tags: {
+          part: "pages",
+          kind: r.kind,
+          subject: cap(s.path, TAG_MAX),
+          page: r.page,
+          waited_ms: String(s.waitedMs),
+          outcome: s.outcome,
+          read: s.read,
+        },
         fingerprint,
       });
       return;

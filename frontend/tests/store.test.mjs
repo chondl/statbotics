@@ -13,7 +13,8 @@ import {
   LIVE_LIST,
   OWN_WINDOWS,
   SEASON_FILE,
-  STORE_WAIT_MS,
+  STORE_HEAD_START_MS,
+  STORE_SILENT_MS,
   eventFreshness,
   makeStore,
   seasonEventsFreshness,
@@ -139,11 +140,15 @@ function world({
   };
   const sets = [];
   const dels = [];
+  // A store slow to answer (holdStore): every read waits until the test releases it, then
+  // answers what the store holds at that moment.
+  let storeGate = null;
   const store = {
     get: async (k) => {
       gets.push(k);
       if (faults.includes("get")) throw new DOMException("The store cannot be read", "UnknownError");
       if (faults.includes("getNever")) return new Promise(() => {});
+      if (storeGate) await storeGate;
       return structuredClone(idb.get(k));
     },
     set: (k, v) => {
@@ -169,8 +174,10 @@ function world({
       local.set(k, v);
     },
   };
-  // The store wait's timers: none runs until the test runs them (runTimers).
+  // The store's timers (the head start and the silent bound): none runs until the test moves
+  // their time (advance) or runs them all (runTimers). A timer the store cancels never runs.
   const timers = [];
+  let timerNow = 0;
   const silent = [];
   const threw = [];
   const make = () =>
@@ -181,14 +188,45 @@ function world({
       now: () => clock.t,
       currYear,
       idle: (fn) => idleQueue.push(fn),
-      timer: (fn, ms) => timers.push({ fn, ms }),
+      timer: (fn, ms) => {
+        const t = { fn, ms, due: timerNow + ms, cancelled: false };
+        timers.push(t);
+        return () => {
+          t.cancelled = true;
+        };
+      },
       storeSilent: (s) => silent.push(s),
       readThrew: (e) => threw.push(e),
       log: (...args) => logs.push(args.map(String).join(" ")),
     });
-  const runTimers = async () => {
-    while (timers.length) timers.shift().fn();
+  const pending = () => timers.filter((t) => !t.cancelled);
+  // Moves the timers' time (and the clock) on by ms, running each timer that falls due, in
+  // order, with the promises it settles run after it.
+  const advance = async (ms) => {
+    const until = timerNow + ms;
+    for (;;) {
+      await tick();
+      const due = pending()
+        .filter((t) => t.due <= until)
+        .sort((a, b) => a.due - b.due)[0];
+      if (!due) break;
+      clock.t += due.due - timerNow;
+      timerNow = due.due;
+      timers.splice(timers.indexOf(due), 1);
+      due.fn();
+    }
+    clock.t += until - timerNow;
+    timerNow = until;
     await tick();
+  };
+  const runTimers = () => advance(Math.max(0, ...pending().map((t) => t.due - timerNow)));
+  const holdStore = () => {
+    let release;
+    storeGate = new Promise((r) => (release = r));
+    return () => {
+      storeGate = null;
+      release();
+    };
   };
   const flushIdle = async () => {
     while (idleQueue.length) await idleQueue.shift()();
@@ -202,7 +240,7 @@ function world({
       release();
     };
   };
-  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs, timers, runTimers, silent, threw };
+  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs, timers, pending, advance, runTimers, holdStore, silent, threw };
 }
 
 const rec = (data, at, address) =>
@@ -650,48 +688,218 @@ test("a store that cannot be read: the network read and its result, as with an e
   assert.deepEqual(w.calls, empty.calls);
 });
 
+// The race of the store and the network (F15.3). A page read asks the store first; when the
+// store has not answered within STORE_HEAD_START_MS the network read starts too, and the
+// first usable answer wins. The store-silent report goes out when the store has not
+// answered within STORE_SILENT_MS, saying how the read ended.
+const TOP26 = "team_years/2026.limit=100.metric=epa";
+const top26 = (n = 1) => ({ team_years: [{ team: 254 }], year: 2026, unsettled: [[T0 - 400 * H, T0 - 300 * H]], n });
+
+test("a store that answers inside the head start: its current copy is drawn and no network request starts", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - H)]]) });
+  const release = w.holdStore();
+  let result = null;
+  const read = w.store.readFreshOrSettled(BBB, eventFresh).then((r) => (result = r));
+  await w.advance(STORE_HEAD_START_MS - 1);
+  assert.equal(result, null);
+  release();
+  await read;
+  assert.deepEqual(result, { status: "ok", data: bbb(1) });
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.silent, []);
+  // The store's timers are cancelled when it answers: none is left to run.
+  assert.deepEqual(w.pending(), []);
+});
+
+test("a store slower than the head start: the network read starts, its answer wins and is kept", async () => {
+  const w = world({ idb: new Map([[`v7_${TOP26}`, rec(top26(1), T0 - H)]]) });
+  w.index.set(TOP26, top26(2));
+  const release = w.holdStore();
+  let result = null;
+  const read = w.store.readFreshOrSettled(TOP26, SEASON_FILE).then((r) => (result = r));
+  await w.advance(STORE_HEAD_START_MS - 1);
+  assert.deepEqual(w.calls, [], "no request inside the head start");
+  await w.advance(1);
+  await read;
+  assert.deepEqual(w.calls, [`read ${TOP26}`]);
+  assert.deepEqual(result, { status: "ok", data: top26(2) });
+  assert.deepEqual(w.idb.get(`v7_${TOP26}`).data, top26(2));
+  // The store answers later with its own (older) copy: nothing changes.
+  release();
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(await w.store.readFreshOrSettled(TOP26, SEASON_FILE), { status: "ok", data: top26(2) });
+  assert.deepEqual(w.calls, [`read ${TOP26}`]);
+  assert.deepEqual(w.idb.get(`v7_${TOP26}`).data, top26(2));
+  assert.deepEqual(w.silent, []);
+});
+
 // The blank second load (Tue 12-15 18:20 PT): the Teams page's stored copy is settled, so the
 // head script sends nothing and the page's read asks the store first. A store that never
 // answered left the read pending for ever: no request, no data, no status line.
-test("a store that does not answer: after STORE_WAIT_MS the read goes on as with an empty store, and says so", async () => {
-  const TOP26 = "team_years/2026.limit=100.metric=epa";
-  const top26 = { team_years: [{ team: 254 }], year: 2026, unsettled: [[T0 - 400 * H, T0 - 300 * H]] };
-  const w = world({ idb: new Map([[`v7_${TOP26}`, rec(top26, T0 - H)]]), faults: ["getNever"] });
-  w.index.set(TOP26, top26);
+test("a store that does not answer: the page has its data from the network after the head start, and the silent store is reported", async () => {
+  const w = world({ idb: new Map([[`v7_${TOP26}`, rec(top26(1), T0 - H)]]), faults: ["getNever"] });
+  w.index.set(TOP26, top26(2));
   let result = null;
   const read = w.store.readFreshOrSettled(TOP26, SEASON_FILE).then((r) => (result = r));
-  await tick();
-  assert.equal(result, null, "the read waits for the store first");
-  assert.deepEqual(w.calls, []);
-  assert.deepEqual(w.timers.map((t) => t.ms), [STORE_WAIT_MS]);
-  await w.runTimers();
+  await w.advance(STORE_HEAD_START_MS);
   await read;
-  assert.deepEqual(result, { status: "ok", data: top26 });
+  assert.deepEqual(result, { status: "ok", data: top26(2) });
   assert.deepEqual(w.calls, [`read ${TOP26}`]);
-  assert.deepEqual(w.silent, [{ path: TOP26, waitedMs: STORE_WAIT_MS }]);
+  assert.deepEqual(w.silent, [], "reported only once the store has been silent for STORE_SILENT_MS");
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(w.silent, [{ path: TOP26, waitedMs: STORE_SILENT_MS, outcome: "data", read: "page" }]);
 });
 
-test("a store that answers within STORE_WAIT_MS is used, and nothing is said", async () => {
-  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - H)]]) });
-  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
-  await w.runTimers();
+test("a store that throws: the network read starts at once, as with an empty store, and nothing is reported", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - H)]]), faults: ["get"] });
+  w.index.set(BBB, bbb(2));
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(2) });
+  assert.equal(w.pending().length, 0);
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(w.silent, []);
+});
+
+test("every page read ends in data or a status line: a network that fails while the store is silent ends in the status line at STORE_SILENT_MS", async () => {
+  // A store that never answers and a data address that answers nothing (the browser ends
+  // such a fetch: a rejection). The read waits for the store until it is silent, since a
+  // stored copy would answer it; then it ends in the status line's result, reported so.
+  const w = world({ faults: ["getNever"] });
+  w.index.set(BBB, new Error("Failed to fetch"));
+  let result = null;
+  const read = w.store.readFreshOrSettled(BBB, eventFresh).then((r) => (result = r));
+  await w.advance(STORE_HEAD_START_MS);
+  // The page holds nothing it could judge the event by: it is probed.
+  assert.deepEqual(w.calls, [`probe ${BBB}`]);
+  assert.equal(result, null);
+  await w.advance(STORE_SILENT_MS - STORE_HEAD_START_MS);
+  await read;
+  assert.deepEqual(result, { status: "missing", path: BBB });
+  assert.deepEqual(w.silent, [{ path: BBB, waitedMs: STORE_SILENT_MS, outcome: "status-line", read: "page" }]);
+});
+
+test("a network that fails before a slow store answers: the store's copy is served with its time", async () => {
+  const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 5 * 60_000)]]) });
+  w.live.set(AAA, new Error("Failed to fetch"));
+  w.index.set(AAA, new Error("Failed to fetch"));
+  const release = w.holdStore();
+  let result = null;
+  const read = w.store.readFreshOrSettled(AAA, eventFresh).then((r) => (result = r));
+  await w.advance(STORE_HEAD_START_MS);
+  assert.equal(result, null, "the failed read waits for the store");
+  release();
+  await read;
+  assert.deepEqual(result, { status: "ok", data: aaa(1), storedAt: T0 - 5 * 60_000 });
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(w.silent, []);
+});
+
+test("a slow store that answers a stale copy while the network read is on its way: the network's answer is the page's", async () => {
+  // An expired fresh copy: the existing rule does not draw it, whenever it arrives.
+  const w = world({ idb: new Map([[`v7_${AAA}`, rec(aaa(1), T0 - 61_000)]]) });
+  w.index.set(AAA, aaa(2));
+  const release = w.holdStore();
+  const releaseNet = w.hold(`probe ${AAA}`);
+  let result = null;
+  const read = w.store.readFreshOrSettled(AAA, eventFresh).then((r) => (result = r));
+  await w.advance(STORE_HEAD_START_MS);
+  // The page held nothing it could judge the event by when the network read started.
+  assert.deepEqual(w.calls, [`probe ${AAA}`]);
+  release();
+  await tick();
+  await tick();
+  assert.equal(result, null, "the stale copy is not drawn");
+  releaseNet();
+  await read;
+  assert.deepEqual(result, { status: "ok", data: aaa(2) });
+});
+
+test("a slow store that answers a current copy before the network: drawn once; the network's later answer is kept, never drawn", async () => {
+  const w = world({ idb: new Map([[`v7_${TOP26}`, rec(top26(1), T0 - H)]]) });
+  w.index.set(TOP26, top26(2));
+  const release = w.holdStore();
+  const releaseNet = w.hold(`read ${TOP26}`);
+  const results = [];
+  const read = w.store.readFreshOrSettled(TOP26, SEASON_FILE).then((r) => results.push(r));
+  await w.advance(STORE_HEAD_START_MS);
+  assert.deepEqual(w.calls, [`read ${TOP26}`]);
+  release();
+  await read;
+  assert.deepEqual(results, [{ status: "ok", data: top26(1) }]);
+  releaseNet();
+  await w.advance(STORE_SILENT_MS);
+  // The page keeps what it drew; the store holds the newer copy for the next load.
+  assert.deepEqual(await w.store.readFreshOrSettled(TOP26, SEASON_FILE), { status: "ok", data: top26(1) });
+  assert.deepEqual(w.idb.get(`v7_${TOP26}`).data, top26(2));
+  assert.deepEqual(w.calls, [`read ${TOP26}`]);
+  assert.equal(results.length, 1);
+});
+
+test("an intent read past a silent store is reported as one", async () => {
+  const w = world({ faults: ["getNever"] });
+  w.index.set(BBB, bbb(1));
+  await w.advance(0);
+  const read = w.store.readFreshOrSettled(BBB, eventFresh, { intent: true });
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(await read, { status: "ok", data: bbb(1) });
+  assert.deepEqual(w.silent, [{ path: BBB, waitedMs: STORE_SILENT_MS, outcome: "data", read: "intent" }]);
+});
+
+test("store waits never add up: with a silent store the current-season team page asks the network after one head start", async () => {
+  const w = world({ faults: ["getNever"] });
+  w.live.set(PART0, part0(["2027aaa", "2027bbb"]));
+  w.live.set(AAA, aaa(1));
+  w.index.set(BBB, bbb(1));
+  w.index.set("team/254", teamFile());
+  let result = null;
+  const p = readCurrentTeamYear(254, CURR, teamDeps(w.store)).then((r) => (result = r));
+  // The peek of the held season part waits one head start; the reads after it start at once,
+  // and so do the event reads once the part arrives: no further head start.
+  await w.advance(STORE_HEAD_START_MS);
+  await p;
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.data.team_events.map((e) => e.event), ["2027aaa", "2027bbb"]);
+  for (const c of ["read team/254", `live ${PART0}`, `live ${AAA}`]) assert.ok(w.calls.includes(c), w.calls.join());
+  assert.deepEqual(w.silent, []);
+  // Each page read past the silent store is reported (the collector sends one a day); the
+  // peek is not a page read.
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(w.silent.map((s) => s.path).sort(), [AAA, BBB, "team/254", PART0].sort());
+});
+
+test("peekStored with a slow store answers nothing after the head start, and reports nothing", async () => {
+  const w = world({ idb: new Map([[`v7_${PART0}`, rec(part0([]), T0)]]), faults: ["getNever"] });
+  let peek;
+  const p = w.store.peekStored(PART0).then((r) => (peek = r));
+  await w.advance(STORE_HEAD_START_MS);
+  await p;
+  assert.equal(peek, null);
+  await w.advance(STORE_SILENT_MS);
+  assert.deepEqual(w.silent, []);
+});
+
+test("the idle set with a silent store loads nothing and reports nothing", async () => {
+  // A store that does not answer is not taken as an empty one: the idle set must not turn a
+  // slow store into a download of every file. The page that needs a file reads it.
+  const w = world({ faults: ["getNever"] });
+  w.index.set(BBB, bbb(1));
+  const head = w.store.headStart(BBB, eventFresh);
+  await w.advance(STORE_SILENT_MS);
+  await head;
   assert.deepEqual(w.calls, []);
   assert.deepEqual(w.silent, []);
 });
 
-test("every page read ends in data or a status line, the store silent or not", async () => {
-  // The invariant: no wait of a read is left without an end. A store that never answers
-  // and a data address that answers nothing (the browser ends such a fetch: a rejection)
-  // end in the status line's result.
-  const w = world({ faults: ["getNever"] });
-  w.index.set(BBB, new Error("Failed to fetch"));
-  const read = w.store.readFreshOrSettled(BBB, eventFresh);
-  await w.runTimers();
-  assert.deepEqual(await read, { status: "missing", path: BBB });
-  // peekStored and the idle set's look at the store are bounded alike.
-  const peek = w.store.peekStored(BBB);
-  await w.runTimers();
-  assert.equal(await peek, null);
+test("the idle set waits for a slow store: a current copy loads nothing, no copy loads the file", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - H)]]) });
+  const release = w.holdStore();
+  const held = w.store.headStart(BBB, eventFresh);
+  const absent = w.store.headStart(AAA, eventFresh);
+  await w.advance(STORE_SILENT_MS - 1);
+  assert.deepEqual(w.calls, []);
+  release();
+  await Promise.all([held, absent]);
+  assert.deepEqual(w.calls, [`prefetch ${AAA}`]);
 });
 
 test("a read that throws ends in the missing result, and the error is reported", async () => {
