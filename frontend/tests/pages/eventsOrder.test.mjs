@@ -326,9 +326,10 @@ test("after the previous season closes: a repeat visit draws with no request", a
       [],
       "the repeat visit asked the data address before drawing"
     );
+    // The place found on the first visit is kept: the two events in range come first.
     assert.deepEqual(
       (await cardsDrawn(pg.page)).map((c) => c.key),
-      KEYS
+      ["2027sj", "2027sac", "2027tlv", "2027nyc", "2027chi", "2027sea"]
     );
   } finally {
     await pg.close();
