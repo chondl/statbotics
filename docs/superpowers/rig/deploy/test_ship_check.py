@@ -391,6 +391,26 @@ class PageWait(unittest.TestCase):
         self.assertIsNone(sc.wait_drawn(lambda js: None, 2, 0.5, clock, clock.sleep))
         self.assertLessEqual(clock.t, 2)
 
+    def test_a_page_is_judged_once_drawn_and_quiet_not_after_a_fixed_wait(self):
+        # The wait runs in the page (one call): drawn, then no new request for the quiet
+        # time, at most the bound; the old fixed --wait always ran to its bound.
+        asked = []
+
+        def ev(js):
+            asked.append(js)
+            return "drawn"
+
+        self.assertEqual(sc.wait_settled(ev, 6.0, 1.0), "drawn")
+        (js,) = asked
+        self.assertIn("collectorStart", js)
+        self.assertIn("getEntriesByType('resource')", js)
+        self.assertIn("1000", js)  # the quiet time, in ms
+        self.assertIn("6000", js)  # the bound, in ms
+
+    def test_a_page_not_drawn_within_the_settle_bound_reads_as_not_drawn(self):
+        self.assertIsNone(sc.wait_settled(lambda js: "", 6.0, 1.0))
+        self.assertIsNone(sc.wait_settled(lambda js: None, 6.0, 1.0))
+
     def test_an_empty_answer_from_the_page_is_read_as_not_yet_drawn(self):
         out = '### Result\n""\n###'
         with mock.patch.object(sc, "cli", return_value=out):

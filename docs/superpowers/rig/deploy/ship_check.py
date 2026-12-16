@@ -29,7 +29,10 @@ Every other read is retried (http_reads.Reader: a timeout or a 429/5xx is tried 
 404 is an answer). A read with no answer at its last try, or anything else the check cannot
 judge, stops it with `SHIP CHECK FAILED: could not finish: <what was read, what was seen>`;
 never a traceback. A page is judged once its content is drawn (the page's
-`data-collector-start`), waiting at most --page-wait seconds.
+`data-collector-start`) and it has made no new request for --quiet seconds (1), so a
+request made just after drawing is judged too; that wait runs in the page and lasts at
+most --wait seconds (6). A page not drawn by then is waited for until it is, at most
+--page-wait seconds from its opening.
 
 It reports; it does not roll back. Usage:
 
@@ -70,6 +73,8 @@ RELEASE_WAIT_S = 180.0  # for the server's /info, then again for the home page, 
 POLL_S = 5.0            # between two reads of the same address while waiting for the commit
 READ_TIMEOUT_S = 45.0   # one read's wait for its answer (a new instance: 16-20 s, 23.7 s seen)
 PAGE_WAIT_S = 20.0      # for a page's content to be drawn (the page's own bound is 10 s)
+SETTLE_S = 6.0          # at most, for a page to be drawn and quiet (the former fixed wait)
+QUIET_S = 1.0           # with no new request once drawn, so a request just after drawing is judged
 TRIES = 3               # tries of every other read
 WAITS_S = (2.0, 5.0)
 
@@ -338,6 +343,23 @@ TEAM = 254
 DRAWN = "() => document.documentElement.dataset.collectorStart || ''"
 
 
+def wait_settled(evaluate, bound_s, quiet_s):
+    """How the page's content start was marked, once it is marked and the page has made no new
+    request for `quiet_s` seconds, so that a request a page makes just after drawing is still
+    among those judged; at most `bound_s` seconds. None when it is not marked by then. The
+    wait runs in the page (one call): polling from here costs a playwright-cli call a read."""
+    js = (
+        "() => new Promise(done => { const t0 = performance.now(); let n = -1, since = t0; "
+        "const tick = () => { const now = performance.now(); "
+        "const c = performance.getEntriesByType('resource').length; "
+        "if (c !== n) { n = c; since = now; } "
+        "const d = document.documentElement.dataset.collectorStart || ''; "
+        f"if ((d && now - since >= {int(quiet_s * 1000)}) || now - t0 >= {int(bound_s * 1000)}) return done(d); "
+        "setTimeout(tick, 100); }; tick(); })"
+    )
+    return evaluate(js) or None
+
+
 def wait_drawn(evaluate, bound_s, poll_s=0.5, clock=time.monotonic, sleep=time.sleep):
     """How the page's content start was marked (`drawn`, or `bound` when the page's own 10 s
     bound passed first), read every `poll_s` for at most `bound_s` seconds; None when neither
@@ -363,7 +385,10 @@ def parse_args(argv=None):
     ap.add_argument("--past", default="2025,2019,2010")
     ap.add_argument("--workers", action="store_true", help="check the Worker rule (needs the Cloudflare token)")
     ap.add_argument("--site-worker", default=SITE_WORKER)
-    ap.add_argument("--wait", type=float, default=6.0, help="seconds after a page opens before it is judged")
+    ap.add_argument("--wait", type=float, default=SETTLE_S,
+                    help="seconds at most after a page opens for it to be drawn and quiet")
+    ap.add_argument("--quiet", type=float, default=QUIET_S,
+                    help="seconds with no new request, once drawn, before a page is judged")
     ap.add_argument("--page-wait", type=float, default=PAGE_WAIT_S,
                     help="seconds at most for a page's content to be drawn")
     ap.add_argument("--archive", help="archive of carried build files, gs://BUCKET/site-builds or r2://BUCKET/site-builds")
@@ -437,8 +462,10 @@ def run(a, clock=time.monotonic, sleep=time.sleep, transport=http_reads.urlopen_
     cli("open", a.site + "/docs/api")
     for name, path in plist:
         cli("goto", a.site + path)
-        sleep(a.wait)
-        drawn = wait_drawn(evaluate, max(a.page_wait - a.wait, 0), clock=clock, sleep=sleep)
+        opened = clock()
+        drawn = wait_settled(evaluate, a.wait, a.quiet)
+        if not drawn:
+            drawn = wait_drawn(evaluate, max(a.page_wait - (clock() - opened), 0), clock=clock, sleep=sleep)
         res = evaluate(
             "() => JSON.stringify({text: document.body.innerText.slice(0, 20000), "
             "urls: performance.getEntriesByType('resource').map(e => e.name)})")
