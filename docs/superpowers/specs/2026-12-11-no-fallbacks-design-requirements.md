@@ -102,9 +102,10 @@ Where files are kept:
   `statbotics-staging-site`) and Cloudflare R2. The pipeline's own files (`manifest.json`, the
   snapshots, the tables, the TBA cache archives) stay in Google's storage while the pipeline
   runs in Google Cloud. Everything this work adds goes to R2, and so does anything it has
-  reason to move. Google's bucket is private, with public access prevention enforced: only
-  the server and its jobs, as the project's service account, and the operator read it
-  (`deploy.sh bucket`; owner, Wed 2026-12-16).
+  reason to move. Only the server and its jobs, as the project's service account, and the
+  operator read Google's bucket. It stays publicly readable until the old blob addresses,
+  which still answer from it, are retired (decommissioning step 8), and that step makes it
+  private, with public access prevention enforced (owner, Wed 2026-12-16).
 - **The site bucket** is the R2 bucket `statbotics-site`, publicly readable at the data
   address. **The private bucket** is a new R2 bucket, `statbotics-private`, with no public
   address; it holds the failure record, the evidence objects (kept copies of TBA answers the
@@ -360,9 +361,12 @@ it deletes.
    zero, as it was heading on Mon 12-14 (F3.7). If
    the count has risen, `wrangler tail statbotics-blob-proxy` shows who asks, and the owner
    decides whether to wait.
-8. `deploy.sh blobs-retire` (added by U8: checked calls, nothing else) deletes the two blob
+8. `deploy.sh blobs-retire` (added by U8: checked calls) deletes the two blob
    Workers, their routes and the DNS records `blobs-statbotics` in both zones. Both names then
-   stop resolving. They can be made again only from the git history.
+   stop resolving. They can be made again only from the git history. It then makes Google's
+   bucket private (public access prevention enforced, every `allUsers` or
+   `allAuthenticatedUsers` binding removed); a refused Cloudflare call stops it before that.
+   Reversible: the binding can be added back once prevention is turned off.
 9. `make unversioned-delete` (added by U8) prints how many paths the pipeline's index
    (`manifest.json`) lists, then deletes exactly those objects from Google's storage (F3.8). Recoverable for 7 days by the bucket's
    soft delete.

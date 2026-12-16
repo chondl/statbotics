@@ -12,8 +12,9 @@ poetry install
 ## Get the data
 
 Statbotics has no relational database (retired 2026-07-27). The entity tables
-are Parquet files in the mirror's private GCS bucket, one directory per season,
-readable by members of the Google Cloud project `statbotics-staging`. Pull down
+are Parquet files in the mirror's GCS bucket, one directory per season, read here
+as a member of the Google Cloud project `statbotics-staging` (the bucket is publicly
+readable until the mirror's old blob addresses are retired, and private from then). Pull down
 the two tables this runner needs, resolving the content-hashed keys through the
 manifest:
 

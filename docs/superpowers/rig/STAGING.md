@@ -26,7 +26,7 @@ NaN→N/A, 2015 elim-winner derivation; see staging.md). The current release is
 | Backend API (PRIMARY) | https://api-statbotics.popcornpenguins.com |
 | Legacy site | https://statbotics.iterativerefinement.com (301 → primary since 2026-08-29) |
 | Legacy API alias | https://api-statbotics.iterativerefinement.com (kept for clients that don't follow redirects) |
-| The pipeline's bucket | `gs://statbotics-staging-site` (private; `manifest.json` is the pipeline's own index; no page reads it) |
+| The pipeline's bucket | `gs://statbotics-staging-site` (publicly readable until the blob addresses are retired, private from then; `manifest.json` is the pipeline's own index; no page reads it) |
 | Backend (direct run.app) | https://statbotics-api-630091002690.us-central1.run.app |
 
 The blob addresses (`blobs-statbotics.*`) and the old frontend's Cloud Run
@@ -42,8 +42,9 @@ Health: `curl https://api-statbotics.popcornpenguins.com/info`.
 - Region: `us-central1`.
 - Cloud SQL: **none** — deleted 2026-07-27 (DB retirement Phase 4). Final dump
   at `gs://statbotics-staging-db-final-export/` (private).
-- Bucket: `statbotics-staging-site` (private: public access prevention enforced; read with
-  `gcloud storage` as a project member).
+- Bucket: `statbotics-staging-site` (publicly readable until decommissioning step 8,
+  `deploy.sh blobs-retire`, retires the blob addresses; then private, public access
+  prevention enforced; read with `gcloud storage` as a project member).
 - Cloud Run: `statbotics-api` (2 vCPU / 8Gi, the mirror's server); jobs
   `statbotics-seed` (db-less stand-up, created on demand by `deploy.sh seed`),
   transient `statbotics-reprocess-{year}` jobs from `make reprocess-year`.

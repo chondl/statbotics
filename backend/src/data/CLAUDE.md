@@ -6,7 +6,7 @@ Before week 1 data exists, `avg.py` has a year-specific override block that hard
 
 The store is GCS Parquet: run the aggregates with DuckDB over `parquet/{YEAR}/matches.parquet`. The Parquet lives at a content-hashed key, so resolve it through the manifest first, then query the downloaded file (note: RP columns are booleans and require an `::int` cast):
 
-The bucket is private, so read it as a member of the project `statbotics-staging`
+Read the bucket as a member of the project `statbotics-staging`, which keeps working once the bucket becomes private at the retirement of the old blob addresses
 (the manifest is stored gzip-compressed, and `gcloud storage cat` hands back the stored bytes):
 
 ```bash

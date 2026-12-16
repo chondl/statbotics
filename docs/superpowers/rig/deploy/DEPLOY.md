@@ -689,7 +689,7 @@ and API after each cycle.
 |----------|-------------|-------|
 | Backend container | **Cloud Run** `statbotics-api` | `--allow-unauthenticated`, min 0 / max 2, cpu 2 / mem 8Gi, timeout 3600. No Cloud SQL binding — removed 2026-07-27. |
 | Relational DB | **none** | Deleted 2026-07-27. Final `pg_dump` archived at `gs://statbotics-staging-db-final-export/` (private). |
-| Blob store | **GCS** bucket `statbotics-staging-site` | The pipeline's store. Private: uniform access, public access prevention enforced, no `allUsers` or `allAuthenticatedUsers` binding (`deploy.sh bucket`). The server and its jobs read and write it as the project's default compute service account (`roles/storage.objectAdmin`, `deploy.sh secrets`); the rig reads it through the operator's `gcloud`. No page or client reads it: pages read R2. |
+| Blob store | **GCS** bucket `statbotics-staging-site` | The pipeline's store, uniform access. **Publicly readable (`allUsers:objectViewer`) until decommissioning step 8 (§11, not before Fri 12-18 20:01 PT), because the old blob addresses still answer from it; never put dumps or private data here.** That step (`deploy.sh blobs-retire`) then makes it private: public access prevention enforced, no `allUsers` or `allAuthenticatedUsers` binding. `deploy.sh bucket` creates a new bucket private and leaves an existing bucket's access as it is; `make ship` changes no bucket's access. The server and its jobs read and write it as the project's default compute service account (`roles/storage.objectAdmin`, `deploy.sh secrets`); the rig reads it through the operator's `gcloud`. No page or client reads it: pages read R2. |
 | Seed / stand-up | **Cloud Run job** `statbotics-seed` (created on demand by `deploy.sh seed`) | db-less: `reset_all_years` + `refresh_teams` + a trailing partial cycle. See also [historical-backfill.md](../../deliverables/historical-backfill.md). |
 | Static site | **Cloudflare** assets-only Worker `statbotics-site` (`frontend/wrangler.toml`: no `main`, assets from `./out`, `html_handling = "auto-trailing-slash"`, `not_found_handling = "404-page"`) | Built and uploaded by `make ship` (`ship-site`: `export-site` with `BACKEND_URL=https://api-statbotics.popcornpenguins.com/v3/site`, `BUCKET_URL=https://data-statbotics.popcornpenguins.com`, `PROD=True`, `RELEASE_COMMIT` (the release), `SENTRY_DSN` (`SENTRY_DSN_PAGES` of [ship.env](ship.env)) and `SENTRY_REPORT_SHARE`, without any of which the export refuses to build; then `wrangler deploy --name statbotics-site --domain preview-statbotics.popcornpenguins.com`). The site's address reaches it through the Worker route `statbotics.popcornpenguins.com/*` (§10). |
 | Edge blob store | **Cloudflare R2** bucket `statbotics-site`, custom domain `data-statbotics.popcornpenguins.com` (no Worker route) | Every site-read object is written there as key + `.bin`, plus the index `manifest.bin` (backend `src/google/site_store.py`); the icon files live only there. The server and its jobs require `R2_ACCOUNT_ID`, `R2_BUCKET` and the key pair below (`src/settings.py`); there is no mode without them. See [DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files). |
@@ -1001,7 +1001,12 @@ The tools this folder gives them:
   naming only `api-statbotics.popcornpenguins.com`, sets again the log export the
   upload resets (`proxy_logs.py`), and changes nothing else.
 - `./deploy.sh blobs-retire` (step 8) deletes, in each zone, the blob address's
-  Worker routes, its DNS records and the account's `statbotics-blob-proxy`.
+  Worker routes, its DNS records and the account's `statbotics-blob-proxy`, then
+  makes the pipeline's bucket `statbotics-staging-site` private: public access
+  prevention enforced and every `allUsers` or `allAuthenticatedUsers` binding
+  removed (owner, Wed 12-16: the bucket stays publicly readable until the blob
+  addresses, its last readers without credentials, are gone). A refused
+  Cloudflare call stops the step before the bucket changes.
 - `make unversioned-delete` (step 9) deletes the unversioned copies from
   Google's storage by the list of paths in `manifest.json`, never by a pattern
   (`DRY_RUN=1` counts and deletes nothing).
