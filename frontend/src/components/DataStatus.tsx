@@ -13,9 +13,11 @@ export default function DataStatus({ result }: { result: Fetched<unknown> | null
   const missing = result?.status === "missing" ? result : null;
   const path = missing?.path;
   const httpStatus = missing ? missing.httpStatus ?? null : undefined;
+  // What the read asked for (the address, the index's cycle, whether it read the index again).
+  const read = missing?.read;
   useEffect(() => {
-    if (path !== undefined) reportStatusLine(path, httpStatus);
-  }, [path, httpStatus]);
+    if (path !== undefined) reportStatusLine(path, httpStatus, read);
+  }, [path, httpStatus, read]);
   if (result?.status === "ok" && result.storedAt !== undefined) {
     return (
       <div className="w-full flex justify-center my-8 text-gray-600" role="status">

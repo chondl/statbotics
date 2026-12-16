@@ -359,17 +359,20 @@ export function homeLive(
 // The file the live parts' status line stands for, as it is reported (requirements F13.6):
 // the failed read's path and the answer's status (null when none arrived), or, when the file
 // was read but holds another season, its path with the answer's 200. Null when no status
-// line shows.
-export function liveStatusLine(
+// line shows. A failed read's line carries what it asked for (`read`, the reader's ReadNote).
+export function liveStatusLine<R>(
   live:
     | { status: "ok" }
-    | { status: "missing"; path: string; httpStatus?: number | null }
+    | { status: "missing"; path: string; httpStatus?: number | null; read?: R }
     | { status: "not_found" }
     | null,
   failed: boolean
-): { path: string; httpStatus: number | null } | null {
+): { path: string; httpStatus: number | null; read?: R } | null {
   if (!failed || !live) return null;
-  if (live.status === "missing") return { path: live.path, httpStatus: live.httpStatus ?? null };
+  if (live.status === "missing") {
+    const line = { path: live.path, httpStatus: live.httpStatus ?? null };
+    return live.read === undefined ? line : { ...line, read: live.read };
+  }
   return { path: HOME_LIVE_PATH, httpStatus: 200 };
 }
 

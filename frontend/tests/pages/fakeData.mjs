@@ -33,6 +33,8 @@ const etagOf = (body) => `"${createHash("md5").update(body).digest("hex")}"`;
 
 export function startFakeData(states) {
   let state = null;
+  // The index object a client's own old copy answers with (clientCopyOfIndex), or null.
+  let clientIndex = null;
   const log = [];
   let inFlight = 0;
   let lastAt = 0;
@@ -51,7 +53,11 @@ export function startFakeData(states) {
       inFlight -= 1;
       lastAt = Date.now();
     });
-    const path = decodeURIComponent(new URL(req.url, DATA_ORIGIN).pathname).replace(/^\//, "");
+    const url = new URL(req.url, DATA_ORIGIN);
+    const path = decodeURIComponent(url.pathname).replace(/^\//, "");
+    // seen (Tue 12-15): the data address ignores a query string and answers the key's object;
+    // Cloudflare's cache keys on it (a new query string is a miss there).
+    const search = url.search;
     // seen: CORS for any origin, with the ETag exposed.
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Expose-Headers", "ETag");
@@ -63,6 +69,7 @@ export function startFakeData(states) {
     }
     const entry = {
       path,
+      search,
       method: req.method,
       status: 0,
       conditional: !!req.headers["if-none-match"],
@@ -88,7 +95,11 @@ export function startFakeData(states) {
       res.writeHead(405).end();
       return;
     }
-    const obj = state?.objects.get(path);
+    // A client that answers the index from its own old copy whatever "no-cache" says (a
+    // crawler's renderer, seen in Sentry Tue 12-15): its copy answers the index's plain
+    // address; an address with a query string is one it cannot hold.
+    const obj =
+      path === "manifest.bin" && !search && clientIndex ? clientIndex : state?.objects.get(path);
     if (!obj) {
       // seen: a missing key answers 404 text/html, max-age=14400, no ETag.
       entry.status = 404;
@@ -141,9 +152,17 @@ export function startFakeData(states) {
         fail(key) {
           failing.add(key);
         },
+        // From now on the index's plain address answers with the index of fixture state
+        // `name`, as a client's own old copy would; an address with a query string still
+        // reaches the current state's index.
+        clientCopyOfIndex(name) {
+          if (!states[name]) throw new Error(`no fixture state ${name}`);
+          clientIndex = states[name].objects.get("manifest.bin");
+        },
         // Releases every held key and drops every failure not yet used: what one test set
         // up never reaches the next (the suite calls it when a test's page closes).
         reset() {
+          clientIndex = null;
           failing.clear();
           for (const { release } of holds.values()) release();
           holds.clear();

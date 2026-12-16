@@ -631,6 +631,8 @@ test("a missing file's status line reaches the fake Sentry with its path", async
     assert.equal(event.logentry, undefined);
     assert.equal(event.message.split("\n")[0], `Page could not load its data: ${path} answered 404`);
     assert.equal(event.level, "error");
+    // The index's age is read off the page's clock, which runs on from T0.
+    assert.match(event.tags.index_age ?? "", /^\d+ min$/);
     assert.deepEqual(event.tags, {
       part: "pages",
       kind: "status-line",
@@ -638,6 +640,11 @@ test("a missing file's status line reaches the fake Sentry with its path", async
       status: "404",
       // The query string stays (it names the data shown); the fragment does not.
       page: `/${path}?from=search`,
+      // The index names no such file (no address, so no 404 of a file to read again for).
+      index_from: "network",
+      index_cycle: S.fx.states.A.index.cycle,
+      index_age: event.tags.index_age,
+      retried: "no",
     });
     assert.doesNotMatch(JSON.stringify(event), /#top/);
     assert.deepEqual(event.fingerprint, ["status-line", path, "404"]);
@@ -714,6 +721,52 @@ test("a robot photo The Blue Alliance does not answer leaves the team page drawn
     assert.deepEqual(pageErrors.filter((e) => !e.includes("sentinel")), []);
     assert.equal(await pg.page.locator('img[src*="imgur"]').count(), 0, "a photo is shown");
     assert.match(await pg.page.innerText("body"), /Worldwide/, "the team page is drawn");
+  } finally {
+    await pg.close();
+  }
+});
+
+// A client that answers the index from its own old copy whatever "no-cache" says (a
+// crawler's renderer, seen in Sentry on Tue 12-15) resolves files the blob collection has
+// deleted. What no faster test can show: that in a real browser over the real export the
+// head script's early index, the store and the reader's request at the fresh address reach
+// the data address past the browser's own cache, and the page draws the current file with
+// no status line and no report.
+test("a page given an old copy of the index reads the file the index at a fresh address names, with no report", async () => {
+  const ev = "event/2027bbb";
+  S.data.use("collected");
+  S.data.clientCopyOfIndex("A");
+  assert.notEqual(k(ev, "A"), k(ev, "collected"), "the fixture's two versions differ");
+  const pg = await S.open();
+  try {
+    const started = pg.page.waitForRequest((r) => isCollector(r.url().slice(SITE_ORIGIN.length)), {
+      timeout: LIMIT_MS + 15000,
+    });
+    const mark = S.sentry.mark();
+    const c = await pg.load(`/${ev}`, { clock: T0 });
+    assert.deepEqual(
+      listed(c.before),
+      [
+        `live/${ev} 404`,
+        "manifest",
+        `${k(ev, "A")} 404`,
+        "manifest?fresh",
+        k(ev, "collected"),
+      ].sort(),
+      "the old index, its file's 404, the index at a fresh address, the current file"
+    );
+    const texts = (await pg.probe()).texts.map((x) => x.text);
+    assert.ok(texts.some((x) => x.includes(MARK.B)), "the current version is on screen");
+    assert.doesNotMatch(await pg.page.innerText("body"), /Could not load/);
+    await started;
+    // A sentinel error after the collector started: once it arrives, every earlier report
+    // has arrived too.
+    await pg.page.evaluate(() => setTimeout(() => Promise.reject(new Error("sentinel"))));
+    await S.sentry.received((e) => JSON.stringify(e.exception ?? "").includes("sentinel"), LIMIT_MS);
+    const others = S.sentry
+      .since(mark)
+      .filter((r) => !JSON.stringify(r.event.exception ?? "").includes("sentinel"));
+    assert.deepEqual(others.map((r) => r.event.message ?? r.event.exception), [], "reports");
   } finally {
     await pg.close();
   }
