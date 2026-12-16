@@ -850,25 +850,6 @@ test("every season's files are judged by the one rule: their own windows, settle
   }
 });
 
-test("another season's Events order files: read at their own address, judged by their windows while live, settled once past", async () => {
-  const file = (unsettled) => ({ places: { "2026casj": [37.33, -121.89] }, ...(unsettled === undefined ? {} : { unsettled }) });
-  for (const path of ["team_to_events/2026", "event_places/2026"]) {
-    // The trailing season inside its window: its own windows, read at its own address alone.
-    const live = world(TRAILING_OPEN);
-    live.live.set(path, file([REGIONAL, OFFSEASON]));
-    assert.deepEqual(await live.store.readFreshOrSettled(path, SEASON_FILE), { status: "ok", data: file([REGIONAL, OFFSEASON]) });
-    assert.deepEqual(live.calls, [`live ${path}`], path);
-    // Without its windows while live: missing data, the status line.
-    const bare = world(TRAILING_OPEN);
-    bare.live.set(path, file(undefined));
-    assert.deepEqual(await bare.store.readFreshOrSettled(path, SEASON_FILE), { status: "missing", path, httpStatus: 200 });
-    // Once the season is past: settled, kept with no windows.
-    const past = world(AFTER_CLOSE);
-    past.live.set(path, file(undefined));
-    assert.deepEqual(await past.store.readFreshOrSettled(path, SEASON_FILE), { status: "ok", data: file([]) });
-  }
-});
-
 test("a trailing team page: drawn at once when its windows are all closed, read fresh while one is open", async () => {
   // A returning visitor whose copy was checked after its last window closed.
   const settled = world({ ...TRAILING_OPEN, idb: new Map([[`v7_${TY}`, rec(teamYear([REGIONAL]), REGIONAL[1] + H)]]) });

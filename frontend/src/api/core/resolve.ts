@@ -34,10 +34,8 @@ export type Resolved =
   | { kind: "need_part"; start: number }
   | { kind: "missing" };
 
-// Paths whose URL is the path itself ("fixed" in the declared list). `team_to_events/` is
-// another season's file (`team_to_events/{year}`); the current season's `team_to_events`
-// (no slash) resolves through the index.
-const FIXED_PREFIXES = ["home/", "icons/", "icon_sheets/", "records/", "team_to_events/", "event_places/"];
+// Paths whose URL is the path itself ("fixed" in the declared list).
+const FIXED_PREFIXES = ["home/", "icons/", "icon_sheets/", "records/"];
 
 export function isFixedPath(path: string): boolean {
   return FIXED_PREFIXES.some((p) => path.startsWith(p));

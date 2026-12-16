@@ -1,11 +1,10 @@
-// The Events order (design section 3, R3.1): within each event group of every season,
-// events a followed team is registered at, then followed events, then the nearest events
-// within NEAR_MILES of the reader's place, then the rest in the base order (groups.ts).
-// Another season orders by its own files (`team_to_events/{year}`, `event_places/{year}`
-// from 2012, api/core/teamEvents.ts), with no followed events step. Import-free,
+// The Events order (design section 3, R3.1): within each event group of the current
+// season, events a followed team is registered at, then followed events, then the nearest
+// events within NEAR_MILES of the reader's place, then the rest in the base order; a past
+// season keeps the base order (groups.ts). Import-free,
 // erasable TypeScript, tested by tests/eventsOrder.test.mjs. The two tests it shares with
 // the home page (distance, registration) are homeLogic.ts's, one definition each.
-import type { Fetched, ReadNote } from "../../api/core/fetched";
+import type { ReadNote } from "../../api/core/fetched";
 import type { BeingPlayedRule, GroupName, GroupedEvent } from "./groups";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { GROUP_NAMES, groupEvents } from "./groups.ts";
@@ -13,8 +12,6 @@ import { GROUP_NAMES, groupEvents } from "./groups.ts";
 import { followedTeamAt, kmFromPlace } from "../../home/homeLogic.ts";
 // @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
 import { isLiveYearAt } from "../../api/core/freshness.ts";
-// @ts-ignore TS2691: the ".ts" extension lets node's test runner load this module unbundled.
-import { hasEventPlaces } from "../../api/core/teamEvents.ts";
 
 // "Near you": in each group, at most NEAR_COUNT events within NEAR_MILES of the reader's
 // place, nearest first. An event farther away is never moved up or labelled.
@@ -32,18 +29,12 @@ export type CardLabel = "Following" | "Near you";
 
 export type OrderInputs = {
   followTeams: number[];
-  // Followed events: the current season's only, none on another season.
   followEvents: string[];
-  // Each team's events of the season (`team_to_events`, or `team_to_events/{year}`); null
-  // when the page did not read it (no followed team) or could not (the design's
-  // degradation "team-events list unreadable": the order goes without the followed-teams
-  // step).
+  // Each current-season team's events (`team_to_events`); null when the page did not read
+  // it (no followed team) or could not (the design's degradation "team-events list
+  // unreadable": the order goes without the followed-teams step).
   teamEvents: { [team: string]: string[] } | null;
-  // Another season's event coordinates (`event_places/{year}`); null on the current
-  // season, whose events carry `lat` and `lng`.
-  places: { [key: string]: [number, number] } | null;
-  // The reader's place; null when not known when the page ordered, or on a season with no
-  // coordinates (no "Near you").
+  // The reader's place; null when not known when the page ordered (no "Near you").
   place: { lat: number; lon: number } | null;
 };
 
@@ -64,17 +55,6 @@ function teamsByEvent(teamEvents: { [team: string]: string[] }): { [key: string]
     }
   }
   return out;
-}
-
-// An event's coordinates: on the event (the current season) or in another season's places
-// file, where an event without known coordinates has no entry (never one of the nearest).
-function coordinatesOf(
-  e: OrderedEvent,
-  places: { [key: string]: [number, number] } | null | undefined
-): { lat?: number | null; lng?: number | null } {
-  if (!places) return e;
-  const p = Object.prototype.hasOwnProperty.call(places, e.key) ? places[e.key] : null;
-  return p === null ? { lat: null, lng: null } : { lat: p[0], lng: p[1] };
 }
 
 function orderGroup<T extends OrderedEvent>(
@@ -106,7 +86,7 @@ function orderGroup<T extends OrderedEvent>(
   // sort is stable), at most NEAR_COUNT; every other event stays in the base order.
   const km = new Map<string, number>();
   rest.forEach((e) => {
-    const d = kmFromPlace(inputs.place, coordinatesOf(e, inputs.places));
+    const d = kmFromPlace(inputs.place, e);
     if (d !== null && withinNear(d)) km.set(e.key, d);
   });
   const nearest = take(
@@ -120,16 +100,16 @@ function orderGroup<T extends OrderedEvent>(
 }
 
 // The three event groups in the Events order, with each moved card's label. `events` are
-// the events left after the filters. No inputs (the order is not worked out yet) gives the
-// base order with no labels.
+// the events left after the filters. A season other than the current one, or no inputs,
+// gives the base order with no labels.
 export function orderEvents<T extends OrderedEvent>(
   events: T[],
   inputs: OrderInputs | null,
-  season: { now: Date; rule: BeingPlayedRule }
+  season: { year: number; currYear: number; now: Date; rule: BeingPlayedRule }
 ): OrderedGroups<T> {
   const base = groupEvents(events, season.now, season.rule);
   const labels: { [key: string]: CardLabel } = {};
-  if (!inputs) return { groups: base, labels };
+  if (!inputs || season.year !== season.currYear) return { groups: base, labels };
   const teamsAt = inputs.teamEvents ? teamsByEvent(inputs.teamEvents) : {};
   const groups = {} as { [name in GroupName]: T[] };
   for (const name of GROUP_NAMES) {
@@ -138,58 +118,32 @@ export function orderEvents<T extends OrderedEvent>(
   return { groups, labels };
 }
 
-// R3.3, for every season: the moment the page orders, once per load of a season, and the
-// inputs it fixes then.
-//   - "wait": the follows are not read yet, the season's events file has not been read or
-//     failed, a follower's list of each team's events has not answered, or the places file
-//     asked for has not answered.
-//   - "read-places": another season from 2012 whose places file was not asked for with the
-//     events file (the place was not known then) and the place is known now: the page asks
-//     for it and orders when it answers.
-//   - "missing": the places file could not be read: the page's status line (no degradation
-//     is decided for it).
-//   - "order": the inputs. The place is the one known at that moment; one that arrives
-//     later is not used. A failed list of each team's events gives the order without the
-//     followed-teams step (the design's degradation "team-events list unreadable").
-// The place itself is never waited for: when it is not known at that moment, another season
-// asks no places file and has no "Near you".
-type TeamEventsResult = Fetched<{ teams: { [team: string]: string[] } }>;
-type PlacesResult = Fetched<{ places: { [key: string]: [number, number] } }>;
-export type OrderStep =
-  | { kind: "wait" }
-  | { kind: "read-places" }
-  | { kind: "missing"; result: Fetched<unknown> }
-  | { kind: "order"; inputs: OrderInputs };
-
-export function orderStep(s: {
-  year: number;
-  currYear: number;
+// R3.3: the moment the page orders, once per load, and the inputs it fixes then. Null
+// while the follows are not read yet, the current season's events file has not been read
+// or failed, or (for a reader with a followed team) `team_to_events` has not answered. The
+// place is the one known at that moment; one that arrives later is not used. A failed
+// `team_to_events` read gives the order without the followed-teams step.
+export function orderInputsWhenReady(s: {
   followReady: boolean;
   followTeams: number[];
   followEvents: string[];
   eventsAnswered: boolean;
-  teamEvents: TeamEventsResult | null;
-  placesAsked: boolean;
-  places: PlacesResult | null;
+  teamEvents: { status: "ok"; data: { teams: { [team: string]: string[] } } } | { status: string } | null;
   place: { lat: number; lon: number } | null;
-}): OrderStep {
-  if (!s.followReady || !s.eventsAnswered) return { kind: "wait" };
+}): OrderInputs | null {
+  if (!s.followReady || !s.eventsAnswered) return null;
   const wantsTeamEvents = s.followTeams.length > 0;
-  if (wantsTeamEvents && s.teamEvents === null) return { kind: "wait" };
-  const teamEvents = wantsTeamEvents && s.teamEvents !== null && s.teamEvents.status === "ok" ? s.teamEvents.data.teams : null;
-  const current = s.year === s.currYear;
-  const common = {
+  if (wantsTeamEvents && s.teamEvents === null) return null;
+  const teamEvents =
+    wantsTeamEvents && s.teamEvents !== null && s.teamEvents.status === "ok"
+      ? (s.teamEvents as { data: { teams: { [team: string]: string[] } } }).data.teams
+      : null;
+  return {
     followTeams: s.followTeams,
-    followEvents: current ? s.followEvents : [],
+    followEvents: s.followEvents,
     teamEvents,
+    place: s.place,
   };
-  if (current) return { kind: "order", inputs: { ...common, places: null, place: s.place } };
-  if (!hasEventPlaces(s.year, s.currYear) || (!s.placesAsked && s.place === null)) {
-    return { kind: "order", inputs: { ...common, places: null, place: null } };
-  }
-  if (s.places === null) return s.placesAsked ? { kind: "wait" } : { kind: "read-places" };
-  if (s.places.status !== "ok") return { kind: "missing", result: s.places };
-  return { kind: "order", inputs: { ...common, places: s.places.data.places, place: s.place } };
 }
 
 // Leftover 5.2 on the page: whether one of the index's `trailing_windows` (each a

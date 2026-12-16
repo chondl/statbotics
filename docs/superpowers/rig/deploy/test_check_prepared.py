@@ -112,11 +112,6 @@ def world(teams=(1, 254, 1001, 6631, 66140), past_events=("2025ddd", "2024eee"),
             put(f"records/{y}/{name}", windows if y in live else {"year": y})
     for name in ("teams", "teams_full"):
         put(f"records/all/{name}", windows)
-    # The Events order files of every season but the current one, at fixed addresses; the
-    # trailing season's carry their windows while it is live.
-    for y in range(FIRST, CURR):
-        put(f"team_to_events/{y}", {"teams": {}, **(windows if y in live else {})})
-        put(f"event_places/{y}", {"places": {}, **(windows if y in live else {})})
     for y in range(FIRST, CURR + 1):
         for s in STARTS:
             w[f"{DATA}/icons/{y}/{s}.bin"] = (200, {}, b"")
@@ -182,9 +177,6 @@ ONE_OF_EACH.update({
     "records/{year}/regions": f"{DATA}/records/2025/regions.bin",
     "records/all/teams": f"{DATA}/records/all/teams.bin",
     "records/all/teams_full": f"{DATA}/records/all/teams_full.bin",
-    # The Events order files: a past season's and the trailing season's.
-    "team_to_events/{year}": f"{DATA}/team_to_events/2024.bin",
-    "event_places/{year}": f"{DATA}/event_places/2026.bin",
 })
 
 
@@ -377,8 +369,6 @@ class CheckPrepared(unittest.TestCase):
             f"{DATA}/records/all/teams.bin",
             f"{DATA}/records/all/teams_full.bin",
             f"{DATA}/v2/team_to_events.aa.bin",
-            f"{DATA}/team_to_events/{TRAILING}.bin",
-            f"{DATA}/event_places/{TRAILING}.bin",
         ]
         for url in bare:
             with self.subTest(url=url):
@@ -392,26 +382,6 @@ class CheckPrepared(unittest.TestCase):
         self.assertEqual(json.loads(zlib.decompress(world()[f"{DATA}/hist/1/team_years/2025.bin"][2])), {})
         self.assertNotIn("unsettled", json.loads(zlib.decompress(world()[f"{DATA}/records/2025/teams.bin"][2])))
         self.assertEqual(run(world())[0], [])
-
-    def test_a_file_declared_from_a_first_season_is_not_asked_of_an_earlier_one(self):
-        """`event_places/{year}` exists from 2012: a season before its `first_season` is
-        not asked for it, every later one is."""
-        declared = json.loads(json.dumps(DECLARED))
-        entry = next(e for e in declared["files"] if e["path"] == "event_places/{year}")
-        entry["first_season"] = 2025
-        w = world()
-        del w[f"{DATA}/event_places/2024.bin"]
-        asked = []
-
-        def get(url, method="GET"):
-            asked.append(url)
-            return w.get(url, w.get(url.split("?")[0], (404, {}, b"")))
-        misses, _ = cp.check(get, DATA, CURR, NOW, declared, first_year=FIRST, say=lambda s: None)
-        self.assertEqual(misses, [])
-        self.assertNotIn(f"{DATA}/event_places/2024.bin", asked)
-        self.assertIn(f"{DATA}/event_places/2025.bin", asked)
-        self.assertEqual(entry["first_season"], 2025)
-        self.assertEqual(next(e for e in DECLARED["files"] if e["path"] == "event_places/{year}")["first_season"], 2012)
 
     def test_the_declared_list_is_read_from_the_backend_tests(self):
         self.assertTrue(str(cp.DECLARED_PATH).endswith("backend/tests/data/prepared_files.json"))

@@ -263,22 +263,6 @@ function filesAt(v) {
     events: currEvents.map((k) => ({ ...events[k].event, lat: null, lng: null })),
   };
 
-  // The trailing season's Events page: its event list (no coordinates, as every season but
-  // the current one) and its two order files at fixed addresses, live at T0, so each
-  // carries the windows of every event of the season. 2026ccc is placed in San Jose.
-  const trailingEvents = Object.keys(EVENTS).filter((k) => EVENTS[k].year === TRAILING);
-  const trailingWindows = seasonWindows(trailingEvents.map((k) => [EVENTS[k].start, EVENTS[k].end]));
-  files[`events/${TRAILING}`] = {
-    year: { year: TRAILING },
-    events: trailingEvents.map((k) => events[k].event),
-  };
-  const trailingTeams = {};
-  for (const k of trailingEvents) {
-    for (const te of events[k].team_events) (trailingTeams[String(te.team)] ??= []).push(k);
-  }
-  files[`team_to_events/${TRAILING}`] = { teams: trailingTeams, unsettled: trailingWindows };
-  files[`event_places/${TRAILING}`] = { places: { "2026ccc": [37.33, -121.89] }, unsettled: trailingWindows };
-
   files["teams/all"] = [
     ...recorded("teams-all").map((t) =>
       t.team === 254 ? { ...t, name: `${t.name} ${MARK[v]}` } : t
@@ -385,7 +369,7 @@ function stateObjects(v, { closed = false, at = null } = {}) {
   const partBlobs = {};
   for (const [path, data] of Object.entries(files)) {
     const body = zip(data);
-    if (/^(home|records|team_to_events|event_places)\//.test(path)) {
+    if (path.startsWith("home/") || path.startsWith("records/")) {
       objects[`${path}.bin`] = { body, kind: "fixed" };
       continue;
     }
@@ -393,7 +377,7 @@ function stateObjects(v, { closed = false, at = null } = {}) {
       partBlobs[path] = versioned(objects, path, body);
       continue;
     }
-    const m = /^(?:event\/|events\/|team_years\/|team\/\d+\/)(\d{4})/.exec(path);
+    const m = /^(?:event\/|team_years\/|team\/\d+\/)(\d{4})/.exec(path);
     const year = m ? Number(m[1]) : null;
     const hist = year === PAST || (closed && year === TRAILING);
     if (hist) {

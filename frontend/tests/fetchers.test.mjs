@@ -20,8 +20,7 @@ import {
 } from "../src/api/core/paths.ts";
 import { recordsPaths } from "../src/api/core/records.ts";
 import { liveKey, resolvePath } from "../src/api/core/resolve.ts";
-import { eventsOrderFiles } from "../src/api/core/pageReads.ts";
-import { EVENT_PLACES_FIRST_SEASON, TEAM_EVENTS_PATH } from "../src/api/core/teamEvents.ts";
+import { TEAM_EVENTS_PATH } from "../src/api/core/teamEvents.ts";
 import { TEAM_PART_STARTS, teamPartStart } from "../src/api/core/teamParts.ts";
 import { yearFromPath } from "../src/api/yearFromPath.ts";
 
@@ -627,37 +626,11 @@ test("every path a fetcher builds is a declared file that exists for its season 
     for (const name of ["holders", "matches", "teams", "teamsFull", "regions"]) built.push(recordsPaths[name](year));
   }
   built.push(paths.team(TEAM), recordsPaths.allTeams(), recordsPaths.allTeamsFull(), TEAM_EVENTS_PATH);
-  // The Events order's files of every season, as the page asks for them (pageReads.ts).
-  const reader = { followsTeam: true, placeKnown: true };
-  for (const year of [CURR, TRAILING, ...PAST, 2011, 2002]) {
-    const f = eventsOrderFiles(year, CURR, reader);
-    built.push(f.teamEvents.path);
-    if (f.places) built.push(f.places.path);
-  }
   for (const path of built) {
     const d = declaredFor(path);
     assert.ok(d, `${path} is not in the declared list`);
     assert.ok(d.exists, `${path} is declared but not for its season kind`);
   }
-});
-
-test("the first season with a places file is the declared list's first_season", () => {
-  const entry = declared.files.find((f) => f.path === "event_places/{year}");
-  assert.equal(EVENT_PLACES_FIRST_SEASON, entry.first_season);
-  const reader = { followsTeam: false, placeKnown: true };
-  assert.equal(eventsOrderFiles(entry.first_season, CURR, reader).places.path, `event_places/${entry.first_season}`);
-  assert.equal(eventsOrderFiles(entry.first_season - 1, CURR, reader).places, null);
-  // Both files of another season are at fixed addresses (their own key), never the index.
-  for (const path of [`event_places/${TRAILING}`, `team_to_events/${TRAILING}`, "team_to_events/2019"]) {
-    assert.deepEqual(resolvePath(path, null, null, { bucketUrl: BUCKET, currYear: CURR, yearFromPath }), {
-      kind: "url",
-      url: `${BUCKET}/${path}.bin`,
-    });
-  }
-  // The current season's team_to_events (no year) resolves through the index.
-  assert.deepEqual(resolvePath(TEAM_EVENTS_PATH, null, null, { bucketUrl: BUCKET, currYear: CURR, yearFromPath }), {
-    kind: "missing",
-  });
 });
 
 test("the top-100 file is read for every season", () => {
