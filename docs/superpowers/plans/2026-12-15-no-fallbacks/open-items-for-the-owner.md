@@ -20,7 +20,14 @@ The owner decided these on Wed 12-16; they are no longer open.
 - **The match order rule** is settled as shipped in feedback release 2 (the rule is
   [below](#the-match-order-rule)).
 - **The nine seasons 2006, 2007, 2008, 2017, 2018, 2019, 2024, 2025 and 2026 are republished**
-  under the match order rule. REPUBLISH-RESULT
+  under the match order rule. They were republished oldest first between Tue 12-15 23:47 PT
+  and Wed 12-16 01:42 PT. In every season the largest change in a team's EPA and the count
+  of teams moving by more than 0.5 equal the predicted figures (largest changes: 2006 3.08,
+  2007 0.59, 2008 0.39, 2017 2.90, 2018 1.92, 2019 0.30, 2024 0.39, 2025 0.51, 2026 0.24).
+  No season failed a health check, and no season's accuracy moved by more than 0.0014.
+  The seasons 2009 to 2016 and 2020 to 2023 were not republished: their starting EPA still
+  comes from the 2008 and 2019 figures as they stood before, which changed by at most 0.39
+  and 0.30; the earlier analysis puts the effect on their final EPA within 0.10.
 - **The store race replaces the store wait** (`STORE_WAIT_MS`, 2 s). A page reads the browser's store and,
   if the store has not answered within a head start of 100 ms (`STORE_HEAD_START_MS`), starts
   the network read too; the first usable answer is drawn. The 100 ms was chosen from
