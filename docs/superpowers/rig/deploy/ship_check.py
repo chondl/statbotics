@@ -9,9 +9,10 @@ browser (playwright-cli) and fails if
     include team 254 and one listed inactive team chosen from teams/all), or
   * a page's HTML is not sent `public, max-age=14400`, or a `/_next/static/` file not
     `public, max-age=31536000, immutable`, or
-  * a file of the previous shipped build (from the archive of carried build files,
-    read through site_static.open_archive) answers other than 200 (only when --archive
-    is given), or
+  * any file of any build the archive of carried build files lists (read through
+    site_static.open_archive; only when --archive is given) answers other than 200, or
+    with a Content-Type other than its kind's or a Cache-Control other than the year's
+    immutable one: a tab open on any retained build loads every file its build names, or
   * with --commit, the server's `/info` `RELEASE_COMMIT` or the home page's
     `statbotics-release` meta does not name the commit within its bound: each is read every
     --poll seconds until it names the commit, for at most --release-wait seconds each
@@ -57,6 +58,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 
 import http_reads
 import site_static
@@ -242,13 +244,11 @@ def as_bytes(read):
     return get
 
 
-def hosting_problems(fetch, site, builds):
-    """How the site's files are kept by browsers, and that carried build files are served.
+def hosting_problems(fetch, site):
+    """How the site's files are kept by browsers.
 
-    Fails when a page's HTML is not sent exactly HTML_CACHE, when a `/_next/static/` file
-    is not sent exactly STATIC_CACHE, or when a file of the previous shipped build (one the
-    newest shipped build does not also have) answers other than 200. `builds` is the
-    archive's builds.json; with one shipped build there is no previous build to check.
+    Fails when a page's HTML is not sent exactly HTML_CACHE, or when a `/_next/static/` file
+    is not sent exactly STATIC_CACHE.
     """
     problems = []
     static = None
@@ -267,16 +267,52 @@ def hosting_problems(fetch, site, builds):
         cc = headers.get("cache-control")
         if status != 200 or cc != STATIC_CACHE:
             problems.append(f"{static}: status {status}, Cache-Control {cc!r} (want {STATIC_CACHE!r})")
+    return problems
 
-    shipped = sorted((b for b in builds if b.get("shipped_at")), key=lambda b: b["shipped_at"])
-    if len(shipped) >= 2:
-        prev, latest = shipped[-2], shipped[-1]
-        only_prev = sorted(set(prev["files"]) - set(latest["files"]))
-        if only_prev:
-            path = f"/_next/static/{only_prev[0]}"
-            status, _, _ = fetch(site + path)
-            if status != 200:
-                problems.append(f"{path} of the previous shipped build {prev['build_id']} answers {status}")
+
+# The Content-Type each kind of build file must be served with (seen at the site, Wed 12-16:
+# 304 scripts text/javascript, 6 styles text/css, 20 fonts of each kind). A kind not named
+# here must not be text/html, the 404 page's type.
+FILE_TYPES = {"js": "text/javascript", "css": "text/css", "woff2": "font/woff2", "woff": "font/woff",
+              "ttf": "font/ttf"}
+CARRIED_WORKERS = 8
+
+
+def carried_problems(read, site, builds, say=print, workers=CARRIED_WORKERS):
+    """Every file of every build the archive lists (the retained builds, after `shipped`),
+    asked once with HEAD: each must answer 200 with its kind's Content-Type and STATIC_CACHE,
+    so a tab open on any retained build can still load every script, style, worker and font
+    its build names. `read(url, method)` answers (status, headers, body) and may be called
+    from several threads (http_reads.Reader is)."""
+    owners = {}
+    for b in builds:
+        for p in b["files"]:
+            owners.setdefault(p, []).append(b["build_id"])
+    if not owners:
+        return []
+
+    def ask(path):
+        status, headers, _ = read(f"{site}/_next/static/{urllib.parse.quote(path)}", "HEAD")
+        return path, status, headers
+
+    problems = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        answers = list(pool.map(ask, sorted(owners)))
+    for path, status, headers in answers:
+        where = f"/_next/static/{path} of build(s) {', '.join(owners[path])}"
+        if status != 200:
+            problems.append(f"{where} answers {status}")
+            continue
+        ctype = (headers.get("content-type") or "").split(";")[0].strip()
+        want = FILE_TYPES.get(path.rsplit(".", 1)[-1])
+        if (want and ctype != want) or (not want and ctype == "text/html"):
+            problems.append(f"{where}: Content-Type {ctype!r} (want {want or 'not text/html'})")
+        cc = headers.get("cache-control")
+        if cc != STATIC_CACHE:
+            problems.append(f"{where}: Cache-Control {cc!r} (want {STATIC_CACHE!r})")
+    if not problems:
+        say(f"carried: {len(owners)} files of {len(builds)} builds answer 200 with their type and a "
+            "year's immutable keeping")
     return problems
 
 
@@ -440,10 +476,13 @@ def run(a, clock=time.monotonic, sleep=time.sleep, transport=http_reads.urlopen_
     commit_problems(once, a.site, a.api_host, a.commit, a.release_wait, a.poll, clock, sleep)
     builds = read_builds(a.archive) if a.archive else []
     if not a.archive:
-        print("note: no --archive, so no file of the previous shipped build is checked")
-    for p in hosting_problems(as_text(read), a.site, builds):
+        print("note: no --archive, so no carried build file is checked")
+    for p in hosting_problems(as_text(read), a.site):
         failures.append(p)
         print(f"FAIL  hosting  {p}")
+    for p in carried_problems(read, a.site, builds):
+        failures.append(p)
+        print(f"FAIL  carried  {p}")
 
     plist = pages(a.curr, a.trailing, past)
     plist.append((f"team {TEAM}", f"/team/{TEAM}"))

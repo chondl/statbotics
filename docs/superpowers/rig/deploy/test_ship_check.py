@@ -1,6 +1,7 @@
 """Tests of the ship check's hosting checks (ship_check.hosting_problems), with a fake site."""
 import json
 import unittest
+import urllib.parse
 import zlib
 from pathlib import Path
 from unittest import mock
@@ -44,39 +45,90 @@ TWO = builds(("old", "2026-12-01T00:00:00Z", ["old/_buildManifest.js", "chunks/o
 class HostingChecks(unittest.TestCase):
     def test_a_correct_site_has_no_problems(self):
         fetch, asked = fake_site()
-        self.assertEqual(sc.hosting_problems(fetch, SITE, TWO), [])
-        self.assertIn(f"{SITE}/_next/static/chunks/old-1.js", asked)
+        self.assertEqual(sc.hosting_problems(fetch, SITE), [])
 
     def test_html_not_kept_exactly_4_hours_fails(self):
         fetch, _ = fake_site({f"{SITE}/teams": (200, {"cache-control": "public, max-age=0, must-revalidate"}, PAGE)})
-        problems = sc.hosting_problems(fetch, SITE, TWO)
+        problems = sc.hosting_problems(fetch, SITE)
         self.assertEqual(len(problems), 1)
         self.assertIn("/teams", problems[0])
 
     def test_a_static_file_not_immutable_for_a_year_fails(self):
         joined = "public, max-age=14400, public, max-age=31536000, immutable"
         fetch, _ = fake_site({f"{SITE}/_next/static/chunks/main-abc.js": (200, {"cache-control": joined}, "")})
-        problems = sc.hosting_problems(fetch, SITE, TWO)
+        problems = sc.hosting_problems(fetch, SITE)
         self.assertEqual(len(problems), 1)
         self.assertIn("main-abc.js", problems[0])
 
     def test_a_page_naming_no_static_file_fails(self):
         blank = (200, {"cache-control": HTML_CC}, "<html></html>")
         fetch, _ = fake_site({f"{SITE}{p}": blank for p in ("/", "/teams", "/team/254")})
-        self.assertTrue(any("no /_next/static/" in p for p in sc.hosting_problems(fetch, SITE, TWO)))
+        self.assertTrue(any("no /_next/static/" in p for p in sc.hosting_problems(fetch, SITE)))
 
-    def test_a_missing_file_of_the_previous_shipped_build_fails(self):
-        fetch, _ = fake_site({f"{SITE}/_next/static/chunks/old-1.js": (404, {}, "")})
-        problems = sc.hosting_problems(fetch, SITE, TWO)
-        self.assertEqual(len(problems), 1)
-        self.assertIn("previous shipped build old", problems[0])
 
-    def test_none_to_check_with_one_shipped_build(self):
-        fetch, asked = fake_site()
-        one = TWO[1:] + [{"build_id": "staged", "staged_at": "2026-12-11T00:00:00Z", "shipped_at": None,
-                          "files": ["chunks/x.js"]}]
-        self.assertEqual(sc.hosting_problems(fetch, SITE, one), [])
-        self.assertNotIn(f"{SITE}/_next/static/chunks/old-1.js", asked)
+JS = {"cache-control": STATIC_CC, "content-type": "text/javascript"}
+CARRIED = [
+    {"build_id": "old", "staged_at": "2026-12-01T00:00:00Z", "shipped_at": "2026-12-01T00:00:00Z",
+     "files": ["old/_buildManifest.js", "chunks/old-1.js", "chunks/shared.js", "css/old.css",
+               "media/KaTeX_Main-Regular.abc.woff2"]},
+    {"build_id": "staged", "staged_at": "2026-12-05T00:00:00Z", "shipped_at": None,
+     "files": ["staged/_buildManifest.js", "chunks/shared.js"]},
+    {"build_id": "new", "staged_at": "2026-12-10T00:00:00Z", "shipped_at": "2026-12-10T00:00:00Z",
+     "files": ["new/_buildManifest.js", "chunks/shared.js", "chunks/[team]-1.js"]},
+]
+
+
+def carried_site(overrides=None):
+    """HEAD answers of a site serving every file of CARRIED with its type."""
+    types = {"js": "text/javascript", "css": "text/css", "woff2": "font/woff2"}
+    answers = {f"{SITE}/_next/static/{urllib.parse.quote(p)}": (200, {"cache-control": STATIC_CC, "content-type": types[p.rsplit('.', 1)[1]]}, b"")
+               for b in CARRIED for p in b["files"]}
+    answers.update(overrides or {})
+    asked = []
+
+    def read(url, method="GET", headers=None):
+        asked.append((method, url))
+        return answers.get(url, (404, {"content-type": "text/html"}, b""))
+    return read, asked
+
+
+class CarriedFiles(unittest.TestCase):
+    """Every file of every build the archive lists answers at the site, so a tab open on
+    any of them keeps working; checked at every ship."""
+
+    def test_every_file_of_every_listed_build_is_asked_once_and_served(self):
+        read, asked = carried_site()
+        out = []
+        self.assertEqual(sc.carried_problems(read, SITE, CARRIED, say=out.append), [])
+        self.assertEqual(sorted(asked), sorted({("HEAD", f"{SITE}/_next/static/{urllib.parse.quote(p)}")
+                                                for b in CARRIED for p in b["files"]}))
+        self.assertEqual(out, ["carried: 8 files of 3 builds answer 200 with their type and a year's immutable keeping"])
+
+    def test_a_path_with_brackets_is_asked_by_its_encoded_address(self):
+        read, asked = carried_site({f"{SITE}/_next/static/chunks/%5Bteam%5D-1.js": (200, JS, b"")})
+        self.assertEqual(sc.carried_problems(read, SITE, CARRIED, say=lambda s: None), [])
+        self.assertIn(("HEAD", f"{SITE}/_next/static/chunks/%5Bteam%5D-1.js"), asked)
+
+    def test_a_missing_file_fails_naming_each_build_that_lists_it(self):
+        read, _ = carried_site({f"{SITE}/_next/static/chunks/shared.js": (404, {"content-type": "text/html"}, b"")})
+        problems = sc.carried_problems(read, SITE, CARRIED, say=lambda s: None)
+        self.assertEqual(problems, ["/_next/static/chunks/shared.js of build(s) old, staged, new answers 404"])
+
+    def test_a_file_served_with_the_wrong_type_or_keeping_fails(self):
+        read, _ = carried_site({
+            f"{SITE}/_next/static/css/old.css": (200, {"cache-control": STATIC_CC, "content-type": "text/html"}, b""),
+            f"{SITE}/_next/static/chunks/old-1.js": (200, {"cache-control": "public, max-age=14400",
+                                                           "content-type": "text/javascript"}, b"")})
+        problems = sc.carried_problems(read, SITE, CARRIED, say=lambda s: None)
+        self.assertEqual(sorted(problems), [
+            "/_next/static/chunks/old-1.js of build(s) old: Cache-Control 'public, max-age=14400' (want "
+            f"{STATIC_CC!r})",
+            "/_next/static/css/old.css of build(s) old: Content-Type 'text/html' (want text/css)"])
+
+    def test_no_list_no_files(self):
+        read, asked = carried_site()
+        self.assertEqual(sc.carried_problems(read, SITE, [], say=lambda s: None), [])
+        self.assertEqual(asked, [])
 
 
 DATA = "https://data.test"
