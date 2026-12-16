@@ -14,7 +14,7 @@ Tue 12-15 and how its ship ended is in
 
 ## Decisions that wait for the owner
 
-Each is set out, with what happens today, the options and a recommendation, in the feedback
+Each is set out, with what happens as shipped on Tue 12-15, the options and a recommendation, in the feedback
 report:
 
 1. [Which seasons to republish for the match order](feedback-report.md#which-seasons-to-republish-for-the-match-order)
@@ -52,11 +52,8 @@ Three server changes are not open but deferred by the owner to a later session:
   uses 8% to 17% of the month's 5 GB in December and would reach 40% to 85% at five times
   December's traffic ([the logging page](logging-today.md)); the log volume used has not been
   read. Before the season the export is the stream to cut back.
-- **Four improvements to the store wait** from [its review](follow-up-review.md): one wait per
-  page load rather than one per read; a report that says how the read ended and who asked; the
-  idle prefetch not downloading every file when the store is silent; the bound written into
-  the design document. One cost stays under all four: when the network also fails, the visitor
-  sees the status line, not the stored copy.
+- **Four improvements to the store wait**, owed only if the owner confirms the bound: listed in
+  [the decision](feedback-report.md#the-2-second-store-wait).
 - **The Records boards order tied matches among completed matches only**, which can differ from
   the season's order during an event (minor; left by its review).
 - **A large publish can collide with its own retry.** On Tue 12-15 12:59 PT a full update of

@@ -16,18 +16,23 @@ Everything the owner asked for is live, except what the owner deferred (see
 Two checks end every deploy besides the failure check: the **ship check** (`ship-check` in the
 ship's log) loads a sample of pages and confirms they show the new release, and the
 **prepared-files check** (`check-prepared`) reads every file the pages need from the data
-address. Eight deploys went out on Tue 12-15; the three of this feedback round are in bold.
+address.
 
-| Deploy | Pull request, release | Started | What it changed | How its ship ended |
+A second session was building the "remaining features" (the Records page among them) on the
+same day; its two deploys are in the table because they share production. Eight deploys went
+out on Tue 12-15; the three of this feedback round are in bold. Their release identifiers are
+in [the build record](build-record.md).
+
+| Deploy | Pull request | Started | What it changed | How its ship ended |
 |---|---|---|---|---|
-| First (seeing) | 99, `ae5987b6cd3a` | Tue 12-15 02:20 PT | Errors to Sentry, the failure record and check | `ship: ok` |
-| Second (failing) | 100, `cd1e48e790af` | Tue 12-15 03:56 PT | A storage failure stops an update; pages show the status line | `ship: ok` |
-| Icon-sheet fix | 101, `d7201830387f` | Tue 12-15 04:28 PT | A replaced icon sheet kept while an index can name it | `ship: ok` |
-| **Feedback release 1** | 103, `d456985222f8` | Tue 12-15 10:25 PT | The morning's requests (the table below, up to the run lines) | `ship: ok`, live after 1,240 s |
-| Remaining features 1 (the other session) | 98, `016b96240799` | Tue 12-15 12:46 PT | The other session's Records page and related work | `ship: failed (failure-check)` |
-| **Feedback release 2** | 104, `cbbd5dff48c3` | Tue 12-15 17:50 PT | Progress lines, the trailing season's windows read by pages, the page collector's start, the match order, the page-report changes, the API latency lines | `ship: failed (check-prepared)`, live after 227 s |
-| Remaining features 2 (the other session) | 105, `6a003686b990` | Tue 12-15 18:34 PT | The other session's pages, and its fix for the pipeline's state reads | `ship: failed (check-prepared)` |
-| **The follow-up** | 106, `390d328c5146` | Tue 12-15 19:22 PT | The 2-second store wait, readable stall lines | `ship: failed (ship-check)`, live after 254 s |
+| First no-fallbacks deploy | 99 | Tue 12-15 02:20 PT | Errors to Sentry, the failure record and check | `ship: ok` |
+| Second no-fallbacks deploy | 100 | Tue 12-15 03:56 PT | A storage failure stops an update; pages show the status line | `ship: ok` |
+| Icon-sheet fix | 101 | Tue 12-15 04:28 PT | A replaced icon sheet kept while an index can name it | `ship: ok` |
+| **Feedback release 1** | 103 | Tue 12-15 10:25 PT | The morning's requests (the table below, up to the run lines) | `ship: ok`, live after 1,240 s |
+| Remaining features 1 (the other session) | 98 | Tue 12-15 12:46 PT | The Records page and related work | `ship: failed (failure-check)` |
+| **Feedback release 2** | 104 | Tue 12-15 17:50 PT | Progress lines, the trailing season's windows read by pages, the page collector's start, the match order, the page-report changes, the API latency lines | `ship: failed (check-prepared)`, live after 227 s |
+| Remaining features 2 (the other session) | 105 | Tue 12-15 18:34 PT | More pages, and a fix for the pipeline's state reads | `ship: failed (check-prepared)` |
+| **The follow-up** | 106 | Tue 12-15 19:22 PT | The 2-second store wait, readable stall lines | `ship: failed (ship-check)`, live after 254 s |
 
 Each failed ship was found healthy afterwards:
 
@@ -37,8 +42,8 @@ Each failed ship was found healthy afterwards:
 - **Feedback release 2** passed its ship check; then one read of the prepared-files check timed
   out and stopped it. A single rerun at Tue 12-15 18:25 PT passed (10,350 files).
 - **Remaining features 2** failed the prepared-files check on one file not yet in its new
-  form, which that release's republish then rewrote; after the republish the check passed (10,477 files, the rise being that
-  release's new files).
+  form, which that release's republish then rewrote; after the republish the check passed
+  (10,477 files, the rise being that release's new files).
 - **The follow-up** failed the ship check, which read the home page seconds after the upload
   and was served the previous build.
 
@@ -50,7 +55,7 @@ check, and Sentry at 21 of 5,000 errors. Production runs the follow-up on top of
 105. The two sessions took turns to deploy, each asking for the turn and announcing when it
 had shipped.
 
-Result of the Tue 12-15 20:30 PT blob collection: to be added.
+Result of the Tue 12-15 20:30 PT blob collection, and of its progress lines: to be added.
 
 ## What the owner asked for, and what was done
 
@@ -66,14 +71,14 @@ production afterwards.
 | The sweep (the daily job that re-reads seasons from The Blue Alliance): its handling of answers | A 404 for a path the mirror holds keeps the data and records a failure naming the path; a refusal (401 or 403) is a failure under its own name; no error answer removes data | Live; not checked in production |
 | The blob collection's grace (how long the nightly clean-up keeps a replaced file) | The grace, 8 h 2 min, counts from when the index stopped naming the file | Live; its first nightly run is the one of Tue 12-15 20:30 PT |
 | The nine page fallbacks | Kept as designed degradations, each with its condition, where it stays visible and a test | Live; a classification, no behaviour changed |
-| A build archive (the past site builds the ship keeps) must have its list | An archive without its list is an error; the ship checks it first | Live and verified: both archives compared, 7 builds |
+| A build archive (the past site builds the ship keeps) must have its list | An archive without its list is an error; the ship checks it first | Live and verified: the archive in Google's storage and its copy in the private bucket compared, 7 builds each |
 | The trailing season reads its own windows | The trailing season is the previous season (2026), still updated until Mon 12-28; a file's windows say when it may still change. Its files now carry their windows and pages judge every live season's files by them | Live and verified: a second load of the 2026 Teams list sent no request for its settled file and drew from the stored copy |
 | The proxy Worker's exported fields allowed | User agent, `accept` headers, city and region; the design says so | Live; wording only |
 | Season statistics count season events and teams only; off-season events may be shown | Accuracy, percentiles, ranks and normalised EPA count season events and teams only; an off-season event may still appear (a team's row in the Teams list, its next event). 2026 and 2025 were republished so everything changed at once | Live and verified (figures below). 2025's republish published its figures, then failed a health check: the match-order defect below |
 | Pipeline run lines | A start and a finish line for every run, ticks included; the leading-indicator notes (a run slow, memory high, storage retrying, a collection backlog) send no mail | Live and verified: the run summary reads from the real Sentry |
-| One-minute progress lines | An open run sends a line every minute with its figures so far | Live; not yet seen, as no run has lasted a minute since |
+| One-minute progress lines | An open run sends a line every minute with its figures so far | Live; not yet read. After feedback release 2 no run of this session's lasted over a minute until the other session's current-season republish of Tue 12-15 18:44–18:47 PT (about three minutes), whose progress lines nobody has read yet; the blob collection of Tue 12-15 20:30 PT will send them too (to be added, above) |
 | API latency measured | [The latency report](../../research/2026-12-15-api-latency/api-latency.md) | Done |
-| API latency in Sentry | A line per request of 1 s or more, a summary per route family every five minutes, a stall line naming where the server waits, and the leading-indicator note "API slow" | Live and verified: lines arrive, and every stall-timed line matches a real stall |
+| API latency in Sentry | A line per request of 1 s or more, a summary per route family every five minutes, a stall line naming where the server waits, and the leading-indicator note "API slow" | Live and verified: lines arrive, and every line that reports a stall matches a real one |
 | The match order | [Matches rated out of order](#matches-rated-out-of-order) | Live; seasons to republish wait for the owner |
 | The three page-report changes | A status-line report names the address asked for and the index's age; a page that finds a named file missing reads the index once more past every cache and retries; an uncaught value is titled by its kind | Live and verified: a days-old index recovered in a real browser |
 | The disk guard and the worktree clean-up | A guard that clears agents' old caches when the disk passes 85%, run when an agent finishes (not every turn, as the owner asked); 32 merged worktrees removed | Done; this round's own worktrees are still to be removed |
@@ -189,11 +194,10 @@ values, so a change carries forward:
 | 2026 | 1 | 0.24 | 0 |
 
 In 2002 to 2013 the only event whose order changes is 2006's New Hampshire regional; 2007 and
-2008 have no reordered match of their own and change only through 2006's carried values. The
-rule author's table has no row for 2021, and no option below republishes it.
+2008 have no reordered match of their own and change only through 2006's carried values.
 
 **What does not change under any option:** published match times. 2026 needs no republish for
-correctness; its largest change would be 0.24.
+the health check or for the deploy; its largest change would be 0.24.
 
 **What each republish costs.** One reprocess job per season, about eight minutes (2025's took
 506 s, using 76% of its memory). While it runs the scheduled jobs pause, the API answers slowly
@@ -204,21 +208,27 @@ later matches for those teams, and changed Records boards.
 
 **Options.**
 
-- **(a) The nine seasons with a real change** (2006, 2007, 2008, 2017, 2018, 2019, 2024, 2025,
-  2026), oldest first, so each season's carried starting values come from an already corrected
-  predecessor. Nine jobs.
+- **(a) The nine seasons in which some team's end-of-season EPA changes by more than 0.1**
+  (2006, 2007, 2008, 2017, 2018, 2019, 2024, 2025, 2026), oldest first. Nine jobs. The seasons
+  it skips (2009–2016, 2020, 2022, 2023) differ from a full recomputation by 0.10 or less and
+  stay so until each is next reprocessed. 2026 is in because two teams move by more than 0.1,
+  for consistency of published values, not for correctness; it can be dropped.
 - **(b) Only 2006, 2017 and 2018**, the three with errors a visitor could notice (3.08, 2.90,
   1.92). Three jobs; the carried differences in 2007, 2008 and the rest wait until each season
   is next reprocessed.
 - **(c) Nothing now.** Each season corrects itself whenever the daily sweep next reprocesses
   it (it does so when The Blue Alliance changes anything in that season), at a time nobody
   announced.
+- **(d) Every season from 2006 to 2026, in order.** All published values become exactly
+  consistent, at the cost of about twenty jobs, with the API slow during each.
 
-**Recommendation: (a).** The fix is right, the changes are small and explainable, and done
-deliberately in order every season stays consistent with the one before it.
+**Recommendation: (a).** Every change a reader could notice is corrected, and each republished
+season starts from an already corrected predecessor where that predecessor is republished too;
+the seasons left out move by 0.10 or less.
 
-**Not known.** How a visitor reads a team's page whose matches are listed by clock time while
-the ratings follow the schedule's order: at the 39 events the two orders differ.
+**Not known.** What the rule changes in 2021: it was not computed. And how a visitor reads a
+team's page whose matches are listed by clock time while the ratings follow the schedule's
+order: at the 39 events the two orders differ.
 
 ### The 2-second store wait
 
@@ -227,7 +237,7 @@ store, the read never answers and the page stays on "Loading" with no status lin
 bounds that wait. The bound is a degradation the owner has not decided; see
 [What did not go well](#what-did-not-go-well-in-the-work).
 
-**Today.** A page waits at most 2 s (the setting `STORE_WAIT_MS`), then goes on as with an empty
+**As shipped.** A page waits at most 2 s (the setting `STORE_WAIT_MS`), then goes on as with an empty
 store, reads from the network and sends one warning report. The allowed-fallbacks list holds
 the site as kept, under the case the owner kept that morning (a store that cannot be read), but
 the design document does not yet name the bound. Its review found four costs: on the
@@ -241,8 +251,8 @@ No measurement backs 2 s on a slow device.
 - **Confirm the bound** and make four improvements: one wait per page load rather than one per
   read; the prefetch not downloading every file when the store is silent; a report that says
   how the read ended and who asked; the bound written into the design. The status line in place
-  of the stored copy, when the network also fails, stays.
-- **Change the bound**: one setting.
+  of the stored copy, when the network also fails, stays. The value is one setting and can be
+  revisited after a measurement of the store's answer time on a slow device.
 - **Remove the bound**: one setting; the page that hangs on "Loading" returns.
 
 **Recommendation:** confirm 2 s, with the four improvements in a later small release.
@@ -251,7 +261,8 @@ No measurement backs 2 s on a slow device.
 
 **What it is.** The tenet says a page sends nothing to an outside service but Sentry and The
 Blue Alliance. The match page embeds a YouTube player, which loads youtube.com, doubleclick.net
-and googleapis.com on every visit.
+and googleapis.com on every visit. What the visitor's browser sends those hosts (cookies, its
+address) and how many match pages carry a player were not measured.
 
 **Options.** Add the player to the tenet's exceptions (no change for a visitor); show the player
 only when the visitor asks for it (one more click to watch, and the wording becomes true); or
@@ -261,26 +272,33 @@ leave the wording and the page disagreeing.
 
 ### The pipeline's state files are publicly readable
 
-**What it is.** The pipeline's state files in Google's storage hold its per-season snapshot and
-its bookkeeping (such as the blob collection's record). Anyone who knows the address can
-download them. Whether anything in them is sensitive, and since when they have been public,
-were not established. Pull request 105 stopped them being cached, not being public.
+**What it is.** The pipeline keeps its state in Google's storage bucket: per season a snapshot
+(the season's teams, events, team events, matches and team seasons, with The Blue Alliance's
+answer tags), the team icons' bookkeeping, the Records boards' season summaries and the blob
+collection's record; beside them, archives of The Blue Alliance's answers. This is the same
+data the site and the public API already publish. No key, token or personal data is in it:
+The Blue Alliance's key travels only in a request header, and the failure record and evidence
+were moved to the private bucket by this work. Only the pipeline reads these files back, with
+its own credentials; pages read R2. The whole bucket has been publicly readable since it was
+made, because pages once read their files from it directly; the date is not recorded. Pull
+request 105 stopped the files being cached, not being public.
 
-**Options.** Make the state folder private; or leave it public.
+**Options.** Withdraw the bucket's public access; or leave it public.
 
-**Recommendation:** none was recorded during the day. Making it private is the safer choice if
-nothing outside the pipeline reads it, which has not been checked.
+**Recommendation:** withdraw it, once the no-fallbacks decommissioning has deleted the old blob
+addresses, the last things that serve from the bucket. Nothing reads it publicly, and a private
+bucket leaves less to reason about. Nothing sensitive is exposed meanwhile.
 
 ### Four degradations still undecided
 
-Each behaves as before this work and no visitor meets any of them today. They are set out with
+Each behaves as before this work, and as of Tue 12-15 no visitor meets any of them. They are set out with
 their options in [the undecided degradations](undecided-degradations.md):
 
 | Item | What a person loses when it fails |
 |---|---|
 | The previous season's icon files absent | a team's icon |
 | A readable answer from The Blue Alliance outside any run | nothing |
-| A set of location evidence without The Blue Alliance's team list | nothing today |
+| A set of location evidence without The Blue Alliance's team list | nothing as of Tue 12-15 |
 | A failing health check outside any run | nothing in production |
 
 ## Deferred by the owner
@@ -311,11 +329,12 @@ has the detail and the smaller ones.
   fails and the next one publishes.
 - **A job that outlasts its scheduler's limit records nothing wrong**; the run lines now show a
   start with no finish.
-- **A republish whose failed health check** shows in Sentry and in the job's record, not on
+- **A republish that fails a health check** shows in Sentry and in the job's record, but not on
   `/info`.
 - **The latency lines' handling of an idle instance** was fixed before shipping but not yet
   seen in production: traffic never paused long enough.
-- **The store wait's four improvements** are not built.
+- **The store wait's four improvements** are not built; they follow only if the bound is
+  confirmed ([the decision](#the-2-second-store-wait)).
 
 ## What did not go well in the work
 
@@ -327,9 +346,10 @@ has the detail and the smaller ones.
   sessions' test runs; the other session was asked to cap its concurrent test runs.
 - **A 300 MB crash file was committed** by a server test, and removed before pushing. Tests now
   start servers with no crash file allowed, and the repository ignores such files.
-- **A merge went ahead although the prepared-files check before it had failed**: the commands
-  were chained so the merge did not depend on the check. A third run passed before the ship
-  started; the ship then failed on the same check.
+- **A merge went ahead although the prepared-files check before it had failed**: two runs of
+  the check failed just before the merge at Tue 12-15 17:48 PT, and the commands were chained
+  so the merge did not depend on the check. The ship started at 17:50 PT; a separate run passed
+  at 17:53 PT, and the ship's own run of the check failed.
 - **Two test runs reached The Blue Alliance** (two read-only requests) before a fake was in
   place. The test file now refuses network access.
 - **Agents used the git stash**, which every worktree shares, so one agent could have taken
