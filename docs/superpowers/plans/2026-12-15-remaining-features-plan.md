@@ -95,3 +95,14 @@ and after each deploy and reported; it is a measurement, not a test.
 Outside systems: The Blue Alliance's match records are stood in for by
 `backend/tests/fake_tba.py`; unit C adds a disqualified match to its data if none is
 there, from an answer recorded from the real service. Nothing else outside is touched.
+
+## Open items
+
+- **Delete `noteworthy_matches/{year}`** (R4.3), in one change: the pipeline stops
+  writing it (`src/site/noteworthy.py` and its uploads), its entry leaves the declared
+  list (`backend/tests/data/prepared_files.json`, page kind `older_builds` since deploy 2)
+  and the check of `check_prepared.py`, and its objects are deleted from storage (every
+  season, Google's storage and R2). Due 7 days after deploy 2 (the deploy that removed the
+  Noteworthy tab) has been live, when no page of the previous build is still open.
+- **The page fixtures have no team with five rank cards**, so no page test shows a team
+  page's rank cards at their widest.

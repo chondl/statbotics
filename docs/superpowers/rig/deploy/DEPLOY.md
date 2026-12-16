@@ -507,7 +507,8 @@ when the mirror recomputes EPA. Deploy-relevant summary:
 A static site + the mirror's server + two blob stores + a periodic trigger.
 A page reads only static files: the static site and the prepared files in the
 edge store. The only page requests that reach the mirror's server are the
-filtered Noteworthy and filtered Upcoming Matches tabs.
+filtered match boards of the Records page and the filtered Upcoming list of the
+Matches page.
 
 ```mermaid
 flowchart TB

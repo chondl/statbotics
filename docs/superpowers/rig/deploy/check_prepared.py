@@ -7,7 +7,8 @@ resolved as a page resolves them from the index `manifest.bin`:
 
   * every file the list names, for every season it is listed for (current, trailing,
     past) and every team part start: among them the 11 icon files and the 11 sheet
-    indexes of every season (2021 has none), the home files, Noteworthy and Upcoming;
+    indexes of every season (2021 has none), the home files, Noteworthy, Upcoming, and the
+    record files of every season and of All time;
   * each sheet index's sheet image, for the copy of the index Cloudflare serves and for
     R2's own copy past the cache (a query string Cloudflare has not seen answers MISS,
     seen Tue 12-15), the image asked for past the cache as well;
@@ -16,9 +17,10 @@ resolved as a page resolves them from the index `manifest.bin`:
     read from the index and the team part files, with no request per entity, plus a
     sample of SAMPLE entity files (team, event, team season) read whole;
   * that every file a page judges by its own windows carries them (`unsettled`), read
-    whole: the home files, and each live season's season list, top-100 file, season
-    parts, Noteworthy file and its sampled team-year files (without them a page reads the
-    file as missing);
+    whole: the home files and All time's record files, and each live season's season
+    list, top-100 file, season parts, Noteworthy file, record files and its sampled
+    team-year files (without them a page reads the file as missing); a past season's
+    record files are settled and asked for with HEAD only;
   * for each unsettled event of a live season, its live copy; for one settled event, that
     its live address answers 404 twice (the second answer's `cf-cache-status` is printed).
 
@@ -56,8 +58,10 @@ FOR_EACH = {"listed_team": "{team}", "listed_event": "{event}"}
 # The files a page judges by their own windows (F6.3) when their season is live, and the
 # home files (always the current season's).
 WINDOWED = re.compile(r"team_years/\d{4}(\.limit=100\.metric=epa|\.part=\d+)?|noteworthy_matches/\d{4}"
-                      r"|team/\d+/\d{4}")
-HOME_FILES = {"home/listing", "home/live"}
+                      r"|team/\d+/\d{4}|records/\d{4}/(holders|matches|teams|teams_full|regions)")
+# Files that carry their windows whatever the season: the home files (always the current
+# season's) and All time's record files (yearless; the windows of every live season).
+ALWAYS_WINDOWED = {"home/listing", "home/live", "records/all/teams", "records/all/teams_full"}
 
 
 def load_declared(path):
@@ -201,7 +205,7 @@ def check(get, data, curr, now_ms, declared, first_year=FIRST_YEAR, say=print, w
 
     def needs_windows(path, year):
         """A file a page judges by its own windows: without them it is missing data."""
-        return path in HOME_FILES or (year in live_index and WINDOWED.fullmatch(path) is not None)
+        return path in ALWAYS_WINDOWED or (year in live_index and WINDOWED.fullmatch(path) is not None)
 
     def has_windows(u, body):
         data = decode(body)

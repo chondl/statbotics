@@ -68,8 +68,10 @@ Every new design starts from this rule; the public API is not a page and is outs
 Exactly two exceptions call the server, both in `src/api/serverExceptions.ts`, because
 each filter combination is computed on request:
 
-- `getFilteredNoteworthyMatches`: the Noteworthy tab with a week, region or Comp Level chosen;
-- `getFilteredUpcomingMatches`: the Upcoming Matches tab with a filter chosen.
+- `getFilteredRecordMatches`: a match board of the Records page with a week, region or
+  Comp Level chosen (the server's filtered Noteworthy route, whose answer carries the
+  Records boards under `records`);
+- `getFilteredUpcomingMatches`: the Upcoming list of the Matches page with a filter chosen.
 
 Unfiltered, both read static files, and the two refuse to ask the server when no filter
 is set (their paths come from `src/api/core/serverQuery.ts`, which gives none then).
