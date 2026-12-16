@@ -95,7 +95,7 @@ Outside the static files, a page may send error reports to Sentry and fetch a te
 photo from The Blue Alliance (the robot photo helper in `src/utils.tsx`), and the match page
 may show the match's video in YouTube's embedded player
 (`src/pagesContent/match/[match_id]/video.tsx`); it sends nothing else to any outside
-service (the root `CLAUDE.md`'s tenet). `tests/guards.test.mjs` keeps
+service ([the root CLAUDE.md's tenet](../CLAUDE.md#tenet-pages-read-only-static-files)). `tests/guards.test.mjs` keeps
 `src/api/errorReports.ts` the only file naming Sentry's address or library, `src/utils.tsx`
 the only one naming The Blue Alliance's API and the match page's video the only one naming
 YouTube's player.

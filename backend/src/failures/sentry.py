@@ -420,7 +420,7 @@ def route_error(
     fingerprint: Optional[List[str]] = None,
 ) -> None:
     """An error no code caught: a Sentry error titled ``title`` up to
-    SENTRY_ERRORS_PER_DAY a day for each distinct (type, top frame) in this
+    SENTRY_ERRORS_PER_DAY a day for each distinct (type, top frame, subject) in this
     process, then a log line. An exception already reported (a run's,
     re-raised through its route) is not reported again. ``request_url``,
     the failing request's address, goes with the error as its path and
@@ -434,7 +434,9 @@ def route_error(
 
     day = failures.now().strftime("%Y-%m-%d")
     name = type(exc).__name__
-    key = (name, _top_frame(exc), day)
+    # The subject too (a route's pattern), as the route error's fingerprint has it: one
+    # route's errors must not use up the cap of another route's issue.
+    key = (name, _top_frame(exc), subject, day)
     with _route_lock:
         n = _ROUTE_COUNTS.get(key, 0) + 1
         _ROUTE_COUNTS[key] = n

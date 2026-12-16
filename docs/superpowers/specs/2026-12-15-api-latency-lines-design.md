@@ -223,11 +223,13 @@ countable.
   2021 not found`, `Match 2018iri_qm14 not found`); a `metric` that is no column of the table is
   400 (`metric comp_15_epa is not a column of team_years`, `main.refuse_invalid_metric`); a
   parameter of the wrong type or outside its values (a year past the current season, an `elim`
-  other than `qual` or `elim` on the two filtered routes) is FastAPI's 422; a path no route
-  takes is 404.
+  other than `qual` or `elim` on the two filtered routes, an `offset` past 1,000,000,000, a
+  `limit` below 1 or past 1,000, a `minutes` below -1) is FastAPI's 422, naming the parameter:
+  every number a route takes in its query string is bounded in `src/api/query.py`, so no value
+  reaches SQL to raise there; a path no route takes is 404.
 - **A server error answers 500 and is a Sentry error**, through `main.report_route_error` and
-  `sentry.route_error` (capped at `SENTRY_ERRORS_PER_DAY` a day per error type and top frame per
-  process, then a log line). Its fingerprint is `["api-request", <route pattern>, <error type>,
+  `sentry.route_error` (capped at `SENTRY_ERRORS_PER_DAY` a day per error type, top frame and
+  route pattern per process, then a log line). Its fingerprint is `["api-request", <route pattern>, <error type>,
   <function that raised it>]`, so one cause on one route is one issue whatever the address
   asked (the function rather than its line, which moves between releases). Its title and tag
   `subject` name the route pattern (`API request failed: /v3/team_year/{team}/{year}`); its

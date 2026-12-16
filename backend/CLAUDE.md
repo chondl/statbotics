@@ -775,8 +775,9 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   paths; each file is a log line. One run sends at most
   `SENTRY_ERRORS_PER_RUN` (20) Sentry errors; past it, log lines, and at the
   run's end one error saying how many were held back. An error no route catches goes through
-  `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type
-  and top frame per process (the text is left out, so a varying text cannot
+  `route_error`, at most `SENTRY_ERRORS_PER_DAY` errors a day per error type,
+  top frame and subject (a route error's subject is its route pattern, as in its
+  fingerprint) per process (the text is left out, so a varying text cannot
   make every call new). A route error's event carries its request's path and
   query string (`main.report_route_error` passes the address to `route_error`)
   and the fingerprint `["api-request", <route pattern>, <error type>, <function

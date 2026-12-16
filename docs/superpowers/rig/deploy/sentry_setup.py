@@ -822,12 +822,13 @@ ISSUE_PERIOD = "90d"
 RESOLVED = {"status": "resolved", "statusDetails": {}}
 ARCHIVED_FOR_GOOD = {"status": "ignored", "substatus": "archived_forever", "statusDetails": {}}
 TITLE_MAX = 100
+ISSUE_PAGE = 100  # the most issues one search answers
 
 
 def _issues(api: Sentry, org: str, query: str):
-    """(status, issues) of Sentry's issue search over every project."""
+    """(status, issues) of Sentry's issue search over every project, one page of ISSUE_PAGE."""
     return api.call("GET", f"organizations/{org}/issues/",
-                    query={"query": query, "project": "-1", "statsPeriod": ISSUE_PERIOD, "limit": "100"})
+                    query={"query": query, "project": "-1", "statsPeriod": ISSUE_PERIOD, "limit": str(ISSUE_PAGE)})
 
 
 def _latest(api: Sentry, org: str, issue: dict):
@@ -921,6 +922,11 @@ def open_issues(api: Sentry, settings: dict, report: Report, failure_check_url: 
         report.say(f"  {_short_title(issue)}")
     if report.refused:
         report.say(f"sentry-open: refused: {', '.join(report.refused)}")
+        return 1
+    if len(found) >= ISSUE_PAGE:
+        # The search is not paged: a full page may not be the whole list.
+        report.say(f"sentry-open: {len(listed)} listed, Sentry's search gives {ISSUE_PAGE} at a time,"
+                   " so more may be unresolved than are listed")
         return 1
     if not listed:
         report.say("sentry-open: nothing open")

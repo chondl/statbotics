@@ -72,6 +72,24 @@ def test_the_cap_counts_each_distinct_error_on_its_own(clock, sentry_sent, monke
     assert [e.get("type", "error") for e in sentry_sent] == ["error", "log", "error"]
 
 
+def test_the_cap_counts_each_route_apart_as_the_fingerprint_does(clock, sentry_sent, monkeypatch):
+    """Review of feedback release 3: the cap was keyed on type and top frame alone while
+    the issue is per route, so a route's errors could use up another route's cap and its
+    issue never open."""
+    monkeypatch.setenv("SENTRY_ERRORS_PER_DAY", "1")
+
+    def raise_(pattern):
+        try:
+            raise KeyError("a")
+        except KeyError as e:
+            sentry.route_error(e, title=f"API request failed: {pattern}", part="server", subject=pattern)
+
+    raise_("/v3/events")
+    raise_("/v3/events")
+    raise_("/v3/matches")
+    assert [e.get("type", "error") for e in sentry_sent] == ["error", "log", "error"]
+
+
 def test_errors_differing_only_in_their_text_share_one_cap(clock, sentry_sent):
     """Seeing-ship review, finding 14: the cap was keyed on the error's text,
     so 200 errors with 200 texts were 200 Sentry errors."""

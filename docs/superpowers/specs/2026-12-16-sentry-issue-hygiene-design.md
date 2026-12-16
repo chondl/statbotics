@@ -99,7 +99,9 @@ whose it is.
 
 `make sentry-open` lists every unresolved issue of both projects: its id, project, event
 count, first seen with its age, last seen and the release of its latest event, then its
-title; its last line is `sentry-open: nothing open` or the count. Before listing it archives
+title; its last line is `sentry-open: nothing open` or the count. Sentry's search answers at
+most 100 issues; a full page ends the list with a line saying more may be unresolved than
+are listed, and the check fails. Before listing it archives
 test reports and resolves cleared alerts, printing each. The root
 [CLAUDE.md](../../../CLAUDE.md), "Checking that the mirror runs well", makes it a step of
 every check: each issue is fixed, or resolved in Sentry with a comment saying why (resolved

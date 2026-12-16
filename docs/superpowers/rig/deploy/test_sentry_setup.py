@@ -371,7 +371,9 @@ class FakeSentry:
             return 200, {"groups": groups, "intervals": []}, "application/json"
         if method == "GET" and r(f"organizations/{o}/issues/", path):
             self.issue_queries.append(query)
-            return 200, [self.issue_answer(i) for i in self.issues if self.issue_matches(i, query)], "application/json"
+            limit = int(query.get("limit", ["100"])[0])  # one page (BELIEVED: at most 100, Sentry's documentation)
+            found = [self.issue_answer(i) for i in self.issues if self.issue_matches(i, query)]
+            return 200, found[:limit], "application/json"
         if method == "PUT" and r(f"organizations/{o}/issues/", path):
             changed = [i for i in self.issues if i["id"] in query["id"]]
             for i in changed:
@@ -964,6 +966,16 @@ class OpenTests(Base):
         ])
         [q] = self.fake.issue_queries
         self.assertEqual(q["query"], ["is:unresolved"])
+
+    def test_open_with_a_full_page_of_issues_says_more_may_be_unlisted_and_fails(self):
+        # One page of Sentry's search holds 100: past that the list is not the whole.
+        self.healthy()
+        for n in range(101):
+            self.fake.add_issue(f"STATBOTICS-SERVER-{n}", f"Error {n}")
+        code, out = self.open_()
+        self.assertEqual(code, 1, out)
+        self.assertEqual(out.splitlines()[-1], "sentry-open: 100 listed, Sentry's search gives 100 at a time,"
+                                                " so more may be unresolved than are listed")
 
     def test_open_gives_an_age_in_minutes_hours_or_days(self):
         self.assertEqual([ss._age(t, NOW) for t in ("2026-12-15T19:35:00Z", "2026-12-14T21:00:00Z",

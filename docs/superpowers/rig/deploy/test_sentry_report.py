@@ -240,6 +240,15 @@ class Run(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("sentry: a passed step's issue not looked at: 500: down", out)
 
+    def test_a_passing_step_keeps_its_code_when_sentry_s_answer_is_cut_short(self):
+        import http.client
+
+        def cut(req, timeout=None):
+            raise http.client.IncompleteRead(b"{", 10)
+        rc, out = self.passing("upload", cut)
+        self.assertEqual(rc, 0)
+        self.assertIn("sentry: a passed step's issue not looked at: IncompleteRead", out)
+
     def test_run_from_the_command_line_against_a_refusing_sentry_keeps_the_command_s_code(self):
         services = fakes.FakeServices()
         services.sentry.refuse = 503

@@ -26,6 +26,7 @@ empty DSN fails, naming the setting that holds it.
 """
 import argparse
 import collections
+import http.client
 import json
 import os
 import subprocess
@@ -209,7 +210,8 @@ def resolve_passed_step(step, environ, opener):
                 print(f"sentry: resolved {issue['shortId']}: {step} passed", flush=True)
             else:
                 print(f"sentry: {issue['shortId']} not resolved: {sentry_setup.detail(status, answer)}", flush=True)
-    except (urllib.error.URLError, OSError, ValueError) as e:
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException) as e:
+        # HTTPException: an answer cut short (IncompleteRead) or not HTTP at all.
         print(f"sentry: a passed step's issue not looked at: {_reason(e)}", flush=True)
 
 

@@ -198,6 +198,8 @@ test("a crawler's page sends nothing: Sentry's crawler filter cannot see one, th
   // headless browser that names no crawler (the page suite's own).
   for (const ua of [
     "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; Robotics) Chrome/131.0 Mobile",
+    // A phone of the brand CUBOT, whose name ends in "bot" (review of feedback release 3).
+    "Mozilla/5.0 (Linux; Android 10; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/131.0 Safari/537.36",
   ]) {
     const p = pageLoad({ userAgent: ua });

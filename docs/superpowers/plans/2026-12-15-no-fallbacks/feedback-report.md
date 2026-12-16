@@ -232,6 +232,10 @@ order: at the 39 events the two orders differ.
 
 ### The 2-second store wait
 
+Since feedback release 3 the code has no store wait: the store race replaced it
+(`STORE_HEAD_START_MS`, `STORE_SILENT_MS`; [what is still open](open-items-for-the-owner.md)).
+This section, and the improvement under "Known faults not fixed", stay as written on Tue 12-15.
+
 **What it is.** A page reads the browser's store before the network; when another tab holds the
 store, the read never answers and the page stays on "Loading" with no status line. The follow-up
 bounds that wait. The bound is a degradation the owner has not decided; see

@@ -21,14 +21,14 @@ The owner decided these on Wed 12-16; they are no longer open.
   [below](#the-match-order-rule)).
 - **The nine seasons 2006, 2007, 2008, 2017, 2018, 2019, 2024, 2025 and 2026 are republished**
   under the match order rule. REPUBLISH-RESULT
-- **The store race replaces the 2-second store wait.** A page reads the browser's store and,
+- **The store race replaces the store wait** (`STORE_WAIT_MS`, 2 s). A page reads the browser's store and,
   if the store has not answered within a head start of 100 ms (`STORE_HEAD_START_MS`), starts
   the network read too; the first usable answer is drawn. The 100 ms was chosen from
   measurements in the page suite's browser: at 20 ms nearly every large stored file on a
   throttled device would also be downloaded. A store silent for 2 s (`STORE_SILENT_MS`) is
   still reported. Requirements F15.3 has the rule and the figures.
 - **The match page's YouTube player is an exception of the tenet**, with no change for a
-  visitor; the root `CLAUDE.md` states it and a frontend guard keeps the player to the match
+  visitor; the [root CLAUDE.md](../../../../CLAUDE.md#tenet-pages-read-only-static-files) states it and a frontend guard keeps the player to the match
   page's video.
 - **The proxy Worker exports only its exceptions** to Sentry, live since Tue 12-15 23:58 PT
   (`make proxy-logs-export`). Until then it sent one line per API request: 24,397 lines and
@@ -42,14 +42,18 @@ The owner decided these on Wed 12-16; they are no longer open.
   exception in a request is now a Sentry issue per route pattern and cause.
 - **The checks inside `make ship` no longer fail a healthy release.** The ship check waits,
   bounded (180 s each), for `/info` and then the home page to name the new commit, and judges
-  each page once it has drawn; the prepared-files check retries a slow or refused read and
+  each page once it has drawn; `check-prepared` retries a slow or refused read and
   paces its reads (1,429 requests in 39 s on Wed 12-16); no check ends in an error trace.
   DEPLOY.md §1, "The checks inside make ship", has the bounds and their evidence.
 - **Sentry's issue list means something wrong now.** Every issue open on Wed 12-16 was
   reviewed and fixed or resolved with a comment; `make sentry-open` lists what is left. A ship
   step that passes resolves its own `Deploy failed at <step>` issue, test reports are archived
   for good, status lines are grouped by kind of file, and crawlers send no reports
-  ([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)).
+  ([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)). The
+  pages' two notes, a silent browser store and a read through a stale index, are log lines,
+  not issues: they send no mail and are read with the server's notes. An issue a test made
+  with the fingerprint of a real failure is resolved, not archived for good, so a real failure
+  still mails (the location workflow's test issue was, Wed 12-16).
 
 ## Decisions that wait for the owner
 
@@ -188,4 +192,4 @@ whether to move it.
 - **Sentry's billing month starts on the 14th,** so the 5,000 errors reset mid-month.
 - **A release whose pages need something new of a prepared file ships in two releases**: the
   writer first, then its republish, then the pages. The ship uploads the pages before the
-  prepared-files check, with no publish between them (DEPLOY.md §1).
+  `check-prepared` step, with no publish between them (DEPLOY.md §1).

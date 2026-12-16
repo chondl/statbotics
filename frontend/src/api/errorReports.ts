@@ -156,8 +156,8 @@ export function statusLineTitle(path: string, status: string): string {
 // Googlebot, YandexBot, Yahoo! Slurp). Sentry's own crawler filter reads the user agent from
 // the report's request headers, and a report carries none, so the collector does not start
 // for a crawler: what its renderer meets (an index days old, seen Tue 12-15) is no
-// visitor's.
-export const CRAWLER = /(bot|crawler|spider|slurp)\b/i;
+// visitor's. A phone of the brand CUBOT names itself so too, and is a visitor.
+export const CRAWLER = /((?<!cu)bot|crawler|spider|slurp)\b/i;
 
 // An index's age at `now` from its cycle (ISO time): "35 min", "7 h", "4 d 18 h"; null when
 // the cycle is absent or not a time.
