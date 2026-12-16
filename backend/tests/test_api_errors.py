@@ -77,6 +77,91 @@ def test_the_filtered_routes_refuse_an_unknown_elim_with_422(client, sentry_sent
     assert sentry_sent == []
 
 
+def _swept_routes():
+    """Every route a caller can ask with a number or a text, with a value for each
+    path parameter that names nothing the fixture holds. The pipeline's own routes under
+    ``/v3/data`` (bar the failure check) start work and take only flags; they are left
+    out. A new route is swept without being named here."""
+    from fastapi.routing import APIRoute
+
+    filler = {int: "1", str: "x"}
+    for route in main.app.routes:
+        if not isinstance(route, APIRoute) or (
+            route.path.startswith("/v3/data/") and route.path != "/v3/data/failures"
+        ):
+            continue
+        d = route.dependant
+        path = route.path
+        for p in d.path_params:
+            path = path.replace("{" + p.name + "}", filler[p.type_])
+        for kind, params in (("path", d.path_params), ("query", d.query_params)):
+            for p in params:
+                base = getattr(p.type_, "__args__", (p.type_,))[0]
+                if base in (int, str):
+                    yield route.path, path, kind, p.name, base
+
+
+# Numbers no table holds and SQL cannot take (past a 64-bit integer at either end,
+# below zero), and a text with the characters a query string can carry into SQL.
+_BAD_INTS = ["-1", "0", str(2**31), str(2**63), str(2**64), str(-(2**63) - 1)]
+_BAD_STRS = ["'; select 1 --", "%_\\\"", "x" * 5000]
+
+
+def _sweep_cases():
+    for pattern, path, kind, name, base in _swept_routes():
+        for value in _BAD_INTS if base is int else _BAD_STRS:
+            if kind == "path":
+                url = pattern
+                for seg in pattern.split("/"):
+                    if seg.startswith("{"):
+                        url = url.replace(seg, value if seg == "{" + name + "}" else "1")
+            else:
+                url = f"{path}?{name}={value}"
+            yield pytest.param(url, id=f"{pattern} {name}={value[:20]}")
+
+
+@pytest.fixture
+def with_year_table(parquet):  # noqa: F811 - the fixture above
+    """The fixture's season with its ``year`` table too, so ``/v3/years`` reads SQL."""
+    from src.db.models import Year
+    from src.db.models.year import YearORM
+    from tests.test_district_halves_filter import _write
+
+    _write(parquet, 2026, "year", [Year(year=2026)], YearORM)
+
+
+@pytest.mark.parametrize("url", list(_sweep_cases()))
+def test_no_parameter_value_a_caller_can_send_is_a_server_error(
+    client, with_year_table, sentry_sent, url
+):
+    """A request that is itself wrong (a number out of every table's range, an offset
+    past what SQL takes, a negative limit, a text with SQL's characters) answers a
+    client error and sends nothing to Sentry. The bounds live in one place
+    (``src/api/query.py``)."""
+    resp = client.get(url)
+    assert resp.status_code < 500, resp.text[:300]
+    assert sentry_sent == []
+
+
+@pytest.mark.parametrize(
+    "url, name",
+    [
+        ("/v3/events?offset=9223372036854775808", "offset"),
+        ("/v3/site/upcoming_matches?limit=-1", "limit"),
+        ("/v3/site/upcoming_matches?limit=100000", "limit"),
+        ("/v3/site/upcoming_matches?minutes=-2", "minutes"),
+        ("/v3/teams?offset=1000000001", "offset"),
+        ("/v3/site/noteworthy_matches/2026?week=9", "week"),
+    ],
+)
+def test_a_number_out_of_range_answers_422_naming_the_parameter(client, sentry_sent, url, name):
+    resp = client.get(url)
+    assert resp.status_code == 422
+    (error,) = resp.json()["detail"]
+    assert error["loc"][-1] == name and error["msg"]
+    assert sentry_sent == []
+
+
 def _broken(*args, **kwargs):
     raise RuntimeError("the year table cannot be read")
 

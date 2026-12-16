@@ -783,7 +783,10 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   that raised it>]`, one issue per route and cause. A request for something the
   mirror does not hold, or asked wrongly, is the client's error and never a
   route error: routes answer it 404 (`HTTPException`), a `metric` that is no
-  column 400 (`main.refuse_invalid_metric`), a bad parameter 422; no route
+  column 400 (`main.refuse_invalid_metric`), a bad parameter 422 (every number a
+  route takes in its query string is bounded in `src/api/query.py`, so no value
+  reaches SQL to raise there; `tests/test_api_errors.py` sweeps every route's
+  parameters with out-of-range numbers and SQL's characters); no route
   catches its own exceptions (design: the API latency lines, "Client errors and
   server errors");
   every event loses the rest of its request, its

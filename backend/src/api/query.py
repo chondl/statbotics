@@ -41,7 +41,28 @@ metric_query = Query(
     description="How to sort the returned values. Any column in the table is valid.",
 )
 
-offset_query = Query(None, ge=0, description="Offset from the first result to return.")
+# Every number a route takes in its query string is bounded here, so a value no
+# table can hold or SQL cannot take (past a 64-bit integer, below zero) is the
+# caller's error, answered 422 naming the parameter, and never reaches the
+# database to raise there and open a Sentry issue. A route's numeric query
+# parameter takes one of these; `tests/test_api_errors.py` sweeps every route.
+
+# Far past the rows of any table, far below what SQL's OFFSET can take.
+OFFSET_MAX = 1_000_000_000
+
+offset_query = Query(
+    None, ge=0, le=OFFSET_MAX, description="Offset from the first result to return."
+)
+
+# The filtered Upcoming answer (`/v3/site/upcoming_matches`).
+upcoming_limit_query = Query(100, ge=1, le=1000, description="Maximum number of matches.")
+
+upcoming_minutes_query = Query(
+    -1,
+    ge=-1,
+    le=60 * 24 * 366,
+    description="Matches predicted within this many minutes; -1 for the coming week.",
+)
 state_query = Query(None, description="Capitalized two-letter state code, e.g. `NC`.")
 
 team_query = Query(
