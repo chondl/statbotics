@@ -81,16 +81,25 @@ variables (§9). Its first part stops at the first step that fails:
    `API_STALL_S`, `API_LINES_PER_DAY`, `API_STALLS_PER_DAY`,
    `RUN_PROGRESS_LINES_PER_DAY`; `python3 -m src.settings --list roll`, §7);
    every other setting the service holds is kept.
-7. `upload`: `site_static.py stage`, `wrangler deploy` to the Worker
-   `statbotics-site`, then `site_static.py shipped`, which writes the commit and
-   the time it went live into the build's `builds.json` entry (§10). Every
-   address whose route points at `statbotics-site` (the preview address always;
-   the site's address after the cutover, §10) serves the new files at once.
+7. `upload-files`: `site_static.py stage`, then `site_static.py step-one`, which
+   writes step one of the two-step upload into `frontend/out-step-one` (the live
+   build's pages with every file under `_next/static/`: the new build's and
+   every retained build's), then `wrangler deploy --assets frontend/out-step-one`
+   to the Worker `statbotics-site` (§10, "The two-step upload").
+8. `files-check`: `ship_check.py --new-files frontend/out` asks every file of the
+   new build at the site (HEAD) until each answers 200 with its type and keeping,
+   for at most 180 s; past the bound the ship fails here, before the new pages
+   are uploaded.
+9. `upload-pages`: `wrangler deploy --assets frontend/out` (the new pages), then
+   `site_static.py shipped`, which writes the commit and the time it went live
+   into the build's `builds.json` entry and keeps the build's pages for the next
+   ship's step one (§10).
 
 Both halves are built before anything in production changes: a failed build or
 export changes nothing, and a missing setting or an archive without its list
-stops the ship before the roll. A
-failed upload leaves the new server with the old site until a ship succeeds.
+stops the ship before the roll. A failed upload, or `files-check` failing,
+leaves the new server with the previous build's pages until a ship succeeds;
+every script those pages name is still served.
 The ship then prints `ship: live in N s`, and `ship: finding: over 5 minutes to
 live` when it took longer (a finding, never a failure), and writes
 `failures/_started.json` in the private bucket if it is absent.
@@ -151,7 +160,8 @@ measurements:
 | `archive-check` | one failed read of `builds.json` in R2 | `r2_api.py` tries a call that gets no answer, a 429 or a 5xx again, 3 requests in all, 2 and 5 s apart; an absent list or a refusal still stops the ship | 7 s of waits |
 | `failure-init` | one failed R2 call | the same retry of `r2_api.py` | 7 s of waits |
 | `ship-check`: the commit rule | the new instance answering `/info` late (Tue 12-15 22:02 PT); the home page still the previous build (19:22 PT) | reads `/info` every 5 s, each read waiting 45 s for its answer, until it names the commit, for at most 180 s; then the home page the same way; prints how long each took | 180 s each: three times the minute the page took, and many times the 16 to 20 s stall; a read under way at the bound ends at its own 45 s |
-| `ship-check`: the carried files | a file new in the build just shipped answering 404 where the previous version still serves (Wed 12-16 08:33 PT) | asks every file of every retained build once (HEAD); a 404 for a file only the build marked with the shipped commit names is asked again every 5 s until it answers, for at most 180 s, and the line `carried: N files new in build B answered 404 at first …; asked again R times over S s` says how many and how long; any other 404, and one still answering 404 at the bound, fails | 180 s, the commit rule's bound (`--release-wait`, `--poll`): the same roll-out, which took under 4 minutes on Wed 12-16 |
+| `files-check` | the new build's files not yet served where asked while step one's version reaches Cloudflare's locations | asks every file of the new build (HEAD, 8 at once) until each answers 200, a 404 again every 5 s, for at most 180 s; prints how many answered 404 at first and how long; past the bound fails, and the new pages are not uploaded | 180 s, the commit rule's bound (`--release-wait`, `--poll`): the roll-out took under 4 minutes on Wed 12-16; no margin is added after the files answer, since Cloudflare gives no figure beyond "up to a few seconds" |
+| `ship-check`: the carried files | a file new in the build just shipped answering 404 where the previous version still serves (Wed 12-16 08:33 PT) | asks every file of every retained build once (HEAD); a 404 for a file only the build marked with the shipped commit names is asked again every 5 s until it answers, for at most 180 s, and the line `carried: N files new in build B answered 404 at first …; asked again R times over S s` says how many and how long; any other 404, and one still answering 404 at the bound, fails; the one script the hosting rule reads is asked again the same way when it is new in the build (`hosting: … answered 404 at first …`) | 180 s, the commit rule's bound (`--release-wait`, `--poll`): the same roll-out, which took under 4 minutes on Wed 12-16 |
 | `ship-check`: every other read | one slow or refused read (the Worker scripts list, the cache headers, the previous build's file, the inactive team's files) | 3 tries, 2 and 5 s apart, on a timeout or 429/5xx; a 404 is an answer at once | 7 s of waits a read |
 | `ship-check`: the pages | a page slower than the wait | judges each page once its content is drawn (`data-collector-start`) and it has made no new request for 1 s (`--quiet`), a wait that runs in the page for at most 6 s (`--wait`); a page not drawn by then is waited for until it is, at most 20 s from its opening (`--page-wait`) | 6 s, the fixed wait each page had before (32 pages at 6 s each were 192 s of a 288 s check, Wed 12-16); 20 s, twice the page's own 10 s bound |
 | `check-prepared` | one 30 s read timing out (Tue 12-15 17:50 PT), after repeated runs had slowed Cloudflare's answers | at most 100 reads a second, 8 at once; a read that times out or answers 429/5xx is tried again, 4 tries in all, 2, 5 and 10 s apart; a 404 is a miss at its first try; a read with no answer at its last try stops the check naming the file and that it timed out | 17 s of waits and four 30 s tries a read; 8 at once (16 before) set the pace measured, 37 a second, and the 100-a-second cap holds a faster answer from becoming a burst |
@@ -869,7 +879,8 @@ values from the live site after each ship and fails if either is not exact.
 **Carried build files.** A build's HTML names its own script files, so HTML a
 browser kept, and a tab left open, need the files of the build that wrote them
 after the next ship. Each `make ship` therefore uploads earlier builds' files
-beside its own (`site_static.py`, run by `make ship`'s `upload` step):
+beside its own (`site_static.py`, run by `make ship`'s `upload-files` and
+`upload-pages` steps):
 
 1. after the export, `site_static.py stage` lists the new build's own files
    under `out/_next/static/` (into `out/.own-static.json`, which
@@ -879,11 +890,98 @@ beside its own (`site_static.py`, run by `make ship`'s `upload` step):
    `builds.json` keeps the real paths), records the build in
    `site-builds/builds.json` as staged, and copies into `out/` every retained
    build's files that `out/` lacks; a build's own files are never overwritten;
-2. `wrangler deploy` uploads `out/`;
+2. the two-step upload (below) puts `out/` in place;
 3. only after a successful upload, `site_static.py shipped` marks the build
    shipped, writing the release's `commit` and the time it went live
-   (`live_at`) into its entry, and deletes from the archive the builds no
-   longer retained and the files no retained build lists.
+   (`live_at`) into its entry, keeps the build's pages (every file of `out/`
+   outside `_next/static/` but `.own-static.json`) under
+   `site-builds/pages/<build id>/` and lists them in its entry (`pages`), and
+   deletes from the archive the builds no longer retained, the files no retained
+   build lists and the previous build's pages. The new pages are written before
+   the list names them and the old ones deleted after, so the list never names a
+   page the archive lacks. The pages of a build are 45 files, 5.0 MB (the export
+   of Wed 12-16: 26 HTML pages, 19 images and other files, the largest a 3.4 MB
+   image); only the last shipped build's are kept.
+
+**The two-step upload.** A new version of the site's Worker takes time to reach
+every one of Cloudflare's locations ("up to a few seconds", Cloudflare's
+[Version skew](https://developers.cloudflare.com/workers/versions-and-deployments/version-skew/)
+page; at least 12 s at one location on Wed 12-16), and meanwhile a request may
+be served by the previous version, which lacks the new build's files. Uploaded in
+one step, a page could come from the new version and its scripts from the
+previous one: they answer 404 and the page is broken (Wed 12-16 08:33 PT, 7 of
+the 15 scripts new in the build answered 404 at the site seconds after the
+upload). A 404 under `/_next/static/` is also sent with the year's immutable
+`Cache-Control` (below), so a browser keeps it, and the tab stays broken until
+the visitor forces a reload. So the upload is two versions:
+
+1. **Step one** (`upload-files`): `site_static.py step-one` writes
+   `frontend/out-step-one`: the live build's pages (the last build marked
+   shipped, from the archive's `pages/`) with every file under
+   `out/_next/static/`, that is the new build's files and every retained build's.
+   `wrangler deploy --assets frontend/out-step-one` uploads it.
+2. **`files-check`**: every file of the new build is asked at the site with HEAD
+   until each answers 200 with its type and keeping, for at most 180 s; past the
+   bound the ship stops with `ship: failed (files-check)` and the new pages are
+   never uploaded.
+3. **Step two** (`upload-pages`): `wrangler deploy --assets frontend/out`
+   uploads the new pages, then `shipped` runs and `frontend/out-step-one` is
+   deleted.
+
+Whichever version answers, the HTML it serves names only files that every
+version then in service has. During step one's roll-out the versions in service
+are the previous one (its pages name the live build's files, which step one
+has) and step one's (the same pages). During step two's they are step one's
+(the live build's pages, whose files the new version still carries) and the new
+one (its pages name the new build's files, which step one already has). The
+version before step one never serves the new pages.
+
+What `files-check` proves, and what it cannot: it proves that step one's
+version answers at the locations this machine's requests reach (with the
+mirror's machine, one location). It cannot prove that every location has it;
+Cloudflare says a fixed wait or one location proves nothing. If a location still
+served the version before step one when step two reached it, a visitor there
+could meet the old fault for the time of the roll-out. Nothing is added after
+the files answer: Cloudflare's documentation gives no figure to base a margin
+on, only "up to a few seconds".
+
+**The first ship after the archive began keeping pages.** The live build then
+has no `pages` in its entry. `step-one` says so in the ship log and reads the
+live build's pages from the site instead: each HTML page of the new export at
+its address (`index.html` at `/`, `team/[team].html` at `/team/%5Bteam%5D`), with
+retries; each must answer 200 and carry `statbotics-release` naming the live
+build's commit, so every script it names is one the live version has; a page
+the site answers 404 is new in this build and is left out (the live version
+lacks it too); any other answer stops the ship at `upload-files` with nothing
+uploaded. Cloudflare writes its Web Analytics beacon (a `<script>` from
+`static.cloudflareinsights.com`) into each page it serves, just before
+`</body>`; it is taken out, so the page is uploaded as exported. Files that are
+not HTML name no script and are taken from the new export. On Wed 12-16 the 26
+pages read this way (26 reads in 5 s) were byte for byte the live build's
+export. From that ship on, every shipped build's pages are in the archive.
+
+**What a 404 under `/_next/static/` tells a browser.** `_headers` applies by
+the request's path, whatever the answer, so a missing script answers 404 with
+`public, max-age=31536000, immutable` (read at the site, Wed 12-16 08:38 PT).
+That cannot be changed without a Worker script, which the tenet forbids: tried
+with the same `wrangler` (4.174.0) serving the same configuration locally,
+`not_found_handling = "none"` still sends the rule's `Cache-Control` with its
+empty 404, and `_redirects` refuses a 404 status (only 200 and redirects). So
+the two-step upload is the whole protection against a kept 404.
+
+**How much longer a ship is.** Estimated, not measured: the preview address is
+a custom domain of the same Worker, so no trial upload could be made there
+without changing the live site. The second `wrangler deploy` takes about 7 s
+(Wed 12-16: 5.2 s to upload, 1.9 s for the triggers); `step-one` reads 45 pages
+(5.0 MB) from the archive, or on the first ship 26 pages from the site (5 s);
+`shipped` writes those pages to each archive; `files-check` asks about 134
+files (about 2 s a round) until the new version answers where asked, at least
+12 s judging by Wed 12-16, at most 180 s. In all about 30 to 45 s on a ship of
+about 250 s to live, longer when the roll-out is slow, as the `files:` line
+shows.
+
+**Going back to an earlier release** is a ship of its code (§1): its export is
+a new build, uploaded in the same two steps.
 
 **Where the archive is.** `SITE_ARCHIVE` in [ship.env](ship.env) is read and
 written, `SITE_ARCHIVE_ALSO` written too (empty for none). An archive is

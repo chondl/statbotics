@@ -74,7 +74,8 @@ class MakeCase(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
-        for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "check_prepared", "probe", "sentry_setup"):
+        for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
+                     "probe", "sentry_setup"):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
@@ -122,7 +123,8 @@ class MakeCase(unittest.TestCase):
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
                 f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"CF_API={self.services.cf_api}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
-                "SHIP_CHECK_CMD=ship_check", "CHECK_PREPARED_CMD=check_prepared", "PRIVATE_PROBE=probe", *overrides]
+                "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
+                "PRIVATE_PROBE=probe", *overrides]
         p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
 
@@ -181,14 +183,27 @@ class Ship(MakeCase):
         tool = self.index("wrangler", "--version")
         roll = self.index("gcloud", "services", "update")
         stage = self.index("site_static", "stage")
-        upload = self.index("wrangler", "deploy")
+        step_one = self.index("site_static", "step-one")
         shipped = self.index("site_static", "shipped")
         check = self.index("site_static", "check", "--write-also")
         self.assertLess(check, min(build, export, tool))
         self.assertLess(max(build, export, tool), roll)
         self.assertLess(roll, stage)
-        self.assertLess(stage, upload)
-        self.assertLess(upload, shipped)
+        # The two-step upload: step one's version, the new build's files asked until served,
+        # then the new pages, and only then is the build marked shipped.
+        deploys = [i for i, c in enumerate(self.calls()) if c["cmd"] == "wrangler" and "deploy" in c["args"]]
+        self.assertEqual(len(deploys), 2)
+        first, second = (self.calls()[i]["args"] for i in deploys)
+        self.assertTrue(first[first.index("--assets") + 1].endswith("/frontend/out-step-one"), first)
+        self.assertTrue(second[second.index("--assets") + 1].endswith("/frontend/out"), second)
+        files = self.index("files_check")
+        self.assertLess(stage, step_one)
+        self.assertLess(step_one, deploys[0])
+        self.assertLess(deploys[0], files)
+        self.assertLess(files, deploys[1])
+        self.assertLess(deploys[1], shipped)
+        step_args = self.calls("site_static")[[c["args"][0] for c in self.calls("site_static")].index("step-one")]["args"]
+        self.assertIn("--site", step_args)
         self.assertRegex(out, r"ship: live in \d+ s")
         self.assertEqual(out.splitlines()[-1], "ship: ok")
         # The commit reaches the export, and the archive's shipped step, once read.
@@ -270,6 +285,26 @@ class Ship(MakeCase):
         self.assertEqual([c for c in self.calls("gcloud") if c["args"][:2] in (["builds", "submit"], ["run", "services"])
                           and "update" in c["args"]], [])
         self.assertFalse(self.calls("wrangler"))
+
+    def test_files_check_asks_the_new_build_s_files_at_the_site(self):
+        p = subprocess.run(["make", "-s", "-C", HERE, "--eval", "print-files-check: ; @echo $(FILES_CHECK_CMD)",
+                            "print-files-check", f"DEPLOY_DIR={self.checkout}"], capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("ship_check.py --site https://statbotics.popcornpenguins.com", p.stdout)
+        self.assertIn(f"--new-files {self.checkout}/frontend/out", p.stdout)
+
+    def test_new_files_not_served_stop_the_ship_before_the_new_pages_are_uploaded(self):
+        # The site then keeps the live build's pages (step one's version), all of whose
+        # scripts every version has; the build is not marked shipped.
+        self.answer("files_check", [], "FILES CHECK FAILED: 1 problem(s)\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (files-check)")
+        self.assertEqual(len([c for c in self.calls("wrangler") if "deploy" in c["args"]]), 1)
+        self.assertFalse([c for c in self.calls("site_static") if c["args"][0] == "shipped"])
+        self.assertNotIn("ship: live in", out)
+        self.assertFalse(self.calls("ship_check"))
 
     def test_the_second_part_runs_all_three_checks_and_fails_naming_the_failed_one(self):
         self.answer("ship_check", [], "miss: /team/254 answered 404\n", 1)

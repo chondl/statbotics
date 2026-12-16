@@ -1,5 +1,6 @@
 """Tests of the ship check's hosting checks (ship_check.hosting_problems), with a fake site."""
 import json
+import tempfile
 import unittest
 import urllib.parse
 import zlib
@@ -207,6 +208,99 @@ class CarriedRollout(unittest.TestCase):
                                        say=lambda s: None)
         self.assertEqual(problems, [f"/_next/static/new/_buildManifest.js of build(s) new: Cache-Control "
                                     f"{HTML_CC!r} (want {STATIC_CC!r})"])
+
+
+class HostingRollout(unittest.TestCase):
+    """The one script the hosting rule reads (the first the home page names) can be new in
+    the build just shipped (a framework or polyfills upgrade changes it): its 404 is asked
+    again within the same bound as the carried files'."""
+
+    def check(self, new, late_until=10.0):
+        clock = Clock()
+        fetch, asked = fake_site()
+
+        def rolling(url):
+            if url.endswith("main-abc.js") and clock.t < late_until:
+                asked.append(url)
+                return (404, {"cache-control": STATIC_CC}, "")
+            return fetch(url)
+        out = []
+        problems = sc.hosting_problems(rolling, SITE, new, 60.0, 5.0, clock, clock.sleep, say=out.append)
+        return problems, out, clock
+
+    def test_a_new_script_served_a_little_late_passes_saying_how_long(self):
+        problems, out, clock = self.check({"chunks/main-abc.js"})
+        self.assertEqual(problems, [])
+        self.assertEqual(out, ["hosting: /_next/static/chunks/main-abc.js, new in this build, answered 404 at first; "
+                               "asked again 2 times over 10 s: served"])
+
+    def test_a_script_not_new_in_this_build_fails_at_once(self):
+        problems, _, clock = self.check(set())
+        self.assertEqual(clock.waits, [])
+        self.assertEqual(problems, ["/_next/static/chunks/main-abc.js: status 404, Cache-Control "
+                                    f"{STATIC_CC!r} (want {STATIC_CC!r})"])
+
+    def test_a_new_script_still_missing_at_the_bound_fails(self):
+        problems, out, _ = self.check({"chunks/main-abc.js"}, late_until=1e9)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("status 404", problems[0])
+        self.assertIn("still 404", out[0])
+
+
+class NewFilesCheck(unittest.TestCase):
+    """`files-check`, between the upload's two steps: every file of the new build is asked
+    at the site until each answers 200 with its type and keeping, bounded; past the bound
+    the step fails, before the new pages are uploaded."""
+
+    def setUp(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        self.tmp = Path(holder.name)
+        (self.tmp / ".own-static.json").write_text(json.dumps(
+            {"build_id": "new", "files": ["new/_buildManifest.js", "chunks/[team]-1.js", "css/a.css"]}))
+
+    def run_check(self, late, late_until, bound=60.0):
+        clock = Clock()
+        types = {"js": "text/javascript", "css": "text/css"}
+
+        def read(url, method="GET", headers=None):
+            path = urllib.parse.unquote(url[len(f"{SITE}/_next/static/"):])
+            if path in late and clock.t < late_until:
+                return NOT_FOUND
+            return (200, {"cache-control": STATIC_CC, "content-type": types[path.rsplit('.', 1)[1]]}, b"")
+        out = []
+        problems = sc.new_files_problems(read, SITE, str(self.tmp), bound, 5.0, clock, clock.sleep, say=out.append)
+        return problems, out, clock
+
+    def test_files_served_at_once_pass_with_no_wait(self):
+        problems, out, clock = self.run_check(set(), 0)
+        self.assertEqual((problems, clock.waits), ([], []))
+        self.assertEqual(out, ["files: 3 files of build new answer 200 with their type and a year's immutable "
+                               "keeping where asked, after 0 s"])
+
+    def test_files_served_late_pass_saying_how_many_and_how_long(self):
+        problems, out, _ = self.run_check({"chunks/[team]-1.js", "css/a.css"}, 22.0)
+        self.assertEqual(problems, [])
+        self.assertEqual(out, ["files: 3 files of build new answer 200 with their type and a year's immutable "
+                               "keeping where asked, after 25 s; 2 answered 404 at first (the new version not yet "
+                               "in place where asked) and were asked again 5 times"])
+
+    def test_a_file_still_missing_at_the_bound_fails(self):
+        problems, out, clock = self.run_check({"css/a.css"}, 1e9, bound=30.0)
+        self.assertEqual(sum(clock.waits), 30.0)
+        self.assertEqual(problems, ["/_next/static/css/a.css of build new answers 404, still after 30 s of asking "
+                                    "again (bound 30 s)"])
+        self.assertEqual(out, ["files: 1 of 3 files of build new still answers 404 after 30 s of asking again "
+                               "(bound 30 s)"])
+
+    def test_the_outcome_names_that_the_new_pages_were_not_uploaded(self):
+        err = []
+        with mock.patch.object(sc, "run_new_files", return_value=["x answers 404"]), \
+                mock.patch.object(sc.sys, "exit", side_effect=lambda m=0: err.append(m) or (_ for _ in ()).throw(SystemExit(m))):
+            with self.assertRaises(SystemExit):
+                sc.main(["--site", SITE, "--api-host", API_HOST, "--new-files", str(self.tmp)])
+        self.assertEqual(err, ["\nFILES CHECK FAILED: 1 problem(s); the new pages were not uploaded, so the site "
+                               "keeps the live build's pages:\n  x answers 404"])
 
 
 DATA = "https://data.test"

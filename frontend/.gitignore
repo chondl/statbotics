@@ -11,6 +11,8 @@
 # next.js
 /.next/
 /out/
+# the two-step upload's first version (docs/superpowers/rig/deploy/DEPLOY.md §10)
+/out-step-one/
 
 # production
 /build
