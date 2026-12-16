@@ -180,6 +180,24 @@ Never add a `/v3/site` route for a page to read.
   country or, in the USA and Canada, no state. The server's filtered Upcoming
   answer reads the seasons of `noteworthy.upcoming_seasons()`, the same as the
   Upcoming files' writer.
+- **The Events order files of every season but the current one**
+  (`src/site/events_order_publish.py`): `team_to_events/{year}` (2002 to the
+  previous season; each team's events, offseason ones included, in the current
+  season's `team_to_events` shape `{teams}`) and `event_places/{year}` (2012 to the
+  previous season; `{places: {event key: [lat, lng]}}` from the location table
+  through `site.event.coordinates`, an event the table does not place left out).
+  Fixed-name files like the record files (`put_fixed`, skipped when unchanged),
+  outside the index and the year epochs, written at every publish of their
+  season: each trailing cycle and each recompute of a past season
+  (`publish_events_order` in `src/data/main.py`, beside `publish_records`). While
+  the season is live each carries `unsettled`, the windows of every event of the
+  season (rosters change at offseason events too); otherwise none. Teams and
+  event keys are sorted, so a publish and the fill make the same bytes. A season
+  from 2012 without its location table is `render-failed` for its places file.
+  The current season keeps its own: `team_to_events` through the index and
+  `lat`/`lng` on its events file. Past seasons' files are written from the
+  stored Parquet (year, events, team events) by `make fill-events-order`
+  (`fill_season`, `fill_seasons`).
 - **The four Upcoming files** (`upcoming_matches.limit=20.metric={predicted_time,
   max_epa,sum_epa,diff_epa}`) hold both live seasons' upcoming matches while the
   trailing season is live, ranked together, whichever season's publish wrote
@@ -577,6 +595,16 @@ nobody reviews. It does not ship: the new table reaches the site at the next
 `make ship`. Only a failed run needs a person. The running mirror
 only reads the tables (`src/data/locations.py`); there is no table, so no
 half, before 2026.
+The seasons 2012 to 2025 (2021 had none) have tables too, for the Events order
+files' `event_places/{year}`: event coordinates alone, no team and no half
+(the script asks neither FIRST's California team search nor TBA's California
+district list for a season before 2026, and its evidence holds the events'
+answers alone). They were made once, on Wed 2026-12-16, and are not remade:
+`--live` and the weekly workflow cover the current season and the one before
+it; the remake test still checks every committed table. There is no table
+before 2012 (`FIRST_PLACES_YEAR`): FIRST's event search places events from
+2012. Many offseason events of 2013 and 2014 have only a state name for their
+city at TBA and stay without coordinates.
 
 - `ca_half` is set on `TeamYear` (California district team-years only) and
   `Event` right after the TBA step, so `agg.py` ranks the halves
