@@ -185,6 +185,22 @@ def test_a_write_r2_refuses_for_the_same_key_is_written_again_after_a_wait(monke
     monkeypatch.setattr(site_store, "_r2", None)
 
 
+def test_a_write_r2_refuses_counts_as_a_store_retry_in_the_run(monkeypatch):
+    """botocore does not retry a 429, so its own count (`RetryAttempts`) never sees these:
+    each write made again is counted as an R2 retry, toward the note `store-retrying`."""
+    from src.failures import figures
+
+    stub = RefusingS3(refusals=2)
+    _r2_mirror(monkeypatch, stub)
+    run = figures.open_store_figures()
+    try:
+        site_store.mirror_put("v2/event/2026ncpem.096ca7ddd342", b"z", site_store.IMMUTABLE_CACHE)
+    finally:
+        figures.close_store_figures(run)
+    assert run.as_attributes()["r2_retries"] == 2
+    monkeypatch.setattr(site_store, "_r2", None)
+
+
 def test_a_write_refused_at_every_try_fails(monkeypatch):
     stub = RefusingS3(refusals=site_store.SAME_KEY_TRIES)
     _r2_mirror(monkeypatch, stub)

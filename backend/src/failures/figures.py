@@ -179,6 +179,15 @@ def store_call(store: str, seconds: float, retries: int) -> None:
                 f.slowest[store] = seconds
 
 
+def store_retried(store: str) -> None:
+    """A call the caller makes again itself, which its client did not retry (R2's 429
+    to a second write of a key within a second: ``R2Mirror.put``), added to every open
+    run's retries, so the note ``store-retrying`` counts it with the client's own."""
+    with _open_lock:
+        for f in _open:
+            f.retries[store] += 1
+
+
 def _gcs_answer(response, *args, **kwargs):
     """A requests response hook on Google's storage client's session."""
     status = response.status_code

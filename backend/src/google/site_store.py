@@ -236,6 +236,9 @@ class R2Mirror:
                 # A refused write was not applied: writing it again is safe, a
                 # conditional one included (its condition is judged again).
                 print(f"R2 WRITE REFUSED for {key} (429, one write a second to a key); try {attempt + 2}")
+                from src.failures import figures
+
+                figures.store_retried("r2")
                 time.sleep(SAME_KEY_WAIT_S)
 
     def get_tagged(self, key: str) -> Optional[Tuple[bytes, str]]:
