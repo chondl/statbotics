@@ -1,39 +1,16 @@
-# No fallbacks: what is still open
+# No fallbacks: what is still open, and two rules to keep at hand
 
-This page is the list of what is still open after the build of the
+This page lists what is still open after the build of the
 [no-fallbacks design](../../specs/2026-12-11-no-fallbacks-design.md) and the owner's feedback
-of Tue 12-15. What was done in answer to that feedback, deploy by deploy and request by
-request, is in [the feedback report](feedback-report.md); the steps taken, with their commands
-and result lines, are in the [build record](build-record.md). All times are Pacific.
+of Tue 12-15, and keeps two rules shipped that day that a reader of the open items needs: the
+match order rule and what the API latency lines measure. What was done, deploy by deploy and
+request by request, and the decisions that wait for the owner, are in
+[the feedback report](feedback-report.md); the steps taken, with their commands and result
+lines, are in the [build record](build-record.md). All times are Pacific.
 
-## What is live
-
-Eight deploys went out on Tue 12-15. Production runs the follow-up.
-
-| Deploy | Pull request | Release | Started | How its ship ended |
-|---|---|---|---|---|
-| First (seeing) | 99 | `ae5987b6cd3a` | Tue 12-15 02:20 PT | `ship: ok` |
-| Second (failing) | 100 | `cd1e48e790af` | Tue 12-15 03:56 PT | `ship: ok` |
-| Icon-sheet fix | 101 | `d7201830387f` | Tue 12-15 04:28 PT | `ship: ok` |
-| Feedback release 1 | 103 | `d456985222f8` | Tue 12-15 10:25 PT | `ship: ok` |
-| Remaining features 1 (the other session) | 98 | `016b96240799` | Tue 12-15 12:46 PT | `ship: failed (failure-check)`: the R2 write collision below |
-| Feedback release 2 | 104 | `cbbd5dff48c3` | Tue 12-15 17:50 PT | `ship: failed (check-prepared)`: one read timed out; the check passed alone at 18:25 PT |
-| Remaining features 2 (the other session) | 105 | `6a003686b990` | Tue 12-15 18:34 PT | `ship: failed (check-prepared)`: one expected miss, cleared by its republish |
-| The follow-up | 106 | `390d328c5146` | Tue 12-15 19:22 PT | `ship: failed (ship-check)`: the home page read before the new build was served |
-
-Why each failed ship was nevertheless healthy is in
+Production runs the follow-up (release `390d328c5146`, Tue 12-15 19:22 PT); every deploy of
+Tue 12-15 and how its ship ended is in
 [the feedback report](feedback-report.md#what-is-live-and-whether-it-is-healthy).
-
-### Season statistics after the republish
-
-Since feedback release 1 a season's figures count season events and season teams only. 2026
-and 2025 were republished on Tue 12-15 (11:07 and 11:18 PT); no team's EPA changed:
-
-| Figure | 2026 before | 2026 after | 2025 before | 2025 after |
-|---|---|---|---|---|
-| Prediction accuracy, matches | 79.14%, 24,319 | 79.80%, 18,164 | 77.78%, 23,768 | 78.39%, 17,846 |
-| Teams ranked | 3,729 | 3,714 | 3,707 | 3,687 |
-| 90th-percentile EPA | 126.21 | 126.33 | 58.31 | 58.43 |
 
 ## Decisions that wait for the owner
 
@@ -49,15 +26,8 @@ report:
 4. [The pipeline's state files are publicly readable](feedback-report.md#the-pipelines-state-files-are-publicly-readable).
 5. [Four degradations still undecided](undecided-degradations.md).
 
-## Deferred by the owner to a later session
-
-Decided as deferred on Tue 12-15; each is an option of
-[the API latency report](../../research/2026-12-15-api-latency/api-latency.md#the-options).
-
-- **The pipeline in its own Cloud Run service**, so that nothing a run does can stop the API.
-- **API reads off the serving thread**, so a burst of requests is answered in parallel.
-- **Tables loaded before an instance takes requests**, so no request waits for a new instance
-  or for a publish's copy.
+Three server changes are not open but deferred by the owner to a later session:
+[Deferred by the owner](feedback-report.md#deferred-by-the-owner).
 
 ## Faults found that are not fixed
 
@@ -78,10 +48,15 @@ Decided as deferred on Tue 12-15; each is an option of
 - **The proxy Worker's lines crowd the recent-logs view.** Its export sends one line per
   proxied API request, enough to push every other line out of the 100 that
   `make sentry-recent-logs` shows.
+- **The proxy Worker's export could use most of Sentry's log allowance in event season.** It
+  uses 8% to 17% of the month's 5 GB in December and would reach 40% to 85% at five times
+  December's traffic ([the logging page](logging-today.md)); the log volume used has not been
+  read. Before the season the export is the stream to cut back.
 - **Four improvements to the store wait** from [its review](follow-up-review.md): one wait per
   page load rather than one per read; a report that says how the read ended and who asked; the
   idle prefetch not downloading every file when the store is silent; the bound written into
-  the design document.
+  the design document. One cost stays under all four: when the network also fails, the visitor
+  sees the status line, not the stored copy.
 - **The Records boards order tied matches among completed matches only**, which can differ from
   the season's order during an event (minor; left by its review).
 - **A large publish can collide with its own retry.** On Tue 12-15 12:59 PT a full update of
@@ -124,7 +99,8 @@ frame, an event out of its schedule's order, or a team's matches at an event rat
 matches at an event that comes after it (a division before Einstein); each event some of whose
 times the order did not keep is the note `health-check-noted`, with the log line
 `MATCH ORDER <event> times_not_kept=<n>`. It passes on every season from 2002 to 2026 as
-stored.
+stored. Under the rule some team's match order changes at 39 events; a team's page lists its
+matches by clock time, so at those events a visitor sees an order other than the rated one.
 
 ## What the API latency lines measure
 
