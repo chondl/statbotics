@@ -350,7 +350,23 @@ def test_partial_and_full_cycles_order_2026_alike(monkeypatch, fake, trailing_op
     new_teams, objs = data_tba.process_year(2026, teams, create_objs(2026), partial=False, cache=False)
     teams.extend(new_teams)
     full = mo.season_keys(objs)
+    full_events = _each_event_s_order(objs)
     assert check(objs, 2026).count == 0
     _, objs = data_tba.process_year(2026, teams, objs, partial=True, cache=False)
     assert mo.season_keys(objs) == full
+    assert _each_event_s_order(objs) == full_events
     assert check(objs, 2026).count == 0
+
+
+def _each_event_s_order(objs):
+    """Each event's matches as ``in_event_order`` gives them to the playoff
+    readers (``playoffs.fielded_teams``, ``apply_to_team_events``), checked
+    to be the season's order restricted to the event."""
+    season = mo.season_order(objs)
+    out = {}
+    for key, ev in objs[2].items():
+        ms = [m for m in objs[4].values() if m.event == key]
+        order = [m.key for m in mo.in_event_order(ms, ev)]
+        assert order == [m.key for m in season if m.event == key], key
+        out[key] = order
+    return out

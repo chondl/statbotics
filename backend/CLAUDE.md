@@ -936,7 +936,9 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   (`tests/test_match_time_unchanged.py`). By the owner's rule a question of
   sequence uses the order and a question of clock time uses `Match.time`.
   Sequence readers use the order (`season_order`, `in_event_order`,
-  `placement`): the EPA replay, `agg.py` (pre-playoff EPA, a team year's
+  `placement`; `in_event_order` takes the event as a required argument, so
+  its frame and bracket rule are the season order's, and a test checks it
+  against the season's order after a full and a partial cycle): the EPA replay, `agg.py` (pre-playoff EPA, a team year's
   `team_matches`), `playoffs.py` (latest robots fielded, a substitute's
   alliance), the checks, and the Records boards (`records_teams.
   season_team_records`: a team's runs of wins and a run's `start`, so a

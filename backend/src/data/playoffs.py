@@ -477,12 +477,16 @@ def finals_decided(matches: List[Match], t2a: Dict[int, int]) -> bool:
 
 
 def fielded_teams(
-    alliance: Dict[str, Any], number: int, matches: List[Match], t2a: Dict[int, int]
+    alliance: Dict[str, Any],
+    number: int,
+    event: Event,
+    matches: List[Match],
+    t2a: Dict[int, int],
 ) -> List[int]:
     """The three robots an alliance is predicted to field: those of its
-    latest played playoff match, else captain, pick 1 and pick 2 (the backup
-    robot in place of the one it replaced)."""
-    for m in reversed(in_event_order(matches)):  # latest played first
+    latest played playoff match in the season's order, else captain, pick 1
+    and pick 2 (the backup robot in place of the one it replaced)."""
+    for m in reversed(in_event_order(matches, event)):  # latest played first
         if not m.elim or m.status != MatchStatus.COMPLETED:
             continue
         for teams in (m.get_red(), m.get_blue()):
@@ -528,7 +532,7 @@ def event_predictions(
         return None, None
 
     teams = {
-        i + 1: fielded_teams(a, i + 1, matches, t2a) for i, a in enumerate(alliances)
+        i + 1: fielded_teams(a, i + 1, event, matches, t2a) for i, a in enumerate(alliances)
     }
     preds: Dict[Tuple[int, int], Tuple[float, float, float]] = {}
 

@@ -236,10 +236,13 @@ def season_order(objs: Any) -> List[Match]:
     return sorted(objs[4].values(), key=lambda m: keys[m.key])
 
 
-def in_event_order(matches: Iterable[Match], event: Optional[Event] = None) -> List[Match]:
+def in_event_order(matches: Iterable[Match], event: Optional[Event]) -> List[Match]:
     """One event's matches in the order they were played (``event_sequence``),
     for readers that ask about sequence: which match came last, which side a
-    robot first played on."""
+    robot first played on. ``event`` is required (``None`` only for an event
+    the season does not list), so every reader orders an event as the
+    season's order does: its frame and, in the 8-alliance double elimination
+    bracket, its sets in set order."""
     ms = list(matches)
     if not ms:
         return ms
