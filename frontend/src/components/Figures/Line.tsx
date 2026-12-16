@@ -4,6 +4,7 @@ import React from "react";
 
 import dynamic from "next/dynamic";
 
+import { PartLoading } from "../../pagesContent/shared/tabLoading";
 import { round } from "../../utils";
 import { LineData } from "./shared";
 
@@ -12,6 +13,7 @@ import { LineData } from "./shared";
 // code (next/link) fetches none either.
 const ResponsiveLine = dynamic(() => import("@nivo/line").then((m) => m.ResponsiveLine), {
   ssr: false,
+  loading: PartLoading,
 });
 
 const LineChart = ({
