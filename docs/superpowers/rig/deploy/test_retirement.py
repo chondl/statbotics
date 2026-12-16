@@ -197,6 +197,14 @@ if m:
 answer(400, errors=[{"message": "fake curl: unsupported " + method + " " + path}])
 '''
 
+# Stands for proxy_logs.py (tested against its own fake in test_proxy_logs.py): notes the call.
+FAKE_PROXY_LOGS = r'''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps({"cmd": "proxy_logs", "args": sys.argv[1:]}) + "\n")
+print("proxy-logs: ok")
+'''
+
 
 class FakeCommands(unittest.TestCase):
     """A temporary folder with the fake commands first on PATH, a state file and a call log."""
@@ -206,7 +214,7 @@ class FakeCommands(unittest.TestCase):
         root = Path(self.dir.name)
         self.bin = root / "bin"
         self.bin.mkdir()
-        for name, text in (("gcloud", FAKE_GCLOUD), ("curl", FAKE_CURL)):
+        for name, text in (("gcloud", FAKE_GCLOUD), ("curl", FAKE_CURL), ("proxy_logs.py", FAKE_PROXY_LOGS)):
             path = self.bin / name
             path.write_text(text.replace("/usr/bin/env python3", sys.executable, 1))
             path.chmod(0o755)
@@ -354,7 +362,8 @@ def cloudflare():
 
 class DeployStepsTest(FakeCommands):
     def deploy(self, step):
-        return self.run_cmd(["bash", str(DEPLOY_SH), step], extra_env=CF_ENV)
+        return self.run_cmd(["bash", str(DEPLOY_SH), step],
+                            extra_env=CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py")})
 
     def mutations(self):
         return [c for c in self.calls("curl") if c["method"] != "GET"]
@@ -404,11 +413,26 @@ class DeployStepsTest(FakeCommands):
         self.assertNotIn("statbotics.popcornpenguins.com\":", script.replace("api-statbotics.popcornpenguins.com\":", ""))
         self.assertNotIn(WEB_HOST, script)
         self.assertNotIn("statbotics-web-pp", " ".join(" ".join(c["args"]) for c in self.calls("gcloud")))
+        # An upload of the script resets the Worker's observability setting (seen Wed 12-16 on
+        # a temporary Worker), so the step sets the log export again, after the upload.
+        order = [c["cmd"] for c in map(json.loads, self.log.read_text().splitlines())
+                 if c["cmd"] == "proxy_logs" or (c["cmd"] == "curl" and c["method"] == "PUT")]
+        self.assertEqual(order, ["curl", "proxy_logs"])
 
+        self.log.write_text("")
         state = {"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}}
         state["cloudflare"]["refuse"] = {"method": "PUT", "path": r"/workers/scripts/statbotics-proxy$"}
         self.write_state(state)
         res = self.deploy("proxy")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertNotIn("OK: proxy", res.stdout)
+        self.assertEqual(self.calls("proxy_logs"), [])
+
+    def test_proxy_fails_when_the_log_export_cannot_be_set_again(self):
+        self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}})
+        failing = self.bin / "proxy_logs_failing.py"
+        failing.write_text(f"#!{sys.executable}\nimport sys\nsys.exit('proxy-logs: failed')\n")
+        res = self.run_cmd(["bash", str(DEPLOY_SH), "proxy"], extra_env=CF_ENV | {"PROXY_LOGS": str(failing)})
         self.assertNotEqual(res.returncode, 0)
         self.assertNotIn("OK: proxy", res.stdout)
 

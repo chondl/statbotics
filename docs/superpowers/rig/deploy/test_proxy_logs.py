@@ -62,6 +62,15 @@ class FakeCloudflare:
         "?event=2025nyli2&limit=100' (read from Sentry Tue 12-15 07:36 PT)",
         "with the export on, Cloudflare sends one log line 'Hello from Cloudflare 👋"
         " (statbotics-sentry-logs)' to the destination, and Sentry's server project accepts it",
+        "with invocation_logs true the export sends one line per request: 24,042 lines and"
+        " 36.5 MB reached Sentry from Tue 12-15 07:31 to Tue 12-15 23:50 PT",
+        # A temporary Worker `statbotics-logtest` on Wed 12-16 07:52 PT (deleted after).
+        "with invocation_logs false and both head_sampling_rate 1, a request that throws exports"
+        " one line, severity error, message the exception's, with the Worker's resource"
+        " attributes and no request header, address or place (about 800 bytes); a request that"
+        " answers exports nothing",
+        "a PUT of the Worker's script (deploy.sh put_proxy_script) resets observability to null,"
+        " after which nothing is exported",
     ]
     BELIEVED = [
         # Cloudflare's documentation; not yet called this way.
@@ -167,7 +176,9 @@ class ProxyLogsTests(unittest.TestCase):
         obs = body["observability"]
         self.assertTrue(obs["enabled"])
         self.assertEqual(obs["logs"]["destinations"], [pl.DESTINATION])
-        self.assertTrue(obs["logs"]["enabled"] and obs["logs"]["invocation_logs"])
+        # Exceptions only (F13.8): no line per request.
+        self.assertTrue(obs["logs"]["enabled"])
+        self.assertIs(obs["logs"]["invocation_logs"], False)
         for key in ("logpush", "tags", "tail_consumers"):
             self.assertEqual(self.fake.settings[key], before[key])
         self.assertEqual(out.splitlines()[-1], "proxy-logs: ok")
@@ -192,16 +203,35 @@ class ProxyLogsTests(unittest.TestCase):
         self.assertIn(f"destination {pl.DESTINATION}: found", out)
         self.assertIn("statbotics-proxy log export: found", out)
 
-    def test_other_observability_settings_are_kept(self):
+    def test_every_exception_is_exported_and_other_observability_settings_are_kept(self):
+        # Sampling picks requests, so a rate under 1 would drop exceptions.
         self.fake.settings["observability"] = {"enabled": True, "head_sampling_rate": 0.5,
-                                               "logs": {"enabled": False, "invocation_logs": False,
+                                               "traces": {"enabled": True, "head_sampling_rate": 0.1},
+                                               "logs": {"enabled": False, "invocation_logs": True,
                                                         "head_sampling_rate": 0.25}}
         code, out = self.run_cmd()
         self.assertEqual(code, 0, out)
         obs = self.fake.settings["observability"]
-        self.assertEqual(obs["head_sampling_rate"], 0.5)
-        self.assertEqual(obs["logs"]["head_sampling_rate"], 0.25)
+        self.assertEqual(obs["head_sampling_rate"], 1)
+        self.assertEqual(obs["logs"]["head_sampling_rate"], 1)
         self.assertTrue(obs["logs"]["enabled"])
+        self.assertIs(obs["logs"]["invocation_logs"], False)
+        self.assertEqual(obs["traces"], {"enabled": True, "head_sampling_rate": 0.1})
+
+    def test_the_live_setting_of_tue_12_15_is_changed_to_exceptions_only(self):
+        self.fake.settings["observability"] = {
+            "enabled": True, "head_sampling_rate": 1, "redact_query_string": False,
+            "logs": {"enabled": True, "destinations": [pl.DESTINATION], "head_sampling_rate": 1,
+                     "persist": True, "invocation_logs": True},
+            "traces": {"enabled": False, "persist": True, "head_sampling_rate": 1}}
+        self.fake.destinations = [{"slug": pl.DESTINATION, "name": pl.DESTINATION, "enabled": True,
+                                   "configuration": {"url": pl.sentry_log_address(DSN)[0]}}]
+        code, out = self.run_cmd()
+        self.assertEqual(code, 0, out)
+        self.assertIn("statbotics-proxy log export: changed", out)
+        [(_, _, body)] = [c for c in self.fake.writes()]
+        self.assertIs(body["observability"]["logs"]["invocation_logs"], False)
+        self.assertEqual(body["observability"]["logs"]["destinations"], [pl.DESTINATION])
 
     def test_a_refusal_is_named_and_nothing_is_written(self):
         self.fake = FakeCloudflare(destinations_allowed=False)  # as the calibration saw it
@@ -244,12 +274,12 @@ class ProxyLogsTests(unittest.TestCase):
         self.assertEqual(e.exception.code, 1)
 
     def test_the_live_setting_is_found_and_its_query_string_setting_left_as_it_is(self):
-        # The live setting after the first run, as Cloudflare answered it. Query strings
-        # reach Sentry (F13.3: the mirror's addresses carry no personal data and no secret).
+        # The setting as this script leaves it, as Cloudflare answers it. The query string
+        # setting is not this script's to change (F13.3 allows query strings in Sentry).
         live = {
             "enabled": True, "head_sampling_rate": 1, "redact_query_string": False,
             "logs": {"enabled": True, "destinations": [pl.DESTINATION], "head_sampling_rate": 1,
-                     "persist": True, "invocation_logs": True},
+                     "persist": True, "invocation_logs": False},
             "traces": {"enabled": False, "persist": True, "head_sampling_rate": 1}}
         for redact in (False, True):
             with self.subTest(redact_query_string=redact):

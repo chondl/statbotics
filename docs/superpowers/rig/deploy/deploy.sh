@@ -57,7 +57,7 @@
 # Usage:
 #   Edit the CONFIG block (or export the vars), then:
 #     ./deploy.sh apis         # enable APIs
-#     ./deploy.sh bucket       # create public GCS bucket + CORS
+#     ./deploy.sh bucket       # create the private GCS bucket (public access prevention) + CORS
 #     ./deploy.sh secrets      # create Secret Manager entries + IAM
 #     ./deploy.sh images       # build the backend image
 #     ./deploy.sh backend      # deploy backend Cloud Run service
@@ -121,6 +121,8 @@ CF_ZONE_NAME="${CF_ZONE_NAME:-popcornpenguins.com}"
 LEGACY_CF_ZONE_NAME="${LEGACY_CF_ZONE_NAME:-iterativerefinement.com}"
 WORKER_NAME="${WORKER_NAME:-statbotics-proxy}"
 BLOB_WORKER_NAME="${BLOB_WORKER_NAME:-statbotics-blob-proxy}"
+# Sets the proxy Worker's log export (make proxy-logs-export), after each upload.
+PROXY_LOGS="${PROXY_LOGS:-$REPO_DIR/docs/superpowers/rig/deploy/proxy_logs.py}"
 
 # The R2 bucket of the site's prepared files (backend/src/google/site_store.py).
 # The account id and bucket name are plain settings; the S3 key pair comes
@@ -244,11 +246,26 @@ step_apis() {
     cloudscheduler.googleapis.com storage.googleapis.com compute.googleapis.com
 }
 
+# The pipeline's bucket is private: no page or client reads it (pages read R2),
+# the server and its jobs read it as the service account they run as (step:
+# secrets), the rig as the operator. Public access prevention is enforced, so no
+# allUsers or allAuthenticatedUsers binding can take effect; one left from when
+# pages read the bucket directly is removed.
 step_bucket() {
   gc storage buckets create "gs://$BUCKET_NAME" \
-    --location="$REGION" --uniform-bucket-level-access 2>/dev/null || true
-  gc storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
-    --member=allUsers --role=roles/storage.objectViewer
+    --location="$REGION" --uniform-bucket-level-access --public-access-prevention 2>/dev/null || true
+  gc storage buckets update "gs://$BUCKET_NAME" --public-access-prevention
+  local member policy
+  policy="$(gc storage buckets get-iam-policy "gs://$BUCKET_NAME" --format=json)"
+  for member in allUsers allAuthenticatedUsers; do
+    while read -r role; do
+      [ -n "$role" ] || continue
+      gc storage buckets remove-iam-policy-binding "gs://$BUCKET_NAME" --member="$member" --role="$role"
+    done <<< "$(python3 -c 'import json, sys
+for b in json.load(sys.stdin)["bindings"]:
+    if sys.argv[1] in b["members"]:
+        print(b["role"])' "$member" <<< "$policy")"
+  done
   # The legacy origin stays in CORS: tabs opened before the 301 cutover keep
   # fetching blobs with the old Origin until their next full page load.
   local cors; cors="$(mktemp)"
@@ -412,6 +429,9 @@ EOF
     return 1
   fi
   rm -f "$worker"
+  # An upload resets the Worker's observability setting to none (seen Wed
+  # 12-16), which would stop its exceptions reaching Sentry: set it again.
+  python3 "$PROXY_LOGS" || return 1
 }
 
 # The PRIMARY zone's edge config for the API: its proxied placeholder AAAA
@@ -430,7 +450,8 @@ step_dns_pp() {
 }
 
 # Decommissioning step 2: one checked upload of the proxy Worker's script,
-# its map naming only the API's address, and nothing else.
+# its map naming only the API's address, then its log export set again (the
+# upload resets it), and nothing else.
 step_proxy() {
   local token account host
   token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"

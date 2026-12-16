@@ -739,7 +739,7 @@ runs: ## The server's run lines of the last HOURS (default 24) per source: runs,
 api-latency: ## The API's latency of the last HOURS (default 24; DAYS=7 for a week; HOURS wins when both are given) from Sentry: per family median, 90%, 99%, by run state; slowest requests; stalls; gaps
 	$(SENTRY_SETUP) api-latency $(if $(HOURS),--hours $(HOURS),$(if $(DAYS),--days $(DAYS),--hours 24))
 
-proxy-logs-export: ## Turn on the export of the API proxy Worker's logs to Sentry's server project, changing nothing else of the Worker
+proxy-logs-export: ## Export the API proxy Worker's exceptions, and no line per request, to Sentry's server project, changing nothing else of the Worker
 	python3 $(RIG_DIR)/proxy_logs.py
 
 sentry-test: ## Send one test error and one test log line from the server (a one-off job) and from the rig; read the log lines back

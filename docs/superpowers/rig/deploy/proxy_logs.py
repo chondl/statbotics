@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Turn on the export of the API's proxy Worker's logs to Sentry (F13.8; make proxy-logs-export).
+"""Export the API's proxy Worker's exceptions to Sentry (F13.8; make proxy-logs-export).
 
 An exception in the Worker `statbotics-proxy` reaches Sentry through Cloudflare's own export
-of Worker logs. This script
+of Worker logs; a request that does not throw sends nothing. This script
 
   * creates, or corrects, the log destination `statbotics-sentry-logs`: Sentry's log
     address of the server project, from `SENTRY_DSN_SERVER` in the rig settings file;
-  * turns on the Worker's logs with that destination, by changing only the Worker's
-    `observability` setting (its code, routes, bindings and other settings stay as they are).
-    Cloudflare adds defaults of its own to the setting (`redact_query_string` false among
-    them, which keeps query strings in the logs, as F13.3 wants); only the values this
-    script sets are compared.
+  * turns on the Worker's logs with that destination and its invocation logs (one line per
+    request) off, so that only exceptions and the code's own console lines (it has none) are
+    exported, by changing only the Worker's `observability` setting (its code, routes,
+    bindings and other settings stay as they are). Cloudflare adds defaults of its own to
+    the setting; only the values this script sets are compared.
+
+An upload of the Worker's script resets the setting, so `deploy.sh` runs this script after
+each upload.
 
 It prints `found`, `created` or `changed` per item and `proxy-logs: ok`, or exits 1 naming
 what Cloudflare refused. Run it again after a refusal: it only changes what still differs.
@@ -83,15 +86,17 @@ def read_dsn(path: str) -> str:
 
 
 def wanted_observability(current: dict | None) -> dict:
-    """The Worker's observability setting with its logs exported to DESTINATION, every
-    other value kept (`redact_query_string` among them: query strings reach Sentry, F13.3)."""
+    """The Worker's observability setting with its exceptions, and only those, exported to
+    DESTINATION: invocation logs (a line per request) off, and both sampling rates 1, since
+    sampling picks requests and a rate under 1 would drop exceptions. Every other value is
+    kept (`redact_query_string` and `traces` among them)."""
     obs = dict(current or {})
     obs["enabled"] = True
-    obs.setdefault("head_sampling_rate", 1)
+    obs["head_sampling_rate"] = 1
     logs = dict(obs["logs"] if obs.get("logs") else {})
     logs["enabled"] = True
-    logs["invocation_logs"] = True
-    logs.setdefault("head_sampling_rate", 1)
+    logs["invocation_logs"] = False
+    logs["head_sampling_rate"] = 1
     logs["destinations"] = sorted(set(logs["destinations"] if logs.get("destinations") else []) | {DESTINATION})
     obs["logs"] = logs
     return obs
