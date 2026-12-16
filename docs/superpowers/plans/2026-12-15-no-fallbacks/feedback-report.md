@@ -317,6 +317,7 @@ has the detail and the smaller ones.
 
 - **The prepared-files check has no retry and no pacing**, so one slow read fails a deploy, as
   in feedback release 2.
+- **Each deploy's new server instance stalls for 16 to 20 seconds on its first requests.** The latency lines show it after four deploys on Tue 12-15 (17:53, 19:56, 21:44 and 22:02 PT): the serving thread sits in a network read with no pipeline run open. At 22:02 PT the `/info` answer took 23.7 seconds with 15 requests waiting behind it, and about a dozen API requests took about 20 seconds each. The ship check reads `/info` with a 30-second limit and no retry, so it sometimes lands inside the stall and ends the deploy as failed with an error trace; that happened to the other session's deploy at 22:02 PT. Loading the tables before an instance takes requests, one of the server changes deferred to a later session, is what removes the stall; a bounded wait in the ship check would stop the false failure.
 - **The ship check can read the home page before the new build is served**, as in the
   follow-up.
 - **About 4% of public API requests answer an error in milliseconds**, on a few routes

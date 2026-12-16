@@ -38,6 +38,7 @@ Three server changes are not open but deferred by the owner to a later session:
   feedback release 2's ship. Cloudflare
   slowing repeated bursts (seven runs of about ten thousand requests in 15 minutes) is a guess,
   not verified.
+- **Each deploy's new server instance stalls for 16 to 20 seconds on its first requests.** The latency lines show it after four deploys on Tue 12-15 (17:53, 19:56, 21:44 and 22:02 PT): the serving thread sits in a network read with no pipeline run open. At 22:02 PT the `/info` answer took 23.7 seconds with 15 requests waiting behind it, and about a dozen API requests took about 20 seconds each. The ship check reads `/info` with a 30-second limit and no retry, so it sometimes lands inside the stall and ends the deploy as failed with an error trace; that happened to the other session's deploy at 22:02 PT. Loading the tables before an instance takes requests, one of the server changes deferred to a later session, is what removes the stall; a bounded wait in the ship check would stop the false failure.
 - **The ship check can read the home page before the new build is served.** It read the
   previous release's marker seconds after the follow-up's upload and failed a healthy deploy.
   It needs to wait, for a bounded time, for the new release.
