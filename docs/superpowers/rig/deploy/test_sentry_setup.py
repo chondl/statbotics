@@ -131,6 +131,12 @@ class FakeSentry:
         " issue answers 204 with no body",
         "statusDetails {'inRelease': VERSION} answers 400 {'code': 'release_not_found'} when the"
         " release has no event in the issue's project",
+        # The filters for missing script files and hydration errors, Wed 12-16 07:12 PT.
+        "a new project of either platform starts with options filters:chunk-load-error and"
+        " filters:react-hydration-errors true; they are not entries of filters/"
+        " (after-setup-project-*.json)",
+        "PUT projects/{org}/{slug}/ {'options': {NAME: false, ...}} answers 200 and changes only"
+        " the options named; the project's other options stay (after-filters-off-project-pages.json)",
     ]
     BELIEVED = [
         # From Sentry's documentation and its own tooling; not yet called for real.
@@ -197,7 +203,11 @@ class FakeSentry:
     def add_project(self, slug: str, platform: str) -> dict:
         pid = self.new_id()
         p = {"id": pid, "slug": slug, "name": slug, "platform": platform,
-             "scrubIPAddresses": False, "options": {"quotas:spike-protection-disabled": False}}
+             "scrubIPAddresses": False, "options": {"quotas:spike-protection-disabled": False,
+                                                    # As after-setup-project-*.json: both
+                                                    # start on, in either platform.
+                                                    "filters:chunk-load-error": True,
+                                                    "filters:react-hydration-errors": True}}
         self.projects[slug] = p
         self.keys[slug] = [{"id": "k" + pid, "name": "Default", "label": "Default", "isActive": True,
                             "dsn": {"public": f"https://{pid[-8:]}abc@o1.ingest.us.sentry.io/{pid}"}}]
@@ -298,7 +308,10 @@ class FakeSentry:
             if method == "GET":
                 return 200, self.projects[slug], "application/json"
             if method == "PUT":
-                self.projects[slug].update(body)
+                # Options named are merged into the project's others
+                # (after-filters-off-project-pages.json).
+                self.projects[slug]["options"].update(body.get("options", {}))
+                self.projects[slug].update({k: v for k, v in body.items() if k != "options"})
                 return 200, self.projects[slug], "application/json"
         m = r(f"projects/{o}/([^/]+)/keys/", path)
         if m and m.group(1) in self.projects:
@@ -571,6 +584,31 @@ class SetupTests(Base):
                      "uptime monitor: created", "alerts: created"):
             self.assertIn(item, out)
 
+    def test_setup_switches_the_missing_script_and_hydration_filters_off_in_the_pages_project(self):
+        self.fake.add_project("statbotics-pages", "javascript")
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        self.assertIn(("PUT", f"projects/{ORG}/statbotics-pages/",
+                       {"options": {"filters:chunk-load-error": False, "filters:react-hydration-errors": False}}),
+                      self.fake.calls)
+        opts = self.fake.projects["statbotics-pages"]["options"]
+        self.assertEqual((opts["filters:chunk-load-error"], opts["filters:react-hydration-errors"]), (False, False))
+        self.assertEqual(opts["quotas:spike-protection-disabled"], False)  # merged, not replaced
+        self.assertIn("filter chunk-load-error statbotics-pages: changed (off)", out)
+        self.assertIn("filter react-hydration-errors statbotics-pages: changed (off)", out)
+        # The server project's are left as Sentry made them: they match only JavaScript's errors.
+        self.assertTrue(self.fake.projects["statbotics-server"]["options"]["filters:chunk-load-error"])
+
+    def test_setup_catches_one_filter_switched_back_on(self):
+        complete(self.fake)
+        self.fake.projects["statbotics-pages"]["options"]["filters:react-hydration-errors"] = True
+        code, out = self.setup()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.writes(), [
+            ("PUT", f"projects/{ORG}/statbotics-pages/", {"options": {"filters:react-hydration-errors": False}})])
+        self.assertIn("filter chunk-load-error statbotics-pages: found (off)", out)
+        self.assertIn("filter react-hydration-errors statbotics-pages: changed (off)", out)
+
     def test_setup_spike_protection_is_switched_on_where_it_is_off(self):
         self.fake.add_project("statbotics-pages", "javascript")["options"]["quotas:spike-protection-disabled"] = True
         code, out = self.setup()
@@ -705,6 +743,10 @@ class SetupTests(Base):
         for slug, name in (("statbotics-pages", "pages"), ("statbotics-server", "server")):
             real = {f["id"]: f["active"] for f in seen(f"after-setup-filters-{name}")["body"]}
             self.assertEqual({f["id"]: f["active"] for f in self.fake.filters[slug]}, real, slug)
+        real_opts = seen("after-filters-off-project-pages")["body"]["options"]
+        fake_opts = self.fake.projects["statbotics-pages"]["options"]
+        self.assertEqual({k: fake_opts[k] for k in fake_opts if k in real_opts},
+                         {k: real_opts[k] for k in fake_opts if k in real_opts})
         real_detectors = sorted((d["type"], d["name"], d["projectId"] is None)
                                 for d in seen("after-setup-detectors")["body"])
         fake_detectors = sorted((d["type"], d["name"], d["projectId"] is None) for d in self.fake.detectors
