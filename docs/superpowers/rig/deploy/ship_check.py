@@ -12,7 +12,11 @@ browser (playwright-cli) and fails if
   * any file of any build the archive of carried build files lists (read through
     site_static.open_archive; only when --archive is given) answers other than 200, or
     with a Content-Type other than its kind's or a Cache-Control other than the year's
-    immutable one: a tab open on any retained build loads every file its build names, or
+    immutable one: a tab open on any retained build loads every file its build names (with
+    --commit, a 404 for a file only the build just shipped names is asked again every --poll
+    seconds for at most --release-wait seconds, since the new version of the site reaches
+    Cloudflare's locations one by one; the line `carried: N files new in build B answered 404
+    at first …` says how many and for how long), or
   * with --commit, the server's `/info` `RELEASE_COMMIT` or the home page's
     `statbotics-release` meta does not name the commit within its bound: each is read every
     --poll seconds until it names the commit, for at most --release-wait seconds each
@@ -34,6 +38,13 @@ never a traceback. A page is judged once its content is drawn (the page's
 request made just after drawing is judged too; that wait runs in the page and lasts at
 most --wait seconds (6). A page not drawn by then is waited for until it is, at most
 --page-wait seconds from its opening.
+
+With --new-files OUT_DIR it is `files-check`, the step between the two-step upload's
+versions, and does nothing else: every file of the new build (OUT_DIR/.own-static.json) is
+asked at the site in whole rounds --poll seconds apart until every file answers 200 with
+its type and keeping in --steady-rounds rounds in a row (3), for at most --release-wait
+seconds; past the bound it ends `FILES CHECK FAILED: …; the new pages were
+not uploaded …` (new_files_problems; DEPLOY.md section 10, "The two-step upload").
 
 It reports; it does not roll back. Usage:
 
@@ -77,6 +88,7 @@ READ_TIMEOUT_S = 45.0   # one read's wait for its answer (a new instance: 16-20 
 PAGE_WAIT_S = 20.0      # for a page's content to be drawn (the page's own bound is 10 s)
 SETTLE_S = 6.0          # at most, for a page to be drawn and quiet (the former fixed wait)
 QUIET_S = 1.0           # with no new request once drawn, so a request just after drawing is judged
+STEADY_ROUNDS = 3       # files-check: whole rounds in a row in which every new file answers 200
 TRIES = 3               # tries of every other read
 WAITS_S = (2.0, 5.0)
 
@@ -244,11 +256,33 @@ def as_bytes(read):
     return get
 
 
-def hosting_problems(fetch, site):
+def ask_again(ask, answers, late, bound_s, poll_s, clock, sleep, pool_map=map):
+    """Ask each path of `late` again (`ask(path)` answering (path, status, headers)) every
+    `poll_s` seconds while it answers 404, for at most `bound_s` seconds, updating `answers`
+    (path: (status, headers)). Returns (paths still answering 404, seconds taken, rounds)."""
+    waiting, start, rounds = list(late), clock(), 0
+    for _ in range(int(bound_s / poll_s) + 1 if late and poll_s > 0 else 0):
+        if not waiting or clock() - start + poll_s > bound_s:
+            break
+        sleep(poll_s)
+        rounds += 1
+        answers.update({p: (s, h) for p, s, h in pool_map(ask, waiting)})
+        waiting = [p for p in waiting if answers[p][0] == 404]
+    return waiting, clock() - start, rounds
+
+
+def times(n):
+    return f"{n} time{'' if n == 1 else 's'}"
+
+
+def hosting_problems(fetch, site, new=frozenset(), bound_s=RELEASE_WAIT_S, poll_s=POLL_S,
+                     clock=time.monotonic, sleep=time.sleep, say=print):
     """How the site's files are kept by browsers.
 
     Fails when a page's HTML is not sent exactly HTML_CACHE, or when a `/_next/static/` file
-    is not sent exactly STATIC_CACHE.
+    is not sent exactly STATIC_CACHE. The script read is the first the pages name; when it
+    is in `new` (paths under `_next/static/` new in the build just shipped) a 404 is asked
+    again as the carried files' are (carried_problems).
     """
     problems = []
     static = None
@@ -264,6 +298,17 @@ def hosting_problems(fetch, site):
         problems.append("the pages name no /_next/static/ script file")
     else:
         status, headers, _ = fetch(site + static)
+        rel = static[len("/_next/static/"):]
+        if status == 404 and rel in new:
+            answers = {rel: (status, headers)}
+
+            def ask(p):
+                s, h, _ = fetch(site + static)
+                return p, s, h
+            waiting, took, rounds = ask_again(ask, answers, [rel], bound_s, poll_s, clock, sleep)
+            status, headers = answers[rel]
+            say(f"hosting: {static}, new in this build, answered 404 at first; asked again {times(rounds)} over "
+                f"{took:.0f} s: " + ("still 404" if waiting else "served"))
         cc = headers.get("cache-control")
         if status != 200 or cc != STATIC_CACHE:
             problems.append(f"{static}: status {status}, Cache-Control {cc!r} (want {STATIC_CACHE!r})")
@@ -278,12 +323,136 @@ FILE_TYPES = {"js": "text/javascript", "css": "text/css", "woff2": "font/woff2",
 CARRIED_WORKERS = 8
 
 
-def carried_problems(read, site, builds, say=print, workers=CARRIED_WORKERS):
+def new_in_shipped(builds, commit):
+    """(build id, paths) of the files only the build marked with `commit` names: the files
+    the version before this ship's upload lacks. (None, empty) without a commit or such build."""
+    shipped = [b["build_id"] for b in builds if commit is not None and b.get("commit") == commit]
+    if not shipped:
+        return None, frozenset()
+    owners = {}
+    for b in builds:
+        for p in b["files"]:
+            owners.setdefault(p, []).append(b["build_id"])
+    return shipped[-1], frozenset(p for p, o in owners.items() if o == [shipped[-1]])
+
+
+def file_problems(where, path, status, headers):
+    """What is wrong with one build file's answer: its status, Content-Type or keeping."""
+    if status != 200:
+        return [f"{where} answers {status}"]
+    problems = []
+    ctype = (headers.get("content-type") or "").split(";")[0].strip()
+    want = FILE_TYPES.get(path.rsplit(".", 1)[-1])
+    if (want and ctype != want) or (not want and ctype == "text/html"):
+        problems.append(f"{where}: Content-Type {ctype!r} (want {want or 'not text/html'})")
+    cc = headers.get("cache-control")
+    if cc != STATIC_CACHE:
+        problems.append(f"{where}: Cache-Control {cc!r} (want {STATIC_CACHE!r})")
+    return problems
+
+
+def asked_files(read, site, paths, waitable, bound_s, poll_s, clock, sleep, workers, where):
+    """Ask each path under `/_next/static/` once with HEAD (several at once); a 404 for a
+    path in `waitable` is asked again (ask_again). Returns (late, seconds, problems): late is
+    {} when nothing was asked again, else {"paths", "waiting", "rounds"}."""
+    def ask(path):
+        status, headers, _ = read(f"{site}/_next/static/{urllib.parse.quote(path)}", "HEAD")
+        return path, status, headers
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        start = clock()
+        answers = {p: (s, h) for p, s, h in pool.map(ask, paths)}
+        first = sorted(p for p in waitable if p in answers and answers[p][0] == 404)
+        waiting, again, rounds = ask_again(ask, answers, first, bound_s, poll_s, clock, sleep, pool.map)
+        took = clock() - start
+    problems = []
+    for path in sorted(answers):
+        status, headers = answers[path]
+        found = file_problems(where(path), path, status, headers)
+        if status == 404 and path in first:
+            found = [f"{found[0]}, still after {again:.0f} s of asking again (bound {bound_s:g} s)"]
+        problems += found
+    late = {"paths": first, "waiting": waiting, "rounds": rounds, "took": again} if first else {}
+    return late, took, problems
+
+
+OWN_LIST = ".own-static.json"  # the new build's id and files, written into the export by site_static.py stage
+
+
+def new_files_problems(read, site, out_dir, bound_s=RELEASE_WAIT_S, poll_s=POLL_S, clock=time.monotonic,
+                       sleep=time.sleep, say=print, workers=CARRIED_WORKERS, rounds_needed=None):
+    """`files-check`, between the upload's two steps: every file of the new build (its
+    `.own-static.json` in the export) is asked at the site with HEAD, in whole rounds
+    `poll_s` seconds apart, until every file answers 200 in `rounds_needed` rounds in a row
+    (any other answer starts the count again), for at most `bound_s` seconds; the last
+    round is then judged as carried files are.
+
+    Why whole rounds: both versions answer at once during a roll-out (Wed 12-16 08:33 PT:
+    7 of 15 new scripts 404, 8 200, in one pass), so a file's first 200 proves only that one
+    request reached step one's version. A round in which all of them answer 200 is unlikely
+    while the previous version still answers a noticeable share of requests where asked,
+    and several in a row more so. It proves nothing about locations this machine's requests
+    do not reach; DEPLOY.md section 10, "The two-step upload"."""
+    needed = STEADY_ROUNDS if rounds_needed is None else rounds_needed
+    with open(os.path.join(out_dir, OWN_LIST)) as f:
+        own = json.load(f)
+    build_id, files = own["build_id"], sorted(own["files"])
+
+    def ask(path):
+        status, headers, _ = read(f"{site}/_next/static/{urllib.parse.quote(path)}", "HEAD")
+        return path, status, headers
+
+    start, answers, streak, best, rounds, ever = clock(), {}, 0, 0, 0, set()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        for _ in range(int(bound_s / poll_s) + 2 if poll_s > 0 else 1):
+            answers = {p: (s, h) for p, s, h in pool.map(ask, files)}
+            rounds += 1
+            bad = {p for p in files if answers[p][0] != 200}
+            ever |= bad
+            streak = 0 if bad else streak + 1
+            best = max(best, streak)
+            if streak >= needed or clock() - start + poll_s > bound_s:
+                break
+            sleep(poll_s)
+    took = clock() - start
+    where = f"of build {build_id}"
+    problems = []
+    for path in files:
+        status, headers = answers[path]
+        found = file_problems(f"/_next/static/{path} {where}", path, status, headers)
+        if status != 200:
+            found = [f"{found[0]} in the last round, after {took:.0f} s (bound {bound_s:g} s)"]
+        problems += found
+    if streak < needed:
+        say(f"files: build {build_id}'s files did not answer 200 in {needed} whole rounds in a row within "
+            f"{bound_s:g} s ({rounds} rounds, at most {best} in a row): the previous version still answers where "
+            "asked")
+        if not problems:
+            problems.append(f"build {build_id}: its files answered 200 in at most {best} whole rounds in a row, "
+                            f"not {needed}, within {bound_s:g} s")
+    elif not problems:
+        say(f"files: {len(files)} files {where} answered 200 with their type and a year's immutable keeping in "
+            f"{needed} whole rounds in a row, {poll_s:g} s apart, after {took:.0f} s ({rounds} rounds)"
+            + (f"; {len(ever)} answered 404 in an earlier round (the new version not yet in place where asked)"
+               if ever else ""))
+    return problems
+
+
+def carried_problems(read, site, builds, commit=None, bound_s=RELEASE_WAIT_S, poll_s=POLL_S,
+                     clock=time.monotonic, sleep=time.sleep, say=print, workers=CARRIED_WORKERS):
     """Every file of every build the archive lists (the retained builds, after `shipped`),
-    asked once with HEAD: each must answer 200 with its kind's Content-Type and STATIC_CACHE,
+    asked with HEAD: each must answer 200 with its kind's Content-Type and STATIC_CACHE,
     so a tab open on any retained build can still load every script, style, worker and font
     its build names. `read(url, method)` answers (status, headers, body) and may be called
-    from several threads (http_reads.Reader is)."""
+    from several threads (http_reads.Reader is).
+
+    The roll-out: a new version of the site's Worker takes time to reach every location,
+    and meanwhile a request may be served by the previous version, whose manifest lacks the
+    files new in the build just shipped (Cloudflare, "Version skew"). So with `commit`, a
+    404 for a file that only the build marked with that commit names is asked again every
+    `poll_s` seconds, for at most `bound_s` seconds, and the line `carried: N files new in
+    build B answered 404 at first …` says how many and for how long. Any other 404, and one
+    still answering at the bound, is a problem."""
     owners = {}
     for b in builds:
         for p in b["files"]:
@@ -291,26 +460,15 @@ def carried_problems(read, site, builds, say=print, workers=CARRIED_WORKERS):
     if not owners:
         say(f"carried: 0 files of {len(builds)} builds (the archive lists none)")
         return []
-
-    def ask(path):
-        status, headers, _ = read(f"{site}/_next/static/{urllib.parse.quote(path)}", "HEAD")
-        return path, status, headers
-
-    problems = []
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        answers = list(pool.map(ask, sorted(owners)))
-    for path, status, headers in answers:
-        where = f"/_next/static/{path} of build(s) {', '.join(owners[path])}"
-        if status != 200:
-            problems.append(f"{where} answers {status}")
-            continue
-        ctype = (headers.get("content-type") or "").split(";")[0].strip()
-        want = FILE_TYPES.get(path.rsplit(".", 1)[-1])
-        if (want and ctype != want) or (not want and ctype == "text/html"):
-            problems.append(f"{where}: Content-Type {ctype!r} (want {want or 'not text/html'})")
-        cc = headers.get("cache-control")
-        if cc != STATIC_CACHE:
-            problems.append(f"{where}: Cache-Control {cc!r} (want {STATIC_CACHE!r})")
+    shipped, new = new_in_shipped(builds, commit)
+    late, took, problems = asked_files(read, site, sorted(owners), new, bound_s, poll_s, clock, sleep, workers,
+                                       lambda p: f"/_next/static/{p} of build(s) {', '.join(owners[p])}")
+    if late:
+        waiting = late["waiting"]
+        say(f"carried: {len(late['paths'])} file{'s' if len(late['paths']) != 1 else ''} new in build {shipped} "
+            f"answered 404 at first (the new version not yet in place where asked); asked again "
+            f"{times(late['rounds'])} over {late['took']:.0f} s: "
+            + (f"{len(waiting)} still 404" if waiting else "all served"))
     if not problems:
         say(f"carried: {len(owners)} files of {len(builds)} builds answer 200 with their type and a "
             "year's immutable keeping")
@@ -434,11 +592,39 @@ def parse_args(argv=None):
                     help="seconds at most for /info, then the home page, to name the commit")
     ap.add_argument("--poll", type=float, default=POLL_S, help="seconds between two reads while waiting")
     ap.add_argument("--read-timeout", type=float, default=READ_TIMEOUT_S, help="seconds a read waits for its answer")
+    ap.add_argument("--new-files", metavar="OUT_DIR",
+                    help="only `files-check`: ask the new build's files (OUT_DIR/.own-static.json) until served")
+    ap.add_argument("--steady-rounds", type=int, default=STEADY_ROUNDS,
+                    help="files-check: whole rounds in a row in which every new file must answer 200")
     return ap.parse_args(argv)
+
+
+def run_new_files(a, clock=time.monotonic, sleep=time.sleep, transport=http_reads.urlopen_transport):
+    """`files-check`: the new build's files, asked until served (new_files_problems)."""
+    read = http_reads.Reader(tries=TRIES, waits=WAITS_S, timeout_s=a.read_timeout, transport=transport,
+                             clock=clock, sleep=sleep)
+    problems = new_files_problems(read, a.site, a.new_files, a.release_wait, a.poll, clock, sleep,
+                                  rounds_needed=a.steady_rounds)
+    print(read.summary("files-check reads"))
+    return problems
 
 
 def main(argv=None):
     a = parse_args(argv)
+    if a.new_files:
+        try:
+            problems = run_new_files(a)
+        except http_reads.NoAnswer as e:
+            sys.exit(f"\nFILES CHECK FAILED: could not finish: {e}; the new pages were not uploaded, so the site "
+                     "keeps the live build's pages")
+        except (ValueError, KeyError, OSError) as e:
+            sys.exit(f"\nFILES CHECK FAILED: could not finish ({type(e).__name__}: {e}); the new pages were not "
+                     "uploaded, so the site keeps the live build's pages")
+        if problems:
+            sys.exit(f"\nFILES CHECK FAILED: {len(problems)} problem(s); the new pages were not uploaded, so the site "
+                     "keeps the live build's pages:\n" + "\n".join("  " + p for p in problems))
+        print("files-check: ok")
+        return
     try:
         failures = run(a)
     except NotServed as e:
@@ -478,10 +664,11 @@ def run(a, clock=time.monotonic, sleep=time.sleep, transport=http_reads.urlopen_
     builds = read_builds(a.archive) if a.archive else []
     if not a.archive:
         print("note: no --archive, so no carried build file is checked")
-    for p in hosting_problems(as_text(read), a.site):
+    _, new = new_in_shipped(builds, a.commit)
+    for p in hosting_problems(as_text(read), a.site, new, a.release_wait, a.poll, clock, sleep):
         failures.append(p)
         print(f"FAIL  hosting  {p}")
-    for p in carried_problems(read, a.site, builds) if a.archive else []:
+    for p in carried_problems(read, a.site, builds, a.commit, a.release_wait, a.poll, clock, sleep) if a.archive else []:
         failures.append(p)
         print(f"FAIL  carried  {p}")
 

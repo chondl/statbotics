@@ -7,6 +7,7 @@ import re
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import site_static as ss
 
@@ -36,10 +37,18 @@ class DictArchive:
 
     where = "dict://archive"
 
-    def __init__(self, builds=(), files=None):
+    def __init__(self, builds=(), files=None, pages=None):
         self.builds = None if builds is None else list(builds)  # None: builds.json absent
         self.files = dict(files or {})
+        self.page_files = dict(pages or {})
         self.log = []
+        self.page_log = []
+
+    def pages(self):
+        """The archive's area of the last shipped build's pages, `{build id}/{path}`."""
+        area = DictArchive.__new__(DictArchive)
+        area.files, area.log, area.builds, area.page_files = self.page_files, self.page_log, self.builds, {}
+        return area
 
     def read_builds(self, missing_ok=False):
         if self.builds is None:
@@ -262,6 +271,263 @@ class StageAndShipped(unittest.TestCase):
         ss.check([DictArchive(builds=[]), DictArchive(builds=[build("B1", T0, T0, [])])])
         with self.assertRaises(SystemExit):
             ss.check([DictArchive(builds=[]), DictArchive(builds=None)])
+
+
+LIVE = "1ive" + "0" * 36
+SITE = "https://site.test"
+# The live build's manifest names its pages, as Next writes it.
+LIVE_MANIFEST = (b'self.__BUILD_MANIFEST=function(s){return{"/":[s],sortedPages:["/","/_app","/_error",'
+                 b'"/team/[team]"]}}(1);self.__BUILD_MANIFEST_CB&&self.__BUILD_MANIFEST_CB();')
+
+
+def page(commit, body=""):
+    return f'<html><head><meta name="statbotics-release" content="{commit}"/></head>{body}</html>'.encode()
+
+
+def write(root, rel, data):
+    dst = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst, "wb") as f:
+        f.write(data)
+
+
+def tree(root):
+    out = {}
+    for dirpath, _, names in os.walk(root):
+        for n in names:
+            p = os.path.join(dirpath, n)
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, root).replace(os.sep, "/")] = f.read()
+    return out
+
+
+class TwoStepUpload(unittest.TestCase):
+    """The upload is two versions of the site (DEPLOY.md section 10, "The two-step upload").
+    Step one serves the live build's pages with every retained build's files and the new
+    build's; step two serves the new pages. Whichever version answers during either
+    roll-out, the HTML it serves names only files every version then in service has."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.out = os.path.join(self.tmp.name, "out")
+        self.step = os.path.join(self.tmp.name, "out-step-one")
+        make_out(self.out, "B2", {"chunks/new.js": b"new"})
+        write(self.out, "index.html", page(COMMIT, "new home"))
+        write(self.out, "team/[team].html", page(COMMIT, "new team"))
+        write(self.out, "spline.png", b"png2")
+        write(self.out, "_headers", b"/*\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def live_archive(self, pages=True):
+        b1 = dict(build("B1", T0 - DAY, T0 - DAY, ["B1/_buildManifest.js", "chunks/old.js"]), commit=LIVE)
+        stored = {}
+        if pages:
+            b1["pages"] = ["index.html", "team/[team].html", "spline.png", "_headers"]
+            stored = {"B1/index.html": page(LIVE, "old home"), "B1/team/[team].html": page(LIVE, "old team"),
+                      "B1/spline.png": b"png1", "B1/_headers": b"/*\n"}
+        return DictArchive(builds=[b1], files={"B1/_buildManifest.js": LIVE_MANIFEST, "chunks/old.js": b"old"},
+                           pages=stored)
+
+    def test_shipped_keeps_the_build_s_pages_and_drops_the_previous_build_s(self):
+        archive = self.live_archive()
+        ss.stage(archive, self.out, T0)
+        ss.shipped(archive, self.out, T0, COMMIT)
+        entry = {b["build_id"]: b for b in archive.builds}
+        self.assertEqual(sorted(entry["B2"]["pages"]), [".assetsignore", "_headers", "index.html", "spline.png",
+                                                       "team/[team].html"])
+        self.assertNotIn("pages", entry["B1"])
+        self.assertEqual(sorted(archive.page_files), sorted(f"B2/{p}" for p in entry["B2"]["pages"]))
+        self.assertEqual(archive.page_files["B2/index.html"], page(COMMIT, "new home"))
+        # The new pages are in place before the list names them, and the old ones go after.
+        self.assertEqual([k for k, _ in archive.page_log], ["put_files", "remove"])
+
+    def test_step_one_serves_the_live_build_s_pages_with_every_file_under_next_static(self):
+        archive = self.live_archive()
+        ss.stage(archive, self.out, T0)
+        ss.step_one(archive, self.out, self.step, read=None, site=SITE)
+        got = tree(self.step)
+        self.assertEqual(got["index.html"], page(LIVE, "old home"))
+        self.assertEqual(got["team/[team].html"], page(LIVE, "old team"))
+        self.assertEqual(got["spline.png"], b"png1")
+        self.assertEqual({p for p in got if p.startswith("_next/static/")},
+                         {"_next/static/B2/_buildManifest.js", "_next/static/chunks/new.js",
+                          "_next/static/B1/_buildManifest.js", "_next/static/chunks/old.js"})
+        self.assertNotIn(ss.OWN_LIST, got)
+
+    def test_step_one_replaces_what_an_earlier_step_one_left(self):
+        write(self.step, "stale.html", b"left by a ship that failed")
+        archive = self.live_archive()
+        ss.stage(archive, self.out, T0)
+        ss.step_one(archive, self.out, self.step, read=None, site=SITE)
+        self.assertNotIn("stale.html", tree(self.step))
+
+    def test_without_the_live_build_s_pages_they_are_read_from_the_site_and_each_read_is_verified(self):
+        # The first ship after the archive began keeping pages: the live build has none there.
+        asked = []
+
+        def read(url):
+            asked.append(url)
+            return {f"{SITE}/": (200, {}, page(LIVE, "live home")),
+                    f"{SITE}/team/%5Bteam%5D": (200, {}, page(LIVE, "live team"))}[url]
+        archive = self.live_archive(pages=False)
+        ss.stage(archive, self.out, T0)
+        said = []
+        with mock.patch.object(ss, "say", said.append):
+            ss.step_one(archive, self.out, self.step, read=read, site=SITE)
+        got = tree(self.step)
+        self.assertEqual(sorted(asked), [f"{SITE}/", f"{SITE}/team/%5Bteam%5D"])
+        self.assertEqual(got["index.html"], page(LIVE, "live home"))
+        self.assertEqual(got["team/[team].html"], page(LIVE, "live team"))
+        self.assertEqual(got["spline.png"], b"png2")  # a file that names no script: this build's
+        self.assertIn("_next/static/chunks/new.js", got)
+        self.assertEqual(said[-1], f"site_static: step one: build B1 has no pages in the archive, so its 2 pages "
+                                   f"were read from {SITE}, each naming its commit {LIVE[:12]}; 0 pages new in this "
+                                   "build left out; 3 other files are this build's")
+
+    def test_the_beacon_cloudflare_writes_into_a_served_page_is_taken_out(self):
+        # Seen Wed 12-16: with it taken out, the 26 pages read from the site were byte for
+        # byte the live build's export.
+        exported = page(LIVE, "<body>home</body>").replace(b"</body>", b"<script>x</script></body>")
+        beacon = (b'<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/v1" '
+                  b'integrity="sha512-a" data-cf-beacon=\'{"token":"t"}\' crossorigin="anonymous"></script>\n')
+        served = exported.replace(b"</body>", beacon + b"</body>")
+        archive = self.live_archive(pages=False)
+        ss.stage(archive, self.out, T0)
+        ss.step_one(archive, self.out, self.step, read=lambda url: (200, {}, served), site=SITE)
+        self.assertEqual(tree(self.step)["index.html"], exported)
+
+    def seed(self, read, archive=None):
+        archive = archive or self.live_archive(pages=False)
+        ss.stage(archive, self.out, T0)
+        said = []
+        with mock.patch.object(ss, "say", said.append):
+            ss.step_one(archive, self.out, self.step, read=read, site=SITE)
+        return said
+
+    def stops(self, read, archive=None):
+        with self.assertRaises(SystemExit) as cm:
+            self.seed(read, archive)
+        self.assertFalse(os.path.exists(os.path.join(self.step, "index.html")))
+        return str(cm.exception)
+
+    def test_a_page_new_in_this_build_is_left_out_of_step_one_by_the_site_s_404(self):
+        # records.html is not among the live build's pages (its manifest's sortedPages).
+        write(self.out, "records.html", page(COMMIT, "new page"))
+
+        def read(url):
+            return (404, {}, b"") if url == f"{SITE}/records" else (200, {}, page(LIVE))
+        said = self.seed(read)
+        self.assertNotIn("records.html", tree(self.step))
+        self.assertIn("1 page new in this build left out (records.html)", said[-1])
+
+    def test_a_404_for_a_page_the_live_build_has_stops_step_one(self):
+        """Review 2, F2: a 404 is a page new in this build only when the live build's
+        manifest does not name it; otherwise the site is failing or the address is wrong."""
+        msg = self.stops(lambda url: (404, {}, b"") if "team" in url else (200, {}, page(LIVE)))
+        self.assertIn("/team/%5Bteam%5D answered 404, but the live build has that page (its manifest names "
+                      "/team/[team])", msg)
+
+    def test_every_page_answering_404_stops_step_one(self):
+        msg = self.stops(lambda url: (404, {}, b""))
+        self.assertIn("answered 404, but the live build has that page", msg)
+
+    def test_a_shell_page_answering_404_stops_step_one(self):
+        write(self.out, "_shell/team.html", page(COMMIT, "shell"))
+        msg = self.stops(lambda url: (404, {}, b"") if "_shell" in url else (200, {}, page(LIVE)))
+        self.assertIn("/_shell/team answered 404", msg)
+
+    def test_without_the_live_build_s_manifest_step_one_stops(self):
+        archive = self.live_archive(pages=False)
+        archive.files["B1/_buildManifest.js"] = b"no list of pages"
+        msg = self.stops(lambda url: (200, {}, page(LIVE)), archive)
+        self.assertIn("no sortedPages", msg)
+
+    def test_pages_of_two_commits_stop_step_one(self):
+        # A mix: the site was mid-roll-out, so a page may name a script the other version lacks.
+        msg = self.stops(lambda url: (200, {}, page(LIVE if url == f"{SITE}/" else COMMIT)))
+        self.assertIn("name 2 commits", msg)
+
+    def test_a_page_naming_a_script_step_one_lacks_stops_it(self):
+        msg = self.stops(lambda url: (200, {}, page(LIVE, '<script src="/_next/static/chunks/gone.js"></script>')))
+        self.assertIn("names /_next/static/chunks/gone.js, which step one would not serve", msg)
+
+    def test_after_a_ship_whose_shipped_step_failed_the_served_build_s_pages_are_used(self):
+        """Review 2, F3: step two put build S live, then `shipped` failed, so the archive's
+        last shipped build is still B1, with no pages, and S is a staged entry. Every page
+        the site serves names S's commit; those pages come from the version in service and
+        name only S's files, which are carried (a staged build is retained), so step one
+        serves them and says so, and the next ship goes on."""
+        served = "5e7ed" + "0" * 35
+        archive = self.live_archive(pages=False)
+        archive.builds.append(build("S", T0 - timedelta(hours=1), None, ["S/_buildManifest.js", "chunks/s.js"]))
+        archive.files.update({"S/_buildManifest.js": b"ms", "chunks/s.js": b"s"})
+        body = page(served, '<script src="/_next/static/chunks/s.js"></script>')
+        said = self.seed(lambda url: (200, {}, body), archive)
+        self.assertEqual(tree(self.step)["index.html"], body)
+        self.assertTrue(any(f"the site serves commit {served[:12]}, not {LIVE[:12]}" in s for s in said), said)
+
+    def test_a_read_page_answering_otherwise_stops_step_one(self):
+        archive = self.live_archive(pages=False)
+        ss.stage(archive, self.out, T0)
+        with self.assertRaises(SystemExit) as cm:
+            ss.step_one(archive, self.out, self.step, read=lambda url: (503, {}, b""), site=SITE)
+        self.assertIn("answered 503", str(cm.exception))
+
+    def test_with_no_shipped_build_step_one_stops_naming_why(self):
+        archive = DictArchive(builds=[])
+        ss.stage(archive, self.out, T0)
+        with self.assertRaises(SystemExit) as cm:
+            ss.step_one(archive, self.out, self.step, read=None, site=SITE)
+        self.assertIn("no shipped build", str(cm.exception))
+
+    def test_staging_a_build_id_already_shipped_keeps_its_entry(self):
+        # Review 2, M2: replacing the entry would drop its commit and pages, sending the next
+        # ship to read pages from the site with nothing to check them against.
+        archive = self.live_archive()
+        again = make_out(os.path.join(self.tmp.name, "again"), "B1", {"chunks/new.js": b"new"})
+        ss.stage(archive, again, T0)
+        entry = next(b for b in archive.builds if b["build_id"] == "B1")
+        self.assertEqual((entry["commit"], entry["shipped_at"]), (LIVE, iso(T0 - DAY)))
+        self.assertIn("pages", entry)
+        self.assertIn("chunks/new.js", entry["files"])
+
+    def test_copy_copies_the_pages_too(self):
+        src, dst = self.live_archive(), DictArchive(builds=None)
+        ss.copy(src, dst)
+        self.assertEqual(dst.page_files, src.page_files)
+
+    def test_the_address_of_each_page(self):
+        self.assertEqual(ss.page_address("index.html"), "/")
+        self.assertEqual(ss.page_address("blog/epa.html"), "/blog/epa")
+        self.assertEqual(ss.page_address("team/[team]/[year].html"), "/team/%5Bteam%5D/%5Byear%5D")
+
+    def test_every_version_in_service_has_every_file_the_html_of_another_names(self):
+        """The invariant, played over the three versions of one ship: the version before
+        step one (V0), step one (V1) and step two (V2). During step one's roll-out V0 and V1
+        serve; during step two's, V1 and V2."""
+        archive = self.live_archive()
+        v0_html = {p: archive.page_files[f"B1/{p}"] for p in archive.builds[0]["pages"]}
+        v0_static = {"B1/_buildManifest.js", "chunks/old.js"}
+        ss.stage(archive, self.out, T0)
+        ss.step_one(archive, self.out, self.step, read=None, site=SITE)
+        v1 = tree(self.step)
+        v2 = tree(self.out)
+        names = {"B1": v0_static, "B2": {"B2/_buildManifest.js", "chunks/new.js"}}  # what a build's HTML names
+
+        def html_builds(files):
+            return {"B1" if LIVE.encode() in body else "B2" for p, body in files.items() if p.endswith(".html")}
+
+        def static(files):
+            return {p[len("_next/static/"):] for p in files if p.startswith("_next/static/")}
+        versions = {"V0": ({"B1"}, v0_static), "V1": (html_builds(v1), static(v1)),
+                    "V2": (html_builds(v2), static(v2))}
+        self.assertEqual(versions["V1"][0], {"B1"})
+        self.assertEqual(html_builds(v0_html), {"B1"})
+        for a, b in (("V0", "V1"), ("V1", "V0"), ("V1", "V2"), ("V2", "V1")):
+            for bid in versions[a][0]:
+                self.assertLessEqual(names[bid], versions[b][1], f"HTML of {a} names a file {b} lacks")
 
 
 class FirstBuild(unittest.TestCase):
@@ -495,6 +761,22 @@ class ArchiveOverFakeGcloud(unittest.TestCase):
             body = [a[:-2] if c[2] == "ls" else a for a in c[3:]]
             self.assertFalse([a for a in body if ss.WILDCARDS & set(a)], c)
 
+    def test_the_last_shipped_build_s_pages_are_kept_and_read_back_with_bracketed_names(self):
+        out1 = self.out("one", "B1", {"chunks/a.js": b"a"})
+        write(out1, "team/[team].html", b"t1")
+        ss.init(self.archive)
+        ss.stage(self.archive, out1, T0)
+        ss.shipped(self.archive, out1, T0, COMMIT)
+        self.assertEqual(self.archive.pages().list_files(), {"B1/index.html", "B1/team/[team].html", "B1/.assetsignore"})
+        out2 = self.out("two", "B2", {"chunks/b.js": b"b"})
+        ss.stage(self.archive, out2, T0 + DAY)
+        step = os.path.join(self.tmp.name, "step")
+        ss.step_one(self.archive, out2, step, read=None, site=SITE)
+        self.assertEqual(tree(step)["team/[team].html"], b"t1")
+        ss.shipped(self.archive, out2, T0 + DAY, COMMIT)
+        self.assertEqual({p.split("/")[0] for p in self.archive.pages().list_files()}, {"B2"})
+        self.assertFalse([k for k in self.gcloud.objects if "[" in k])
+
 
 import contextlib  # noqa: E402
 import io  # noqa: E402
@@ -558,6 +840,21 @@ class Releases(unittest.TestCase):
         self.assertIn("site-builds/files/" + ss.encode(BRACKETED), objects)
         self.assertEqual(archive.list_files(), {"B1/_buildManifest.js", BRACKETED, "chunks/a.js",
                                                 "B2/_buildManifest.js", "chunks/b.js"})
+
+    def test_the_last_shipped_build_s_pages_are_kept_and_read_back_in_the_private_bucket(self):
+        model = fakes.CloudflareModel(buckets=["statbotics-private"])
+        archive = r2_archive(model)
+        out1 = self.out("one", "B1", {"chunks/a.js": b"a"})
+        write(out1, "team/[team].html", b"t1")
+        ss.init(archive)
+        ss.stage(archive, out1, T0)
+        ss.shipped(archive, out1, T0, COMMIT)
+        self.assertIn("site-builds/pages/B1/team/%5Bteam%5D.html", model.buckets["statbotics-private"])
+        out2 = self.out("two", "B2", {"chunks/b.js": b"b"})
+        ss.stage(archive, out2, T0 + DAY)
+        step = os.path.join(self.tmp.name, "step")
+        ss.step_one(archive, out2, step, read=None, site=SITE)
+        self.assertEqual(tree(step)["team/[team].html"], b"t1")
 
     def test_while_both_archives_are_written_a_build_is_in_both(self):
         google, private = DictArchive(), DictArchive()

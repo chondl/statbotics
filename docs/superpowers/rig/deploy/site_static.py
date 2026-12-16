@@ -7,9 +7,16 @@ uploads every retained build's files with the new export.
 
 An archive is `gs://BUCKET/site-builds` (Google's storage, through `gcloud storage`) or
 `r2://BUCKET/site-builds` (an R2 bucket, through r2_api.py with the Cloudflare token). It
-holds `files/{encoded path}` and `builds.json`, a list of
+holds `files/{encoded path}`, `pages/{build id}/{encoded path}` (the last shipped build's
+pages: every export file outside `_next/static/`) and `builds.json`, a list of
 `{"build_id", "staged_at", "shipped_at" (null until confirmed live), "files": [path, ...]}`;
-`shipped` adds `"commit"` (40 hex) and `"live_at"` (equal to `shipped_at`) to the build's entry.
+`shipped` adds `"commit"` (40 hex), `"live_at"` (equal to `shipped_at`) and `"pages"` to the
+build's entry, and takes `"pages"` off every other entry.
+
+The upload is two versions (DEPLOY.md section 10, "The two-step upload"): `step-one` writes
+the live build's pages with every file under the export's `_next/static/` into a folder of
+its own, which the ship uploads first; the new pages follow once the new build's files are
+served.
 `builds.json` keeps the real paths under `_next/static`; each object's name is its path
 percent-encoded (`[team]` becomes `%5Bteam%5D`), because `gcloud storage` reads `[`, `]`,
 `*` and `?` in any path, local or `gs://`, as wildcards, and the export's page chunks are
@@ -23,7 +30,8 @@ then failed, so it is carried as long as a shipped build would be.
 
     site_static.py check   --archive A [--write-also B]           # read each list; the ship's first read
     site_static.py stage   --archive A [--write-also B] <out_dir>                # before the upload
-    site_static.py shipped --archive A [--write-also B] --commit HEX <out_dir>   # after it
+    site_static.py step-one --archive A --site URL <out_dir> <step_dir>         # step one's folder
+    site_static.py shipped --archive A [--write-also B] --commit HEX <out_dir>   # after step two
     site_static.py copy    --from A --to B      # every file B lacks, then builds.json; safe to rerun
     site_static.py list    --archive A          # `id commit live_at` per retained build, oldest first
     site_static.py init    --archive A          # start a new archive: an empty builds.json
@@ -36,7 +44,8 @@ reads an archive's list fails when it is absent, naming the archive, and a step 
 list it needs before it writes anything. Only `init` starts a list, in an archive holding no
 list and no build file; `copy` expects its destination to have no list on a first copy.
 
-Stdlib only, plus the `gcloud storage` command for a `gs://` archive.
+Stdlib only (with http_reads.py and r2_api.py beside it), plus the `gcloud storage` command
+for a `gs://` archive.
 """
 import argparse
 import json
@@ -51,9 +60,16 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
+import http_reads
 import r2_api
 
 KEEP_S = 7 * 86400
+RELEASE_META = re.compile(r'<meta\s+name="statbotics-release"\s+content="([^"]*)"')  # in every page
+# Cloudflare's Web Analytics beacon, which Cloudflare writes into each HTML page it serves,
+# just before `</body>` (seen Wed 12-16); the export holds none. A page read from the site
+# has it taken out, so step one uploads the page as exported and Cloudflare adds it again.
+CF_BEACON = re.compile(rb'<script\b[^>]*\bsrc="https://static\.cloudflareinsights\.com/beacon\.min\.js[^"]*"'
+                       rb'[^>]*></script>\n?(?=</body>)')
 OWN_LIST = ".own-static.json"  # the build's id and own files, written into the export by `stage`
 ASSETS_IGNORE = ".assetsignore"  # names wrangler leaves out of the upload
 CHUNK = 100  # paths per gcloud command
@@ -167,8 +183,14 @@ def _archive_own(archive, earlier, out_dir, build_id, own, now):
     missing = sorted(set(own) - archive.list_files())
     if missing:
         archive.put_files(static_dir(out_dir), missing)
-    builds = [b for b in earlier if b["build_id"] != build_id]
-    builds.append({"build_id": build_id, "staged_at": iso(now), "shipped_at": None, "files": own})
+    same = [b for b in earlier if b["build_id"] == build_id and b.get("shipped_at")]
+    if same:
+        # The build is already live (an export with the same id): keep its entry, with its
+        # commit and pages, and record the files.
+        builds = [dict(b, files=sorted(set(b["files"]) | set(own))) if b is same[0] else b for b in earlier]
+    else:
+        builds = [b for b in earlier if b["build_id"] != build_id]
+        builds.append({"build_id": build_id, "staged_at": iso(now), "shipped_at": None, "files": own})
     archive.write_builds(builds)
     return builds, missing
 
@@ -201,16 +223,52 @@ def stage(archive, out_dir, now, also=()):
         + (f"; also written to {len(also)} other archive(s)" if also else ""))
 
 
-def _mark_shipped(archive, builds, build_id, now, commit):
-    """Mark the build (present in builds, as `shipped` checked) shipped in this archive."""
+def page_files(out_dir):
+    """The export's pages: every file outside `_next/static/` but the build's own list (HTML,
+    the shell pages, images, `_headers`, `_redirects`, `.assetsignore`), sorted."""
+    root, static = os.path.abspath(out_dir), os.path.abspath(static_dir(out_dir))
+    paths = []
+    for dirpath, dirs, names in os.walk(root):
+        if os.path.abspath(dirpath) == static or os.path.abspath(dirpath).startswith(static + os.sep):
+            dirs[:] = []
+            continue
+        for n in names:
+            rel = os.path.relpath(os.path.join(dirpath, n), root).replace(os.sep, "/")
+            if rel != OWN_LIST:
+                paths.append(rel)
+    return sorted(paths)
+
+
+def _copy_tree(src_root, paths, dst_root, prefix=""):
+    """Copy each path of src_root to dst_root under `prefix` + path."""
+    for p in paths:
+        dst = os.path.join(dst_root, prefix + p)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copyfile(os.path.join(src_root, p), dst)
+
+
+def _mark_shipped(archive, builds, build_id, now, commit, pages, pages_tree):
+    """Mark the build (present in builds, as `shipped` checked) shipped in this archive, with
+    its pages: they are put under `pages/{build id}/` first, the list then names them, and
+    only then are the previous build's pages removed, so the list never names a page the
+    archive lacks."""
+    area = archive.pages()
+    area.put_files(pages_tree, [f"{build_id}/{p}" for p in pages])
     entry = next(b for b in builds if b["build_id"] == build_id)
     entry["shipped_at"] = entry["live_at"] = iso(now)
     entry["commit"] = commit
+    entry["pages"] = pages
+    for b in builds:
+        if b is not entry:
+            b.pop("pages", None)
     keep = retained(builds, now)
     archive.write_builds(keep)
     drop = sorted(files_to_drop(keep, archive.list_files(), now))
     if drop:
         archive.remove(drop)
+    old_pages = sorted(k for k in area.list_files() if not k.startswith(build_id + "/"))
+    if old_pages:
+        area.remove(old_pages)
     return keep, drop
 
 
@@ -227,11 +285,170 @@ def shipped(archive, out_dir, now, commit, also=()):
     for a, builds in zip(archives, lists):
         if not any(b["build_id"] == build_id for b in builds):
             sys.exit(f"site_static: build {build_id} is not in {a.where}; run `stage` before `shipped`")
-    keep, drop = _mark_shipped(archive, lists[0], build_id, now, commit)
-    for other, builds in zip(also, lists[1:]):
-        _mark_shipped(other, builds, build_id, now, commit)
+    pages = page_files(out_dir)
+    with tempfile.TemporaryDirectory() as tmp:
+        # The pages under their build id, as the archive keeps them.
+        _copy_tree(out_dir, pages, tmp, f"{build_id}/")
+        keep, drop = _mark_shipped(archive, lists[0], build_id, now, commit, pages, tmp)
+        for other, builds in zip(also, lists[1:]):
+            _mark_shipped(other, builds, build_id, now, commit, pages, tmp)
     say(f"site_static: build {build_id} shipped (commit {commit[:12]}); {len(keep)} build(s) retained, "
-        f"{len(drop)} file(s) dropped")
+        f"{len(drop)} file(s) dropped; its {len(pages)} pages kept for the next ship's step one")
+
+
+def page_address(path):
+    """The site's address of an exported page: `index.html` is `/`, `x/y.html` is `/x/y`
+    (the site's html_handling drops `.html`), each part percent-encoded (`[team]`)."""
+    if path == "index.html":
+        return "/"
+    return "/" + urllib.parse.quote(path[:-len(".html")], safe="/")
+
+
+def _live_build(builds):
+    """The build the site serves now: the last one marked shipped."""
+    shipped_builds = sorted((b for b in builds if b.get("shipped_at")), key=lambda b: parse_time(b["shipped_at"]))
+    return shipped_builds[-1] if shipped_builds else None
+
+
+def _plural(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+SORTED_PAGES = re.compile(rb'sortedPages:\[((?:"[^"]*",?)*)\]')  # routes hold brackets: [team]
+
+
+def live_routes(out_dir, build_id):
+    """The page routes the build's `_buildManifest.js` names (`/`, `/team/[team]`, …); after
+    `stage` the live build's manifest is under the export's `_next/static/`, carried."""
+    path = os.path.join(static_dir(out_dir), build_id, "_buildManifest.js")
+    data = b""
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            data = f.read()
+    m = SORTED_PAGES.search(data)
+    if not m:
+        sys.exit(f"site_static: step one: the live build's manifest ({path}) holds no sortedPages, so which pages "
+                 "the live build has is not known; nothing was uploaded")
+    return set(re.findall(r'"([^"]*)"', m.group(1).decode()))
+
+
+def page_route(path):
+    """The page route of an exported HTML file, as the build manifest names it."""
+    return "/" if path == "index.html" else "/" + path[:-len(".html")]
+
+
+def _seed_from_site(live, out_dir, step_dir, read, site):
+    """Step one's pages when the archive holds none of the live build's (its ship predates
+    the archive keeping them, or the ship that put the served build live failed at
+    `shipped`): each HTML page of this export is read from the site, which only the
+    version in service answers before step one.
+
+    - A 200 must carry a `statbotics-release` commit, the same on every page read: pages
+      of two commits mean the site was mid-roll-out. When that commit is not the archive's
+      last shipped build's, the served build is one whose `shipped` step failed; its pages
+      are still the version in service's, so they are used, and a line says so. Every
+      script the pages name must be in step one (step_one checks it).
+    - A 404 is a page new in this build only when the live build's manifest does not name
+      its route; a shell copy (`_shell/…`) or a page the manifest names answering 404 means
+      the site or its address is failing, and stops step one.
+    - Any other answer stops step one. Nothing is written before every page is read.
+
+    A file that is not HTML names no script and is this build's. Cloudflare's beacon is
+    taken out of each page read (CF_BEACON)."""
+    routes = live_routes(out_dir, live["build_id"])
+    pages = page_files(out_dir)
+    html = [p for p in pages if p.endswith(".html")]
+    read_pages, new, commits = {}, [], {}
+    for p in html:
+        url = site.rstrip("/") + page_address(p)
+        status, _, body = read(url)
+        if status == 404:
+            if p.startswith("_shell/") or page_route(p) in routes:
+                why = "a shell copy of a page" if p.startswith("_shell/") else \
+                    f"the live build has that page (its manifest names {page_route(p)})"
+                sys.exit(f"site_static: step one: {url} answered 404, but {why}: the site or SITE_DOMAIN is wrong; "
+                         "nothing was uploaded")
+            new.append(p)
+            continue
+        if status != 200:
+            sys.exit(f"site_static: step one: {url} (the live build's {p}) answered {status}; nothing was uploaded")
+        m = RELEASE_META.search(body.decode("utf-8", "replace"))
+        if not m:
+            sys.exit(f"site_static: step one: {url} names no commit (no statbotics-release); nothing was uploaded")
+        commits.setdefault(m.group(1), []).append(p)
+        read_pages[p] = CF_BEACON.sub(b"", body, count=1)
+    if len(commits) > 1:
+        named = "; ".join(f"{c[:12]}: {', '.join(ps[:3])}" for c, ps in sorted(commits.items()))
+        sys.exit(f"site_static: step one: the pages read from {site} name {len(commits)} commits ({named}), so "
+                 "the site is between two versions; nothing was uploaded")
+    served = next(iter(commits), None)
+    if served and served != live.get("commit"):
+        say(f"site_static: step one: the site serves commit {served[:12]}, not {str(live.get('commit'))[:12]}, the "
+            "archive's last shipped build: a ship put it live and then failed at `shipped`; its pages, read from "
+            "the site, are step one's")
+    for p, body in read_pages.items():
+        dst = os.path.join(step_dir, p)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        with open(dst, "wb") as f:
+            f.write(body)
+    others = [p for p in pages if not p.endswith(".html")]
+    _copy_tree(out_dir, others, step_dir)
+    left = f" ({', '.join(new)})" if new else ""
+    say(f"site_static: step one: build {live['build_id']} has no pages in the archive, so its "
+        f"{_plural(len(read_pages), 'page')} {'was' if len(read_pages) == 1 else 'were'} read from {site}, each "
+        f"naming its commit {str(served)[:12]}; {_plural(len(new), 'page')} new in this build left out{left}; "
+        f"{_plural(len(others), 'other file')} {'is' if len(others) == 1 else 'are'} this build's")
+
+
+STATIC_NAME = re.compile(rb"/_next/static/([^\"'\s?#)\\]+)")
+
+
+def unserved_names(step_dir):
+    """(page, path) for each `/_next/static/` file a page of step_dir names that step_dir
+    lacks: what would answer 404 to a visitor of step one's version."""
+    root = static_dir(step_dir)
+    missing = []
+    for p in page_files(step_dir):
+        if not p.endswith(".html"):
+            continue
+        with open(os.path.join(step_dir, p), "rb") as f:
+            for name in sorted(set(STATIC_NAME.findall(f.read()))):
+                rel = urllib.parse.unquote(name.decode())
+                if not os.path.isfile(os.path.join(root, rel)):
+                    missing.append((p, rel))
+    return missing
+
+
+def step_one(archive, out_dir, step_dir, read, site):
+    """Write into step_dir the first of the upload's two versions: the live build's pages
+    (from the archive, or read from the site when the archive holds none of them) with every
+    file under this export's `_next/static/` (this build's and, after `stage`, every retained
+    build's). Its HTML names only files the live version has, and it has every file the new
+    pages name. step_dir is emptied first."""
+    if not os.path.exists(os.path.join(out_dir, OWN_LIST)):
+        sys.exit(f"site_static: {OWN_LIST} not found in {out_dir}; run `stage` before `step-one`")
+    live = _live_build(archive.read_builds())
+    if live is None:
+        sys.exit(f"site_static: step one: {archive.where} lists no shipped build, so no version serves pages whose "
+                 "scripts step one must keep; nothing was uploaded")
+    if os.path.exists(step_dir):
+        shutil.rmtree(step_dir)
+    os.makedirs(step_dir)
+    if live.get("pages"):
+        with tempfile.TemporaryDirectory() as tmp:
+            archive.pages().get_files([f"{live['build_id']}/{p}" for p in live["pages"]], tmp)
+            _copy_tree(os.path.join(tmp, live["build_id"]), live["pages"], step_dir)
+        say(f"site_static: step one: build {live['build_id']}'s {_plural(len(live['pages']), 'page')} from the "
+            f"archive, with every file under this export's _next/static")
+    else:
+        _seed_from_site(live, out_dir, step_dir, read, site)
+    shutil.copytree(static_dir(out_dir), static_dir(step_dir))
+    missing = unserved_names(step_dir)
+    if missing:
+        shutil.rmtree(step_dir)
+        page, path = missing[0]
+        sys.exit(f"site_static: step one: {page} names /_next/static/{path}, which step one would not serve "
+                 f"({len(missing)} such name(s)); nothing was uploaded")
 
 
 def copy(src, dst):
@@ -239,11 +456,14 @@ def copy(src, dst):
     src must hold its list; dst holds none on the first copy into a new archive."""
     builds = src.read_builds()
     present = dst.read_builds(missing_ok=True)
-    missing = sorted(src.list_files() - dst.list_files())
-    if missing:
-        with tempfile.TemporaryDirectory() as tmp:
-            src.get_files(missing, tmp)
-            dst.put_files(tmp, missing)
+    missing = []
+    for s, d in ((src, dst), (src.pages(), dst.pages())):
+        lacking = sorted(s.list_files() - d.list_files())
+        if lacking:
+            with tempfile.TemporaryDirectory() as tmp:
+                s.get_files(lacking, tmp)
+                d.put_files(tmp, lacking)
+        missing += lacking
     same = present == builds
     if not same:
         dst.write_builds(builds)
@@ -303,9 +523,14 @@ def _by_folder(paths):
 
 
 class GcsArchive:
-    def __init__(self, url, run=run_command):
+    def __init__(self, url, run=run_command, area="files"):
         self.url = self.where = url.rstrip("/")
         self.run = run
+        self.area = area
+
+    def pages(self):
+        """The same archive's area of the last shipped build's pages."""
+        return GcsArchive(self.url, self.run, "pages")
 
     def _run(self, args):
         """Run a gcloud command; refuse one whose arguments hold a wildcard character,
@@ -344,7 +569,7 @@ class GcsArchive:
             os.unlink(tmp)
 
     def list_files(self):
-        prefix = f"{self.url}/files/"
+        prefix = f"{self.url}/{self.area}/"
         code, out, err = self._run(["gcloud", "storage", "ls", f"{prefix}**"])
         if code != 0:
             if _absent(err):
@@ -361,7 +586,7 @@ class GcsArchive:
                 dst = os.path.join(tree, encode(p))
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 shutil.copyfile(os.path.join(local_static, p), dst)
-            self._ok(["gcloud", "storage", "rsync", "-r", tree, f"{self.url}/files"])
+            self._ok(["gcloud", "storage", "rsync", "-r", tree, f"{self.url}/{self.area}"])
 
     def get_files(self, paths, local_static):
         """Copy the objects into a temporary tree of encoded folder names, then move each
@@ -371,7 +596,7 @@ class GcsArchive:
                 stage_dir = os.path.join(tmp, encode(folder)) if folder else tmp
                 os.makedirs(stage_dir, exist_ok=True)
                 for i in range(0, len(group), CHUNK):
-                    srcs = [f"{self.url}/files/{encode(p)}" for p in group[i:i + CHUNK]]
+                    srcs = [f"{self.url}/{self.area}/{encode(p)}" for p in group[i:i + CHUNK]]
                     self._ok(["gcloud", "storage", "cp", *srcs, stage_dir.rstrip("/") + "/"])
                 for p in group:
                     dst = os.path.join(local_static, p)
@@ -379,7 +604,7 @@ class GcsArchive:
                     shutil.move(os.path.join(stage_dir, os.path.basename(encode(p))), dst)
 
     def remove(self, paths):
-        names = [f"{self.url}/files/{encode(p)}" for p in sorted(paths)]
+        names = [f"{self.url}/{self.area}/{encode(p)}" for p in sorted(paths)]
         for i in range(0, len(names), CHUNK):
             self._ok(["gcloud", "storage", "rm", *names[i:i + CHUNK]])
 
@@ -391,13 +616,18 @@ class R2Archive:
 
     WORKERS = 8
 
-    def __init__(self, r2, prefix):
+    def __init__(self, r2, prefix, area="files"):
         self.r2 = r2
         self.prefix = prefix.strip("/")
         self.where = f"r2://{r2.bucket}/{self.prefix}"
+        self.area = area
+
+    def pages(self):
+        """The same archive's area of the last shipped build's pages."""
+        return R2Archive(self.r2, self.prefix, "pages")
 
     def _key(self, path):
-        return f"{self.prefix}/files/{encode(path)}"
+        return f"{self.prefix}/{self.area}/{encode(path)}"
 
     def read_builds(self, missing_ok=False):
         """The list of builds; an absent builds.json fails unless missing_ok, then None.
@@ -430,7 +660,7 @@ class R2Archive:
         self.r2.put(f"{self.prefix}/builds.json", json.dumps(builds, indent=1).encode())
 
     def list_files(self):
-        start = f"{self.prefix}/files/"
+        start = f"{self.prefix}/{self.area}/"
         return {decode(k[len(start):]) for k in self.r2.list(start)}
 
     def put_files(self, local_static, paths):
@@ -487,6 +717,12 @@ def main(argv=None):
         p.add_argument("--archive", required=True)
         p.add_argument("--write-also", default="", help="a second archive to write; empty for none")
     sub.choices["shipped"].add_argument("--commit", required=True)
+    s1 = sub.add_parser("step-one")
+    s1.add_argument("out_dir")
+    s1.add_argument("step_dir")
+    s1.add_argument("--archive", required=True)
+    s1.add_argument("--site", required=True, help="the site's address, read only when the archive lacks the "
+                                                    "live build's pages")
     c = sub.add_parser("copy")
     c.add_argument("--from", dest="src", required=True)
     c.add_argument("--to", dest="dst", required=True)
@@ -505,6 +741,12 @@ def main(argv=None):
     if a.step == "init":
         return init(opened(a.archive))
     archive = opened(a.archive)
+    if a.step == "step-one":
+        reader = http_reads.Reader(tries=3, waits=(2.0, 5.0), timeout_s=45.0)
+        try:
+            return step_one(archive, a.out_dir, a.step_dir, reader, a.site)
+        except http_reads.NoAnswer as e:
+            sys.exit(f"site_static: step one: {e}; nothing was uploaded")
     also = [opened(a.write_also)] if a.write_also else []
     if a.step == "check":
         return check([archive, *also])

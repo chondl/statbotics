@@ -193,11 +193,21 @@ ROLL_CMD = $(GC) run services update $(API_SERVICE) --region $(REGION) --image $
   --update-env-vars "$(ROLL_ENV)"
 ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
 ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
-UPLOAD_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
-  && cd $(FRONTEND_DIR) && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
+# The two-step upload (DEPLOY.md §10): step one's version serves the live build's pages
+# with every retained build's files and the new build's; files-check asks the new build's
+# files at the site until they are served; only then does step two upload the new pages.
+STEP_ONE_DIR = $(FRONTEND_DIR)/out-step-one
+SITE_DEPLOY = cd $(FRONTEND_DIR) && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
-  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) \
-  && $(SITE_STATIC) shipped $(ARCHIVE_ARGS) --commit $(RELEASE) $(FRONTEND_DIR)/out
+  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) --assets
+UPLOAD_FILES_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
+  && $(SITE_STATIC) step-one --archive $(SITE_ARCHIVE) --site https://$(SITE_DOMAIN) $(FRONTEND_DIR)/out $(STEP_ONE_DIR) \
+  && $(SITE_DEPLOY) $(STEP_ONE_DIR)
+FILES_CHECK_CMD = python3 -u $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) --api-host $(API_DOMAIN) \
+  --new-files $(FRONTEND_DIR)/out
+UPLOAD_PAGES_CMD = $(SITE_DEPLOY) $(FRONTEND_DIR)/out \
+  && $(SITE_STATIC) shipped $(ARCHIVE_ARGS) --commit $(RELEASE) $(FRONTEND_DIR)/out \
+  && rm -rf $(STEP_ONE_DIR)
 # Unbuffered (-u), so the ship log shows each line as it happens, the bounded waits included.
 SHIP_CHECK_CMD = python3 -u $(RIG_DIR)/ship_check.py --site https://$(SITE_DOMAIN) \
   --api-host $(API_DOMAIN) --data-url https://$(DATA_DOMAIN) --archive $(SITE_ARCHIVE) --workers
@@ -228,7 +238,10 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # service holds every setting it must; read-only), archive-check (each build
 # archive's builds.json reads; an archive without its list stops the ship
 # before anything is built or written), build-api, export-site,
-# upload-tool (fetches wrangler), roll, upload. Both halves are built before
+# upload-tool (fetches wrangler), roll, then the two-step upload: upload-files
+# (step one: the live build's pages with every build's files), files-check (the
+# new build's files asked at the site until served, bounded) and upload-pages
+# (step two: the new pages, then `shipped`). Both halves are built before
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
 # Second part, each run even when an earlier one failed: ship-check (with the
@@ -259,7 +272,9 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
 	  first roll $(ROLL_CMD); \
-	  first upload bash -c '$(UPLOAD_CMD)'; \
+	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
+	  first files-check $(FILES_CHECK_CMD); \
+	  first upload-pages bash -c '$(UPLOAD_PAGES_CMD)'; \
 	  if [ -n "$$failed" ]; then echo "ship: failed ($${failed# })"; exit 1; fi; \
 	  live=$$(( $$(date -u +%s) - start )); \
 	  echo "ship: live in $$live s"; \
@@ -635,7 +650,7 @@ export-site: check-deploy-src ## Build the static export of the site into fronte
 ship-site: require-ship export-site ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Upload the static export with the carried build files
 	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN is not set"; exit 1; }
 	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }
-	$(UPLOAD_CMD)
+	bash -c '$(UPLOAD_FILES_CMD)' && $(FILES_CHECK_CMD) && bash -c '$(UPLOAD_PAGES_CMD)'
 
 ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server, on HTML or build files kept the wrong time, or on any file of a retained build (the archive's list) not served with its type. Runs inside `make ship` with --commit. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
 	$(SHIP_CHECK_CMD)
