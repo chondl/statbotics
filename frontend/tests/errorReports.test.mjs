@@ -93,7 +93,25 @@ function pageLoad({
     await Sentry.close(2000);
     return envelopes.filter((e) => e.type === "event").map((e) => e.payload);
   }
-  return { reports, global, storage, clock, counts, events, fire };
+  // The log lines sent (each with its attributes as plain values), after events() has ended
+  // the client.
+  function logs() {
+    return envelopes
+      .filter((e) => e.type === "log")
+      .flatMap((e) => e.payload.items)
+      .map((l) => ({
+        level: l.level,
+        body: l.body,
+        attributes: Object.fromEntries(
+          Object.entries(l.attributes)
+            .filter(([k]) => !k.startsWith("sentry."))
+            .map(([k, v]) => [k, v.value])
+        ),
+      }));
+  }
+  // How many log lines have reached the transport so far, without ending the client.
+  const sentLogs = () => envelopes.filter((e) => e.type === "log").flatMap((e) => e.payload.items).length;
+  return { reports, global, storage, clock, counts, events, logs, sentLogs, fire };
 }
 
 const FIRST_STEP = "First step: open the page; run `make check-prepared`.";
@@ -649,7 +667,11 @@ test("a report whose making throws is replaced by one naming its kind, and the r
   ]);
 });
 
-test("a read recovered through a fresh index is one warning issue, with the stale index's age and the addresses", async () => {
+// The two leading indicators of the pages (the issue hygiene design, "Notes from pages"): a
+// stale index the visitor did not see and a browser store that stopped answering are no
+// failure, so each is a log line at level warn, like the server's notes: no issue, no mail,
+// nothing in `make sentry-open`, and counted in the log lines.
+test("a read recovered through a fresh index is one warning log line, no issue, with the stale index's age and the addresses", async () => {
   const storage = memoryStorage();
   const p = pageLoad({ storage, clock: { t: Date.parse("2026-12-15T22:13:20Z") }, page: "/event/2026laman" });
   const recovered = {
@@ -662,21 +684,18 @@ test("a read recovered through a fresh index is one warning issue, with the stal
   p.reports.reportRecoveredRead(recovered); // kept until the start
   await p.reports.start();
   p.reports.reportRecoveredRead({ ...recovered, path: "event/2026casj" }); // the same issue: once a day
-  const [event, ...rest] = await p.events();
+  assert.deepEqual(await p.events(), []);
+  const [line, ...rest] = p.logs();
   assert.equal(rest.length, 0);
-  assert.equal(
-    event.message,
-    "Page read through a stale index: event/2026laman recovered\n" +
-      "First step: find what served an index older than its files (index_age, index_from); the visitor saw the data."
-  );
-  assert.equal(event.level, "warning");
-  assert.equal(event.exception, undefined);
-  assert.deepEqual(event.fingerprint, ["stale-index-recovered"]);
-  assert.deepEqual(event.tags, {
+  assert.equal(line.level, "warn");
+  assert.equal(line.body, "Page read through a stale index: event/2026laman recovered");
+  assert.deepEqual(line.attributes, {
     part: "pages",
     kind: "stale-index-recovered",
     subject: "event/2026laman",
     page: "/event/2026laman",
+    first_step:
+      "First step: find what served an index older than its files (index_age, index_from); the visitor saw the data.",
     index_from: "network",
     index_cycle: "2026-12-11T03:25:25.748406+00:00",
     index_age: "4 d 18 h",
@@ -686,27 +705,25 @@ test("a read recovered through a fresh index is one warning issue, with the stal
   });
 });
 
-test("a read past a browser store that did not answer is one warning issue, with the file, the wait and how the read ended", async () => {
+test("a read past a browser store that did not answer is one warning log line, no issue, with the file, the wait and how the read ended", async () => {
   const p = pageLoad({ storage: memoryStorage(), page: "/teams?year=2026" });
   const silent = { path: "team_years/2026.limit=100.metric=epa", waitedMs: 2000, outcome: "data", read: "page" };
   p.reports.reportStoreSilent(silent); // kept until the start
   await p.reports.start();
   p.reports.reportStoreSilent({ ...silent, path: "team/254/2026" }); // the same issue: once a day
-  const [event, ...rest] = await p.events();
+  assert.deepEqual(await p.events(), []);
+  const [line, ...rest] = p.logs();
   assert.equal(rest.length, 0);
-  assert.equal(
-    event.message,
-    "Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa\n" +
-      "First step: the visitor saw the data, from the network; the store had not answered after 2 s. " +
-      "The count is of browsers a day, not of page loads: a growing count is more browsers whose store stops answering."
-  );
-  assert.equal(event.level, "warning");
-  assert.deepEqual(event.fingerprint, ["store-silent"]);
-  assert.deepEqual(event.tags, {
+  assert.equal(line.level, "warn");
+  assert.equal(line.body, "Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa");
+  assert.deepEqual(line.attributes, {
     part: "pages",
     kind: "store-silent",
     subject: "team_years/2026.limit=100.metric=epa",
     page: "/teams?year=2026",
+    first_step:
+      "First step: the visitor saw the data, from the network; the store had not answered after 2 s. " +
+      "The count is of browsers a day, not of page loads: a growing count is more browsers whose store stops answering.",
     waited_ms: "2000",
     outcome: "data",
     read: "page",
@@ -717,13 +734,24 @@ test("a read past a silent store whose network read failed says the visitor saw 
   const p = pageLoad({ storage: memoryStorage(), page: "/event/2026casj" });
   await p.reports.start();
   p.reports.reportStoreSilent({ path: "event/2026casj", waitedMs: 2000, outcome: "status-line", read: "intent" });
-  const [event] = await p.events();
+  await p.events();
+  const [line] = p.logs();
+  assert.equal(line.body, "Page read past a browser store that did not answer: event/2026casj");
   assert.equal(
-    event.message,
-    "Page read past a browser store that did not answer: event/2026casj\n" +
-      "First step: the network read failed too, so the visitor saw the status line (its own report names the file); " +
+    line.attributes.first_step,
+    "First step: the network read failed too, so the visitor saw the status line (its own report names the file); " +
       "the store had not answered after 2 s."
   );
-  assert.equal(event.tags.outcome, "status-line");
-  assert.equal(event.tags.read, "intent");
+  assert.equal(line.attributes.outcome, "status-line");
+  assert.equal(line.attributes.read, "intent");
+});
+
+test("a note is sent at once, not after the library's idle wait for more log lines", async () => {
+  // A visitor may leave within the library's 5 s: the collector flushes after each note.
+  const p = pageLoad({ storage: memoryStorage() });
+  await p.reports.start();
+  p.reports.reportStoreSilent({ path: "event/2026casj", waitedMs: 2000, outcome: "data", read: "page" });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(p.sentLogs(), 1);
+  await p.events();
 });

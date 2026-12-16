@@ -1,8 +1,9 @@
 // The page collector (requirements F13.6): the only code that sends error reports from a
-// page, to Sentry. It reports three things: an error the page's code did not catch, every
-// status line a page shows, with the prepared file's path and the answer's status, and a
-// read that worked only through the index read again at a fresh address (a stale index the
-// visitor did not see, level warning).
+// page, to Sentry. It reports an error the page's code did not catch and every status line a
+// page shows, with the prepared file's path and the answer's status, each an issue; and two
+// notes, each a log line at level warn and no issue: a read that worked only through the
+// index read again at a fresh address (a stale index the visitor did not see) and a page
+// read past a browser store that did not answer.
 //
 // Before the page's content is drawn only the keeper runs: a few lines inline in every
 // page's head (keeperScript, put there by _document.tsx) that push each `error` and
@@ -33,7 +34,7 @@ export const DRAW_KEY = "statbotics.errors.v1:draw";
 export const SENT_KEY = "statbotics.errors.v1:sent";
 export const REPORTS_PER_LOAD = 5;
 
-type SentryLib = Pick<typeof SentryBrowser, "init" | "captureException" | "captureMessage">;
+type SentryLib = Pick<typeof SentryBrowser, "init" | "captureException" | "captureMessage" | "logger" | "flush">;
 type StorageLike = {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -80,7 +81,8 @@ export type StoreSilent = {
   read: "page" | "intent";
 };
 
-// A silent store's title and first step: one issue whatever the file (STORE_SILENT_FINGERPRINT).
+// A silent store's log line and first step: the daily limit keys it by STORE_SILENT_FINGERPRINT
+// whatever the file (one a browser a day).
 export function storeSilentTitle(path: string): string {
   return `Page read past a browser store that did not answer: ${path}`;
 }
@@ -114,8 +116,8 @@ export type RecoveredRead = {
   address: string;
 };
 
-// A recovered read's title and first step. It is one issue whatever the file (fingerprint
-// RECOVERED_FINGERPRINT), so its count says whether stale indexes grow.
+// A recovered read's log line and first step. The daily limit keys it by RECOVERED_FINGERPRINT
+// whatever the file (one a browser a day), so its count says whether stale indexes grow.
 export function recoveredTitle(path: string): string {
   return `Page read through a stale index: ${path} recovered`;
 }
@@ -513,47 +515,44 @@ export function makeErrorReports(deps: ErrorReportDeps) {
       });
       return;
     }
+    // The two leading indicators (the issue hygiene design, "Notes from pages"): no failure
+    // for the visitor, so neither is an issue, mails or stands in `make sentry-open`. Each
+    // is a log line at level warn, like the server's notes, counted and read in the log
+    // lines; it is sent at once (a visitor may leave before the library's idle wait), and
+    // the read's own failure, if it failed, is its status line's report.
     if ("recovered" in r) {
-      // Not a failure for the visitor, who saw the data: a message at level `warning`,
-      // still an issue of the pages project, so its count is read beside the status lines.
       const x = r.recovered;
       const age = indexAge(x.stale.cycle, deps.now());
-      const tags: { [tag: string]: string } = {
+      const attributes: { [name: string]: string } = {
         part: "pages",
         kind: r.kind,
         subject: x.path,
         page: r.page,
+        first_step: RECOVERED_FIRST_STEP,
         index_from: x.stale.from,
         fresh_address: cap(x.address, TAG_MAX),
       };
-      if (x.stale.cycle) tags.index_cycle = cap(x.stale.cycle, TAG_MAX);
-      if (age) tags.index_age = age;
-      if (x.staleAddress) tags.address = cap(x.staleAddress, TAG_MAX);
-      if (x.fresh.cycle) tags.fresh_cycle = cap(x.fresh.cycle, TAG_MAX);
-      sentry.captureMessage(`${recoveredTitle(x.path)}\n${RECOVERED_FIRST_STEP}`, {
-        level: "warning",
-        tags,
-        fingerprint,
-      });
+      if (x.stale.cycle) attributes.index_cycle = cap(x.stale.cycle, TAG_MAX);
+      if (age) attributes.index_age = age;
+      if (x.staleAddress) attributes.address = cap(x.staleAddress, TAG_MAX);
+      if (x.fresh.cycle) attributes.fresh_cycle = cap(x.fresh.cycle, TAG_MAX);
+      sentry.logger.warn(recoveredTitle(x.path), attributes);
+      void sentry.flush();
       return;
     }
     if ("silent" in r) {
-      // A warning, so its count says how often a store stops answering in the field; the
-      // read's own failure, if it failed, is its status line's report.
       const s = r.silent;
-      sentry.captureMessage(`${storeSilentTitle(s.path)}\n${storeSilentFirstStep(s)}`, {
-        level: "warning",
-        tags: {
-          part: "pages",
-          kind: r.kind,
-          subject: cap(s.path, TAG_MAX),
-          page: r.page,
-          waited_ms: String(s.waitedMs),
-          outcome: s.outcome,
-          read: s.read,
-        },
-        fingerprint,
+      sentry.logger.warn(storeSilentTitle(s.path), {
+        part: "pages",
+        kind: r.kind,
+        subject: cap(s.path, TAG_MAX),
+        page: r.page,
+        first_step: storeSilentFirstStep(s),
+        waited_ms: String(s.waitedMs),
+        outcome: s.outcome,
+        read: s.read,
       });
+      void sentry.flush();
       return;
     }
     if (u === null) return;

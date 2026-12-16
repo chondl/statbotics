@@ -112,6 +112,11 @@ When asked whether the system is running smoothly, read these, all from
 - the leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
   `collection-backlog` (in `/info`'s failure record and in the run lines) and
   `api-slow` (in `/info`'s failure record, source `api`);
+- the pages' notes `store-silent` (a page read past a visitor's browser store that
+  did not answer) and `stale-index-recovered` (a page read through an index older
+  than its files, recovered), log lines of the pages project, never issues (in
+  `make sentry-recent-logs`; each is at most one a browser a day, so a count that
+  grows from day to day is the thing to chase);
 - the data note `health-check-noted` (an event a health check names, such as
   one some of whose TBA match times the season's order did not keep: the check
   `match_order`, whose log line `MATCH ORDER <event> times_not_kept=<n>` gives
@@ -122,8 +127,8 @@ For each note that stands, find its cause and fix it, or propose the change
 needed before it becomes a failure. By the owner's decision the notes send no
 mail, so this check is how they are heard. A test
 (`backend/tests/test_documents.py`) keeps this paragraph naming the five
-leading-indicator notes, the data note, the check `match_order` and the
-commands.
+leading-indicator notes, the pages' two notes, the data note, the check
+`match_order` and the commands.
 
 ## Tenet: pages read only static files
 

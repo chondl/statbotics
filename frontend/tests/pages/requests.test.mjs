@@ -681,7 +681,9 @@ test("a second load whose browser store does not answer draws from the network, 
     assert.equal(event.tags.subject, "team_years/2024.limit=100.metric=epa");
     assert.equal(event.tags.outcome, "data");
     assert.equal(event.tags.read, "page");
-    assert.equal(event.level, "warning");
+    // A note: a log line, no issue.
+    assert.equal(event.type, "log");
+    assert.equal(event.level, "warn");
   } finally {
     if (holder) await holder.evaluate(() => (window.__letGo = true)).catch(() => {});
     await report?.catch(() => {});
@@ -918,18 +920,19 @@ test("a page given an old copy of the index reads the file the index at a fresh 
     assert.ok(texts.some((x) => x.includes(MARK.B)), "the current version is on screen");
     assert.doesNotMatch(await pg.page.innerText("body"), /Could not load/);
     await started;
-    // A sentinel error after the collector started: once it arrives, every earlier report
-    // has arrived too.
+    // The note, then a sentinel error after the collector started: once the sentinel
+    // arrives, every earlier report has arrived too.
+    await S.sentry.received((e) => e.tags?.kind === "stale-index-recovered", LIMIT_MS, mark);
     await pg.page.evaluate(() => setTimeout(() => Promise.reject(new Error("sentinel"))));
     await S.sentry.received((e) => JSON.stringify(e.exception ?? "").includes("sentinel"), LIMIT_MS);
     const others = S.sentry
       .since(mark)
       .filter((r) => !JSON.stringify(r.event.exception ?? "").includes("sentinel"));
-    // No status line, and one warning saying the page was read through a stale index
-    // (re-review finding 2), so a fault that hands browsers an old index is heard.
+    // No status line, and one note (a log line, no issue) saying the page was read through
+    // a stale index (re-review finding 2), so a fault that hands browsers an old index is heard.
     assert.deepEqual(
-      others.map((r) => [r.event.message?.split("\n")[0], r.event.level, r.event.tags?.kind, r.event.tags?.index_from]),
-      [[`Page read through a stale index: ${ev} recovered`, "warning", "stale-index-recovered", "network"]],
+      others.map((r) => [r.event.type, r.event.message, r.event.level, r.event.tags?.kind, r.event.tags?.index_from]),
+      [["log", `Page read through a stale index: ${ev} recovered`, "warn", "stale-index-recovered", "network"]],
       "reports"
     );
   } finally {

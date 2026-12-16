@@ -20,17 +20,40 @@ none carries a fingerprint that names the fault.
   the files. A client holding an old index fails on many event files at once: one issue, not
   one per event. The page collector's daily limit (one report per distinct report per
   browser per UTC day) still counts each file apart.
-- **A deploy failure** is one issue per step of `make ship` (`["ship step failed", <step>]`),
+- **A deploy failure** is one issue per step of `make ship` (`["ship step failed: <step>"]`),
   whatever the release; a pipeline failure, one per source, kind and subject; an alert of the
   failure check, one per source and reason.
+
+## Notes from pages
+
+Two things a page sees are leading indicators, not failures: a read that worked only
+through the index read again at a fresh address (`stale-index-recovered`: the visitor saw
+the data, but something served an index older than its files) and a page read past a
+browser store that did not answer within `STORE_SILENT_MS` (`store-silent`: a visitor's
+browser, not the mirror). Neither is something wrong now that someone should act on at
+once, so neither is an issue: the page collector sends each as a log line of the pages
+project at level `warn`, the pattern of the server's leading-indicator notes (`run-slow`,
+`store-retrying` and the others, which are log lines too). A note sends no mail and does
+not stand in `make sentry-open`; it is counted and read in the log lines (`make
+sentry-recent-logs`, whose rows carry the project and message; the attributes `kind`,
+`subject`, `page` and `first_step` say the rest). The collector's limits hold for notes as
+for issues (one of each note a browser a UTC day, five reports a page load), so a count is
+of browsers a day. Whoever checks the mirror reads them with the server's notes; a count
+that grows from day to day is the cause to find, as for a note that stands on the server.
+A read that fails after a silent store is still a status line, an issue.
 
 ## Test reports
 
 `make sentry-test` and the server's `--test` entry send their error with the environment
-`test`. A test report's issue (tag `kind` `test`) is archived for good: a later test adds an
-event to it, opens nothing and mails nothing. `make sentry-setup`, `make sentry-test` (after
-reading its log lines back) and `make sentry-open` each archive any test report left
-unresolved.
+`test`. A test report's issue (tag `kind` `test`) is archived for good (Sentry's state
+"archived forever"): a later test adds an event to it, opens nothing and mails nothing.
+`make sentry-setup`, `make sentry-test` (after reading its log lines back) and `make
+sentry-open` each archive any test report left unresolved. Only an issue whose fingerprint
+no real report sends is archived for good: the test reports' own (`["server test error"]`,
+`["rig test error"]`). An issue a test made with the fingerprint of a real failure (a
+deliberately failed workflow run, a step failed by hand) is resolved with a comment instead,
+so a real failure reopens it and mails; archived for good, it would join the archived issue
+silently.
 
 ## Deploy failures
 
@@ -96,8 +119,9 @@ of something wrong, none while it stands.
 
 - `frontend/src/api/errorReports.ts`: status-line fingerprint and title by kind of file;
   the collector does not start for a crawler; an Error from an `error` event carries its
-  file, line and column. `frontend/CLAUDE.md`'s report table and DEPLOY.md's report rule
-  follow.
+  file, line and column; the notes `store-silent` and `stale-index-recovered` are log lines,
+  not issues. The report table of [frontend/CLAUDE.md](../../../frontend/CLAUDE.md) and
+  [DEPLOY.md's report rule](../rig/deploy/DEPLOY.md#what-a-report-says) follow.
 - `docs/superpowers/rig/deploy/sentry_report.py`: a passing step resolves its issue; the rig's
   test report has the environment `test`.
 - `backend/src/failures/sentry.py`: the server's test report has the environment `test`.

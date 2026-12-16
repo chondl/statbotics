@@ -167,8 +167,8 @@ so that Sentry's mail alone says what went wrong and where:
 | a value not caught that is not an Error | by what arrived (`uncaughtOf`): `Unhandled rejection with no reason`; `Unhandled rejection whose reason is not an Error (string): "…"`; `Script error from another origin: the browser hides its message and place`; `Uncaught error event with no Error: <message> (<file>:<line>)` | `part`, `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`; a rejection's `value` (a rendering of at most 60 characters: an address without its query string, an e-mail address replaced); an error event's `message`, `file`, `line`, `column` where the browser gives them | one per kind: `["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`, `["uncaught", "error-event", <type>]` |
 | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (<kind>)`: the event's kind, `unknown` for a value pushed in the keeper's place | `part`, `kind`, `page`, `event`, `value_type` `unreadable` | `["uncaught", "unreadable", <kind>]` |
 | a report whose making or sending threw (Sentry's library failing on it) | `Report that could not be sent: <kind>` | `part`, `kind` `unsendable`, `report_kind`, `page` | `["report", "unsendable", <kind>]` |
-| a page read past a browser store that had not answered within `STORE_SILENT_MS` (level `warning`), sent once the read has ended | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa`; second line: how the read ended (the data from the network, or the status line) and the wait; the count is of browsers a day, not page loads | `part`, `kind` `store-silent`, `subject` (the path), `page`, `waited_ms`, `outcome` (`data` or `status-line`), `read` (`page` or `intent`) | `["store-silent"]`: one issue whatever the file |
-| a read recovered through a stale index (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered`; second line: find what served an index older than its files | `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | `["stale-index-recovered"]`: one issue whatever the file |
+| a note, never an issue: a page read past a browser store that had not answered within `STORE_SILENT_MS`, sent once the read has ended | a log line at level `warn`: `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa`; attribute `first_step`: how the read ended (the data from the network, or the status line) and the wait; the count is of browsers a day, not page loads | attributes `part`, `kind` `store-silent`, `subject` (the path), `page`, `first_step`, `waited_ms`, `outcome` (`data` or `status-line`), `read` (`page` or `intent`) | none (a log line); the daily limit keys it `["store-silent"]`, one a browser a day whatever the file |
+| a note, never an issue: a read recovered through a stale index (the visitor saw the data) | a log line at level `warn`: `Page read through a stale index: event/2026laman recovered`; attribute `first_step`: find what served an index older than its files | attributes `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `first_step`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | none (a log line); the daily limit keys it `["stale-index-recovered"]`, one a browser a day whatever the file |
 
 Reading or rendering a reported value never throws out of the collector: what arrived is
 read once per report, inside one `try` (`uncaughtOf`), and is never walked or turned into
@@ -181,9 +181,14 @@ in `storage.tsx`) is a read, or a prefetch, whose file the index named answered 
 which then worked through the index read at a fresh address: the visitor sees the data,
 so without a report a fault that hands browsers an old index (Cloudflare serving the index
 past its `max-age`, a blob collection grace shorter than a cache's life) would leave no
-trace. It is sent at level `warning`, still an issue of the pages project, under the same
-limits; with one fingerprint for every file, each browser in the share sends at most one a
-UTC day, and it takes one of the page load's five reports.
+trace. It is a note, as a silent store is: a log line of the pages project at level `warn`,
+never an issue, so it mails nobody and does not stand in `make sentry-open` (a stale index
+the visitor did not see is a leading indicator, not something wrong now;
+[the issue hygiene design](../docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md#notes-from-pages)).
+It is sent at once (`flush`), under the same limits; keyed by one fingerprint for every
+file, each browser in the share sends at most one a UTC day, and it takes one of the page
+load's five reports. The notes are read and counted in the log lines (`make
+sentry-recent-logs`).
 
 A value that plainly comes from outside the mirror's code (another origin's script error, an
 extension's rejection with no reason) is sent, not dropped: each kind is one issue, under the

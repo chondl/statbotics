@@ -819,8 +819,9 @@ and each is kept and tested where it happens:
     `STORE_SILENT_MS` (2 s), since a stored copy would answer it; then it ends in the status
     line, which reports it (F13.6).
   - A store that has not answered within `STORE_SILENT_MS` is a silent store. Each page read
-    past one is reported to Sentry at level warning (`store-silent`, one issue whatever the
-    file, at most one a day from each browser), once the read has ended, saying how it ended:
+    past one is reported to Sentry as a note, a log line at level warn and no issue
+    (`store-silent`, at most one a day from each browser; [the issue hygiene
+    design](2026-12-16-sentry-issue-hygiene-design.md#notes-from-pages)), once the read has ended, saying how it ended:
     the data from the network, or the status line. So a stuck store stays visible though the
     visitor does not wait for it. The peek of the current-season team page and the idle set
     are not page reads and report nothing.
