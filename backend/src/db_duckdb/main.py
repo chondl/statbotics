@@ -1,5 +1,6 @@
 import atexit
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -35,6 +36,9 @@ def _connection() -> duckdb.DuckDBPyConnection:
 
 
 CACHE_PREFIX = "duckdb_parquet_"
+# A folder this code makes: the prefix, the process's id, then mkdtemp's 8 characters. No
+# folder of the code before (the prefix and 8 characters only) has this shape.
+_CACHE_NAME = re.compile(re.escape(CACHE_PREFIX) + r"(\d+)_[a-z0-9_]{8}")
 
 
 def _make_cache_root() -> str:
@@ -42,20 +46,23 @@ def _make_cache_root() -> str:
     process's id. It is removed when the process exits; a process that never ran its exit
     (a server stopped by a signal, which uvicorn re-raises, or killed) leaves its folder,
     and the next process to make its own removes every folder whose process is gone."""
-    _remove_folders_of_ended_processes(tempfile.gettempdir())
+    parent = tempfile.gettempdir()
+    for name in os.listdir(parent):
+        match = _CACHE_NAME.fullmatch(name)
+        if match and _live_pid(int(match.group(1))) is None:
+            shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
     root = tempfile.mkdtemp(prefix=f"{CACHE_PREFIX}{os.getpid()}_")
     atexit.register(shutil.rmtree, root, ignore_errors=True)
     return root
 
 
-def _remove_folders_of_ended_processes(parent: str) -> None:
-    # Whether a process runs is read from /proc; where there is none, nothing is removed.
-    if not os.path.isdir("/proc/self"):
-        return
-    for name in os.listdir(parent):
-        pid = name[len(CACHE_PREFIX):].split("_", 1)[0]
-        if name.startswith(CACHE_PREFIX) and pid.isdigit() and not os.path.exists(f"/proc/{pid}"):
-            shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
+def _live_pid(pid: int) -> Optional[int]:
+    """`pid` while a process has it; None when no process does."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    return pid
 
 
 def _sync() -> str:

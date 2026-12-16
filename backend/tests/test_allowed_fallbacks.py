@@ -60,7 +60,8 @@ ROUND_2_CLEAN = (
     "frontend/src/api/",
 )
 
-NOT_FOUND_NAME = re.compile(r"^(\w*NotFound(Error)?|NoSuch\w+|FileNotFoundError|KeyError)$")
+NOT_FOUND_NAME = re.compile(
+    r"^(\w*NotFound(Error)?|NoSuch\w+|FileNotFoundError|KeyError|ProcessLookupError)$")
 FIELDS = {
     "kept": {"status", "file", "function", "snippet", "kind", "condition", "visible", "test", "decided_in"},
     "baseline": {"status", "file", "function", "snippet", "kind"},
@@ -428,6 +429,8 @@ def test_sample_shape_a_named_not_found_turned_into_an_absent_value():
     allowed = "def read(k):\n    try:\n        return blob(k)\n    except NotFound:\n        return None\n"
     assert _flags("backend/src/google/new.py", allowed) == []
     allowed = "def read(k):\n    try:\n        v = d[k]\n    except KeyError:\n        v = None\n    return v\n"
+    assert _flags("backend/src/google/new.py", allowed) == []
+    allowed = "def live(p):\n    try:\n        os.kill(p, 0)\n    except ProcessLookupError:\n        return None\n    return p\n"
     assert _flags("backend/src/google/new.py", allowed) == []
     # Not the shape: a default value instead of absence, or a broad exception.
     for body in ("return []", "return {}", "return 0"):
