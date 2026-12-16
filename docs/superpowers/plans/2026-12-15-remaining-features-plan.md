@@ -98,11 +98,42 @@ there, from an answer recorded from the real service. Nothing else outside is to
 
 ## Open items
 
+The work shipped on Tue 2026-12-15 in six deploys (releases 016b9624, 6a003686, 8261327c,
+44c4fe33, 52c59dec, and the fills of the record files and of the past seasons' Events
+files). What is left:
+
 - **Delete `noteworthy_matches/{year}`** (R4.3), in one change: the pipeline stops
   writing it (`src/site/noteworthy.py` and its uploads), its entry leaves the declared
-  list (`backend/tests/data/prepared_files.json`, page kind `older_builds` since deploy 2)
-  and the check of `check_prepared.py`, and its objects are deleted from storage (every
-  season, Google's storage and R2). Due 7 days after deploy 2 (the deploy that removed the
-  Noteworthy tab) has been live, when no page of the previous build is still open.
+  list (`backend/tests/data/prepared_files.json`, page kind `older_builds`) and the check
+  of `check_prepared.py`, and its objects are deleted from storage (every season, Google's
+  storage and R2). Not before Tue 2026-12-22 18:44 PT, 7 days after the deploy that
+  removed the Noteworthy tab went live, when no page of the previous build is still open.
+- **The speed comparison with before is not settled** (R2.3, R3.8, R6.7's first page). The
+  harness run of Tue 12-15 19:12-19:23 PT was answered from Cloudflare's Los Angeles
+  location on a busy machine; every earlier figure (Fri 12-11) was answered from San Jose.
+  Raw first visits were slower (`/teams` 593 ms against 294 ms), and a page that reads no
+  data was 1.45 times slower in the same run, so the difference cannot be put on this
+  work. Rerun the same cells on a quiet machine until a run is answered from San Jose.
+  What the run did settle: the Events page never waits for the place lookup; each Records
+  view reads one file (3.4 to 32 KB for 2026); the second page of a visit is faster with
+  the idle set (Home to Events 150 ms against 859 ms opened directly); the idle set is at
+  most 8 files, about 45 KB.
+- **The reader's place is the Cloudflare location that answered,** not where the reader
+  is: a reader in the San Francisco Bay Area answered from Los Angeles gets "Near you"
+  for Southern California. A better place needs the browser's location prompt; it is not
+  built and not decided.
+- **171 events are placed by hand** at city centres in
+  `backend/scripts/data/location_corrections.json` (132 for 2012-2025, 19 for 2026, 20
+  for 2027; 66 replace a wrong point from FIRST), from general knowledge of the cities,
+  checked only against their state's or country's bounds.
+- **The recorded source answers for the location tables are 19 MB**
+  (`backend/src/data/locations/evidence/`) and ride in the backend image. Keeping fewer
+  results per city search would shrink them.
+- **Ties on a Records match board during an event** are ordered over completed matches
+  only, so a match finished later can change which of two tied matches counts as earlier.
+- **A header link's head start reads the current season** even when the page will open on
+  another season; it only costs bytes.
+- **The home page scrolls sideways by 8 px between 768 and 775 px** (its intro box's
+  button row is 776 px wide). Older than this work.
 - **The page fixtures have no team with five rank cards**, so no page test shows a team
   page's rank cards at their widest.
