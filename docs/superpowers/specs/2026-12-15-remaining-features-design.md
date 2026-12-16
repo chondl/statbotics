@@ -510,7 +510,8 @@ it must either ask for the index before drawing or draw without knowing.
   nothing is slower. A returning reader who opens the Events page directly does not see
   the previous-season event; a first-time reader, and a reader who arrives from another
   page of the site within a minute, does. The Matches page lists the event's matches for
-  every reader, and the home page lists the event as it does any event being played.
+  every reader. The home page does not list a previous-season event, before or after
+  this work.
 - **Wait for the index.** Every reader sees the event. A returning reader's first draw
   waits for one request (9 KB) that the page as built does not make, in November and
   December only.
