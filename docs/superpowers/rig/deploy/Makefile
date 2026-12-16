@@ -637,7 +637,7 @@ ship-site: require-ship export-site ## (partial, ALLOW_PARTIAL=1 only — use `m
 	@test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }
 	$(UPLOAD_CMD)
 
-ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server, on HTML or build files kept the wrong time, or on a missing file of the previous shipped build. Runs inside `make ship` with --commit. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
+ship-check: ## Open one page of each kind at SITE_DOMAIN in a browser; fail on any request to the mirror's server, on HTML or build files kept the wrong time, or on any file of a retained build (the archive's list) not served with its type. Runs inside `make ship` with --commit. Usage: make ship-check [SITE_DOMAIN=$(PREVIEW_DOMAIN)]
 	$(SHIP_CHECK_CMD)
 
 # Read-only GETs at the data address after the rebuild: the live copies, a settled

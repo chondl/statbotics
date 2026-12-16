@@ -1,14 +1,15 @@
 "use client";
 
-import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
 import Link from "next/link";
 
 import { createColumnHelper } from "@tanstack/react-table";
 
+import { reportCaughtError } from "../../../api/errorReports";
 import TitleLine from "../../../components/Help/TitleLine";
 import InsightsTable from "../../../components/Table/InsightsTable";
+import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import {
   TeamLink,
   TeamNumberCell,
@@ -18,6 +19,7 @@ import {
 } from "../../../components/Table/shared";
 import { EventData } from "../../../types/data";
 import { round } from "../../../utils";
+import { PartNotLoaded, workerError } from "../../shared/tabLoading";
 
 type SosDatum = {
   preSimAvgRank: number;
@@ -56,6 +58,7 @@ const detailedColumnHelper = createColumnHelper<any>();
 
 const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => {
   const [simCount, setSimCount] = useState(1000);
+  const [workerFailed, setWorkerFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
 
   const workerRef = useRef<Worker | null>();
@@ -72,6 +75,12 @@ const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => 
     workerRef.current = new Worker(new URL("./worker.ts", import.meta.url));
     workerRef.current.addEventListener("message", (evt) => {
       setWorkerMessages([...workerMessages, evt.data]);
+    });
+    // A worker that did not start (its script not served) or that threw sends no message:
+    // without this the tab would wait for ever with nothing reported.
+    workerRef.current.addEventListener("error", (evt) => {
+      setWorkerFailed(true);
+      reportCaughtError(workerError("SOS", evt));
     });
   }, [workerMessages]);
 
@@ -262,9 +271,16 @@ const SosSection = ({ eventId, data }: { eventId: string; data: EventData }) => 
     [year, data, disableHighlight]
   );
 
+  if (workerFailed) return <PartNotLoaded />;
+
   return (
     <div className="w-full flex flex-col justify-center items-center">
-      <div className="w-full mb-4"><TitleLine title={<span className="text-2xl font-bold">Strength of Schedule</span>} panel="event.sos" /></div>
+      <div className="w-full mb-4">
+        <TitleLine
+          title={<span className="text-2xl font-bold">Strength of Schedule</span>}
+          panel="event.sos"
+        />
+      </div>
       <div className="w-full mb-4">
         Using EPA ratings and RP strengths from before and after the event, we estimate the impact
         of each team&apos;s schedule.{" "}

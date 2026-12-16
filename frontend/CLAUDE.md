@@ -108,7 +108,13 @@ A status line drawn elsewhere reports the same way: pass the read's own result t
 `DataStatus`, never a result built by hand (the home page's `MissingLine` takes the file,
 status and read from `liveStatusLine`). An error a part of a page catches and replaces with its
 status line (the home page's `Contain`) goes through `reportCaughtError`, under the same
-limits.
+limits. So does a part whose code is not served: every `next/dynamic` import takes
+`TabLoading` (a tab) or `PartLoading` (a part inside one, the line chart) as its `loading`,
+which on the import's `error` shows "Could not load this part of the page. Reload the page to
+load it again." (`PartNotLoaded`, `src/pagesContent/shared/tabLoading.tsx`) and reports the
+error once; a simulation worker (Simulation, SOS) listens for its `error` event and does the
+same (`workerError`). A new lazily loaded part or worker does likewise
+(`tests/pages/missingCode.test.mjs`).
 Before content is drawn only the keeper runs: an inline script of at most 400 bytes in every
 page's head (`_document.tsx`) that pushes each `error` and `unhandledrejection` event, as
 `[kind, event]`, to `window.__statbotics_errors` and does nothing else; the collector reads

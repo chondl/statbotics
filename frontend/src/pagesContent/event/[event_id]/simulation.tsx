@@ -1,12 +1,13 @@
 "use client";
 
-import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Range } from "react-range";
 
 import { createColumnHelper } from "@tanstack/react-table";
 
+import { reportCaughtError } from "../../../api/errorReports";
 import InsightsTable from "../../../components/Table/InsightsTable";
+import { EVENT_ROWS_PER_PAGE } from "../../../components/Table/rowsPerPage";
 import {
   TeamLink,
   TeamNumberCell,
@@ -17,6 +18,7 @@ import {
 import { APITeamEvent } from "../../../types/api";
 import { EventData } from "../../../types/data";
 import { round } from "../../../utils";
+import { PartNotLoaded, workerError } from "../../shared/tabLoading";
 import { simulationEPAs } from "./simEpa";
 
 type SimResults = {
@@ -48,6 +50,7 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
   const [index, setIndex] = useState(eventOngoing ? qualsN : -1);
   const [finalIndex, setFinalIndex] = useState(eventOngoing ? qualsN : -1);
   const [simCount, setSimCount] = useState(1000);
+  const [workerFailed, setWorkerFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
 
   const workerRef = useRef<Worker | null>();
@@ -62,6 +65,12 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
     workerRef.current = new Worker(new URL("./worker.ts", import.meta.url));
     workerRef.current.addEventListener("message", (evt) => {
       setWorkerMessages([...workerMessages, evt.data]);
+    });
+    // A worker that did not start (its script not served) or that threw sends no message:
+    // without this the tab would wait for ever with nothing reported.
+    workerRef.current.addEventListener("error", (evt) => {
+      setWorkerFailed(true);
+      reportCaughtError(workerError("Simulation", evt));
     });
   }, [workerMessages]);
 
@@ -250,6 +259,8 @@ const SimulationSection = ({ eventId, data }: { eventId: string; data: EventData
     ],
     [year, data.year]
   );
+
+  if (workerFailed) return <PartNotLoaded />;
 
   return (
     <div className="w-full flex flex-col justify-center items-center">

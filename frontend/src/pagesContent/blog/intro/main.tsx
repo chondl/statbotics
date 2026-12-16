@@ -151,9 +151,11 @@ const PageContent = () => {
         <span className="text-xs text-blue-500">(Click to {showFactors ? "hide" : "expand"})</span>
       </h3>
       {showFactors && (
-        <p>
-          We&apos;re simplifying things here, but I wanted to give you a brief overview of some
-          other factors the EPA model considers.
+        <>
+          <p>
+            We&apos;re simplifying things here, but I wanted to give you a brief overview of some
+            other factors the EPA model considers.
+          </p>
           <ul>
             <li>
               <strong>Team history</strong>: The EPA model doesn&apos;t start with a blank slate. At
@@ -183,7 +185,7 @@ const PageContent = () => {
               margin.
             </li>
           </ul>
-        </p>
+        </>
       )}
       <h3 id="how-can-i-use-the-epa-model">How can I use the EPA model?</h3>
       <p>
@@ -221,29 +223,27 @@ const PageContent = () => {
         </span>
       </h3>
       {showAdvantages && (
-        <p>
-          <ul>
-            <li>
-              <strong>Accurate</strong>: The EPA model is more accurate than OPR and Elo. The EPA
-              model is also slightly more accurate than the OPR/Elo average. The EPA model is well
-              calibrated and can be used to forecast multiple matches into the future.
-              <SeasonTable />
-            </li>
-            <li>
-              <strong>Interpretable</strong>: Similar to OPR, the EPA model is in point units and
-              can be easily interpreted. EPA can also be separated into components for auto, teleop,
-              and endgame scoring. This makes it easy to see which teams are good at particular
-              tasks. EPA also includes Ranking Point scores.
-            </li>
-            <li>
-              <strong>Unbiased</strong>: Compared to manual scouting, EPA is unbiased. By applying
-              the same model to every team, you can compare teams across events and locations
-              without worrying about data quality and scouting biases. You can also use EPA to find
-              teams that might have been overlooked due to team age, past performance, location, or
-              other factors.
-            </li>
-          </ul>
-        </p>
+        <ul>
+          <li>
+            <strong>Accurate</strong>: The EPA model is more accurate than OPR and Elo. The EPA
+            model is also slightly more accurate than the OPR/Elo average. The EPA model is well
+            calibrated and can be used to forecast multiple matches into the future.
+            <SeasonTable />
+          </li>
+          <li>
+            <strong>Interpretable</strong>: Similar to OPR, the EPA model is in point units and can
+            be easily interpreted. EPA can also be separated into components for auto, teleop, and
+            endgame scoring. This makes it easy to see which teams are good at particular tasks. EPA
+            also includes Ranking Point scores.
+          </li>
+          <li>
+            <strong>Unbiased</strong>: Compared to manual scouting, EPA is unbiased. By applying the
+            same model to every team, you can compare teams across events and locations without
+            worrying about data quality and scouting biases. You can also use EPA to find teams that
+            might have been overlooked due to team age, past performance, location, or other
+            factors.
+          </li>
+        </ul>
       )}
       <h3 onClick={() => setShowDisadvantages(!showDisadvantages)} className="cursor-pointer">
         Disadvantages of the EPA model{" "}
@@ -252,101 +252,91 @@ const PageContent = () => {
         </span>
       </h3>
       {showDisadvantages && (
-        <p>
-          <ul>
-            <li>
-              <strong>Changes in performance</strong>: The EPA model assumes a team&apos;s
-              performance is correlated with its previous performance. If your robot breaks for two
-              matches, your EPA rating will likely drop. Even if you fix the problem, it might take
-              a few matches for your EPA rating to recover. Similarly, if you add a new feature to
-              your robot, it might take a few matches for your rating to increase. Scouting can be
-              used to provide the real-world context that the EPA model lacks.
-            </li>
-            <li>
-              <strong>Saturated scoring</strong>: This mainly applies to the top 1% of teams. The
-              EPA model assumes that an alliance&apos;s score is the sum of the EPA ratings of each
-              team. If two or three exceptionally strong teams are on the same alliance, they might
-              saturate the scoring opportunities, leading to a lower score than expected and
-              unfairly reducing their EPA ratings.
-            </li>
-          </ul>
-        </p>
-      )}
-      <h3>Frequently Asked Questions</h3>
-      <p>
         <ul>
           <li>
-            <strong>Where can I access EPA data?</strong> Congratulations on finding the Statbotics
-            website! This is the primary home for everything EPA. Check out the various tabs and
-            links to get a feel for the site. There are also{" "}
-            <Link
-              href="/docs/python"
-              rel="noopener noreferrer"
-              target="_blank"
-              className="not-prose text_link text-blue-500"
-            >
-              Python
-            </Link>{" "}
-            and{" "}
-            <Link
-              href="/docs/api"
-              rel="noopener noreferrer"
-              target="_blank"
-              className="not-prose text_link text-blue-500"
-            >
-              REST
-            </Link>{" "}
-            APIs available for developers to integrate EPA into their own applications.
+            <strong>Changes in performance</strong>: The EPA model assumes a team&apos;s performance
+            is correlated with its previous performance. If your robot breaks for two matches, your
+            EPA rating will likely drop. Even if you fix the problem, it might take a few matches
+            for your EPA rating to recover. Similarly, if you add a new feature to your robot, it
+            might take a few matches for your rating to increase. Scouting can be used to provide
+            the real-world context that the EPA model lacks.
           </li>
           <li>
-            <strong>How much do past seasons affect results?</strong> Using data from past seasons
-            helps the EPA model adapt to a team&apos;s performance in the early stages of a season.
-            After a few matches, the EPA model will be based primarily on the current season&apos;s
-            data. By your second event, your EPA rating will be almost entirely based on the current
-            season&apos;s data.
-          </li>
-          <li id="what-do-the-colors-mean">
-            <strong>What do the colors mean?</strong> The website uses a color scheme to visually
-            represent the percentile of a team&apos;s EPA rating relative to other teams. The blue
-            highlight represents the{" "}
-            <span className={classnames(CONDITIONAL_COLORS[4], "p-1 rounded")}>
-              top 1% of teams
-            </span>
-            , the dark green highlight represents the{" "}
-            <span className={classnames(CONDITIONAL_COLORS[3], "p-1 rounded")}>
-              top 10% of teams
-            </span>
-            , and the light green highlight represents the{" "}
-            <span className={classnames(CONDITIONAL_COLORS[2], "p-1 rounded")}>
-              top 25% of teams
-            </span>
-            . Most teams are not highlighted (25% to 75%), and the{" "}
-            <span className={classnames(CONDITIONAL_COLORS[0], "p-1 rounded")}>
-              bottom 25% of teams
-            </span>{" "}
-            are highlighted in red.The colors are designed to be easy to read and distinguish
-            between teams.
-          </li>
-          <li>
-            <strong>Where can I learn more?</strong> Check out the rest of the blog posts for more
-            information on the derivation and implementation of the EPA model. You can also read the{" "}
-            <Link
-              href="https://www.chiefdelphi.com/t/statbotics-2023-season/423703"
-              rel="noopener noreferrer"
-              target="_blank"
-              className="not-prose text_link text-blue-500"
-            >
-              Chief Delphi thread
-            </Link>{" "}
-            to learn more about active development.
-          </li>
-          <li>
-            <strong>How can I report bugs/feature requests?</strong> Feel free to share them on the
-            Chief Delphi Thread. You can also use the Canny link in the header dropdown or contact
-            me directly (email linked above).
+            <strong>Saturated scoring</strong>: This mainly applies to the top 1% of teams. The EPA
+            model assumes that an alliance&apos;s score is the sum of the EPA ratings of each team.
+            If two or three exceptionally strong teams are on the same alliance, they might saturate
+            the scoring opportunities, leading to a lower score than expected and unfairly reducing
+            their EPA ratings.
           </li>
         </ul>
-      </p>
+      )}
+      <h3>Frequently Asked Questions</h3>
+      <ul>
+        <li>
+          <strong>Where can I access EPA data?</strong> Congratulations on finding the Statbotics
+          website! This is the primary home for everything EPA. Check out the various tabs and links
+          to get a feel for the site. There are also{" "}
+          <Link
+            href="/docs/python"
+            rel="noopener noreferrer"
+            target="_blank"
+            className="not-prose text_link text-blue-500"
+          >
+            Python
+          </Link>{" "}
+          and{" "}
+          <Link
+            href="/docs/api"
+            rel="noopener noreferrer"
+            target="_blank"
+            className="not-prose text_link text-blue-500"
+          >
+            REST
+          </Link>{" "}
+          APIs available for developers to integrate EPA into their own applications.
+        </li>
+        <li>
+          <strong>How much do past seasons affect results?</strong> Using data from past seasons
+          helps the EPA model adapt to a team&apos;s performance in the early stages of a season.
+          After a few matches, the EPA model will be based primarily on the current season&apos;s
+          data. By your second event, your EPA rating will be almost entirely based on the current
+          season&apos;s data.
+        </li>
+        <li id="what-do-the-colors-mean">
+          <strong>What do the colors mean?</strong> The website uses a color scheme to visually
+          represent the percentile of a team&apos;s EPA rating relative to other teams. The blue
+          highlight represents the{" "}
+          <span className={classnames(CONDITIONAL_COLORS[4], "p-1 rounded")}>top 1% of teams</span>,
+          the dark green highlight represents the{" "}
+          <span className={classnames(CONDITIONAL_COLORS[3], "p-1 rounded")}>top 10% of teams</span>
+          , and the light green highlight represents the{" "}
+          <span className={classnames(CONDITIONAL_COLORS[2], "p-1 rounded")}>top 25% of teams</span>
+          . Most teams are not highlighted (25% to 75%), and the{" "}
+          <span className={classnames(CONDITIONAL_COLORS[0], "p-1 rounded")}>
+            bottom 25% of teams
+          </span>{" "}
+          are highlighted in red.The colors are designed to be easy to read and distinguish between
+          teams.
+        </li>
+        <li>
+          <strong>Where can I learn more?</strong> Check out the rest of the blog posts for more
+          information on the derivation and implementation of the EPA model. You can also read the{" "}
+          <Link
+            href="https://www.chiefdelphi.com/t/statbotics-2023-season/423703"
+            rel="noopener noreferrer"
+            target="_blank"
+            className="not-prose text_link text-blue-500"
+          >
+            Chief Delphi thread
+          </Link>{" "}
+          to learn more about active development.
+        </li>
+        <li>
+          <strong>How can I report bugs/feature requests?</strong> Feel free to share them on the
+          Chief Delphi Thread. You can also use the Canny link in the header dropdown or contact me
+          directly (email linked above).
+        </li>
+      </ul>
     </PageLayout>
   );
 };

@@ -133,6 +133,48 @@ class Retention(unittest.TestCase):
         self.assertEqual(ss.files_to_drop(builds, archive, T0, KEEP), {"a.js", "stray.js"})
 
 
+class OldTabs(unittest.TestCase):
+    """The owner's rule: a tab opened on any build live within the carry period keeps
+    working after any number of later ships, because every upload holds every file such a
+    build names. A sequence of ships over three weeks (some an hour apart, some days apart;
+    some with a failed `shipped` step) is played through stage, the upload's file set and
+    shipped, against one archive."""
+
+    def test_every_upload_holds_every_file_of_every_build_live_within_the_period(self):
+        import random
+        rng = random.Random(6238)
+        archive = DictArchive(builds=[])
+        t = T0
+        live_from = {}  # build id -> (went live, its files); a failed `shipped` still went live
+        for n in range(40):
+            t += timedelta(hours=rng.choice([1, 2, 5, 20, 50, 100]))
+            bid = f"B{n}"
+            # A build shares a framework chunk with every other, and some of its pages' chunks
+            # with the build before it; its manifest and a few chunks are its own.
+            files = {"chunks/framework.js": b"f", f"chunks/page-{n // 3}.js": b"p", f"chunks/lazy-{n}.js": b"l",
+                     f"chunks/worker-{n // 5}.js": b"w", f"media/font-{n // 10}.woff2": b"t", f"css/{n // 4}.css": b"c"}
+            with tempfile.TemporaryDirectory() as out:
+                make_out(out, bid, files)
+                ss.stage(archive, out, t)
+                upload = {os.path.relpath(p, os.path.join(out, "_next", "static")).replace(os.sep, "/")
+                          for p in glob.glob(os.path.join(out, "_next", "static", "**", "*"), recursive=True)
+                          if os.path.isfile(p)}
+                live_from[bid] = (t, {f"{bid}/_buildManifest.js", *files})
+                # The upload replaces the site's files: a build whose next build went live
+                # less than the period ago (or the newest) must find all of its files in it.
+                order = sorted(live_from, key=lambda b: live_from[b][0])
+                for prev, nxt in zip(order, order[1:] + [None]):
+                    superseded = live_from[nxt][0] if nxt else t
+                    if (t - superseded).total_seconds() < KEEP:
+                        missing = live_from[prev][1] - upload
+                        self.assertEqual(missing, set(), f"ship {bid}: build {prev} lacks {sorted(missing)}")
+                if rng.random() < 0.85:  # otherwise `shipped` failed after the upload
+                    ss.shipped(archive, out, t + timedelta(minutes=3), COMMIT)
+            listed = {p for b in archive.builds for p in b["files"]}
+            self.assertLessEqual(listed, set(archive.files), "a listed file is not in the archive")
+        self.assertLess(len(archive.builds), 40, "builds past the period are dropped from the list")
+
+
 class StageAndShipped(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

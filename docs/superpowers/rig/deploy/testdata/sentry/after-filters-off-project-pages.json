@@ -1,0 +1,19 @@
+{
+ "body": {
+  "options": {
+   "filters:blacklisted_ips": "",
+   "filters:chunk-load-error": false,
+   "filters:error_messages": "",
+   "filters:log_messages": "",
+   "filters:react-hydration-errors": false,
+   "filters:releases": "",
+   "filters:trace_metric_names": "",
+   "quotas:spike-protection-disabled": false
+  }
+ },
+ "headers": {
+  "content-type": "application/json"
+ },
+ "request": "PUT /api/0/projects/christopher-hondl/statbotics-pages/ {'options': {'filters:react-hydration-errors': false, 'filters:chunk-load-error': false}} (answered 200, Wed 12-16 07:12 PT), then GET of the same project",
+ "status": 200
+}

@@ -16,7 +16,8 @@
   * the projects `SENTRY_PROJECT_SERVER` (platform python) and `SENTRY_PROJECT_PAGES`
     (javascript), each set not to store visitors' network addresses and with spike
     protection on; on the pages project the inbound filters for web crawlers, browser
-    extensions and old browsers;
+    extensions and old browsers on, and those for script files that could not load
+    (`chunk-load-error`) and React's hydration errors off;
   * the cron monitor `SENTRY_CRON_MONITOR` in the server project, on the location
     workflow's schedule (Mondays 14:17 UTC), margin and longest run 30 minutes;
   * the uptime monitor (a detector) on the failure check, only when the failure check
@@ -77,6 +78,11 @@ USER_AGENT = "statbotics-rig/sentry-setup"
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 PAGES_FILTERS = ("web-crawlers", "browser-extensions", "legacy-browsers")
+# Sentry's filters for a script file that could not load and for React's hydration errors
+# start on in a new javascript project, and are project options, not entries of filters/.
+# Both stay off in the pages project: each such report is a fault of a page (the issue
+# hygiene design, "Reports from outside the mirror").
+PAGES_OFF_OPTIONS = ("filters:chunk-load-error", "filters:react-hydration-errors")
 # legacy-browsers is set by its sub-filters, not `active` (Sentry's documentation). The list
 # is the one a new javascript project starts with, in Sentry's order (seen Tue 12-15).
 LEGACY_BROWSERS = ["android", "chrome", "edge", "firefox", "ie", "opera", "opera_mini", "safari"]
@@ -247,8 +253,23 @@ class Setup:
         self.spike_protection(slug, p)
         if filters:
             self.inbound_filters(slug, filters)
+            self.options_off(slug, p, PAGES_OFF_OPTIONS)
         self.dsn(slug, p)
         return p
+
+    def options_off(self, slug: str, p: dict, names: tuple) -> None:
+        """Each option in `names` set False; Sentry merges the options a PUT names into the
+        project's others (seen Wed 12-16, after-filters-off-project-pages.json)."""
+        on = [n for n in names if p["options"].get(n) is not False]
+        for n in names:
+            if n not in on:
+                self.r.item(f"filter {n.split(':', 1)[1]} {slug}", "found (off)")
+        if not on:
+            return
+        if self.write(f"filters {', '.join(on)} {slug}", "PUT", f"projects/{self.org}/{slug}/",
+                      {"options": {n: False for n in on}}) is not None:
+            for n in on:
+                self.r.item(f"filter {n.split(':', 1)[1]} {slug}", "changed (off)")
 
     def spike_protection(self, slug: str, p: dict) -> None:
         name = f"spike protection {slug}"
