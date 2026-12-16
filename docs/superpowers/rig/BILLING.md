@@ -186,7 +186,8 @@ A final `pg_dump` is preserved at
 **`gs://statbotics-staging-db-final-export/statbotics3-final-2026-07-27.sql.gz`**
 (192 MiB, ~$0.004/mo). It is a **separate, private** bucket with
 public-access-prevention on — deliberately *not* `statbotics-staging-site`,
-which is world-readable (`allUsers: objectViewer`). Delete it whenever you are
+which was then world-readable (`allUsers: objectViewer`; private since the owner's
+decision of Wed 2026-12-16, `deploy.sh bucket`). Delete it whenever you are
 comfortable; the DB is fully reproducible from TBA via a db-less
 `reset_all_years` regardless.
 
