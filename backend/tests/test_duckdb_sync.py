@@ -62,3 +62,55 @@ def test_a_season_with_tables_and_no_file_is_an_error(tmp_path, monkeypatch):
         duck.get_events()
     # A season the index has no tables for has no rows.
     assert duck.get_team_years(year=2030) == []
+
+
+def test_the_downloaded_tables_are_removed_when_the_process_exits(tmp_path, monkeypatch):
+    # Each server or script that reads the tables downloads them (hundreds of MB) into a
+    # folder of its own; what it registers for its exit removes that folder.
+    at_exit = []
+    monkeypatch.setattr(duck.atexit, "register", lambda f, *a, **k: at_exit.append((f, a, k)))
+    monkeypatch.setattr(duck.tempfile, "tempdir", str(tmp_path))
+    root = duck._make_cache_root()
+    os.makedirs(os.path.join(root, "gen_1", duck.PARQUET_PREFIX))
+    assert os.path.dirname(root) == str(tmp_path)
+    for f, a, k in at_exit:
+        f(*a, **k)
+    assert os.listdir(tmp_path) == []
+
+
+# The largest process id there can be: no process on Linux or macOS has it.
+NEVER_A_PROCESS = 2**31 - 1
+
+
+def test_folders_of_ended_processes_are_removed_and_others_kept(tmp_path, monkeypatch):
+    # A server stopped by a signal never runs its exit; the next process to make its
+    # folder removes those whose process is gone. It keeps a running process's folder, and
+    # every name it did not make: the folders of the code before were the prefix and 8
+    # characters, some of them digits and underscores.
+    monkeypatch.setattr(duck.atexit, "register", lambda *a, **k: None)
+    monkeypatch.setattr(duck.tempfile, "tempdir", str(tmp_path))
+    ended = f"{duck.CACHE_PREFIX}{NEVER_A_PROCESS}_abc_1234"
+    kept = [f"{duck.CACHE_PREFIX}{os.getpid()}_def_5678", f"{duck.CACHE_PREFIX}123_abcd",
+            f"{duck.CACHE_PREFIX}12345678", f"{duck.CACHE_PREFIX}{NEVER_A_PROCESS}",
+            f"{duck.CACHE_PREFIX}{NEVER_A_PROCESS}_abc",
+            f"{duck.CACHE_PREFIX}{NEVER_A_PROCESS}_abcdefgh.extra", "other_99_abcdefgh"]
+    for name in [ended, *kept]:
+        (tmp_path / name / "gen_1").mkdir(parents=True)
+    root = duck._make_cache_root()
+    assert sorted(os.listdir(tmp_path)) == sorted([*kept, os.path.basename(root)])
+
+
+def test_a_live_pid_is_known_from_one_no_process_has():
+    assert duck._live_pid(os.getpid()) == os.getpid()
+    assert duck._live_pid(NEVER_A_PROCESS) is None
+
+
+def test_the_first_read_makes_the_folder_that_is_removed(tmp_path, monkeypatch):
+    made = []
+    monkeypatch.setattr(duck, "_make_cache_root", lambda: made.append(1) or str(tmp_path))
+    monkeypatch.setattr(duck, "_cache_root", None)
+    monkeypatch.setattr(duck, "_current_dir", None)
+    monkeypatch.setattr(storage, "_bucket", lambda: UnreadableIndex())
+    with pytest.raises(ServiceUnavailable):
+        duck.get_team_years(year=2025)
+    assert made == [1]

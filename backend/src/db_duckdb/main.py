@@ -1,4 +1,6 @@
+import atexit
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -33,6 +35,36 @@ def _connection() -> duckdb.DuckDBPyConnection:
     return _con
 
 
+CACHE_PREFIX = "duckdb_parquet_"
+# A folder this code makes: the prefix, the process's id, then mkdtemp's 8 characters. No
+# folder of the code before (the prefix and 8 characters only) has this shape.
+_CACHE_NAME = re.compile(re.escape(CACHE_PREFIX) + r"(\d+)_[a-z0-9_]{8}")
+
+
+def _make_cache_root() -> str:
+    """The folder of this process's downloaded tables (hundreds of MB), named by the
+    process's id. It is removed when the process exits; a process that never ran its exit
+    (a server stopped by a signal, which uvicorn re-raises, or killed) leaves its folder,
+    and the next process to make its own removes every folder whose process is gone."""
+    parent = tempfile.gettempdir()
+    for name in os.listdir(parent):
+        match = _CACHE_NAME.fullmatch(name)
+        if match and _live_pid(int(match.group(1))) is None:
+            shutil.rmtree(os.path.join(parent, name), ignore_errors=True)
+    root = tempfile.mkdtemp(prefix=f"{CACHE_PREFIX}{os.getpid()}_")
+    atexit.register(shutil.rmtree, root, ignore_errors=True)
+    return root
+
+
+def _live_pid(pid: int) -> Optional[int]:
+    """`pid` while a process has it; None when no process does."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    return pid
+
+
 def _sync() -> str:
     global _cache_root, _current_dir, _prev_dir, _keys
     global _manifest_generation, _last_sync
@@ -50,7 +82,7 @@ def _sync() -> str:
         from src.google.storage import _bucket
 
         if _cache_root is None:
-            _cache_root = tempfile.mkdtemp(prefix="duckdb_parquet_")
+            _cache_root = _make_cache_root()
 
         # A failed read of the table index fails the read (F1.7): answering
         # from the tables of an older index would serve numbers that look
