@@ -62,7 +62,21 @@ export type ErrorReportDeps = {
 type Report =
   | { error: unknown; kind: "uncaught-error" | "caught-error"; page: string }
   | { path: string; status: string; page: string; read?: ReadNote }
-  | { recovered: RecoveredRead; kind: "stale-index-recovered"; page: string };
+  | { recovered: RecoveredRead; kind: "stale-index-recovered"; page: string }
+  | { silent: StoreSilent; kind: "store-silent"; page: string };
+
+// A read of the browser's store that did not answer within the store wait (core/store.ts
+// StoreSilent, repeated here).
+export type StoreSilent = { path: string; waitedMs: number };
+
+// A silent store's title and first step: one issue whatever the file (STORE_SILENT_FINGERPRINT).
+export function storeSilentTitle(path: string): string {
+  return `Page read past a browser store that did not answer: ${path}`;
+}
+export function storeSilentFirstStep(waitedMs: number): string {
+  return `First step: the visitor saw the data, read from the network after ${waitedMs / 1000} s; count these against the page loads.`;
+}
+export const STORE_SILENT_FINGERPRINT = ["store-silent"];
 
 // What a failed read asked for (core/fetched.ts ReadNote; repeated here so that this module
 // stays import-free).
@@ -333,6 +347,7 @@ function formatted(r: Extract<Report, { error: unknown }>): Uncaught {
 function fingerprintOf(r: Report, u: Uncaught | null): string[] {
   if ("path" in r) return ["status-line", r.path, r.status];
   if ("recovered" in r) return RECOVERED_FINGERPRINT;
+  if ("silent" in r) return STORE_SILENT_FINGERPRINT;
   const v = u === null ? formatted(r) : u;
   return "error" in v ? ["error", describe(v.error)] : v.fingerprint;
 }
@@ -477,6 +492,17 @@ export function makeErrorReports(deps: ErrorReportDeps) {
       });
       return;
     }
+    if ("silent" in r) {
+      // The visitor saw the data, later: a warning, so its count says how often a store
+      // stops answering in the field.
+      const s = r.silent;
+      sentry.captureMessage(`${storeSilentTitle(s.path)}\n${storeSilentFirstStep(s.waitedMs)}`, {
+        level: "warning",
+        tags: { part: "pages", kind: r.kind, subject: cap(s.path, TAG_MAX), page: r.page, waited_ms: String(s.waitedMs) },
+        fingerprint,
+      });
+      return;
+    }
     if (u === null) return;
     if ("error" in u) {
       // An error is titled by its own type and message, and keeps its own stack trace.
@@ -564,6 +590,11 @@ export function makeErrorReports(deps: ErrorReportDeps) {
     reportRecoveredRead(recovered: RecoveredRead): void {
       offer({ recovered, kind: "stale-index-recovered", page: pagePath() });
     },
+    // A read of the browser's store that did not answer within the store wait: kept until
+    // reports start, then sent under the same limits.
+    reportStoreSilent(silent: StoreSilent): void {
+      offer({ silent, kind: "store-silent", page: pagePath() });
+    },
     start,
   };
 }
@@ -605,6 +636,12 @@ export function reportCaughtError(error: unknown): void {
 // start, then sent (the reader calls it, wired in storage.tsx).
 export function reportRecoveredRead(recovered: RecoveredRead): void {
   collector().reportRecoveredRead(recovered);
+}
+
+// A read of the browser's store that did not answer within the store wait: kept until
+// reports start, then sent (the store calls it, wired in storage.tsx).
+export function reportStoreSilent(silent: StoreSilent): void {
+  collector().reportStoreSilent(silent);
 }
 
 // Called by _app.tsx once the page's content is drawn: loads Sentry's library and sends what

@@ -13,6 +13,7 @@ import {
   LIVE_LIST,
   OWN_WINDOWS,
   SEASON_FILE,
+  STORE_WAIT_MS,
   eventFreshness,
   makeStore,
   seasonEventsFreshness,
@@ -72,7 +73,8 @@ const SETTLED = { kind: "given", windows: [] };
 // faults: the browser's store or localStorage failing, as the designed degradations of
 // the page's storage meet them: "get" (a read throws), "setNow" (a write throws at once),
 // "setLater" (a write is refused after it was accepted), "keys" (listing the store
-// fails), "hint" (localStorage throws on every write).
+// fails), "hint" (localStorage throws on every write), "getNever" (a read is never answered,
+// as when another tab of the site holds a write on the store).
 function world({
   idb = new Map(),
   local = new Map(),
@@ -141,6 +143,7 @@ function world({
     get: async (k) => {
       gets.push(k);
       if (faults.includes("get")) throw new DOMException("The store cannot be read", "UnknownError");
+      if (faults.includes("getNever")) return new Promise(() => {});
       return structuredClone(idb.get(k));
     },
     set: (k, v) => {
@@ -166,6 +169,9 @@ function world({
       local.set(k, v);
     },
   };
+  // The store wait's timers: none runs until the test runs them (runTimers).
+  const timers = [];
+  const silent = [];
   const make = () =>
     makeStore({
       reader,
@@ -174,8 +180,14 @@ function world({
       now: () => clock.t,
       currYear,
       idle: (fn) => idleQueue.push(fn),
+      timer: (fn, ms) => timers.push({ fn, ms }),
+      storeSilent: (s) => silent.push(s),
       log: (...args) => logs.push(args.map(String).join(" ")),
     });
+  const runTimers = async () => {
+    while (timers.length) timers.shift().fn();
+    await tick();
+  };
   const flushIdle = async () => {
     while (idleQueue.length) await idleQueue.shift()();
     await tick();
@@ -188,7 +200,7 @@ function world({
       release();
     };
   };
-  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs };
+  return { clock, calls, index, live, idb, local, store: make(), make, flushIdle, idleQueue, hold, sets, dels, gates, resolved, gets, addressOf, logs, timers, runTimers, silent };
 }
 
 const rec = (data, at, address) =>
@@ -471,6 +483,8 @@ test("no localStorage", async () => {
     now: () => T0,
     currYear: CURR,
     idle: () => {},
+    timer: () => {},
+    storeSilent: () => {},
   });
   assert.deepEqual(await throwing.readFreshOrSettled(AAA, eventFresh), { status: "ok", data: aaa(1) });
 });
@@ -631,6 +645,50 @@ test("a store that cannot be read: the network read and its result, as with an e
   assert.deepEqual(w.calls, empty.calls);
 });
 
+// The blank second load (Tue 12-15 18:20 PT): the Teams page's stored copy is settled, so the
+// head script sends nothing and the page's read asks the store first. A store that never
+// answered left the read pending for ever: no request, no data, no status line.
+test("a store that does not answer: after STORE_WAIT_MS the read goes on as with an empty store, and says so", async () => {
+  const TOP26 = "team_years/2026.limit=100.metric=epa";
+  const top26 = { team_years: [{ team: 254 }], year: 2026, unsettled: [[T0 - 400 * H, T0 - 300 * H]] };
+  const w = world({ idb: new Map([[`v7_${TOP26}`, rec(top26, T0 - H)]]), faults: ["getNever"] });
+  w.index.set(TOP26, top26);
+  let result = null;
+  const read = w.store.readFreshOrSettled(TOP26, SEASON_FILE).then((r) => (result = r));
+  await tick();
+  assert.equal(result, null, "the read waits for the store first");
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.timers.map((t) => t.ms), [STORE_WAIT_MS]);
+  await w.runTimers();
+  await read;
+  assert.deepEqual(result, { status: "ok", data: top26 });
+  assert.deepEqual(w.calls, [`read ${TOP26}`]);
+  assert.deepEqual(w.silent, [{ path: TOP26, waitedMs: STORE_WAIT_MS }]);
+});
+
+test("a store that answers within STORE_WAIT_MS is used, and nothing is said", async () => {
+  const w = world({ idb: new Map([[`v7_${BBB}`, rec(bbb(1), T0 - H)]]) });
+  assert.deepEqual(await w.store.readFreshOrSettled(BBB, eventFresh), { status: "ok", data: bbb(1) });
+  await w.runTimers();
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(w.silent, []);
+});
+
+test("every page read ends in data or a status line, the store silent or not", async () => {
+  // The invariant: no wait of a read is left without an end. A store that never answers
+  // and a data address that answers nothing (the browser ends such a fetch: a rejection)
+  // end in the status line's result.
+  const w = world({ faults: ["getNever"] });
+  w.index.set(BBB, new Error("Failed to fetch"));
+  const read = w.store.readFreshOrSettled(BBB, eventFresh);
+  await w.runTimers();
+  assert.deepEqual(await read, { status: "missing", path: BBB });
+  // peekStored and the idle set's look at the store are bounded alike.
+  const peek = w.store.peekStored(BBB);
+  await w.runTimers();
+  assert.equal(await peek, null);
+});
+
 test("a store that refuses a write at once: the read's result is unchanged and the hint is written", async () => {
   const w = world({ faults: ["setNow"] });
   w.live.set(AAA, aaa(1));
@@ -677,6 +735,8 @@ test("a prefetch that fails before the network resolves, and the later read asks
     now: () => T0,
     currYear: CURR,
     idle: () => {},
+    timer: () => {},
+    storeSilent: () => {},
   });
   assert.equal(await failing.prefetchFile("team_years/2026"), undefined);
   assert.deepEqual(await failing.readFreshOrSettled("team_years/2026", SETTLED), { status: "ok", data: { n: 1 } });
@@ -1094,6 +1154,8 @@ function realReaderWorld(early, idb = new Map(), offline = false) {
     now: () => T0,
     currYear: CURR,
     idle: () => {},
+    timer: () => {},
+    storeSilent: () => {},
   });
   return { B, store, sent, early, send };
 }

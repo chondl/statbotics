@@ -119,8 +119,26 @@ export type StoreDeps = {
   currYear: number;
   // Runs fn after the page's next idle moment.
   idle: (fn: () => void) => void;
+  // Runs fn after ms (the store wait, STORE_WAIT_MS).
+  timer: (fn: () => void, ms: number) => void;
+  // A read of the store that did not answer within STORE_WAIT_MS: the page collector
+  // reports it (reportStoreSilent).
+  storeSilent: (s: StoreSilent) => void;
   log?: (...args: unknown[]) => void;
 };
+
+// How long a read waits for the browser's store (IndexedDB) to answer. A store that has not
+// answered by then is one that cannot be read (F15.3): the read goes on as with an empty
+// store. Without the bound, a store that never answered (another tab of the site holding a
+// write on it, a store slow to open) left the read pending with no request sent: the page
+// showed neither its data nor its status line (the blank second load, Tue 12-15 18:20 PT).
+// A store answers in milliseconds; the bound leaves the page drawn well inside the page
+// collector's own bound (CONTENT_DRAWN_LIMIT_MS, 10 s).
+export const STORE_WAIT_MS = 2_000;
+
+export type StoreSilent = { path: string; waitedMs: number };
+
+const SILENT = Symbol("store-silent");
 
 type Answer = { result: Fetched<unknown>; fetchedAt: number };
 // intent: started by an intent read.
@@ -211,9 +229,22 @@ export function makeStore(deps: StoreDeps) {
 
   const storeKey = (path: string) => `${STORE_VERSION}_${path}`;
 
+  // The store's answer, or SILENT when it has not answered within STORE_WAIT_MS.
+  function storeAnswer(key: string): Promise<unknown> {
+    const silent = new Promise<typeof SILENT>((resolve) => deps.timer(() => resolve(SILENT), STORE_WAIT_MS));
+    return Promise.race([deps.store.get(key), silent]);
+  }
+
+  // Every read of the store ends: with the record, or with none when the store cannot be
+  // read, which includes a store that does not answer within STORE_WAIT_MS (reported).
   async function getRecord<T>(path: string): Promise<StoreRecord<T> | null> {
     try {
-      const rec = (await deps.store.get(storeKey(path))) as StoreRecord<T> | undefined;
+      const rec = (await storeAnswer(storeKey(path))) as StoreRecord<T> | typeof SILENT | undefined;
+      if (rec === SILENT) {
+        log(`The browser's store did not answer within ${STORE_WAIT_MS} ms: ${path}`);
+        deps.storeSilent({ path, waitedMs: STORE_WAIT_MS });
+        return null;
+      }
       if (!rec || typeof rec !== "object" || !("data" in rec)) return null;
       return rec;
     } catch (e) {

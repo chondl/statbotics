@@ -160,6 +160,7 @@ so that Sentry's mail alone says what went wrong and where:
 | a value not caught that is not an Error | by what arrived (`uncaughtOf`): `Unhandled rejection with no reason`; `Unhandled rejection whose reason is not an Error (string): "…"`; `Script error from another origin: the browser hides its message and place`; `Uncaught error event with no Error: <message> (<file>:<line>)` | `part`, `kind`, `page`, `event` (`error` or `unhandledrejection`), `value_type`; a rejection's `value` (a rendering of at most 60 characters: an address without its query string, an e-mail address replaced); an error event's `message`, `file`, `line`, `column` where the browser gives them | one per kind: `["uncaught", "rejection", <type>]`, `["uncaught", "script-error-other-origin"]`, `["uncaught", "error-event", <type>]` |
 | a value not caught that throws when read (a getter, a Proxy's trap, a revoked Proxy) | `Uncaught value that could not be read (<kind>)`: the event's kind, `unknown` for a value pushed in the keeper's place | `part`, `kind`, `page`, `event`, `value_type` `unreadable` | `["uncaught", "unreadable", <kind>]` |
 | a report whose making or sending threw (Sentry's library failing on it) | `Report that could not be sent: <kind>` | `part`, `kind` `unsendable`, `report_kind`, `page` | `["report", "unsendable", <kind>]` |
+| a read past a browser store that did not answer within `STORE_WAIT_MS` (level `warning`: the visitor saw the data, from the network) | `Page read past a browser store that did not answer: team_years/2026.limit=100.metric=epa`; second line: the wait, and to count these against page loads | `part`, `kind` `store-silent`, `subject` (the path), `page`, `waited_ms` | `["store-silent"]`: one issue whatever the file |
 | a read recovered through a stale index (level `warning`: the visitor saw the data) | `Page read through a stale index: event/2026laman recovered`; second line: find what served an index older than its files | `part`, `kind` `stale-index-recovered`, `subject` (the path), `page`, `index_cycle`, `index_age`, `index_from` of the stale index, `address` (the key that answered 404), `fresh_address`, `fresh_cycle` | `["stale-index-recovered"]`: one issue whatever the file |
 
 Reading or rendering a reported value never throws out of the collector: what arrived is
@@ -259,7 +260,13 @@ The order of one read:
 1. The in-memory memo, kept while the copy is current; reads of one file share one request.
 2. The store (IndexedDB, `idb-keyval`): one record `{ data, fetchedAt, checkedAt, address }` at
    `v7_${path}`. The index is never awaited before the store. The first idle moment of a
-   visit deletes every `v6_` entry once.
+   visit deletes every `v6_` entry once. A store that has not answered within
+   `STORE_WAIT_MS` (2 s, `store.ts`) is one that cannot be read: the read goes on as with
+   an empty store and the collector reports it (`store-silent`). Every wait of a page read
+   thus ends: the store's at that bound, the network's when the browser ends the fetch
+   (then the status line). Without the bound a store that never answered (another tab of
+   the site holding a write on it, reproduced Tue 12-15) left the page with no request,
+   no data and no status line, and the collector started at its bound.
 3. The network, by the file's address (`addressFor` in `src/api/core/paths.ts`):
    - **fixed**: the live copy `live/{path}.bin` (current season's top-100 file and season
      parts, a held fresh event of a live year) or the file's own address (`home/…`,
