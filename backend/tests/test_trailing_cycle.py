@@ -335,7 +335,8 @@ def test_trailing_cycle_writes_no_hist(pipe, bucket, trailing_open):
 
     assert not any(n.startswith("hist/") for n in bucket.objects)
     # Only versioned objects, the manifest, the snapshot, the status and the
-    # fixed record files: no unversioned legacy copies of logical paths.
+    # fixed record files and Events order files: no unversioned legacy copies
+    # of logical paths.
     for name in bucket.uploads:
         assert (
             name.startswith("v2/")
@@ -343,6 +344,7 @@ def test_trailing_cycle_writes_no_hist(pipe, bucket, trailing_open):
             or name.startswith("state/")
             or name == tp.TRAILING_STATUS_OBJECT
             or name.startswith(f"records/{Y}/")
+            or name in (f"team_to_events/{Y}", f"event_places/{Y}")
         ), name
 
 
@@ -657,7 +659,7 @@ def test_close_drops_the_season_s_render_failed_paths_and_clears_their_failures(
     cleared = {
         s for src, w, k, s in failures_seen
         if w == "clear" and k == "render-failed"
-        and not s.startswith(("records/", "state/records/"))
+        and not s.startswith(("records/", "state/records/", "team_to_events/", "event_places/"))
     }
     assert cleared == {f"event/{Y}casj", f"team/254/{Y}"}
 

@@ -26,6 +26,10 @@ _YEAR_PATTERNS = [
     # records/Y/{name}: a season's fixed record files (records/all/teams and
     # records/all/teams_full have no year).
     re.compile(r"^records/(\d{4})/[a-z_]+$"),
+    # team_to_events/Y and event_places/Y: the Events page's fixed order files
+    # of every season but the current one (team_to_events, the current
+    # season's, has no year).
+    re.compile(r"^(?:team_to_events|event_places)/(\d{4})$"),
 ]
 
 

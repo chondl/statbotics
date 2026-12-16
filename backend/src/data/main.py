@@ -53,6 +53,7 @@ from src.google.trailing_publish import (
 from src.google.year_epoch import publish_past_year
 from src.google.year_path import year_from_path
 from src.site.home import publish_home
+from src.site.events_order_publish import publish_events_order
 from src.site.records_publish import publish_records
 from src.tba import cache as tba_cache
 from src.tba.clean_data import clean_district
@@ -222,6 +223,10 @@ def process_year(
         publish_records(objs, None, live=True, earlier_seasons=all_team_years)
         timer.print(str(year_num) + " Write Record Files")
 
+        # The Events page's order files, at fixed addresses too.
+        publish_events_order(objs, live=True)
+        timer.print(str(year_num) + " Write Events Order Files")
+
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
@@ -236,6 +241,9 @@ def process_year(
         # of the season (R4.6, R4.7).
         publish_records(objs, None, live=False, earlier_seasons=all_team_years)
         timer.print(str(year_num) + " Write Record Files")
+
+        publish_events_order(objs, live=False)
+        timer.print(str(year_num) + " Write Events Order Files")
 
     # Re-pack + upload only dirty TBA cache archives now that the year's
     # outputs (snapshot / storage / parquet) are written. Never raises.

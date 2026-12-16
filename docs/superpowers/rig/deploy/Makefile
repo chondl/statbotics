@@ -410,6 +410,42 @@ fill-records: require-YEAR ## Write past seasons' record files from the stored t
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
 	$(GC) run jobs execute $(FILL_JOB_NAME) --region $(REGION) --wait
 
+# The Events page's order files of past seasons as a Cloud Run job, in the
+# pattern of fill-records: YEAR=<season> runs
+# src.site.events_order_publish.fill_season(<season>) (team_to_events/<season>
+# and, from 2012, event_places/<season>); YEAR=all runs fill_seasons() (every
+# season but the current one). Both run inside failures.run("job-reprocess",
+# long=True), read the season's year, events and team_events tables from the
+# stored Parquet named by manifest.json, and recompute nothing.
+#
+# No pause: the fill takes no pipeline lock and writes neither manifest.json,
+# manifest.bin nor any year epoch; it writes only fixed-address files
+# (site_store.put_fixed, skipped when unchanged). So the scheduled jobs keep
+# running and the failure check sees no pause window. The one overlap is the
+# record fill's: a daily sweep that recomputes a past season after the fill has
+# read that season's tables and before it writes, whose files the fill then
+# overwrites from the older tables (or `make fill-events-order YEAR=<season>`
+# again).
+FILL_EVENTS_ORDER_JOB_NAME = statbotics-fill-events-order-$(YEAR)
+FILL_EVENTS_ORDER_DRIVER = import src.db.models, src.site.events_order_publish as eo; $(if $(filter all,$(YEAR)),eo.fill_seasons(),eo.fill_season($(YEAR))); print('FILL_EVENTS_ORDER_$(YEAR)_COMPLETE')
+
+.PHONY: fill-events-order
+fill-events-order: require-YEAR ## Write past seasons' Events order files from the stored tables, as a Cloud Run job. Usage: make fill-events-order YEAR=2019 | YEAR=all
+	@set -e; \
+	case "$(YEAR)" in all|[12][0-9][0-9][0-9]) ;; *) echo "ERROR: YEAR must be a season (e.g. 2019) or all, not '$(YEAR)'" >&2; exit 1;; esac; \
+	$(REQUIRE_JOB_SETTINGS); \
+	echo "Filling Events order files for $(YEAR) as a Cloud Run job..."; \
+	if $(GC) run jobs describe $(FILL_EVENTS_ORDER_JOB_NAME) --region $(REGION) >/dev/null 2>&1; then \
+	  $(GC) run jobs delete $(FILL_EVENTS_ORDER_JOB_NAME) --region $(REGION) --quiet; \
+	fi; \
+	$(GC) run jobs create $(FILL_EVENTS_ORDER_JOB_NAME) \
+	  --image $(IMAGE_API) --region $(REGION) \
+	  --set-env-vars "^|^$(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)" \
+	  --set-secrets "$(JOB_SECRETS)" \
+	  --command python --args "^@@@^-c@@@$(FILL_EVENTS_ORDER_DRIVER)" \
+	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
+	$(GC) run jobs execute $(FILL_EVENTS_ORDER_JOB_NAME) --region $(REGION) --wait
+
 # --------------------------------- SCHEDULER ---------------------------------
 # The five Cloud Scheduler jobs are the sources table's (sources.json): name,
 # schedule, route, each on the server's run.app address, deadline 1800 s, no
