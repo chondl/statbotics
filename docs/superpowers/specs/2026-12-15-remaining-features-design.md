@@ -51,7 +51,8 @@ service: error reports to Sentry, and a team's robot photo from The Blue Allianc
    ([When it is built](#when-it-is-built)).
 
 Nothing else. No new account, secret or paid service is involved. The agent that runs the
-build does the deploys, the filling of past seasons' record files and the checks.
+build does the deploys, the filling of past seasons' record files and Events order files,
+and the checks.
 
 ## When it is built
 
@@ -127,7 +128,7 @@ Ongoing (events playing matches first, then the strongest field), Upcoming (soon
 and Completed (most recent first). Each event group shows up to 50 cards. Followed teams,
 followed events and the reader's place play no part.
 
-**The design.** For the current season, within each event group, after the filters are
+**The design.** For every season, within each event group, after the filters are
 applied:
 
 | Event group | Order |
@@ -153,17 +154,49 @@ events most recent first.
   start again.
 - A reader with no follows and no known place sees exactly the base order.
 - The Table tab keeps its own column sorting and is not changed.
-- **A past season keeps the base order.** Once a season has closed, every one of its events is completed; the
-  mirror holds event coordinates for 2026 and 2027 only, and followed events exist for the
-  current season only.
+
+**Which file each step reads.** The steps are the same for every season; the files differ.
+
+| Step | Current season | Any other season (2002 to the previous season) |
+|---|---|---|
+| 1. Events a followed team is registered at | `team_to_events`, through the index | `team_to_events/{year}`, at its own fixed address |
+| 2. Followed events | the reader's follows | none: followed events are of the current season only |
+| 3. Nearest to the reader's place | `lat` and `lng` on each event of `events/{year}` | `event_places/{year}`, at its own fixed address, from 2012 |
+
+- A season from 2012 gets "Near you" from the coordinates the mirror estimates for its
+  events: FIRST's point for the event where FIRST lists one, otherwise the centre of the
+  event's city as FIRST's teams and events registered there place it (in the event's own
+  state or province). FIRST's point is refused when it lies more than 100 km from that
+  city, and a point known wrong is replaced by a correction kept with its reason. An
+  event none of these places has no coordinates and is never one of the nearest.
+- A season before 2012 has no "Near you": the mirror holds no coordinates for its events.
+  Its order is step 1, then the base order.
+- On a closed season every event is completed, so "Near you" there means the 8 nearest
+  events of that season, then the rest most recent first.
+- Every season's "Following" step counts a followed team's offseason events: they are its
+  events too.
+- A file of a closed season never changes. The previous season's two files, while its
+  events can still be played (until Dec 28), carry the windows of every event of that
+  season and take the same freshness as its events file.
+
+**How the other seasons' files roll out.** As the record files do, by the build agent:
+a deploy whose pipeline writes the two files at every publish of their season; the fill
+of every past season's files from the tables the mirror already stores, which recomputes
+nothing and rewrites no other file of a past season; then the deploy whose Events page
+reads them and whose ship check requires them for every season.
 
 The page uses the home page's two tests (is a followed team registered at this event; how
 far is this event from the reader's place) and not the home page's limit of four events
 shown open.
 
 **Nothing moves after the first draw, and the page never waits for the reader's place.**
-The page works out the order once, when the events file is ready. If the reader's place is
-not known at that moment, that visit has no "Near you" cards. The browser keeps the place
+The page works out the order once per season shown, when the events file and, for a reader
+who follows a team, the season's list of each team's events are ready. If the reader's
+place is not known at that moment, that visit has no "Near you" cards. On another season
+from 2012, a reader whose place is known also needs that season's places file: the page
+asks for it with the events file when the place is known then, or at that moment if the
+place became known since, and orders when it answers. A places file that cannot be read
+is the page's status line, as a missing events file is. The browser keeps the place
 it found until the tab is closed, so only the first page of a visit looks it up; as built
 the place is looked up on every home page load and never kept.
 
@@ -173,11 +206,19 @@ the place is looked up on every home page load and never kept.
   a visit, the two small requests to the site's own address that find the reader's place
   (220 bytes and about 3 KB, measured), new to the Events page; the first draw does not
   wait for them. The current season's events file grows by two numbers an event.
-- A reader who follows a team downloads one more prepared file, the current season's list
-  of each team's events: 19.6 KB for 2027, measured. The file exists already and no page
-  reads it; it is requested at the same moment as the events file.
-- The first draw waits for nothing it does not wait for now, apart from that file for a
-  reader who follows a team, and, in November and December only, the index (leftover 5.2).
+- A reader who follows a team downloads one more prepared file, the season's list of each
+  team's events: 19.6 KB for 2027, measured; about 32 KB for 2026, built from 2026's
+  stored tables. The current season's file exists already; it is requested at the same
+  moment as the events file.
+- On another season from 2012, a reader whose place is known also downloads that season's
+  places file, at the same moment as the events file: about 3.5 KB for 2026 (329 of its
+  341 events placed), less for earlier seasons. A season before 2012 has no places file,
+  and a reader who follows no team and whose place is not known requests nothing beyond
+  the events file on any season.
+- The first draw waits for nothing it does not wait for now, apart from the list of each
+  team's events for a reader who follows a team, on another season from 2012 the places
+  file for a reader whose place is known, and, in November and December only, the index
+  (leftover 5.2).
 - The build measures the Events page with the page-load harness before and after, on a
   first and a repeat visit, with and without follows. A time to content slower than
   before, beyond the spread between runs, is a defect the build fixes before it ships.
@@ -520,7 +561,8 @@ This design has four degradations:
   nothing to put first on the next visit. The site already keeps this one.
 
 A missing record file or events file is not a degradation: the page shows the status line
-and the ship check, the check that runs at the end of every deploy, fails.
+and the ship check, the check that runs at the end of every deploy, fails. The same holds
+for another season's places file.
 
 ## Wording a visitor reads
 
@@ -565,6 +607,8 @@ in the Records edge table, the Matches page's box and its "No matches fit these 
 | Team season page | The photo box exists only once a photo has arrived | The box is always in the wide layout; on a narrower screen the photo is after the matches |
 | Teams page | Tables start at 10 rows | Tables start at 50 rows |
 | Events page, Summary tab, current season | Order by state of play, strength and date | Follows first, then the nearest 8 events within 500 miles, per the table in section 3; cards carry "Following" or "Near you" |
+| Events page, Summary tab, any other season | Order by state of play, strength and date; a past season gets no "Following" and no "Near you" | "Following" from `team_to_events/{year}` for every season; "Near you" from `event_places/{year}` from 2012 |
+| Other seasons' Events order files | None | `team_to_events/{year}` (2002 to the previous season) and `event_places/{year}` (2012 to the previous season) at fixed addresses, written at every publish of their season and filled once for past seasons (`make fill-events-order`) |
 | Current season's events file | No coordinates | Each event's coordinates |
 | The list of each team's events | Written; read by no page; due to be deleted by the no-fallbacks work (its requirement F3.3) | Kept; read by the Events page for a reader who follows a team; F3.3 and its unit C15 are withdrawn |
 | The reader's place | Looked up on every home page load; never kept | Kept in the browser until the tab is closed |
@@ -576,4 +620,4 @@ in the Records edge table, the Matches page's box and its "No matches fit these 
 | Matches page | Upcoming and Noteworthy tabs | The Upcoming list alone, with no tab row, and a box describing the page when no match is scheduled; old Noteworthy addresses redirect to Records |
 | The static-files rule in the three `CLAUDE.md` files | Names "the filtered Noteworthy tab" as an exception; allows the photo request from The Blue Alliance | Names "a filtered match board on the Records page". |
 | Head starts | For team, event and match links only | Also the idle set after the first page of a visit, and the header's links |
-| Location tables | Twelve events of 2027 without coordinates | Coordinates for each, from corrections kept in the input of the program that makes the tables |
+| Location tables | Twelve events of 2027 without coordinates; tables for 2026 and 2027 only; a city search takes a same-named city of another state; FIRST's point is never checked, so Torreón, Monterrey, Istanbul and Ankara events and 2026scsc, 2026mexas, 2026txfar lie far from where they were held | Coordinates for each 2027 event, from corrections kept in the input of the program that makes the tables; event tables for every season from 2012 (no team before 2026), made once and not remade; a city search agrees with the event's state or province, FIRST's point farther than 100 km from the event's city is refused, and a correction may replace a source point known wrong |

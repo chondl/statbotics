@@ -391,6 +391,7 @@ Deploying code does **not** re-ingest data. Choose the smallest rebuild:
 | One **past** year changed (e.g. re-ingest 2025 with offseason support) | `make reprocess-year YEAR=2025` | Cloud Run job running `reprocess_year()`: `process_year(partial=False)` + Parquet + `publish_past_year` + chained current-year re-render. Any changed page moves the year to a new **year epoch**, so the pages update with no `HIST_EPOCH` bump. Targeted; avoids a full rebuild. |
 | The **trailing year** (`CURR_YEAR − 1`) while the trailing window is open (until Dec 28 00:00 PT) | Nothing — the gate runs trailing cycles and window close | The five-minute tick refreshes it like the current year ([DATA-REFRESH.md §3](../DATA-REFRESH.md#c-the-trailing-year--trailing-cycles)). `make reprocess-year` of it runs a full trailing cycle instead of the past-year path. `make verify-trailing YEAR= EVENT=` checks one event's file at the data address against the API. |
 | Past seasons' **record files** absent (once, after the deploy that first writes them) | `make fill-records YEAR=2019`, then `make fill-records YEAR=all` | Cloud Run job writing the record files from the stored Parquet, recomputing nothing ("Filling the record files" below). |
+| Past seasons' **Events order files** absent (once, after the deploy that first writes them) | `make fill-events-order YEAR=2019`, then `make fill-events-order YEAR=all` | Cloud Run job writing `team_to_events/<season>` and `event_places/<season>` from the stored Parquet, recomputing nothing ("Filling the Events order files" below). |
 | Full history from scratch | [historical-backfill.md](../../deliverables/historical-backfill.md) | Db-less `reset_all_years`: one pass emits every year's Parquet + site blobs under its year epoch + the current-year publish. No DB build/reseed. |
 
 The hourly cron **does** pick up genuinely new TBA events on its own (the
@@ -459,6 +460,23 @@ returns when the job has ended and fails when the job failed; the job's log ends
 per season and `RECORDS all/teams filled`. It runs as the source `job-reprocess`: `make runs`
 shows its finish line, and a file it could not build is recorded `render-failed` with its
 path and keeps its last copy (`make sentry-recent`).
+
+**Filling the Events order files.** `make fill-events-order YEAR=<season>` runs a one-off
+Cloud Run job (`statbotics-fill-events-order-<season>`, the same image, settings,
+`RELEASE_COMMIT` and one-hour limit as the record fill) that writes one past season's
+Events order files, `team_to_events/<season>` and, from 2012, `event_places/<season>`,
+from the season's year, events and team events tables already stored as Parquet,
+recomputing nothing. `make fill-events-order YEAR=all` does the same for every season but
+the current one. Run it once after the deploy that first writes these files and before
+the deploy whose declared list requires them (`make check-prepared`, inside `make ship`,
+fails on a past season without them): one season, then `YEAR=all`. Do not run it while
+the trailing season's events are being played, for the same reason as the record fill. It
+pauses no scheduled job: it takes no pipeline lock and writes neither index nor any year
+epoch, only fixed-address files. The make command returns when the job has ended and fails
+when the job failed; the job's log has a line `EVENTS ORDER <season> filled` per season and
+ends with `FILL_EVENTS_ORDER_<YEAR>_COMPLETE`. It runs as the source `job-reprocess`, and a
+file it could not build (a season from 2012 without its location table) is recorded
+`render-failed` with its path.
 
 **After a rebuild, `make check-prepared`.** It makes read-only requests at the data
 address and exits 0 only when every file this build's pages read is there: the

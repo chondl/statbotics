@@ -1,0 +1,417 @@
+{
+ "events": {
+  "2012arc": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2012az": {
+   "ca_half": null,
+   "lat": 33.24,
+   "lng": -111.87
+  },
+  "2012bc": {
+   "ca_half": null,
+   "lat": 42.27,
+   "lng": -71.81
+  },
+  "2012ca": {
+   "ca_half": null,
+   "lat": 33.77,
+   "lng": -118.19
+  },
+  "2012cabb": {
+   "ca_half": null,
+   "lat": 32.82,
+   "lng": -117.13
+  },
+  "2012caf": {
+   "ca_half": null,
+   "lat": 36.95,
+   "lng": -120.07
+  },
+  "2012cal": {
+   "ca_half": null,
+   "lat": 37.44,
+   "lng": -122.26
+  },
+  "2012cmp": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2012co": {
+   "ca_half": null,
+   "lat": 39.68,
+   "lng": -104.96
+  },
+  "2012ct": {
+   "ca_half": null,
+   "lat": 41.76,
+   "lng": -72.67
+  },
+  "2012cttd": {
+   "ca_half": null,
+   "lat": 38.86,
+   "lng": -94.4
+  },
+  "2012cur": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2012da": {
+   "ca_half": null,
+   "lat": 32.78,
+   "lng": -96.8
+  },
+  "2012da2": {
+   "ca_half": null,
+   "lat": 32.78,
+   "lng": -96.8
+  },
+  "2012dc": {
+   "ca_half": null,
+   "lat": 38.9,
+   "lng": -77.01
+  },
+  "2012dmn": {
+   "ca_half": null,
+   "lat": 46.76,
+   "lng": -92.11
+  },
+  "2012dt": {
+   "ca_half": null,
+   "lat": 42.37,
+   "lng": -83.07
+  },
+  "2012fl": {
+   "ca_half": null,
+   "lat": 28.6,
+   "lng": -81.2
+  },
+  "2012ga": {
+   "ca_half": null,
+   "lat": 34.02,
+   "lng": -84.14
+  },
+  "2012gal": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2012gg": {
+   "ca_half": null,
+   "lat": 43.03,
+   "lng": -83.74
+  },
+  "2012gl": {
+   "ca_half": null,
+   "lat": 42.23,
+   "lng": -83.62
+  },
+  "2012gt": {
+   "ca_half": null,
+   "lat": 44.75,
+   "lng": -85.59
+  },
+  "2012hi": {
+   "ca_half": null,
+   "lat": 21.31,
+   "lng": -157.82
+  },
+  "2012il": {
+   "ca_half": null,
+   "lat": 41.87,
+   "lng": -87.65
+  },
+  "2012in": {
+   "ca_half": null,
+   "lat": 40.36,
+   "lng": -86.87
+  },
+  "2012iri": {
+   "ca_half": null,
+   "lat": 39.77,
+   "lng": -86.12
+  },
+  "2012is": {
+   "ca_half": null,
+   "lat": 32.0853,
+   "lng": 34.7818
+  },
+  "2012kc": {
+   "ca_half": null,
+   "lat": 39.09,
+   "lng": -94.6
+  },
+  "2012la": {
+   "ca_half": null,
+   "lat": 29.92,
+   "lng": -90.2
+  },
+  "2012li": {
+   "ca_half": null,
+   "lat": 40.7,
+   "lng": -73.62
+  },
+  "2012ma": {
+   "ca_half": null,
+   "lat": 42.34,
+   "lng": -71.1
+  },
+  "2012md": {
+   "ca_half": null,
+   "lat": 39.29,
+   "lng": -76.62
+  },
+  "2012mi": {
+   "ca_half": null,
+   "lat": 42.97,
+   "lng": -85.93
+  },
+  "2012migl": {
+   "ca_half": null,
+   "lat": 42.37,
+   "lng": -85.44
+  },
+  "2012mn": {
+   "ca_half": null,
+   "lat": 44.97,
+   "lng": -93.23
+  },
+  "2012mn2": {
+   "ca_half": null,
+   "lat": 44.97,
+   "lng": -93.23
+  },
+  "2012mo": {
+   "ca_half": null,
+   "lat": 38.63,
+   "lng": -90.21
+  },
+  "2012mttd": {
+   "ca_half": null,
+   "lat": 36.95,
+   "lng": -120.07
+  },
+  "2012nc": {
+   "ca_half": null,
+   "lat": 35.8,
+   "lng": -78.69
+  },
+  "2012new": {
+   "ca_half": null,
+   "lat": 38.632,
+   "lng": -90.1912
+  },
+  "2012nh": {
+   "ca_half": null,
+   "lat": 42.98,
+   "lng": -71.46
+  },
+  "2012nj": {
+   "ca_half": null,
+   "lat": 40.48,
+   "lng": -74.44
+  },
+  "2012njf": {
+   "ca_half": null,
+   "lat": 40.85,
+   "lng": -74.7
+  },
+  "2012njt": {
+   "ca_half": null,
+   "lat": 39.82,
+   "lng": -74.69
+  },
+  "2012nv": {
+   "ca_half": null,
+   "lat": 36.17,
+   "lng": -115.12
+  },
+  "2012ny": {
+   "ca_half": null,
+   "lat": 40.75,
+   "lng": -73.99
+  },
+  "2012oc": {
+   "ca_half": null,
+   "lat": 42.59,
+   "lng": -83.12
+  },
+  "2012oc1": {
+   "ca_half": null,
+   "lat": 42.64,
+   "lng": -83.35
+  },
+  "2012oh": {
+   "ca_half": null,
+   "lat": 41.49,
+   "lng": -81.67
+  },
+  "2012ohc": {
+   "ca_half": null,
+   "lat": 39.14,
+   "lng": -84.47
+  },
+  "2012ok": {
+   "ca_half": null,
+   "lat": 35.47,
+   "lng": -97.51
+  },
+  "2012on": {
+   "ca_half": null,
+   "lat": 43.93,
+   "lng": -78.91
+  },
+  "2012on2": {
+   "ca_half": null,
+   "lat": 43.59,
+   "lng": -79.63
+  },
+  "2012or": {
+   "ca_half": null,
+   "lat": 45.54,
+   "lng": -122.67
+  },
+  "2012pa": {
+   "ca_half": null,
+   "lat": 39.98,
+   "lng": -75.17
+  },
+  "2012pah": {
+   "ca_half": null,
+   "lat": 40.18,
+   "lng": -75.15
+  },
+  "2012phl": {
+   "ca_half": null,
+   "lat": 40.08,
+   "lng": -75.19
+  },
+  "2012pit": {
+   "ca_half": null,
+   "lat": 40.44,
+   "lng": -79.95
+  },
+  "2012qc": {
+   "ca_half": null,
+   "lat": 45.53,
+   "lng": -73.62
+  },
+  "2012roc": {
+   "ca_half": null,
+   "lat": 43.08,
+   "lng": -77.63
+  },
+  "2012rr": {
+   "ca_half": null,
+   "lat": 29.74,
+   "lng": -95.445
+  },
+  "2012ruc": {
+   "ca_half": null,
+   "lat": 43.05,
+   "lng": -77.6
+  },
+  "2012sac": {
+   "ca_half": null,
+   "lat": 38.55,
+   "lng": -121.74
+  },
+  "2012sc": {
+   "ca_half": null,
+   "lat": 32.89,
+   "lng": -80.05
+  },
+  "2012sdc": {
+   "ca_half": null,
+   "lat": 32.76,
+   "lng": -117.2
+  },
+  "2012sfl": {
+   "ca_half": null,
+   "lat": 26.38,
+   "lng": -80.09
+  },
+  "2012sj": {
+   "ca_half": null,
+   "lat": 37.34,
+   "lng": -121.89
+  },
+  "2012stx": {
+   "ca_half": null,
+   "lat": 29.42,
+   "lng": -98.48
+  },
+  "2012swm": {
+   "ca_half": null,
+   "lat": 41.82,
+   "lng": -86.25
+  },
+  "2012tn": {
+   "ca_half": null,
+   "lat": 35.96,
+   "lng": -83.92
+  },
+  "2012tx": {
+   "ca_half": null,
+   "lat": 29.75,
+   "lng": -95.36
+  },
+  "2012ut": {
+   "ca_half": null,
+   "lat": 40.69,
+   "lng": -111.94
+  },
+  "2012va": {
+   "ca_half": null,
+   "lat": 37.53,
+   "lng": -77.43
+  },
+  "2012wa": {
+   "ca_half": null,
+   "lat": 47.57,
+   "lng": -122.33
+  },
+  "2012wa2": {
+   "ca_half": null,
+   "lat": 47.57,
+   "lng": -122.33
+  },
+  "2012was": {
+   "ca_half": null,
+   "lat": 47.43,
+   "lng": -117.62
+  },
+  "2012wat": {
+   "ca_half": null,
+   "lat": 43.46,
+   "lng": -80.54
+  },
+  "2012wca": {
+   "ca_half": null,
+   "lat": 42.41,
+   "lng": -83.49
+  },
+  "2012wi": {
+   "ca_half": null,
+   "lat": 43.03,
+   "lng": -87.91
+  },
+  "2012wor": {
+   "ca_half": null,
+   "lat": 42.27,
+   "lng": -71.81
+  },
+  "2012ww": {
+   "ca_half": null,
+   "lat": 42.36,
+   "lng": -83.37
+  }
+ },
+ "source": "es02.firstinspires.org teams/_search, events/_search; Census ZCTA 2020",
+ "teams": {},
+ "year": 2012
+}

@@ -357,6 +357,8 @@ def check_declared(bucket: FakeBucket, mirror: Any, seasons: Dict[str, List[int]
         for season_kind, kind in entry["resolve"].items():
             years = [None] if season_kind == "yearless" else seasons.get(season_kind, [])
             for year in years:
+                if year is not None and year < entry.get("first_season", 0):
+                    continue
                 for path in instances(entry, year, listed):
                     # The icon files are held in R2 only (F3.5).
                     in_google = not entry["path"].startswith("icons/")
@@ -405,6 +407,12 @@ def test_declared_list_holds_across_the_rollover(rig, mirror, monkeypatch, failu
     # Date 2, after the October rollover with a trailing-year event running:
     # Sun 2026-11-01. 2027 is current; 2026 is the trailing year.
     at(monkeypatch, datetime(2026, 11, 1, 18, 0, tzinfo=timezone.utc), 2027)
+    # Right after the rollover, before any cycle of the new build: the new
+    # trailing season's Events order files exist already (its own cycles wrote
+    # them while it was the current season), with their windows.
+    for path in ("team_to_events/2026", "event_places/2026"):
+        assert path + ".bin" in mirror.objects, path
+        assert "unsettled" in json.loads(zlib.decompress(mirror.objects[path + ".bin"])), path
     run_current_cycle()
     assert data_main.update_trailing_year(full=True)["status"] == "success"
     run_current_cycle()  # the chained current-year re-render

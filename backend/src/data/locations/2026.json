@@ -97,13 +97,13 @@
   },
   "2026brba": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": -23.5505,
+   "lng": -46.6333
   },
   "2026brsp": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": -23.5325,
+   "lng": -46.7917
   },
   "2026caab": {
    "ca_half": null,
@@ -272,8 +272,8 @@
   },
   "2026cnsh": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 31.1128,
+   "lng": 121.3815
   },
   "2026code": {
    "ca_half": null,
@@ -497,33 +497,33 @@
   },
   "2026isbay": {
    "ca_half": null,
-   "lat": 40.5187,
-   "lng": 30.9884
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2026iscmp": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.434,
+   "lng": 34.9196
   },
   "2026isde1": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.3215,
+   "lng": 34.8532
   },
   "2026isde2": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.3215,
+   "lng": 34.8532
   },
   "2026isde3": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.434,
+   "lng": 34.9196
   },
   "2026isde4": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 32.434,
+   "lng": 34.9196
   },
   "2026isios": {
    "ca_half": null,
@@ -532,8 +532,8 @@
   },
   "2026isist": {
    "ca_half": null,
-   "lat": 40.2405,
-   "lng": 32.4993
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2026isrtp": {
    "ca_half": null,
@@ -642,8 +642,8 @@
   },
   "2026mexas": {
    "ca_half": null,
-   "lat": 21.6241,
-   "lng": -104.3409
+   "lat": 28.6353,
+   "lng": -106.0889
   },
   "2026mibat": {
    "ca_half": null,
@@ -982,13 +982,13 @@
   },
   "2026mxmo": {
    "ca_half": null,
-   "lat": 24.7017,
-   "lng": -100.7583
+   "lat": 25.6866,
+   "lng": -100.3161
   },
   "2026mxto": {
    "ca_half": null,
-   "lat": 23.0566,
-   "lng": -100.6861
+   "lat": 25.5428,
+   "lng": -103.4068
   },
   "2026ncash": {
    "ca_half": null,
@@ -1462,8 +1462,8 @@
   },
   "2026scsc": {
    "ca_half": null,
-   "lat": 40.8442,
-   "lng": -79.8836
+   "lat": 34.313,
+   "lng": -80.6056
   },
   "2026srsd": {
    "ca_half": null,
@@ -1492,23 +1492,23 @@
   },
   "2026trtra": {
    "ca_half": null,
-   "lat": null,
-   "lng": null
+   "lat": 41.0027,
+   "lng": 39.7168
   },
   "2026tuak": {
    "ca_half": null,
-   "lat": 41.3668,
-   "lng": 34.5065
+   "lat": 39.9334,
+   "lng": 32.8597
   },
   "2026tuak2": {
    "ca_half": null,
-   "lat": 41.3668,
-   "lng": 34.5065
+   "lat": 39.9334,
+   "lng": 32.8597
   },
   "2026tuhc": {
    "ca_half": null,
-   "lat": 40.474,
-   "lng": 31.5039
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2026tuis": {
    "ca_half": null,
@@ -1522,8 +1522,8 @@
   },
   "2026tuis3": {
    "ca_half": null,
-   "lat": 40.474,
-   "lng": 31.5039
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2026tuis4": {
    "ca_half": null,
@@ -1532,8 +1532,8 @@
   },
   "2026tuis5": {
    "ca_half": null,
-   "lat": 40.474,
-   "lng": 31.5039
+   "lat": 41.0082,
+   "lng": 28.9784
   },
   "2026txama": {
    "ca_half": null,
@@ -1582,8 +1582,8 @@
   },
   "2026txfar": {
    "ca_half": null,
-   "lat": 28.9512,
-   "lng": -95.3633
+   "lat": 33.1694,
+   "lng": -96.3681
   },
   "2026txfor": {
    "ca_half": null,

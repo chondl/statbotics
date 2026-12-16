@@ -17,6 +17,9 @@ const YEAR_PATTERNS: RegExp[] = [
   /^icon_sheets\/(\d{4})\//,
   // records/Y/{file}; records/all/teams has no year.
   /^records\/(\d{4})\//,
+  // team_to_events/Y and event_places/Y (another season's Events order files); the current
+  // season's team_to_events has no year.
+  /^(?:team_to_events|event_places)\/(\d{4})$/,
 ];
 
 export function yearFromPath(path: string): number | null {

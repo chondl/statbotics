@@ -1,0 +1,1757 @@
+{
+ "events": {
+  "2025alhu": {
+   "ca_half": null,
+   "lat": 34.7252,
+   "lng": -86.5663
+  },
+  "2025arc": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025arli": {
+   "ca_half": null,
+   "lat": 35.2475,
+   "lng": -91.7267
+  },
+  "2025aroz": {
+   "ca_half": null,
+   "lat": 35.2523,
+   "lng": -91.8493
+  },
+  "2025audd": {
+   "ca_half": null,
+   "lat": -33.7912,
+   "lng": 151.1298
+  },
+  "2025ausc": {
+   "ca_half": null,
+   "lat": -33.7349,
+   "lng": 150.741
+  },
+  "2025auwarp": {
+   "ca_half": null,
+   "lat": -32.001,
+   "lng": 115.9126
+  },
+  "2025azfg": {
+   "ca_half": null,
+   "lat": 35.2256,
+   "lng": -111.5715
+  },
+  "2025azgl": {
+   "ca_half": null,
+   "lat": 33.3368,
+   "lng": -111.9212
+  },
+  "2025azrl": {
+   "ca_half": null,
+   "lat": 33.621,
+   "lng": -112.1815
+  },
+  "2025azrl1": {
+   "ca_half": null,
+   "lat": 33.621,
+   "lng": -112.1815
+  },
+  "2025azrl2": {
+   "ca_half": null,
+   "lat": 33.621,
+   "lng": -112.1815
+  },
+  "2025azrl3": {
+   "ca_half": null,
+   "lat": 33.621,
+   "lng": -112.1815
+  },
+  "2025azrl4": {
+   "ca_half": null,
+   "lat": 33.621,
+   "lng": -112.1815
+  },
+  "2025azrl5": {
+   "ca_half": null,
+   "lat": 33.621,
+   "lng": -112.1815
+  },
+  "2025bc": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025bcvi": {
+   "ca_half": null,
+   "lat": 49.2485,
+   "lng": -123.1008
+  },
+  "2025brba": {
+   "ca_half": null,
+   "lat": -15.7939,
+   "lng": -47.8828
+  },
+  "2025brsp": {
+   "ca_half": null,
+   "lat": -23.5505,
+   "lng": -46.6333
+  },
+  "2025caab": {
+   "ca_half": null,
+   "lat": 53.5201,
+   "lng": -113.4666
+  },
+  "2025caav": {
+   "ca_half": null,
+   "lat": 34.7155,
+   "lng": -117.9026
+  },
+  "2025cabe": {
+   "ca_half": null,
+   "lat": 37.8706,
+   "lng": -122.2621
+  },
+  "2025cabl": {
+   "ca_half": null,
+   "lat": 33.6144,
+   "lng": -117.6433
+  },
+  "2025cacc": {
+   "ca_half": null,
+   "lat": 38.4217,
+   "lng": -121.3546
+  },
+  "2025cacg": {
+   "ca_half": null,
+   "lat": 37.4483,
+   "lng": -122.2687
+  },
+  "2025cada": {
+   "ca_half": null,
+   "lat": 38.4352,
+   "lng": -121.2798
+  },
+  "2025cafb": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025cafr": {
+   "ca_half": null,
+   "lat": 36.7404,
+   "lng": -119.7561
+  },
+  "2025cala": {
+   "ca_half": null,
+   "lat": 33.9238,
+   "lng": -118.4055
+  },
+  "2025camb": {
+   "ca_half": null,
+   "lat": 36.8488,
+   "lng": -121.3883
+  },
+  "2025caoc": {
+   "ca_half": null,
+   "lat": 33.6801,
+   "lng": -117.9085
+  },
+  "2025caph": {
+   "ca_half": null,
+   "lat": 34.1611,
+   "lng": -119.1898
+  },
+  "2025capt": {
+   "ca_half": null,
+   "lat": 38.0171,
+   "lng": -121.9096
+  },
+  "2025casd": {
+   "ca_half": null,
+   "lat": 32.8771,
+   "lng": -117.2306
+  },
+  "2025casf": {
+   "ca_half": null,
+   "lat": 37.7411,
+   "lng": -122.4857
+  },
+  "2025casj": {
+   "ca_half": null,
+   "lat": 37.4483,
+   "lng": -122.2687
+  },
+  "2025casnd": {
+   "ca_half": null,
+   "lat": 32.9515,
+   "lng": -117.1197
+  },
+  "2025cass": {
+   "ca_half": null,
+   "lat": 33.9238,
+   "lng": -118.4055
+  },
+  "2025catt": {
+   "ca_half": null,
+   "lat": 34.2801,
+   "lng": -119.1927
+  },
+  "2025cave": {
+   "ca_half": null,
+   "lat": 34.1611,
+   "lng": -119.1898
+  },
+  "2025cc": {
+   "ca_half": null,
+   "lat": 37.2979,
+   "lng": -121.8572
+  },
+  "2025chcmp": {
+   "ca_half": null,
+   "lat": 38.799,
+   "lng": -76.786
+  },
+  "2025cisw0": {
+   "ca_half": null,
+   "lat": 45.4114,
+   "lng": -93.8419
+  },
+  "2025cisw02": {
+   "ca_half": null,
+   "lat": 45.4114,
+   "lng": -93.8419
+  },
+  "2025cisw1": {
+   "ca_half": null,
+   "lat": 45.4114,
+   "lng": -93.8419
+  },
+  "2025cmptx": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025cmrc": {
+   "ca_half": null,
+   "lat": 45.4114,
+   "lng": -93.8419
+  },
+  "2025cnsh": {
+   "ca_half": null,
+   "lat": 31.1128,
+   "lng": 121.3815
+  },
+  "2025cocs": {
+   "ca_half": null,
+   "lat": 38.7916,
+   "lng": -104.7078
+  },
+  "2025code": {
+   "ca_half": null,
+   "lat": 39.6754,
+   "lng": -104.9616
+  },
+  "2025cokc": {
+   "ca_half": null,
+   "lat": 39.7354,
+   "lng": -104.9616
+  },
+  "2025ctgla": {
+   "ca_half": null,
+   "lat": 41.7071,
+   "lng": -72.5633
+  },
+  "2025cthar": {
+   "ca_half": null,
+   "lat": 41.7698,
+   "lng": -72.699
+  },
+  "2025ctsou": {
+   "ca_half": null,
+   "lat": 41.6075,
+   "lng": -72.8704
+  },
+  "2025cttd": {
+   "ca_half": null,
+   "lat": 38.9121,
+   "lng": -94.4001
+  },
+  "2025ctwat": {
+   "ca_half": null,
+   "lat": 41.5789,
+   "lng": -73.0327
+  },
+  "2025cur": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025dal": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025flhom": {
+   "ca_half": null,
+   "lat": 25.4814,
+   "lng": -80.5054
+  },
+  "2025flor": {
+   "ca_half": null,
+   "lat": 28.6061,
+   "lng": -81.2048
+  },
+  "2025flpin": {
+   "ca_half": null,
+   "lat": 25.6652,
+   "lng": -80.3011
+  },
+  "2025flroc": {
+   "ca_half": null,
+   "lat": 28.3133,
+   "lng": -80.7233
+  },
+  "2025flta": {
+   "ca_half": null,
+   "lat": 30.398,
+   "lng": -84.3199
+  },
+  "2025flwp": {
+   "ca_half": null,
+   "lat": 25.7196,
+   "lng": -80.2722
+  },
+  "2025gaalb": {
+   "ca_half": null,
+   "lat": 31.5728,
+   "lng": -84.1633
+  },
+  "2025gacmp": {
+   "ca_half": null,
+   "lat": 32.8322,
+   "lng": -83.6562
+  },
+  "2025gadal": {
+   "ca_half": null,
+   "lat": 34.7597,
+   "lng": -84.976
+  },
+  "2025gagai": {
+   "ca_half": null,
+   "lat": 34.2861,
+   "lng": -83.8203
+  },
+  "2025gagr": {
+   "ca_half": null,
+   "lat": 34.2861,
+   "lng": -83.8203
+  },
+  "2025gagwi": {
+   "ca_half": null,
+   "lat": 33.9407,
+   "lng": -83.9609
+  },
+  "2025gal": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025gasta": {
+   "ca_half": null,
+   "lat": 32.4451,
+   "lng": -81.7804
+  },
+  "2025hiho": {
+   "ca_half": null,
+   "lat": 21.2864,
+   "lng": -157.802
+  },
+  "2025hop": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025iacf": {
+   "ca_half": null,
+   "lat": 42.5093,
+   "lng": -92.4608
+  },
+  "2025iawes": {
+   "ca_half": null,
+   "lat": 41.5866,
+   "lng": -93.7657
+  },
+  "2025idbo": {
+   "ca_half": null,
+   "lat": 43.5952,
+   "lng": -116.5365
+  },
+  "2025ilch": {
+   "ca_half": null,
+   "lat": 42.0653,
+   "lng": -87.9836
+  },
+  "2025ilchi": {
+   "ca_half": null,
+   "lat": 41.8815,
+   "lng": -87.6673
+  },
+  "2025ilpe": {
+   "ca_half": null,
+   "lat": 40.8451,
+   "lng": -89.582
+  },
+  "2025ilrr": {
+   "ca_half": null,
+   "lat": 42.2809,
+   "lng": -89.0812
+  },
+  "2025iltrr": {
+   "ca_half": null,
+   "lat": 40.5256,
+   "lng": -89.4883
+  },
+  "2025inbbb": {
+   "ca_half": null,
+   "lat": 40.3221,
+   "lng": -86.9105
+  },
+  "2025incmp": {
+   "ca_half": null,
+   "lat": 39.6016,
+   "lng": -86.1338
+  },
+  "2025inkok": {
+   "ca_half": null,
+   "lat": 40.4243,
+   "lng": -86.2647
+  },
+  "2025inlaf": {
+   "ca_half": null,
+   "lat": 40.3221,
+   "lng": -86.9105
+  },
+  "2025inmis": {
+   "ca_half": null,
+   "lat": 41.6806,
+   "lng": -86.1602
+  },
+  "2025inwas": {
+   "ca_half": null,
+   "lat": 38.658,
+   "lng": -87.1711
+  },
+  "2025ipr": {
+   "ca_half": null,
+   "lat": 32.518,
+   "lng": 34.95
+  },
+  "2025iri": {
+   "ca_half": null,
+   "lat": 39.7837,
+   "lng": -86.1331
+  },
+  "2025iscmp": {
+   "ca_half": null,
+   "lat": 31.7683,
+   "lng": 35.2137
+  },
+  "2025isde1": {
+   "ca_half": null,
+   "lat": 32.434,
+   "lng": 34.9196
+  },
+  "2025isde2": {
+   "ca_half": null,
+   "lat": 32.434,
+   "lng": 34.9196
+  },
+  "2025isde3": {
+   "ca_half": null,
+   "lat": 32.434,
+   "lng": 34.9196
+  },
+  "2025isde4": {
+   "ca_half": null,
+   "lat": 32.434,
+   "lng": 34.9196
+  },
+  "2025isios": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025joh": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025ksla": {
+   "ca_half": null,
+   "lat": 39.0049,
+   "lng": -94.8589
+  },
+  "2025kylou": {
+   "ca_half": null,
+   "lat": 38.252,
+   "lng": -85.661
+  },
+  "2025lake": {
+   "ca_half": null,
+   "lat": 30.0243,
+   "lng": -90.2491
+  },
+  "2025laman": {
+   "ca_half": null,
+   "lat": 30.4158,
+   "lng": -90.0102
+  },
+  "2025mabos": {
+   "ca_half": null,
+   "lat": 42.4152,
+   "lng": -71.0053
+  },
+  "2025macmp": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025mafal": {
+   "ca_half": null,
+   "lat": 41.5632,
+   "lng": -70.6261
+  },
+  "2025mamel": {
+   "ca_half": null,
+   "lat": 42.46,
+   "lng": -71.0589
+  },
+  "2025marc": {
+   "ca_half": null,
+   "lat": 41.9658,
+   "lng": -83.6685
+  },
+  "2025matb": {
+   "ca_half": null,
+   "lat": 42.549,
+   "lng": -71.2477
+  },
+  "2025mawne": {
+   "ca_half": null,
+   "lat": 42.1229,
+   "lng": -72.5064
+  },
+  "2025mawor": {
+   "ca_half": null,
+   "lat": 42.2764,
+   "lng": -71.8195
+  },
+  "2025mdbet": {
+   "ca_half": null,
+   "lat": 39.1313,
+   "lng": -76.6899
+  },
+  "2025mdbob": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025mdpas": {
+   "ca_half": null,
+   "lat": 39.1276,
+   "lng": -76.5125
+  },
+  "2025mdsev": {
+   "ca_half": null,
+   "lat": 39.1313,
+   "lng": -76.6899
+  },
+  "2025mefal": {
+   "ca_half": null,
+   "lat": 43.744,
+   "lng": -70.2819
+  },
+  "2025melew": {
+   "ca_half": null,
+   "lat": 44.097,
+   "lng": -70.1868
+  },
+  "2025mexas": {
+   "ca_half": null,
+   "lat": 25.6732,
+   "lng": -100.458
+  },
+  "2025mibat": {
+   "ca_half": null,
+   "lat": 42.3259,
+   "lng": -85.1811
+  },
+  "2025mibel": {
+   "ca_half": null,
+   "lat": 42.1742,
+   "lng": -83.4896
+  },
+  "2025miber": {
+   "ca_half": null,
+   "lat": 41.9402,
+   "lng": -86.3498
+  },
+  "2025mibg": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025mibig": {
+   "ca_half": null,
+   "lat": 43.6977,
+   "lng": -85.4682
+  },
+  "2025mibkn": {
+   "ca_half": null,
+   "lat": 42.1035,
+   "lng": -84.2455
+  },
+  "2025mibr": {
+   "ca_half": null,
+   "lat": 43.6977,
+   "lng": -85.4682
+  },
+  "2025mibro": {
+   "ca_half": null,
+   "lat": 42.1078,
+   "lng": -83.2814
+  },
+  "2025mibro1": {
+   "ca_half": null,
+   "lat": 42.1078,
+   "lng": -83.2814
+  },
+  "2025micmp": {
+   "ca_half": null,
+   "lat": 43.5618,
+   "lng": -83.9875
+  },
+  "2025micmp1": {
+   "ca_half": null,
+   "lat": 43.5618,
+   "lng": -83.9875
+  },
+  "2025micmp2": {
+   "ca_half": null,
+   "lat": 43.5618,
+   "lng": -83.9875
+  },
+  "2025micmp3": {
+   "ca_half": null,
+   "lat": 43.5618,
+   "lng": -83.9875
+  },
+  "2025micmp4": {
+   "ca_half": null,
+   "lat": 43.5618,
+   "lng": -83.9875
+  },
+  "2025midet": {
+   "ca_half": null,
+   "lat": 42.4255,
+   "lng": -83.1933
+  },
+  "2025midet1": {
+   "ca_half": null,
+   "lat": 42.3723,
+   "lng": -83.1261
+  },
+  "2025midtr": {
+   "ca_half": null,
+   "lat": 42.372,
+   "lng": -83.0764
+  },
+  "2025miesc": {
+   "ca_half": null,
+   "lat": 45.7497,
+   "lng": -87.0968
+  },
+  "2025mifer": {
+   "ca_half": null,
+   "lat": 42.4588,
+   "lng": -83.1386
+  },
+  "2025mifli": {
+   "ca_half": null,
+   "lat": 43.0123,
+   "lng": -83.6979
+  },
+  "2025mifli1": {
+   "ca_half": null,
+   "lat": 43.0123,
+   "lng": -83.6979
+  },
+  "2025mifli2": {
+   "ca_half": null,
+   "lat": 43.0123,
+   "lng": -83.6979
+  },
+  "2025mifli3": {
+   "ca_half": null,
+   "lat": 43.0123,
+   "lng": -83.6979
+  },
+  "2025mike2": {
+   "ca_half": null,
+   "lat": 43.0359,
+   "lng": -83.7428
+  },
+  "2025miken": {
+   "ca_half": null,
+   "lat": 42.8736,
+   "lng": -85.6251
+  },
+  "2025miket": {
+   "ca_half": null,
+   "lat": 43.0359,
+   "lng": -83.7428
+  },
+  "2025mil": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025milac": {
+   "ca_half": null,
+   "lat": 44.3866,
+   "lng": -85.1454
+  },
+  "2025miliv": {
+   "ca_half": null,
+   "lat": 42.3666,
+   "lng": -83.3706
+  },
+  "2025milsu": {
+   "ca_half": null,
+   "lat": 46.4785,
+   "lng": -84.3552
+  },
+  "2025mimas": {
+   "ca_half": null,
+   "lat": 42.5841,
+   "lng": -84.4377
+  },
+  "2025mimcc": {
+   "ca_half": null,
+   "lat": 42.5158,
+   "lng": -82.9812
+  },
+  "2025mimi2": {
+   "ca_half": null,
+   "lat": 43.6305,
+   "lng": -84.2747
+  },
+  "2025mimid": {
+   "ca_half": null,
+   "lat": 43.6305,
+   "lng": -84.2747
+  },
+  "2025mimil": {
+   "ca_half": null,
+   "lat": 42.6563,
+   "lng": -83.6363
+  },
+  "2025mimtp": {
+   "ca_half": null,
+   "lat": 43.6014,
+   "lng": -84.7871
+  },
+  "2025mimus": {
+   "ca_half": null,
+   "lat": 43.2339,
+   "lng": -86.1698
+  },
+  "2025minor": {
+   "ca_half": null,
+   "lat": 42.4107,
+   "lng": -83.4993
+  },
+  "2025miro": {
+   "ca_half": null,
+   "lat": 43.1147,
+   "lng": -85.5118
+  },
+  "2025mirr": {
+   "ca_half": null,
+   "lat": 42.5841,
+   "lng": -84.4377
+  },
+  "2025misal": {
+   "ca_half": null,
+   "lat": 42.1652,
+   "lng": -83.7869
+  },
+  "2025misjo": {
+   "ca_half": null,
+   "lat": 42.0681,
+   "lng": -86.4755
+  },
+  "2025mitry": {
+   "ca_half": null,
+   "lat": 42.5952,
+   "lng": -83.1201
+  },
+  "2025mitvc": {
+   "ca_half": null,
+   "lat": 44.755,
+   "lng": -85.5961
+  },
+  "2025miwmi": {
+   "ca_half": null,
+   "lat": 42.9744,
+   "lng": -85.9301
+  },
+  "2025miwrc": {
+   "ca_half": null,
+   "lat": 42.2708,
+   "lng": -83.7165
+  },
+  "2025miwyo": {
+   "ca_half": null,
+   "lat": 42.9744,
+   "lng": -85.9301
+  },
+  "2025mksc": {
+   "ca_half": null,
+   "lat": 39.0349,
+   "lng": -94.5724
+  },
+  "2025mmr": {
+   "ca_half": null,
+   "lat": 44.7638,
+   "lng": -93.3508
+  },
+  "2025mnbt": {
+   "ca_half": null,
+   "lat": 44.8015,
+   "lng": -93.1418
+  },
+  "2025mndu": {
+   "ca_half": null,
+   "lat": 46.7674,
+   "lng": -92.1155
+  },
+  "2025mndu2": {
+   "ca_half": null,
+   "lat": 46.7674,
+   "lng": -92.1155
+  },
+  "2025mnkk": {
+   "ca_half": null,
+   "lat": 45.0794,
+   "lng": -93.1872
+  },
+  "2025mnmi": {
+   "ca_half": null,
+   "lat": 44.9825,
+   "lng": -93.1796
+  },
+  "2025mnmi2": {
+   "ca_half": null,
+   "lat": 45.5311,
+   "lng": -94.2092
+  },
+  "2025mnros": {
+   "ca_half": null,
+   "lat": 44.9949,
+   "lng": -93.1812
+  },
+  "2025mnros1": {
+   "ca_half": null,
+   "lat": 44.9949,
+   "lng": -93.1812
+  },
+  "2025mnsar": {
+   "ca_half": null,
+   "lat": 45.6193,
+   "lng": -94.2074
+  },
+  "2025mnsp": {
+   "ca_half": null,
+   "lat": 45.4114,
+   "lng": -93.8419
+  },
+  "2025mnst": {
+   "ca_half": null,
+   "lat": 44.9572,
+   "lng": -93.0529
+  },
+  "2025mnum": {
+   "ca_half": null,
+   "lat": 44.973,
+   "lng": -93.2378
+  },
+  "2025mogw": {
+   "ca_half": null,
+   "lat": 38.6166,
+   "lng": -90.427
+  },
+  "2025mokc": {
+   "ca_half": null,
+   "lat": 39.1706,
+   "lng": -94.6288
+  },
+  "2025mose": {
+   "ca_half": null,
+   "lat": 38.6951,
+   "lng": -93.2422
+  },
+  "2025mosl": {
+   "ca_half": null,
+   "lat": 38.6338,
+   "lng": -90.2131
+  },
+  "2025mrcmp": {
+   "ca_half": null,
+   "lat": 40.6014,
+   "lng": -75.3691
+  },
+  "2025mslr": {
+   "ca_half": null,
+   "lat": 31.7105,
+   "lng": -89.1023
+  },
+  "2025mttd": {
+   "ca_half": null,
+   "lat": 36.9583,
+   "lng": -120.07
+  },
+  "2025mxle": {
+   "ca_half": null,
+   "lat": 21.125,
+   "lng": -101.686
+  },
+  "2025mxmo": {
+   "ca_half": null,
+   "lat": 25.6866,
+   "lng": -100.3161
+  },
+  "2025mxto": {
+   "ca_half": null,
+   "lat": 25.5428,
+   "lng": -103.4068
+  },
+  "2025ncash": {
+   "ca_half": null,
+   "lat": 35.6374,
+   "lng": -82.5584
+  },
+  "2025nccat": {
+   "ca_half": null,
+   "lat": 35.6616,
+   "lng": -81.3703
+  },
+  "2025nccmp": {
+   "ca_half": null,
+   "lat": 36.0657,
+   "lng": -79.8065
+  },
+  "2025ncfay": {
+   "ca_half": null,
+   "lat": 35.0818,
+   "lng": -78.9624
+  },
+  "2025ncfay1": {
+   "ca_half": null,
+   "lat": 35.0818,
+   "lng": -78.9624
+  },
+  "2025ncgre": {
+   "ca_half": null,
+   "lat": 35.5894,
+   "lng": -77.3513
+  },
+  "2025nchic": {
+   "ca_half": null,
+   "lat": 35.7536,
+   "lng": -81.3249
+  },
+  "2025nchic1": {
+   "ca_half": null,
+   "lat": 35.7536,
+   "lng": -81.3249
+  },
+  "2025nci": {
+   "ca_half": null,
+   "lat": 37.9246,
+   "lng": -122.3352
+  },
+  "2025ncmec": {
+   "ca_half": null,
+   "lat": 35.1019,
+   "lng": -81.0245
+  },
+  "2025ncpem": {
+   "ca_half": null,
+   "lat": 34.6824,
+   "lng": -79.1947
+  },
+  "2025ncrc": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025ncwak": {
+   "ca_half": null,
+   "lat": 35.9234,
+   "lng": -78.4564
+  },
+  "2025ndgf": {
+   "ca_half": null,
+   "lat": 47.9124,
+   "lng": -97.0528
+  },
+  "2025necmp": {
+   "ca_half": null,
+   "lat": 42.1171,
+   "lng": -72.6394
+  },
+  "2025necmp1": {
+   "ca_half": null,
+   "lat": 42.1171,
+   "lng": -72.6394
+  },
+  "2025necmp2": {
+   "ca_half": null,
+   "lat": 42.1171,
+   "lng": -72.6394
+  },
+  "2025new": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025nhalt": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025nhalt1": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025nhdur": {
+   "ca_half": null,
+   "lat": 43.1304,
+   "lng": -70.9767
+  },
+  "2025nhgc": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025nhmm": {
+   "ca_half": null,
+   "lat": 42.863,
+   "lng": -71.517
+  },
+  "2025nhrr": {
+   "ca_half": null,
+   "lat": 42.9894,
+   "lng": -71.4469
+  },
+  "2025nhsal": {
+   "ca_half": null,
+   "lat": 42.7904,
+   "lng": -71.2198
+  },
+  "2025njbe": {
+   "ca_half": null,
+   "lat": 40.4467,
+   "lng": -74.489
+  },
+  "2025njdd": {
+   "ca_half": null,
+   "lat": 39.707,
+   "lng": -75.4467
+  },
+  "2025njfla": {
+   "ca_half": null,
+   "lat": 40.8532,
+   "lng": -74.7082
+  },
+  "2025njrob": {
+   "ca_half": null,
+   "lat": 40.2239,
+   "lng": -74.6204
+  },
+  "2025njrr": {
+   "ca_half": null,
+   "lat": 40.5932,
+   "lng": -74.6195
+  },
+  "2025njski": {
+   "ca_half": null,
+   "lat": 40.4162,
+   "lng": -74.6954
+  },
+  "2025njtab": {
+   "ca_half": null,
+   "lat": 39.8208,
+   "lng": -74.6945
+  },
+  "2025njwas": {
+   "ca_half": null,
+   "lat": 40.7597,
+   "lng": -75.0082
+  },
+  "2025nmrc": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025nmrc2": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025ntwc": {
+   "ca_half": null,
+   "lat": 25.017,
+   "lng": 121.4628
+  },
+  "2025nvlv": {
+   "ca_half": null,
+   "lat": 36.0865,
+   "lng": -115.1461
+  },
+  "2025nybal": {
+   "ca_half": null,
+   "lat": 43.0056,
+   "lng": -73.8604
+  },
+  "2025nycrr": {
+   "ca_half": null,
+   "lat": 40.6664,
+   "lng": -73.9829
+  },
+  "2025nydix": {
+   "ca_half": null,
+   "lat": 40.8174,
+   "lng": -73.3691
+  },
+  "2025nyli2": {
+   "ca_half": null,
+   "lat": 40.7057,
+   "lng": -73.6188
+  },
+  "2025nyny": {
+   "ca_half": null,
+   "lat": 40.8367,
+   "lng": -73.9399
+  },
+  "2025nyro": {
+   "ca_half": null,
+   "lat": 43.0817,
+   "lng": -77.6336
+  },
+  "2025nyro2": {
+   "ca_half": null,
+   "lat": 43.1519,
+   "lng": -77.6001
+  },
+  "2025nyrr": {
+   "ca_half": null,
+   "lat": 43.1519,
+   "lng": -77.6001
+  },
+  "2025nysu": {
+   "ca_half": null,
+   "lat": 41.1277,
+   "lng": -74.1119
+  },
+  "2025nytr": {
+   "ca_half": null,
+   "lat": 42.6524,
+   "lng": -73.7544
+  },
+  "2025ohcl": {
+   "ca_half": null,
+   "lat": 41.4969,
+   "lng": -81.6742
+  },
+  "2025ohmv": {
+   "ca_half": null,
+   "lat": 39.147,
+   "lng": -84.4708
+  },
+  "2025ohsc": {
+   "ca_half": null,
+   "lat": 40.0865,
+   "lng": -82.8088
+  },
+  "2025ohwar": {
+   "ca_half": null,
+   "lat": 41.2571,
+   "lng": -80.8173
+  },
+  "2025okok": {
+   "ca_half": null,
+   "lat": 35.3099,
+   "lng": -96.9208
+  },
+  "2025oktu": {
+   "ca_half": null,
+   "lat": 36.1251,
+   "lng": -95.9502
+  },
+  "2025oncmp": {
+   "ca_half": null,
+   "lat": 43.6974,
+   "lng": -79.6336
+  },
+  "2025oncmp1": {
+   "ca_half": null,
+   "lat": 43.6974,
+   "lng": -79.6336
+  },
+  "2025oncmp2": {
+   "ca_half": null,
+   "lat": 43.6974,
+   "lng": -79.6336
+  },
+  "2025onham": {
+   "ca_half": null,
+   "lat": 43.2577,
+   "lng": -79.9193
+  },
+  "2025onham1": {
+   "ca_half": null,
+   "lat": 43.2356,
+   "lng": -79.8527
+  },
+  "2025onham2": {
+   "ca_half": null,
+   "lat": 43.2356,
+   "lng": -79.8527
+  },
+  "2025onnew": {
+   "ca_half": null,
+   "lat": 44.0466,
+   "lng": -79.4732
+  },
+  "2025onnob": {
+   "ca_half": null,
+   "lat": 46.3106,
+   "lng": -79.4615
+  },
+  "2025onosh": {
+   "ca_half": null,
+   "lat": 43.9102,
+   "lng": -78.871
+  },
+  "2025onsca": {
+   "ca_half": null,
+   "lat": 43.7825,
+   "lng": -79.2326
+  },
+  "2025onsca1": {
+   "ca_half": null,
+   "lat": 43.799,
+   "lng": -79.2535
+  },
+  "2025onsca2": {
+   "ca_half": null,
+   "lat": 43.799,
+   "lng": -79.2535
+  },
+  "2025onsi": {
+   "ca_half": null,
+   "lat": 42.2297,
+   "lng": -83.0141
+  },
+  "2025ontor": {
+   "ca_half": null,
+   "lat": 43.7299,
+   "lng": -79.6048
+  },
+  "2025onwat": {
+   "ca_half": null,
+   "lat": 43.4663,
+   "lng": -80.5402
+  },
+  "2025onwel": {
+   "ca_half": null,
+   "lat": 43.0131,
+   "lng": -79.2633
+  },
+  "2025onwin": {
+   "ca_half": null,
+   "lat": 42.3056,
+   "lng": -83.0657
+  },
+  "2025orbb": {
+   "ca_half": null,
+   "lat": 45.5409,
+   "lng": -122.7613
+  },
+  "2025orgg": {
+   "ca_half": null,
+   "lat": 45.3018,
+   "lng": -122.7622
+  },
+  "2025orore": {
+   "ca_half": null,
+   "lat": 45.3403,
+   "lng": -122.5609
+  },
+  "2025orsal": {
+   "ca_half": null,
+   "lat": 44.9287,
+   "lng": -122.9607
+  },
+  "2025orwil": {
+   "ca_half": null,
+   "lat": 45.3018,
+   "lng": -122.7622
+  },
+  "2025orwv": {
+   "ca_half": null,
+   "lat": 45.3018,
+   "lng": -122.7622
+  },
+  "2025otist": {
+   "ca_half": null,
+   "lat": 41.0082,
+   "lng": 28.9784
+  },
+  "2025paben": {
+   "ca_half": null,
+   "lat": 40.1028,
+   "lng": -74.9293
+  },
+  "2025paca": {
+   "ca_half": null,
+   "lat": 40.4488,
+   "lng": -79.9914
+  },
+  "2025pagp": {
+   "ca_half": null,
+   "lat": 40.1053,
+   "lng": -75.2121
+  },
+  "2025pahat": {
+   "ca_half": null,
+   "lat": 40.1825,
+   "lng": -75.1501
+  },
+  "2025pahor": {
+   "ca_half": null,
+   "lat": 40.1825,
+   "lng": -75.1501
+  },
+  "2025paphi": {
+   "ca_half": null,
+   "lat": 40.0868,
+   "lng": -75.198
+  },
+  "2025parr": {
+   "ca_half": null,
+   "lat": 40.1908,
+   "lng": -75.2066
+  },
+  "2025pasc": {
+   "ca_half": null,
+   "lat": 40.4025,
+   "lng": -80.06
+  },
+  "2025pawar": {
+   "ca_half": null,
+   "lat": 40.2087,
+   "lng": -75.0796
+  },
+  "2025pncmp": {
+   "ca_half": null,
+   "lat": 47.4394,
+   "lng": -117.6274
+  },
+  "2025qcmo": {
+   "ca_half": null,
+   "lat": 45.5075,
+   "lng": -73.6995
+  },
+  "2025rikin": {
+   "ca_half": null,
+   "lat": 41.4818,
+   "lng": -71.5251
+  },
+  "2025rspor": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025rsr": {
+   "ca_half": null,
+   "lat": 30.4952,
+   "lng": -90.9217
+  },
+  "2025sccha": {
+   "ca_half": null,
+   "lat": 32.929,
+   "lng": -80.0284
+  },
+  "2025sccmp": {
+   "ca_half": null,
+   "lat": 34.5363,
+   "lng": -82.7327
+  },
+  "2025sccol": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025schar": {
+   "ca_half": null,
+   "lat": 34.3684,
+   "lng": -80.0819
+  },
+  "2025scsc": {
+   "ca_half": null,
+   "lat": 34.313,
+   "lng": -80.6056
+  },
+  "2025srsd": {
+   "ca_half": null,
+   "lat": 45.4114,
+   "lng": -93.8419
+  },
+  "2025sunshow": {
+   "ca_half": null,
+   "lat": 37.7603,
+   "lng": -122.4588
+  },
+  "2025tacy": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  },
+  "2025tnkn": {
+   "ca_half": null,
+   "lat": 35.8395,
+   "lng": -83.4803
+  },
+  "2025tnkno": {
+   "ca_half": null,
+   "lat": 35.9246,
+   "lng": -84.1004
+  },
+  "2025trdar": {
+   "ca_half": null,
+   "lat": 40.7692,
+   "lng": 29.3753
+  },
+  "2025tris": {
+   "ca_half": null,
+   "lat": 41.0082,
+   "lng": 28.9784
+  },
+  "2025trumr": {
+   "ca_half": null,
+   "lat": 41.0082,
+   "lng": 28.9784
+  },
+  "2025tryi": {
+   "ca_half": null,
+   "lat": 41.0082,
+   "lng": 28.9784
+  },
+  "2025tuak": {
+   "ca_half": null,
+   "lat": 39.9334,
+   "lng": 32.8597
+  },
+  "2025tuhc": {
+   "ca_half": null,
+   "lat": 41.0082,
+   "lng": 28.9784
+  },
+  "2025tuis": {
+   "ca_half": null,
+   "lat": 41.0082,
+   "lng": 28.9784
+  },
+  "2025tuis2": {
+   "ca_half": null,
+   "lat": 41.0082,
+   "lng": 28.9784
+  },
+  "2025tuis3": {
+   "ca_half": null,
+   "lat": 41.0082,
+   "lng": 28.9784
+  },
+  "2025txama": {
+   "ca_half": null,
+   "lat": 35.2077,
+   "lng": -101.8394
+  },
+  "2025txbc": {
+   "ca_half": null,
+   "lat": 27.7518,
+   "lng": -97.4142
+  },
+  "2025txbel": {
+   "ca_half": null,
+   "lat": 31.0974,
+   "lng": -97.4673
+  },
+  "2025txcle": {
+   "ca_half": null,
+   "lat": 29.5174,
+   "lng": -95.2013
+  },
+  "2025txcmp": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025txcmp1": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025txcmp2": {
+   "ca_half": null,
+   "lat": 29.7548,
+   "lng": -95.3613
+  },
+  "2025txdri": {
+   "ca_half": null,
+   "lat": 30.2503,
+   "lng": -98.1202
+  },
+  "2025txfor": {
+   "ca_half": null,
+   "lat": 32.7472,
+   "lng": -97.2654
+  },
+  "2025txhou": {
+   "ca_half": null,
+   "lat": 29.9408,
+   "lng": -95.3459
+  },
+  "2025txhou1": {
+   "ca_half": null,
+   "lat": 29.7502,
+   "lng": -95.4865
+  },
+  "2025txhou2": {
+   "ca_half": null,
+   "lat": 29.7502,
+   "lng": -95.4865
+  },
+  "2025txhou3": {
+   "ca_half": null,
+   "lat": 29.7502,
+   "lng": -95.4865
+  },
+  "2025txman": {
+   "ca_half": null,
+   "lat": 30.319,
+   "lng": -97.537
+  },
+  "2025txntx": {
+   "ca_half": null,
+   "lat": 33.0296,
+   "lng": -96.739
+  },
+  "2025txpla": {
+   "ca_half": null,
+   "lat": 33.0153,
+   "lng": -96.739
+  },
+  "2025txrm": {
+   "ca_half": null,
+   "lat": 30.1685,
+   "lng": -95.4896
+  },
+  "2025txsan": {
+   "ca_half": null,
+   "lat": 29.4469,
+   "lng": -98.381
+  },
+  "2025txsg": {
+   "ca_half": null,
+   "lat": 33.0296,
+   "lng": -96.739
+  },
+  "2025txtom": {
+   "ca_half": null,
+   "lat": 30.0816,
+   "lng": -95.6159
+  },
+  "2025txvic": {
+   "ca_half": null,
+   "lat": 28.8555,
+   "lng": -97.0031
+  },
+  "2025txwac": {
+   "ca_half": null,
+   "lat": 31.5418,
+   "lng": -97.1847
+  },
+  "2025utwv": {
+   "ca_half": null,
+   "lat": 40.6921,
+   "lng": -111.9478
+  },
+  "2025vaale": {
+   "ca_half": null,
+   "lat": 38.7845,
+   "lng": -77.1252
+  },
+  "2025vaale2": {
+   "ca_half": null,
+   "lat": 38.8172,
+   "lng": -77.12
+  },
+  "2025vabla": {
+   "ca_half": null,
+   "lat": 37.229,
+   "lng": -80.4149
+  },
+  "2025vabrb": {
+   "ca_half": null,
+   "lat": 37.2882,
+   "lng": -80.0814
+  },
+  "2025vagle": {
+   "ca_half": null,
+   "lat": 37.7164,
+   "lng": -77.5783
+  },
+  "2025vagle2": {
+   "ca_half": null,
+   "lat": 37.7164,
+   "lng": -77.5783
+  },
+  "2025vapor": {
+   "ca_half": null,
+   "lat": 36.8667,
+   "lng": -76.3876
+  },
+  "2025vtbur": {
+   "ca_half": null,
+   "lat": 44.4773,
+   "lng": -73.2032
+  },
+  "2025waahs": {
+   "ca_half": null,
+   "lat": 47.3025,
+   "lng": -122.1861
+  },
+  "2025wabe": {
+   "ca_half": null,
+   "lat": 47.612,
+   "lng": -122.1506
+  },
+  "2025wabon": {
+   "ca_half": null,
+   "lat": 47.1874,
+   "lng": -122.1645
+  },
+  "2025wagg": {
+   "ca_half": null,
+   "lat": 47.3982,
+   "lng": -122.0322
+  },
+  "2025wasam": {
+   "ca_half": null,
+   "lat": 47.6156,
+   "lng": -122.1699
+  },
+  "2025wasno": {
+   "ca_half": null,
+   "lat": 47.8229,
+   "lng": -122.1183
+  },
+  "2025wass": {
+   "ca_half": null,
+   "lat": 45.6524,
+   "lng": -122.5511
+  },
+  "2025wayak": {
+   "ca_half": null,
+   "lat": 46.6068,
+   "lng": -120.4654
+  },
+  "2025week0": {
+   "ca_half": null,
+   "lat": 42.863,
+   "lng": -71.517
+  },
+  "2025wieau": {
+   "ca_half": null,
+   "lat": 44.795,
+   "lng": -91.4833
+  },
+  "2025wila": {
+   "ca_half": null,
+   "lat": 43.7958,
+   "lng": -91.2211
+  },
+  "2025wilrec": {
+   "ca_half": null,
+   "lat": 44.0957,
+   "lng": -87.7111
+  },
+  "2025wimc": {
+   "ca_half": null,
+   "lat": 42.8673,
+   "lng": -88.3378
+  },
+  "2025wimi": {
+   "ca_half": null,
+   "lat": 43.0208,
+   "lng": -88.0173
+  },
+  "2025wimu": {
+   "ca_half": null,
+   "lat": 42.8673,
+   "lng": -88.3378
+  },
+  "2025wisc": {
+   "ca_half": null,
+   "lat": 43.7721,
+   "lng": -87.7491
+  },
+  "2025wiss": {
+   "ca_half": null,
+   "lat": 43.153,
+   "lng": -88.2349
+  },
+  "2025witw": {
+   "ca_half": null,
+   "lat": 42.892,
+   "lng": -88.125
+  },
+  "2025wiwi": {
+   "ca_half": null,
+   "lat": 41.5918,
+   "lng": -72.9727
+  },
+  "2025wmri": {
+   "ca_half": null,
+   "lat": 42.8669,
+   "lng": -85.9686
+  },
+  "2025xxmel": {
+   "ca_half": null,
+   "lat": -37.8496,
+   "lng": 145.1139
+  },
+  "2025xxsan": {
+   "ca_half": null,
+   "lat": null,
+   "lng": null
+  }
+ },
+ "source": "es02.firstinspires.org teams/_search, events/_search; Census ZCTA 2020",
+ "teams": {},
+ "year": 2025
+}

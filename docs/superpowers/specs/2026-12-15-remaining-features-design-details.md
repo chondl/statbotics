@@ -147,8 +147,12 @@ the three event groups, and the Table tab re-sorts by its own columns;
 it. The events file `events/{year}` has no coordinates and no team lists (`events/2027`:
 224 events, 13,246 bytes compressed). `team_to_events` maps each current-season team to
 its events: 3,788 teams, 19,611 bytes compressed for 2027 (seen). Coordinates come from
-the location tables (`backend/src/data/locations/`, `event_place`), which exist for 2026
-and 2027 only; 212 of 2027's 224 events have them (seen).
+the location tables (`backend/src/data/locations/`, `event_place`), which exist for every
+season from 2012 (2021 had no season; a table before 2026 lists events alone); 212 of
+2027's 224 events had them when this was written (seen). Every other season's files are
+`team_to_events/{year}` (2002 to the previous season) and `event_places/{year}` (2012 to
+the previous season), written by `backend/src/site/events_order_publish.py`: about
+32 KB and 3.5 KB compressed for 2026, built from its stored tables.
 
 - **R3.1** The order within each event group is the design's table: after the follows,
   the nearest 8 events within 500 miles of the reader's place, labelled "Near you", then
@@ -161,22 +165,35 @@ and 2027 only; 212 of 2027's 224 events have them (seen).
   just over; exactly 500 miles counts as in range; a week's filter leaving two events in
   range labels two; a whole season with twenty in range labels the nearest 8 and leaves
   the other twelve in the base order; no event in range gives no "Near you"; filters
-  applied before ordering; a past season gives the base order.
+  applied before ordering; another season orders by its own files,
+  `team_to_events/{year}` for step 1 and, from 2012, `event_places/{year}` for step 3,
+  with step 2 empty; a season before 2012 has no step 3.
 - **R3.2** The distance test and the "is a followed team registered at this event" test
   are shared with the home page, not copied: one definition each.
-- **R3.3** The page computes the order once per load, when the events file and, for a
-  reader with a followed team, `team_to_events` have been read or have failed. It uses the
-  reader's place if known at that moment and never orders again when the place arrives
-  later. Changing a filter re-applies the same inputs.
+- **R3.3** The page computes the order once per load of a season, when the events file
+  and, for a reader with a followed team, the season's list of each team's events
+  (`team_to_events`, or `team_to_events/{year}` for another season) have been read or
+  have failed. It uses the reader's place if known at that moment and never orders again
+  when the place arrives later. On another season from 2012 the place needs that
+  season's `event_places/{year}`: requested with the events file when the place is
+  known then, otherwise at that moment if the place is known by then, and the order waits
+  for its answer; when the place is not known at that moment the file is not requested
+  and there is no "Near you". The place lookup itself is never waited for. A failed
+  `event_places/{year}` read is the page's status line. Changing a filter re-applies the
+  same inputs.
 - **R3.4** The reader's place, once found, is kept in the browser's session storage and
   used by the Events page and the home page for the rest of the visit. It is never sent
   anywhere. The comment in `frontend/src/api/home.ts` that says it is never stored is
   corrected.
 - **R3.5** A reader with no followed team requests no file the page does not request as
   built, apart from the two place requests on the first page of a visit (220 bytes and
-  3,191 bytes, to the site's own address); the first draw does not wait for them.
+  3,191 bytes, to the site's own address), and, on another season from 2012 with the
+  place known, that season's `event_places/{year}`; the first draw does not wait for the
+  place requests. A reader with no followed team and no known place requests nothing new.
 - **R3.6** `team_to_events` for the current season takes the same freshness as the current
-  season's events file, so a team registered during the season is found.
+  season's events file, so a team registered during the season is found. Another season's
+  `team_to_events/{year}` and `event_places/{year}` carry `unsettled` (the windows of every
+  event of the season) while the season is live and are settled otherwise.
 - **R3.7** The label on a card ("Following", "Near you") does not change the card's height
   at 768 px and wider, so labelled and unlabelled cards align.
 - **R3.8** Verification of speed: the page-load harness
@@ -385,6 +402,8 @@ or a season's epoch.
 | A board's address | `/records/{board}`; `/records` is the All records view | the site | readers, shared links | n/a |
 | A board address's parameters | `year` (a number, or `all` for All time), `week`, `country`, `state`, `district`, `playoff`, `side` (`above`, `below`), `part` (`auto`, `teleop`, `endgame`, `rp_1` to `rp_3`) | the site | the Records page | n/a |
 | Coordinates of an event | fields `lat`, `lng` on each event of the current season's `events/{year}`, null when not known, named as the home listing names them | the pipeline, from the location tables | the Events page | as the file |
+| Each team's events of another season, offseason events included | `team_to_events/{year}`, 2002 to the previous season: `{teams: {team: [event keys]}}`, the current season's `team_to_events` shape; a fixed address | the pipeline, at every publish of its season; past seasons filled from the stored tables | the Events page of that season, for a reader who follows a team | live season: `unsettled`, the windows of every event of the season; otherwise settled |
+| Coordinates of another season's events | `event_places/{year}`, 2012 to the previous season: `{places: {event key: [lat, lng]}}`, only the events the location table places; a fixed address | the same, from the location tables | the Events page of that season | the same |
 
 `{board}` is one of: `highest-scores`, `highest-combined-scores`, `highest-losing-scores`,
 `highest-auto-scores`, `highest-teleop-scores`, `highest-endgame-scores`,
@@ -398,6 +417,10 @@ address as a redirect.
 The paths carry a year, so `records/{year}/…` is added to the year-from-path rule on both
 sides (`backend/src/google/year_path.py` and its test vectors, `frontend`'s
 `yearFromPath`).
+
+`team_to_events/{year}` and `event_places/{year}` carry a year too, and are added to the
+same rule on both sides. Like the record files they sit outside the index and every year
+epoch.
 
 No existing identifier changes. `team_to_events` gains a reader and keeps its path.
 
@@ -424,8 +447,8 @@ mirror and its failure modes, found no blocker and 20 points to fix. What change
 | Slimming the Noteworthy file breaks pages of an earlier build | The Noteworthy file is left alone; slim rows go in the new match boards file; the old file is deleted after its readers age out (R4.3) |
 | The Records rollout had no workable order | Three steps in the design; R4.5 |
 | The Events page would wait without limit for a request it does not control, and repeat visits would get slower | The page never waits for the reader's place (R3.3); the place is kept for the visit (R3.4) |
-| Followers' ordering in past seasons needed files only a rebuild of every season would create | The Events order applies to the current season only |
-| A new per-season file would repeat `team_to_events` | The existing file is read; no new file |
+| Followers' ordering in past seasons needed files only a rebuild of every season would create | Other seasons' files sit at fixed addresses outside the epochs and are filled from the stored tables, as the record files (owner's decision, Tue 12-15) |
+| A new per-season file would repeat `team_to_events` | The current season reads the existing file; another season's file has its shape |
 | What a follower sees when that file cannot be read was undecided | The design's second degradation |
 | All six 2027 events in Israel, and six more, have no coordinates; the report's "eleven" was out of date | Leftover 5.3 rewritten; corrections in the generator's input (R5.4) |
 | The pipeline already downloads the media lists that hold photo addresses; the browser's request is an unnamed exception to the static-files rule | Raised with the owner, who decided on Tue 12-15 that the photo's address stays with the browser. The no-fallbacks work has since named the request in the rule |

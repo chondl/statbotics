@@ -445,6 +445,34 @@ class Scheduler(MakeCase):
         self.assertIn("YEAR", out + err)
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
 
+    def fill_events_order_create(self, year):
+        rc, out, err = self.make("fill-events-order", f"YEAR={year}")
+        self.assertEqual(rc, 0, out + err)
+        return [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]][0]
+
+    def test_fill_events_order_runs_one_season_s_fill_as_a_job_with_every_required_setting_and_pauses_nothing(self):
+        create = self.fill_events_order_create(2019)
+        names = env_names(create[create.index("--set-env-vars") + 1]) + env_names(create[create.index("--set-secrets") + 1])
+        self.assertEqual(sorted(names), sorted(set(settings_list("job")) | {"RELEASE_COMMIT"}))
+        self.assertIn(f"RELEASE_COMMIT={COMMIT}", create[create.index("--set-env-vars") + 1])
+        self.assertIn("statbotics-fill-events-order-2019", create)
+        self.assertIn("eo.fill_season(2019)", create[create.index("--args") + 1])
+        self.assertLess(self.index("gcloud", "create"), self.index("gcloud", "execute", "--wait"))
+        # The fill takes no pipeline lock and writes no index: the scheduled jobs keep running.
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["scheduler", "jobs"]])
+        self.assertNotIn("failures/pause.json", self.services.cloudflare.buckets["statbotics-private"])
+
+    def test_fill_events_order_all_runs_every_season_s_fill(self):
+        create = self.fill_events_order_create("all")
+        self.assertIn("statbotics-fill-events-order-all", create)
+        self.assertIn("eo.fill_seasons()", create[create.index("--args") + 1])
+
+    def test_fill_events_order_refuses_a_year_that_is_neither_a_season_nor_all(self):
+        rc, out, err = self.make("fill-events-order", "YEAR=last")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("YEAR", out + err)
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
+
 
 class PrivateBucket(MakeCase):
     def test_private_bucket_creates_the_bucket_once_with_no_public_address(self):

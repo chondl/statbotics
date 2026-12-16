@@ -5,7 +5,10 @@ SoCal) and every event's coordinates.
     python backend/scripts/make_location_tables.py --live          # live seasons
     python backend/scripts/make_location_tables.py 2026 --from-evidence
 
-Run at season preparation, and weekly by .github/workflows/location-tables.yml.
+Run at season preparation, and weekly by .github/workflows/location-tables.yml
+for the live seasons. A season from 2012 (FIRST_PLACES_YEAR) to 2025 has no
+California half: its table holds every event's coordinates and no team, and
+it was made once and is not remade (a settled season's events do not change).
 Development side only: the running mirror never fetches FIRST; it reads the
 tables this script writes (backend/src/data/locations/{year}.json, read by
 src/data/locations.py).
@@ -32,7 +35,13 @@ Sources (no FIRST key; The Blue Alliance needs TBA_AUTH_KEY in the environment):
 - Corrections, checked in at backend/scripts/data/location_corrections.json:
   a point for an event neither FIRST nor a city search places (FIRST answers
   lat 0, lon 0 for the venue and for every team and event in its city), kept
-  by hand. A correction is used only while the sources give no point.
+  by hand. A correction is used only while the sources give no point, unless
+  it says "replaces": "source" (a source point known wrong).
+
+A city search counts only FIRST's teams and events that agree with the event's
+city, country and, where it names one, state or province (place_city), and
+FIRST's point for an event farther than MAX_SOURCE_KM from its city's point is
+refused and named in the output (build_table).
 
 FIRST's California rule (2025 California District Details, Rev. Wed
 2025-02-05): teams are sorted by the county in which they are located and
@@ -59,7 +68,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 BACKEND = Path(__file__).resolve().parents[1]
 TABLES_DIR = BACKEND / "src" / "data" / "locations"
@@ -72,8 +81,15 @@ TBA_API = "https://www.thebluealliance.com/api/v3/"
 
 SOURCE = "es02.firstinspires.org teams/_search, events/_search; Census ZCTA 2020"
 
-# The first season California was a FIRST district.
+# The first season California was a FIRST district. A season before it has
+# no half: its table holds event coordinates alone (no team), and neither
+# FIRST's California team search nor TBA's California district list is read.
 FIRST_HALF_YEAR = 2026
+# The first season FIRST's event search places (it lists 149 FRC events of
+# 2012). Seasons from 2012 to the season before FIRST_HALF_YEAR were made once
+# (Wed 2026-12-16) and are never remade: a settled season's events do not
+# change. The weekly workflow remakes the live seasons' tables alone (--live).
+FIRST_PLACES_YEAR = 2012
 
 # Southern California counties (FIPS): San Luis Obispo, Kern, San Bernardino
 # and every county south of their northern borders.
@@ -125,6 +141,11 @@ TBA_FIELDS = [
 ]
 
 TBA_TEAM_FIELDS = ["key", "team_number", "city", "state_prov", "country"]
+
+# FIRST's point for an event this far or farther from the event's own city (as
+# FIRST's teams and events registered in that city place it) is refused. See
+# backend/CLAUDE.md, "Teams and location", for the measured spread it rests on.
+MAX_SOURCE_KM = 100.0
 
 SEARCH_SIZE = 5000
 CITY_SEARCH_SIZE = 200
@@ -283,6 +304,13 @@ def _zcta_half(zcta: Zcta, code: str) -> Optional[str]:
     return halves.pop() if len(halves) == 1 else None
 
 
+def km_between(a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    """Great-circle distance in kilometres."""
+    la1, lo1, la2, lo2 = map(math.radians, (a[0], a[1], b[0], b[1]))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 6371.0 * 2 * math.asin(math.sqrt(h))
+
+
 def _distance(a: Tuple[float, float], b: Tuple[float, float]) -> float:
     lat = math.radians((a[0] + b[0]) / 2)
     return math.hypot(a[0] - b[0], (a[1] - b[1]) * math.cos(lat))
@@ -330,11 +358,151 @@ def _median(values: List[float]) -> float:
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
-# TBA country names that FIRST's search spells differently.
+# TBA country names that FIRST's search spells differently (TBA's country is
+# typed by event organizers: "Usa", "US", "YSA" and "Turkey" are in its records).
 FIRST_COUNTRY = {
     "United States": "USA",
+    "Usa": "USA",
+    "usa": "USA",
+    "US": "USA",
+    "YSA": "USA",
     "Taiwan": "Chinese Taipei",
+    "Turkey": "Türkiye",
+    "AU": "Australia",
+    "Austrialia": "Australia",
+    "CN": "China",
 }
+
+# A city search must agree with the event's state or province where the event
+# names one, in the countries whose subdivisions TBA and FIRST both spell
+# by one scheme (codes, or names this table turns into codes). In the other
+# countries (Israel, China, Chinese Taipei, ...) TBA's state field is free
+# text FIRST does not share ("M" against "HaMerkaz", "OTH"), so the city must
+# agree with the country alone; a same-named city in another region of those
+# countries has not been seen.
+US_STATES = {
+    "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
+    "CO": "Colorado", "CT": "Connecticut", "DE": "Delaware", "DC": "District of Columbia",
+    "FL": "Florida", "GA": "Georgia", "HI": "Hawaii", "ID": "Idaho", "IL": "Illinois",
+    "IN": "Indiana", "IA": "Iowa", "KS": "Kansas", "KY": "Kentucky", "LA": "Louisiana",
+    "ME": "Maine", "MD": "Maryland", "MA": "Massachusetts", "MI": "Michigan",
+    "MN": "Minnesota", "MS": "Mississippi", "MO": "Missouri", "MT": "Montana",
+    "NE": "Nebraska", "NV": "Nevada", "NH": "New Hampshire", "NJ": "New Jersey",
+    "NM": "New Mexico", "NY": "New York", "NC": "North Carolina", "ND": "North Dakota",
+    "OH": "Ohio", "OK": "Oklahoma", "OR": "Oregon", "PA": "Pennsylvania",
+    "RI": "Rhode Island", "SC": "South Carolina", "SD": "South Dakota", "TN": "Tennessee",
+    "TX": "Texas", "UT": "Utah", "VT": "Vermont", "VA": "Virginia", "WA": "Washington",
+    "WV": "West Virginia", "WI": "Wisconsin", "WY": "Wyoming", "PR": "Puerto Rico",
+    "GU": "Guam", "VI": "Virgin Islands",
+}
+CA_PROVINCES = {
+    "AB": "Alberta", "BC": "British Columbia", "MB": "Manitoba", "NB": "New Brunswick",
+    "NL": "Newfoundland and Labrador", "NS": "Nova Scotia", "NT": "Northwest Territories",
+    "NU": "Nunavut", "ON": "Ontario", "PE": "Prince Edward Island", "QC": "Quebec",
+    "SK": "Saskatchewan", "YT": "Yukon",
+}
+AU_STATES = {
+    "ACT": "Australian Capital Territory", "NSW": "New South Wales", "NT": "Northern Territory",
+    "QLD": "Queensland", "SA": "South Australia", "TAS": "Tasmania", "VIC": "Victoria",
+    "WA": "Western Australia",
+}
+BR_STATES = {
+    "AC": "Acre", "AL": "Alagoas", "AP": "Amapá", "AM": "Amazonas", "BA": "Bahia",
+    "CE": "Ceará", "DF": "Distrito Federal", "ES": "Espírito Santo", "GO": "Goiás",
+    "MA": "Maranhão", "MT": "Mato Grosso", "MS": "Mato Grosso do Sul", "MG": "Minas Gerais",
+    "PA": "Pará", "PB": "Paraíba", "PR": "Paraná", "PE": "Pernambuco", "PI": "Piauí",
+    "RJ": "Rio de Janeiro", "RN": "Rio Grande do Norte", "RS": "Rio Grande do Sul",
+    "RO": "Rondônia", "RR": "Roraima", "SC": "Santa Catarina", "SP": "São Paulo",
+    "SE": "Sergipe", "TO": "Tocantins",
+}
+# FIRST spells Mexico's states by ISO 3166-2 codes (CHH, GUA, ...); TBA by
+# other abbreviations too.
+MX_STATES = {
+    "AGU": "Aguascalientes", "BCN": "Baja California", "BCS": "Baja California Sur",
+    "CAM": "Campeche", "CHP": "Chiapas", "CHH": "Chihuahua", "CMX": "Ciudad de México",
+    "COA": "Coahuila", "COL": "Colima", "DUR": "Durango", "GUA": "Guanajuato",
+    "GRO": "Guerrero", "HID": "Hidalgo", "JAL": "Jalisco", "MEX": "Estado de México",
+    "MIC": "Michoacán", "MOR": "Morelos", "NAY": "Nayarit", "NLE": "Nuevo León",
+    "OAX": "Oaxaca", "PUE": "Puebla", "QUE": "Querétaro", "ROO": "Quintana Roo",
+    "SLP": "San Luis Potosí", "SIN": "Sinaloa", "SON": "Sonora", "TAB": "Tabasco",
+    "TAM": "Tamaulipas", "TLA": "Tlaxcala", "VER": "Veracruz", "YUC": "Yucatán",
+    "ZAC": "Zacatecas",
+}
+MX_ALIASES = {
+    "CH": "CHH", "CHIH": "CHH", "GTO": "GUA", "NL": "NLE", "EDOMEX": "MEX", "EM": "MEX",
+    "CDMX": "CMX", "DF": "CMX", "QRO": "QUE", "COAH": "COA", "BC": "BCN", "SLP": "SLP",
+    "YUC": "YUC", "Q ROO": "ROO", "QROO": "ROO",
+}
+# FIRST spells Türkiye's provinces by licence plate number ("34" Istanbul).
+TR_PLATES = {
+    "istanbul": "34", "ist": "34", "ankara": "06", "ank": "06", "izmir": "35",
+    "mersin": "33", "bursa": "16", "kocaeli": "41", "antalya": "07", "trabzon": "61",
+    "trb": "61", "konya": "42", "kayseri": "38", "eskisehir": "26", "gaziantep": "27",
+    "adana": "01", "sakarya": "54", "tekirdag": "59", "denizli": "20", "samsun": "55",
+    "manisa": "45",
+}
+SUBDIVISIONS = {
+    "USA": US_STATES,
+    "Canada": CA_PROVINCES,
+    "Australia": AU_STATES,
+    "Brazil": BR_STATES,
+    "Mexico": MX_STATES,
+}
+# A state field that names no state.
+NO_STATE = {"", "XX", "OTH", "N/A", "NA", "NONE", "-"}
+
+
+def _fold(text: str) -> str:
+    """Lower case, Turkish dotted and dotless i as plain i, accents kept."""
+    return text.strip().replace("İ", "i").replace("ı", "i").lower()
+
+
+def _code_of(state: str, names: Dict[str, str]) -> str:
+    folded = _fold(state)
+    for code, name in names.items():
+        if folded in (code.lower(), _fold(name)):
+            return code
+    return state.strip().upper()
+
+
+def subdivision(country: Optional[str], state: Optional[str]) -> Optional[str]:
+    """The state or province a city search must agree with, as one code: None
+    when the event names none or its country spells subdivisions by no scheme
+    shared with FIRST (see above). A state this script does not know stays
+    its own text, so it agrees with nothing it does not spell the same."""
+    country = first_country(country)
+    if state is None or state.strip().upper() in NO_STATE:
+        return None
+    if country == "Türkiye":
+        folded = _fold(state)
+        return TR_PLATES.get(folded, folded)
+    if country not in SUBDIVISIONS:
+        return None
+    code = _code_of(state, SUBDIVISIONS[country])
+    if country == "Mexico":
+        # TBA's "MEX" is the country, not the State of Mexico: Monterrey
+        # (Nuevo León) and Mexico City carry it, Toluca too.
+        return None if code == "MEX" else MX_ALIASES.get(code, code)
+    return code
+
+
+# US cities that share their state's name.
+CITY_STATES = {("new york", "NY")}
+
+
+def is_region_name(city: Optional[str], state: Optional[str], country: Optional[str]) -> bool:
+    """TBA's city is only its US state's name or its country's name
+    ("California", CA; "Florida", FL): no city to search for."""
+    folded = _fold(clean_city(city))
+    code = subdivision(country, state)
+    if (folded, code) in CITY_STATES:
+        return False
+    names = {_fold(n) for n in (country or "", first_country(country) or "")}
+    # Only US states: elsewhere a city often shares its province's name
+    # (Istanbul, Chihuahua, São Paulo, Québec).
+    if first_country(country) == "USA" and code in US_STATES:
+        names |= {_fold(code), _fold(US_STATES[code])}
+    return folded in names - {""}
 
 
 def clean_city(city: Optional[str]) -> str:
@@ -370,8 +538,16 @@ def place_city(
     country: Optional[str],
     year: int,
 ) -> Optional[Tuple[float, float]]:
-    """Median location of the FIRST teams (then events) registered in a city,
-    preferring those in the same state or province when any are."""
+    """Median location of the FIRST teams (then events) registered in a city.
+    A document counts only when it agrees with the event: the same city name,
+    the same country (the query asks it) and, where the event names a state
+    or province in a country with a shared scheme (``subdivision``), the same
+    one. None when no document agrees, and for a "city" that is only a
+    state's or country's name (``is_region_name``): never another state's
+    city of the same name."""
+    if not clean_city(city) or is_region_name(city, state, country):
+        return None
+    want = subdivision(country, state)
     queries = city_queries(year, city, country)
     city = clean_city(city)
     for index, fields, prefix in (
@@ -390,12 +566,12 @@ def place_city(
             if first_point(d) is not None
             and str(d.get(f"{prefix}_city") or "").lower() == city.lower()
         ]
-        same_state = [
-            d
-            for d in docs
-            if state and str(d.get(f"{prefix}_stateprov") or "").lower() == state.lower()
-        ]
-        docs = same_state or docs
+        if want is not None:
+            docs = [
+                d
+                for d in docs
+                if subdivision(d.get(f"{prefix}_country"), d.get(f"{prefix}_stateprov")) == want
+            ]
         if docs:
             points = [first_point(d) for d in docs]
             return (
@@ -431,16 +607,6 @@ def first_addressed(teams_answer: Any, year: int) -> Dict[int, bool]:
     }
 
 
-def needs_city(e: Dict[str, Any], first_codes: Dict[str, Dict[str, Any]]) -> bool:
-    """FIRST does not list the event, or lists it without a point."""
-    doc = _first_match(e, first_codes)
-    return (
-        (doc is None or first_point(doc) is None)
-        and not e.get("parent_event_key")
-        and bool(clean_city(e.get("city")))
-    )
-
-
 def _first_match(
     e: Dict[str, Any], first_codes: Dict[str, Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:
@@ -459,14 +625,23 @@ def build_table(
     zcta: Zcta,
     tba_teams: Optional[List[Dict[str, Any]]] = None,
     corrections: Optional[Dict[str, Tuple[float, float]]] = None,
+    replaces: Optional[Set[str]] = None,
+    notes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    """The season's table. ``tba_teams`` is TBA's California district team
-    list; it is None only for an evidence set recorded before the builder
-    read it (see read_evidence). ``corrections`` places events neither FIRST
-    nor a city search places (load_corrections); a correction never replaces
-    a point the sources give, and one naming an event TBA does not list
-    raises ShapeError."""
-    teams = check_teams(teams_answer, year)
+    """The season's table. ``teams_answer`` is FIRST's California team
+    search; None for a season before FIRST_HALF_YEAR, whose table lists no
+    team. ``tba_teams`` is TBA's California district team list; it is None
+    for a season before FIRST_HALF_YEAR and for an evidence set recorded
+    before the builder read it (see read_evidence). ``corrections`` places
+    events neither FIRST nor a city search places (load_corrections); a
+    correction replaces a point the sources give only when its key is in
+    ``replaces`` (the entry says ``"replaces": "source"``), and one naming an
+    event TBA does not list raises ShapeError.
+
+    FIRST's point for an event farther than MAX_SOURCE_KM from the event's own
+    city, as the city search places it, is refused: the city's point is used
+    and a line naming the event is added to ``notes`` (main prints them)."""
+    teams = [] if teams_answer is None else check_teams(teams_answer, year)
     first_events = check_events(events_answer, year)
     events = [trim_tba_event(e) for e in check_tba_events(tba_events)]
     first_codes = {d["event_code"].lower(): d for d in first_events}
@@ -503,10 +678,17 @@ def build_table(
             postal = doc.get("event_postalcode")
         else:
             postal = e.get("postal_code")
-        if point is None and clean_city(e.get("city")):
-            point = place_city(
-                city_answers, e["city"], e.get("state_prov"), e.get("country"), year
-            )
+        city = place_city(city_answers, e.get("city"), e.get("state_prov"), e.get("country"), year)
+        if point is not None and city is not None and km_between(point, city) > MAX_SOURCE_KM:
+            if notes is not None:
+                notes.append(
+                    f"{year} {e['key']}: FIRST's point {point[0]:.4f},{point[1]:.4f} refused, "
+                    f"{km_between(point, city):.0f} km from {clean_city(e.get('city'))} "
+                    f"({city[0]:.4f},{city[1]:.4f}); the city's point is used"
+                )
+            point = city
+        if point is None:
+            point = city
         if e.get("district") == "ca":
             half = place_half(zcta, postal, point)
         return {"point": point, "ca_half": half}
@@ -524,7 +706,7 @@ def build_table(
     if unknown:
         raise ShapeError(f"corrections name events TBA does not list: {','.join(unknown)}")
     for key, point in (corrections or {}).items():
-        if places[key]["point"] is None:
+        if places[key]["point"] is None or key in (replaces or set()):
             places[key]["point"] = point
 
     out_events: Dict[str, Dict[str, Any]] = {}
@@ -595,14 +777,18 @@ def fetch_evidence(
     tba: Callable[[int], Any] = tba_events,
     tba_teams: Callable[[int], Any] = tba_ca_teams,
 ) -> Dict[str, Any]:
-    """Fetch every answer the table needs, as the evidence files hold them."""
+    """Fetch every answer the table needs, as the evidence files hold them.
+    A season before FIRST_HALF_YEAR has no half: its events' answers alone."""
+    halves = year >= FIRST_HALF_YEAR
     teams_q = f"profile_year:{year} AND team_type:FRC AND team_stateprov:CA"
     events_q = f"event_season:{year} AND event_type:FRC"
-    teams = {
-        "fetched_at": _now(),
-        "query": teams_q,
-        "answer": search("teams", teams_q, SEARCH_SIZE, TEAM_FIELDS),
-    }
+    teams = None
+    if halves:
+        teams = {
+            "fetched_at": _now(),
+            "query": teams_q,
+            "answer": search("teams", teams_q, SEARCH_SIZE, TEAM_FIELDS),
+        }
     events = {
         "fetched_at": _now(),
         "query": events_q,
@@ -615,12 +801,14 @@ def fetch_evidence(
         "answer": tba_answer,
     }
 
-    first_codes = {
-        d["event_code"].lower(): d for d in check_events(events["answer"], year)
-    }
+    check_events(events["answer"], year)
     answers: Dict[str, Any] = {}
+    # Every event's own city, FIRST's listed events included: the city's point
+    # places an event FIRST does not, and checks FIRST's point (MAX_SOURCE_KM).
     for e in tba_answer:
-        if not needs_city(e, first_codes):
+        if not clean_city(e.get("city")) or is_region_name(
+            e.get("city"), e.get("state_prov"), e.get("country")
+        ):
             continue
         queries = city_queries(year, e["city"], e.get("country"))
         if queries["teams"] not in answers:
@@ -632,6 +820,14 @@ def fetch_evidence(
             answers[queries["events"]] = search(
                 "events", queries["events"], CITY_SEARCH_SIZE, CITY_EVENT_FIELDS
             )
+
+    cities = {"fetched_at": _now(), "answers": answers}
+    if teams is None:
+        return {
+            "events-search.json": events,
+            "tba-events.json": tba_doc,
+            "cities-search.json": cities,
+        }
 
     team_answer = [trim_tba_team(t) for t in check_tba_teams(tba_teams(year))]
     team_doc = {
@@ -654,7 +850,6 @@ def fetch_evidence(
                 "events", queries["events"], CITY_SEARCH_SIZE, CITY_EVENT_FIELDS
             )
 
-    cities = {"fetched_at": _now(), "answers": answers}
     return {
         "teams-search.json": teams,
         "events-search.json": events,
@@ -664,16 +859,36 @@ def fetch_evidence(
     }
 
 
+def _correction_entries(year: int, path: Path) -> List[Tuple[str, Dict[str, Any]]]:
+    with open(path, encoding="utf-8") as f:
+        doc = json.load(f)
+    _check_type("corrections", doc, (dict,))
+    return [
+        (f"corrections[{year}][{i}]", entry)
+        for i, entry in enumerate(doc[str(year)] if str(year) in doc else [])
+    ]
+
+
+def load_replacing(year: int, path: Path = CORRECTIONS_PATH) -> Set[str]:
+    """The season's corrections that replace a point the sources give: an
+    entry saying ``"replaces": "source"`` (its ``why`` says what the source
+    got wrong). Any other value of ``replaces`` raises ShapeError."""
+    out: Set[str] = set()
+    for where, entry in _correction_entries(year, path):
+        if "replaces" not in entry:
+            continue
+        if entry["replaces"] != "source":
+            raise ShapeError(f"{where}: replaces must be \"source\", not {entry['replaces']!r}")
+        out.add(entry["key"])
+    return out
+
+
 def load_corrections(year: int, path: Path = CORRECTIONS_PATH) -> Dict[str, Tuple[float, float]]:
     """The season's corrected event places, by event key. Each entry of the
     file names the event, its point and the place it stands for (the venue,
     or the city when the venue's point is not known) and why."""
-    with open(path, encoding="utf-8") as f:
-        doc = json.load(f)
-    _check_type("corrections", doc, (dict,))
     out: Dict[str, Tuple[float, float]] = {}
-    for i, entry in enumerate(doc[str(year)] if str(year) in doc else []):
-        where = f"corrections[{year}][{i}]"
+    for where, entry in _correction_entries(year, path):
         _check_type(where, entry, (dict,))
         missing = [f for f in ("key", "lat", "lng", "place", "why") if f not in entry]
         if missing:
@@ -692,17 +907,20 @@ def table_from_evidence(
     evidence: Dict[str, Any],
     zcta: Zcta,
     corrections_path: Path = CORRECTIONS_PATH,
+    notes: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     team_doc = evidence[TBA_TEAMS_FILE] if TBA_TEAMS_FILE in evidence else None
     return build_table(
         year,
-        evidence["teams-search.json"]["answer"],
+        evidence["teams-search.json"]["answer"] if year >= FIRST_HALF_YEAR else None,
         evidence["events-search.json"]["answer"],
         evidence["tba-events.json"]["answer"],
         evidence["cities-search.json"]["answers"],
         zcta,
         None if team_doc is None else team_doc["answer"],
         load_corrections(year, corrections_path),
+        replaces=load_replacing(year, corrections_path),
+        notes=notes,
     )
 
 
@@ -718,8 +936,10 @@ TBA_TEAMS_FILE = "tba-teams.json"
 
 def read_evidence(tables_dir: Path, year: int) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
-    names = ["teams-search.json", "events-search.json", "tba-events.json", "cities-search.json"]
-    if (evidence_dir(tables_dir, year) / TBA_TEAMS_FILE).exists():
+    names = ["events-search.json", "tba-events.json", "cities-search.json"]
+    if year >= FIRST_HALF_YEAR:
+        names.append("teams-search.json")
+    if year >= FIRST_HALF_YEAR and (evidence_dir(tables_dir, year) / TBA_TEAMS_FILE).exists():
         names.append(TBA_TEAMS_FILE)
     for name in names:
         with open(evidence_dir(tables_dir, year) / name, encoding="utf-8") as f:
@@ -769,22 +989,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         parser.error("give a year or --live")
     zcta = load_zcta()
     # Build every table before writing any: a shape error writes nothing.
-    built: List[Tuple[int, Dict[str, Any], Optional[Dict[str, Any]]]] = []
+    built: List[Tuple[int, Dict[str, Any], Optional[Dict[str, Any]], List[str]]] = []
     for year in sorted(set(years)):
-        if year < FIRST_HALF_YEAR:
-            parser.error(f"no location table before {FIRST_HALF_YEAR}")
+        if year < FIRST_PLACES_YEAR:
+            parser.error(f"no location table before {FIRST_PLACES_YEAR}")
+        notes: List[str] = []
         if args.from_evidence:
             evidence = read_evidence(args.tables_dir, year)
-            built.append((year, table_from_evidence(year, evidence, zcta), None))
+            built.append((year, table_from_evidence(year, evidence, zcta, notes=notes), None, notes))
         else:
             evidence = fetch_evidence(year)
-            built.append((year, table_from_evidence(year, evidence, zcta), evidence))
-    for year, table, evidence in built:
+            built.append((year, table_from_evidence(year, evidence, zcta, notes=notes), evidence, notes))
+    for year, table, evidence, notes in built:
         write_all(args.tables_dir, year, table, evidence)
         placed = sum(1 for e in table["events"].values() if e["lat"] is not None)
+        for note in notes:
+            print(note)
         print(
             f"{year}: {len(table['teams'])} California teams, "
-            f"{placed} of {len(table['events'])} events placed"
+            f"{placed} of {len(table['events'])} events placed, "
+            f"{len(notes)} of FIRST's points refused"
         )
     return 0
 
