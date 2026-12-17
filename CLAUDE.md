@@ -287,6 +287,12 @@ each merge.
 - **Ask before implementing.** When diagnosing a bug or unexpected behavior, ask clarifying questions before proposing or making a fix. Don't assume the most obvious explanation is correct — there may be intentional design reasons or missing context. Investigate first, present findings, then ask what the right fix is.
 - **Suggest CLAUDE.md updates proactively.** When exploring the codebase to fix a task, if important architectural patterns, non-obvious behaviors, or gotchas are discovered, suggest adding them to the relevant CLAUDE.md file so they're available in future sessions.
 
+## Backlog
+
+Changes and ideas that are recorded but not yet designed or built are in
+[the backlog](docs/superpowers/backlog.md). Add new ones there, and list it when the owner
+asks what is waiting.
+
 ## Season Prep Checklist
 
 When preparing for a new FRC season, update backend first, then frontend. Full file-by-file details are in each subdirectory's CLAUDE.md:
