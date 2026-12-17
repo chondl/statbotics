@@ -37,13 +37,16 @@ What the measurements say it buys:
 | A new score, from TBA to a reader who reloads a live event's page | about 3.5 min typical, 8 min worst, 12 min behind a full run of 261 s | about 1 min typical, 4 min worst, 8 min behind a full run of 261 s |
 | A change of an event's teams | not asked about; arrives only with a schedule or a full run | within 2 hours |
 | A prepared file of a live event, time to first byte on an open connection | 70 to 86 ms when the edge holds it, about 50 to 75 ms more when it does not | the edge is expected to hold it except for the first read after each publish; phase 1 tests that |
-| Cost a month | $25.60 in an offseason month: $20.60 at Google and the $5 Workers Paid plan. A competition month as built also pays for the prepared file writes | $5 to $15 with no events; $50 to $160 and $44 to $101 in the two competition months; $19 to $48 averaged over a year, $33 at the middle of every range |
+| Cost a month | $25.60 in an offseason month: $20.60 at Google and the $5 Workers Paid plan. A competition month as built also pays for the prepared file writes | $5 to $15 with no events; $17 to $38 in an offseason month; $50 to $161 and $44 to $101 in the two competition months; $19 to $48 averaged over a year, $33 at the middle of every range |
 
 **The budget this is held to** is the owner's, stated Wed 12-16: $50 a month is
 acceptable, less is better, the yearly average is the figure to keep low, and spending
 more in the competition months is accepted if the rest of the year is cheap. As a yearly
-average the design is under $50 across its whole range; the two competition months are
-over $50 through most of theirs.
+average the design is under $50 across its whole range, $48 at the top; the two
+competition months are over $50 through most of theirs. Three costs are outside that
+range and could add about $8 a month to its top: two row stores taking turns, if phase 1
+calls for them (up to $64 a competition season); superseded files awaiting removal (up to
+$2.22 a month); and the container's awake hours for events outside North America.
 [Cost through the year](#cost-through-the-year) shows what drives each figure.
 
 ## What you need to do
@@ -63,12 +66,17 @@ over $50 through most of theirs.
    one is needed.
 6. **Say yes before phase 6 deletes the Google project**, which cannot be undone.
 
-Nothing else. No new account or paid plan is involved: the account is already on the
-Workers Paid plan, which containers need. The agent that runs the build ships each phase,
+Nothing else, with one condition: if phase 5's review of Cloudflare's protections calls
+for a changed setting, that change needs a permission the token lacks and is asked for
+then. No new account or paid plan is involved: the account is already on the Workers Paid
+plan, which containers need, and the measurements created every kind of thing the design
+uses (Workers, a Durable Object, a container, a bucket) with the deploy token. The agent that runs the build ships each phase,
 runs its checks and reports them, asking only before phase 6.
 
 **The owner's target**, stated Wed 12-16: everything shipped before kickoff in January
-2027, most of it in the week of Mon 12-14.
+2027, most of it in the week of Mon 12-14. The waits the design itself states are 3 days
+of compared traffic in phase 2 and seven days between phase 4's switch and phase 6;
+phase 4's switch needs a day on which no event is live.
 
 ## Terms
 
@@ -215,7 +223,9 @@ apply, in this order:
 - Cloudflare's own rate-limit rules do not fit: on the Free zone plan they count by IP
   address only and block everything from the address for 10 seconds. The limits are the
   API Worker's own. Its per-minute count is approximate, kept separately at each
-  Cloudflare location; the cap on requests in flight is exact.
+  Cloudflare location. The cap on requests in flight is exact: each client that has
+  requests in flight has one small Durable Object that holds its queue, and each of its
+  requests passes through it. What that adds to a request was not measured.
 - **The limits log before they act.** For each client and each five minutes the API
   Worker writes a line: its requests, its most requests in flight, its most requests in a
   minute, and how many would have waited or been refused. A rig command reads the lines
@@ -243,6 +253,8 @@ apply, in this order:
 | An event is live but no match is being played | every 5 minutes | within about 8 min |
 | No event is live | every 2 hours | within about 2 hours |
 
+- **The three askings overlap.** The two-hour asking always runs and covers every event
+  of the season; the faster ones cover the events that are live.
 - **What counts as a change** is any of: a match scored or corrected; an event's match
   schedule posted or changed, which is the teams of each match; playoff alliances chosen
   or changed; rankings; an event's list of teams, so that a team added to an event or
@@ -262,7 +274,7 @@ apply, in this order:
   nothing is rounded or skipped. The pipeline keeps its own record of what it last sent to
   the row store, so that a run repeated after a failure sends what the failed one did not.
 - **Rows change in place**, in small batches with a pause between, so that requests are
-  answered between them. Writing 40,000 rows took about 5 s, which makes about 0.4 s for
+  answered between them. Writing 40,000 rows took about 5 s, which makes about 0.5 s for
   the 4,000 rows of a publish that holds six matches. For those moments one answer may
   hold rows of two publishes: in the test one bulk page held 200 old rows and 800 new. As
   built a client can already cross a publish between two pages of a list.
@@ -324,9 +336,11 @@ years, so a rule by age would delete files in use.
   ends, when the competition season's files are all at least 7 days superseded, and in
   December. They are also removed once at the move. No nightly job runs and no list is
   kept between.
-- **The removal lists the store once and deletes every file that neither the index in
-  force names nor the index as it stood 7 days before.** The 7 days are the owner's
-  margin; as built the margin is 8 hours.
+- **The removal lists the store once and deletes every file that was written more than 7
+  days before, and that neither the index in force names nor the index as it stood 7 days
+  before.** The pipeline keeps a dated copy of the index each day for this. The 7 days are
+  the owner's margin; as built the margin is 8 hours. What the removal deletes is gone for
+  good.
 - **It runs in the pipeline container**, where it holds up no request.
 - A listing of 27 million files costs about $0.12 and the deletes nothing.
 - Kept until removed, a competition season's superseded files are about 130 GB: about
@@ -387,7 +401,7 @@ built are from production under its real load.
 |---|---|---|---|
 | One row by key; a team's rows; a sort within one season | 2 s | 83 to 230 ms | 3.8 to 30.7 s by route family, bulk pages among them |
 | Bulk page of matches (5.8 MB) | 5 s | 556 ms | about 0.75 s alone, up to 39 s in the burst of Wed 12-16 |
-| Sort of every season's matches at a deep offset | 5 s | 1.6 s | not measured as built; 3.1 s for a Python container on Cloudflare |
+| Sort of every season's matches at a deep offset | 5 s | 1.6 s | not measured |
 | 33 bulk pages from one client at once, last answer | queued | 1.9 to 3.1 s at the client, with no cap | 39 s |
 | An identical request repeated | 2 s | from the cache; not measured | reaches the server each time |
 
@@ -474,6 +488,11 @@ event's file).
 | The page's reuse of its own copy on a reload | 0 for a new visit | 60 s | 0 for a new visit | 60 s |
 | **Total** | **about 3.5 min** | **about 8 min; 12 min behind a full run** | **about 1 min** | **about 4 min; 8 min behind a full run** |
 
+The designed run times are the server's, since the pipeline has not yet run in a
+container; phase 4's first part measures them. On a match day the container is awake. On
+any other day a run first wakes it, 3 to 6 s as measured, and loads its state, which is
+not measured.
+
 The full run in the table is the slowest in the run lines, 261 s. Behind the longest seen
 in the 30 days to Tue 12-15, 503 s, the two worst cases are about 16 and 12 minutes.
 
@@ -518,7 +537,7 @@ List prices, Cloudflare's pages read between Mon 12-07 and Wed 12-16:
 | Durable Object time, for the row store and clients' queues | always | $0 to $8 a month, estimated: one object busy all month is inside the plan, several are not |
 | Pipeline container, 8 GiB, on a match day | while awake | $1.06 to $2.07 for 14 awake hours, by how busy its CPU is |
 | Pipeline container on any other day | minutes a day | up to $2 a month, estimated |
-| Row store writes | per publish | $18 to $76 a competition season at $1 per million rows; $0 to $13 after the 50 million rows a month the plan includes |
+| Row store writes | per publish | $18 to $76 a competition season at $1 per million rows; $0 to $14 after the 50 million rows a month the plan includes |
 | Prepared file writes | per publish | $35 to $122 a competition season at $4.50 per million files |
 | Writes for offseason events | per publish | under $1 a year: an offseason match changes its own event's rows and files only |
 | R2 storage, purges, Sentry | always | cents, and up to $2.22 a month for superseded files awaiting removal; Cloudflare states no price for a purge |
@@ -535,7 +554,7 @@ List prices, Cloudflare's pages read between Mon 12-07 and Wed 12-16:
   season's score average is still forming and moves every team's starting rating.
 - **The write ranges, from their parts:**
 
-| | Low end: a publish every five minutes of match play, about six matches each | High end: every scored match its own publish |
+| | Low end: a publish every five minutes of match play, six to seven matches each, with the measurement's rows and files for such a publish | High end: every scored match its own publish |
 |---|---|---|
 | Rows, weeks 2 to 8 | 2,500 publishes of about 4,000 rows: 10 million | 17,400 publishes of 1,310 rows: 22.8 million |
 | Rows, week 1 | 360 publishes of 20,000 rows: 7.2 million | 2,600 publishes of 20,000 rows: 52 million |
@@ -555,8 +574,8 @@ List prices, Cloudflare's pages read between Mon 12-07 and Wed 12-16:
 - The prepared files are written to R2 as built; their cost is not new with this design.
 - Week 1 falls in the first competition month, which is why that month is the dearer.
 - **The plan includes 50 million written rows a month.** At the low end no month reaches
-  it. At the high end the first competition month writes about 63 million (week 1's 52
-  million and half of the rest), so 13 million are charged: $13. The second writes about
+  it. At the high end the first competition month writes about 64 million (week 1's 52
+  million and half of the rest), so 14 million are charged: $14. The second writes about
   12 million and is charged nothing. The month figures below use the charged amounts.
 
 By month, each range the sum of its parts' low ends and high ends:
@@ -565,9 +584,9 @@ By month, each range the sum of its parts' low ends and high ends:
 |---|---|---|---|
 | no events | 3 | $5 to $15 | the plan and Durable Object time ($5 to $13); the container on other days ($0 to $2) |
 | offseason events | 7 | $17 to $38 | the same; 11 match days ($12 to $23) |
-| the first competition month | 1 | $50 to $160 | $5 to $13; 24 match days ($25 to $50); files with week 1 ($20 to $84) and charged rows ($0 to $13) |
+| the first competition month | 1 | $50 to $161 | $5 to $13; 24 match days ($25 to $50); files with week 1 ($20 to $84) and charged rows ($0 to $14) |
 | the second competition month | 1 | $44 to $101 | $5 to $13; 24 match days ($25 to $50); files ($14 to $38) |
-| **The year** | | **$228 to $572** | |
+| **The year** | | **$228 to $573** | |
 | **Average a month** | | **$19 to $48; $33 at the middle of every range** | |
 
 As of Wed 12-16 the mirror costs $25.60 a month: $20.60 at Google (the 30 days to Wed
@@ -579,7 +598,8 @@ adds to such a month is the container and the charged rows.
 ## How it is built and rolled out
 
 Six phases. Each ships to production by `make ship`, is verified there by the checks named
-for it, and has a way back that is one deploy until phase 6. The build may span several
+for it, and has a way back that is one deploy until phase 6, with one exception: phase
+5's removal of superseded files cannot be undone. The build may span several
 sessions, so its progress is kept in one file in the repository: each phase, what
 shipped, the evidence of each check, and what is next. The order puts the two
 largest risks to the design first: that the API Worker's answers match the server's
@@ -587,9 +607,10 @@ exactly, and that the row store behaves under real publishes. Both are settled i
 and 2 while every client is still answered by the server.
 
 **No match is played between Sat 12-19 and the competition season**, so no phase before
-kickoff can be checked against a real match day. Phase 1 therefore replays one: a
-competition day of 2026 is run through the pipeline from its stored TBA data, match by
-match, publishing to the row store. What only a real match day shows (the lateness from
+kickoff can be checked against a real match day. Phase 1 therefore replays two: a week 1
+day and a later competition day of 2026 are run through the pipeline from its stored TBA
+data, match by match, publishing to a second row store made for the test, so that the
+real one stays equal to the pipeline tables. What only a real match day shows (the lateness from
 the field, a crowd) is read at the first event of 2027, whichever phase is then in force,
 and no phase waits for it.
 
@@ -622,8 +643,8 @@ flowchart TB
     directions, limits and offsets at and past their bounds, values that are invalid or
     absent, and rows that do not exist. Both sets are also sent to the test address and
     to the server and compared.
-  - Test reads are timed against the real publishes and against the replayed competition
-    day. This decides between paced batches and two row stores taking turns.
+  - Test reads are timed against the real publishes and against the two replayed
+    competition days. This decides between paced batches and two row stores taking turns.
   - On a test file, an edge copy is shown to last until it is purged and a purge is
     timed, once the deploy token may purge.
   - The rows each real publish changes are counted, and a test in the suite runs the
@@ -680,7 +701,8 @@ flowchart TB
 - **What a client or reader sees.** Nothing; an interruption of the pipeline of up to four
   hours is allowed for the copy.
 - **How it is verified.** The scratch results equal Google's. After the switch: the run
-  lines, the check after each publish, the failure check, and the same lateness as before.
+  lines, the check after each publish, the failure check, and the first changes at TBA
+  after the switch reaching the prepared files and the row store.
 - **The way back.** For seven days the server stays intact and its scheduled jobs can be
   resumed, with the state copied back.
 - **What makes it risky.** A full run needs 8 GiB and the state changes its store. The
@@ -695,14 +717,16 @@ flowchart TB
   as they then are twice a year.
 - **What a client or reader sees.** New scores about 2.5 minutes sooner; team changes
   within 2 hours.
-- **How it is verified.** A change made in a test copy of TBA's data reaches the edge
-  within the designed lateness. The lateness from the field is read from the pipeline's
+- **How it is verified.** A change made in a test copy of TBA's data, published to phase
+  4's scratch place and not to readers' pages, reaches the edge within the designed
+  lateness. The lateness from the field is read from the pipeline's
   own record at the first event of 2027. The removal's
   count of deleted files is recorded. The protections are reviewed and a crowd from one
   address is tested.
 - **The way back.** The schedule as built and the 60-second edge lifetime, by one deploy.
-- **What makes it risky.** The purge and the protections rest on Cloudflare's behaviour
-  on the zone's plan, which the documentation states and no measurement here has shown.
+- **What makes it risky.** The removal deletes for good. How Cloudflare's protections
+  treat a venue is stated by no document and shown by no measurement here; the purge and
+  the edge copy's life have by then been tested in phase 1.
 
 ### Phase 6: Google removed
 
@@ -752,7 +776,7 @@ Left for later by the owner's decisions of Wed 12-16, each with what it would br
 | How an open page shows a new score | needed by either item above: the page design's rule that no numbers change after a page appears must be decided for pages of live events | fill in place where an empty cell gets its value; a notice for anything that would reorder what the reader is looking at |
 | The pipeline tables in SQLite | one table format | all seasons grow from 407 MB to about 1.5 GB; every read and write of a table in the pipeline is touched and 25 seasons converted once; the pipeline's speed on SQLite is not measured |
 | API keys | a higher cap and budget for a client that holds one; a venue's scouting app out of the shared identity | Cloudflare has no product that issues keys with limits on this plan; issuing and managing them is the mirror's own work |
-| A serving container for live events | no writes of live data to the row store or R2 | it saves up to $135 of charged writes a competition season and must stay awake on the 243 days on which an event is live: $442 to $863 a year, against $171 to $400 for writes and container together as designed |
+| A serving container for live events | no writes of live data to the row store or R2 | it saves up to $136 of charged writes a competition season and must stay awake on the 243 days on which an event is live: $442 to $863 a year, against $171 to $401 for writes and container together as designed |
 | The computation works on the change alone | a new score within seconds | the partial run's 10 to 51 s is half of the designed lateness |
 | TBA's score notices | the watcher hears within seconds, not within a minute | whether they are enabled, and how fast they arrive, is not known |
 | A team's file without the current season's ranks | a scored match changes about 30 prepared files, not 960: the prepared file writes fall from $35 to $122 a competition season to a few dollars, and almost nothing is left to remove | about 930 of the 960 are files of teams whose rank moved; the team page already reads those ranks from the season's own file; what else reads them from the team's file is not checked |
@@ -768,7 +792,10 @@ Left for later by the owner's decisions of Wed 12-16, each with what it would br
 - **How long a publish's writes and purge take together.** The row writes were measured
   (about 5 s for 40,000 rows); the file writes and the purge were not.
 - **Whether the zone's plan keeps an edge copy until a purge** and how fast a purge takes
-  effect. The documentation says both hold; phase 5 times them.
+  effect. The documentation says both hold; phase 1 tests them on a test file.
+- **The pipeline's run times in the container**, and how long it takes to load its state
+  after waking. Phase 4's first part measures them.
+- **What a client's queue adds to a request.**
 - **How Cloudflare's protections treat a venue's shared address.**
 - **Whether writes hold up reads in the row store** under real publishes. Phase 1 times it.
 - **Whether a full run completes in 8 GiB on Cloudflare**, as it does at Google. Phase 4's
