@@ -20,9 +20,17 @@ from typing import Any, Dict, List, Optional, Tuple, Union
 from src.failures import figures
 
 # The run's limit for sources without a scheduler deadline or a lateness
-# window: the Cloud Run job's task timeout (`make reprocess-year`,
-# docs/superpowers/rig/deploy/Makefile, --task-timeout 3600).
+# window: each Cloud Run job's own task timeout
+# (docs/superpowers/rig/deploy/Makefile: `make reprocess-year`'s
+# --task-timeout 3600; `make row-store-fill` and `make replay-match-day`, the
+# third argument of make_row_store_job). The replay of a match day may run six
+# hours; judged against the reprocess job's hour it would read as run-slow.
 REPROCESS_LIMIT_S = 3600
+JOB_LIMIT_S: Dict[str, int] = {
+    "job-reprocess": REPROCESS_LIMIT_S,
+    "job-row-store-fill": 3600,
+    "job-replay": 21600,
+}
 
 # A run that used this share of its limit records the note ``run-slow``.
 # Evidence in the design ("Leading indicators").
@@ -49,12 +57,12 @@ _runs_started = 0
 
 def limit_s(source: Any) -> int:
     """A source's limit: its scheduler's attempt deadline, else its lateness
-    window, else the reprocess job's task timeout."""
+    window, else its Cloud Run job's task timeout."""
     if source.deadline_s is not None:
         return int(source.deadline_s)
     if source.late.get("rule") == "change-seen":
         return int(source.late["minutes"]) * 60
-    return REPROCESS_LIMIT_S
+    return JOB_LIMIT_S[source.name]
 
 
 def started_one() -> Tuple[int, bool]:

@@ -40,7 +40,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | W2 The page exceptions | built and joined | Thu 2026-12-17 | | `soc/w2` at `394258fc` merged; vectors remade with `answer_json`, unchanged bytes |
 | W3 The Worker's lines and their readers | built and joined | Thu 2026-12-17 | | `soc/w3` at `d955793a` merged |
 | P1 The publish step | built and joined | Thu 2026-12-17 | | `soc/p1` at `04af184d` merged; the five failures it reported fixed at the join |
-| P2 The replay of two match days (starts when P1 and W2 have merged) | not started | | | |
+| P2 The replay of two match days (starts when P1 and W2 have merged) | built | Thu 2026-12-17 | | `soc/p2`: `src/row_store/replay.py`, `tests/test_row_store_replay.py` `6 passed` in 7 s; `make test-backend` `1637 passed` in 52 s. The replay's run limit settled: each job source's limit is its Cloud Run task timeout (`run_lines.JOB_LIMIT_S`, `job-replay` 21,600 s), held to the Makefile by `test_run_lines.py` |
 | C1 The answer comparison | built and joined | Thu 2026-12-17 | | `soc/c1` at `0930037b` merged; `answers.test.ts` runs (no longer skipped) and passes over 2,451 recorded answers |
 | D1 Deploy, rig and documents | built and joined | Thu 2026-12-17 | | `soc/d1` at `9aba53c2` merged |
 | T1 Two row stores taking turns (only if the rule calls for it) | not started | | | |
@@ -92,9 +92,13 @@ Units are listed here when each phase is detailed in the plan.
 - The API fixture's 2027 held only its teams, so the server answered 193 recorded
   requests with 500; 2027 now holds two events and their tables, the answers were
   recorded again and none is a 500.
-- Left for P2 or the owner: the replay job's run limit is the reprocess job's 3,600 s
-  while its Cloud Run task may run 21,600 s (a long replay would read as `run-slow`);
-  the Worker's slow-request lines have no daily cap (the server's are capped at
+- Settled by P2, Thu 2026-12-17: the replay job's run limit was the reprocess job's
+  3,600 s while its Cloud Run task may run 21,600 s, so a long replay would have read as
+  `run-slow`. Each job source's limit is now its own task timeout
+  (`src/failures/run_lines.py` `JOB_LIMIT_S`: reprocess and fill 3,600 s, replay
+  21,600 s), and `test_run_lines.py` "each job's limit is its Cloud Run task timeout"
+  holds them to the Makefile.
+- Left for the owner: the Worker's slow-request lines have no daily cap (the server's are capped at
   `API_LINES_PER_DAY`); `make api-worker-sentry-test` matches its line by the text
   `sentry-test`, so an earlier line can count; the Mermaid diagram D1 changed in
   DEPLOY.md §6 has not been rendered and checked.
