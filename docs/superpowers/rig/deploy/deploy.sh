@@ -7,8 +7,9 @@
 # API's proxy Worker. The site itself is a static export that `make ship`
 # uploads to the assets-only Worker `statbotics-site` (DEPLOY.md §10). The API
 # Worker `statbotics-api-worker` and its custom domain are made by `make ship`
-# too (wrangler deploy from api-worker/), and the row store's token by
-# `make row-store-token` (DEPLOY.md §9); no step here touches either.
+# too (wrangler deploy from api-worker/); the row store's token is made by
+# `make row-store-token` (DEPLOY.md §9), whose Google half is the step
+# `row-store-secret` below.
 # Idempotent-ish: safe to re-run; most `create` steps are guarded and fall back
 # to `update`, and the Cloudflare steps create only what is absent.
 #
@@ -74,6 +75,9 @@
 #     ./deploy.sh proxy        # upload the proxy Worker's script alone, its map naming only the API's address
 #     ./deploy.sh blobs-retire # delete both zones' blob Workers, their routes and their DNS records,
 #                              #   then make the GCS bucket private (public access prevention enforced)
+#   Run by `make row-store-token` (row_store_token.py), never in `all`:
+#     ./deploy.sh row-store-secret  # the row store's token made once at Google and granted to the
+#                                   #   compute account; ROTATE=1 adds a new value
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -135,6 +139,9 @@ R2_ACCOUNT_ID="${R2_ACCOUNT_ID:-${POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID:-}}"
 R2_BUCKET="${R2_BUCKET:-statbotics-site}"
 R2_KEY_ID_SECRET="${R2_KEY_ID_SECRET:-r2-access-key-id}"
 R2_SECRET_SECRET="${R2_SECRET_SECRET:-r2-secret-access-key}"
+# The row store's token in Secret Manager (step: row-store-secret); ROTATE=1 adds a value.
+ROW_STORE_TOKEN_SECRET="${ROW_STORE_TOKEN_SECRET:-row-store-token}"
+ROTATE="${ROTATE:-}"
 
 IMAGE_API="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$API_SERVICE:latest"
 
@@ -320,6 +327,40 @@ step_secrets() {
   done
   gc storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
     --member="serviceAccount:$sa" --role=roles/storage.objectAdmin
+}
+
+# The row store's token at Google (interfaces 1 and 11), run by `make row-store-token`
+# through row_store_token.py: when Secret Manager has no $ROW_STORE_TOKEN_SECRET, it is
+# created with a random 32-byte value (URL-safe base64) piped straight into gcloud's
+# standard input; with ROTATE=1 a secret that exists gains a new version the same way.
+# Every run ensures the compute service account may read it. The value is never in a
+# variable, an argument, a file or the output. Prints `row-store-secret: <created|exists|
+# rotated>, granted`.
+new_row_store_token() {
+  python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_urlsafe(32))'
+}
+
+step_row_store_secret() {
+  local name="$ROW_STORE_TOKEN_SECRET" listed state=exists num
+  listed="$(gc secrets list --filter="name:$name" --format='value(name)')"
+  if ! python3 -c 'import sys
+names = [l.strip().split("/")[-1] for l in sys.argv[2].splitlines()]
+sys.exit(0 if sys.argv[1] in names else 1)' "$name" "$listed"; then
+    new_row_store_token | gc secrets create "$name" --replication-policy=automatic --data-file=- >/dev/null
+    state=created
+  elif [ "$ROTATE" = 1 ]; then
+    new_row_store_token | gc secrets versions add "$name" --data-file=- >/dev/null
+    state=rotated
+  fi
+  num="$(gc projects describe "$PROJECT_ID" --format='value(projectNumber)')"
+  if [ -z "$num" ]; then
+    echo "ERROR: no project number read for $PROJECT_ID" >&2
+    return 1
+  fi
+  gc secrets add-iam-policy-binding "$name" \
+    --member="serviceAccount:${num}-compute@developer.gserviceaccount.com" \
+    --role=roles/secretmanager.secretAccessor >/dev/null
+  echo "row-store-secret: $state, granted"
 }
 
 step_images() {
@@ -569,6 +610,7 @@ case "${1:-all}" in
   dns-legacy) step_dns_legacy ;;
   proxy) step_proxy ;;
   blobs-retire) step_blobs_retire ;;
+  row-store-secret) step_row_store_secret ;;
   all)
     step_apis; step_bucket; step_secrets; step_images
     step_backend; step_seed; step_scheduler; step_dns_pp; step_dns_legacy ;;

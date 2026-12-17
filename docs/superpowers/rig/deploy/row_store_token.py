@@ -6,19 +6,18 @@
 
 Safe to run any number of times:
 
-1. When Google's secret store has no secret `--secret`, it creates it with a random value of
-   32 bytes (URL-safe base64), given to `gcloud` through standard input. `--rotate` on a
-   secret that exists adds a new version the same way; `make ship` must follow at once,
-   because the service reads `:latest` only at its roll.
-2. Every run ensures the compute service account may read the secret
-   (`roles/secretmanager.secretAccessor`).
-3. When the Worker `--worker` exists in the primary account (its Worker scripts list), it
+1. Google's half is `deploy.sh row-store-secret`, beside the other secret steps: when Secret
+   Manager has no secret `--secret` it is created with a random value of 32 bytes, piped
+   into `gcloud`'s standard input; `--rotate` (`ROTATE=1`) on a secret that exists adds a new
+   version the same way; every run ensures the compute service account may read it.
+   `make ship` must follow a rotation at once: the service reads `:latest` only at its roll.
+2. When the Worker `--worker` exists in the primary account (its Worker scripts list), it
    reads Google's latest version into this process and gives it to `wrangler secret put
    ROW_STORE_TOKEN` through standard input. A Worker not yet deployed is left alone: the
    first `make ship` creates it, and this command run again then sets the secret.
 
 It prints one line, `row-store-token: <created|exists>, granted, worker <set|absent>`, and
-with `--rotate` a second saying a ship must follow. The token is never printed, never on a
+after a rotation a second saying a ship must follow. The token is never printed, never on a
 command line and never in a file. A refused command stops it, naming the command.
 
 Reads POPCORNPENGUINS_CLOUDFLARE_API_TOKEN and POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (a missing
@@ -29,7 +28,7 @@ account's.
 import argparse
 import json
 import os
-import secrets
+import re
 import shlex
 import subprocess
 import sys
@@ -40,7 +39,8 @@ API = "https://api.cloudflare.com/client/v4"
 TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"
 ACCOUNT_VAR = "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
 WORKER_SECRET = "ROW_STORE_TOKEN"
-TOKEN_BYTES = 32
+DEPLOY_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deploy.sh")
+SECRET_LINE = re.compile(r"^row-store-secret: (created|exists|rotated), granted$", re.M)
 
 
 def need(environ, name):
@@ -51,11 +51,12 @@ def need(environ, name):
 
 
 class Commands:
-    """Runs gcloud and wrangler, standard output captured; a refusal exits naming the command
-    (never its standard input, and with any value given removed from what is printed)."""
+    """Runs deploy.sh, gcloud and wrangler, standard output captured; a refusal exits naming the
+    command (never its standard input, and with any value read removed from what is printed)."""
 
     def __init__(self, run, project, wrangler, environ):
-        self.run, self.project, self.wrangler_cmd = run, project, shlex.split(wrangler)
+        self.run, self.project, self.environ = run, project, environ
+        self.wrangler_cmd = shlex.split(wrangler)
         self.wrangler_env = dict(environ, CLOUDFLARE_API_TOKEN=environ[TOKEN_VAR],
                                  CLOUDFLARE_ACCOUNT_ID=environ[ACCOUNT_VAR])
         self.hidden = []
@@ -69,8 +70,11 @@ class Commands:
             sys.exit(f"row-store-token: `{shown}` failed (exit {p.returncode}): {said}")
         return p.stdout
 
-    def gcloud(self, *args, input=None):
-        return self._call(["gcloud", "--project", self.project, *args], "gcloud " + " ".join(args), input=input)
+    def deploy_step(self, step, **settings):
+        return self._call([DEPLOY_SH, step], f"deploy.sh {step}", env=dict(self.environ, **settings))
+
+    def gcloud(self, *args):
+        return self._call(["gcloud", "--project", self.project, *args], "gcloud " + " ".join(args))
 
     def wrangler(self, *args, input=None):
         return self._call([*self.wrangler_cmd, *args], "wrangler " + " ".join(args), input=input,
@@ -105,23 +109,12 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
     token, account = need(environ, TOKEN_VAR), need(environ, ACCOUNT_VAR)
     cmd = Commands(run, a.project, a.wrangler, environ)
 
-    listed = cmd.gcloud("secrets", "list", f"--filter=name:{a.secret}", "--format=value(name)")
-    exists = a.secret in [line.strip().split("/")[-1] for line in listed.splitlines()]
-    rotated = False
-    if not exists:
-        value = cmd.hide(secrets.token_urlsafe(TOKEN_BYTES))
-        cmd.gcloud("secrets", "create", a.secret, "--replication-policy=automatic", "--data-file=-", input=value)
-    elif a.rotate:
-        value = cmd.hide(secrets.token_urlsafe(TOKEN_BYTES))
-        cmd.gcloud("secrets", "versions", "add", a.secret, "--data-file=-", input=value)
-        rotated = True
-
-    number = cmd.gcloud("projects", "describe", a.project, "--format=value(projectNumber)").strip()
-    if not number.isdigit():
-        sys.exit(f"row-store-token: no project number read for {a.project} (got {number[:40]!r})")
-    cmd.gcloud("secrets", "add-iam-policy-binding", a.secret,
-               f"--member=serviceAccount:{number}-compute@developer.gserviceaccount.com",
-               "--role=roles/secretmanager.secretAccessor")
+    said = cmd.deploy_step("row-store-secret", PROJECT_ID=a.project, ROW_STORE_TOKEN_SECRET=a.secret,
+                           ROTATE="1" if a.rotate else "")
+    m = SECRET_LINE.search(said)
+    if not m:
+        sys.exit(f"row-store-token: deploy.sh row-store-secret did not say what it did: {said[-300:]!r}")
+    state = m.group(1)
 
     read = Reader(tries=3, waits=(2.0, 5.0), timeout_s=30.0, transport=transport)
     worker = "absent"
@@ -132,8 +125,8 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
         cmd.wrangler("secret", "put", WORKER_SECRET, "--name", a.worker, input=latest)
         worker = "set"
 
-    print(f"row-store-token: {'exists' if exists else 'created'}, granted, worker {worker}")
-    if rotated:
+    print(f"row-store-token: {'created' if state == 'created' else 'exists'}, granted, worker {worker}")
+    if state == "rotated":
         print("row-store-token: new version added; run `make ship` now: the service reads it only at its roll")
     return 0
 

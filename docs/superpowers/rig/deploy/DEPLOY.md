@@ -955,10 +955,10 @@ Makefile; override via env to target a different project/domain.
 `ROW_STORE_TOKEN` is the bearer token the pipeline and the API Worker share for the
 publish protocol. It is in no operator's environment. `make row-store-token` makes it:
 
-- when Secret Manager has no `row-store-token`, it creates the secret with a random
-  32-byte value (given to `gcloud` through standard input) and grants the compute
-  service account `roles/secretmanager.secretAccessor` on it; every run ensures that
-  grant;
+- its Google half is the step `deploy.sh row-store-secret`, beside the other secret
+  steps: when Secret Manager has no `row-store-token`, it creates the secret with a
+  random 32-byte value piped into `gcloud`'s standard input; every run ensures the
+  compute service account's `roles/secretmanager.secretAccessor` on it;
 - when the API Worker exists, it reads Google's latest version into its own process and
   gives it to `wrangler secret put ROW_STORE_TOKEN` through standard input;
 - it prints only `row-store-token: <created|exists>, granted, worker <set|absent>`, and
