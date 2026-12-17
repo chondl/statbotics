@@ -25,8 +25,8 @@ phase 3's join until the owner says to go on**; nothing below starts before that
   through phase 3" and "Before the cutover ship"):
   1. Done Thu 2026-12-17: [the phase 3 review](2026-12-17-server-on-cloudflare-phase-3-review.md)
      (0 High, 7 Medium, 7 Low), every finding fixed or written into the plan, its
-     "Disposition" table naming each fix and test. Left: one full run of every suite (they
-     were run file by file while a production ship ran).
+     "Disposition" table naming each fix and test; `origin/cph-staging` (the bounded replay,
+     #125) merged; every suite passes (step 2's row below); the branch pushed.
   2. The preparatory ship: pull request, merge, `make ship`. Then `make sentry-setup` (the
      uptime monitor moves to `https://api-statbotics.popcornpenguins.com/v3/data/failures`),
      `make legacy-forward-check`, `make route-flip-check`, the test address's `/info`,
@@ -210,7 +210,7 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | Step | State | Date | Evidence |
 |---|---|---|---|
 | 1 Step 0, units, join and suites' times | done but the page suite | Thu 2026-12-17 | `origin/cph-staging` (`5ab62b93`) merged first (conflicts in this file and DEPLOY.md's legacy plan paragraph, both sides kept), then D3, L1, P3, R1, O1, S1 without conflict; the cross-unit work in [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md#settled-at-the-phase-3-join). Suites through the Makefile, one at a time on a quiet machine (load 1 to 2 on 8 CPUs): `make test-backend` `1689 passed` in 79 s; `make test-deploy` `Ran 478 tests … OK` (+6, +3) in 39 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 7 s; `make test-api-worker` `283 passed (283)` in 36 files and `test-http/` in 31 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py` `Ran 7 tests … OK`. Pins unchanged: Python kept 28, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run (the owner asked for low CPU use) |
-| 2 Review of the whole | done; every finding fixed | Thu 2026-12-17 | [the phase 3 review](2026-12-17-server-on-cloudflare-phase-3-review.md): 0 High, 7 Medium, 7 Low; its "Disposition" table names each fix and test. Test files run one at a time (a production ship ran on the machine); one full run of every suite still to do |
+| 2 Review of the whole | done; every finding fixed | Thu 2026-12-17 | [the phase 3 review](2026-12-17-server-on-cloudflare-phase-3-review.md): 0 High, 7 Medium, 7 Low; its "Disposition" table names each fix and test. Then `origin/cph-staging` (`1392d764`, the bounded replay) merged and digests taken over one typing (`rows._one_typing`). Suites through the Makefile, one at a time on a quiet machine (load under 1 on 8 CPUs): `make test-backend` `1706 passed` in 82 s; `make test-deploy` `Ran 482 tests … OK` (+6, +3) in 37 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 6 s; `make test-api-worker` `284 passed (284)` in 36 files and `test-http/` in 44 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py` `Ran 7 tests … OK`. Pins unchanged. `make test-pages` not run |
 | 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup`; `make legacy-forward-check`; `make route-flip-check` | not started | | |
 | 4 The catalogue; `make synthetic-test` passed | not started | | |
 | 5 Before the cutover ship, lines 2 to 7 (the bake or the owner's shortened period; differences classified; timing verdict; 5xx share; outside callers) | not started | | |

@@ -260,8 +260,9 @@ def test_the_record_keeps_input_digests_beside_the_hashes_they_were_built_with(g
 
 def test_the_ledger_of_what_is_owed_reads_empty_when_absent_and_refuses_another_shape(gcs):
     assert record.read_owed("main") == {}
-    record.write_owed("main", {"2019": {"since": 1.0, "rows": 3, "changed": 1}})
-    assert record.read_owed("main") == {"2019": {"since": 1.0, "rows": 3, "changed": 1}}
+    entry = {"since": 1.0, "rows": 3, "changed": 1, "changed_since": 2.0}
+    record.write_owed("main", {"2019": entry})
+    assert record.read_owed("main") == {"2019": entry}
     gcs.objects["state/row_store/replay/owed.json"] = json.dumps({"schema": 1, "owed": {"2019": {"rows": 3}}}).encode()
     with pytest.raises(record.RecordUnavailable):
         record.read_owed("replay")

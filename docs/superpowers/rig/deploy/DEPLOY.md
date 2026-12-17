@@ -776,8 +776,8 @@ season cannot be rated as at that start.
   362 ms, 90th 668 ms, 99th 935 ms, longest 1,501 ms; the verdict "paced batches hold".
   With both of the design's match days done, two row stores taking turns are not built.
 - **The replay's timing ended with these two slices.** Phase 3's step 0 removed the
-  publish probe and the idle probe, the only readers of the replay row store, with `make
-  row-store-timing`. The replay job still runs and writes its one line a publish (its
+  publish probe and the idle probe, the only readers of the replay row store, and their
+  reader. The replay job still runs and writes its one line a publish (its
   upserts, rows written and send time), but no read of the replay row store is timed any
   more: a new question about reads during publishes needs its own probe, designed then.
 
