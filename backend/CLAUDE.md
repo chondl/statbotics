@@ -952,6 +952,57 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   which also makes the record's waits 0. Only `test_failures.py` and its
   neighbours read the stored objects.
 
+## The row store (`src/row_store/`)
+
+The API Worker on Cloudflare answers the public API from the row store, a SQLite
+database in a Durable Object holding each row's filter columns and its finished answer
+([the design](../docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md); the
+shapes in [the interfaces](../docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md),
+sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every request.
+
+- **What the step does.** `send.publish_rows(year, objs, teams)` builds the season's rows
+  (`rows.build_rows` through `rows.with_boards`; a row's `body` is `answer.answer_json`,
+  the route's own bytes, which `tests/test_row_store_answer.py` holds to the server's app)
+  and sends the rows whose hash differs from the last-sent record
+  (`state/row_store/main/{year}/{table}.json`, `state/row_store/main/teams.json`, by
+  generation, `no-store`), with deletes of the keys gone, in batches of
+  `ROW_STORE_BATCH_ROWS` with a pause of `ROW_STORE_PAUSE_S` after each, table by table
+  (`year`, `events`, `team_years`, `team_events`, `matches`, `teams`), then commits. The
+  record takes every acknowledged row whatever the outcome, so the next publish of the
+  season sends what is owed and nothing twice. After a complete send, the check compares
+  each table's count and checksum with the row store's.
+- **Where it runs.** After the snapshot, at five places in `src/data/main.py`: the partial
+  current-season cycle, `publish_curr_year`, the trailing publish, a past season's
+  recompute (after its record and Events order files) and `refresh_teams` (the teams table
+  alone). Only the current season's publishes send the teams: the API reads the newest
+  season's teams file only. `ROW_STORE_SEND=0` switches the step off (nothing sent, nothing
+  recorded).
+- **How it fails.** A call answered 5xx or not answered within `ROW_STORE_TIMEOUT_S` is
+  tried again after `ROW_STORE_RETRY_S`, three tries in all (`client.TRIES`); a 4xx is not
+  tried again. A refusal, or a row store that does not answer, records `row-store-failed`
+  naming the table (`row_store/{table}/{year}`, `row_store/teams`) and does not raise: the
+  run's files and snapshot are already written and no run is repeated (the plan's decision
+  6; the one catch, `kept` on the allowed-fallbacks list). A check that differs records
+  `row-store-differs`; the fill repairs it once its cause is found. Nothing raised holds the
+  token.
+- **The budget.** One publish's calls, waits and pauses take at most
+  `ROW_STORE_SEND_BUDGET_S` (15 s) inside the server: each call's time-out is the smaller of
+  `ROW_STORE_TIMEOUT_S` and what is left, no call starts once it is spent, and no batch is
+  sent when less than two of the slowest call so far is left (a batch and the commit). A
+  send stopped by the budget commits what it sent and records the note `row-store-behind`;
+  the next publish sends the rest.
+- **The fill** (`python -m src.row_store.fill [--year YEAR] [--store main] [--check-only]`,
+  source `job-row-store-fill`) brings a row store to the pipeline tables from its own keys,
+  with no budget, makes each last-sent record again and prints
+  `row-store-fill {year} {table} upserts=… deletes=… count=… equal=yes|no`.
+- **Run figures**: `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`,
+  `row_store_batches`, `row_store_retries`, `row_store_checked`, `row_store_differs` and the
+  gauge `row_store_send_s`, on the cycles, the team refresh, the reprocess job, the fill and
+  the replay.
+- **Tests** reach the row store through `tests/fake_row_store.py` (`FakeRowStore.adapter()`
+  mounted by replacing `client.new_session`) and move the client's clock
+  (`client._monotonic`, `client._sleep`).
+
 ## GCS / Deployment
 
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.

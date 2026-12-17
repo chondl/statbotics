@@ -149,19 +149,22 @@ def _checksum(rows: Dict[str, Row]) -> str:
     return hashlib.sha256("".join(f"{k}\t{rows[k].h}\n" for k in sorted(rows)).encode("utf-8")).hexdigest()
 
 
+def check_table(year: int, table: str, rows: Dict[str, Row], client: RowStoreClient) -> Tuple[int, bool]:
+    """The row store's count of one table-season and whether it holds exactly these
+    rows (count and checksum); a difference is recorded ``row-store-differs``."""
+    count, checksum = client.check(table, season_of(table, year))
+    failures.count("row_store_checked")
+    equal = (count, checksum) == (len(rows), _checksum(rows))
+    if not equal:
+        print(f"ROW STORE {table} {year} differs: count={count} expected={len(rows)}")
+        failures.count("row_store_differs")
+        failures.current().fail("row-store-differs", subject(table, year))
+    return count, equal
+
+
 def check_season(year: int, tables: Tables, client: RowStoreClient) -> List[str]:
     """The tables whose count or checksum differ, each recorded ``row-store-differs``."""
-    differing: List[str] = []
-    for table in _ordered(tables):
-        count, checksum = client.check(table, season_of(table, year))
-        failures.count("row_store_checked")
-        rows = tables[table]
-        if (count, checksum) != (len(rows), _checksum(rows)):
-            print(f"ROW STORE {table} {year} differs: count={count} expected={len(rows)}")
-            failures.count("row_store_differs")
-            failures.current().fail("row-store-differs", subject(table, year))
-            differing.append(table)
-    return differing
+    return [table for table in _ordered(tables) if not check_table(year, table, tables[table], client)[1]]
 
 
 def count_sent(result: SendResult) -> None:
