@@ -401,9 +401,9 @@ Run job inside `failures.run("job-row-store-fill")`, with the scheduled jobs pau
 length as `make reprocess-year` pauses them (so no publish of the service meets the fill's
 publish): for each season the pipeline's index names (or `YEAR`), `rows_from_tables`
 through `with_boards`, then `send_season` with `previous` = the row store's own `keys` and
-no budget, then the last-sent record with each row's input digest (made from the tables,
-so the rows whose values a run holds in other types, an int in a float column or JSON
-read back, are built again once by the next publish, and not sent), then `check_season`. It prints one line per table and
+no budget, then the last-sent record with each row's input digest (made from the tables;
+a digest is over the values in one typing, `rows._one_typing`, so it equals the digest
+the run's own objects give, settled after the phase 3 review), then `check_season`. It prints one line per table and
 season: `row-store-fill {year} {table} upserts=… deletes=… count=… equal=yes|no`.
 `--check-only` sends nothing and prints the same lines from `check`.
 

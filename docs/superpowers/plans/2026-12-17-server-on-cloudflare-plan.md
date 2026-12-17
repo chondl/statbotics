@@ -38,7 +38,8 @@ in here and its disposition table closes it.
 ## Differences from the approved design
 
 For the owner to see: items 1 to 6 before phase 1 ships, items 7 to 11 before phase 3
-ships; each is explained under "Decisions this plan adds".
+ships, item 12 a record of phase 1's replays; each is explained under "Decisions this plan
+adds" or in its item.
 
 1. **The replayed match days are published one minute of match time at a time**, not one
    publish per match (decision 11). The design says the two days are run "match by
@@ -114,9 +115,9 @@ ships; each is explained under "Decisions this plan adds".
    than 26 h (the sweep's day and 2 h of slack) is the failure `row-store-owed`. The check
    after a publish also builds a sample of 50 rows the publish did not build and
    compares them with the record, so a row a wrong digest skipped is `row-store-differs`.
-   The first publish after the fill builds again, and does not send, the rows whose
-   values a run holds in other types than its tables (an int in a float column, JSON
-   read back). A step that fails before its plan (a last-sent record that cannot be
+   A digest is taken over the values in one typing (a float of a whole value as its int,
+   an enum as its value), so a season read from its tables digests as the run that wrote
+   them and the first publish after the fill builds nothing again. A step that fails before its plan (a last-sent record that cannot be
    read) writes no ledger entry; it is the failure `row-store-failed`, and for a past
    season the fill repairs it.
 5. **The test address is open to reads in phase 1.** Publishing needs the token; reading

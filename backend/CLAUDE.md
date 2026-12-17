@@ -996,9 +996,13 @@ it, while the server keeps the pipeline and this step.
   of code, and field by field that every field a row reads moves its digest. Ranks and
   percentiles that move across the season move their rows' digests. The record takes
   every acknowledged row, and the digest of every row built whose hash it now holds,
-  whatever the outcome. A record the fill made from the tables builds again, and does
-  not send, the rows whose values the run holds in other types (an int in a float
-  column, JSON read back).
+  whatever the outcome. A digest is taken over the values in one typing
+  (`rows._one_typing`: a float of a whole value as its int, an enum as its value, a
+  mapping in key order), so a season read from its tables (the fill, the tick's payment,
+  the sweep's) digests exactly as the run that wrote them, though the run holds an int
+  where a float column reads back a float and an enum where a JSON column reads back text
+  (`test_row_store_changed_rows.py` "a season read from its tables digests as the run that
+  wrote them").
 - **What is owed.** What a publish planned and did not bring to the record (rows not
   built, built and not acknowledged, deletes not sent) is kept per season and for the
   teams in the ledger `state/row_store/main/owed.json` (`record.read_owed`: since when,
@@ -1024,8 +1028,8 @@ it, while the server keeps the pipeline and this step.
   failure `row-store-owed`, subject `row_store/{year}` or `row_store/teams`, at every
   publish, tick and sweep while it stands. Rows owed only because the code that builds them
   changed (a release's rebuild, about 40,000 rows a live season) answer a client the same
-  before and after, so they keep the long bound; the ticks pay them within two
-  (`test_row_store_changed_rows.py`). The tick's read of a season's tables is inside its
+  before and after, so they keep the long bound; the next tick pays what the cycle's
+  publish left (`test_row_store_changed_rows.py`). The tick's read of a season's tables is inside its
   budget, its length the figure `row_store_owed_read_s`; a tick that scheduled a cycle pays
   after it, in a tick run of its own; a tick in a daily job's minute pays nothing.
 - **What a client of the API sees when the row store is behind** (from phase 3; the
