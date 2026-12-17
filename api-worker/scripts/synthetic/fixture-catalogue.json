@@ -66,16 +66,16 @@
     "active": "false"
   },
   "walk_scopes": {
-    "team_years": {"query": "year=2027", "rows": 266},
+    "team_years": {"query": "year=2019", "rows": 65},
     "events": {"query": "", "rows": 14},
-    "team_events": {"query": "year=2026", "rows": 219},
-    "matches": {"query": "year=2026&elim=false", "rows": 383},
-    "teams": {"query": "", "rows": 305},
+    "team_events": {"query": "year=2019", "rows": 65},
+    "matches": {"query": "event=2026caclv", "rows": 67},
+    "teams": {"query": "country=Israel", "rows": 36},
     "year": {"query": "", "rows": 4}
   },
   "district_scopes": {
-    "team_events": {"query": "district=norcal", "rows": 164},
-    "matches": {"query": "district=ca", "rows": 276}
+    "team_events": {"query": "district=socal", "rows": 29},
+    "matches": {"query": "district=ont", "rows": 4}
   },
   "team_scope": {"team": 254, "rows": {"team_years": 3, "team_events": 3, "matches": 50}},
   "bulk": {"matches": 476, "team_years": 200},

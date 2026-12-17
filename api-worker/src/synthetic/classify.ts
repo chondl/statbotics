@@ -63,6 +63,13 @@ function differingHeaders(a: Observed, b: Observed): string[] {
   return [...names].filter((n) => !ALLOWED_HEADERS.has(n) && header(a, n) !== header(b, n)).sort();
 }
 
+// Headers are compared in the HTTP part and the legacy slice only (the synthetic test
+// document, class 1); elsewhere none is.
+function comparedHeadersThatDiffer(line: RequestLine, a: Observed, b: Observed): string[] {
+  if (!HEADERS_COMPARED.has(line.part)) return [];
+  return differingHeaders(a, b);
+}
+
 const cut = (v: string | undefined) => (v === undefined ? ABSENT : v.slice(0, DETAIL_CHARS));
 const defect = (detail: string, pointer?: string): Classification =>
   pointer === undefined ? { kind: "worker_defect", detail } : { kind: "worker_defect", pointer, detail };
@@ -97,7 +104,7 @@ export function classify(
   if (failed(a)) {
     return { kind: "server_defect", signature: "transient-5xx", detail: `the server answered ${a.status === 0 ? "nothing" : a.status}` };
   }
-  const headersDiffer = HEADERS_COMPARED.has(line.part) ? differingHeaders(a, b) : [];
+  const headersDiffer = comparedHeadersThatDiffer(line, a, b);
   const ra = answerOf(a);
   const rb = answerOf(b);
 

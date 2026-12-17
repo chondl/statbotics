@@ -181,14 +181,35 @@ function routePath(route: SyntheticRoute, c: Catalogue): string {
 }
 
 function parameters(out: Lines, c: Catalogue, profile: Profile): void {
+  const seen = new Set<string>();
   for (const route of [...LISTS, ...SITES]) {
     for (const name of Object.keys(route.query)) {
-      for (const v of queryValues(route, name, c, profile)) out.add("parameters", routePath(route, c), q([[name, v]]));
+      // Over the fixture a parameter's whole value list is asked on the first route that
+      // takes it, and its first six values (its bounds, or its catalogue values) on the
+      // others: the reading is one function at both sides, the server's app is slow to ask.
+      const all = queryValues(route, name, c, profile);
+      const values = profile === "fixture" && seen.has(name) ? all.slice(0, 6) : all;
+      seen.add(name);
+      for (const v of values) {
+        out.add("parameters", routePath(route, c), small(route, name, q([[name, v]]), profile));
+      }
     }
   }
 }
 
-function pairs(out: Lines, c: Catalogue): void {
+// In the fixture profile a list request about one parameter also asks `limit=5` (unless the
+// parameter is the limit or the offset): a whole list of the fixture's tables is megabytes of
+// team years, which the server's app answers slowly, and the parameter's reading is the point.
+const FIXTURE_LIMIT = "limit=5";
+function small(route: SyntheticRoute, name: string | null, query: string, profile: Profile): string {
+  if (profile !== "fixture" || route.kind !== "list" || name === "limit" || name === "offset") return query;
+  return `${query}&${FIXTURE_LIMIT}`;
+}
+
+// The page size of the metrics and walks: 100 in production; 20 over the small fixture.
+const pageOf = (profile: Profile) => (profile === "production" ? 100 : 20);
+
+function pairs(out: Lines, c: Catalogue, profile: Profile): void {
   for (const route of [...LISTS, ...SITES]) {
     const filters = Object.keys(route.query).filter((n) => !NOT_FILTERS.has(n));
     for (let i = 0; i < filters.length; i++) {
@@ -199,8 +220,8 @@ function pairs(out: Lines, c: Catalogue): void {
           if (v === undefined) throw new Error(`the catalogue's anchor and apart need ${name}`);
           return enc(route.kind === "site" && name === "elim" ? (v === "true" ? "elim" : "qual") : v);
         };
-        out.add("pairs", routePath(route, c), q([[x, value(c.anchor, x)], [y, value(c.anchor, y)]]));
-        out.add("pairs", routePath(route, c), q([[x, value(c.anchor, x)], [y, value(c.apart, y)]]));
+        out.add("pairs", routePath(route, c), small(route, null, q([[x, value(c.anchor, x)], [y, value(c.anchor, y)]]), profile));
+        out.add("pairs", routePath(route, c), small(route, null, q([[x, value(c.anchor, x)], [y, value(c.apart, y)]]), profile));
       }
     }
   }
@@ -219,7 +240,7 @@ function metrics(out: Lines, c: Catalogue, schema: Schema, profile: Profile): vo
       for (const d of directions) {
         const parts: [string, Sent][] = [["metric", enc(column)]];
         if (d !== null) parts.push(["ascending", d]);
-        parts.push(["limit", "100"]);
+        parts.push(["limit", String(pageOf(profile))]);
         out.add("metrics", LIST_OF[table], q(parts));
       }
     }
@@ -267,27 +288,28 @@ function walk(out: Lines, key: string, path: string, filter: string, rows: numbe
 }
 
 function walks(out: Lines, c: Catalogue, schema: Schema, profile: Profile): void {
+  const page = pageOf(profile);
   for (const table of TABLE_NAMES) {
     const scope = c.walk_scopes[table];
     const columns = columnsOf(schema, table);
     const chosen = profile === "production" ? columns : columns.slice(0, 3);
     for (const column of chosen) {
       for (const d of ["true", "false"]) {
-        walk(out, `${table}:${column}:${d}`, LIST_OF[table], scope.query, scope.rows, 100, [["metric", enc(column)], ["ascending", d]]);
+        walk(out, `${table}:${column}:${d}`, LIST_OF[table], scope.query, scope.rows, page, [["metric", enc(column)], ["ascending", d]]);
       }
     }
   }
   for (const route of LISTS) {
     const table = route.table as TableName;
     const scope = c.walk_scopes[table];
-    walk(out, `${table}:scope`, route.template, scope.query, scope.rows, 100);
+    walk(out, `${table}:scope`, route.template, scope.query, scope.rows, page);
     if (route.name === "team_events" || route.name === "matches") {
       const d = c.district_scopes[route.name];
-      walk(out, `${table}:district`, route.template, d.query, d.rows, 100);
+      walk(out, `${table}:district`, route.template, d.query, d.rows, page);
     }
     if ("team" in route.query) {
       const rows = c.team_scope.rows[table as "team_years" | "team_events" | "matches"];
-      walk(out, `${table}:team`, route.template, q([["team", enc(c.team_scope.team)]]), rows, 100);
+      walk(out, `${table}:team`, route.template, q([["team", enc(c.team_scope.team)]]), rows, page);
     }
   }
   const year = q([["year", enc(c.seasons.previous)]]);
@@ -518,7 +540,7 @@ export function generate(profile: Profile, catalogue: Catalogue, schema: Schema)
   const out = new Lines();
   lookups(out, catalogue);
   parameters(out, catalogue, profile);
-  pairs(out, catalogue);
+  pairs(out, catalogue, profile);
   metrics(out, catalogue, schema, profile);
   walks(out, catalogue, schema, profile);
   seasons(out, catalogue);
