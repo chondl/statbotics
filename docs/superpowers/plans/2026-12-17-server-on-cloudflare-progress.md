@@ -26,7 +26,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Design | approved | Thu 2026-12-17 | | the design document as approved |
 | 1 The row store, filled from Google | in progress | Thu 2026-12-17 | #117 | first ship done: merged into `cph-staging` at `cf1bc878` and shipped with sending off (`ROW_STORE_SEND=0`): ship log `20261217T110826Z-cf1bc8781863.log`, `ship: live in 335 s`, last line `ship: ok`; the fill equal, every line `equal=yes`; `make compare-live` `2356 equal, 25 equal under ties, 70 differ`, the differences' causes classified in [the live differences](2026-12-17-server-on-cloudflare-live-differences.md) (none a wrong answer); the changed-rows publish and the comparison fix built. Next ship sends (`ROW_STORE_SEND=1`) |
 | 2 Real requests compared | built and joined | Thu 2026-12-17 | | Q1 to Q4 built and joined on `soc/phase1b` with the changed-rows publish and the comparison fix; not shipped. The next ship uploads both proxies with `COPY_REQUESTS=0`; the copying is switched on by a later ship after phase 1 is verified |
-| 3 The API answered by the API Worker | not started | | | |
+| 3 The API answered by the API Worker | detailed, not built | Thu 2026-12-17 | | the plan's phase 3 written in full with [the synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md) and interfaces section 16. **After phase 3 is shipped and verified the build pauses until the owner says to go on** (owner, Thu 2026-12-17); phase 4 is not started, its first part included |
 | 4 The pipeline moves to Cloudflare | not started | | | |
 | 5 The watcher's calendar, the purge and the clean-up | not started | | | |
 | 6 Google removed | not started | | | the owner's yes: not asked |
@@ -127,9 +127,36 @@ and so showed that the legacy token holds Workers Observability write. The test 
 with make's own `$(info)` and no Cloudflare credential in its environment. The destination
 is what the next ship's `proxy-permissions` would create; it was left as it is.
 
-## Phases 3 to 6
+## Phase 3 units
 
-Units are listed here when each phase is detailed in the plan.
+| Unit | State | Date | PR | Evidence |
+|---|---|---|---|---|
+| Step 0 (coordinator) | not started | | | |
+| R1 The API Worker at the API addresses | not started | | | |
+| L1 The lines and their readers | not started | | | |
+| O1 The documentation pages | not started | | | |
+| P3 The publish step, now that clients read the row store | not started | | | |
+| D3 Deploy, rig and documents for phase 3 | not started | | | |
+| S1 The synthetic test | not started | | | |
+
+## Phase 3 coordinator steps
+
+| Step | State | Date | Evidence |
+|---|---|---|---|
+| 1 Step 0, units, join and suites' times | not started | | |
+| 2 Review of the whole | not started | | |
+| 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup` | not started | | |
+| 4 The catalogue; `make synthetic-test` passed | not started | | |
+| 5 Before the cutover ship, lines 2 to 7 (the bake or the owner's shortened period; differences classified; timing verdict; 5xx share; outside callers) | not started | | |
+| 6 The cutover ship (routing switch `statbotics-api-worker`) | not started | | |
+| 7 Observing the cutover at 1, 24 and 72 hours | not started | | |
+| 8 The limits' table of direct clients given to the owner | not started | | |
+| 9 Phase 3 marked verified; the build pauses for the owner's word | not started | | |
+
+## Phases 4 to 6
+
+Units are listed here when each phase is detailed in the plan, after the owner's word to go
+on.
 
 ## Findings and decisions recorded during the build
 
@@ -165,6 +192,21 @@ Units are listed here when each phase is detailed in the plan.
   "Frontend exports" (`cd frontend && yarn export`, "4 shells") no longer works by
   itself: the export refuses without its six settings; `make export-site` gives them and
   printed `postexport: 5 shells written`.
+- The owner's facts, Thu 2026-12-17: (1) the build pauses after phase 3 is shipped and
+  verified, until the owner says to go on; (2) the legacy Cloudflare account is on the
+  Workers Paid plan, so the Free plan's 10 ms of CPU a request does not limit the legacy
+  proxy's hashing of bulk pages (DEPLOY.md §3, "The copy and the limits", corrected); (3)
+  the owner may assess the traffic seen on Fri 2026-12-18 and shorten the bake from its 3
+  days; (4) limits stay logging only through the cutover and act only by a later ship once
+  the owner has read the limits' table; (5) the latency lines are a 99th percentile of 2 s
+  for ordinary requests and 5 s for bulk pages; an interruption of up to four hours is
+  acceptable but not planned.
+- Found while detailing phase 3, Thu 2026-12-17 07:24 PT, read-only: the server's slash
+  redirect at both API addresses names `http://` and the server's own address (a server
+  defect, listed in [the synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md#server-defects));
+  the test address answers a cache hit with `age`, `last-modified`, `accept-ranges: bytes`
+  and `access-control-allow-origin: *` with no `Origin`, none of which the server sends
+  (the plan's decision 28 removes them in phase 3).
 - Left for the owner: the Worker's slow-request lines have no daily cap (the server's are capped at
   `API_LINES_PER_DAY`); `make api-worker-sentry-test` matches its line by the text
   `sentry-test`, so an earlier line can count; the Mermaid diagram D1 changed in

@@ -742,16 +742,13 @@ whole and abandons the copy with an exception. With `COPY_REQUESTS=0` a proxy re
 server's answer object itself, as before the copy existed. The copy cannot delay or change the client's answer; a copy that fails is an exception of the
 proxy, which each account's log export sends to Sentry.
 
-**The legacy account's plan.** Not read: the legacy token's read of the account's
-subscriptions (`GET /accounts/{account}/subscriptions`) was refused 403 on Thu 2026-12-17;
-it reads the account's Workers settings (usage model `standard`, which both plans show) and
-its observability destinations. If the legacy account is on the Workers Free plan, each
-request through its proxy has 10 ms of CPU and 50 subrequests (a copied request makes two:
-the server and the copy), and 100,000 requests a day (the copies count at the primary
-account's API Worker, not here); hashing a 6 MiB bulk page measured 2.3 ms of CPU on an
-aarch64 Linux machine, before passing its chunks through the script, so a bulk page through
-the legacy address may come near the 10 ms. Reading the plan needs a token with Billing
-Read on that account; check it before `COPY_REQUESTS=1`.
+**The legacy account's plan.** The Workers Paid plan, as the owner stated on Thu
+2026-12-17 (the legacy token cannot read the account's subscriptions:
+`GET /accounts/{account}/subscriptions` answered 403 that day). So a request through the
+legacy proxy is not held to the Free plan's 10 ms of CPU, 50 subrequests and 100,000
+requests a day: hashing a 6 MiB bulk page, measured at 2.3 ms of CPU on an aarch64 Linux
+machine, and a copied request's two subrequests (the server and the copy) are far inside
+the paid plan's limits.
 
 The API Worker answers the copy
 as any request and compares its answer with the server's: a different SHA-256 is fetched
