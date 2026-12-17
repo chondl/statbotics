@@ -4,7 +4,7 @@ Changes and ideas for the mirror that are recorded but not yet designed or built
 item states the outcome wanted and what is still open. An item leaves this file when its
 design is written or its change ships.
 
-Recorded Thu 2026-12-17.
+Recorded Wed 2026-12-16.
 
 ## Ready to build
 
@@ -57,8 +57,6 @@ the original Statbotics.
 Open: where that list lives (the home page, its own page, or a menu).
 
 ### More rows in long tables
-
-Recorded Wed 2026-12-16.
 
 A long table, the Teams page's above all, can be read without paging through it 50 or
 100 rows at a time. Today a paged table offers 10, 25, 50 or 100 rows a page; the Teams
