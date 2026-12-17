@@ -187,6 +187,32 @@ def test_gate_partial_on_dropped_candidate(rig, trailing_open):
     assert rig.gate()["trailing"] == "partial"
 
 
+def test_gate_notes_an_unanswered_events_list_and_probes_it_again(
+    rig, trailing_open, failures_seen, monkeypatch, tmp_path
+):
+    """The dropped-candidate sweep reads the season's events list through the
+    real reader. TBA giving no answer within the timeout is the note
+    tba-unavailable (src/tba/main.py's table; requirements F2.1: the decision
+    stays as it was), not a stopped tick; the next tick reads it again."""
+    from src.tba import read_tba
+    from tests.fake_tba import FakeTBA
+
+    monkeypatch.setattr(data_tba, "get_raw_offseason_events_tba", read_tba.get_raw_offseason_events)
+    fake = FakeTBA.install(monkeypatch, tmp_path)
+    fake.timeout(f"events/{TY}")
+
+    assert rig.gate()["trailing"] is None
+    assert ("tick", "note", "tba-unavailable", str(TY)) in failures_seen
+    assert not [f for f in failures_seen if f[1] == "fail"]
+
+    fake.answer(
+        f"events/{TY}",
+        [{"key": f"{TY}newoff", "event_type": 99, "start_date": TODAY, "end_date": TOMORROW}],
+    )
+    assert rig.gate()["trailing"] == "partial"
+    assert fake.paths().count(f"events/{TY}") == 2
+
+
 def test_gate_idle_when_unchanged(rig, trailing_open):
     body = rig.gate()
     assert body == {"status": "skipped", "trailing": None, "chain": False}
