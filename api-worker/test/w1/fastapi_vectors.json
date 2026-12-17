@@ -1,0 +1,2709 @@
+[
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": true,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=yes",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": true,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=YES",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": true,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=On",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": true,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": true,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=true",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": true,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=True",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": true,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=t",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": true,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=y",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": false,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=false",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": false,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=0",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": false,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=off",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": false,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=no",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": false,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=n",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": false,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=f",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"elim\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"maybe\",\"url\":\"https://errors.pydantic.dev/2.11/v/bool_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=maybe",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"elim\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"\",\"url\":\"https://errors.pydantic.dev/2.11/v/bool_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"elim\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\" true\",\"url\":\"https://errors.pydantic.dev/2.11/v/bool_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=%20true",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"elim\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"2\",\"url\":\"https://errors.pydantic.dev/2.11/v/bool_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?elim=2",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": true,
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?active=yes",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": false,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": "team",
+     "offset": null,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?ascending=no&metric=team",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"ascending\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"maybe\",\"url\":\"https://errors.pydantic.dev/2.11/v/bool_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/years?ascending=maybe",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 1,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=1.0",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"1.5\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=1.5",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"1e3\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=1e3",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 5,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=%2B5",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 5,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=%205",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 5,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=5%20",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be greater than or equal to 1\",\"input\":\"0\",\"ctx\":{\"ge\":1},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=0",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 1,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 1000,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=1000",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be less than or equal to 1000\",\"input\":\"1001\",\"ctx\":{\"le\":1000},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=1001",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 1000,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=1_000",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be greater than or equal to 1\",\"input\":\"-1\",\"ctx\":{\"ge\":1},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=-1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"0x10\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=0x10",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 7,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=007",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be less than or equal to 1000\",\"input\":\"99999999999999999999999\",\"ctx\":{\"le\":1000},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=99999999999999999999999",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": 0,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?offset=0",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": 1000000000,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?offset=1000000000",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"offset\"],\"msg\":\"Input should be less than or equal to 1000000000\",\"input\":\"1000000001\",\"ctx\":{\"le\":1000000000},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?offset=1000000001",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"offset\"],\"msg\":\"Input should be greater than or equal to 0\",\"input\":\"-1\",\"ctx\":{\"ge\":0},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?offset=-1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"team\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?team=",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": 0,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?team=0",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": 99999,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?team=99999",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than\",\"loc\":[\"query\",\"team\"],\"msg\":\"Input should be less than 100000\",\"input\":\"100000\",\"ctx\":{\"lt\":100000},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?team=100000",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"team\"],\"msg\":\"Input should be greater than or equal to 0\",\"input\":\"-1\",\"ctx\":{\"ge\":0},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?team=-1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"year\"],\"msg\":\"Input should be greater than or equal to 2002\",\"input\":\"2001\",\"ctx\":{\"ge\":2002},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?year=2001",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": 2002
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?year=2002",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": 2027
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?year=2027",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"year\"],\"msg\":\"Input should be less than or equal to 2027\",\"input\":\"2028\",\"ctx\":{\"le\":2027},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?year=2028",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"year\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?year=abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": 8,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?week=8",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"week\"],\"msg\":\"Input should be less than or equal to 8\",\"input\":\"9\",\"ctx\":{\"le\":8},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?week=9",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"week\"],\"msg\":\"Input should be greater than or equal to 0\",\"input\":\"-1\",\"ctx\":{\"ge\":0},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/events?week=-1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"year\"],\"msg\":\"Input should be greater than or equal to 2002\",\"input\":\"2001\",\"ctx\":{\"ge\":2002},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"},{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"week\"],\"msg\":\"Input should be less than or equal to 8\",\"input\":\"9\",\"ctx\":{\"le\":8},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"},{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be greater than or equal to 1\",\"input\":\"0\",\"ctx\":{\"ge\":1},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_events?week=9&year=2001&limit=0",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": 2,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?team=1&team=2",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": 5,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=abc&limit=5",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?limit=5&limit=abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?colour=red",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": null,
+     "elim": null,
+     "event": "2019casj",
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": null,
+     "week": null,
+     "year": null
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?event=2019%63asj",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": null,
+     "country": "United States",
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?country=United+States",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": null,
+     "country": "USA",
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": "NC"
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?country=%55SA&state=N%43",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": ""
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?state=",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": "",
+     "offset": null,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?metric=",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": "epa",
+     "offset": null,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?metric=epa",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": true,
+     "ascending": null,
+     "country": null,
+     "district": "norcal",
+     "limit": 10,
+     "metric": null,
+     "offset": 5,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?district=norcal&active=1&limit=10&offset=5",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": true,
+     "country": null,
+     "district": "socal",
+     "limit": null,
+     "metric": "epa",
+     "offset": null,
+     "state": null,
+     "team": null,
+     "year": 2026
+    },
+    "reader": "get_team_years_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_years?year=2026&district=socal&metric=epa&ascending=true",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "event": "2026casj",
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null,
+     "team": null,
+     "type": "district",
+     "week": 3,
+     "year": null
+    },
+    "reader": "get_team_events_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_events?event=2026casj&type=district&week=3",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "country": "USA",
+     "district": "ca",
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": "CA",
+     "type": "regional",
+     "week": null,
+     "year": 2026
+    },
+    "reader": "get_events_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/events?year=2026&type=regional&country=USA&state=CA&district=ca",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "district": "fim",
+     "elim": false,
+     "event": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "team": 254,
+     "week": 2,
+     "year": 2026
+    },
+    "reader": "get_matches_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/matches?district=fim&year=2026&elim=0&week=2&team=254",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "limit": 3,
+     "metric": "score_mean",
+     "offset": 1
+    },
+    "reader": "get_years_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/years?metric=score_mean&limit=3&offset=1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null,
+     "team": null,
+     "year": null
+    },
+    "reader": "get_team_years_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_years?Team=254",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null,
+     "team": 254,
+     "year": null
+    },
+    "reader": "get_team_years_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_years?team=254&",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null,
+     "team": 254,
+     "year": null
+    },
+    "reader": "get_team_years_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_years?&&team=254",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"team\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_years?team",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null,
+     "team": null,
+     "year": null
+    },
+    "reader": "get_team_years_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_years?=5",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"query\",\"team\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"\ufffd\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_years?team=%FF",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": null,
+     "country": "\u2713",
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?country=%E2%9C%93",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": null,
+     "country": "a&b=c",
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams?country=a%26b%3Dc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":\"Team 254 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "team": 254
+    },
+    "reader": "get_team_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/254",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"path\",\"team\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":\"Team -5 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "team": -5
+    },
+    "reader": "get_team_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/-5",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Team 1 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "team": 1
+    },
+    "reader": "get_team_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/1.0",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Team 254 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "team": 254
+    },
+    "reader": "get_team_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/%32%35%34",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Team 254 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "team": 254
+    },
+    "reader": "get_team_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/0254",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Team 999999 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "team": 999999
+    },
+    "reader": "get_team_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/999999",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Year 2026 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "year": 2026
+    },
+    "reader": "get_year_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/year/2026",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"path\",\"year\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/year/abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":\"Year 1990 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "year": 1990
+    },
+    "reader": "get_year_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/year/1990",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Team year 254 2026 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "team": 254,
+     "year": 2026
+    },
+    "reader": "get_team_year_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_year/254/2026",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"path\",\"year\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_year/254/abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"path\",\"team\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"},{\"type\":\"int_parsing\",\"loc\":[\"path\",\"year\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_year/abc/abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"path\",\"team\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"},{\"type\":\"int_parsing\",\"loc\":[\"path\",\"year\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_year/abc/abc?limit=abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":\"Event 2026casj not found\"}",
+  "calls": [
+   {
+    "args": {
+     "event": "2026casj"
+    },
+    "reader": "get_event_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/event/2026casj",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Event 2026 casj not found\"}",
+  "calls": [
+   {
+    "args": {
+     "event": "2026 casj"
+    },
+    "reader": "get_event_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/event/2026%20casj",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Team event 254 2026casj not found\"}",
+  "calls": [
+   {
+    "args": {
+     "event": "2026casj",
+     "team": 254
+    },
+    "reader": "get_team_event_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_event/254/2026casj",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"path\",\"team\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"x\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_event/x/2026casj",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":\"Match 2026casj_qm1 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "match": "2026casj_qm1"
+    },
+    "reader": "get_match_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/match/2026casj_qm1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Team 254 not found\"}",
+  "calls": [
+   {
+    "args": {
+     "team": 254
+    },
+    "reader": "get_team_cached"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/254?limit=abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "country": null,
+     "district": null,
+     "elim": null,
+     "limit": 100,
+     "metric": "predicted_time",
+     "minutes": -1,
+     "state": null
+    },
+    "positional": [],
+    "reader": "get_upcoming_matches"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"minutes\"],\"msg\":\"Input should be greater than or equal to -1\",\"input\":\"-2\",\"ctx\":{\"ge\":-1},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?minutes=-2",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "country": null,
+     "district": null,
+     "elim": null,
+     "limit": 20,
+     "metric": "max_epa",
+     "minutes": -1,
+     "state": null
+    },
+    "positional": [],
+    "reader": "get_upcoming_matches"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?minutes=-1&limit=20&metric=max_epa",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"minutes\"],\"msg\":\"Input should be less than or equal to 527040\",\"input\":\"527041\",\"ctx\":{\"le\":527040},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?minutes=527041",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be greater than or equal to 1\",\"input\":\"0\",\"ctx\":{\"ge\":1},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?limit=0",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be less than or equal to 1000\",\"input\":\"1001\",\"ctx\":{\"le\":1000},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?limit=1001",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"literal_error\",\"loc\":[\"query\",\"metric\"],\"msg\":\"Input should be 'predicted_time', 'max_epa', 'sum_epa', 'diff_epa' or 'time'\",\"input\":\"foo\",\"ctx\":{\"expected\":\"'predicted_time', 'max_epa', 'sum_epa', 'diff_epa' or 'time'\"},\"url\":\"https://errors.pydantic.dev/2.11/v/literal_error\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?metric=foo",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"literal_error\",\"loc\":[\"query\",\"metric\"],\"msg\":\"Input should be 'predicted_time', 'max_epa', 'sum_epa', 'diff_epa' or 'time'\",\"input\":\"\",\"ctx\":{\"expected\":\"'predicted_time', 'max_epa', 'sum_epa', 'diff_epa' or 'time'\"},\"url\":\"https://errors.pydantic.dev/2.11/v/literal_error\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?metric=",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"literal_error\",\"loc\":[\"query\",\"elim\"],\"msg\":\"Input should be 'qual' or 'elim'\",\"input\":\"yes\",\"ctx\":{\"expected\":\"'qual' or 'elim'\"},\"url\":\"https://errors.pydantic.dev/2.11/v/literal_error\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?elim=yes",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "country": "USA",
+     "district": "norcal",
+     "elim": true,
+     "limit": 100,
+     "metric": "predicted_time",
+     "minutes": -1,
+     "state": "CA"
+    },
+    "positional": [],
+    "reader": "get_upcoming_matches"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?elim=elim&country=USA&state=CA&district=norcal",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "country": null,
+     "district": "regionals",
+     "elim": false,
+     "limit": 100,
+     "metric": "predicted_time",
+     "minutes": -1,
+     "state": null
+    },
+    "positional": [],
+    "reader": "get_upcoming_matches"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?elim=qual&district=regionals",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"bool_parsing\",\"loc\":[\"query\",\"no_cache\"],\"msg\":\"Input should be a valid boolean, unable to interpret input\",\"input\":\"maybe\",\"url\":\"https://errors.pydantic.dev/2.11/v/bool_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?no_cache=maybe",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "country": null,
+     "district": null,
+     "elim": null,
+     "limit": 100,
+     "metric": "predicted_time",
+     "minutes": -1,
+     "state": null
+    },
+    "positional": [],
+    "reader": "get_upcoming_matches"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/upcoming_matches?no_cache=1",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{}",
+  "calls": [
+   {
+    "args": {},
+    "positional": [
+     2026,
+     [
+      "key",
+      "event",
+      "status",
+      "elim",
+      "time",
+      "comp_level",
+      "set_number",
+      "match_number",
+      "winner",
+      "epa_win_prob",
+      "red_score",
+      "blue_score",
+      "red_no_foul",
+      "blue_no_foul",
+      "red_auto",
+      "blue_auto",
+      "red_teleop",
+      "blue_teleop",
+      "red_endgame",
+      "blue_endgame",
+      "red_1",
+      "red_2",
+      "red_3",
+      "blue_1",
+      "blue_2",
+      "blue_3",
+      "red_dq",
+      "blue_dq"
+     ]
+    ],
+    "reader": "get_completed_matches"
+   },
+   {
+    "args": {
+     "country": null,
+     "district": null,
+     "elim": null,
+     "state": null,
+     "week": null,
+     "year": 2026
+    },
+    "reader": "filtered_answer"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/noteworthy_matches/2026",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"path\",\"year\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"abc\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/noteworthy_matches/abc",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"week\"],\"msg\":\"Input should be less than or equal to 9\",\"input\":\"10\",\"ctx\":{\"le\":9},\"url\":\"https://errors.pydantic.dev/2.11/v/less_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/noteworthy_matches/2026?week=10",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{}",
+  "calls": [
+   {
+    "args": {},
+    "positional": [
+     2026,
+     [
+      "key",
+      "event",
+      "status",
+      "elim",
+      "time",
+      "comp_level",
+      "set_number",
+      "match_number",
+      "winner",
+      "epa_win_prob",
+      "red_score",
+      "blue_score",
+      "red_no_foul",
+      "blue_no_foul",
+      "red_auto",
+      "blue_auto",
+      "red_teleop",
+      "blue_teleop",
+      "red_endgame",
+      "blue_endgame",
+      "red_1",
+      "red_2",
+      "red_3",
+      "blue_1",
+      "blue_2",
+      "blue_3",
+      "red_dq",
+      "blue_dq"
+     ]
+    ],
+    "reader": "get_completed_matches"
+   },
+   {
+    "args": {
+     "country": null,
+     "district": "fim",
+     "elim": true,
+     "state": null,
+     "week": 9,
+     "year": 2026
+    },
+    "reader": "filtered_answer"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/noteworthy_matches/2026?week=9&elim=elim&district=fim",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"detail\":[{\"type\":\"literal_error\",\"loc\":[\"query\",\"elim\"],\"msg\":\"Input should be 'qual' or 'elim'\",\"input\":\"x\",\"ctx\":{\"expected\":\"'qual' or 'elim'\"},\"url\":\"https://errors.pydantic.dev/2.11/v/literal_error\"},{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"week\"],\"msg\":\"Input should be greater than or equal to 0\",\"input\":\"-1\",\"ctx\":{\"ge\":0},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/noteworthy_matches/2026?week=-1&elim=x",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 422
+ },
+ {
+  "body": "{}",
+  "calls": [
+   {
+    "args": {},
+    "positional": [
+     1990,
+     [
+      "key",
+      "event",
+      "status",
+      "elim",
+      "time",
+      "comp_level",
+      "set_number",
+      "match_number",
+      "winner",
+      "epa_win_prob",
+      "red_score",
+      "blue_score",
+      "red_no_foul",
+      "blue_no_foul",
+      "red_auto",
+      "blue_auto",
+      "red_teleop",
+      "blue_teleop",
+      "red_endgame",
+      "blue_endgame",
+      "red_1",
+      "red_2",
+      "red_3",
+      "blue_1",
+      "blue_2",
+      "blue_3",
+      "red_dq",
+      "blue_dq"
+     ]
+    ],
+    "reader": "get_completed_matches"
+   },
+   {
+    "args": {
+     "country": null,
+     "district": null,
+     "elim": null,
+     "state": null,
+     "week": null,
+     "year": 1990
+    },
+    "reader": "filtered_answer"
+   }
+  ],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/site/noteworthy_matches/1990",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "{\"name\":\"Year V3 Router\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 200
+ },
+ {
+  "body": "",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3",
+  "response_headers": {
+   "location": "http://testserver/v3/"
+  },
+  "status": 307
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/year/",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_year/",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/event/",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team_event/",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/match/",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams/",
+  "response_headers": {
+   "location": "http://testserver/v3/teams"
+  },
+  "status": 307
+ },
+ {
+  "body": "",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/team/254/",
+  "response_headers": {
+   "location": "http://testserver/v3/team/254"
+  },
+  "status": 307
+ },
+ {
+  "body": "",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/teams/?limit=5",
+  "response_headers": {
+   "location": "http://testserver/v3/teams?limit=5"
+  },
+  "status": 307
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3/nothing",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "{\"detail\":\"Not Found\"}",
+  "calls": [],
+  "headers": {},
+  "method": "GET",
+  "request": "/v3//teams",
+  "response_headers": {
+   "content-type": "application/json"
+  },
+  "status": 404
+ },
+ {
+  "body": "",
+  "calls": [],
+  "headers": {},
+  "method": "HEAD",
+  "request": "/v3/teams",
+  "response_headers": {
+   "allow": "GET",
+   "content-type": "application/json"
+  },
+  "status": 405
+ },
+ {
+  "body": "{\"detail\":\"Method Not Allowed\"}",
+  "calls": [],
+  "headers": {},
+  "method": "POST",
+  "request": "/v3/teams",
+  "response_headers": {
+   "allow": "GET",
+   "content-type": "application/json"
+  },
+  "status": 405
+ },
+ {
+  "body": "{\"detail\":\"Method Not Allowed\"}",
+  "calls": [],
+  "headers": {},
+  "method": "OPTIONS",
+  "request": "/v3/teams",
+  "response_headers": {
+   "allow": "GET",
+   "content-type": "application/json"
+  },
+  "status": 405
+ },
+ {
+  "body": "OK",
+  "calls": [],
+  "headers": {
+   "access-control-request-method": "GET",
+   "origin": "https://example.org"
+  },
+  "method": "OPTIONS",
+  "request": "/v3/teams",
+  "response_headers": {
+   "access-control-allow-credentials": "true",
+   "access-control-allow-methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT",
+   "access-control-allow-origin": "https://example.org",
+   "access-control-max-age": "600",
+   "content-type": "text/plain; charset=utf-8",
+   "vary": "Origin"
+  },
+  "status": 200
+ },
+ {
+  "body": "OK",
+  "calls": [],
+  "headers": {
+   "access-control-request-headers": "x-custom",
+   "access-control-request-method": "GET",
+   "origin": "https://example.org"
+  },
+  "method": "OPTIONS",
+  "request": "/v3/teams",
+  "response_headers": {
+   "access-control-allow-credentials": "true",
+   "access-control-allow-headers": "x-custom",
+   "access-control-allow-methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT",
+   "access-control-allow-origin": "https://example.org",
+   "access-control-max-age": "600",
+   "content-type": "text/plain; charset=utf-8",
+   "vary": "Origin"
+  },
+  "status": 200
+ },
+ {
+  "body": "OK",
+  "calls": [],
+  "headers": {
+   "access-control-request-method": "POST",
+   "origin": "https://example.org"
+  },
+  "method": "OPTIONS",
+  "request": "/v3/teams",
+  "response_headers": {
+   "access-control-allow-credentials": "true",
+   "access-control-allow-methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT",
+   "access-control-allow-origin": "https://example.org",
+   "access-control-max-age": "600",
+   "content-type": "text/plain; charset=utf-8",
+   "vary": "Origin"
+  },
+  "status": 200
+ },
+ {
+  "body": "[]",
+  "calls": [
+   {
+    "args": {
+     "active": null,
+     "ascending": null,
+     "country": null,
+     "district": null,
+     "limit": null,
+     "metric": null,
+     "offset": null,
+     "state": null
+    },
+    "reader": "get_teams_cached"
+   }
+  ],
+  "headers": {
+   "origin": "https://example.org"
+  },
+  "method": "GET",
+  "request": "/v3/teams",
+  "response_headers": {
+   "access-control-allow-credentials": "true",
+   "access-control-allow-origin": "*",
+   "content-type": "application/json"
+  },
+  "status": 200
+ }
+]

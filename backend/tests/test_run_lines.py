@@ -140,14 +140,25 @@ def test_every_source_carries_its_figures_and_its_limit(run_lines, clock, source
     for name in figures.SOURCE_FIGURES[source]:
         assert finish[name] == 0, name
     limits = {"tick": 1800, "cycle-current": 1200, "cycle-trailing": 1200,
-              "job-reprocess": 3600}
+              "job-reprocess": 3600, "job-row-store-fill": 3600, "job-replay": 21600}
     assert finish["limit_s"] == limits.get(source, 1800)
 
 
-def test_the_reprocess_limit_is_the_job_s_task_timeout():
+def test_each_job_s_limit_is_its_cloud_run_task_timeout():
+    """A job's run is judged against the time Cloud Run gives its task, so a long
+    replay (six hours) is not read as ``run-slow`` against the reprocess job's hour."""
     makefile = (BACKEND.parent / "docs/superpowers/rig/deploy/Makefile").read_text()
     recipe = makefile.split("\nreprocess-year:", 1)[1].split("\n\n", 1)[0]
-    assert f"--task-timeout {rl.REPROCESS_LIMIT_S}" in recipe
+    assert f"--task-timeout {rl.JOB_LIMIT_S['job-reprocess']}" in recipe
+    fill = makefile.split("\nrow-store-fill:", 1)[1].split("\n\n", 1)[0]
+    assert f"$(ROW_STORE_FILL_ARGS),{rl.JOB_LIMIT_S['job-row-store-fill']})" in fill
+    replay = makefile.split("\nreplay-match-day:", 1)[1].split("\n\n", 1)[0]
+    assert f"$(REPLAY_ARGS),{rl.JOB_LIMIT_S['job-replay']})" in replay
+    without_deadline = {
+        s.name for s in failures.SOURCES.values()
+        if s.deadline_s is None and s.late.get("rule") != "change-seen" and s.name in RUN_SOURCES
+    }
+    assert set(rl.JOB_LIMIT_S) == without_deadline
 
 
 def test_a_reprocess_job_s_events_and_matches_are_its_season_s_not_the_chained_re_render_s(
@@ -996,3 +1007,13 @@ def test_the_message_names_the_work_of_each_source():
     )
     assert re.fullmatch(r"\d+ icon files and \d+ sheets written", rl.summary("job-icon-update", {}, None))
     assert rl.phrase("snapshot-unreadable", "2027") == "could not read the 2027 snapshot"
+
+
+def test_every_failure_kind_has_its_phrase():
+    # A run that records a kind with no phrase would lose its finish line.
+    for kind in failures.KINDS_FAILURE:
+        assert rl.phrase(kind, "row_store/matches/2026"), kind
+    assert rl.phrase("row-store-failed", "row_store/matches/2026") == (
+        "the row store did not take row_store/matches/2026"
+    )
+    assert rl.phrase("row-store-differs", "row_store/teams") == "the row store differs for row_store/teams"

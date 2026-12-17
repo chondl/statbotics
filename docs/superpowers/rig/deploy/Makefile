@@ -78,6 +78,7 @@ API_CPU      ?= 2
 R2_ACCOUNT_ID ?= $(POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)
 R2_BUCKET    ?= statbotics-site
 R2_KEY_ID_SECRET ?= r2-access-key-id
+ROW_STORE_TOKEN_SECRET ?= row-store-token
 R2_SECRET_SECRET ?= r2-secret-access-key
 RIG_DIR      := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 DEPLOY_SH    := $(RIG_DIR)/deploy.sh
@@ -138,9 +139,9 @@ check-deploy-src:
 	  echo "Deploys build only from a clean cph-staging checkout (production == branch history, always)."; \
 	  exit 1; \
 	fi; \
-	dirty=$$(git -C $(DEPLOY_DIR) status --porcelain -- backend frontend); \
+	dirty=$$(git -C $(DEPLOY_DIR) status --porcelain -- backend frontend api-worker); \
 	if [ -n "$$dirty" ]; then \
-	  echo "ERROR: uncommitted backend/ or frontend/ changes in $(DEPLOY_DIR) — land them via a PR to cph-staging before shipping:"; \
+	  echo "ERROR: uncommitted backend/, frontend/ or api-worker/ changes in $(DEPLOY_DIR) — land them via a PR to cph-staging before shipping:"; \
 	  echo "$$dirty"; \
 	  exit 1; \
 	fi
@@ -186,11 +187,15 @@ EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interact
   SENTRY_DSN=$(SENTRY_DSN_PAGES) SENTRY_REPORT_SHARE=$(SENTRY_REPORT_SHARE) \
   NODE_OPTIONS=--max_old_space_size=3072 yarn export
 # The roll sets exactly the names `python3 -m src.settings --list roll` prints
-# (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings and the run
-# lines' progress ceiling, from ship.env) and keeps every other setting the service holds.
-ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY)
+# (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings, the run
+# lines' progress ceiling and the row store's batch and pause, from ship.env) and keeps
+# every other setting the service holds.
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),ROW_STORE_SEND=$(ROW_STORE_SEND),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
+# The secrets the roll attaches (`--list roll-secrets`; a test compares them):
+# the row store's token, from Google's secret store.
+ROLL_SECRETS = ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
 ROLL_CMD = $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
-  --update-env-vars "$(ROLL_ENV)"
+  --update-env-vars "$(ROLL_ENV)" --update-secrets "$(ROLL_SECRETS)"
 ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
 ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
 # The two-step upload (DEPLOY.md §10): step one's version serves the live build's pages
@@ -215,6 +220,24 @@ CHECK_PREPARED_CMD = python3 -u $(RIG_DIR)/check_prepared.py --data-url https://
 SENTRY_RUN = $(SENTRY_REPORT) run --dsn "$(SENTRY_DSN_SERVER)" --release $(RELEASE)
 SHIP_LOG_DIR ?= $(RIG_DIR)/ship-logs
 
+# The API Worker (api-worker/, DEPLOY.md §6): its packages installed from its lockfile,
+# then `wrangler deploy` with the wrangler its lockfile pins, the release, the server
+# project's reporting address and the two probe switches as --var. Every wrangler call
+# on the primary account sets the unprefixed names from the primary account's on its
+# own command: in this repository the unprefixed names are the legacy account's.
+API_WORKER_DIR = $(DEPLOY_DIR)/api-worker
+API_WORKER_WRANGLER = yarn --cwd $(API_WORKER_DIR) -s wrangler
+PRIMARY_CF = CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
+  CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
+API_WORKER_DEPS_CMD = yarn --cwd $(API_WORKER_DIR) install --frozen-lockfile --non-interactive \
+  --cache-folder $(SHIP_YARN_CACHE)
+DEPLOY_API_WORKER_CMD = $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --var RELEASE_COMMIT:$(RELEASE) \
+  --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var PUBLISH_PROBE:$(PUBLISH_PROBE) --var IDLE_PROBE:$(IDLE_PROBE)
+# The test address answers /v3/ with the release's header, and the primary API address's
+# route still names API_ADDRESSES_SERVED_BY (phases 1 and 2: the server answers every client).
+API_WORKER_CHECK_CMD = python3 -u $(RIG_DIR)/api_worker_check.py --address https://$(TEST_ADDRESS) \
+  --commit $(RELEASE) --served-by $(API_ADDRESSES_SERVED_BY) --api-host $(API_DOMAIN) --api $(CF_API)
+
 .PHONY: build-api
 build-api: require-ship check-deploy-src ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Build the backend image
 	$(BUILD_API_CMD)
@@ -238,14 +261,17 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # service holds every setting it must; read-only), archive-check (each build
 # archive's builds.json reads; an archive without its list stops the ship
 # before anything is built or written), build-api, export-site,
-# upload-tool (fetches wrangler), roll, then the two-step upload: upload-files
+# upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
+# Worker at its test address), roll, then the two-step upload: upload-files
 # (step one: the live build's pages with every build's files), files-check (the
 # new build's files asked at the site until served, bounded) and upload-pages
 # (step two: the new pages, then `shipped`). Both halves are built before
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
-# Second part, each run even when an earlier one failed: ship-check (with the
-# commit), check-prepared, failure-check (with the ship's start as `since`).
+# Second part, each run even when an earlier one failed: api-worker-check (the
+# test address serves the commit; the primary API address still names the proxy),
+# ship-check (with the commit), check-prepared, failure-check (with the ship's
+# start as `since`).
 # The last line is `ship: ok` or `ship: failed (<names>)`; the exit status is
 # non-zero exactly when it is `failed`.
 #
@@ -271,6 +297,8 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
+	  first api-worker-deps $(API_WORKER_DEPS_CMD); \
+	  first deploy-api-worker bash -c '$(DEPLOY_API_WORKER_CMD)'; \
 	  first roll $(ROLL_CMD); \
 	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
 	  first files-check $(FILES_CHECK_CMD); \
@@ -280,6 +308,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  echo "ship: live in $$live s"; \
 	  [ $$live -le 300 ] || echo "ship: finding: over 5 minutes to live"; \
 	  step failure-init $(FAILURE_CHECK) --init $(PRIVATE_ARGS); \
+	  step api-worker-check $(API_WORKER_CHECK_CMD); \
 	  step ship-check $(SHIP_CHECK_CMD) --commit $(RELEASE); \
 	  step check-prepared $(CHECK_PREPARED_CMD); \
 	  step failure-check $(FAILURE_CHECK) --url $(API_URL) --since $$start_iso; \
@@ -359,8 +388,8 @@ REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year(
 # (a test compares them), plain values in JOB_ENV and secrets in JOB_SECRETS.
 # A job of `:latest` also gets RELEASE_COMMIT=$(RELEASE), the release
 # `sentry.init` stamps on its events (the reprocess job and `sentry-test`).
-JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)
-JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest
+JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)|ROW_STORE_SEND=$(ROW_STORE_SEND)
+JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest,ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
 REQUIRE_JOB_SETTINGS = test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
   test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }
 
@@ -461,6 +490,100 @@ fill-events-order: require-YEAR ## Write past seasons' Events order files from t
 	  --command python --args "^@@@^-c@@@$(FILL_EVENTS_ORDER_DRIVER)" \
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout 3600 --max-retries 0; \
 	$(GC) run jobs execute $(FILL_EVENTS_ORDER_JOB_NAME) --region $(REGION) --wait
+
+# ------------------------------- THE ROW STORE --------------------------------
+# The row store behind the API Worker (DEPLOY.md §3, "The row store"; §6).
+#
+# row-store-fill: the fill as a Cloud Run job (src.row_store.fill): every season the
+# pipeline's index names (or YEAR) sent to the row store STORE (default main) by
+# asking it what it holds, then checked; one line per table and season ending
+# `equal=yes|no`. CHECK_ONLY=1 sends nothing and prints the same lines from the check.
+# The scheduled jobs are paused for its length, with a pause window, as reprocess-year
+# pauses them, so no publish of the service meets the fill's; the trap resumes them
+# and deletes the window on every exit, failure included.
+#
+# replay-match-day: the replay of one match day into the replay row store as a Cloud
+# Run job (src.row_store.replay), with the batch and pause of ship.env unless
+# BATCH_ROWS or PAUSE_S is given; DAY=list prints the season's match days (SEASON
+# required then). It writes only the replay row store, so nothing is paused.
+#
+# Both jobs are made afresh from :latest with every setting a job must hold
+# (JOB_ENV, JOB_SECRETS) and the release, as reprocess-year's.
+ROW_STORE_FILL_JOB ?= statbotics-row-store-fill
+REPLAY_JOB ?= statbotics-replay
+FILL_STORE = $(or $(STORE),main)
+ROW_STORE_FILL_ARGS = ^@@@^-m@@@src.row_store.fill@@@--store@@@$(FILL_STORE)$(if $(YEAR),@@@--year@@@$(YEAR))$(if $(filter 1,$(CHECK_ONLY)),@@@--check-only)
+ROW_STORE_JOB_ENV = $(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)|ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS)|ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
+REPLAY_SEASON = $(or $(SEASON),$(if $(filter list,$(DAY)),,$(firstword $(subst -, ,$(DAY)))))
+REPLAY_ARGS = ^@@@^-m@@@src.row_store.replay@@@--season@@@$(REPLAY_SEASON)$(if $(filter list,$(DAY)),@@@--list-days,@@@--day@@@$(DAY)@@@--batch-rows@@@$(or $(BATCH_ROWS),$(ROW_STORE_BATCH_ROWS))@@@--pause-s@@@$(or $(PAUSE_S),$(ROW_STORE_PAUSE_S)))
+# make_row_store_job NAME ARGS TIMEOUT_S: the job made afresh and run, waiting for its end.
+make_row_store_job = if $(GC) run jobs describe $(1) --region $(REGION) >/dev/null 2>&1; then \
+	  $(GC) run jobs delete $(1) --region $(REGION) --quiet; \
+	fi; \
+	$(GC) run jobs create $(1) --image $(IMAGE_API) --region $(REGION) \
+	  --set-env-vars "^|^$(ROW_STORE_JOB_ENV)" --set-secrets "$(JOB_SECRETS)" \
+	  --command python --args "$(2)" \
+	  --cpu 2 --memory $(API_MEMORY) --task-timeout $(3) --max-retries 0; \
+	$(GC) run jobs execute $(1) --region $(REGION) --wait
+
+.PHONY: row-store-fill replay-match-day row-store-timing idle-probes
+row-store-fill: ## Bring the row store to the pipeline tables, season by season, then check it (scheduled jobs paused meanwhile). Usage: make row-store-fill [YEAR=2019] [STORE=main] [CHECK_ONLY=1]
+	@set -e; \
+	$(REQUIRE_JOB_SETTINGS); \
+	trap 'rc=$$?; rfail=0; $(RESUME_ALL); [ $$rfail = 0 ] || rc=1; exit $$rc' EXIT; \
+	$(FAILURE_CHECK) --pause 1 --by row-store-fill $(PRIVATE_ARGS); \
+	for j in $(SCHED_JOBS); do $(GC) scheduler jobs pause $$j --location $(REGION); done; \
+	echo "Filling the row store $(FILL_STORE) as a Cloud Run job..."; \
+	$(call make_row_store_job,$(ROW_STORE_FILL_JOB),$(ROW_STORE_FILL_ARGS),3600)
+
+replay-match-day: ## Replay one match day into the replay row store, one publish a minute of match time. Usage: make replay-match-day DAY=2026-03-07 [BATCH_ROWS=…] [PAUSE_S=…] | DAY=list SEASON=2026
+	@set -e; \
+	test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>, or DAY=list SEASON=<season>" >&2; exit 1; }; \
+	case "$(REPLAY_SEASON)" in [12][0-9][0-9][0-9]) ;; *) echo "ERROR: no season: give DAY=YYYY-MM-DD, or SEASON=<season> with DAY=list" >&2; exit 1;; esac; \
+	$(REQUIRE_JOB_SETTINGS); \
+	echo "Replaying $(DAY) of $(REPLAY_SEASON) as a Cloud Run job..."; \
+	$(call make_row_store_job,$(REPLAY_JOB),$(REPLAY_ARGS),21600)
+
+row-store-timing: ## The publish probe's figures of the last HOURS (default 24) for STORE (default main), and the verdict line from the lookup's 99th percentile
+	$(SENTRY_SETUP) row-store-timing --hours $(or $(HOURS),24) --store $(or $(STORE),main)
+
+idle-probes: ## The idle probe's lines of the last DAYS (default 3), one per probe with its gap
+	$(SENTRY_SETUP) idle-probes --days $(or $(DAYS),3)
+
+# The row store's token (interfaces 1 and 11): made once in Google's secret store and
+# granted to the compute account, copied into the API Worker's secret when the Worker
+# exists; ROTATE=1 adds a new value, after which `make ship` must follow at once.
+# The rig commands that need the token read it from Google's secret store into their
+# own process and send it in a header; it is never on a command line or in a file.
+ROW_STORE_TOKEN_PY = python3 $(RIG_DIR)/row_store_token.py
+API_WORKER_SENTRY_TEST_PY = python3 $(RIG_DIR)/api_worker_sentry_test.py
+EDGE_COPY_CHECK_PY = python3 $(RIG_DIR)/edge_copy_check.py
+CF_ZONE_NAME ?= popcornpenguins.com
+COMPARE_REQUESTS = $(or $(REQUESTS),$(MAIN_DIR)/backend/tests/data/api_fixture/requests_real.txt $(MAIN_DIR)/backend/tests/data/api_fixture/requests_edge.txt)
+
+.PHONY: row-store-token api-worker-sentry-test edge-copy-check compare-live
+row-store-token: ## Make the row store's token once at Google (granted to the compute account) and copy it into the API Worker when it exists. ROTATE=1 adds a new value; `make ship` must follow
+	@set -e; \
+	$(API_WORKER_DEPS_CMD) >/dev/null; \
+	$(ROW_STORE_TOKEN_PY) --project $(PROJECT_ID) --secret $(ROW_STORE_TOKEN_SECRET) --worker $(API_WORKER) \
+	  --wrangler "$(API_WORKER_WRANGLER)" --api $(CF_API) $(if $(filter 1,$(ROTATE)),--rotate)
+
+api-worker-sentry-test: ## One test log line and one test error from the API Worker at the test address; the line read back from Sentry
+	@set -e; \
+	$(API_WORKER_SENTRY_TEST_PY) --address https://$(TEST_ADDRESS) --project $(PROJECT_ID) --secret $(ROW_STORE_TOKEN_SECRET); \
+	$(SENTRY_SETUP) logs-arrived --mark sentry-test --expect 1
+
+edge-copy-check: ## Show on a test file in the site bucket that an edge copy lasts until purged, and time the purge (needs the deploy token's purge permission)
+	$(EDGE_COPY_CHECK_PY) --data-url https://$(DATA_DOMAIN) --bucket $(R2_BUCKET) --zone $(CF_ZONE_NAME) --api $(CF_API)
+
+compare-live: ## Send both request sets to the server's own address and the test address and compare the answers. Usage: make compare-live [REQUESTS="<absolute paths>"] [HEADERS=1]
+	@set -e; \
+	url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
+	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
+	$(API_WORKER_DEPS_CMD) >/dev/null; \
+	cd $(API_WORKER_DIR); \
+	node --import tsx scripts/compare-live.ts --a $$url --b https://$(TEST_ADDRESS) \
+	  --requests $(COMPARE_REQUESTS) $(if $(filter 1,$(HEADERS)),--headers)
 
 # --------------------------------- SCHEDULER ---------------------------------
 # The five Cloud Scheduler jobs are the sources table's (sources.json): name,
@@ -776,19 +899,22 @@ sentry-test: ## Send one test error and one test log line from the server (a one
 
 # ---------------------------------- TESTS ------------------------------------
 # Every suite of the checkout this Makefile is in, each printing its total time.
-# `make test` runs all four (the page suite builds a test export, so it is the
+# `make test` runs all five (the page suite builds a test export, so it is the
 # slowest) and fails if any failed. Set UV_CACHE_DIR in the environment for a
-# private uv cache.
+# private uv cache, YARN_CACHE_FOLDER for yarn's. The API Worker's suite installs
+# its packages from the lockfile first (a no-op when they match) and runs in
+# Cloudflare's local runtime, reaching nothing outside the machine.
 TEST_BACKEND  = cd $(MAIN_DIR)/backend && uv run --no-project --python 3.11 --with-requirements requirements.txt --with pytest --with httpx==0.24.1 python -m pytest tests/ -q
 TEST_FRONTEND = cd $(MAIN_DIR)/frontend && node --test --test-reporter=dot tests/*.mjs && yarn -s tsc --noEmit && NEXT_TELEMETRY_DISABLED=1 yarn -s lint
 TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/deploy -p "test_*.py" \
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/smoke -p "test_*.py" \
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/verify -p "test_*.py"
 TEST_PAGES    = cd $(MAIN_DIR)/frontend && yarn -s test:pages
+TEST_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive && yarn -s vitest run
 # $(call timed,name,command): run the command in a subshell, print its time, keep its status.
 timed = _s=$$(date +%s); ( $(2) ); _rc=$$?; echo "$(1): $$(( $$(date +%s) - _s )) s$$( [ $$_rc = 0 ] || echo ' (FAILED)' )"; [ $$_rc = 0 ]
 
-.PHONY: test test-backend test-frontend test-deploy test-pages
+.PHONY: test test-backend test-frontend test-deploy test-pages test-api-worker
 test-backend: ## Backend suite (pytest)
 	@$(call timed,test-backend,$(TEST_BACKEND))
 
@@ -801,11 +927,15 @@ test-deploy: ## Deploy tooling suite (the rig's scripts and these make targets, 
 test-pages: ## Contained browser suite of the site's pages (builds a test export)
 	@$(call timed,test-pages,$(TEST_PAGES))
 
-test: ## All four suites; prints each one's time and the total
+test-api-worker: ## The API Worker's suite (vitest in Cloudflare's local runtime)
+	@$(call timed,test-api-worker,$(TEST_API_WORKER))
+
+test: ## All five suites; prints each one's time and the total
 	@t0=$$(date +%s); fail=0; \
 	$(call timed,test-backend,$(TEST_BACKEND)) || fail=1; \
 	$(call timed,test-frontend,$(TEST_FRONTEND)) || fail=1; \
 	$(call timed,test-deploy,$(TEST_DEPLOY)) || fail=1; \
+	$(call timed,test-api-worker,$(TEST_API_WORKER)) || fail=1; \
 	$(call timed,test-pages,$(TEST_PAGES)) || fail=1; \
 	echo "test: $$(( $$(date +%s) - t0 )) s in all$$( [ $$fail = 0 ] || echo ', FAILED' )"; exit $$fail
 

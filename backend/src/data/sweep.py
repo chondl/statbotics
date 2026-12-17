@@ -47,6 +47,10 @@ from src.tba.utils import dump_cache
 
 SWEEP_START_YEAR = 2002
 SKIP_YEARS = {2021}  # season cancelled; reset_all_years skips it too (§4)
+# Failures a reprocess records after its season's files and snapshot are
+# published: the season stays failing, but reprocessing it again changes nothing,
+# so its etags are recorded.
+AFTER_THE_PUBLISH = ("health-check-failed", "row-store-failed", "row-store-differs")
 
 
 def normalize_cursor(year: Optional[int]) -> int:
@@ -191,7 +195,9 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
             # health check failure is the exception: it is recorded after the
             # publish (invariants.run_invariants), so the reprocess did its
             # work and its etags are recorded; the season stays failing, and
-            # reprocessing it again at every visit would change nothing.
+            # reprocessing it again at every visit would change nothing. The
+            # row store's failures are in the same position (the publish step
+            # runs after the season's files and snapshot are written).
             counts_before = {k: e["count"] for k, e in run.failures.items()}
             try:
                 data_main.reprocess_year(year)
@@ -200,7 +206,7 @@ def _revalidate_tba_held(year: int, run: Any) -> Dict[str, Any]:
             work_failed = any(
                 e["count"] > counts_before.get(k, 0)
                 for k, e in run.failures.items()
-                if k[0] != "health-check-failed"
+                if k[0] not in AFTER_THE_PUBLISH
             )
             if work_failed:
                 errors.append(f"reprocess:{year}")

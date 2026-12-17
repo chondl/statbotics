@@ -1,0 +1,877 @@
+# The mirror's server on Cloudflare: interfaces between units
+
+Every name, address, shape and command that crosses between the units of
+[the build plan](2026-12-17-server-on-cloudflare-plan.md). A unit builds against this page
+without seeing another unit's code. Where this page and the plan disagree, this page wins.
+Where this page and [the design](../specs/2026-12-16-server-on-cloudflare-design.md) differ,
+the plan's section "Decisions this plan adds" says why. Phases 1 and 2 are fixed here in
+full; what phases 3 to 6 need is named in section 13 and fixed when their turn comes.
+
+Terms are the design's ([Terms](../specs/2026-12-16-server-on-cloudflare-design.md#terms)).
+This page adds:
+
+- **The test address**: `api-test-statbotics.popcornpenguins.com`, the only address at
+  which the API Worker answers in phases 1 and 2.
+- **The replay row store**: the second row store the design makes for the replayed match
+  days; the Durable Object named `replay` of the same class as the row store, which is the
+  object named `main`.
+- **A store name**: `main` or `replay`.
+- **A row**: one entry of a row store table: its key, order key, columns, row hash and
+  stored answer (section 3).
+- **The last-sent record**: the pipeline's own record of what it last sent to the row store,
+  one object per table and season (section 6.4).
+- **The fill**: the job that brings the row store to the pipeline tables, season by season,
+  by asking the row store what it holds (section 6.5).
+- **The publish probe**: the timed reads the API Worker makes against a row store at each
+  batch of a publish (section 7.6).
+- **The idle probe**: the timed read the API Worker makes on a fixed hourly schedule after
+  known idle gaps (section 7.7).
+- **The API fixture**: a small slice of the real pipeline tables, checked in, over which
+  both the server and the API Worker answer in the suite (section 9).
+- **The real-request set** and **the edge-case set**: the two request lists of the answer
+  comparison (section 9).
+- **Equal under ties**: the rule by which two answers to one request count as the same
+  (section 9.4).
+- **Step 0**: the coordinator's commit that writes this page's shapes into the code before
+  any unit starts (section 15).
+
+## 1. Names
+
+| Thing | Name |
+|---|---|
+| The API Worker | Cloudflare Worker `statbotics-api-worker`, primary account |
+| Its address in phases 1 and 2 | the test address, a custom domain of the Worker (`custom_domain = true`) |
+| The row store's class | Durable Object class `RowStore` (SQLite-backed), binding `ROW_STORE` |
+| The row store | object named `main` |
+| The replay row store | object named `replay` |
+| Location of both | created with `locationHint: "enam"` on every `get` (an object never moves once created; the hint matters only at its first request) |
+| The per-client queue's class (phase 2) | Durable Object class `ClientQueue`, binding `CLIENT_QUEUE`, one object per client, named by the client id (section 8.4) |
+| The private bucket (phase 3, failure check) | R2 binding `PRIVATE_BUCKET` on bucket `statbotics-private` |
+| Secret shared by the pipeline and the API Worker | `ROW_STORE_TOKEN`: a Worker secret; at Google, Secret Manager secret `row-store-token`, readable by the compute service account (granted when the secret is made), set on the service and the jobs as the environment variable `ROW_STORE_TOKEN`. It is in no operator's environment: a rig command that needs it reads Google's latest version into its own process (section 11) |
+| Secret shared by the two proxy Workers and the API Worker (phase 2) | `COPY_TOKEN`: a Worker secret on `statbotics-api-worker` and on `statbotics-proxy` in each account |
+| The Worker's plain settings (`[vars]`, set by `make ship` with `--var`) | `RELEASE_COMMIT` (40 hex), `SENTRY_DSN` (the server project's, `SENTRY_DSN_SERVER` of `ship.env`), `PUBLISH_PROBE` (`1` or `0`), `IDLE_PROBE` (`1` or `0`), `LIMITS_ACT` (`0` or `1`, phase 2), `SERVER_ORIGIN` (the server's own `run.app` address, phase 2) |
+| The pipeline's settings (`backend/src/settings.py`, written at step 0) | `ROW_STORE_URL` (`https://api-test-statbotics.popcornpenguins.com`), `ROW_STORE_SEND` (`1` or `0`), `ROW_STORE_TOKEN`: required in production, in `REQUIRED_SERVICE` and `REQUIRED_JOB`. `ROW_STORE_URL` and `ROW_STORE_SEND` are in `SET_BY_ROLL` (the roll's `--update-env-vars`); `ROW_STORE_TOKEN` is in a new list `SET_BY_ROLL_SECRETS` (the roll's `--update-secrets`, `ROW_STORE_TOKEN=row-store-token:latest`). `--list service` leaves out both lists; `--list roll-secrets` prints the second. `switch("ROW_STORE_SEND")` answers `True` for `"1"`, `False` for `"0"`, and raises `BadSetting` naming it for any other value, so `--check server` refuses a mistyped value. `ROW_STORE_SEND` exists in phases 1 and 2 only: phase 3's first ship removes it and the step always sends. Tunables: `ROW_STORE_BATCH_ROWS` default `"500"`, `ROW_STORE_PAUSE_S` default `"0.05"`, `ROW_STORE_RETRY_S` default `"1"`, `ROW_STORE_TIMEOUT_S` default `"10"`, `ROW_STORE_SEND_BUDGET_S` default `"15"` (section 6.3). `LOCAL_DEFAULTS`: `ROW_STORE_URL="http://localhost:8787"`, `ROW_STORE_SEND="0"`, `ROW_STORE_TOKEN=""` |
+| `ship.env` lines added | `ROW_STORE_URL=https://api-test-statbotics.popcornpenguins.com`, `ROW_STORE_SEND=0` (first ship; `1` from the second, section 11), `ROW_STORE_BATCH_ROWS=500`, `ROW_STORE_PAUSE_S=0.05`, `TEST_ADDRESS=api-test-statbotics.popcornpenguins.com`, `API_WORKER=statbotics-api-worker`, `PUBLISH_PROBE=1`, `IDLE_PROBE=1`, `API_ADDRESSES_SERVED_BY=statbotics-proxy`; phase 2 adds `COPY_REQUESTS=1`, `LIMITS_ACT=0` |
+| Failure kinds added (`KINDS_FAILURE`) | `row-store-failed` (a send or commit the row store refused or did not answer, after its retries), `row-store-differs` (the check after a publish found a table's count or checksum different) |
+| Note kind added (`KINDS_NOTE`) | `row-store-behind` (a send stopped at `ROW_STORE_SEND_BUDGET_S` with rows still to send; the next publish sends them) |
+| Their subjects | `row_store/{table}/{year}`, and `row_store/teams` for the teams table (both match `SUBJECT_PATTERNS`' third pattern as it stands) |
+| Sources added (`sources.json`) | `job-row-store-fill` and `job-replay`, each `{"job": null, "late": {"rule": "never"}, "visible": {"counted": false}}` |
+| Run figures added (`FIGURES`) | counts `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`, `row_store_batches`, `row_store_retries` (calls answered only on a later try), `row_store_checked`, `row_store_differs`; gauge `row_store_send_s`; all in `SOURCE_FIGURES` of `cycle-current`, `cycle-trailing`, `job-team-refresh`, `job-reprocess`, `job-row-store-fill`, `job-replay` |
+
+## 2. Directory layout
+
+```
+api-worker/                       the API Worker (TypeScript), its own yarn package
+  package.json yarn.lock tsconfig.json vitest.config.ts wrangler.toml
+  src/index.ts                    entry: fetch and scheduled handlers, routing        (W1)
+  src/routes.ts                   the route table and parameter specs                 (W1)
+  src/params.ts                   FastAPI-compatible parsing and 4xx bodies           (W1)
+  src/queries.ts                  the 12 query shapes                                 (W1)
+  src/row_store.ts                class RowStore                                      (W1)
+  src/publish.ts                  the publish protocol's Worker side, the publish probe (W1)
+  src/cache.ts                    the cache and the publish number                    (W1)
+  src/schema.ts                   reads schema.json, emits DDL                        (step 0, then W1)
+  src/types.ts                    the shapes the modules share                         (step 0, then the coordinator)
+  src/site/                       the two page exceptions' answers                    (W2)
+  src/lines/                      log lines to Sentry                                 (W3)
+  src/compare/                    equal under ties                                    (C1)
+  src/limits/                     ClientQueue and the limits (phase 2)                (Q3)
+  src/copy/                       the copy comparison (phase 2)                       (Q2)
+  scripts/compare-live.ts         the live answer comparison                          (C1)
+  test/                           vitest suites, one folder per owner (test/w1, test/w2, …)
+  test/calibration.json           values seen on the real runtime                     (coordinator)
+backend/src/row_store/            the publish step (Python)
+  schema.py, schema.json          the row store's tables                              (step 0)
+  answer.py rows.py client.py send.py record.py fill.py   (skeleton at step 0, then P1)
+  boards.py                       the page exceptions' columns                        (W2)
+  replay.py                       the replay of match days                            (P2)
+backend/tests/data/api_fixture/   the API fixture (section 9)
+backend/tests/data/row_store_protocol.json   the protocol's contract vectors          (step 0)
+backend/tests/fake_row_store.py   the row store's fake for the Python suite           (step 0)
+docs/superpowers/rig/deploy/proxy/primary.js, legacy.js   the proxy Workers (phase 2) (Q1)
+```
+
+The fallback guards' scope gains `api-worker/src/**` (section 12.3).
+
+## 3. The row store's schema
+
+`backend/src/row_store/schema.json`, written by `schema.py` from the ORM classes
+(`src/db_duckdb/schema.py`'s `columns`) and checked in; both sides read it.
+
+```json
+{"schema": 1,
+ "tables": {
+   "team_years": {"tablename": "team_years", "seasonal": true,
+                  "columns": [["team", "int"], ["year", "int"], ["epa", "float"], …],
+                  "indexes": [["team", "ord"], ["year", "ord"], ["ord"]]},
+   …},
+ "extra": {"matches": [["order_key", "str"], ["nb_high_score", "float"], …, ["board_rows", "json"]]}}
+```
+
+- **Six tables**, named as the pipeline tables: `team_years`, `events`, `team_events`,
+  `matches`, `teams`, `year`. `tablename` is the ORM's `__tablename__`, used in the 400
+  body for an unknown metric.
+- **Every table** has, besides its columns: `rid INTEGER PRIMARY KEY`, `k TEXT NOT NULL
+  UNIQUE` (the model's `pk()`), `ord TEXT NOT NULL` (the order key, below), `h TEXT NOT
+  NULL` (the row hash, below), `body TEXT NOT NULL` (the stored answer, section 4).
+- **Columns**: every ORM column of the table, under its own name, as `INTEGER` (`int`,
+  `bool` as 0 or 1, never `true`), `REAL` (`float`) or `TEXT` (`str`, `enum` as its value,
+  `json` as `json.dumps` text). Exception: `year` has 117 columns; its table holds `year`
+  and one `TEXT` column `cols`, a JSON object of every other column by name.
+- **`teams` holds the newest season's teams only** (as built the API reads only the newest
+  season's teams file); it has no `year` column. `seasonal` is false for it.
+- **Order key** `ord`: for a seasonal table `f"{year:04d}\t{pk}"`, for `teams` `pk`. Its
+  ascending order is the server's order with no `metric` (seasons ascending, then the
+  model's `pk()` as text, as the Parquet files are sorted).
+- **Row hash** `h`: the first 16 hex characters of SHA-256 over the UTF-8 of
+  `ord + "\x1f" + C + "\x1f" + body`, where `C` is the row's columns (extra columns
+  included) as JSON with sorted keys, compact separators, `ensure_ascii=False`. Python
+  computes it; the row store stores it as given and never recomputes it.
+- **Indexes** (each on columns that never change for a row once inserted, so an update
+  writes one row):
+
+  | Table | Indexes besides `rid` and `UNIQUE(k)` |
+  |---|---|
+  | `team_years` | `(team, ord)`, `(year, ord)`, `(ord)` |
+  | `events` | `(year, ord)`, `(ord)` |
+  | `team_events` | `(team, ord)`, `(event, ord)`, `(year, ord)`, `(ord)` |
+  | `matches` | `(event, ord)`, `(year, ord)`, `(ord)` |
+  | `teams` | `(ord)` |
+  | `year` | `(ord)` |
+
+- **The matches table's extra columns** (W2, section 7.5): `order_key TEXT` (a key whose
+  ascending order is `match_order.placement`'s order over the season's completed matches),
+  nine `REAL` columns `nb_high_score`, `nb_combined_score`, `nb_losing_score`,
+  `nb_high_auto_score`, `nb_high_teleop_score`, `nb_high_endgame_score`, `nb_upsets`,
+  `nb_blowouts`, `nb_closest_playoff` (each a sort value: ascending order, then
+  `order_key`, is the board's order; `NULL` where the match is not on that board), and
+  `board_rows TEXT` (a JSON object: board name to the match's MatchRow on that board, for
+  the boards the season's record files offer). A `metric` cannot name an extra column.
+  The matches table then has 96 columns (80 of its own, 5 of every table, 11 extra),
+  inside the 100 a table may have.
+- **The table `meta`** (`name TEXT PRIMARY KEY, value TEXT` JSON): `in_force` (the publish
+  number in force, an integer, 0 before the first commit), `writing` (the open publish's
+  number or `null`), `curr_year`, `upcoming_seasons` (list), `breakdown_seasons` (list),
+  `probe_year`, `committed_at` (ISO UTC), and `pending` (the open publish's values of the
+  last four, applied at its commit).
+
+## 4. The stored answer
+
+`body` is exactly the bytes the server's route answers for that row alone: the model built
+from the row as the Parquet file holds it (`from_row(model, columns, to_row(obj))`), its
+`to_dict()`, serialised as FastAPI's `JSONResponse` of the server's version serialises a
+route's answer (compact separators, `ensure_ascii=False`). One function makes it:
+`backend/src/row_store/answer.py`:
+
+```python
+def answer_json(model: Model) -> str   # the route's bytes for this one row, as text
+```
+
+A list answer is `"[" + ",".join(bodies) + "]"`; a one-row answer is the body. The API
+Worker builds no answer from columns.
+
+## 5. The publish protocol
+
+Between the pipeline (`client.py`) and the API Worker, which hands each call to the named
+row store. Base: `{ROW_STORE_URL}/_row-store/{store}`.
+
+- **Authentication**: every call carries `Authorization: Bearer <ROW_STORE_TOKEN>`. A
+  missing or wrong token (compared in constant time) is `401 {"detail":"Not
+  authenticated"}`, nothing read or written. An unknown store name is `404
+  {"detail":"Not Found"}`. Nothing of the header is logged.
+- **Bodies** are JSON, `content-type: application/json`; a body that does not parse, or
+  names a table, column or field this page does not, is `400 {"detail": "<what is
+  wrong>"}`, nothing written.
+
+| Call | Body | Answer |
+|---|---|---|
+| `POST /publish` | `{"schema": "<schema.json's version>", "source": "<source name>", "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2016, …], "probe_year": 2026}` | `200 {"publish": n, "in_force": m}`: `n` = the largest number ever opened + 1; `writing` = `n`; the four values go to `pending`. A publish left open by a failed one is replaced. |
+| `POST /publish/{n}/rows` | `{"table": "matches", "upserts": [{"k": "…", "ord": "…", "cols": {…}, "h": "…", "body": "…"}], "deletes": ["k", …]}`, at most `ROW_STORE_BATCH_ROWS` upserts and deletes together | `200 {"upserted": u, "deleted": d, "rows_written": w}` (`w` from the cursor's `rowsWritten`); the batch is one `transactionSync`. `409 {"detail":"publish n is not open"}` when `writing` is not `n`, nothing written. |
+| `POST /publish/{n}/commit` | `{}` | `200 {"publish": n}`: `in_force` = max(`in_force`, `n`), `pending` applied, `writing` = `null`, `committed_at` set. A second commit of `n` answers the same and changes nothing. `409` when `n` was never opened. |
+| `GET /check?table=T&year=Y` (no `year` for `teams`) | | `200 {"table": T, "year": Y, "count": c, "checksum": "<64 hex>"}`: `checksum` = SHA-256 hex of the concatenation of `k + "\t" + h + "\n"` over the table-season's rows in ascending `k` (byte order) |
+| `GET /keys?table=T&year=Y` | | `200 {"keys": [["k", "h"], …]}` in ascending `k` |
+| `GET /meta` | | `200` the seven values of section 3's `meta` before `pending` (`in_force`, `writing`, `curr_year`, `upcoming_seasons`, `breakdown_seasons`, `probe_year`, `committed_at`) as one JSON object |
+
+- **The column version**: `schema.json`'s `version`, the first 12 hex of SHA-256 over every
+  table's stored and extra columns (`schema.columns_version`). A `POST /publish` whose
+  `schema` is not the row store's is `409 {"detail":"schema <given> is not the row store's
+  <its own>"}`, nothing opened. At its start and at each opening the row store adds to its
+  tables every stored column they lack (empty until the next publish or fill writes it); a
+  column the schema does not hold, or one of another type, cannot be applied that way, and
+  every opening is then `409` naming it.
+- **Idempotence**: an upsert sets the row whole (`INSERT … ON CONFLICT(k) DO UPDATE`); a
+  delete of an absent key is no error. A batch sent twice leaves the same rows.
+- **Pacing**: the pipeline sends one batch at a time and waits `ROW_STORE_PAUSE_S` after
+  each answer before the next; batches of one publish go table by table in the order
+  `year`, `events`, `team_years`, `team_events`, `matches`, `teams`.
+- **Retries**: a call answered 5xx, or not answered within `ROW_STORE_TIMEOUT_S`, is tried
+  again after each wait of `ROW_STORE_RETRY_S` and raises after the last (the bounded
+  retry the Python guard does not flag); each call answered only on a later try counts
+  `row_store_retries`. 401, 400, 404 and 409 are never retried.
+- **The budget**: one publish's calls, waits and pauses together take at most
+  `ROW_STORE_SEND_BUDGET_S` (15 s) inside the server; each call's time-out is the smaller
+  of `ROW_STORE_TIMEOUT_S` and what is left of the budget, and no call starts once it is
+  spent. Why 15 s: the largest publish the design foresees (week 1, about 20,000 rows) is
+  about 5 s of paced writes, so a healthy send stays well inside it, and a dead or slow
+  row store holds the server's process for no longer than a third of a slow partial run
+  (51 s) once per publish. The fill and the replay are jobs outside the server and run
+  with no budget.
+- **The publish number advances only at commit**; the API Worker reads `in_force` for its
+  cache key (section 7.3).
+- **Contract vectors**: `backend/tests/data/row_store_protocol.json`, a list of
+  `{"name", "steps": [{"call": "POST /publish/1/rows", "body": {…}, "status": 200,
+  "answer": {…}}]}` (the `rows_written` figures left out of the comparison). The TypeScript
+  suite replays them against `RowStore` in the local runtime; the Python suite replays them
+  against `fake_row_store.py`. Both must pass the same vectors.
+
+## 6. The pipeline's side (Python, `backend/src/row_store/`)
+
+### 6.1 Rows
+
+```python
+@dataclass(frozen=True)
+class Row:
+    k: str; ord: str; cols: Dict[str, Any]; h: str; body: str
+
+Tables = Dict[str, Dict[str, Row]]          # table name -> k -> Row
+
+def build_rows(year: int, objs: objs_type, teams: Optional[List[Team]]) -> Tables
+    # the season's five seasonal tables from the run's objects, base columns only;
+    # "teams" only when teams is given (the newest season's)
+def rows_from_tables(year: int) -> Tables   # the same, from the pipeline tables (Parquet)
+def with_boards(year: int, objs: objs_type, tables: Tables) -> Tables
+    # the matches rows given W2's extra columns (boards.season_board_columns), hashes remade
+def row_hash(ord: str, cols: Dict[str, Any], body: str) -> str
+```
+
+`with_boards` is the one place P1's code calls W2's `boards.season_board_columns(year, objs)
+-> Dict[str, Dict[str, Any]]` (match key to its extra columns); every caller of
+`build_rows` or `rows_from_tables` that sends rows passes them through it. P1's tests
+stand in for `season_board_columns` at that seam; W2's tests hold the real one.
+`build_rows` over a run's objects and `rows_from_tables` over the Parquet the same run wrote
+give equal rows.
+
+### 6.2 The client
+
+```python
+class RowStoreRefused(Exception): ...        # 4xx or retries spent; str names the call, never the token
+class RowStoreClient:
+    def __init__(self, url: str, token: str, store: str = "main"): ...
+    def begin(self, source: str, meta: Dict[str, Any]) -> int
+    def rows(self, n: int, table: str, upserts: List[Row], deletes: List[str]) -> Dict[str, int]
+    def commit(self, n: int) -> None
+    def check(self, table: str, year: Optional[int]) -> Tuple[int, str]
+    def keys(self, table: str, year: Optional[int]) -> Dict[str, str]
+```
+
+### 6.3 Sending and checking
+
+```python
+@dataclass
+class SendResult:
+    tables: Dict[str, Dict[str, int]]   # per table {"upserts", "deletes", "rows_written", "batches"}
+    acknowledged: Dict[str, Dict[str, Optional[str]]]  # per table, k -> h sent (None: deleted)
+    complete: bool                      # every changed row sent and the publish committed
+
+def send_season(year: int, tables: Tables, *, previous: Callable[[str, Optional[int]], Dict[str, str]],
+                client: RowStoreClient, source: str, budget_s: Optional[float]) -> SendResult
+    # one publish: for each table, upserts = rows whose h differs from previous(table, year)
+    # or is absent there; deletes = previous keys absent now; batches paced; then commit.
+    # When the budget is spent it sends no more batches, commits what was sent and
+    # returns complete=False. A refusal raises RowStoreRefused after the acknowledged
+    # batches are in the result's `acknowledged` (attached to the exception).
+def check_season(year: int, tables: Tables, client: RowStoreClient) -> List[str]
+    # the tables whose count or checksum differ, each recorded row-store-differs
+def publish_rows(year: int, objs: objs_type, teams: Optional[List[Team]]) -> None
+    # the step the pipeline calls; nothing when switch("ROW_STORE_SEND") is False
+```
+
+**In phases 1 and 2 `publish_rows` runs after the snapshot**, at five places in
+`backend/src/data/main.py`: the partial current-season cycle, `publish_curr_year`, the
+trailing publish, a past season's recompute (after its record and Events order files, where
+no snapshot is written), and `refresh_teams` (the teams table alone, after its snapshot
+write). Every prepared file, the pipeline tables and the snapshot are written before it,
+so nothing the row store does can make a run happen again or change what the run
+published. Inside it:
+
+1. `with_boards(build_rows(…))`, then `send_season` with `previous` read from the
+   last-sent record and `budget_s` = `ROW_STORE_SEND_BUDGET_S`.
+2. The last-sent record is updated with every acknowledged row, whatever the outcome, so
+   the next publish of the season sends the accumulated difference and nothing twice.
+3. The step's one outer edge (`publish_rows`) takes every `PublishStepFailed`: a refusal,
+   no answer within the retries or the budget, an answer of another shape (any call, the
+   check's included), or a last-sent record that cannot be read or written
+   (`record.RecordUnavailable`, never the pipeline's own `read-failed`/`write-failed`).
+   Each is one `row-store-failed` with the table's subject, and nothing is raised: the run
+   ends with that failure on record (the failure record, `/info`, Sentry) and its snapshot
+   already written. A send stopped by the budget with rows left, or a complete send that
+   left no time for the check, records the note `row-store-behind`. The budget counts from
+   the built rows: the record's reads, the calls, the pauses and the check. This edge is
+   on the allowed-fallbacks list as `kept`, deciding section the design's phase 1.
+4. Only after a complete send, `check_season`: a difference records `row-store-differs`; it
+   is repaired by the fill once its cause is found.
+
+In phase 3, when clients read the row store, the send moves before the snapshot and its
+detail is fixed then.
+
+### 6.4 The last-sent record
+
+One object per table and season in the pipeline's store (Google's storage until phase 4):
+`state/row_store/{store}/{year}/{table}.json` (`state/row_store/{store}/teams.json` for
+`teams`), `{"schema": 1, "publish": n, "rows": {k: h}}`, read and written through
+`state_objects` (by generation, `no-store`). An absent record reads as empty, so the first
+publish of a season sends every row. The replay keeps its record in memory and writes none.
+
+### 6.5 The fill
+
+`python -m src.row_store.fill [--year YEAR] [--store main] [--check-only]`, run as a Cloud
+Run job inside `failures.run("job-row-store-fill")`, with the scheduled jobs paused for its
+length as `make reprocess-year` pauses them (so no publish of the service meets the fill's
+publish): for each season the pipeline's index names (or `YEAR`), `rows_from_tables`
+through `with_boards`, then `send_season` with `previous` = the row store's own `keys` and
+no budget, then the last-sent record, then `check_season`. It prints one line per table and
+season: `row-store-fill {year} {table} upserts=… deletes=… count=… equal=yes|no`.
+`--check-only` sends nothing and prints the same lines from `check`.
+
+### 6.6 The replay
+
+`python -m src.row_store.replay --day YYYY-MM-DD --season 2026 [--batch-rows N]
+[--pause-s S]`, a Cloud Run job inside `failures.run("job-replay")`, sending to the store
+`replay` only (the plan's unit P2), with no budget. Its first publish, numbered 0 in its
+lines and left out of every timing figure, brings the replay row store to the season as at
+the day's start (every match of the day and after unplayed), with `previous` = the replay
+row store's own `keys`; each later publish holds the matches whose time falls in one
+minute of the day, with `previous` = the replay's in-memory record. It writes nothing to
+Google's storage or the site bucket; its one write outside the replay row store is its
+source's failure record in the private bucket, as every run's. It prints one line per
+publish: `replay {day} publish={i} matches={m} upserts=… deletes=… rows_written=…
+send_s=…`. `--list-days` sends nothing and prints `{day} {scored matches} week={w}` for
+each match day of the season.
+
+## 7. The API Worker
+
+### 7.1 Routes
+
+| Path | Answer | Phase |
+|---|---|---|
+| `/v3/` and the six entity roots `/v3/year/`, `/v3/team/`, `/v3/team_year/`, `/v3/event/`, `/v3/team_event/`, `/v3/match/` | the server's answers: `/v3/` is `{"name":"Year V3 Router"}`, each entity root the server's `404` | 1 |
+| `/v3/year/{year}`, `/v3/years`, `/v3/team/{team}`, `/v3/teams`, `/v3/team_year/{team}/{year}`, `/v3/team_years`, `/v3/event/{event}`, `/v3/events`, `/v3/team_event/{team}/{event}`, `/v3/team_events`, `/v3/match/{match}`, `/v3/matches` | from `main`, as the server's `src/api/*.py` | 1 |
+| `/v3/site/upcoming_matches`, `/v3/site/noteworthy_matches/{year}` | from `main`, W2's answers | 1 |
+| `/_row-store/{store}/…` | section 5 | 1 |
+| `POST /_row-store/main/sentry-test` (with the token) | writes one `sentry-test` log line and one test error through `lines.sentryTest()`, answers `200 {"sent": true}` | 1 |
+| `/`, `/info`, `/docs`, `/openapi.json`, `/v3/data/failures` | section 13 | 3 |
+| `/v3/data/*`, `/v3/site/update_curr_year`, anything else | `404 {"detail":"Not Found"}` | 1 |
+
+- **Parameters**: each route takes exactly the server's parameters, with FastAPI's parsing
+  (booleans `true/1/yes/on/false/0/no/off`, case as FastAPI takes them; a repeated
+  parameter as FastAPI reads it; unknown parameters ignored) and bounds (`src/api/query.py`:
+  `year` 2002 to `curr_year` from `meta`, `team` 0 to 99,999, `limit` 1 to 1,000, `offset`
+  0 to 1,000,000,000, `week` 0 to 8, the site routes' bounds). A value refused is the
+  server's `422` body byte for byte; an absent row the server's `404` body; an unknown
+  `metric` the server's `400` body (`metric X is not a column of <tablename>`).
+- **Methods and headers**: `GET` as the server; `OPTIONS` and `HEAD` as the server's
+  CORS middleware and FastAPI answer them. Every answer carries `content-type` as the
+  server's, `access-control-allow-origin: *`, and `x-statbotics-release: <RELEASE_COMMIT>`.
+  That header and the three `x-row-store-*` headers of section 7.2 are added on purpose;
+  the server's other headers are compared once by `make compare-live --headers`
+  (section 9.3), not in the suite.
+- **A request that fails** because the row store cannot be reached or raised is a 5xx
+  (`{"detail":"Internal Server Error"}`, status 500) and one Sentry error through
+  `lines.error()` (section 8), as the server's route errors are.
+- **Query shapes** (`queries.ts`): one per reader of `src/db_duckdb/main.py` the routes
+  use, over the schema of section 3. Without `metric`: `ORDER BY ord`. With `metric`:
+  `metric IS NOT NULL`, `ORDER BY metric ASC|DESC` as the server (descending when
+  `ascending` is absent), then `ord`. `/v3/matches` filters **any** `district` through
+  `events` (the matches table has no district column, as `get_matches` does it:
+  `event IN (SELECT k FROM events WHERE district = ? [AND ca_half = ?])`, the halves as
+  `district = 'ca' AND ca_half = ?`); `/v3/team_events` filters the halves through
+  `events` and any other district by its own column. Rows are chosen by `rid` first and their bodies read after
+  (`SELECT body FROM t JOIN (SELECT rid, row_number() OVER () AS pos FROM … LIMIT ?
+  OFFSET ?) USING (rid) ORDER BY pos`), so a sort never carries bodies. `year`'s `metric`
+  is `json_extract(cols, '$."<metric>"')`, except `year` itself.
+
+### 7.2 The row store's methods (Durable Object RPC, inside the Worker)
+
+```ts
+class RowStore extends DurableObject {
+  publishBegin(body: BeginBody): Promise<{ publish: number; in_force: number }>;
+  publishRows(n: number, body: RowsBody): Promise<{ upserted: number; deleted: number; rows_written: number }>;
+  publishCommit(n: number): Promise<{ publish: number }>;
+  check(table: string, year: number | null): Promise<{ count: number; checksum: string }>;
+  keys(table: string, year: number | null): Promise<[string, string][]>;
+  meta(): Promise<Meta>;
+  inForce(): Promise<number>;
+  read(req: ReadRequest): Promise<ReadAnswer>;
+}
+type ReadAnswer = { status: number; body: string; timing: StoreTiming };
+type StoreTiming = { query_ms: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
+```
+
+`StoreTiming`: `query_ms` measured inside the object; `instance_age_ms` since its
+constructor ran; `idle_ms` since the request before this one, `null` when this is the
+object's first since it started (`first: true`). The Worker sets them on the answer as
+`x-row-store-query-ms`, `x-row-store-age-ms`, `x-row-store-idle-ms` and passes them to
+the lines. Every stub of a row store is got through one function, `rowStore(env, name)`
+in `row_store.ts`, which passes `{ locationHint: "enam" }`; a test holds it.
+
+### 7.3 The cache and the publish number
+
+- Each isolate keeps `in_force` and the time it read it; it calls `inForce()` again when
+  that time is 5 seconds old or more (a clock the tests move).
+- An answer to a public route is looked up in `caches.default` under
+  `https://cache.statbotics.invalid/{in_force}{path}?{query as the route reads it}`: the
+  last value of each parameter the route takes, in the route's order (FastAPI ignores
+  every other parameter); a miss is answered from the row store and put there with
+  `cache-control: public, max-age=86400`, in the background. The Upcoming list depends on
+  the time: its key also holds the minute (`/{in_force}/m{minute}{path}`) and its
+  `max-age` is 60, so it is kept no longer than a minute. Only answers with status 200, 404, 400 and 422 are kept. Paths under
+  `/_row-store/` are never cached.
+
+### 7.4 Bindings and configuration (`api-worker/wrangler.toml`)
+
+`name = "statbotics-api-worker"`, `main = "src/index.ts"`, a pinned `compatibility_date`,
+`routes = [{ pattern = "api-test-statbotics.popcornpenguins.com", custom_domain = true }]`,
+`[[durable_objects.bindings]]` `ROW_STORE`/`RowStore` and (phase 2) `CLIENT_QUEUE`/
+`ClientQueue`, `[[migrations]] tag = "v1" new_sqlite_classes = ["RowStore"]` (phase 2:
+`tag = "v2" new_sqlite_classes = ["ClientQueue"]`), `[triggers] crons = ["0 * * * *"]`,
+`[observability] enabled = true`, invocation logs off. The `[vars]` and secrets of
+section 1.
+
+### 7.5 The page exceptions (W2, `api-worker/src/site/index.ts`)
+
+```ts
+type Sql = SqlStorage;                        // the row store's own
+export function answerUpcoming(sql: Sql, p: UpcomingParams, meta: Meta, nowMs: number): { status: number; body: string };
+export function answerNoteworthy(sql: Sql, year: number, p: NoteworthyParams, meta: Meta): { status: number; body: string };
+type UpcomingParams = { country?: string; state?: string; district?: string; elim?: "qual" | "elim";
+                        minutes: number; limit: number; metric: "predicted_time" | "max_epa" | "sum_epa" | "diff_epa" | "time" };
+type NoteworthyParams = { country?: string; state?: string; district?: string; elim?: "qual" | "elim"; week?: number };
+```
+
+W1 parses and bounds the parameters (section 7.1) and calls these inside `read`.
+`answerUpcoming` reads the seasons of `meta.upcoming_seasons` with `now` = `nowMs`
+minus five minutes, as `get_upcoming_matches`. `answerNoteworthy` chooses the matches in
+scope by their event (`event_in_scope`'s rule) and `elim`, and orders each board by its
+`nb_` column then `order_key`, 30 a board; `records` from `board_rows`, the part boards
+offered only for seasons in `meta.breakdown_seasons`. Python side:
+
+```python
+# backend/src/row_store/boards.py
+def season_board_columns(year: int, objs: objs_type) -> Dict[str, Dict[str, Any]]
+    # match key -> {"order_key": …, "nb_…": …, "board_rows": json text}, for every match
+    # of the season (NULLs for a match not completed)
+```
+
+### 7.6 The publish probe (`PUBLISH_PROBE=1`)
+
+At each `POST /publish/{n}/rows`, the Worker starts, together with the batch, two reads
+against the same row store, through `read` and never the cache: one row by key (the
+batch's first upserted key when the table is `team_years`, else `team_years`' row
+`254_{probe_year}`) and one bulk page (`/v3/matches?year={probe_year}&limit=1000`). It
+times each from the Worker's call to the end of its answer, and the batch likewise, and
+writes one `publish-probe` line (section 8.2) when all three end. The probe's reads never
+fail the batch's answer; a probe read that fails sets `probe_failed` on that line (its kind,
+`lookup` or `page`), so a probe that always fails is seen as lines with `probe_failed`, not
+as a publish with no lines.
+
+### 7.7 The idle probe (`IDLE_PROBE=1`)
+
+The scheduled handler runs every hour; at 00, 01, 03, 07 and 15 UTC it reads
+`/v3/team_year/254/{probe_year}` from `main` through `read`, timed, and writes one
+`idle-probe` line. The gaps between probes are then 1, 2, 4, 8 and 9 hours whenever no
+other request reached the row store meanwhile; the line's `idle_ms` says what the gap was.
+
+## 8. Log lines
+
+All go to Sentry's server project as log lines through `@sentry/cloudflare` (W3,
+`api-worker/src/lines/index.ts`), attribute `part: "api-worker"`. A line that cannot be
+built or sent is counted in `lines_dropped` on the next summary line and fails no answer.
+
+```ts
+export function request(e: RequestFacts): void;           // every answered request
+export function publishProbe(e: PublishProbeFacts): void;
+export function idleProbe(e: IdleProbeFacts): void;
+export function error(err: unknown, facts: { path: string; family: string }): void;  // one Sentry error per route family and cause a day, path's query kept, headers never
+export function sentryTest(): void;                        // one `sentry-test` log line and one test error
+export function flush(ctx: ExecutionContext): void;        // sends what is due, in waitUntil
+```
+
+W3 owns all six; W1 calls `error` for every 5xx and `sentryTest` from its route.
+
+### 8.1 API latency lines (the server's shapes, with these differences)
+
+- `event: "summary"`, one per family and isolate per `API_SUMMARY_S` (300 s) interval with
+  requests, with the server's attributes `family`, `count`, `count_5xx`, `count_4xx`,
+  `count_429`, `p50_s`, `p90_s`, `p99_s`, `max_s` and the bucket counts of
+  `api_lines.BUCKETS`; `state` is `"none"`; instead of the instance's attributes,
+  `isolate` (a random id per isolate), `colo` (`request.cf.colo`), `cache_hits`,
+  `store_ms_p99`. Families as `api_lines.family`.
+- `event: "slow"` for a request of 1 s or more: `family`, `path` (cut to the server's
+  `PATH_BYTES`), `status`, `duration_s`, `store_ms`, `cached`, `colo`, the store timing.
+- `make api-latency` merges the server's and the Worker's lines and prints them side by
+  side by `part` (`server`, `api-worker`). Its stalls and gaps are read from the server's
+  lines only (`part: server`): a gap is an interval with no summary line from the server,
+  which the Worker's lines must not fill.
+
+### 8.2 `publish-probe`
+
+`event: "publish-probe"`, `store`, `publish`, `table`, `batch_rows`, `write_ms`,
+`lookup_ms`, `page_ms`, `lookup_store_ms`, `page_store_ms`, `probe_failed` (absent, or
+`lookup`, `page` or `both`), `colo`.
+
+### 8.3 `idle-probe`
+
+`event: "idle-probe"`, `hour_utc`, `read_ms`, `query_ms`, `instance_age_ms`, `idle_ms`,
+`first`, `colo`.
+
+### 8.4 The limits log (phase 2, `ClientQueue`)
+
+A **client id** is the first 16 hex of SHA-256 of `ip + "\n" + user_agent`. One line per
+client per five-minute interval in which it made a request, written by its `ClientQueue`
+at the interval's end (an alarm): `event: "client-limits"`, `client`, `user_agent` (cut to
+120 bytes), `country` and `as_org` (`request.cf`), `interval_start`, `requests`,
+`max_in_flight`, `max_per_minute`, `would_wait`, `would_refuse_queue` (waited past
+30 s), `would_refuse_budget` (past 600 a minute), `acting` (`LIMITS_ACT`). No line holds
+an IP address. `make limits-table [HOURS=72]` prints clients by how near each came to a
+limit: the largest of `max_in_flight / 4` and `max_per_minute / 600` first.
+
+### 8.5 Copy lines (phase 2)
+
+`event: "copy-summary"` per isolate per interval: `address` (which API address the copy
+came from), `copies`, `equal`, `equal_under_ties`, `differ`, `server_changed` (the
+server's answer fetched again differed from the first), `copy_failed`. `event:
+"copy-difference"` for each difference, at most `COPY_LINES_PER_DAY` (1,000) a UTC day
+per isolate: `address`, `path` (cut), `server_status`, `worker_status`, `pointer` (the
+first differing JSON pointer), `server_value`, `worker_value` (each cut to 200 bytes),
+`in_force`. `make copy-differences [HOURS=24]` prints them grouped by route family and
+pointer.
+
+## 9. The answer comparison
+
+### 9.1 The API fixture (`backend/tests/data/api_fixture/`)
+
+- `parquet/{year}/{table}.parquet`: seasons 2002, 2019, 2026 and 2027;
+  2027 cut to two events (2027casac and 2027cayos as made at the join, no match played),
+  the team years and teams of every team the fixture names, and its year row; each cut
+  keeps the rows in the order the pipeline wrote them;
+  2026 cut to eight events (a California district event of each half, a district
+  championship, a regional, an off-season event, 2026isios, 2026cancmp and one event of
+  week 1) with every team event, match and team year they name; 2002 and 2019 cut to two
+  events each. As made at step 0: 2002cmp and 2002nj; 2019casj and 2019oncmp; 2026arli,
+  2026caclv, 2026cancmp, 2026casgv, 2026catstd, 2026isios, 2026mefal and 2026oncmp
+  (476 matches, 219 team events, 200 team years); at the join, 2027's 78 team events,
+  266 team years and 305 teams. The rows are 22 MB as text (the team years'
+  `team_matches` column alone 8 MB), so both large files are kept gzipped as base64 text
+  in lines of 76 characters (`answers.jsonl.gz.base64`, `rows.jsonl.gz.base64`, about
+  3 MB each): the Worker's test runtime does not take a 21 MB module. `answers.jsonl`
+  keeps each distinct body once (`same_as`).
+- `requests_real.txt`: distinct request lines (path and query) of the public routes and
+  the two page exceptions, drawn from the server's request logs by route family in
+  proportion, at least 8 of a family where the logs hold that many, the pipeline's own
+  calls left out. As made at step 0: 466 lines from 60,000 log entries read 2,000 a day
+  over Tue 2026-11-17 22:11 PT to Wed 2026-12-16 23:59 PT.
+- `requests_edge.txt`: the edge-case set, generated from `schema.json` by
+  `backend/scripts/make_edge_requests.py`: every filter alone and in pairs, every column as
+  `metric` in both directions (and with `ascending` absent), `limit` 0, 1, 1000, 1001,
+  `offset` 0, past the rows, 1,000,000,000 and 1,000,000,001, each parameter empty, of the
+  wrong type and repeated, unknown parameters, and a key of each table that does not
+  exist.
+- `answers.jsonl`: one line per request of both sets, `{"request": "…", "status": 200,
+  "content_type": "application/json", "body": "…"}`, made by the server's app over the
+  fixture with the clock fixed at Sat 2026-03-07 18:00 UTC.
+- `rows.jsonl`: the fixture's rows as `POST /publish/{n}/rows` bodies, one per line, made
+  by `backend/scripts/make_fixture_rows.py` (P1: `with_boards(rows_from_tables(…))` over
+  the fixture), plus a first line holding the `POST /publish` body. It needs P1's and W2's
+  code, so the coordinator makes it at the join, with W2's
+  `backend/scripts/make_board_vectors.py` for `row_store_board_vectors.json`, and adds
+  `backend/tests/test_api_fixture_rows.py` ("both files are their scripts' output").
+
+### 9.2 The suite's comparison
+
+`api-worker/test/c1/answers.test.ts` loads `rows.jsonl` into a `RowStore` in the local
+runtime once, sends every request of `answers.jsonl` to the Worker's `fetch`, and passes
+when each answer is equal under ties to the recorded one.
+
+### 9.3 The live comparison
+
+`node --import tsx api-worker/scripts/compare-live.ts --a https://<server's own address>
+--b https://api-test-statbotics.popcornpenguins.com --requests <file>…`: each request to
+both, one at a time; a difference is asked again once of both (a publish between the two
+asks is not a difference when the second asks agree); prints one line per difference and
+`compare-live: N requests, E equal, T equal under ties, D differ`, exit 1 when `D > 0`.
+With `--headers` it also prints, for the first request of each route family, every
+response header that differs between the two, other than those section 7.1 adds on
+purpose.
+
+### 9.4 Equal under ties (`api-worker/src/compare/index.ts`)
+
+```ts
+export function equalUnderTies(req: URL, a: Answer, b: Answer, sortValueOf?: (key: string) => unknown): Verdict;
+type Answer = { status: number; contentType: string; body: string };
+type Verdict = { kind: "equal" | "ties" | "differ"; pointer?: string; a?: string; b?: string };
+```
+
+Equal when status, content type and bytes are equal. Equal under ties when status and
+content type are equal, both bodies are JSON lists, and either (a) the request has a
+`metric`, the sequence of the metric's values is the same in both, and each run of equal
+values holds rows that are equal as JSON objects once the run is taken as a multiset
+(rows of a run that reaches the end of the page may differ from the other side's when
+their metric value is the run's value, read through `sortValueOf`); or (b) the request has
+no `metric` and is `/v3/matches` with any `district`, or `/v3/team_events` with `district`
+`norcal` or `socal` (the server's order there depends on DuckDB's plan for its subquery),
+and the lists are equal as multisets. Anything else differs, with the first differing JSON
+pointer.
+
+## 10. Phase 2: the copy
+
+- **The proxies** (`docs/superpowers/rig/deploy/proxy/primary.js`, `legacy.js`; `deploy.sh`
+  fills in `MAP`, the legacy redirect and `COPY_REQUESTS` as constants of the script text,
+  as it fills `MAP` as built): for a `GET` whose path is not under
+  `/v3/data/` and is not `/v3/site/update_curr_year`, and when `COPY_REQUESTS` is `1`, the
+  proxy returns the server's answer unchanged and, in `event.waitUntil`, reads a clone of
+  it, computes its SHA-256 and sends `GET https://api-test-statbotics.popcornpenguins.com`
+  + the same path and query with headers `x-statbotics-copy-token: <COPY_TOKEN>`,
+  `x-statbotics-client-ip` (`CF-Connecting-IP`), `x-statbotics-client-ua` (the request's
+  `user-agent`), `x-statbotics-address` (the host asked), `x-statbotics-server-status`,
+  `x-statbotics-server-sha256`, `x-statbotics-server-ms`. Nothing in the copy can change
+  or delay the client's answer; a copy that fails is an exception of the proxy's
+  `waitUntil`, which reaches Sentry for the primary account's proxy. The copy is built
+  afresh: no `x-statbotics-*` header the client sent is passed into it.
+- **The API Worker** treats a request with a valid `x-statbotics-copy-token` (compared in
+  constant time) as a copy: answers it as any request (cache included), takes the client
+  from the `x-statbotics-client-*` headers into the limits (section 8.4), compares its
+  answer's SHA-256 with the server's, and on a difference fetches the same request from
+  `SERVER_ORIGIN` and judges it with `equalUnderTies`. A request carrying an invalid copy
+  token is `401`. A request with no copy token is identified by its own address and user
+  agent, whatever `x-statbotics-client-*` headers it carries.
+- **Not yet observed:** whether a proxy's secret survives the plain script upload that
+  `upload-proxies` does at every ship (the code records that such an upload resets the
+  observability setting). Phase 2's first coordinator step observes it before any ship
+  copies: upload, then read the script's bindings, recorded as seen. If the secret does
+  not survive, `upload-proxies` sets it at each upload from Google's secret store, read
+  into the process as section 11 says.
+
+## 11. Make targets and command lines
+
+| Target | Runs | Unit |
+|---|---|---|
+| `make test-api-worker` | `cd api-worker && yarn install --frozen-lockfile --non-interactive && yarn -s vitest run`, timed like the other suites; joins `make test` | D1 |
+| `make row-store-token [ROTATE=1]` | `python3 deploy/row_store_token.py`. Safe to run any number of times: when Secret Manager has no `row-store-token`, it creates it with a random 32-byte value (through standard input) and grants the compute service account `roles/secretmanager.secretAccessor` on it; in every run it then ensures that grant and, when the Worker exists, copies Google's latest version into the Worker secret `ROW_STORE_TOKEN` (read into the process and passed through standard input). It never makes a new value unless `ROTATE=1`, which adds a new version and must be followed by `make ship` in the same step (the service reads `:latest` only at its roll). Prints `row-store-token: <created|exists>, granted, worker <set|absent>` only | D1 |
+| `make row-store-fill [YEAR=…] [STORE=main] [CHECK_ONLY=1]` | pauses the scheduled jobs as `make reprocess-year` does, runs the Cloud Run job `statbotics-row-store-fill` (the service's image, 2 CPU, 8 GiB) with section 6.5's command, and resumes them, also on failure | D1 |
+| `make replay-match-day DAY=… [BATCH_ROWS=…] [PAUSE_S=…]` | the Cloud Run job `statbotics-replay` running section 6.6's command; `DAY=list` runs it with `--list-days` | D1 |
+| `make compare-live [REQUESTS=…] [HEADERS=1]` | section 9.3 with both request files, against the server's own address and the test address | D1 |
+| `make row-store-timing [HOURS=24] [STORE=main]` | `sentry_setup.py row-store-timing`: the `publish-probe` lines' percentiles of `lookup_ms` and `page_ms`, the longest publish's summed `write_ms`, lines with `probe_failed`, and the verdict line. **The verdict reads the lookup's 99th percentile**, by the design's rule ("over 1 second, half the target": the 2 s target is the lookups'); the bulk page's figures are printed beside it against its own 5 s target | `Makefile` line D1, reader W3 |
+| `make idle-probes [DAYS=3]` | `sentry_setup.py idle-probes`: the `idle-probe` lines, one per line | `Makefile` line D1, reader W3 |
+| `make edge-copy-check` | `python3 deploy/edge_copy_check.py --data-url https://data-statbotics.popcornpenguins.com`: the test file `test/edge-copy-check.bin` in the site bucket, written, read until the edge holds it, rewritten, read again, purged, the time to the new bytes printed, then deleted (the plan's unit D1) | D1 |
+| `make api-worker-sentry-test` | `POST /_row-store/main/sentry-test` (section 7.1), the token read from Google's secret store into the process and sent in the header, then the `sentry-test` line read back | D1 |
+| `make copy-token` (phase 2) | as `row-store-token`, for `COPY_TOKEN`, into the three Workers | Q4 |
+| `make limits-table`, `make copy-differences` (phase 2) | section 8 | `Makefile` lines Q4, readers Q3, Q2 |
+
+**The token in rig commands.** No rig command takes `ROW_STORE_TOKEN` or `COPY_TOKEN` from
+the operator's environment, a command line or a file: each reads Google's latest version
+with `gcloud secrets versions access latest --secret=…` into its own process (standard
+output captured, never echoed) and sends it in a header. The calibration run of section 12
+does the same.
+
+**Credentials for `wrangler`.** Every `wrangler` call on the primary account sets
+`CLOUDFLARE_API_TOKEN="$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"` and
+`CLOUDFLARE_ACCOUNT_ID="$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"` on its own command, as
+`SITE_DEPLOY` does, because in this repository the unprefixed names are the legacy
+account's. Only the legacy proxy's upload (phase 2) uses the unprefixed names.
+
+**`make ship`** gains, in its first part after `upload-tool`: `api-worker-deps` (`yarn
+install --frozen-lockfile` in `api-worker/`), `deploy-api-worker` (`wrangler deploy` in
+`api-worker/`, credentials as above, with `--var RELEASE_COMMIT:<commit> --var
+SENTRY_DSN:<server DSN> --var PUBLISH_PROBE:… --var IDLE_PROBE:…`), before `roll`; the
+roll adds `ROW_STORE_URL` and `ROW_STORE_SEND` to `--update-env-vars` (the names of
+`--list roll`) and `--update-secrets ROW_STORE_TOKEN=row-store-token:latest` (the names of
+`--list roll-secrets`); the second part gains `api-worker-check` (`python3 -u
+deploy/api_worker_check.py --address https://<TEST_ADDRESS> --commit <commit> --served-by
+<API_ADDRESSES_SERVED_BY>`). `check-deploy-src` refuses uncommitted changes under
+`api-worker` as under `backend` and `frontend` (phase 2 adds
+`docs/superpowers/rig/deploy/proxy`). Phase 2 adds `upload-proxies` after
+`deploy-api-worker` (both accounts' proxies, then the log export again).
+
+## 12. Fakes and calibration
+
+| Outside system | Fake in the suite | Calibration run (once, during the build) |
+|---|---|---|
+| Cloudflare's Worker and Durable Object runtime | workerd through `@cloudflare/vitest-plugin` (Miniflare; the package `@cloudflare/vitest-pool-workers` was renamed to it), run locally, storage in a temporary folder, every outbound `fetch` answered by the suite's configuration with a 500 naming the refusal, so nothing leaves the machine (`test/step0/outbound.test.ts`) | the coordinator, after the first ship: the contract vectors sent to the replay row store, publish numbers compared relative to the first answer, their `rows_written` figures recorded; after the fill, a boolean column read back through a public route's filter (`/v3/matches?event=…&elim=true`, compared with the server's by `make compare-live`); written to `api-worker/test/calibration.json` (`seen` with date, `believed` until then) |
+| The row store, seen from the pipeline | `backend/tests/fake_row_store.py`, the protocol in memory, with `SEEN` and `BELIEVED` lists | the contract vectors (section 5) on both sides; then the first real publish's check |
+| R2 (failure record, phase 3) | Miniflare's R2 binding | phase 3 |
+| Cloudflare's cache and purge (edge check) | an opener stand-in in `test_edge_copy_check.py` | the edge check itself, in production |
+| Sentry (Worker lines) | a recording transport injected into `lines` | `make api-worker-sentry-test` |
+| Cloudflare's interface (routes read by `api_worker_check.py`, token steps) | the rig's opener and fake `wrangler`/`gcloud`, as `test_ship_target.py` uses | the first ship's output |
+| TBA | `tests/fake_tba.py` (exists); the replay reads stored archives only and asks TBA nothing | none |
+| Google's storage | `tests/fake_gcs.py` (exists) | none |
+
+### 12.3 The fallback guards for the new code
+
+Written at step 0, so every unit's Worker code is under a guard from its first line. The
+TypeScript guard (`frontend/tests/fallbacks.test.mjs`) gains `api-worker/src/**` for
+kind `handler`, for kind `default` (`?? []`, `|| []`, `?? {}`, `|| {}`, ternaries to them)
+and a kind `env` rule for the Worker: `env.X ?? …`, `env.X || …` and a ternary on `env.X`.
+The Python guard's scope already holds `backend/src/**`. Each unit lists its flagged sites
+in the allowed-fallbacks list and reports its counts; the coordinator sets `PINNED`.
+
+## 13. Named now, fixed later
+
+- Phase 3: `/info` (fields the pipeline adds to the `POST /publish` body: `trailing_year`,
+  `trailing_window_open`, `trailing_status`, `hist_epochs`, `hist_epoch_next_min`,
+  `manifest_conflicts`; the Worker adds `RELEASE_COMMIT`, `FAILURES` read from
+  `PRIVATE_BUCKET`), `/v3/data/failures` (the failure check over the record in
+  `PRIVATE_BUCKET`, the server's answer shape), `/docs` and `/openapi.json` (a static copy
+  of the server's), the routes of both API addresses, `BACKEND_URL` as the server's own
+  address.
+- Phase 4: Worker `statbotics-watcher`, container `statbotics-pipeline`, the image
+  workflow `.github/workflows/pipeline-image.yml`, R2 prefixes for the pipeline's state in
+  `statbotics-private` (`pipeline/…`), the scratch place (`scratch/…`).
+- Phase 5: the purge token's environment variable `PURGE_TOKEN`, the first-seen record.
+
+## 14. File ownership (phase 1)
+
+| Unit | Owns |
+|---|---|
+| step 0, then the coordinator | `backend/src/row_store/__init__.py`, `schema.py`, `schema.json`; `backend/tests/test_row_store_schema.py`; `backend/tests/data/row_store_protocol.json`; `backend/tests/fake_row_store.py`, `backend/tests/test_row_store_protocol.py`; `backend/src/settings.py` and `backend/tests/test_settings.py` (the row store's settings); `backend/tests/data/api_fixture/parquet/`, `requests_real.txt`, `backend/scripts/make_api_fixture.py`; `frontend/tests/fallbacks.test.mjs`, `backend/tests/test_documents.py` and the root CLAUDE.md's "Fallbacks" (the guard's new scope); `api-worker/test/step0/`, `api-worker/test/env.d.ts`, `api-worker/src/types.ts`, `api-worker/test/calibration.json`; at the join, `backend/tests/test_api_fixture_rows.py`, `rows.jsonl`, `row_store_board_vectors.json` made by their scripts. Step 0 also writes the first versions of every other file of section 2 (the skeleton) and the roll's lines of the `Makefile` and `ship.env` with `test_ship_target.py`'s matching cases, which then belong to the units below |
+| W1 | `api-worker/src/` except `site/`, `lines/`, `compare/`, `limits/`, `copy/`; `api-worker/test/w1/` |
+| W2 | `api-worker/src/site/`, `api-worker/test/w2/`, `backend/src/row_store/boards.py`, `backend/scripts/make_board_vectors.py`, `backend/tests/test_row_store_boards.py` |
+| W3 | `api-worker/src/lines/`, `api-worker/test/w3/`, `docs/superpowers/rig/deploy/sentry_setup.py`, `test_sentry_setup.py` |
+| P1 | `backend/src/row_store/` except `__init__.py`, `schema.py`, `schema.json`, `boards.py`, `replay.py`; `backend/scripts/make_fixture_rows.py`; `backend/src/data/main.py`; `backend/src/failures/__init__.py`, `figures.py`, `sources.json`; `backend/tests/test_row_store_*.py` except the schema, protocol, boards and replay tests; `backend/CLAUDE.md` |
+| P2 (starts when P1 and W2 have merged) | `backend/src/row_store/replay.py`, `backend/tests/test_row_store_replay.py` |
+| C1 | `api-worker/src/compare/`, `api-worker/scripts/compare-live.ts`, `api-worker/test/c1/`, `backend/scripts/make_edge_requests.py`, `backend/tests/data/api_fixture/requests_edge.txt`, `answers.jsonl`, `backend/tests/test_api_answers_recorded.py`, the fix of the `/v3/year` 5xx (`backend/src/api/year.py`, `backend/src/db_duckdb/main.py`) |
+| D1 | `api-worker/wrangler.toml`, `package.json`, `yarn.lock`, `tsconfig.json`, `vitest.config.ts` (after step 0); `docs/superpowers/rig/deploy/Makefile`, `ship.env`, `deploy.sh`, `DEPLOY.md`, `row_store_token.py`, `api_worker_check.py`, `edge_copy_check.py` and their tests; `test_ship_target.py` (its one owner after step 0); `test_rig_documents.py`; the root CLAUDE.md outside "Fallbacks" |
+| everyone | their own files' entries of `backend/tests/data/allowed_fallbacks.json` |
+
+With the settings, the roll's lines and the guard written at step 0, each unit's suites
+pass in its own worktree: D1's deploy suite does not wait on P1, and W1, W2, W3 and C1
+classify their sites under a guard that flags them.
+
+A unit that needs a package not pinned at step 0 says so in its report; the coordinator adds
+it.
+
+## 15. Step 0
+
+The coordinator, on the build branch, test first where there is behaviour. Step 0 deploys
+nothing and changes nothing at Cloudflare or Google; its one outside call reads the
+production tables and request logs.
+
+1. `schema.py` and `schema.json` (section 3) and `test_row_store_schema.py` ("schema.json
+   is schema.py's output"; "every table has at most 100 columns"; "every index is on
+   columns that never change after a row's insert").
+2. The contract vectors (section 5): open, rows, commit, a second commit, a batch sent
+   twice, a delete of an absent key, a `409`, a `401`, a `400`, `check` and `keys` after
+   each, a boolean column, a `year` row with `cols`; publish numbers relative to the first
+   answer.
+3. `fake_row_store.py` with its `SEEN` (none yet) and `BELIEVED` lists, and
+   `test_row_store_protocol.py` ("the fake gives every contract vector's status and
+   answer").
+4. The Python skeleton: `backend/src/row_store/` with every signature of sections 4, 6 and
+   7.5, each body raising `NotImplementedError("not built")`.
+5. The settings: `backend/src/settings.py` gains the names, `SET_BY_ROLL_SECRETS`,
+   `switch` and `BadSetting` of section 1, with `test_settings.py` cases ("the row store's
+   settings are required for the service and the jobs"; "`--list service` leaves out
+   `SET_BY_ROLL` and `SET_BY_ROLL_SECRETS`"; "`--list roll-secrets` prints
+   `ROW_STORE_TOKEN`"; "`ROW_STORE_SEND` other than 0 or 1 is refused naming it"); the
+   `Makefile`'s roll and job settings and `ship.env`'s lines with `test_ship_target.py`'s
+   matching cases ("the roll's `--update-secrets` names equal `--list roll-secrets`"), so
+   the deploy suite passes with them.
+6. The guard: `fallbacks.test.mjs` gains `api-worker/src/**` and the Worker `env` rule
+   (section 12.3), with one sample test per new rule; `test_documents.py` and the root
+   CLAUDE.md's "Fallbacks" name the new globs.
+7. The API fixture: reads the production pipeline tables and the server's request logs
+   (read-only) and writes the Parquet and `requests_real.txt` (section 9.1) with
+   `make_api_fixture.py`, checking that no request line holds anything but a route and its
+   parameters.
+8. `api-worker/`: `package.json` with exact versions of `wrangler`,
+   `@cloudflare/vitest-plugin`, `vitest`, `vite`, `typescript`, `@cloudflare/workers-types`,
+   `@sentry/cloudflare` and `tsx`; `src/types.ts` (the shapes the modules share, changed
+   only by the coordinator); `yarn.lock`; `tsconfig.json`; `vitest.config.ts`
+   (outbound `fetch` refused); `wrangler.toml` (section 7.4); `src/schema.ts` (DDL from
+   `schema.json`); the other files of section 2 with their exported signatures, each body
+   throwing `new Error("not built")`; `test/step0/` ("a `fetch` to an outside address
+   fails"; "the DDL makes the six tables and `meta` from `schema.json`");
+   `test/calibration.json` with every value `believed`.
+9. Commits; every unit starts from that commit.
+
+## Settled at the phase 1 join
+
+Where a unit's report found this page unworkable or silent, Thu 2026-12-17. The code and
+the sections above now agree with each line.
+
+- **`/v3/` and the entity roots** (7.1): built to the server, which answers `/v3/` with
+  `{"name":"Year V3 Router"}` and each of the six entity roots with its `404`.
+- **`GET /meta`** (5): the seven values of section 3 before `pending`; `opened` and
+  `pending` are kept in the table and not returned (the contract vectors check seven).
+- **The row store's methods** (7.2): `publishBegin`, `publishRows`, `publishCommit`,
+  `check` and `keys` return a refusal (`{refused, detail}`) instead of throwing, and the
+  Worker turns it into the protocol's 4xx; so a refusal is not an exception in the
+  Worker's log. The pipeline sees the 4xx as `RowStoreRefused` and records
+  `row-store-failed` (`test_row_store_publish.py` "a send refused after two of five
+  batches records `row-store-failed` …").
+- **`ReadRequest`** (7.2): `params` is `{path, query}` for a route; the publish probe and
+  the idle probe read through two named probe routes (`PROBE_LOOKUP`, `PROBE_PAGE` in
+  `queries.ts`), so neither reads `meta` first. The very first publish probe after a
+  row store is made reports `probe_failed: both` (no `probe_year` committed yet).
+- **The cache** (7.3): an answer of status 400 or 422 is stored as a 200 carrying its
+  own status in the header `x-statbotics-cached-status`, since a cache following HTTP's
+  rules stores neither, and is answered with its own status.
+- **The row store not reached for the publish number** (7.3): the number held is used
+  past its 5 seconds only while the row store cannot be reached, each failed read being
+  a Sentry error through `lines.error`; a request the cache holds is answered and any
+  other is a 500. This is the design's own rule
+  ([the design](../specs/2026-12-16-server-on-cloudflare-design.md#the-api-worker-and-the-row-store):
+  "When the row store cannot be reached, a request the cache holds is still answered and
+  any other request fails with a 5xx, which is a Sentry issue"), tested in
+  `cache.test.ts`. The site carries the failure on one branch only (it throws when no
+  number is held), so neither guard flags it and it has no entry on the allowed-fallbacks
+  list; `cache.ts` cites the design at the site.
+- **The Worker's settings in `lines`** (8): `lines` reads `SENTRY_DSN`, `RELEASE_COMMIT`
+  and `ROW_STORE_TOKEN` (to filter it out of events) through `import { env } from
+  "cloudflare:workers"`. With `SENTRY_DSN` empty it sends nothing, which only the suite
+  uses: `make ship` refuses to start when `SENTRY_DSN_SERVER` is empty, before the API
+  Worker is deployed (`test_ship_target.py` "an empty server DSN stops the ship before
+  the API Worker is deployed"), and the deploy always passes it as `--var SENTRY_DSN`.
+- **`lines.flush(ctx)`** (8): the fetch handler calls it after every request's line, the
+  error path included, and the scheduled handler after its idle-probe line.
+- **The page exceptions** (7.5): their success path runs through `read` →
+  `queries.ts` `site` → `answerUpcoming` / `answerNoteworthy`; the suite's answer
+  comparison asks every recorded request of both families through the Worker's `fetch`.
+  Among upcoming matches of equal sort value the server's order is DuckDB's: the Worker
+  orders them by season, then `ord`, and they compare equal under ties.
+- **Equal under ties** (9.4): a run of tied rows cut at the start of an offset page, as at
+  its end, may hold other rows of the run's value.
+- **The API fixture** (9.1): 2027 holds two events and their tables, so the server
+  answers no request of the sets with a 500 (it answered 193 with `TableMissing` when
+  2027 held its teams alone); `make_api_fixture.py --tables-only` remakes the Parquet
+  and keeps `requests_real.txt`; the answers were recorded again over it. The rows and
+  the answers are kept as `rows.jsonl.gz.base64` and `answers.jsonl.gz.base64`; the
+  logical files are the decompressed text. `make_fixture_rows.py` and
+  `make_board_vectors.py` decide the trailing window by the code's rule at their own
+  clocks, so they make the same bytes on any day; `test_api_fixture_rows.py` holds both
+  files to their scripts.
+- **The board vectors** (7.5): made by `rows.build_rows` through `rows.with_boards`, each
+  body `answer.answer_json`, so the vectors' rows are the publish step's rows.
+- **The publish step's additions** (6.2, 6.3), additive to the shapes: `SendResult.publish`
+  and `.stopped_at`, the client's budget methods, `publish_rows(..., only=)` (the teams
+  table alone for `refresh_teams`), `RowStoreRefused.result` and `.table`;
+  `probe_year` is the current season minus one; `TRIES` is 3. A row holding a NaN or
+  infinite float raises `ValueError` and fails the run (none in the fixture or the
+  tables seen).
+- **Failure kinds and sources** (1): the run lines' phrases for `row-store-failed` and
+  `row-store-differs`; the two sources in `test_failures.py`; the three kinds in the
+  kinds table of
+  [the no-fallbacks details](../specs/2026-12-11-no-fallbacks-design-details.md#kinds);
+  each job source's run limit is its own Cloud Run task timeout (`run_lines.JOB_LIMIT_S`):
+  `job-row-store-fill` 3,600 s as the reprocess job, `job-replay` 21,600 s.
+- **The roll** (1, 11): `ROW_STORE_BATCH_ROWS` and `ROW_STORE_PAUSE_S` are in
+  `ROLL_TUNABLES`, so every roll sets them from `ship.env` (the plan's decision 19).
+- **The token's step** (11): the secret's creation, rotation and grant are the step
+  `deploy.sh row-store-secret`, which `row_store_token.py` runs (a rig `.py` may not name
+  `iam-policy`).
+- **The rig's command lines** (11): `api_worker_check.py` takes `--api-host` besides the
+  three named; `make replay-match-day DAY=list` takes `SEASON`; `make row-store-fill`
+  opens its pause window as `row-store-fill`; `sentry_setup.py row-store-timing --hours
+  --store` and `idle-probes --days`; `compare-live.ts --a --b --requests <file>…
+  [--headers]`.
+- **The suite's time bound** (12): `vitest.config.ts` sets `testTimeout` to 120 s, a bound
+  for a hung test only, so no test passes or fails by its time on a loaded machine.

@@ -75,7 +75,7 @@ class MakeCase(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
-                     "probe", "sentry_setup"):
+                     "probe", "sentry_setup", "api_worker_check"):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
@@ -107,7 +107,7 @@ class MakeCase(unittest.TestCase):
     def answer(self, cmd, pattern, out="", code=0):
         self.answers.insert(0, [cmd, pattern, out, code])
 
-    def make(self, target, *overrides, fake_env="R2_SECRET_ACCESS_KEY"):
+    def make(self, target, *overrides, fake_env="R2_SECRET_ACCESS_KEY", env_extra=None):
         with open(os.path.join(self.tmp, "answers.json"), "w") as f:
             json.dump(self.answers, f)
         # A suite run by `make test-deploy` must not hand its make's flags (such as -w,
@@ -118,13 +118,13 @@ class MakeCase(unittest.TestCase):
         env = dict(inherited, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
                    FAKE_ANSWERS=os.path.join(self.tmp, "answers.json"), FAKE_ENV=fake_env,
                    TBA_AUTH_KEY=TBA_KEY, POPCORNPENGUINS_CLOUDFLARE_API_TOKEN=CF_TOKEN,
-                   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID="ACCOUNT_ID")
+                   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID="ACCOUNT_ID", **(env_extra or {}))
         args = ["make", "-s", "-C", HERE, target, f"DEPLOY_DIR={self.checkout}", f"BACKEND_DIR={BACKEND}",
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
                 f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"CF_API={self.services.cf_api}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
-                "PRIVATE_PROBE=probe", *overrides]
+                "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe", *overrides]
         p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
 
@@ -267,6 +267,17 @@ class Ship(MakeCase):
             self.assertNotIn(flag, args)
         self.assertNotIn("deploy", args)
 
+    def test_the_roll_s_update_secrets_names_equal_list_roll_secrets(self):
+        # The row store's token is attached by the roll, so the first ship that needs
+        # it is not stopped by settings-check (which leaves these names out).
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        roll = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]]
+        args = roll[0]
+        value = args[args.index("--update-secrets") + 1]
+        self.assertEqual(env_names(value), settings_list("roll-secrets"))
+        self.assertIn("ROW_STORE_TOKEN=row-store-token:latest", value.split(","))
+
     def test_the_whole_output_is_in_a_new_ship_log(self):
         rc, out, _ = self.passing_ship()
         logs = os.listdir(self.logs)
@@ -371,11 +382,95 @@ class Ship(MakeCase):
         self.assertEqual([r[:2] for r in self.services.cloudflare.requests if r[0] != "GET"], [])
         self.assertEqual(private, before)
 
+    def api_worker_calls(self):
+        worker = f"{self.checkout}/api-worker"
+        return [c for c in self.calls("yarn") if c["args"][:2] == ["--cwd", worker]]
+
+    def test_the_first_part_runs_api_worker_deps_and_deploy_api_worker_after_upload_tool_and_before_roll(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        # The shared ship ran in another test's checkout: match the folder by its name.
+        worker = [c["args"][1] for c in self.calls("yarn") if c["args"][:1] == ["--cwd"]][0]
+        self.assertTrue(worker.endswith("/checkout/api-worker"), worker)
+        deps = self.index("yarn", "--cwd", worker, "install", "--frozen-lockfile")
+        deploy = self.index("yarn", "--cwd", worker, "wrangler", "deploy")
+        self.assertLess(self.index("wrangler", "--version"), deps)
+        self.assertLess(deps, deploy)
+        self.assertLess(deploy, self.index("gcloud", "services", "update"))
+        self.assertIn("== api-worker-deps", out)
+        self.assertIn("== deploy-api-worker", out)
+
+    def test_deploy_api_worker_sets_the_primary_account_s_credentials_and_passes_the_release_dsn_and_probes(self):
+        # The unprefixed names are the legacy account's in this repository: the deploy
+        # must replace them with the primary account's on its own command.
+        rc, out, err = self.make("ship", fake_env="CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID",
+                                 env_extra={"CLOUDFLARE_API_TOKEN": "legacy-token",
+                                            "CLOUDFLARE_ACCOUNT_ID": "LEGACY_ACCOUNT"})
+        self.assertEqual(rc, 0, out + err)
+        [deploy] = [c for c in self.api_worker_calls() if "deploy" in c["args"]]
+        sha = lambda v: hashlib.sha256(v.encode()).hexdigest()
+        self.assertEqual(deploy["env"], {"CLOUDFLARE_API_TOKEN": sha(CF_TOKEN),
+                                         "CLOUDFLARE_ACCOUNT_ID": sha("ACCOUNT_ID")})
+        args = deploy["args"]
+        given = [args[i + 1] for i, a in enumerate(args) if a == "--var"]
+        self.assertEqual(given, [f"RELEASE_COMMIT:{COMMIT}", f"SENTRY_DSN:{self.services.dsn('1')}",
+                                 "PUBLISH_PROBE:1", "IDLE_PROBE:1"])
+        self.assertNotIn(CF_TOKEN, json.dumps(args))
+
+    def test_a_failed_api_worker_deploy_stops_the_ship_before_the_roll(self):
+        self.answer("yarn", ["wrangler", "deploy"], "error: custom domain refused\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (deploy-api-worker)")
+        self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
+
+    def test_the_second_part_runs_api_worker_check(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.calls("api_worker_check")), 1)
+        self.assertLess(out.index("ship: live in"), out.index("== api-worker-check"))
+        self.answer("api_worker_check", [], "api-worker-check: api-statbotics.popcornpenguins.com/* names "
+                    "statbotics-api-worker, not statbotics-proxy\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertTrue(self.calls("check_prepared"))
+        self.assertEqual(out.splitlines()[-1], "ship: failed (api-worker-check)")
+
+    def test_api_worker_check_is_given_the_test_address_the_commit_and_the_worker_the_api_must_name(self):
+        p = subprocess.run(["make", "-s", "-C", HERE, "--eval", "print-it: ; @echo $(API_WORKER_CHECK_CMD)",
+                            "print-it", f"DEPLOY_DIR={self.checkout}", f"RELEASE={COMMIT}"],
+                           capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        words = p.stdout.split()
+        self.assertIn("api_worker_check.py", words[2])
+        pairs = dict(zip(words[3::2], words[4::2]))
+        self.assertEqual(pairs["--address"], "https://api-test-statbotics.popcornpenguins.com")
+        self.assertEqual(pairs["--served-by"], "statbotics-proxy")
+        self.assertEqual(pairs["--api-host"], "api-statbotics.popcornpenguins.com")
+        self.assertEqual(pairs["--commit"], COMMIT)
+
+    def test_check_deploy_src_refuses_uncommitted_changes_under_api_worker(self):
+        self.answer("git", ["status", "--porcelain", "--", "backend", "frontend", "api-worker"],
+                    " M api-worker/src/index.ts\n")
+        rc, out, err = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("api-worker/src/index.ts", out + err)
+        self.assertFalse(self.calls("gcloud") or self.calls("yarn"))
+
     def test_an_empty_dsn_stops_the_ship_naming_it(self):
         rc, out, err = self.make("ship", "SENTRY_DSN_PAGES=")
         self.assertNotEqual(rc, 0)
         self.assertIn("SENTRY_DSN_PAGES", out + err)
         self.assertFalse(self.calls("gcloud"))
+
+    def test_an_empty_server_dsn_stops_the_ship_before_the_api_worker_is_deployed(self):
+        # The API Worker sends nothing to Sentry when its SENTRY_DSN is empty (the silent
+        # off its tests rely on); production must never run it so, so the ship refuses first.
+        rc, out, err = self.make("ship", "SENTRY_DSN_SERVER=")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("SENTRY_DSN_SERVER", out + err)
+        self.assertFalse(self.calls("gcloud") or self.calls("yarn"))
 
 
 class Scheduler(MakeCase):
@@ -509,6 +604,169 @@ class Scheduler(MakeCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("YEAR", out + err)
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
+
+
+class RowStoreTargets(MakeCase):
+    """The row store's and the API Worker's rig targets (interfaces 11)."""
+
+    def job_create(self, name):
+        creates = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]]
+        [create] = [a for a in creates if name in a]
+        return create
+
+    def job_args(self, create):
+        value = create[create.index("--args") + 1]
+        self.assertTrue(value.startswith("^@@@^"), value)
+        return value[len("^@@@^"):].split("@@@")
+
+    def test_row_store_fill_pauses_the_scheduled_jobs_and_resumes_them_also_on_failure(self):
+        for failing in (False, True):
+            self.services.cloudflare.requests.clear()
+            if failing:
+                self.answer("gcloud", ["run", "jobs", "execute"], "task failed\n", 1)
+            start = len(self.calls("gcloud"))
+            rc, out, err = self.make("row-store-fill")
+            self.assertEqual(rc != 0, failing, out + err)
+            calls = self.calls("gcloud")[start:]
+            execute = [i for i, c in enumerate(calls) if c["args"][:3] == ["run", "jobs", "execute"]][0]
+            paused = [c["args"][3] for c in calls[:execute] if c["args"][:3] == ["scheduler", "jobs", "pause"]]
+            resumed = [c["args"][3] for c in calls[execute:] if c["args"][:3] == ["scheduler", "jobs", "resume"]]
+            self.assertEqual(sorted(paused), sorted(JOBS))
+            self.assertEqual(sorted(resumed), sorted(JOBS))
+            puts = [r for r in self.services.cloudflare.requests if r[0] == "PUT" and r[1].endswith("failures%2Fpause.json")]
+            # The pause window names the target that opened it.
+            self.assertEqual(json.loads(puts[0][3])["by"], "row-store-fill")
+            self.assertNotIn("failures/pause.json", self.services.cloudflare.buckets["statbotics-private"])
+
+    def test_the_fill_and_replay_jobs_are_given_every_required_setting(self):
+        for target, extra, job in (("row-store-fill", (), "statbotics-row-store-fill"),
+                                   ("replay-match-day", ("DAY=2026-03-07",), "statbotics-replay")):
+            rc, out, err = self.make(target, *extra)
+            self.assertEqual(rc, 0, out + err)
+            create = self.job_create(job)
+            env = create[create.index("--set-env-vars") + 1]
+            names = env_names(env) + env_names(create[create.index("--set-secrets") + 1])
+            self.assertTrue(set(settings_list("job")) <= set(names), names)
+            self.assertIn(f"RELEASE_COMMIT={COMMIT}", env)
+            self.assertIn("ROW_STORE_TOKEN=row-store-token:latest", create[create.index("--set-secrets") + 1])
+            for flag, value in (("--cpu", "2"), ("--memory", "8Gi"), ("--max-retries", "0")):
+                self.assertEqual(create[create.index(flag) + 1], value, (target, flag))
+            self.assertLess(self.index("gcloud", "create", job), self.index("gcloud", "execute", job, "--wait"))
+
+    def test_row_store_fill_runs_the_fill_s_command_with_its_options(self):
+        rc, out, err = self.make("row-store-fill")
+        self.assertEqual(rc, 0, out + err)
+        create = self.job_create("statbotics-row-store-fill")
+        self.assertEqual(self.job_args(create), ["-m", "src.row_store.fill", "--store", "main"])
+        self.assertEqual(create[create.index("--command") + 1], "python")
+        env = create[create.index("--set-env-vars") + 1]
+        self.assertIn("ROW_STORE_BATCH_ROWS=500", env)
+        self.assertIn("ROW_STORE_PAUSE_S=0.05", env)
+        rc, out, err = self.make("row-store-fill", "YEAR=2019", "STORE=replay", "CHECK_ONLY=1")
+        self.assertEqual(rc, 0, out + err)
+        creates = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]]
+        self.assertEqual(self.job_args(creates[-1]),
+                         ["-m", "src.row_store.fill", "--store", "replay", "--year", "2019", "--check-only"])
+
+    def test_replay_match_day_runs_the_replay_s_command_and_pauses_nothing(self):
+        rc, out, err = self.make("replay-match-day", "DAY=2026-03-07")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.job_args(self.job_create("statbotics-replay")),
+                         ["-m", "src.row_store.replay", "--season", "2026", "--day", "2026-03-07",
+                          "--batch-rows", "500", "--pause-s", "0.05"])
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["scheduler", "jobs"]])
+        rc, out, err = self.make("replay-match-day", "DAY=2026-03-07", "BATCH_ROWS=100", "PAUSE_S=0.2")
+        self.assertEqual(rc, 0, out + err)
+        creates = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]]
+        self.assertEqual(self.job_args(creates[-1])[-4:], ["--batch-rows", "100", "--pause-s", "0.2"])
+        rc, out, err = self.make("replay-match-day", "DAY=list", "SEASON=2026")
+        self.assertEqual(rc, 0, out + err)
+        creates = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]]
+        self.assertEqual(self.job_args(creates[-1]), ["-m", "src.row_store.replay", "--season", "2026", "--list-days"])
+
+    def test_replay_match_day_refuses_a_list_without_a_season_and_a_missing_day(self):
+        for extra in (("DAY=list",), ()):
+            rc, out, err = self.make("replay-match-day", *extra)
+            self.assertNotEqual(rc, 0, extra)
+            self.assertRegex(out + err, "SEASON|DAY")
+        self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
+
+    def test_row_store_timing_and_idle_probes_call_sentry_setup(self):
+        for target, extra in (("row-store-timing", ()), ("row-store-timing", ("HOURS=3", "STORE=replay")),
+                              ("idle-probes", ()), ("idle-probes", ("DAYS=1",))):
+            rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
+            self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
+            ["row-store-timing", "--hours", "24", "--store", "main"],
+            ["row-store-timing", "--hours", "3", "--store", "replay"],
+            ["idle-probes", "--days", "3"], ["idle-probes", "--days", "1"]])
+
+    def test_row_store_token_gives_the_script_its_names_and_rotate(self):
+        for extra in ((), ("ROTATE=1",)):
+            rc, out, err = self.make("row-store-token", "ROW_STORE_TOKEN_PY=probe", *extra)
+            self.assertEqual(rc, 0, out + err)
+        # The raw log: calls() drops a leading `--project X`, as gcloud's.
+        first, second = (c["args"] for c in fakes.read_log(self.log) if c["cmd"] == "probe")
+        pairs = dict(zip(first[0::2], first[1::2]))
+        self.assertEqual(pairs["--secret"], "row-store-token")
+        self.assertEqual(pairs["--worker"], "statbotics-api-worker")
+        self.assertEqual(pairs["--project"], "statbotics-staging")
+        self.assertEqual(pairs["--wrangler"], f"yarn --cwd {self.checkout}/api-worker -s wrangler")
+        self.assertNotIn("--rotate", first)
+        self.assertEqual(second[-1], "--rotate")
+        # The Worker's packages are installed first, so its pinned wrangler is there.
+        self.assertLess(self.index("yarn", "install"), self.index("probe"))
+
+    def test_api_worker_sentry_test_posts_through_the_script_then_reads_the_line_back(self):
+        rc, out, err = self.make("api-worker-sentry-test", "API_WORKER_SENTRY_TEST_PY=probe",
+                                 "SENTRY_SETUP=sentry_setup")
+        self.assertEqual(rc, 0, out + err)
+        [call] = [c for c in fakes.read_log(self.log) if c["cmd"] == "probe"]
+        pairs = dict(zip(call["args"][0::2], call["args"][1::2]))
+        self.assertEqual(pairs, {"--address": "https://api-test-statbotics.popcornpenguins.com",
+                                 "--project": "statbotics-staging", "--secret": "row-store-token"})
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")],
+                         [["logs-arrived", "--mark", "sentry-test", "--expect", "1"]])
+        self.assertLess(self.index("probe"), self.index("sentry_setup"))
+
+    def test_edge_copy_check_runs_the_script_at_the_data_address(self):
+        rc, out, err = self.make("edge-copy-check", "EDGE_COPY_CHECK_PY=probe")
+        self.assertEqual(rc, 0, out + err)
+        [call] = self.calls("probe")
+        pairs = dict(zip(call["args"][0::2], call["args"][1::2]))
+        self.assertEqual(pairs["--data-url"], "https://data-statbotics.popcornpenguins.com")
+        self.assertEqual(pairs["--bucket"], "statbotics-site")
+        self.assertEqual(pairs["--zone"], "popcornpenguins.com")
+
+    def test_compare_live_compares_the_server_s_own_address_with_the_test_address(self):
+        fakes.fake_bin(self.bin, "node")
+        os.makedirs(os.path.join(self.checkout, "api-worker"))
+        fixture = os.path.join(REPO, "backend", "tests", "data", "api_fixture")
+        for extra, headers in (((), False), (("HEADERS=1", "REQUESTS=/tmp/one.txt"), True)):
+            rc, out, err = self.make("compare-live", *extra)
+            self.assertEqual(rc, 0, out + err)
+            args = self.calls("node")[-1]["args"]
+            self.assertEqual(args[:3], ["--import", "tsx", "scripts/compare-live.ts"])
+            self.assertEqual(args[args.index("--a") + 1], RUN_APP)
+            self.assertEqual(args[args.index("--b") + 1], "https://api-test-statbotics.popcornpenguins.com")
+            files = args[args.index("--requests") + 1:]
+            if headers:
+                self.assertEqual(files, ["/tmp/one.txt", "--headers"])
+            else:
+                self.assertEqual(files, [os.path.join(fixture, "requests_real.txt"),
+                                         os.path.join(fixture, "requests_edge.txt")])
+
+    def test_test_runs_test_api_worker_and_prints_its_time(self):
+        rc, out, err = self.make("test", "TEST_BACKEND=true", "TEST_FRONTEND=true", "TEST_DEPLOY=true",
+                                 "TEST_PAGES=true")
+        self.assertEqual(rc, 0, out + err)
+        self.assertRegex(out, r"(?m)^test-api-worker: \d+ s$")
+        self.assertEqual([c["args"][:2] for c in self.calls("yarn")], [["-s", "install"], ["-s", "vitest"]])
+        self.assertIn("--frozen-lockfile", self.calls("yarn")[0]["args"])
+        self.answer("yarn", ["vitest"], "1 failed\n", 1)
+        rc, out, _ = self.make("test-api-worker")
+        self.assertNotEqual(rc, 0)
+        self.assertRegex(out, r"test-api-worker: \d+ s \(FAILED\)")
 
 
 class PrivateBucket(MakeCase):

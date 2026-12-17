@@ -1,0 +1,60 @@
+// Shapes shared by the API Worker's modules (interfaces, sections 5, 7 and 8). Written
+// at step 0; a change is an interface deviation, made by the coordinator.
+import type { RowStore } from "./row_store";
+
+export interface Env {
+  ROW_STORE: DurableObjectNamespace<RowStore>;
+  RELEASE_COMMIT: string;
+  SENTRY_DSN: string;
+  PUBLISH_PROBE: string;
+  IDLE_PROBE: string;
+  ROW_STORE_TOKEN?: string;
+}
+
+export type StoreName = "main" | "replay";
+export const STORE_NAMES: readonly StoreName[] = ["main", "replay"];
+
+export type Meta = {
+  in_force: number;
+  writing: number | null;
+  curr_year: number | null;
+  upcoming_seasons: number[] | null;
+  breakdown_seasons: number[] | null;
+  probe_year: number | null;
+  committed_at: string | null;
+};
+
+export type BeginBody = {
+  // The column version the pipeline built its rows for (schema.json's `version`).
+  schema: string;
+  source: string;
+  curr_year: number;
+  upcoming_seasons: number[];
+  breakdown_seasons: number[];
+  probe_year: number;
+};
+
+export type UpsertRow = {
+  k: string;
+  ord: string;
+  cols: Record<string, string | number | null>;
+  h: string;
+  body: string;
+};
+
+export type RowsBody = { table: string; upserts: UpsertRow[]; deletes: string[] };
+
+export type StoreTiming = {
+  query_ms: number;
+  instance_age_ms: number;
+  idle_ms: number | null;
+  first: boolean;
+};
+
+// A read the row store answers: a route's parsed request (W1 fixes its fields).
+export type ReadRequest = { route: string; params: Record<string, unknown> };
+export type ReadAnswer = { status: number; body: string; timing: StoreTiming };
+
+// An answer as the answer comparison sees it (interfaces 9.4).
+export type Answer = { status: number; contentType: string; body: string };
+export type Verdict = { kind: "equal" | "ties" | "differ"; pointer?: string; a?: string; b?: string };

@@ -27,6 +27,18 @@ The former domain statbotics.iterativerefinement.com 301s there since
 of the same backend for API clients that may not follow redirects. The old
 frontend service and the two `blobs-statbotics` addresses serve no page; the
 decommissioning (DEPLOY.md §11) deletes them.
+
+The mirror's server is moving to Cloudflare
+([the design](docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md)). In its
+phases 1 and 2 the API Worker `statbotics-api-worker` (`api-worker/`) answers the public
+API and the two page exceptions at the test address
+api-test-statbotics.popcornpenguins.com only, from the row store: a SQLite Durable
+Object (`main`, and `replay` for replayed match days) that the pipeline fills after each
+publish with the rows that changed, switched by `ROW_STORE_SEND` in `ship.env`. No client
+and no page is sent there yet; the server answers every request as before. `make ship`
+deploys the API Worker with everything else and checks that the primary API
+address still names the proxy (`api-worker-check`); the row store's token is made by `make row-store-token`;
+how to fill, replay, time and compare the row store is in DEPLOY.md §3, "The row store".
 **You are on `cph-staging` — the fork branch that runs production** (the mirror),
 and **all work happens on this branch by default. This is the primary checkout at
 the repository root.** The only exception is preparing a minimal PR back to the
@@ -255,7 +267,9 @@ absent or failing, and fail on any flagged site the allowed-fallbacks list does 
   `throw` and a `.catch(` handler that does not throw inline, in `frontend/src/**`; `?? []`,
   `|| []`, `?? {}`, `|| {}` and a ternary to `[]` or `{}`, in `frontend/src/api/**`; and
   `process.env` read with a default, in `frontend/src/**`, `frontend/scripts/**` and
-  `frontend/*.js`, outside `frontend/next.config.js`.
+  `frontend/*.js`, outside `frontend/next.config.js`; and all three kinds in the API
+  Worker's source, `api-worker/src/**`, where a setting read with a default is `env.X` or
+  `this.env.X` with `??`, `||` or as a ternary's condition.
 
 Three shapes are innocent and not flagged, each with a sample test in the Python guard: a
 named not-found exception turned into an absent value (`except NotFound: return None`), an

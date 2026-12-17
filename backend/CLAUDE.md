@@ -952,6 +952,81 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   which also makes the record's waits 0. Only `test_failures.py` and its
   neighbours read the stored objects.
 
+## The row store (`src/row_store/`)
+
+The API Worker on Cloudflare answers the public API from the row store, a SQLite
+database in a Durable Object holding each row's filter columns and its finished answer
+([the design](../docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md); the
+shapes in [the interfaces](../docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md),
+sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every request.
+
+- **What the step does.** `send.publish_rows(year, objs, teams)` builds the season's rows
+  (`rows.build_rows` through `rows.with_boards`; a row's `body` is `answer.answer_json`,
+  the route's own bytes, which `tests/test_row_store_answer.py` holds to the server's app)
+  and sends the rows whose hash differs from the last-sent record
+  (`state/row_store/main/{year}/{table}.json`, `state/row_store/main/teams.json`, by
+  generation, `no-store`), with deletes of the keys gone, in batches of
+  `ROW_STORE_BATCH_ROWS` with a pause of `ROW_STORE_PAUSE_S` after each, table by table
+  (`year`, `events`, `team_years`, `team_events`, `matches`, `teams`), then commits. The
+  record takes every acknowledged row whatever the outcome, so the next publish of the
+  season sends what is owed and nothing twice. After a complete send, the check compares
+  each table's count and checksum with the row store's.
+- **Where it runs.** After the snapshot, at five places in `src/data/main.py`: the partial
+  current-season cycle, `publish_curr_year`, the trailing publish, a past season's
+  recompute (after its record and Events order files) and `refresh_teams` (the teams table
+  alone). Only the current season's publishes send the teams: the API reads the newest
+  season's teams file only. `ROW_STORE_SEND=0` switches the step off (nothing sent, nothing
+  recorded).
+- **How it fails.** A call answered 5xx or not answered within `ROW_STORE_TIMEOUT_S` is
+  tried again after `ROW_STORE_RETRY_S`, three tries in all (`client.TRIES`); a 4xx is not
+  tried again. Every answer is read through `client._int`/`_str`: a 200 of another shape is
+  a refusal. The step has one outer edge, `send.publish_rows`, which takes every
+  `client.PublishStepFailed` (a refusal, no answer within the retries or the budget, an
+  answer of another shape, at any call the check's included, or a last-sent record that
+  cannot be read or written, `record.RecordUnavailable`) and records one
+  `row-store-failed` naming the table (`row_store/{table}/{year}`, `row_store/teams`)
+  without raising: the run's files and snapshot are already written, its later steps run
+  and no run is repeated (the design's phase 1; the one catch, `kept` on the
+  allowed-fallbacks list). Nothing inside the step catches these. The daily sweep records
+  a season's etags when its reprocess recorded only these kinds or `health-check-failed`
+  (`sweep.AFTER_THE_PUBLISH`). A check that differs records `row-store-differs`; the fill
+  repairs it once its cause is found. Nothing raised holds the token.
+- **The budget.** `ROW_STORE_SEND_BUDGET_S` (15 s) counts from the built rows: the
+  record's reads, every call, the waits and pauses, and the check. Each call's time-out is
+  the smaller of `ROW_STORE_TIMEOUT_S` and what is left, no call starts once it is spent,
+  and no batch is sent unless the batch, the commit and the check's calls (one a table)
+  still fit at the slowest call so far. A send stopped by the budget commits what it sent
+  and records the note `row-store-behind`, as does a complete send that left no time for
+  the check; the next publish sends the rest. Building the rows is outside the budget: a
+  whole season (2026, 48,821 rows) takes 28 to 30 s of CPU and 1.1 GB of memory (the
+  plan's "Differences from the approved design", item 4).
+- **The column version.** Each publish's opening carries `schema.json`'s `version`
+  (`schema.columns_version`, over every stored column); a row store built with another
+  answers 409. Regenerate `schema.json` (`python -m src.row_store.schema --write`) after a
+  model's columns change; the row store adds the new columns itself, and the next fill
+  writes them.
+- **The fill** (`python -m src.row_store.fill [--year YEAR] [--store main] [--check-only]`,
+  source `job-row-store-fill`) brings a row store to the pipeline tables from its own keys,
+  with no budget, makes each last-sent record again and prints
+  `row-store-fill {year} {table} upserts=… deletes=… count=… equal=yes|no`.
+- **The replay** (`python -m src.row_store.replay --day YYYY-MM-DD --season 2026
+  [--batch-rows N] [--pause-s S]`, or `--season 2026 --list-days`; source `job-replay`,
+  the Cloud Run job of `make replay-match-day`, run limit 21,600 s) sends to the row store
+  `replay` only, with no budget, to time publishes against reads. Publish 0 brings it to
+  the season as at the day's start (every match of the day and after unplayed, the season
+  rated again) against its own keys; each later publish plays the matches of one minute of
+  the day and rates the season again as a cycle does, sending against an in-memory
+  record. It asks TBA nothing, so rankings and alliances stay as the tables hold them, and
+  writes nothing to Google's storage or the site bucket. One line per publish: `replay
+  {day} publish={i} matches={m} upserts=… deletes=… rows_written=… send_s=…`.
+- **Run figures**: `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`,
+  `row_store_batches`, `row_store_retries`, `row_store_checked`, `row_store_differs` and the
+  gauge `row_store_send_s`, on the cycles, the team refresh, the reprocess job, the fill and
+  the replay.
+- **Tests** reach the row store through `tests/fake_row_store.py` (`FakeRowStore.adapter()`
+  mounted by replacing `client.new_session`) and move the client's clock
+  (`client._monotonic`, `client._sleep`).
+
 ## GCS / Deployment
 
 - Production is a single Cloud Run container serving all three routers. Deploys go through `make ship` — see [DEPLOY.md](../docs/superpowers/rig/deploy/DEPLOY.md); never hand-roll `gcloud`.

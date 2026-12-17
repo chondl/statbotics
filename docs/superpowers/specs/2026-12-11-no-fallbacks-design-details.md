@@ -54,6 +54,9 @@ while it stands; a note is always a Sentry log line (F13.2).
 | `tba-limited` | TBA answered 429 | note, dropped after 7 days |
 | `evidence-refused` | an unreadable answer was not kept as evidence (not JSON, or over 1 MB) | note |
 | `run-failed` | an exception no code caught left the run; the subject is the run's season when it has one | failure |
+| `row-store-failed` | a send or commit to the row store was refused or not answered after its retries; the run's files and snapshot are already written and the next publish of the season sends what is owed ([the server on Cloudflare design](2026-12-16-server-on-cloudflare-design.md)); the subject is `row_store/{table}/{year}` or `row_store/teams` | failure |
+| `row-store-differs` | the check after a publish found a table's count or checksum in the row store different from the pipeline's rows; the fill repairs it once its cause is found | failure |
+| `row-store-behind` | a send stopped at its time budget with rows still to send; the next publish of the season sends them | note |
 | `run-slow`, `memory-high`, `store-retrying`, `collection-backlog` | a run crossed a leading indicator's threshold ([the run lines design](2026-12-15-pipeline-run-lines-design.md), "Leading indicators"); its log line is sent once while the note stands | note, dropped after 7 days |
 | `api-slow` | in a five-minute interval the public API's 90th percentile was over 5 s, with at least 10 requests ([the API latency lines design](2026-12-15-api-latency-lines-design.md), "The leading indicator `api-slow`"); recorded against the source `api`, outside any run; its log line is sent once while the note stands | note, dropped after 7 days |
 

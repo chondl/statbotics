@@ -1,0 +1,99 @@
+// What W1's tests share: the Worker called in process, the row stores emptied between
+// cases, rows loaded through the publish protocol, and the log lines recorded.
+//
+// Each test file stands in for the lines module (unit W3's, interfaces 8) with
+//   vi.mock("../../src/lines", () => import("./fake_lines"));
+// so the calls W1 makes are recorded and nothing is sent.
+import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
+import worker from "../../src/index";
+import { forget } from "../../src/cache";
+import { rowStore } from "../../src/row_store";
+import { SCHEMA, TABLE_NAMES, storedColumns } from "../../src/schema";
+import type { Env, StoreName, UpsertRow } from "../../src/types";
+
+export const TOKEN = "contract-token";
+export const ORIGIN = "https://api-test.statbotics.invalid";
+
+export type CallOptions = {
+  auth?: "token" | "wrong" | "none";
+  body?: unknown;
+  raw?: string;
+  headers?: Record<string, string>;
+  env?: Partial<Env>;
+};
+
+export async function call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
+  const { response, text } = await send(method, path, options);
+  return new Response(method === "HEAD" || response.status === 307 ? null : text, response);
+}
+
+async function send(method: string, path: string, options: CallOptions): Promise<{ response: Response; text: string }> {
+  const headers: Record<string, string> = { ...options.headers };
+  const auth = options.auth === undefined ? "token" : options.auth;
+  if (auth === "token") headers.authorization = `Bearer ${TOKEN}`;
+  if (auth === "wrong") headers.authorization = "Bearer not-the-token";
+  let body: string | undefined = options.raw;
+  if (options.body !== undefined) body = JSON.stringify(options.body);
+  if (body !== undefined) headers["content-type"] = "application/json";
+  const request = new Request(`${ORIGIN}${path}`, { method, headers, body });
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(request, { ...env, ...options.env } as Env, ctx);
+  const text = await response.text();
+  await waitOnExecutionContext(ctx);
+  return { response, text };
+}
+
+// A public request: its status, its body and the answer (its headers; its body read).
+export async function get(path: string, options: CallOptions = {}): Promise<{ status: number; body: string; response: Response }> {
+  const { response, text } = await send("GET", path, { auth: "none", ...options });
+  return { status: response.status, body: text, response };
+}
+
+// Every row and meta entry of a row store removed, and the isolate's publish number
+// forgotten, so a case starts from an empty row store. The publish numbers are kept
+// unless `numbers` is "reset", so an answer cached by an earlier case (under its publish
+// number) is never taken for a later case's.
+export async function reset(store: StoreName = "main", numbers: "keep" | "reset" = "keep"): Promise<void> {
+  forget();
+  await runInDurableObject(rowStore(env, store), (_instance, state) => {
+    for (const t of TABLE_NAMES) state.storage.sql.exec(`DELETE FROM "${t}"`);
+    if (numbers === "reset") state.storage.sql.exec("DELETE FROM meta");
+    else state.storage.sql.exec("DELETE FROM meta WHERE name NOT IN ('opened', 'in_force')");
+  });
+}
+
+export const BEGIN = {
+  schema: SCHEMA.version,
+  source: "cycle-current",
+  curr_year: 2027,
+  upcoming_seasons: [2027, 2026],
+  breakdown_seasons: [2026],
+  probe_year: 2026,
+};
+
+// A row of `table` with every stored column null except those given.
+export function row(table: string, k: string, ord: string, cols: Record<string, string | number | null>, body: string): UpsertRow {
+  const full: Record<string, string | number | null> = {};
+  const stored = storedColumns(table).map(([c]) => c);
+  for (const c of Object.keys(cols)) if (!stored.includes(c)) throw new Error(`no column ${table}.${c}`);
+  for (const c of stored) full[c] = c in cols ? cols[c] : null;
+  return { k, ord, cols: full, h: "0".repeat(16), body };
+}
+
+// Rows written through the protocol in one publish, then committed.
+export async function load(tables: Record<string, UpsertRow[]>, store: StoreName = "main", begin = BEGIN): Promise<number> {
+  const opened = await call("POST", `/_row-store/${store}/publish`, { body: begin });
+  const { publish } = (await opened.json()) as { publish: number };
+  for (const [table, rows] of Object.entries(tables)) {
+    for (let i = 0; i < rows.length; i += 1000) {
+      const r = await call("POST", `/_row-store/${store}/publish/${publish}/rows`, {
+        body: { table, upserts: rows.slice(i, i + 1000), deletes: [] },
+      });
+      if (r.status !== 200) throw new Error(`load ${table}: ${r.status} ${await r.text()}`);
+    }
+  }
+  await call("POST", `/_row-store/${store}/publish/${publish}/commit`, { body: {} });
+  return publish;
+}
+
+export { SCHEMA };

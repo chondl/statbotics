@@ -55,6 +55,7 @@ from src.google.year_path import year_from_path
 from src.site.home import publish_home
 from src.site.events_order_publish import publish_events_order
 from src.site.records_publish import publish_records
+from src.row_store.send import publish_rows
 from src.tba import cache as tba_cache
 from src.tba.clean_data import clean_district
 
@@ -208,6 +209,11 @@ def process_year(
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
+        # The row store, after the snapshot (phases 1 and 2): its failure is
+        # recorded and makes no cycle run again (src/row_store/send.py).
+        publish_rows(year_num, objs, teams)
+        timer.print(str(year_num) + " Row Store")
+
     # Current-year parquet is folded into the site manifest above; past years
     # publish parquet on their own manifest write. A past year's hist/ site
     # blobs are rendered from the same pipeline objects and published through
@@ -240,6 +246,10 @@ def process_year(
         write_snapshot(year_num, objs, teams)
         timer.print(str(year_num) + " Write Snapshot")
 
+        # The API reads the newest season's teams only: none sent here.
+        publish_rows(year_num, objs, None)
+        timer.print(str(year_num) + " Row Store")
+
     if not curr_year_gcs and not DISABLE_GCS and not live_year:
         write_parquet(year_num, objs, teams)
         timer.print(str(year_num) + " Write Parquet")
@@ -255,6 +265,10 @@ def process_year(
         if events_order:
             publish_events_order(objs, live=False)
             timer.print(str(year_num) + " Write Events Order Files")
+
+        # A past season writes no snapshot: the row store follows its files.
+        publish_rows(year_num, objs, None)
+        timer.print(str(year_num) + " Row Store")
 
     # Re-pack + upload only dirty TBA cache archives now that the year's
     # outputs (snapshot / storage / parquet) are written. Never raises.
@@ -354,6 +368,9 @@ def publish_curr_year(
 
     write_snapshot(constants.CURR_YEAR, objs, teams)
     timer.print(str(constants.CURR_YEAR) + " Write Snapshot")
+
+    publish_rows(constants.CURR_YEAR, objs, teams)
+    timer.print(str(constants.CURR_YEAR) + " Row Store")
 
     return teams
 
@@ -684,6 +701,10 @@ def _refresh_teams_held() -> Dict[str, Any]:
         if snapshot_state is not None:
             write_snapshot(constants.CURR_YEAR, snapshot_state.objs, db_teams)
             timer.print("Write Snapshot")
+
+            # The teams table alone, after the snapshot (src/row_store/send.py).
+            publish_rows(constants.CURR_YEAR, snapshot_state.objs, db_teams, only=("teams",))
+            timer.print("Row Store")
     timer.print(f"Publish Teams ({len(teams_to_update)} rows)")
     return {"teams_updated": len(teams_to_update)}
 

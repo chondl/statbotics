@@ -32,16 +32,20 @@ const LIST_PATH = join(REPO, "backend/tests/data/allowed_fallbacks.json");
 
 // The guard's scope, as globs from the repository's root (pinned in the root CLAUDE.md by
 // backend/tests/test_documents.py).
+// `api-worker/src/**` is the API Worker (the server-on-Cloudflare build), under every
+// kind from its first line; its settings arrive as `env.X` (or `this.env.X`), not
+// `process.env`.
 export const SCOPE = {
-  handler: ["frontend/src/**"],
-  default: ["frontend/src/api/**"],
-  env: ["frontend/src/**", "frontend/scripts/**", "frontend/*.js"],
+  handler: ["frontend/src/**", "api-worker/src/**"],
+  default: ["frontend/src/api/**", "api-worker/src/**"],
+  env: ["frontend/src/**", "frontend/scripts/**", "frontend/*.js", "api-worker/src/**"],
 };
+const WORKER = "api-worker/";
 const ENV_EXEMPT = "frontend/next.config.js";
 
 // Each status's count among this guard's entries. The coordinator sets these at each merge
 // from the units' reported counts; a unit never edits them.
-const PINNED = { kept: 38, baseline: 5, unfixed: 3 };
+const PINNED = { kept: 41, baseline: 5, unfixed: 3 };
 
 const SOURCE = /\.(ts|tsx|js|jsx|mjs|cjs)$/;
 
@@ -92,6 +96,19 @@ function isProcessEnv(node) {
   );
 }
 
+// A Worker's setting: `env.X`, `env["X"]`, `this.env.X`.
+function isWorkerEnv(node) {
+  while (node && ts.isParenthesizedExpression(node)) node = node.expression;
+  if (!node || !(ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))) return false;
+  const target = node.expression;
+  if (ts.isIdentifier(target)) return target.text === "env";
+  return (
+    ts.isPropertyAccessExpression(target) &&
+    target.name.text === "env" &&
+    target.expression.kind === ts.SyntaxKind.ThisKeyword
+  );
+}
+
 function hasThrow(node) {
   let found = false;
   const visit = (n) => {
@@ -133,6 +150,7 @@ export function scanSource(rel, text, kinds) {
   const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, kindOfScript);
   const lines = text.split("\n");
   const sites = [];
+  const isEnv = rel.startsWith(WORKER) ? (n) => isProcessEnv(n) || isWorkerEnv(n) : isProcessEnv;
   const add = (node, at, kind) => {
     const line = sf.getLineAndCharacterOfPosition(at).line;
     sites.push({ file: rel, function: functionOf(node), snippet: collapse(lines[line]), kind });
@@ -157,7 +175,7 @@ export function scanSource(rel, text, kinds) {
       if (defaulting && kinds.has("default") && isEmptyValue(node.right)) {
         add(node, node.operatorToken.getStart(sf), "default");
       }
-      if (defaulting && kinds.has("env") && isProcessEnv(node.left)) add(node, node.left.getStart(sf), "env");
+      if (defaulting && kinds.has("env") && isEnv(node.left)) add(node, node.left.getStart(sf), "env");
     }
     if (ts.isConditionalExpression(node)) {
       if (kinds.has("default")) {
@@ -165,7 +183,7 @@ export function scanSource(rel, text, kinds) {
           if (isEmptyValue(branch)) add(node, branch.getStart(sf), "default");
         }
       }
-      if (kinds.has("env") && isProcessEnv(node.condition)) add(node, node.condition.getStart(sf), "env");
+      if (kinds.has("env") && isEnv(node.condition)) add(node, node.condition.getStart(sf), "env");
     }
     ts.forEachChild(node, visit);
   };
@@ -326,4 +344,24 @@ test("sample: an environment read with a default is flagged", () => {
   assert.deepEqual(flags("frontend/src/constants.tsx", "export const C = process.env.C;", ["env"]), []);
   // next.config.js is the one file allowed to default a setting (it refuses instead).
   assert.ok(!scopeKinds().has(ENV_EXEMPT));
+});
+
+test("sample: the API Worker's setting read with a default, a carrying catch and an empty default are flagged", () => {
+  const rel = "api-worker/src/new.ts";
+  for (const text of [
+    'export const f = (env) => env.ROW_STORE_TOKEN ?? "";',
+    'export const g = (env) => env["PUBLISH_PROBE"] || "1";',
+    "export class A { h() { return this.env.LIMITS_ACT ? this.env.LIMITS_ACT : '0'; } }",
+  ]) {
+    assert.deepEqual(flags(rel, text, ["env"]).map((s) => s[3]), ["env"], text);
+  }
+  assert.deepEqual(flags(rel, "export const t = (env) => env.ROW_STORE_TOKEN;", ["env"]), []);
+  // `env` read with a default outside the Worker is not this rule's: the frontend has no `env` binding.
+  assert.deepEqual(flags("frontend/src/api/new.ts", 'const x = env.A ?? "";', ["env"]), []);
+  assert.deepEqual(flags(rel, "async function r(s) { try { return await s.read(); } catch { return null; } }", ["handler"]).map((s) => s[3]), ["handler"]);
+  assert.deepEqual(flags(rel, "export const rows = (a) => a.rows ?? [];", ["default"]).map((s) => s[3]), ["default"]);
+  // The Worker's source is in every kind's scope.
+  for (const [rel2, kinds] of scopeKinds()) {
+    if (rel2.startsWith("api-worker/src/")) assert.deepEqual([...kinds].sort(), ["default", "env", "handler"]);
+  }
 });

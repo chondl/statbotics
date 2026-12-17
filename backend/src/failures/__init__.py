@@ -54,6 +54,11 @@ KINDS_FAILURE = (
     "tba-unreadable",
     "tba-gone",
     "run-failed",
+    # The publish step to the row store (src/row_store/send.py): a send or commit
+    # the row store refused or did not answer, after its retries; the check after a
+    # publish found a table's count or checksum different.
+    "row-store-failed",
+    "row-store-differs",
 )
 KINDS_NOTE = (
     "snapshot-absent",
@@ -62,6 +67,9 @@ KINDS_NOTE = (
     "tba-limited",
     "evidence-refused",
     "health-check-noted",
+    # A send stopped at ROW_STORE_SEND_BUDGET_S with rows still to send; the next
+    # publish of the season sends them.
+    "row-store-behind",
 ) + run_lines.TRENDS + API_TRENDS
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
 
@@ -92,6 +100,16 @@ TITLES = {
         "404 for a path the mirror holds; the stored answer stays",
     ),
     "run-failed": ("Update stopped", "an error no code caught, {}", "an error no code caught"),
+    "row-store-failed": (
+        "Row store not updated",
+        "{} refused or not answered",
+        "a send refused or not answered",
+    ),
+    "row-store-differs": (
+        "Row store differs",
+        "{} is not as the tables hold it",
+        "a table is not as the tables hold it",
+    ),
 }
 # The first thing to do, where it is known: the report's second line.
 FIRST_STEPS = {"health-check-failed": "First step: run `make health-check-live`."}

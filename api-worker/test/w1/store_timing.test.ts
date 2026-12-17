@@ -1,0 +1,44 @@
+// The row store's timing of each read (interfaces 7.2): the query's time measured inside
+// the object, the object's age and the time since the request before.
+import { env } from "cloudflare:test";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { PROBE_LOOKUP } from "../../src/queries";
+import type { RowStore } from "../../src/row_store";
+import * as lines from "./fake_lines";
+import { FIXTURE } from "./fixture";
+import { get, load, reset } from "./helpers";
+
+vi.mock("../../src/lines", () => import("./fake_lines"));
+
+describe("the row store's timing", () => {
+  beforeEach(async () => {
+    await reset("main");
+    await load(FIXTURE);
+    lines.clearLines();
+  });
+
+  it("every answer from the row store carries its query time, the object's age and its idle time; the first after a start says so", async () => {
+    // An object just started: its first request has no idle time and says it is first.
+    const fresh = env.ROW_STORE.get(env.ROW_STORE.idFromName(`started-${Date.now()}`)) as unknown as DurableObjectStub<RowStore>;
+    const first = await fresh.read({ route: PROBE_LOOKUP, params: { k: "254_2026" } });
+    expect(first.timing).toMatchObject({ idle_ms: null, first: true });
+    expect(first.timing.query_ms).toBeGreaterThanOrEqual(0);
+    expect(first.timing.instance_age_ms).toBeGreaterThanOrEqual(0);
+    const second = await fresh.read({ route: PROBE_LOOKUP, params: { k: "254_2026" } });
+    expect(second.timing.first).toBe(false);
+    expect(second.timing.idle_ms).toBeGreaterThanOrEqual(0);
+    expect(second.timing.instance_age_ms).toBeGreaterThanOrEqual(first.timing.instance_age_ms);
+
+    // Through the Worker: the answer's headers and its request line carry the timing.
+    for (const path of ["/v3/team/254", "/v3/teams?limit=2", "/v3/team/1", "/v3/teams?limit=0"]) {
+      const r = await get(path);
+      for (const name of ["x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms"]) {
+        expect([path, name, /^[0-9.]+$/.test(String(r.response.headers.get(name)))]).toEqual([path, name, true]);
+      }
+      const line = lines.request.mock.calls.at(-1)?.[0];
+      expect(line).toMatchObject({ path, cached: false, timing: { first: false } });
+      expect(line.storeMs).toBeGreaterThanOrEqual(0);
+      expect(line.timing.query_ms).toBeGreaterThanOrEqual(0);
+    }
+  });
+});
