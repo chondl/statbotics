@@ -19,6 +19,7 @@ export const ALLOWED_HEADERS: ReadonlySet<string> = new Set([
   "alt-svc",
   "nel",
   "report-to",
+  "server-timing",
   "cf-cache-status",
   "x-cloud-trace-context",
   "x-statbotics-release",

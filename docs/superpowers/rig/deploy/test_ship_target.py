@@ -566,7 +566,10 @@ class Ship(MakeCase):
                                  "--legacy": "https://api-statbotics.iterativerefinement.com",
                                  "--primary": "https://api-statbotics.popcornpenguins.com",
                                  "--test": "https://api-test-statbotics.popcornpenguins.com",
-                                 "--project": "statbotics-staging", "--secret": "copy-token"})
+                                 "--project": "statbotics-staging", "--secret": "copy-token",
+                                 "--release": pairs["--release"]})
+        # The release the ship deploys: the check judges only this release's answers.
+        self.assertRegex(pairs["--release"], r"^[0-9a-f]{40}$")
 
     def test_both_accounts_log_export_permissions_are_proven_before_anything_is_built_or_uploaded(self):
         rc, out, err = self.passing_ship()

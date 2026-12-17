@@ -274,7 +274,7 @@ API_ROUTES_CMD = env API_ADDRESSES_SERVED_BY=$(API_ADDRESSES_SERVED_BY) API_DOMA
   $(DEPLOY_DIR)/docs/superpowers/rig/deploy/deploy.sh api-routes
 LEGACY_FORWARD_CHECK_CMD = python3 -u $(RIG_DIR)/legacy_forward_check.py --served-by $(API_ADDRESSES_SERVED_BY) \
   --legacy https://$(LEGACY_API_DOMAIN) --primary https://$(API_DOMAIN) --test https://$(TEST_ADDRESS) \
-  --project $(PROJECT_ID) --secret $(COPY_TOKEN_SECRET)
+  --project $(PROJECT_ID) --secret $(COPY_TOKEN_SECRET) --release $(RELEASE)
 # The test address answers /v3/ with the release's header, and the primary API address's
 # route names API_ADDRESSES_SERVED_BY; each API address's /v3/ carries the release's header
 # when the API Worker answers it and none when the server does.

@@ -256,6 +256,7 @@ Each line asked of both sides gets one class, in this order:
 |---|---|
 | `date` | the moment of each answer |
 | `server`, `cf-ray`, `alt-svc`, `nel`, `report-to` | Cloudflare's, per request and location |
+| `server-timing` | Cloudflare's: the request's durations at its edge, its origin and its Worker (`cfEdge;dur=…,cfOrigin;dur=…,cfWorker;dur=…`), different at every request; on every answer read over HTTP/1.1 through a Worker (seen at the preparatory ship of Thu 2026-12-17) |
 | `cf-cache-status` | Cloudflare's: `DYNAMIC` for the proxied server, `HIT` for an answer the API Worker took from its cache (the plan's decision 28) |
 | `x-cloud-trace-context` | the server's only: Google's trace of the request, which no client needs |
 | `x-statbotics-release` | the API Worker's only, added on purpose: the ship's checks read it |
