@@ -242,7 +242,14 @@ def check_year_partial(
     # read_tba._probe_mode — and escalate once one would pass the filters.
     ingested = {event_obj.key for event_obj in event_objs}
     today = datetime.now().strftime("%Y-%m-%d")
-    for raw_event in get_raw_offseason_events_tba(year_num):
+    raw_events = tba_main.answered(lambda: get_raw_offseason_events_tba(year_num))
+    if isinstance(raw_events, tba_main.Unanswered):
+        # Unjudged: TBA did not answer the events list readably. The fault is
+        # in the failure record (a note for an outage, src/tba/main.py) and no
+        # candidate escalates (F2.1); nothing is stored, so the next tick
+        # reads the list again.
+        return False
+    for raw_event in raw_events:
         key = raw_event["key"]
         if key in ingested:
             continue
