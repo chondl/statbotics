@@ -2,8 +2,9 @@
 // the row store through the publish protocol, every request of the recorded answers is
 // sent to the Worker's fetch, and each answer must be equal under ties to the server's.
 //
-// `rows.jsonl` is made at the join from P1's and W2's code (interfaces 9.1); until it is
-// in the checkout this comparison is skipped, and shown as skipped.
+// The rows are `backend/scripts/make_fixture_rows.py`'s output, kept gzipped as base64
+// text (`rows.jsonl.gz.base64`); `backend/tests/test_api_fixture_rows.py` holds them to
+// the script.
 /// <reference types="vite/client" />
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -13,19 +14,23 @@ import type { Answer, UpsertRow } from "../../src/types";
 const FIXTURE = "../../../backend/tests/data/api_fixture/";
 // The recorded answers are kept gzipped as base64 text (about 22 MB as plain text, more
 // than the test runtime takes as one module).
-const texts = import.meta.glob(
-  ["../../../backend/tests/data/api_fixture/*.jsonl", "../../../backend/tests/data/api_fixture/*.base64"],
-  { query: "?raw", import: "default" },
-) as Record<string, () => Promise<string>>;
-const rowsFile = texts[`${FIXTURE}rows.jsonl`];
+// The rows (about 21 MB) are kept the same way.
+const texts = import.meta.glob(["../../../backend/tests/data/api_fixture/*.base64"], {
+  query: "?raw",
+  import: "default",
+}) as Record<string, () => Promise<string>>;
+const rowsData = texts[`${FIXTURE}rows.jsonl.gz.base64`];
 const answersData = texts[`${FIXTURE}answers.jsonl.gz.base64`];
 
-async function answersFile(): Promise<string> {
-  const base64 = (await answersData()).replaceAll("\n", "");
+async function unpack(data: () => Promise<string>): Promise<string> {
+  const base64 = (await data()).replaceAll("\n", "");
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
   return new Response(stream).text();
 }
+
+const answersFile = () => unpack(answersData);
+const rowsFile = rowsData === undefined ? undefined : () => unpack(rowsData);
 
 const ORIGIN = "https://api-test-statbotics.popcornpenguins.com";
 
@@ -63,8 +68,9 @@ async function call(path: string, body: unknown): Promise<Record<string, unknown
   return JSON.parse(text);
 }
 
-describe.skipIf(rowsFile === undefined)("the answer comparison", () => {
+describe("the answer comparison", () => {
   it("every recorded answer of both request sets is equal under ties to the Worker's", async () => {
+    if (rowsFile === undefined) throw new Error("rows.jsonl.gz.base64 is not in the checkout: run backend/scripts/make_fixture_rows.py");
     const lines = (await rowsFile()).split("\n").filter((l) => l !== "");
     const { publish } = await call("/publish", JSON.parse(lines[0]));
     // Each table's columns by key, for a metric's value.

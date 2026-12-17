@@ -981,7 +981,9 @@ class LogTests(Base):
         self.assertEqual(rows["cycle-current"][1:7], ["1", "0", "0", "1", "212", "s"])
         self.assertEqual(rows["cycle-trailing"][1:7], ["0", "0", "0", "0", "-", "none"])
         self.assertEqual(rows["job-icon-update"][1], "100+")
-        self.assertEqual(len(rows), 8)
+        # Every source with runs, the row store's fill and the replay among them.
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(rows["job-row-store-fill"][1:7], ["0", "0", "0", "0", "-", "none"])
         self.assertEqual(lines[-1], "skipped as busy: job-tba-sweep 1")
         self.assertEqual(self.fake.stats_queries[0]["query"], ["event:finish source:tick"])
         self.assertEqual(self.fake.stats_queries[0]["statsPeriod"], ["1440m"])

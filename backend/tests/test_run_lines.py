@@ -140,7 +140,7 @@ def test_every_source_carries_its_figures_and_its_limit(run_lines, clock, source
     for name in figures.SOURCE_FIGURES[source]:
         assert finish[name] == 0, name
     limits = {"tick": 1800, "cycle-current": 1200, "cycle-trailing": 1200,
-              "job-reprocess": 3600}
+              "job-reprocess": 3600, "job-row-store-fill": 3600, "job-replay": 3600}
     assert finish["limit_s"] == limits.get(source, 1800)
 
 
@@ -996,3 +996,13 @@ def test_the_message_names_the_work_of_each_source():
     )
     assert re.fullmatch(r"\d+ icon files and \d+ sheets written", rl.summary("job-icon-update", {}, None))
     assert rl.phrase("snapshot-unreadable", "2027") == "could not read the 2027 snapshot"
+
+
+def test_every_failure_kind_has_its_phrase():
+    # A run that records a kind with no phrase would lose its finish line.
+    for kind in failures.KINDS_FAILURE:
+        assert rl.phrase(kind, "row_store/matches/2026"), kind
+    assert rl.phrase("row-store-failed", "row_store/matches/2026") == (
+        "the row store did not take row_store/matches/2026"
+    )
+    assert rl.phrase("row-store-differs", "row_store/teams") == "the row store differs for row_store/teams"

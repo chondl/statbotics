@@ -119,6 +119,16 @@ class _ServerClock(datetime):
         return datetime.fromtimestamp(NOW_S, tz=tz or timezone.utc)
 
 
+def _window_at_the_clock(mp: Any) -> None:
+    """The trailing window as the code's rule decides it at the run's clock (open: 2026 is
+    a live season then), so the vectors are the same whenever and wherever they are made
+    (the backend suite holds the window closed, a run after Dec 28 would find it closed)."""
+    from src.data import trailing
+
+    at = datetime.fromtimestamp(NOW_S, tz=timezone.utc)
+    mp.setattr(trailing, "trailing_window_open", lambda now=None: trailing._window_open_at(now or at))
+
+
 def recorded_season() -> objs_type:
     """The 2026 season of the recorded events, through the pipeline's ingest, averages,
     records and EPA, as the existing tests over recorded events run it."""
@@ -134,6 +144,7 @@ def recorded_season() -> objs_type:
     with pytest.MonkeyPatch.context() as mp, tempfile.TemporaryDirectory() as cache:
         mp.setattr(read_tba, "datetime", _Clock)
         mp.setattr(data_tba, "datetime", _Clock)
+        _window_at_the_clock(mp)
         fake = FakeTBA.install(mp, cache)
         fake.answer("events/2026", [e for e in load("events/2026") if e["key"] in keys])
         for key in keys:
@@ -163,52 +174,13 @@ def recorded_season() -> objs_type:
     return objs
 
 
-def fastapi_json(content: Any) -> str:
-    """``content`` as the server's FastAPI ``JSONResponse`` serialises a route's answer."""
-    from src.row_store.boards import fastapi_json as as_server
-
-    return as_server(content)
-
-
-def _cell(kind: str, value: Any) -> Any:
-    """A column's value as the row store holds it (interfaces, section 3)."""
-    if value is None:
-        return None
-    if kind == "bool":
-        return 1 if value else 0
-    if kind == "enum":
-        return getattr(value, "value", value)
-    if kind == "json":
-        return json.dumps(value)
-    if kind == "float":
-        return float(value)
-    return value
-
-
 def table_rows(table: str, objs: objs_type) -> List[Dict[str, Any]]:
-    """A seasonal table's rows as the row store holds them; the matches with the page
-    exceptions' columns."""
-    from src.db_duckdb.schema import SPECS, columns
-    from src.row_store.boards import season_board_columns, stored_model
+    """A seasonal table's rows as the publish step sends them (``rows.build_rows`` through
+    ``rows.with_boards``, each body ``answer.answer_json``), in key order."""
+    from src.row_store import rows as rs
 
-    model, orm = SPECS[table]
-    cols = columns(orm)
-    objs_of = {"events": objs[2], "matches": objs[4]}[table]
-    extra = season_board_columns(YEAR, objs) if table == "matches" else {}
-    out = []
-    for obj in sorted(objs_of.values(), key=lambda o: o.pk()):
-        stored = stored_model(model, cols, obj)
-        row_cols = {name: _cell(kind, getattr(stored, name, None)) for name, kind, _ in cols}
-        row_cols.update(extra.get(obj.pk(), {}))
-        out.append(
-            {
-                "k": obj.pk(),
-                "ord": f"{YEAR:04d}\t{obj.pk()}",
-                "cols": row_cols,
-                "body": fastapi_json(stored.to_dict()),
-            }
-        )
-    return out
+    built = rs.with_boards(YEAR, objs, rs.build_rows(YEAR, objs, None))[table]
+    return [{"k": r.k, "ord": r.ord, "cols": r.cols, "body": r.body} for _, r in sorted(built.items())]
 
 
 def _listed_keys(path: str, answer: Any) -> Any:
@@ -261,6 +233,7 @@ def server_answers(objs: objs_type, base: str) -> Tuple[List[Dict[str, Any]], Li
         mp.setattr(duck, "_con", None)
         mp.setattr(duck, "datetime", _ServerClock)
         mp.setattr(noteworthy, "upcoming_seasons", lambda: [YEAR])
+        _window_at_the_clock(mp)
         client = TestClient(main.app)
         upcoming = [
             {"params": {**UPCOMING_DEFAULTS, **p}, **ask(client, "/v3/site/upcoming_matches", p, True)}

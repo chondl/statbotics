@@ -166,7 +166,7 @@ def main(argv=None, opener=urllib.request.urlopen, r2=None, now=lambda: datetime
     ap.add_argument("--sources")
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--pause", type=float, metavar="HOURS")
-    ap.add_argument("--by", choices=["pause-cron", "reprocess-year"])
+    ap.add_argument("--by", choices=["pause-cron", "reprocess-year", "row-store-fill"])
     ap.add_argument("--unpause", action="store_true")
     ap.add_argument("--bucket")
     ap.add_argument("--try-timeout", type=float, default=TRY_TIMEOUT_S)

@@ -27,5 +27,9 @@ export default defineConfig({
   ],
   test: {
     reporters: ["dot"],
+    // A test never passes or fails by how long it took: on a loaded machine the local
+    // runtime's first request in a file can take seconds. The bound only ends a test that
+    // hangs.
+    testTimeout: 120_000,
   },
 });

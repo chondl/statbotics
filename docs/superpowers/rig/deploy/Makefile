@@ -187,9 +187,10 @@ EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interact
   SENTRY_DSN=$(SENTRY_DSN_PAGES) SENTRY_REPORT_SHARE=$(SENTRY_REPORT_SHARE) \
   NODE_OPTIONS=--max_old_space_size=3072 yarn export
 # The roll sets exactly the names `python3 -m src.settings --list roll` prints
-# (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings and the run
-# lines' progress ceiling, from ship.env) and keeps every other setting the service holds.
-ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),ROW_STORE_SEND=$(ROW_STORE_SEND),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY)
+# (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings, the run
+# lines' progress ceiling and the row store's batch and pause, from ship.env) and keeps
+# every other setting the service holds.
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),ROW_STORE_SEND=$(ROW_STORE_SEND),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
 # The secrets the roll attaches (`--list roll-secrets`; a test compares them):
 # the row store's token, from Google's secret store.
 ROLL_SECRETS = ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
@@ -530,7 +531,7 @@ row-store-fill: ## Bring the row store to the pipeline tables, season by season,
 	@set -e; \
 	$(REQUIRE_JOB_SETTINGS); \
 	trap 'rc=$$?; rfail=0; $(RESUME_ALL); [ $$rfail = 0 ] || rc=1; exit $$rc' EXIT; \
-	$(FAILURE_CHECK) --pause 1 --by pause-cron $(PRIVATE_ARGS); \
+	$(FAILURE_CHECK) --pause 1 --by row-store-fill $(PRIVATE_ARGS); \
 	for j in $(SCHED_JOBS); do $(GC) scheduler jobs pause $$j --location $(REGION); done; \
 	echo "Filling the row store $(FILL_STORE) as a Cloud Run job..."; \
 	$(call make_row_store_job,$(ROW_STORE_FILL_JOB),$(ROW_STORE_FILL_ARGS),3600)

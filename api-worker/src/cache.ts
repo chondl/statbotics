@@ -27,9 +27,13 @@ export function forget(): void {
 
 // The publish number in force, read from the row store at most every 5 seconds. When the
 // row store cannot be reached for it, the number held is used, so a request the cache
-// holds is still answered (the design: "When the row store cannot be reached, a request
-// the cache holds is still answered and any other request fails with a 5xx"); the failed
-// read is one Sentry error, and with no number held the request fails.
+// holds is still answered (the design, docs/superpowers/specs/2026-12-16-server-on-
+// cloudflare-design.md, "The API Worker and the row store": "When the row store cannot be
+// reached, a request the cache holds is still answered and any other request fails with
+// a 5xx, which is a Sentry issue"); every failed read is a Sentry error through
+// lines.error, any request the cache does not hold is a 500, and with no number held
+// every request fails. Ruled at the phase 1 join (interfaces, "Settled at the phase 1
+// join"); tested in cache.test.ts "when the row store cannot be reached …".
 async function inForce(env: Env, path: string, family: string): Promise<number> {
   const now = clock.now();
   if (held !== null && now - held.at < IN_FORCE_TTL_MS) return held.inForce;

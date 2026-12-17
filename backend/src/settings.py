@@ -107,6 +107,10 @@ ROLL_TUNABLES: Tuple[str, ...] = (
     "API_LINES_PER_DAY",
     "API_STALLS_PER_DAY",
     "RUN_PROGRESS_LINES_PER_DAY",
+    # The row store's batch and pause (the plan's decision 19): the timing rule may
+    # change them, by ship.env and a ship.
+    "ROW_STORE_BATCH_ROWS",
+    "ROW_STORE_PAUSE_S",
 )
 
 LOCAL_DEFAULTS: Dict[str, str] = {

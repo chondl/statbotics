@@ -47,7 +47,7 @@ def test_rows_built_from_a_run_s_objects_equal_rows_built_from_the_parquet_the_r
     assert set(from_objs) == set(rs.SEASONAL) | {"teams"}
     for table in from_objs:
         assert from_objs[table] == from_tables[table], table
-    assert len(from_objs["matches"]) == 476 and len(from_objs["teams"]) == 278
+    assert len(from_objs["matches"]) == 476 and len(from_objs["teams"]) == 305
 
 
 def test_ints_held_as_floats_or_bools_as_ints_in_memory_make_the_rows_parquet_makes(fixture_tables):
@@ -62,27 +62,21 @@ def test_ints_held_as_floats_or_bools_as_ints_in_memory_make_the_rows_parquet_ma
     assert rs.build_rows(2019, objs, None) == before
 
 
-def test_ord_sorts_as_the_server_s_order_with_no_metric(fixture_tables, tmp_path, monkeypatch):
-    tables = {year: rs.rows_from_tables(year) for year in (2002, 2019, 2026)}
+def test_ord_sorts_as_the_server_s_order_with_no_metric(fixture_tables):
+    tables = {year: rs.rows_from_tables(year) for year in (2002, 2019, 2026, 2027)}
     for table in rs.SEASONAL:
         model, orm = SPECS[table]
         server = [m.pk() for m in duck._query(model, orm, duck._source(str(FIXTURE), table), [], [])]
         rows = [r for year in tables for r in tables[year][table].values()]
         assert [r.k for r in sorted(rows, key=lambda r: r.ord)] == server, table
-    # The teams file as the pipeline writes it (sorted by its key as text). The
-    # fixture's own teams file is not in that order: its cut did not keep the rows'
-    # order (a parallel filter), so it is written again here.
-    teams = rs.teams_from_tables()
-    _write_tables(tmp_path, 2027, rs.objs_from_tables(2026), teams)
-    monkeypatch.setattr(duck, "_sync", lambda: str(tmp_path))
-    monkeypatch.setattr(duck, "_con", None)
+    # The teams file as the pipeline wrote it (its cut keeps the rows' order).
     server_teams = [t.pk() for t in duck.get_teams()]
-    rows = rs.teams_rows(teams)
+    rows = tables[2027]["teams"]
     assert [r.k for r in sorted(rows.values(), key=lambda r: r.ord)] == server_teams
 
 
 def test_teams_rows_come_only_with_the_newest_season_s_teams(fixture_tables, tmp_path, monkeypatch):
-    # The fixture's newest season is 2027 (its teams file alone).
+    # The fixture's newest season is 2027, the one season that holds the teams file.
     assert rs.newest_season() == 2027
     assert "teams" not in rs.rows_from_tables(2026)
     assert "teams" not in rs.rows_from_tables(2019)
@@ -171,16 +165,16 @@ def test_the_fixture_rows_are_the_publish_body_then_every_table_s_rows_in_the_pr
     monkeypatch.setattr(
         boards, "season_board_columns", lambda year, objs: {k: {c: None for c in extra} for k in objs[4]}
     )
-    out = tmp_path / "rows.jsonl"
+    out = tmp_path / "rows.jsonl.gz.base64"
     assert script.main(["--fixture", str(FIXTURE), "--out", str(out), "--batch-rows", "100"]) == 0
     # The script leaves the reads and the clock as it found them.
     assert duck._sync() == str(FIXTURE)
     assert script.trailing.trailing_window_open() is False  # pinned closed by the suite
-    lines = [json.loads(line) for line in out.read_text().splitlines()]
-    # The suite pins the trailing window closed, so the clock of the script's
-    # `--now` reads it closed too here.
+    lines = [json.loads(line) for line in script.unpack(out.read_bytes()).splitlines()]
+    # The script decides the trailing window by the code's rule at its `--now` (open on
+    # Sat 2026-03-07), whatever the suite pins.
     assert lines[0] == {
-        "source": "fixture", "curr_year": 2027, "upcoming_seasons": [2027],
+        "source": "fixture", "curr_year": 2027, "upcoming_seasons": [2027, 2026],
         "breakdown_seasons": lines[0]["breakdown_seasons"], "probe_year": 2026,
     }
     assert 2019 in lines[0]["breakdown_seasons"] and 2027 not in lines[0]["breakdown_seasons"]
@@ -190,7 +184,7 @@ def test_the_fixture_rows_are_the_publish_body_then_every_table_s_rows_in_the_pr
     for line in lines[1:]:
         assert len(line["upserts"]) <= 100 and line["deletes"] == []
         counts[line["table"]] = counts.get(line["table"], 0) + len(line["upserts"])
-    assert counts == {"year": 3, "events": 12, "team_years": 309, "team_events": 329, "matches": 694, "teams": 278}
+    assert counts == {"year": 4, "events": 14, "team_years": 575, "team_events": 407, "matches": 694, "teams": 305}
     assert set(lines[-1]["upserts"][0]) == {"k", "ord", "cols", "h", "body"}
 
 

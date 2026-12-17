@@ -190,7 +190,7 @@ row store. Base: `{ROW_STORE_URL}/_row-store/{store}`.
 | `POST /publish/{n}/commit` | `{}` | `200 {"publish": n}`: `in_force` = max(`in_force`, `n`), `pending` applied, `writing` = `null`, `committed_at` set. A second commit of `n` answers the same and changes nothing. `409` when `n` was never opened. |
 | `GET /check?table=T&year=Y` (no `year` for `teams`) | | `200 {"table": T, "year": Y, "count": c, "checksum": "<64 hex>"}`: `checksum` = SHA-256 hex of the concatenation of `k + "\t" + h + "\n"` over the table-season's rows in ascending `k` (byte order) |
 | `GET /keys?table=T&year=Y` | | `200 {"keys": [["k", "h"], …]}` in ascending `k` |
-| `GET /meta` | | `200` the `meta` table as one JSON object |
+| `GET /meta` | | `200` the seven values of section 3's `meta` before `pending` (`in_force`, `writing`, `curr_year`, `upcoming_seasons`, `breakdown_seasons`, `probe_year`, `committed_at`) as one JSON object |
 
 - **Idempotence**: an upsert sets the row whole (`INSERT … ON CONFLICT(k) DO UPDATE`); a
   delete of an absent key is no error. A batch sent twice leaves the same rows.
@@ -343,7 +343,7 @@ each match day of the season.
 
 | Path | Answer | Phase |
 |---|---|---|
-| `/v3/` and the six entity roots `/v3/year/`, `/v3/team/`, `/v3/team_year/`, `/v3/event/`, `/v3/team_event/`, `/v3/match/` | the server's `{"name": "… V3 Router"}` bodies | 1 |
+| `/v3/` and the six entity roots `/v3/year/`, `/v3/team/`, `/v3/team_year/`, `/v3/event/`, `/v3/team_event/`, `/v3/match/` | the server's answers: `/v3/` is `{"name":"Year V3 Router"}`, each entity root the server's `404` | 1 |
 | `/v3/year/{year}`, `/v3/years`, `/v3/team/{team}`, `/v3/teams`, `/v3/team_year/{team}/{year}`, `/v3/team_years`, `/v3/event/{event}`, `/v3/events`, `/v3/team_event/{team}/{event}`, `/v3/team_events`, `/v3/match/{match}`, `/v3/matches` | from `main`, as the server's `src/api/*.py` | 1 |
 | `/v3/site/upcoming_matches`, `/v3/site/noteworthy_matches/{year}` | from `main`, W2's answers | 1 |
 | `/_row-store/{store}/…` | section 5 | 1 |
@@ -536,15 +536,21 @@ pointer.
 
 ### 9.1 The API fixture (`backend/tests/data/api_fixture/`)
 
-- `parquet/{year}/{table}.parquet`: seasons 2002, 2019, 2026 and the teams of 2027;
+- `parquet/{year}/{table}.parquet`: seasons 2002, 2019, 2026 and 2027;
+  2027 cut to two events (2027casac and 2027cayos as made at the join, no match played),
+  the team years and teams of every team the fixture names, and its year row; each cut
+  keeps the rows in the order the pipeline wrote them;
   2026 cut to eight events (a California district event of each half, a district
   championship, a regional, an off-season event, 2026isios, 2026cancmp and one event of
   week 1) with every team event, match and team year they name; 2002 and 2019 cut to two
   events each. As made at step 0: 2002cmp and 2002nj; 2019casj and 2019oncmp; 2026arli,
   2026caclv, 2026cancmp, 2026casgv, 2026catstd, 2026isios, 2026mefal and 2026oncmp
-  (476 matches, 219 team events, 200 team years); 278 teams of 2027; 2.9 MB of Parquet.
-  Sized so that `rows.jsonl` stays under 8 MB; `answers.jsonl` keeps each distinct body
-  once (a bulk page past the fixture's rows is `[]` for many requests).
+  (476 matches, 219 team events, 200 team years); at the join, 2027's 78 team events,
+  266 team years and 305 teams. The rows are 22 MB as text (the team years'
+  `team_matches` column alone 8 MB), so both large files are kept gzipped as base64 text
+  in lines of 76 characters (`answers.jsonl.gz.base64`, `rows.jsonl.gz.base64`, about
+  3 MB each): the Worker's test runtime does not take a 21 MB module. `answers.jsonl`
+  keeps each distinct body once (`same_as`).
 - `requests_real.txt`: distinct request lines (path and query) of the public routes and
   the two page exceptions, drawn from the server's request logs by route family in
   proportion, at least 8 of a family where the logs hold that many, the pipeline's own
@@ -772,3 +778,85 @@ production tables and request logs.
    fails"; "the DDL makes the six tables and `meta` from `schema.json`");
    `test/calibration.json` with every value `believed`.
 9. Commits; every unit starts from that commit.
+
+## Settled at the phase 1 join
+
+Where a unit's report found this page unworkable or silent, Thu 2026-12-17. The code and
+the sections above now agree with each line.
+
+- **`/v3/` and the entity roots** (7.1): built to the server, which answers `/v3/` with
+  `{"name":"Year V3 Router"}` and each of the six entity roots with its `404`.
+- **`GET /meta`** (5): the seven values of section 3 before `pending`; `opened` and
+  `pending` are kept in the table and not returned (the contract vectors check seven).
+- **The row store's methods** (7.2): `publishBegin`, `publishRows`, `publishCommit`,
+  `check` and `keys` return a refusal (`{refused, detail}`) instead of throwing, and the
+  Worker turns it into the protocol's 4xx; so a refusal is not an exception in the
+  Worker's log. The pipeline sees the 4xx as `RowStoreRefused` and records
+  `row-store-failed` (`test_row_store_publish.py` "a send refused after two of five
+  batches records `row-store-failed` …").
+- **`ReadRequest`** (7.2): `params` is `{path, query}` for a route; the publish probe and
+  the idle probe read through two named probe routes (`PROBE_LOOKUP`, `PROBE_PAGE` in
+  `queries.ts`), so neither reads `meta` first. The very first publish probe after a
+  row store is made reports `probe_failed: both` (no `probe_year` committed yet).
+- **The cache** (7.3): an answer of status 400 or 422 is stored as a 200 carrying its
+  own status in the header `x-statbotics-cached-status`, since a cache following HTTP's
+  rules stores neither, and is answered with its own status.
+- **The row store not reached for the publish number** (7.3): the number held is used
+  past its 5 seconds only while the row store cannot be reached, each failed read being
+  a Sentry error through `lines.error`; a request the cache holds is answered and any
+  other is a 500. This is the design's own rule
+  ([the design](../specs/2026-12-16-server-on-cloudflare-design.md#the-api-worker-and-the-row-store):
+  "When the row store cannot be reached, a request the cache holds is still answered and
+  any other request fails with a 5xx, which is a Sentry issue"), tested in
+  `cache.test.ts`. The site carries the failure on one branch only (it throws when no
+  number is held), so neither guard flags it and it has no entry on the allowed-fallbacks
+  list; `cache.ts` cites the design at the site.
+- **The Worker's settings in `lines`** (8): `lines` reads `SENTRY_DSN`, `RELEASE_COMMIT`
+  and `ROW_STORE_TOKEN` (to filter it out of events) through `import { env } from
+  "cloudflare:workers"`. With `SENTRY_DSN` empty it sends nothing, which only the suite
+  uses: `make ship` refuses to start when `SENTRY_DSN_SERVER` is empty, before the API
+  Worker is deployed (`test_ship_target.py` "an empty server DSN stops the ship before
+  the API Worker is deployed"), and the deploy always passes it as `--var SENTRY_DSN`.
+- **`lines.flush(ctx)`** (8): the fetch handler calls it after every request's line, the
+  error path included, and the scheduled handler after its idle-probe line.
+- **The page exceptions** (7.5): their success path runs through `read` →
+  `queries.ts` `site` → `answerUpcoming` / `answerNoteworthy`; the suite's answer
+  comparison asks every recorded request of both families through the Worker's `fetch`.
+  Among upcoming matches of equal sort value the server's order is DuckDB's: the Worker
+  orders them by season, then `ord`, and they compare equal under ties.
+- **Equal under ties** (9.4): a run of tied rows cut at the start of an offset page, as at
+  its end, may hold other rows of the run's value.
+- **The API fixture** (9.1): 2027 holds two events and their tables, so the server
+  answers no request of the sets with a 500 (it answered 193 with `TableMissing` when
+  2027 held its teams alone); `make_api_fixture.py --tables-only` remakes the Parquet
+  and keeps `requests_real.txt`; the answers were recorded again over it. The rows and
+  the answers are kept as `rows.jsonl.gz.base64` and `answers.jsonl.gz.base64`; the
+  logical files are the decompressed text. `make_fixture_rows.py` and
+  `make_board_vectors.py` decide the trailing window by the code's rule at their own
+  clocks, so they make the same bytes on any day; `test_api_fixture_rows.py` holds both
+  files to their scripts.
+- **The board vectors** (7.5): made by `rows.build_rows` through `rows.with_boards`, each
+  body `answer.answer_json`, so the vectors' rows are the publish step's rows.
+- **The publish step's additions** (6.2, 6.3), additive to the shapes: `SendResult.publish`
+  and `.stopped_at`, the client's budget methods, `publish_rows(..., only=)` (the teams
+  table alone for `refresh_teams`), `RowStoreRefused.result` and `.table`;
+  `probe_year` is the current season minus one; `TRIES` is 3. A row holding a NaN or
+  infinite float raises `ValueError` and fails the run (none in the fixture or the
+  tables seen).
+- **Failure kinds and sources** (1): the run lines' phrases for `row-store-failed` and
+  `row-store-differs`; the two sources in `test_failures.py`; the three kinds in the
+  kinds table of
+  [the no-fallbacks details](../specs/2026-12-11-no-fallbacks-design-details.md#kinds);
+  `job-row-store-fill` and `job-replay` have the reprocess job's limit, 3,600 s.
+- **The roll** (1, 11): `ROW_STORE_BATCH_ROWS` and `ROW_STORE_PAUSE_S` are in
+  `ROLL_TUNABLES`, so every roll sets them from `ship.env` (the plan's decision 19).
+- **The token's step** (11): the secret's creation, rotation and grant are the step
+  `deploy.sh row-store-secret`, which `row_store_token.py` runs (a rig `.py` may not name
+  `iam-policy`).
+- **The rig's command lines** (11): `api_worker_check.py` takes `--api-host` besides the
+  three named; `make replay-match-day DAY=list` takes `SEASON`; `make row-store-fill`
+  opens its pause window as `row-store-fill`; `sentry_setup.py row-store-timing --hours
+  --store` and `idle-probes --days`; `compare-live.ts --a --b --requests <file>…
+  [--headers]`.
+- **The suite's time bound** (12): `vitest.config.ts` sets `testTimeout` to 120 s, a bound
+  for a hung test only, so no test passes or fails by its time on a loaded machine.

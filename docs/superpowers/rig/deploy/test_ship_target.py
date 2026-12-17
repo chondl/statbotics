@@ -464,6 +464,14 @@ class Ship(MakeCase):
         self.assertIn("SENTRY_DSN_PAGES", out + err)
         self.assertFalse(self.calls("gcloud"))
 
+    def test_an_empty_server_dsn_stops_the_ship_before_the_api_worker_is_deployed(self):
+        # The API Worker sends nothing to Sentry when its SENTRY_DSN is empty (the silent
+        # off its tests rely on); production must never run it so, so the ship refuses first.
+        rc, out, err = self.make("ship", "SENTRY_DSN_SERVER=")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("SENTRY_DSN_SERVER", out + err)
+        self.assertFalse(self.calls("gcloud") or self.calls("yarn"))
+
 
 class Scheduler(MakeCase):
     def test_schedule_creates_or_updates_all_five_jobs_from_the_sources_table(self):
@@ -626,8 +634,8 @@ class RowStoreTargets(MakeCase):
             self.assertEqual(sorted(paused), sorted(JOBS))
             self.assertEqual(sorted(resumed), sorted(JOBS))
             puts = [r for r in self.services.cloudflare.requests if r[0] == "PUT" and r[1].endswith("failures%2Fpause.json")]
-            # failure_check.py takes `--by` from a fixed list; the fill pauses as pause-cron does.
-            self.assertEqual(json.loads(puts[0][3])["by"], "pause-cron")
+            # The pause window names the target that opened it.
+            self.assertEqual(json.loads(puts[0][3])["by"], "row-store-fill")
             self.assertNotIn("failures/pause.json", self.services.cloudflare.buckets["statbotics-private"])
 
     def test_the_fill_and_replay_jobs_are_given_every_required_setting(self):

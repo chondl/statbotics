@@ -24,7 +24,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Phase | State | Date | PR | Evidence |
 |---|---|---|---|---|
 | Design | approved | Thu 2026-12-17 | | the design document as approved |
-| 1 The row store, filled from Google | not started | | | |
+| 1 The row store, filled from Google | in progress | Thu 2026-12-17 | | six of seven units built and joined on the build branch; P2 not started |
 | 2 Real requests compared | not started | | | |
 | 3 The API answered by the API Worker | not started | | | |
 | 4 The pipeline moves to Cloudflare | not started | | | |
@@ -36,20 +36,20 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Unit | State | Date | PR | Evidence |
 |---|---|---|---|---|
 | Step 0 (coordinator) | built | Thu 2026-12-17 | | backend `1571 passed`; deploy `Ran 323 tests … OK`; `test_rig_documents.py` `4 passed`; frontend node tests exit 0 (the guard `10 pass`); `yarn -s vitest run` in `api-worker` `3 passed`; `tsc --noEmit` exit 0. The API fixture made by `make_api_fixture.py` read-only from production: 2.9 MB of Parquet, 466 request lines from 60,000 log entries over Tue 2026-11-17 22:11 PT to Wed 2026-12-16 23:59 PT |
-| W1 The row store and the API Worker | not started | | | |
-| W2 The page exceptions | not started | | | |
-| W3 The Worker's lines and their readers | not started | | | |
-| P1 The publish step | not started | | | |
+| W1 The row store and the API Worker | built and joined | Thu 2026-12-17 | | `soc/w1` at `df2064f4` merged into the build branch; the joined suites below |
+| W2 The page exceptions | built and joined | Thu 2026-12-17 | | `soc/w2` at `394258fc` merged; vectors remade with `answer_json`, unchanged bytes |
+| W3 The Worker's lines and their readers | built and joined | Thu 2026-12-17 | | `soc/w3` at `d955793a` merged |
+| P1 The publish step | built and joined | Thu 2026-12-17 | | `soc/p1` at `04af184d` merged; the five failures it reported fixed at the join |
 | P2 The replay of two match days (starts when P1 and W2 have merged) | not started | | | |
-| C1 The answer comparison | not started | | | |
-| D1 Deploy, rig and documents | not started | | | |
+| C1 The answer comparison | built and joined | Thu 2026-12-17 | | `soc/c1` at `0930037b` merged; `answers.test.ts` runs (no longer skipped) and passes over 2,451 recorded answers |
+| D1 Deploy, rig and documents | built and joined | Thu 2026-12-17 | | `soc/d1` at `9aba53c2` merged |
 | T1 Two row stores taking turns (only if the rule calls for it) | not started | | | |
 
 ## Phase 1 coordinator steps
 
 | Step | State | Date | Evidence |
 |---|---|---|---|
-| 1 Join (fixture rows and board vectors made again; P2 started and merged) and suites' times | not started | | |
+| 1 Join (fixture rows and board vectors made again; P2 started and merged) and suites' times | in progress: six units joined, P2 not started | Thu 2026-12-17 | `make test-backend` `1631 passed` in 79 s; `make test-deploy` `Ran 378 tests … OK` (+5, +3) in 29 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 10 s; `make test-api-worker` `82 passed (82)` in 26 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python kept 27, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run at this join |
 | 2 Review of the whole | not started | | |
 | 3 Token created and granted at Google; first ship, sending off | not started | | |
 | 4 Token in the Worker; calibration run | not started | | |
@@ -81,4 +81,20 @@ Units are listed here when each phase is detailed in the plan.
 
 ## Findings and decisions recorded during the build
 
-None yet.
+- Thu 2026-12-17, the phase 1 join: what the units' reports raised is settled in
+  [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md#settled-at-the-phase-1-join).
+  Three rulings under the Fallbacks rule: the cache's use of the held publish number while
+  the row store cannot be reached is the design's own rule (each failed read a Sentry
+  error, anything the cache does not hold a 500), so it stays; the API Worker's silent
+  off with an empty `SENTRY_DSN` is for the suite only, and `make ship` refuses an empty
+  `SENTRY_DSN_SERVER` before the Worker is deployed (tested); the row store's refusal
+  objects reach the pipeline as a 4xx and are recorded `row-store-failed` (tested).
+- The API fixture's 2027 held only its teams, so the server answered 193 recorded
+  requests with 500; 2027 now holds two events and their tables, the answers were
+  recorded again and none is a 500.
+- Left for P2 or the owner: the replay job's run limit is the reprocess job's 3,600 s
+  while its Cloud Run task may run 21,600 s (a long replay would read as `run-slow`);
+  the Worker's slow-request lines have no daily cap (the server's are capped at
+  `API_LINES_PER_DAY`); `make api-worker-sentry-test` matches its line by the text
+  `sentry-test`, so an earlier line can count; the Mermaid diagram D1 changed in
+  DEPLOY.md §6 has not been rendered and checked.

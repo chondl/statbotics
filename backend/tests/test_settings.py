@@ -43,7 +43,7 @@ ROW_STORE_TUNABLES = {
 # Tunables the roll sets from ship.env (the API latency lines design, and the run
 # lines' progress ceiling): not required, each with a default.
 ROLL_TUNABLES = ("API_SLOW_S", "API_SUMMARY_S", "API_STALL_S", "API_LINES_PER_DAY", "API_STALLS_PER_DAY",
-                 "RUN_PROGRESS_LINES_PER_DAY")
+                 "RUN_PROGRESS_LINES_PER_DAY", "ROW_STORE_BATCH_ROWS", "ROW_STORE_PAUSE_S")
 
 
 def _production(monkeypatch):
@@ -78,7 +78,7 @@ def test_the_lists_hold_the_interface_names():
 def test_the_api_latency_tunables_have_the_design_s_defaults(monkeypatch):
     for name in ROLL_TUNABLES:
         monkeypatch.delenv(name, raising=False)
-    assert [settings.tunable(n) for n in ROLL_TUNABLES] == ["1.0", "300", "5", "5000", "100", "1500"]
+    assert [settings.tunable(n) for n in ROLL_TUNABLES] == ["1.0", "300", "5", "5000", "100", "1500", "500", "0.05"]
     monkeypatch.setenv("API_SLOW_S", "0.5")
     assert settings.tunable("API_SLOW_S") == "0.5"
 

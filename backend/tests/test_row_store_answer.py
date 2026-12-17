@@ -18,7 +18,7 @@ from src.row_store import rows as rs
 from src.row_store.answer import answer_json
 
 FIXTURE = Path(__file__).parent / "data" / "api_fixture"
-SEASONS = (2002, 2019, 2026)
+SEASONS = (2002, 2019, 2026, 2027)
 
 
 class _Later(datetime):
@@ -75,7 +75,8 @@ def test_answer_json_of_every_fixture_row_equals_the_server_s_route_answer_byte_
     for table, route in LISTS.items():
         for year in SEASONS:
             models = rs.models_from_tables(year, table)
-            assert 0 < len(models) <= 1000
+            # 2027 has played no match yet.
+            assert (0 < len(models) or (year, table) == (2027, "matches")) and len(models) <= 1000
             assert _get(client, route.format(y=year)) == "[" + ",".join(map(answer_json, models)) + "]"
             checked += len(models)
             for model in models[:3]:
@@ -88,4 +89,5 @@ def test_answer_json_of_every_fixture_row_equals_the_server_s_route_answer_byte_
         table = "year" if model in years else "teams"
         assert _get(client, _route(table, model)) == answer_json(model), model.pk()
     checked += len(years) + len(teams)
-    assert checked == 476 + 113 + 105 + 219 + 45 + 65 + 200 + 44 + 65 + 12 + 3 + 278
+    matches, team_events, team_years = 476 + 113 + 105, 219 + 45 + 65 + 78, 200 + 44 + 65 + 266
+    assert checked == matches + team_events + team_years + 14 + 4 + 305

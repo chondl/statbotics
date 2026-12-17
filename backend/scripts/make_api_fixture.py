@@ -1,7 +1,8 @@
 """Write the API fixture from production, read-only (server-on-Cloudflare interfaces, 9.1).
 
     PROD=False python backend/scripts/make_api_fixture.py --out backend/tests/data/api_fixture \
-        [--bucket statbotics-staging-site] [--project statbotics-staging] [--log-limit 40000]
+        [--bucket statbotics-staging-site] [--project statbotics-staging] [--log-limit 40000] \
+        [--tables-only]
 
 Reads, with the operator's Google credentials, the pipeline's index (`manifest.json`)
 and the Parquet tables it names for the fixture's seasons, and the server's request logs;
@@ -9,7 +10,9 @@ writes nothing anywhere but `--out`:
 
 - `parquet/{year}/{table}.parquet`: seasons 2002, 2019 and 2026 cut to a few events
   (every team event, match and team year they name, and the season's `year` row), and
-  the teams of 2027 that any of those events names;
+  2027 cut to two events, with the team years and the teams of every team the fixture
+  names; every cut keeps the rows in the order the pipeline wrote them. With
+  `--tables-only` the tables alone are written and `requests_real.txt` is kept;
 - `requests_real.txt`: distinct request lines (path and query) of the public routes and
   the two page exceptions from the request logs, the pipeline's own calls left out, drawn
   by route family in proportion to their counts; a line that is not a route of the API
@@ -125,12 +128,29 @@ def pick_two(events: pa.Table, matches: pa.Table, prefer: str) -> List[str]:
     return [r[0] for r in rows]
 
 
-def cut(table: pa.Table, column: str, keep: Set) -> pa.Table:
+def pick_2027(events: pa.Table, team_events: pa.Table, teams: Set[int]) -> List[str]:
+    """Two events of the season before its matches: those naming most of the fixture's
+    teams, then by key."""
     con = duckdb.connect()
-    con.register("t", table)
+    con.register("e", events)
+    con.register("te", team_events)
+    con.register("k", pa.table({"v": pa.array(sorted(teams), type=pa.int64())}))
+    rows = con.execute(
+        "SELECT e.key, (SELECT count(*) FROM te WHERE te.event = e.key AND te.team IN (SELECT v FROM k)) AS n "
+        "FROM e ORDER BY n DESC, e.key LIMIT 2"
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+def cut(table: pa.Table, column: str, keep: Set) -> pa.Table:
+    # One thread and the rows' own numbers: the rows stay in the order the pipeline wrote
+    # them (a filter run on several threads does not keep it).
+    con = duckdb.connect(config={"threads": 1})
+    con.register("t", table.append_column("__row", pa.array(range(table.num_rows), type=pa.int64())))
     con.register("k", pa.table({"v": pa.array(sorted(keep))}))
-    # A filter keeps the rows in the order the pipeline wrote them (its key as text).
-    return con.execute(f'SELECT t.* FROM t WHERE "{column}" IN (SELECT v FROM k)').to_arrow_table()
+    return con.execute(
+        f'SELECT * EXCLUDE (__row) FROM t WHERE "{column}" IN (SELECT v FROM k) ORDER BY __row'
+    ).to_arrow_table()
 
 
 def write(out: Path, year: int, name: str, table: pa.Table) -> None:
@@ -159,6 +179,19 @@ def fixture_tables(bucket, manifest: Dict, out: Path) -> None:
         write(out, year, "team_years", cut(tables["team_years"], "team", teams))
         write(out, year, "year", tables["year"])
         print(f"{year} events: {', '.join(sorted(keys))}")
+    # The newest season, which the server reads for /v3/teams and for every request that
+    # names it (a season it lists without its tables answers 500): two of its events, the
+    # team years of every team the fixture names, and its year row.
+    tables = {t: read_table(bucket, manifest, TEAMS_SEASON, t) for t in ("events", "matches", "team_events", "team_years", "year")}
+    keys = pick_2027(tables["events"], tables["team_events"], all_teams)
+    team_events = cut(tables["team_events"], "event", set(keys))
+    all_teams |= set(team_events.column("team").to_pylist())
+    write(out, TEAMS_SEASON, "events", cut(tables["events"], "key", set(keys)))
+    write(out, TEAMS_SEASON, "team_events", team_events)
+    write(out, TEAMS_SEASON, "matches", cut(tables["matches"], "event", set(keys)))
+    write(out, TEAMS_SEASON, "team_years", cut(tables["team_years"], "team", all_teams))
+    write(out, TEAMS_SEASON, "year", tables["year"])
+    print(f"{TEAMS_SEASON} events: {', '.join(sorted(keys))}")
     teams = read_table(bucket, manifest, TEAMS_SEASON, "teams")
     write(out, TEAMS_SEASON, "teams", cut(teams, "team", all_teams))
 
@@ -220,10 +253,14 @@ def main() -> int:
     ap.add_argument("--bucket", default="statbotics-staging-site")
     ap.add_argument("--project", default="statbotics-staging")
     ap.add_argument("--log-limit", type=int, default=40000)
+    ap.add_argument("--tables-only", action="store_true",
+                    help="write the Parquet tables only and keep requests_real.txt as it is")
     args = ap.parse_args()
     bucket = storage.Client(project=args.project).bucket(args.bucket)
     manifest = json.loads(bucket.blob("manifest.json").download_as_bytes())
     fixture_tables(bucket, manifest, args.out)
+    if args.tables_only:
+        return 0
     chosen = sample(request_lines(args.project, args.log_limit))
     (args.out / "requests_real.txt").write_text("\n".join(chosen) + "\n")
     print(f"requests_real.txt: {len(chosen)} lines")

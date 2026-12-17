@@ -171,6 +171,8 @@ _PHRASES = {
     "tba-rejected": "TBA refused the key",
     "tba-unreadable": "could not read TBA's answer for {s}",
     "tba-gone": "TBA no longer has {s}",
+    "row-store-failed": "the row store did not take {s}",
+    "row-store-differs": "the row store differs for {s}",
     "run-failed": "run failed{for_s}",
 }
 
