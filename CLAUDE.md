@@ -255,7 +255,9 @@ absent or failing, and fail on any flagged site the allowed-fallbacks list does 
   `throw` and a `.catch(` handler that does not throw inline, in `frontend/src/**`; `?? []`,
   `|| []`, `?? {}`, `|| {}` and a ternary to `[]` or `{}`, in `frontend/src/api/**`; and
   `process.env` read with a default, in `frontend/src/**`, `frontend/scripts/**` and
-  `frontend/*.js`, outside `frontend/next.config.js`.
+  `frontend/*.js`, outside `frontend/next.config.js`; and all three kinds in the API
+  Worker's source, `api-worker/src/**`, where a setting read with a default is `env.X` or
+  `this.env.X` with `??`, `||` or as a ternary's condition.
 
 Three shapes are innocent and not flagged, each with a sample test in the Python guard: a
 named not-found exception turned into an absent value (`except NotFound: return None`), an

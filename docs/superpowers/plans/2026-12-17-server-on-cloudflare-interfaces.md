@@ -71,6 +71,7 @@ api-worker/                       the API Worker (TypeScript), its own yarn pack
   src/publish.ts                  the publish protocol's Worker side, the publish probe (W1)
   src/cache.ts                    the cache and the publish number                    (W1)
   src/schema.ts                   reads schema.json, emits DDL                        (step 0, then W1)
+  src/types.ts                    the shapes the modules share                         (step 0, then the coordinator)
   src/site/                       the two page exceptions' answers                    (W2)
   src/lines/                      log lines to Sentry                                 (W3)
   src/compare/                    equal under ties                                    (C1)
@@ -146,7 +147,8 @@ The fallback guards' scope gains `api-worker/src/**` (section 12.3).
   `order_key`, is the board's order; `NULL` where the match is not on that board), and
   `board_rows TEXT` (a JSON object: board name to the match's MatchRow on that board, for
   the boards the season's record files offer). A `metric` cannot name an extra column.
-  The matches table then has 94 columns, inside the 100 a table may have.
+  The matches table then has 96 columns (80 of its own, 5 of every table, 11 extra),
+  inside the 100 a table may have.
 - **The table `meta`** (`name TEXT PRIMARY KEY, value TEXT` JSON): `in_force` (the publish
   number in force, an integer, 0 before the first commit), `writing` (the open publish's
   number or `null`), `curr_year`, `upcoming_seasons` (list), `breakdown_seasons` (list),
@@ -538,10 +540,16 @@ pointer.
   2026 cut to eight events (a California district event of each half, a district
   championship, a regional, an off-season event, 2026isios, 2026cancmp and one event of
   week 1) with every team event, match and team year they name; 2002 and 2019 cut to two
-  events each. Sized so that `rows.jsonl` and `answers.jsonl` stay under 8 MB each.
-- `requests_real.txt`: about 500 distinct request lines (path and query) of the public
-  routes and the two page exceptions, drawn from the server's request logs of the 30 days
-  to Wed 12-16 by route family in proportion, the pipeline's own calls left out.
+  events each. As made at step 0: 2002cmp and 2002nj; 2019casj and 2019oncmp; 2026arli,
+  2026caclv, 2026cancmp, 2026casgv, 2026catstd, 2026isios, 2026mefal and 2026oncmp
+  (476 matches, 219 team events, 200 team years); 278 teams of 2027; 2.9 MB of Parquet.
+  Sized so that `rows.jsonl` stays under 8 MB; `answers.jsonl` keeps each distinct body
+  once (a bulk page past the fixture's rows is `[]` for many requests).
+- `requests_real.txt`: distinct request lines (path and query) of the public routes and
+  the two page exceptions, drawn from the server's request logs by route family in
+  proportion, at least 8 of a family where the logs hold that many, the pipeline's own
+  calls left out. As made at step 0: 466 lines from 60,000 log entries read 2,000 a day
+  over Tue 2026-11-17 22:11 PT to Wed 2026-12-16 23:59 PT.
 - `requests_edge.txt`: the edge-case set, generated from `schema.json` by
   `backend/scripts/make_edge_requests.py`: every filter alone and in pairs, every column as
   `metric` in both directions (and with `ascending` absent), `limit` 0, 1, 1000, 1001,
@@ -668,7 +676,7 @@ deploy/api_worker_check.py --address https://<TEST_ADDRESS> --commit <commit> --
 
 | Outside system | Fake in the suite | Calibration run (once, during the build) |
 |---|---|---|
-| Cloudflare's Worker and Durable Object runtime | workerd through `@cloudflare/vitest-pool-workers` (Miniflare), run locally, storage in a temporary folder, every outbound `fetch` refused by the suite's configuration (a test shows a `fetch` to an outside address fails) | the coordinator, after the first ship: the contract vectors sent to the replay row store, publish numbers compared relative to the first answer, their `rows_written` figures recorded; after the fill, a boolean column read back through a public route's filter (`/v3/matches?event=…&elim=true`, compared with the server's by `make compare-live`); written to `api-worker/test/calibration.json` (`seen` with date, `believed` until then) |
+| Cloudflare's Worker and Durable Object runtime | workerd through `@cloudflare/vitest-plugin` (Miniflare; the package `@cloudflare/vitest-pool-workers` was renamed to it), run locally, storage in a temporary folder, every outbound `fetch` answered by the suite's configuration with a 500 naming the refusal, so nothing leaves the machine (`test/step0/outbound.test.ts`) | the coordinator, after the first ship: the contract vectors sent to the replay row store, publish numbers compared relative to the first answer, their `rows_written` figures recorded; after the fill, a boolean column read back through a public route's filter (`/v3/matches?event=…&elim=true`, compared with the server's by `make compare-live`); written to `api-worker/test/calibration.json` (`seen` with date, `believed` until then) |
 | The row store, seen from the pipeline | `backend/tests/fake_row_store.py`, the protocol in memory, with `SEEN` and `BELIEVED` lists | the contract vectors (section 5) on both sides; then the first real publish's check |
 | R2 (failure record, phase 3) | Miniflare's R2 binding | phase 3 |
 | Cloudflare's cache and purge (edge check) | an opener stand-in in `test_edge_copy_check.py` | the edge check itself, in production |
@@ -704,7 +712,7 @@ in the allowed-fallbacks list and reports its counts; the coordinator sets `PINN
 
 | Unit | Owns |
 |---|---|
-| step 0, then the coordinator | `backend/src/row_store/__init__.py`, `schema.py`, `schema.json`; `backend/tests/test_row_store_schema.py`; `backend/tests/data/row_store_protocol.json`; `backend/tests/fake_row_store.py`, `backend/tests/test_row_store_protocol.py`; `backend/src/settings.py` and `backend/tests/test_settings.py` (the row store's settings); `backend/tests/data/api_fixture/parquet/`, `requests_real.txt`, `backend/scripts/make_api_fixture.py`; `frontend/tests/fallbacks.test.mjs`, `backend/tests/test_documents.py` and the root CLAUDE.md's "Fallbacks" (the guard's new scope); `api-worker/test/step0/`, `api-worker/test/calibration.json`; at the join, `backend/tests/test_api_fixture_rows.py`, `rows.jsonl`, `row_store_board_vectors.json` made by their scripts. Step 0 also writes the first versions of every other file of section 2 (the skeleton) and the roll's lines of the `Makefile` and `ship.env` with `test_ship_target.py`'s matching cases, which then belong to the units below |
+| step 0, then the coordinator | `backend/src/row_store/__init__.py`, `schema.py`, `schema.json`; `backend/tests/test_row_store_schema.py`; `backend/tests/data/row_store_protocol.json`; `backend/tests/fake_row_store.py`, `backend/tests/test_row_store_protocol.py`; `backend/src/settings.py` and `backend/tests/test_settings.py` (the row store's settings); `backend/tests/data/api_fixture/parquet/`, `requests_real.txt`, `backend/scripts/make_api_fixture.py`; `frontend/tests/fallbacks.test.mjs`, `backend/tests/test_documents.py` and the root CLAUDE.md's "Fallbacks" (the guard's new scope); `api-worker/test/step0/`, `api-worker/test/env.d.ts`, `api-worker/src/types.ts`, `api-worker/test/calibration.json`; at the join, `backend/tests/test_api_fixture_rows.py`, `rows.jsonl`, `row_store_board_vectors.json` made by their scripts. Step 0 also writes the first versions of every other file of section 2 (the skeleton) and the roll's lines of the `Makefile` and `ship.env` with `test_ship_target.py`'s matching cases, which then belong to the units below |
 | W1 | `api-worker/src/` except `site/`, `lines/`, `compare/`, `limits/`, `copy/`; `api-worker/test/w1/` |
 | W2 | `api-worker/src/site/`, `api-worker/test/w2/`, `backend/src/row_store/boards.py`, `backend/scripts/make_board_vectors.py`, `backend/tests/test_row_store_boards.py` |
 | W3 | `api-worker/src/lines/`, `api-worker/test/w3/`, `docs/superpowers/rig/deploy/sentry_setup.py`, `test_sentry_setup.py` |
@@ -755,8 +763,9 @@ production tables and request logs.
    `make_api_fixture.py`, checking that no request line holds anything but a route and its
    parameters.
 8. `api-worker/`: `package.json` with exact versions of `wrangler`,
-   `@cloudflare/vitest-pool-workers`, `vitest`, `typescript`, `@cloudflare/workers-types`,
-   `@sentry/cloudflare` and `tsx`; `yarn.lock`; `tsconfig.json`; `vitest.config.ts`
+   `@cloudflare/vitest-plugin`, `vitest`, `vite`, `typescript`, `@cloudflare/workers-types`,
+   `@sentry/cloudflare` and `tsx`; `src/types.ts` (the shapes the modules share, changed
+   only by the coordinator); `yarn.lock`; `tsconfig.json`; `vitest.config.ts`
    (outbound `fetch` refused); `wrangler.toml` (section 7.4); `src/schema.ts` (DDL from
    `schema.json`); the other files of section 2 with their exported signatures, each body
    throwing `new Error("not built")`; `test/step0/` ("a `fetch` to an outside address

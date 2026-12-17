@@ -267,6 +267,17 @@ class Ship(MakeCase):
             self.assertNotIn(flag, args)
         self.assertNotIn("deploy", args)
 
+    def test_the_roll_s_update_secrets_names_equal_list_roll_secrets(self):
+        # The row store's token is attached by the roll, so the first ship that needs
+        # it is not stopped by settings-check (which leaves these names out).
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        roll = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "services", "update"]]
+        args = roll[0]
+        value = args[args.index("--update-secrets") + 1]
+        self.assertEqual(env_names(value), settings_list("roll-secrets"))
+        self.assertIn("ROW_STORE_TOKEN=row-store-token:latest", value.split(","))
+
     def test_the_whole_output_is_in_a_new_ship_log(self):
         rc, out, _ = self.passing_ship()
         logs = os.listdir(self.logs)

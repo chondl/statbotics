@@ -11,6 +11,13 @@ Standard library only: the image's start command runs
   its ``LOCAL_DEFAULTS`` entry (``""`` when it has none).
 - ``tunable(name)``: a setting with a default that holds everywhere. The
   roll sets ``ROLL_TUNABLES`` from the rig's ship.env (``--list roll``).
+- ``switch(name)``: a required setting that is exactly ``"1"`` (True) or
+  ``"0"`` (False); any other value raises ``BadSetting(name)``, and
+  ``--check`` refuses it. ``ROW_STORE_SEND`` is the one switch; it exists in
+  phases 1 and 2 of the server-on-Cloudflare build and goes in phase 3.
+- ``SET_BY_ROLL`` are set by the roll's ``--update-env-vars`` and
+  ``SET_BY_ROLL_SECRETS`` by its ``--update-secrets``; ``--list service``,
+  what the live service must hold before a roll, leaves out both.
 """
 
 import os
@@ -20,6 +27,10 @@ from typing import Dict, Literal, Tuple
 
 class MissingSetting(Exception):
     """A required setting is unset; ``str(e)`` names it."""
+
+
+class BadSetting(Exception):
+    """A setting holds a value it may not take; ``str(e)`` names it."""
 
 
 REQUIRED_SERVICE: Tuple[str, ...] = (
@@ -34,11 +45,26 @@ REQUIRED_SERVICE: Tuple[str, ...] = (
     "SENTRY_DSN",
     "BACKEND_URL",
     "RELEASE_COMMIT",
+    # The row store (docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md,
+    # section 1): where the pipeline sends a publish's changed rows, whether it sends
+    # (phases 1 and 2 only), and the bearer token the API Worker checks.
+    "ROW_STORE_URL",
+    "ROW_STORE_SEND",
+    "ROW_STORE_TOKEN",
 )
 REQUIRED_JOB: Tuple[str, ...] = tuple(
     n for n in REQUIRED_SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT")
 )
-SET_BY_ROLL: Tuple[str, ...] = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET")
+SET_BY_ROLL: Tuple[str, ...] = (
+    "RELEASE_COMMIT",
+    "SENTRY_DSN",
+    "R2_PRIVATE_BUCKET",
+    "ROW_STORE_URL",
+    "ROW_STORE_SEND",
+)
+# Attached by the roll's --update-secrets from Google's secret store.
+SET_BY_ROLL_SECRETS: Tuple[str, ...] = ("ROW_STORE_TOKEN",)
+SWITCHES: Tuple[str, ...] = ("ROW_STORE_SEND",)
 
 TUNABLE_DEFAULTS: Dict[str, str] = {
     "DUCKDB_SYNC_TTL": "30",
@@ -63,6 +89,14 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     # The Cloud Run revision, which Cloud Run sets in every instance; empty in
     # local runs and tests.
     "K_REVISION": "",
+    # The row store's send (interfaces 5): rows per batch, the pause after each, the
+    # waits before each retry, each call's time-out, and the most one publish's send
+    # may take inside the server.
+    "ROW_STORE_BATCH_ROWS": "500",
+    "ROW_STORE_PAUSE_S": "0.05",
+    "ROW_STORE_RETRY_S": "1",
+    "ROW_STORE_TIMEOUT_S": "10",
+    "ROW_STORE_SEND_BUDGET_S": "15",
 }
 # The tunables the roll sets from ship.env (`--list roll`), so changing one is
 # a one-line change to ship.env and a ship.
@@ -82,6 +116,9 @@ LOCAL_DEFAULTS: Dict[str, str] = {
     "SENTRY_DSN": "",
     "RELEASE_COMMIT": "0" * 40,
     "TBA_AUTH_KEY": "",
+    "ROW_STORE_URL": "http://localhost:8787",
+    "ROW_STORE_SEND": "0",
+    "ROW_STORE_TOKEN": "",
 }
 
 
@@ -109,6 +146,22 @@ def tunable(name: str) -> str:
     return TUNABLE_DEFAULTS[name] if value is None else value
 
 
+def switch(name: str) -> bool:
+    value = required(name)
+    if value == "1":
+        return True
+    if value == "0":
+        return False
+    raise BadSetting(name)
+
+
+def _bad(names: Tuple[str, ...]) -> Tuple[str, ...]:
+    """The switches among ``names`` set to anything but 0 or 1."""
+    return tuple(
+        n for n in names if n in SWITCHES and os.environ.get(n) and os.environ[n] not in ("0", "1")
+    )
+
+
 def _missing(names: Tuple[str, ...]) -> Tuple[str, ...]:
     """What ``required`` would refuse: ``PROD`` when it is not exactly True or
     False; in production also every other name unset or empty."""
@@ -124,19 +177,29 @@ def main(argv: Tuple[str, ...]) -> int:
     if len(argv) == 2 and argv[0] == "--check" and argv[1] in ("server", "job"):
         names = REQUIRED_SERVICE if argv[1] == "server" else REQUIRED_JOB
         missing = _missing(names)
+        bad = _bad(names)
         for name in missing:
             print(f"missing setting: {name}")
-        return 1 if missing else 0
-    if len(argv) == 2 and argv[0] == "--list" and argv[1] in ("service", "job", "roll"):
+        for name in bad:
+            print(f"bad setting: {name} (0 or 1)")
+        return 1 if missing or bad else 0
+    lists = ("service", "job", "roll", "roll-secrets")
+    if len(argv) == 2 and argv[0] == "--list" and argv[1] in lists:
         if argv[1] == "service":
-            names = tuple(n for n in REQUIRED_SERVICE if n not in SET_BY_ROLL)
+            by_roll = SET_BY_ROLL + SET_BY_ROLL_SECRETS
+            names = tuple(n for n in REQUIRED_SERVICE if n not in by_roll)
         elif argv[1] == "job":
             names = REQUIRED_JOB
-        else:
+        elif argv[1] == "roll":
             names = SET_BY_ROLL + ROLL_TUNABLES
+        else:
+            names = SET_BY_ROLL_SECRETS
         print("\n".join(names))
         return 0
-    print("usage: python3 -m src.settings --check server|job | --list service|job|roll")
+    print(
+        "usage: python3 -m src.settings --check server|job"
+        " | --list service|job|roll|roll-secrets"
+    )
     return 2
 
 

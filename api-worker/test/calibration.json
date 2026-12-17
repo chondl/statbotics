@@ -1,0 +1,8 @@
+{
+ "about": "Values of Cloudflare's runtime that the local runtime is held to (the plan's calibration run, coordinator step 4). `believed` until the run reads them from the real row store, then `seen` with its date.",
+ "rows_written_per_update_of_an_unindexed_column": {"value": 1, "state": "believed", "from": "docs/superpowers/research/2026-12-16-server-on-cloudflare/changed-rows-per-publish.md"},
+ "rows_written_per_update_of_an_indexed_column": {"value": 2, "state": "believed", "from": "docs/superpowers/research/2026-12-16-server-on-cloudflare/changed-rows-per-publish.md"},
+ "rows_written_per_delete": {"value": 1, "state": "believed", "from": "docs/superpowers/research/2026-12-16-server-on-cloudflare/changed-rows-per-publish.md"},
+ "a_bound_js_boolean_is_stored_as": {"value": "text 'true'", "state": "believed", "from": "docs/superpowers/research/2026-12-16-server-on-cloudflare/api-from-sqlite-store.md"},
+ "row_store_location_hint": {"value": "enam", "state": "believed", "from": "the design, The API Worker and the row store"}
+}

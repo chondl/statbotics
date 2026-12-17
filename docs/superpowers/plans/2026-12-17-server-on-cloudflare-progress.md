@@ -35,7 +35,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 
 | Unit | State | Date | PR | Evidence |
 |---|---|---|---|---|
-| Step 0 (coordinator) | not started | | | |
+| Step 0 (coordinator) | built | Thu 2026-12-17 | | backend `1571 passed`; deploy `Ran 323 tests … OK`; `test_rig_documents.py` `4 passed`; frontend node tests exit 0 (the guard `10 pass`); `yarn -s vitest run` in `api-worker` `3 passed`; `tsc --noEmit` exit 0. The API fixture made by `make_api_fixture.py` read-only from production: 2.9 MB of Parquet, 466 request lines from 60,000 log entries over Tue 2026-11-17 22:11 PT to Wed 2026-12-16 23:59 PT |
 | W1 The row store and the API Worker | not started | | | |
 | W2 The page exceptions | not started | | | |
 | W3 The Worker's lines and their readers | not started | | | |

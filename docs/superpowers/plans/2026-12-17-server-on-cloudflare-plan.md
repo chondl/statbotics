@@ -21,7 +21,7 @@ holds the API Worker to the server's answers over a checked-in slice of the real
 and live against production.
 
 **Tech Stack:** TypeScript on Cloudflare Workers and Durable Objects (SQLite storage),
-`wrangler`, `vitest` with `@cloudflare/vitest-pool-workers` (workerd run locally),
+`wrangler`, `vitest` with `@cloudflare/vitest-plugin` (workerd run locally),
 `@sentry/cloudflare`; the Python 3.11 pipeline (pytest, `requests`); rig scripts in the
 Python standard library with `unittest`; GNU make and bash.
 
@@ -176,7 +176,7 @@ to one shared cache per machine, never pruned while units run.
 **What cannot be used twice at once:** the Cloudflare account, the Google project, Sentry,
 the row store, the replay row store, the Cloud Run jobs and `make ship` are the
 coordinator's alone. No unit binds a fixed port: the local runtime of
-`@cloudflare/vitest-pool-workers` runs in process. The page suite (`make test-pages`,
+`@cloudflare/vitest-plugin` runs in process. The page suite (`make test-pages`,
 ports 6246 to 6248) is untouched by phases 1 and 2 and runs once at the join.
 
 **Rules for every unit.** Read the design sections the unit cites, the whole interfaces

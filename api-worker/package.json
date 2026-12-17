@@ -1,0 +1,22 @@
+{
+  "name": "statbotics-api-worker",
+  "private": true,
+  "type": "module",
+  "description": "The API Worker: the public API answered from the row store (docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md).",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.12.1",
+    "@cloudflare/workers-types": "5.20261216.1",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "vitest": "5.1.2",
+    "wrangler": "4.175.0"
+  },
+  "dependencies": {
+    "@sentry/cloudflare": "11.27.0"
+  }
+}

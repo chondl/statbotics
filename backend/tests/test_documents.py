@@ -102,7 +102,9 @@ def test_the_firm_rule_the_lens_and_the_guards_scope_are_in_their_files():
     globs = set(PYTHON_SCOPE) | _frontend_globs()
     spans = set(re.findall(r"`([^`]+)`", fallbacks))
     assert globs <= spans, sorted(globs - spans)
-    listed = {s for s in spans if "*" in s and s.split("/")[0] in ("backend", "docs", "frontend")}
+    listed = {
+        s for s in spans if "*" in s and s.split("/")[0] in ("backend", "docs", "frontend", "api-worker")
+    }
     assert listed <= globs, sorted(listed - globs)
     for name in SETTINGS_FILES + ("backend/tests/test_allowed_fallbacks.py", "frontend/tests/fallbacks.test.mjs"):
         assert f"`{name}`" in fallbacks, name
