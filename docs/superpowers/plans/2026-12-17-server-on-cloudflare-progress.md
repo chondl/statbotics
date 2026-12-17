@@ -145,7 +145,7 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 |---|---|---|---|
 | 1 Step 0, units, join and suites' times | not started | | |
 | 2 Review of the whole | not started | | |
-| 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup` | not started | | |
+| 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup`; `make legacy-forward-check`; `make route-flip-check` | not started | | |
 | 4 The catalogue; `make synthetic-test` passed | not started | | |
 | 5 Before the cutover ship, lines 2 to 7 (the bake or the owner's shortened period; differences classified; timing verdict; 5xx share; outside callers) | not started | | |
 | 6 The cutover ship (routing switch `statbotics-api-worker`) | not started | | |
@@ -201,6 +201,13 @@ on.
   the owner has read the limits' table; (5) the latency lines are a 99th percentile of 2 s
   for ordinary requests and 5 s for bulk pages; an interruption of up to four hours is
   acceptable but not planned.
+- Thu 2026-12-17: [the phase 3 plan review](2026-12-17-server-on-cloudflare-phase-3-plan-review.md)
+  (1 High, 8 Medium, 11 Low) applied, its "Disposition" table naming each fix. With the
+  coordinator's rulings: the row send stays after the snapshot within its 15 s budget (a
+  difference from the design, the plan's Differences item 11), a live season's debt paid by
+  every tick and a failure after 15 minutes; no belief is first exercised by clients at the
+  cutover (`make legacy-forward-check`, `make route-flip-check`, the ship step
+  `proxy-secrets`); the synthetic test paced, in quiet hours, with a stop rule.
 - Found while detailing phase 3, Thu 2026-12-17 07:24 PT, read-only: the server's slash
   redirect at both API addresses names `http://` and the server's own address (a server
   defect, listed in [the synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md#server-defects));

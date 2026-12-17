@@ -36,6 +36,12 @@ Two parts:
 - **Side A** is the server: its own address for every part but the HTTP part, which asks the
   primary API address (before the cutover the server, through its proxy, as clients meet
   it). **Side B** is the API Worker at the test address.
+- **The legacy slice** is the `http-legacy` part: the HTTP part's lines asked through the
+  legacy API address as test-forwarded requests aimed at the test address
+  ([the interfaces](2026-12-17-server-on-cloudflare-interfaces.md), section 16.4), compared
+  with the same lines asked of the test address directly. It is the forward a legacy client
+  meets after the cutover, run before any client meets it. After the cutover the same part
+  compares the legacy and primary API addresses with plain requests.
 - **A request line** is one request the generator makes: its part, an id, a method, a path,
   a query string as sent, the headers its part names, and which sides it goes to.
 - **A part** is one group of request lines with one purpose (below).
@@ -46,7 +52,7 @@ Two parts:
   `make synthetic-catalogue` and checked in.
 - **A walk** is the pages of one list request (`limit=100`, or `limit=1000` for a bulk walk)
   asked at offsets 0, 100, 200, … until a page holds fewer rows than its limit.
-- **A class** is one of the five outcomes of "How results are classified".
+- **A class** is one of the six outcomes of "How results are classified".
 
 ## The generator
 
@@ -54,7 +60,7 @@ Two parts:
 
 ```ts
 export type PartName = "lookups" | "parameters" | "pairs" | "metrics" | "walks" | "seasons"
-  | "entities" | "http" | "bursts" | "idle" | "publish";
+  | "entities" | "http" | "http-legacy" | "bursts" | "idle" | "publish";
 export type RequestLine = {
   part: PartName; id: string; method: string; path: string; query: string;
   headers: [string, string][]; sides: "both" | "worker";
@@ -64,8 +70,8 @@ export function generate(profile: "production" | "fixture", catalogue: Catalogue
 export function classify(line: RequestLine, a: Observed, b: Observed, sortValueOf?: (key: string) => unknown): Classification;
 export function judgeWalk(lines: RequestLine[], a: Observed[], b: Observed[], sortValueOf?: (key: string) => unknown): Classification;
 export type Observed = { status: number; headers: [string, string][]; body: Uint8Array; headersMs: number; endMs: number };
-export type Classification = { kind: "equal" | "ties" | "order_undefined" | "server_defect" | "worker_defect";
-  signature?: string; pointer?: string; detail?: string };
+export type Classification = { kind: "equal" | "ties" | "order_undefined" | "server_defect" | "unstable" | "worker_defect";
+  signature?: string; evidence?: "publish" | "server_varies"; pointer?: string; detail?: string };
 ```
 
 - **Deterministic.** Its inputs are the API Worker's route table (`ROUTES` in
@@ -74,7 +80,10 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
   columns, the `metric` values), and the profile. It enumerates in a fixed order (route
   table order, parameter order, value class order) and uses no randomness and no clock, so
   the same inputs give the same lines byte for byte. A line's id is its part and its
-  position, so a run file's lines can be matched across runs.
+  position, so a run file's lines can be matched across runs. `ROUTES` is itself held to the
+  server's routes and query parameters (`api-worker/test/r1/route_table.test.ts` against
+  `backend/tests/data/api_routes.json`, made from the server's app), so a parameter the
+  server takes cannot be missing from the generator.
 - **Value classes**, by a parameter's kind in `ROUTES`:
 
   | Kind | Values |
@@ -85,8 +94,9 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
   | literal (the site routes' `elim` and `metric`) | each value, upper case, `""`, a value of another route |
   | path integer or key (`{year}`, `{team}`, `{event}`, `{match}`) | the catalogue's entities; a key no row holds; upper case; `""` (a path with an empty segment); a key holding `%2F`; one of 300 characters; one holding `'--`; for integers the bounded-integer list |
 
-- **Which side.** Every line goes to both sides except the bursts, idle and publish parts
-  (the test address only) and the pipeline's paths of the HTTP part (`/v3/data/*` other than
+- **Which side.** Every line goes to both sides except the `http-legacy` part (the legacy
+  API address and the test address), the bursts, idle and publish parts (the test address
+  only) and the pipeline's paths of the HTTP part (`/v3/data/*` other than
   `/v3/data/failures`, `/v3/site/update_curr_year`, `/_row-store/…`), which go to the test
   address only: sent to the server, a `GET /v3/data/reset_all_years` would start a rebuild
   of every season in production. The runner refuses to send such a path to side A, and a
@@ -104,6 +114,7 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
 | `seasons` | each season from 2002 to 2028 (the first, every one, the current 2027 with no match played, the next): `/v3/events?year=`, `/v3/team_years?year=…&metric=epa&limit=5`, `/v3/team_events?year=…&limit=5`, `/v3/matches?year=…&metric=time&limit=5`, `/v3/site/noteworthy_matches/{y}`, `/v3/years?metric=year&ascending=true&offset=<y-2002>&limit=1`; 2021, which the tables do not hold, among them | about 160 |
 | `entities` | list requests about the catalogue's edge entities (below): a team with no events, an event with no matches, offseason events, a season with no ranks, teams with letters in their keys, a championship division and Einstein, a replayed match | about 60 |
 | `http` | below | about 270 |
+| `http-legacy` | the legacy slice: the HTTP part's lines but the pipeline's paths, through the legacy API address as test-forwarded requests, against the test address asked directly | about 260 |
 | `bursts` | five bursts of 33 bulk pages at once (`/v3/matches?year=2026&limit=1000&offset=…`, distinct offsets so the cache holds none), each with a second client (another user agent) asking one lookup every 100 ms during the burst; test address only | 265 |
 | `idle` | a lookup and a bulk page as the run's first requests, and again after each of two pauses of 10 minutes in which the run sends nothing; test address only | 6 |
 | `publish` | armed for the whole run: the runner reads `GET /_row-store/main/meta` every 2 s (the row store's token read from Google's secret store into its own process, as the rig's commands do), and while a publish is open sends 20 lookups and 5 bulk pages; 6 s after its commit it asks again a request it asked before the publish; test address only | 26 a publish |
@@ -164,19 +175,41 @@ made again only when the season turns or an entity it names is gone. It holds:
 |---|---|
 | Asked of both sides (`lookups` to `http`) | about 6,350 |
 | Asked of the test address only (`bursts`, `idle`, the HTTP part's pipeline paths, and `publish` for each publish seen) | about 300, and 26 a publish |
+| Asked of the legacy API address and the test address (`http-legacy`) | about 260 |
 | Sort values read from the test address to judge ties | one read per differing metric page, at most 100 keys each |
 
 The generator prints its exact counts per part (`--count`); the suite pins them
 (`generator.test.ts` "its size per part is the document's table"), so a change of the route
 table, the schema or the catalogue that changes them is seen and this table changed with it.
 
-**Length.** Side A is asked one request at a time, side B at the same moment, so a run takes
-as long as the server needs: about 1,600 small answers at the server's median of 0.13 s, about
-1,230 metric pages of which the ones across every season of matches, team events and team
-years cost about 1 to 1.5 s each at the server, about 3,500 walk pages, 85 bulk pages at
-about 0.75 s, and the server's stalls (its 99th percentile was 3.8 to 30.7 s by route
-family). That is about one to two hours, the `publish` part apart, which waits for publishes
-as they come (after Sat 2026-12-19, when no event is live, mainly the daily jobs').
+**Pacing.** Before the cutover the server still answers every client on one thread, so the
+run must not crowd them out. Side A is asked one request at a time, and after each answer
+the runner waits twice that answer's time, and at least 0.25 s, before the next: the run
+holds the server at most a third of the time. At the server's median service time of
+0.13 s that is about 2.6 requests a second; a real client arriving meanwhile finds the server
+busy with a synthetic request about one time in three and waits at most that request's
+remaining time (0.13 s at the median, about 1.5 s for a sort across every season). Side B
+is asked at the same moment as side A. The `http-legacy` part asks no server.
+
+**Hours.** Parts that ask the server run only inside the day's quietest six hours, which
+`make quiet-hours` reads from the server's API latency summary lines over the last 7 days
+(public requests per Pacific hour) and gives the runner as `--window`; the runner refuses to
+start such a part outside it, and pauses at the window's end, writing where. Parts that ask
+only the test address or the legacy API address run at any hour.
+
+**The stop rule.** For each part the runner keeps a baseline, the median time of side A's
+first 20 answers in that part. It stops, writing the last line done, when the median of side
+A's last 20 answers is over three times the baseline, or when three of side A's last 20
+answers are 5xx or no answer. `make synthetic-test RESUME=<run file>` goes on from the line
+after the last one written, in the next window.
+
+**Length.** The server's busy time is that of about 1,600 small answers at its median of
+0.13 s, about 1,230 metric pages of which the ones across every season of matches, team events
+and team years cost about 1 to 1.5 s each at the server, about 3,500 walk pages, 85 bulk pages
+at about 0.75 s, and its stalls (its 99th percentile was 3.8 to 30.7 s by route family): about
+one to two hours. Paced to a third, a run takes about three to six hours of window, so one or
+two days' windows, the `publish` part apart, which waits for publishes as they come (after
+Sat 2026-12-19, when no event is live, mainly the daily jobs').
 
 **Transfer.** About 2.5 GB from each side, uncompressed at the server's own address: the
 walks of team years (about 17 KB a row) and the bulk walks are most of it.
@@ -186,7 +219,8 @@ walks of team years (about 17 KB a row) and the bulk walks are most of it.
 Each line asked of both sides gets one class, in this order:
 
 1. **Equal**: the same status, content type and body bytes; for the HTTP part also the same
-   headers, but those of the allowed list below.
+   headers, but those of the allowed list below. `/info` is compared by status, content type
+   and its keys only: its figures move with every run.
 2. **Equal under ties**: [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md),
    section 9.4, rules (a) and (b), with each row's sort value read from the test address's
    `GET /_compare/sort-values`.
@@ -194,35 +228,50 @@ Each line asked of both sides gets one class, in this order:
    server's pages overlap or drop rows (seen in its own pages), the API Worker's pages are a
    partition of its whole list, every row the server gave is a row of it, both lists have
    one length, and the metric's values come in the same sequence on both.
-4. **Server defect**: the difference matches a signature of the list below.
-5. **Worker defect**: every other difference, and, whatever the server answered, any 5xx of
+4. **Server defect**: the whole difference of the line, every differing header and the
+   body, is what a signature of the list below covers. A signature excuses only the fields
+   it names; a line with a listed defect and any other difference is a Worker defect.
+5. **Unstable**: a difference that does not repeat. Every differing line is asked again
+   three times of both sides, 2 s apart, with the row store's publish number in force read
+   before each ask. When the later asks agree, the line is unstable and is judged only on
+   evidence: `publish` (the publish number in force changed between the first ask and the
+   agreeing ones) or `server_varies` (side A's answers differ among themselves while side B's
+   do not, and side B's are equal or equal under ties to one of side A's). An unstable line
+   with neither is a Worker defect. Never counted equal.
+6. **Worker defect**: every other difference, and, whatever the server answered, any 5xx of
    the API Worker, a walk of the API Worker whose pages overlap, drop a row or disagree
    with its whole list's length, and a header outside the allowed list. A Worker defect
    whose cause turns out to be the server's moves to the list below only with its evidence,
    by a change of this document.
 
-A difference is asked again once of both sides before it is classified; when the second
-answers agree, a publish fell between the two asks and the line is equal.
+**The allowed headers** (HTTP part), each with why it may differ:
 
-**The allowed headers** (HTTP part): `date`, `server`, `cf-ray`, `cf-cache-status`,
-`alt-svc`, `nel`, `report-to`; `x-cloud-trace-context` (the server's only);
-`x-statbotics-release` (the API Worker's only); `x-row-store-query-ms`, `x-row-store-age-ms`,
-`x-row-store-idle-ms` (the test address only, interfaces 16.3). Every other header, the CORS
-headers, `content-type`, `content-encoding`, `content-length`, `vary`, `location`, `allow`,
-`age`, `last-modified` and `accept-ranges` included, must be equal. Bodies are compared after
-the content encoding is undone; outside the HTTP part `content-encoding` and
-`content-length` are not compared (the server's own address does not compress).
+| Header | Why |
+|---|---|
+| `date` | the moment of each answer |
+| `server`, `cf-ray`, `alt-svc`, `nel`, `report-to` | Cloudflare's, per request and location |
+| `cf-cache-status` | Cloudflare's: `DYNAMIC` for the proxied server, `HIT` for an answer the API Worker took from its cache (the plan's decision 28) |
+| `x-cloud-trace-context` | the server's only: Google's trace of the request, which no client needs |
+| `x-statbotics-release` | the API Worker's only, added on purpose: the ship's checks read it |
+| `x-row-store-query-ms`, `x-row-store-age-ms`, `x-row-store-idle-ms` | the test address's only (interfaces 16.3): timing of one read |
+
+Every other header, the CORS headers, `content-type`, `content-encoding`, `content-length`,
+`vary`, `location`, `allow`, `age`, `last-modified` and `accept-ranges` included, must be
+equal. Bodies are compared after the content encoding is undone; outside the HTTP part
+`content-encoding` and `content-length` are not compared (the server's own address does not
+compress).
 
 ## Server defects
 
-The list against which class 4 is judged. Each entry has its signature and its evidence.
+The list against which class 4 is judged. Each entry has its signature, the fields it
+covers (nothing else on the line may differ) and its evidence.
 
-| Id | Signature | Evidence |
+| Id | Signature and the fields it covers | Evidence |
 |---|---|---|
-| `redirect-origin` | both sides answer 307 to the same path and query; the server's `location` names `http://` and the server's own address, the API Worker's `https://` and the address asked | `GET /v3/years/?limit=1`, Thu 2026-12-17 07:2x PT: at both API addresses the server's `location` was `http://<the server's own address>/v3/years?limit=1`; the test address's was `https://api-test-statbotics.popcornpenguins.com/v3/years?limit=1` |
-| `tied-pages` | a metric walk whose server pages overlap or drop rows of equal value | [the live differences](2026-12-17-server-on-cloudflare-live-differences.md), cause A: `/v3/years?metric=foul_mean&ascending=true` ten a page gave 21 distinct seasons of 25 |
-| `plan-pages` | a walk with no `metric` of `/v3/matches` with a district, or `/v3/team_events` with `norcal` or `socal`, whose server pages overlap or drop rows | the live differences, cause B: `/v3/matches?district=ont` read 1,000 a page gave 834 rows twice and 834 never |
-| `transient-5xx` | the server answers 5xx or does not answer within 60 s, and asked again answers what the API Worker answered | the server's stalls (the design's "What is wrong as of Wed 12-16"); every such line is listed in the run's summary with the server's Sentry issue, if any |
+| `redirect-origin` | both sides answer 307 to the same path and query; only the value of `location` differs: the server's names `http://` and the server's own address, the API Worker's `https://` and the address asked (the API Worker carries the server's `content-type` and `content-length`, interfaces 16.3, so they must be equal) | `GET /v3/years/?limit=1`, Thu 2026-12-17 07:2x PT: at both API addresses the server's `location` was `http://<the server's own address>/v3/years?limit=1`; the test address's was `https://api-test-statbotics.popcornpenguins.com/v3/years?limit=1` |
+| `tied-pages` | a metric walk whose server pages overlap or drop rows of equal value; covers the pages' bodies only, the API Worker's walk a partition of its whole list and every row the server gave one of its rows | [the live differences](2026-12-17-server-on-cloudflare-live-differences.md), cause A: `/v3/years?metric=foul_mean&ascending=true` ten a page gave 21 distinct seasons of 25 |
+| `plan-pages` | a walk with no `metric` of `/v3/matches` with a district, or `/v3/team_events` with `norcal` or `socal`, whose server pages overlap or drop rows; covers the pages' bodies only, as `tied-pages` | the live differences, cause B: `/v3/matches?district=ont` read 1,000 a page gave 834 rows twice and 834 never |
+| `transient-5xx` | the server's first answer is a 5xx or none within 60 s; covers that first answer whole, and the later asks of class 5 must answer what the API Worker answered | the server's stalls (the design's "What is wrong as of Wed 12-16"); every such line is listed in the run's summary with the server's Sentry issue, if any |
 
 ## Latency
 
@@ -239,9 +288,11 @@ between the headers and the last byte.
 
 A run passes when all of these hold:
 
-1. No line is a Worker defect.
-2. Every server defect names a signature of the list.
-3. No header outside the allowed list differs in the HTTP part.
+1. No line is a Worker defect, and every unstable line carries its evidence.
+2. Every server defect names a signature of the list, and its line differs in nothing the
+   signature does not cover.
+3. No header outside the allowed list differs in the HTTP part or the legacy slice, and
+   every line of the legacy slice is equal to the test address's.
 4. The latency lines hold: side B's 99th percentile at most 2 s for ordinary requests and
    5 s for bulk pages; in each burst every bulk page within 5 s and the second client's
    lookups within 2 s at the 99th percentile; each `idle` answer within its line.
@@ -250,27 +301,37 @@ A run passes when all of these hold:
    line, and the request asked again 6 s after the commit answered as a fresh read does
    (equal to side A, or equal under ties).
 6. No line of the pipeline's paths was sent to side A (the runner's own count, printed).
+7. The run finished every part, across stops and resumes, and no stop was left unexplained
+   in the progress file.
 
 ## The Makefile target and its output
 
-`make synthetic-test [PART=<part>]` (the plan's unit D3 writes the line; interfaces 16.9)
-runs
+`make synthetic-test [PART=<part>] [RESUME=<run file>]` (the plan's unit D3 writes the line;
+interfaces 16.9) reads the window from `make quiet-hours`, then runs
 
 ```
 node --import tsx api-worker/scripts/synthetic-test.ts --server <the server's own address> \
   --public https://api-statbotics.popcornpenguins.com \
+  --legacy https://api-statbotics.iterativerefinement.com \
   --worker https://api-test-statbotics.popcornpenguins.com \
-  --catalogue api-worker/scripts/synthetic/catalogue.json [--part <part>]
+  --catalogue api-worker/scripts/synthetic/catalogue.json --window <HH-HH> \
+  [--part <part>] [--resume <run file>]
 ```
 
 with the user agent `statbotics-synthetic-test/1`, so its requests are kept out of the
-latency report's blocks and the limits' reading (interfaces 16.7). It writes one JSON line per
+latency report's blocks (interfaces 16.7); they stay in the limits' lines, so the user agent
+lets no client leave the table the owner reads. The HTTP part's requests to the primary API
+address are copied while `COPY_REQUESTS` is `1`; a copy whose client user agent is the
+synthetic test's writes no `copy-difference` line (interfaces 16.5's R1 change), so the run
+does not spend the daily cap `make copy-differences` reads for the cutover's line 3. The
+copy token for the legacy slice and the row store's token for the `publish` part are read
+from Google's secret store into the runner's process and sent in headers only. It writes one JSON line per
 request line to `docs/superpowers/rig/deploy/synthetic-runs/<UTC time>-<release 12>.jsonl`
 (ignored by git, as the ship logs are): the line, both sides' status, headers, body digest
 and times, and its class. It prints one line per Worker defect and server defect, then
 
 ```
-synthetic-test: N lines, E equal, T equal under ties, U order undefined at the server, S server defect, W Worker defect; bursts B/5 within; publishes P seen; verdict pass|fail
+synthetic-test: N lines, E equal, T equal under ties, U order undefined at the server, S server defect, R unstable (R1 publish, R2 server varies), W Worker defect; A asked again; legacy L/L equal; bursts B/5 within; publishes P seen; stops K; verdict pass|fail
 ```
 
 and exits 1 when the verdict is `fail`. `make synthetic-catalogue` makes the catalogue
@@ -284,9 +345,11 @@ In the suite, and fast (the plan's S1):
   every run; their counts per part are this document's; every route and parameter of
   `ROUTES` appears with each value of its class; every column of `schema.json` appears as
   `metric` three ways; the pipeline's paths are test-address lines only.
-- `api-worker/test/s1/classify.test.ts`: hand-made vectors for each class and each server
-  defect's signature; a walk on side B that overlaps, drops or disagrees in length is a Worker
-  defect; a header outside the allowed list differs; a side B 5xx is a Worker defect.
+- `api-worker/test/s1/classify.test.ts`: hand-made vectors for each class, each server
+  defect's signature and each kind of unstable evidence; a line with a listed server defect
+  and another difference is a Worker defect; an unstable line without evidence is a Worker
+  defect; a walk on side B that overlaps, drops or disagrees in length is a Worker defect; a
+  header outside the allowed list differs; a side B 5xx is a Worker defect.
 - `api-worker/test/s1/fixture_run.test.ts`: the fixture profile's lines (the parts asked of
   both sides, over the API fixture's entities: about 1,500 lines) sent to the API Worker's
   `fetch` in the local runtime over `rows.jsonl`, classified against
@@ -295,9 +358,12 @@ In the suite, and fast (the plan's S1):
   (`backend/tests/test_synthetic_answers_recorded.py` holds the file to
   `record_synthetic_answers.py`'s output). No line may be a Worker defect. Latency is not
   judged in the suite.
-- `api-worker/test/s1/runner.test.ts`: the runner against three local stand-ins: side A asked
-  one request at a time; the bursts, idle and publish parts and the pipeline's paths sent to
-  the test address only; the summary line, the run file and the exit status.
+- `api-worker/test/s1/runner.test.ts`: the runner against four local stand-ins and a clock
+  the test moves: side A asked one request at a time with its pause; no part that asks the
+  server started outside the window; the stop rule and `--resume`; the bursts, idle and
+  publish parts and the pipeline's paths sent to the test address only; the legacy slice
+  through the legacy stand-in with the forward-test headers; the summary line, the run file
+  and the exit status.
 
 ## What it cannot show
 

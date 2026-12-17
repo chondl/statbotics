@@ -37,7 +37,7 @@ in here and its disposition table closes it.
 
 ## Differences from the approved design
 
-For the owner to see: items 1 to 6 before phase 1 ships, items 7 to 10 before phase 3
+For the owner to see: items 1 to 6 before phase 1 ships, items 7 to 11 before phase 3
 ships; each is explained under "Decisions this plan adds".
 
 1. **The replayed match days are published one minute of match time at a time**, not one
@@ -162,15 +162,49 @@ ships; each is explained under "Decisions this plan adds".
    check, and `/v3/site/update_curr_year`) at the cutover (decision 24). They are not public
    routes of the API reference, but the design's "every API route keeps its address" read
    widely would cover them.
-10. **One header is added to every answer at the API addresses**, `x-statbotics-release`
-    (the ship's checks read it); every other header is the server's (decision 28).
+10. **Three headers change for a client at the API addresses** (decision 28):
+    `x-statbotics-release` is added (the ship's checks read it); `x-cloud-trace-context`,
+    Google's, is no longer sent; `cf-cache-status` reads `HIT` for an answer from the cache
+    where the proxied answer read `DYNAMIC`. Every other header is the server's.
+11. **A failed or slow row send is not repeated by the run in phase 3.** The design: "Writes
+    are exact … so that a run repeated after a failure sends what the failed one did not".
+    The plan keeps phase 2's send after the snapshot, within the 15 s budget, a failure
+    recorded `row-store-failed` and not repeated, what was not sent owed on the ledger
+    (decision 30). The reason is the owner's ruling of Thu 2026-12-17: live pages served
+    fast outrank the API's freshness, so a slow or failing row store must never delay a
+    publish of prepared files, which a send before the snapshot would (a week 1 publish of
+    about 20,000 rows is 40 batches, each allowed 10 s, under the pipeline lock). What a
+    client of the API sees instead: answers from the rows last sent, which after a stopped
+    or failed send can lag the pages; each tick (every 5 minutes) pays a live season's debt,
+    and a debt of a live season older than 15 minutes is the failure `row-store-owed`, so
+    the API lags the pages by at most about 15 minutes before the lag is a recorded failure,
+    unless the row store keeps refusing, which is `row-store-failed` at every publish. The
+    phase 2 bound of 26 h stays for past seasons only, which the daily sweep pays. Writes
+    stay exact: nothing is rounded or skipped, only delayed.
 
 ## Choices made for the owner to confirm
 
 The owner asked for the work to go on without questions. Each choice below is either the
 approved design's own (its section cited) or, where the design is silent, the option that
-adds no degradation, marked "decided by the build, open to the owner's change". The plan is
-built on each as written.
+adds no degradation, marked "decided by the build, open to the owner's change", or the
+owner's own ruling. The plan is built on each as written.
+
+**Every owner-level trade-off of phase 3**, as the phase 3 plan review named them, each
+with what a client sees; the sections after the table give the backing of the first seven.
+
+| Choice | As decided | What a client sees | The other option | What a client would see |
+|---|---|---|---|---|
+| The row store cannot be reached | cached answers served, any other request a 5xx (the design's) | repeated requests answered, new ones 500 until it answers | send them to the server | the server's stalls; a second address |
+| A send that fails or is slow | after the snapshot within 15 s, owed and paid by the next ticks (the owner's ruling, Differences item 11) | API answers that can lag the pages, a recorded failure after 15 minutes for a live season; pages never wait for the row store | before the snapshot, no budget, the run repeated | API never behind the pages for long; pages wait while a slow row store is written |
+| `/info` and the failure check | passed through to the server | as built; a server that is down is a 500 at the API address | ported to the API Worker | answers while the server is down; two definitions of the check |
+| The pipeline's paths at the API addresses | 404 | a caller of them is refused (none is found by line 7 before the cutover) | passed through | as built: anyone may start a run through the API address |
+| A passed-through path whose server does not answer | a 500 and a Sentry error | the uptime monitor sees the server down | the last answer kept | a healthy failure check while the server is down |
+| Going back | the coordinator goes back without asking, on a verdict with its minimum sample | at most one ship of the fault | the coordinator asks first | the fault while the question waits |
+| The legacy proxy without its copy token | a 500 to every legacy client; the ship's `proxy-secrets` stops a ship before anything changes when a proxy lacks it | none, unless the secret is lost between ships; then an outage of the legacy API address until `make copy-token` | forward without identity | nothing while the limits only log; legacy clients share one identity once they act |
+| The slash redirect | names `https` and the address asked | a client that follows it stays at the API address | the server's bytes | a redirect to `http://` and the server's own address |
+| Headers | `x-statbotics-release` added, `x-cloud-trace-context` gone, `cf-cache-status` `HIT` on a cached answer | three header differences | the server's set exactly | none |
+| No comparison with the server after the cutover | `make compare-live` once a day for 72 hours | a wrong answer to a request form outside the fixed sets is found by a client first, though the 4xx share and the `refused` lines show a refused form | copy each answer back to the server | every request on the server's one thread again |
+| The synthetic test's run against production | paced to a third of the server's time, in the day's quietest hours, stopped when the server slows | a client of the server waits at most one synthetic request's time (median 0.13 s, up to about 1.5 s for a sort across every season) about one time in three during the run | back to back, at any hour | slower answers from the server for one to two hours |
 
 ### The row store cannot be reached after the cutover
 
@@ -199,27 +233,28 @@ built on each as written.
 
 ### A send that fails once clients read the row store
 
-- **What it is.** The publish step's send of changed rows, refused or not answered after its
-  retries.
+- **What it is.** The publish step's send of changed rows, refused, not answered after its
+  retries, or stopped by its budget.
 - **What the code does today.** In phases 1 and 2 the send runs after the snapshot within a
-  15 s budget, and a failure is recorded `row-store-failed` and not repeated (decision 6), a
-  `kept` degradation justified by "its failure costs nothing a client sees", which stops
-  being true at the cutover. A failed or stopped send leaves rows owed until the next
-  publish of the season or the daily sweep, up to 26 h.
-- **Options.** (a) Before the snapshot, no budget, a failure stops the run so the next tick
-  repeats it (decision 30). (b) As in phases 1 and 2: clients read rows up to a day behind
-  the prepared files. (c) Before the snapshot with the budget kept: a week 1 publish (about
-  20,000 rows built at up to 1 ms each and about 5 s of paced writes) would be cut and
-  partly owed every five minutes.
-- **What a client sees.** Under (a), rows that lag the prepared files only while the row
-  store refuses; each failed run is `row-store-failed` in the failure check and Sentry.
-- **Decision.** (a), the design's own: "Writes are exact: nothing is rounded or skipped. The
-  pipeline keeps its own record of what it last sent to the row store, so that a run
-  repeated after a failure sends what the failed one did not"
-  ([the design](../specs/2026-12-16-server-on-cloudflare-design.md#the-pipeline-container-and-the-watcher)).
-- **What is not known.** How long the first publish after a release takes in production
-  with every row built again (21.8 s of CPU for 2026 measured on an aarch64 Linux machine,
-  the writes not measured at that size).
+  15 s budget; a failure is recorded `row-store-failed` and not repeated (decision 6); what
+  was not sent is owed on the ledger, paid by the next publish of the season or the daily
+  sweep, and a debt older than 26 h is `row-store-owed`.
+- **Options.** (a) As in phase 2, with a debt of a live season paid by every tick and a
+  failure after 15 minutes (decision 30). (b) Before the snapshot, no budget, a failure
+  stops the run so the next tick repeats it: the design's wording, but a slow row store
+  then holds the pipeline lock and the next scored match's prepared files (a week 1
+  publish is 40 batches of 500 rows, each allowed 10 s). (c) As in phase 2 unchanged: a
+  live season's API rows up to 26 h behind the pages before anything is recorded.
+- **What a client sees.** Under (a): pages never wait for the row store. A client of the API
+  gets the rows last sent; after a stopped or failed send those can lag the pages until a
+  tick or a publish pays them, and a lag of a live season past 15 minutes is the failure
+  `row-store-owed` in the failure check and Sentry. A row store that keeps refusing is
+  `row-store-failed` at every publish.
+- **Decision.** (a), the owner's ruling of Thu 2026-12-17: live pages served fast outrank
+  the API's freshness. A difference from the design (Differences item 11).
+- **What is not known.** How often the budget stops a send once clients read the row store
+  (in phase 2 no client read it); `make runs` shows it as `row-store-behind` and
+  `row_store_owed`.
 
 ### `/info` and the failure check during phase 3
 
@@ -251,11 +286,12 @@ built on each as written.
   server: keeps a public way to start a full run of up to 503 s, which stalls the pipeline
   for everyone.
 - **What a client sees.** Nothing, unless a client calls them; `make outside-callers` is read
-  before the cutover to find one.
-- **Decision.** (a). Decided by the build, open to the owner's change.
-- **What is not known.** Callers through the proxies arrive at the server from Cloudflare's
-  addresses with their own user agent; a caller that names itself like the pipeline cannot
-  be told apart in the request logs.
+  before the cutover to find one, over the hours since the preparatory ship, from which
+  the server's own calls and the rig's no longer pass through the proxies.
+- **Decision.** (a). Decided by the build, open to the owner's change. It narrows who can
+  start a run and does not close it: the server's own address stays open to unauthenticated
+  requests, and until the cutover the server's slash redirects name it.
+- **What is not known.** Callers that call only on days outside the hours read.
 
 ### A passed-through path whose server does not answer
 
@@ -288,15 +324,17 @@ built on each as written.
   legacy address's clients apart; a legacy proxy whose secret is gone cannot.
 - **What the code does today.** In phase 2 a copy without the token is an exception of the
   proxy and the client's answer is untouched.
-- **Options.** (a) The legacy proxy answers 500 naming the missing secret, and the
-  cutover ship's `api-worker-check`, which reads the legacy API address, fails. (b) Forward
+- **Options.** (a) The legacy proxy answers 500 naming the missing secret, and the ship's
+  first-part step `proxy-secrets` proves before anything is built or uploaded that both
+  proxies and the API Worker hold the token, stopping the ship otherwise. (b) Forward
   without identity: every legacy client counted as one, with one cap of 4 once the limits
   act.
-- **What a client sees.** Under (a), legacy clients get 500 until the secret is set again
-  (`make copy-token`, which takes effect at once).
+- **What a client sees.** Under (a), nothing at a ship; legacy clients get 500 only if the
+  secret is lost between ships, until it is set again (`make copy-token`, which takes effect
+  at once).
 - **Decision.** (a). Decided by the build, open to the owner's change.
-- **What is not known.** Nothing further: phase 2 observes whether the secret survives the
-  proxies' uploads.
+- **What is not known.** Whether anything but an operator removes a Worker's secret between
+  ships.
 
 ## Global constraints
 
@@ -906,8 +944,21 @@ phase 3's code, with the routing switch still at `statbotics-proxy`; **the cutov
 is the ship whose only change is the routing switch set to `statbotics-api-worker`; **the
 bake** is the period of phase 2 in which every real request is copied
 (`COPY_REQUESTS=1`); **a forwarded request** is a request the legacy proxy sends on to the
-primary API address after the cutover ship; **a passed-through path** is a path the API
-Worker answers with the server's own answer, read from the server's own address.
+primary API address after the cutover ship; **a test-forwarded request** is a request to
+the legacy API address carrying the rig's forward-test headers (interfaces 16.4), which the
+legacy proxy forwards from the preparatory ship on, whatever the routing switch, while it
+answers every other request as before; **a passed-through path** is a path the API Worker
+answers with the server's own answer, read from the server's own address.
+
+**No belief is first exercised by real clients at the cutover.** Each thing about
+Cloudflare or the server that phase 3 relies on and the code cannot show is exercised
+after the preparatory ship and before the cutover ship, by the rig or the synthetic test
+(interfaces 16.12 lists each with its exercise): the forward from the legacy account to a
+route of the primary zone and to the API Worker (`make legacy-forward-check`), a route
+changing its Worker under requests (`make route-flip-check`), each proxy holding its copy
+token (the ship's first-part step `proxy-secrets`), the passed-through paths and the
+documentation copies at the test address, the server's own calls at its own address, and
+the server's headers as clients receive them (the synthetic test's HTTP part).
 
 **What must be true before starting the build:** phase 2's code shipped and the copying on
 (`COPY_REQUESTS=1`). The build changes nothing a client sees until the cutover ship, so it
@@ -925,7 +976,7 @@ FastAPI's own pages), and where each goes once the routing switch is `statbotics
 
 | Path | Today | After the cutover ship |
 |---|---|---|
-| The 12 public `/v3` routes, `/v3/` and the six entity roots | the server, through the proxy | the API Worker, from the row store, through its cache |
+| The 12 public `/v3` routes and `/v3/` (the six entity roots `/v3/team/` and so on are no route of the server's and stay 404) | the server, through the proxy | the API Worker, from the row store, through its cache |
 | `/v3/site/upcoming_matches`, `/v3/site/noteworthy_matches/{year}` (the two page exceptions, `frontend/src/api/serverExceptions.ts`; the pages call `BACKEND_URL` = `https://api-statbotics.popcornpenguins.com/v3/site`) | the server | the API Worker, from the row store. The pages need no new build: their address is the primary API address |
 | `/` (`{"Hello":"World"}`) | the server | the API Worker, the same bytes |
 | `/docs`, `/redoc`, `/docs/oauth2-redirect`, `/openapi.json` | the server (FastAPI's pages) | the API Worker, static copies of the server's bytes (unit O1) |
@@ -946,7 +997,14 @@ How each address reaches the API Worker:
   routing switch, sends every request on to the primary API address as a forwarded request
   (interfaces 16.4): the same method, path, query and body, the client's headers, and the
   copy token with the client's address and user agent, so the limits count the client and
-  not the proxy. It copies nothing. The legacy site's redirect is unchanged.
+  not the proxy. It copies nothing. The legacy site's redirect is unchanged. Before the
+  cutover the same forward is exercised by test-forwarded requests only (`make
+  legacy-forward-check`, the synthetic test's legacy slice); every other request is answered
+  as in phase 2. **The window**: the legacy proxy takes the routing switch at
+  `upload-proxies`, the primary route at `api-routes`, minutes later; in between (and while
+  a ship that failed between the two is left) a forwarded request reaches the primary proxy
+  and is answered by the server, correctly. The primary proxy drops every `x-statbotics-*`
+  header before asking the server and copies no request that carries the copy token (D3).
 - **The test address**: unchanged; it answers what the API addresses answer, plus the
   publish protocol and the sort values read.
 
@@ -955,13 +1013,16 @@ How each address reaches the API Worker:
 go to `BACKEND_URL`, which as built is `https://api-statbotics.popcornpenguins.com`, set once
 by `deploy.sh step_backend`. From the preparatory ship every roll sets `BACKEND_URL` to the
 server's own address (it joins `SET_BY_ROLL`), so the calls reach the server whichever way
-the routing switch points, and the cutover ship changes nothing for the pipeline.
+the routing switch points, and the cutover ship changes nothing for the pipeline. From the
+same ship they carry the user agent `statbotics-pipeline/<release 12>` (P3), and the rig's
+five targets call the server's own address too (D3), so from then on any request for a
+pipeline path that reaches the server through the proxies is an outside caller.
 
 ### What the server at Google still does after the cutover
 
 - **The pipeline**, unchanged: every scheduled job at its own address, every run, every
   publish of prepared files to R2 and Google's storage, the snapshot, and the send of
-  changed rows to the row store (now before the snapshot, unit P3).
+  changed rows to the row store after it, within its budget, as in phase 2 (decision 30).
 - **`/info` and the failure check**, read through the API Worker's passed-through paths and
   at its own address by the rig.
 - **The public routes at its own address**, current because the pipeline tables are its
@@ -984,11 +1045,14 @@ publish, and going forward again is the same switch and one ship.
   minutes to `ship: ok`; the routing changes at `api-routes`, after the roll.
 - **What is lost**: nothing stored. The limits' figures for direct clients stop being
   written until the next cutover.
-- **When the coordinator goes back without asking** (decision 27): any guarantee of
-  "Observing the cutover" fails (a Worker defect giving a wrong answer, the 5xx share over
-  its bound, a user agent of the bake that stops asking with errors at the API Worker, the
-  latency verdict failing), or the legacy API address answers anything but the API Worker's
-  answers. The fix then follows as its own pull request and the cutover is repeated.
+- **When the coordinator goes back without asking** (decision 27): a verdict of "Observing
+  the cutover" fails (a Worker defect giving a wrong answer; the 5xx or 4xx share over its
+  bound with at least the minimum sample; a user agent of the bake that stops asking with
+  errors at the API Worker; the latency verdict `over` with at least the minimum sample), or
+  the legacy API address answers anything but the API Worker's answers. A verdict of `too
+  few` acts on nothing, and the passed-through paths' own row is not a reason to go back
+  (going back does not change them). The fix then follows as its own pull request and the
+  cutover is repeated.
 
 ### Before the cutover ship
 
@@ -1007,22 +1071,34 @@ its evidence:
    [the synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md#server-defects),
    none a Worker defect; and `make compare-live` prints `D` = 0.
 4. **The synthetic test passed**: `make synthetic-test` against the test address and the
-   server, its pass condition met, on the release the cutover ship carries (the
-   preparatory ship's, since the cutover ship changes only `ship.env`).
+   server, its legacy slice included, its pass condition met, on the release the cutover
+   ship carries (the preparatory ship's, since the cutover ship changes only `ship.env`).
 5. **The timing verdict** from `make cutover-report AT=<now> BEFORE_HOURS=<the bake's hours>`
-   over the bake (its block after `AT` empty until the cutover): the API Worker's answers to copies, by route family and size, have a 99th percentile
-   of at most 2 s for ordinary requests and 5 s for bulk pages, and the synthetic test's
-   latency part passed (its bursts and its second client).
-6. **The 5xx share**: the API Worker's 5xx share on copies over the bake is at most the
-   server's over the same hours, and each of its 5xx Sentry issues is found and fixed.
-7. **No outside caller of the pipeline's paths**: `make outside-callers DAYS=30` names no
-   caller of `/v3/data/*` (the failure check excepted) or `/v3/site/update_curr_year` at the
-   API addresses other than the server's own calls, Cloud Scheduler and the rig (decision
-   24).
-8. **The preparatory ship's checks held**: its ship log ends `ship: ok`; `api-worker-check`
-   saw the primary API address still served by the proxy; the run lines show the pipeline's
-   own calls reaching the server through `BACKEND_URL` at its own address (a tick that found
-   a change, then its cycle).
+   over the bake (its block after `AT` empty until the cutover; the server's block includes
+   the synthetic test's hours, which the report names): the API Worker's answers to copies,
+   by route family and size, with at least the minimum sample, have a 99th percentile of at
+   most 2 s for ordinary requests and 5 s for bulk pages, and the synthetic test's latency
+   part passed (its bursts and its second client).
+6. **The 5xx share**: the API Worker's 5xx share on copies over the bake, the passed-through
+   paths left out, is at most the server's over the same hours, and each of its 5xx Sentry
+   issues is found and fixed.
+7. **No outside caller of the pipeline's paths**: `make outside-callers SINCE=<the
+   preparatory ship's start>` over every hour since the preparatory ship, at least 24, names
+   no request for `/v3/data/*` (the failure check excepted) or `/v3/site/update_curr_year`
+   that reached the server through the proxies (from Cloudflare's addresses), whatever its
+   user agent (decision 24).
+8. **The preparatory ship's checks held**: its ship log ends `ship: ok`; `proxy-secrets` saw
+   the copy token in both proxies and the API Worker; `api-worker-check` saw the primary API
+   address still served by the proxy; the run lines show the pipeline's own calls reaching
+   the server at its own address with their user agent (a tick that found a change, then its
+   cycle).
+9. **The forward verified at the legacy API address**: `make legacy-forward-check` passed
+   after the preparatory ship (a test-forwarded request reaches the primary zone's route and
+   the API Worker; its answers equal the test address's, headers compared; the API Worker
+   counted the rig's own client, not the proxy's).
+10. **A route flipped under requests**: `make route-flip-check` passed (no request to the
+    rig's route-test address answered by anything but a Worker while its route changed
+    Worker twice).
 
 ### Step 0 (coordinator)
 
@@ -1044,12 +1120,19 @@ As interfaces 16.10. Its output is one commit on the phase 3 build branch, cut f
       roll sets `BACKEND_URL` to the server's own address"; "`--list roll` names
       `BACKEND_URL`").
 - [ ] `TEST_ADDRESS` passed to the API Worker as `--var TEST_ADDRESS:…`; `types.ts`'s `Env`
-      gains it and `addressKind(url, env)` (interfaces 16.3).
+      gains it, and the shapes R1 and L1 share (interfaces 16.3 and 16.7): `type Address =
+      "primary" | "legacy" | "test"`, `type Size = "ordinary" | "bulk"`, `RequestFacts`
+      gaining `address`, `size` and `synthetic`, and `requestClass(request, env)` in
+      `api-worker/src/request_class.ts` (owned by R1 after step 0) with its call in
+      `index.ts`, its body deriving the three values as 16.7 says, with its test
+      `test/step0/request_class.test.ts`. L1 builds against these and changes none.
 - [ ] The skeletons, each body `not built`: `api-worker/src/server_paths.ts`,
       `api-worker/src/docs/index.ts`, `api-worker/src/synthetic/index.ts`,
       `api-worker/scripts/synthetic-test.ts`, `backend/scripts/make_api_docs.py`,
-      `backend/scripts/record_synthetic_answers.py`,
-      `docs/superpowers/rig/deploy/outside_callers.py`, with the signatures of interfaces 16.
+      `backend/scripts/record_synthetic_answers.py`, `backend/scripts/make_api_routes.py`,
+      and in `docs/superpowers/rig/deploy/` `outside_callers.py`, `proxy_secrets.py`,
+      `legacy_forward_check.py` and `route_flip_check.py`, with the signatures of
+      interfaces 16.
 - [ ] Commit. `all` passes (the page suite left for the join).
 
 ### R1 The API Worker at the API addresses
@@ -1084,9 +1167,18 @@ interfaces 16.3 to 16.6.
       request: answered as the client's own, its client taken from the headers, never
       compared"; "a forwarded request with an invalid token is 401"; "a request with no
       token is identified by its own address whatever `x-statbotics-client-*` it carries";
-      "a copy (with the `x-statbotics-server-*` headers) is compared as in phase 2". The
-      phase 2 tests in `test/w1/`, `test/q2/` and `test/q3/` that the new behaviour changes
-      are changed with it. A passes. Commit.
+      "a copy (with the `x-statbotics-server-*` headers) is compared as in phase 2"; "a copy
+      of a passed-through path is answered and not compared"; "a copy whose client user
+      agent is the synthetic test's writes no `copy-difference` line". The phase 2 tests in
+      `test/w1/`, `test/q2/`, `test/q3/`, `test/c1/` and `test/join/` that the new behaviour
+      changes are changed with it. Commit.
+- [ ] `test/r1/headers.test.ts` also: "a slash redirect (307) carries the server's
+      `content-type` and `content-length` and a `location` naming `https` and the address
+      asked"; "a `HEAD` answered 405 carries the server's `content-length`".
+      `test/r1/route_table.test.ts`: "`ROUTES` names exactly the routes and query parameters
+      of `backend/tests/data/api_routes.json`", the file made from the server's app by
+      `backend/scripts/make_api_routes.py` and held by `backend/tests/test_api_routes_file.py`
+      ("the file is the script's output"). A and B pass. Commit.
 
 ### L1 The lines and their readers
 
@@ -1094,19 +1186,25 @@ Design: phase 3 "How it is verified" (the latency lines against the targets, the
 the same user agents asking as before). Files: interfaces 16.11, row L1. Produces
 interfaces 16.7.
 
-- [ ] `test/l1/lines.test.ts`: "one summary line per family, size and address per isolate
-      per interval: `size` `bulk` for a list request with `limit=1000`, `ordinary`
-      otherwise; `address` `primary`, `legacy` (a forwarded request) or `test`"; "a copy
-      is counted under the address it was copied from"; "the synthetic test's user agent
-      is counted under `synthetic`, not under its address". A1: fail. Implement. Commit.
+- [ ] `test/l1/lines.test.ts`, given `RequestFacts` as step 0 fixed them: "one summary line
+      per family, size, address and `synthetic` per isolate per interval"; "a passed-through
+      path is counted in its own family `server_path`"; "`slow` lines carry `size`,
+      `address` and `synthetic`"; "a request answered 400, 404 or 422 writes one `refused`
+      line per route family, status and set of query keys a day, at most 500 a day".
+      A1: fail. Implement. Commit.
 - [ ] `test_sentry_setup.py`, against recorded Sentry answers: "`cutover-report` prints, per
       family and size, the server's lines over the `--before-hours` before `--at`, the API
       Worker's lines from copies over the same hours, and its lines from the API addresses
-      after `--at`: requests, p50, p90, p99, max, 5xx share, and the verdict against 2 s
-      (ordinary) and 5 s (bulk)"; "it prints each user agent of the `client-limits` lines
-      with at least `--min-requests` a day before `--at`, with its requests a day after, and
-      names each that fell to none"; "the synthetic test's lines are left out"; "`api-latency`
-      reads `size` and `address`". D passes. Commit.
+      after `--at`: requests, p50, p90, p99, max, 4xx share, 5xx share and cache hits, and
+      the verdict against 2 s (ordinary) and 5 s (bulk)"; "a block of fewer than
+      `--min-sample` requests has the verdict `too few`"; "the family `server_path` is
+      printed in its own row and left out of the 5xx and 4xx verdicts"; "it names the hours
+      of synthetic runs inside the server's block"; "it prints each user agent of the
+      `client-limits` lines with at least `--min-requests` a day before `--at`, with its
+      requests a day after, and names each that fell to none"; "lines with `synthetic` are
+      left out of the latency blocks and kept in the user agents"; "`quiet-hours` prints the
+      server's public requests per Pacific hour over `--days` and names the quietest window
+      of `--hours`"; "`api-latency` reads `size` and `address`". D passes. Commit.
 
 ### O1 The documentation pages
 
@@ -1125,25 +1223,32 @@ the server's interactive one". Files: interfaces 16.11, row O1. Produces interfa
 
 ### P3 The publish step, now that clients read the row store
 
-Design: "A publish writes only what changed … Writes are exact: nothing is rounded or
-skipped. The pipeline keeps its own record of what it last sent to the row store, so that a
-run repeated after a failure sends what the failed one did not." Files: interfaces 16.11,
+Design: "A publish writes only what changed"; phase 3 "What ships" (the pipeline's own calls
+by a setting). The send stays where phases 1 and 2 put it, after the snapshot within its
+15 s budget (decision 30, a difference from the design listed at the top); what changes is
+how soon a debt of a live season is paid and when it is a failure. Files: interfaces 16.11,
 row P3. Produces interfaces 16.8.
 
-- [ ] `test_row_store_publish.py`: "at the partial cycle, `publish_curr_year` and the
-      trailing publish the rows are sent after every prepared file and the index and before
-      the snapshot"; "`refresh_teams` sends the teams table before its snapshot write"; "a
-      send refused or not answered after its retries records `row-store-failed` and stops
-      the run before its snapshot, and the next run sends what the failed one did not and
-      the check agrees"; "a publish builds and sends every planned row: no budget stops it";
-      "a past season's recompute that cannot send fails its run, and the sweep records no
-      etags for it". `test_row_store_check.py`: "a check that differs records
-      `row-store-differs` and the run goes on to its snapshot". B1: fail.
-- [ ] Move `publish_rows` before the snapshot at the five places of `src/data/main.py`;
-      remove the step's outer catch and its `kept` entry on the allowed-fallbacks list;
-      call it with no budget (`ROW_STORE_SEND_BUDGET_S` stays for the sweep's first read
-      only); `sweep.AFTER_THE_PUBLISH` no longer names `row-store-failed`. `backend/CLAUDE.md`'s
-      "The row store" says where the step now runs and how it fails. B passes. Commit.
+- [ ] `test_row_store_owed.py`: "each tick pays the debts of the live seasons (the current
+      season, the trailing season while its window is open) and of the teams table, within
+      `ROW_STORE_SEND_BUDGET_S`, after its probe"; "a debt of a live season or of the teams
+      table older than `send.OWED_LIVE_S` (900 s, three ticks) records `row-store-owed`";
+      "a debt of a past season is paid by the daily sweep and is `row-store-owed` after
+      `send.OWED_MAX_S` (26 h), as in phase 2"; "a tick that finds the pipeline lock
+      held pays nothing and the debt's age keeps counting". `test_row_store_publish.py`
+      (kept as in phases 1 and 2): "each of the five publish places sends after every
+      prepared file and the snapshot", "a send refused … records `row-store-failed`, repeats
+      no run …", "a row store that does not answer holds the run for no longer than the
+      budget …". B1: fail.
+- [ ] Implement the tick's payment (`send.pay_owed(live_only=True)` from `src/data/router.py`'s
+      tick, under the lock it already holds) and the two bounds; the server's own calls in
+      `src/data/router.py` and `src/data/main.py` send `User-Agent:
+      statbotics-pipeline/<release 12>` (`test_pipeline_user_agent.py`: "every call through `BACKEND_URL`
+      carries the pipeline's user agent"). The send's catch keeps its `kept` entry on the
+      allowed-fallbacks list, its deciding section now the plan's Differences item 11 (the
+      owner's ruling of Thu 2026-12-17). `backend/CLAUDE.md`'s "The row store" states what a
+      client of the API sees when the row store is behind and the two bounds. B passes.
+      Commit.
 
 ### D3 Deploy, rig and documents for phase 3
 
@@ -1158,31 +1263,66 @@ interfaces 16.2, 16.4 (the proxy's side), 16.9.
       anything is built, naming it"; "`reprocess-curr-year`, `update-curr-year`, `tba-sweep`,
       `refresh-teams` and `update-icons` call the server's own address"; "`sentry-setup`
       gives the uptime monitor `https://<API_DOMAIN>/v3/data/failures`"; "`synthetic-test`,
-      `synthetic-catalogue`, `cutover-report` and `outside-callers` call their scripts with
-      the three addresses". D1: fail. Implement in the `Makefile`, `ship.env` and the
-      `deploy.sh` step `api-routes`. Commit.
+      `synthetic-catalogue`, `cutover-report`, `quiet-hours`, `outside-callers`,
+      `legacy-forward-check` and `route-flip-check` call their scripts with the addresses
+      they name"; "the first part runs `proxy-secrets` after `proxy-permissions`, before
+      anything is built or uploaded"; "the first part runs `legacy-forward-check` directly
+      after `api-routes`". `test_proxy_secrets.py`: "it reads the bindings of
+      `statbotics-api-worker` and of `statbotics-proxy` in both accounts and fails, naming
+      the Worker, when one holds no `COPY_TOKEN`"; "it writes nothing". D1: fail. Implement
+      in the `Makefile`, `ship.env`, `proxy_secrets.py` and the `deploy.sh` step
+      `api-routes`. Commit.
+- [ ] `test_legacy_forward_check.py` with an opener stand-in: "with the routing switch at
+      `statbotics-proxy` it sends test-forwarded requests through the legacy API address,
+      one aimed at the primary API address (its answer is the server's, as the primary
+      address answers it directly) and the set aimed at the test address (a small answer, a
+      bulk page, a 404, a 422, a `HEAD`, a preflight with an `Origin`), and compares each
+      with the test address asked directly, status, body and headers but the allowed
+      list"; "with `statbotics-api-worker` it sends the same set as plain requests to the
+      legacy API address and compares them with the primary API address"; "it reads back the
+      `client-limits` line of its own user agent and fails when the client is the proxy's";
+      "the copy token is read from Google's secret store into the process and sent in a
+      header only". `test_route_flip_check.py`: "with the route-test address's route naming
+      the proxy, it sends 10 requests a second, writes the route to the API Worker, back to
+      the proxy, and fails on any answer that is not a Worker's (a 5xx of Cloudflare's, a
+      52x, no answer)". Implement both and the `deploy.sh` step that makes the route-test
+      address once (its placeholder record and route, as `step_dns_pp` makes the API
+      address's). Commit.
 - [ ] `test/q1/proxy.test.ts` and `test_proxy_scripts.py`: "with the routing switch
       `statbotics-api-worker` the legacy proxy sends every request, any method, to the
       primary API address with the copy token, the client's address and user agent and
       the legacy address, and copies nothing"; "with `statbotics-proxy` it answers from the
       server's own address and copies as in phase 2"; "the legacy site's redirect is the
       same under both"; "a legacy proxy holding no copy token, with the switch at the API
-      Worker, answers 500 naming the missing secret and forwards nothing".
+      Worker, answers 500 naming the missing secret and forwards nothing"; "under either
+      value, a request carrying the forward-test headers with a valid token is forwarded to
+      the target it names, and one with a wrong token is answered as any request";
+      "the primary proxy drops every `x-statbotics-*` header before asking the server and
+      copies no request that carries the copy token".
       `test_api_worker_check.py`: "with `--served-by statbotics-api-worker` the primary
       route names the API Worker and each API address's `/v3/` carries the release's header
       within the bound"; "with `statbotics-proxy` the primary API address's `/v3/` carries
       no `x-statbotics-release`"; "the legacy API address is judged by its answer, read
       through its own address". `test_outside_callers.py` with a fake `gcloud`: "it reads
-      the service's request logs for the pipeline's paths over `--days`, read-only, and
-      prints each caller by user agent with its count, the server's own calls, Cloud
-      Scheduler and the rig's user agent marked". Implement `proxy/legacy.js`'s forward,
-      `api_worker_check.py`, `outside_callers.py`. D and A pass. Commit.
-- [ ] DEPLOY.md: the routing switch and both values, `api-routes`, the forwarded legacy
-      requests, the passed-through paths, the new targets, where the pipeline's own calls go.
-      [DATA-REFRESH.md](../rig/DATA-REFRESH.md): the self-calls at the server's own address.
-      The root CLAUDE.md: the server's description and the static-files rule's sentences
-      (the public API and the page exceptions answered by the API Worker when the routing
-      switch says so). `test_rig_documents.py` and `test_documents.py` pass. Commit.
+      the service's request logs for the pipeline's paths since `--since`, read-only, and
+      prints each caller by remote network (Cloudflare's addresses, Google's, other) and
+      user agent with its count, the pipeline's, Cloud Scheduler's and the rig's user agents
+      marked"; "a request from Cloudflare's addresses is named an outside caller whatever its
+      user agent". Implement `proxy/legacy.js`'s forward and test forward, `proxy/primary.js`'s
+      header drop, `api_worker_check.py`, `outside_callers.py`. D and A pass. Commit.
+- [ ] `smoke.py --run-update` asks `/v3/data/update_curr_year` at the server's own address
+      (`--server-url`), and `make smoke` passes it (`test_smoke.py` "the update call goes to
+      `--server-url`"); [RIG.md](../rig/RIG.md) says so. Commit.
+- [ ] DEPLOY.md: the routing switch and both values, `api-routes`, `proxy-secrets`,
+      `legacy-forward-check`, `route-flip-check`, the forwarded and test-forwarded legacy
+      requests, the passed-through paths, the new targets, where the pipeline's own calls go,
+      and the two bounds of `row-store-owed`. [DATA-REFRESH.md](../rig/DATA-REFRESH.md): the
+      self-calls at the server's own address with their user agent, and the tick's payment
+      of live debts. The root CLAUDE.md: the server's description, the static-files rule's
+      sentences (the public API and the page exceptions answered by the API Worker when the
+      routing switch says so), and the row store's bullet of "Checking that the mirror runs
+      well" (a live season's debt is `row-store-owed` after 15 minutes, a past season's after
+      26 h). `test_rig_documents.py` and `test_documents.py` pass. Commit.
 
 ### S1 The synthetic test
 
@@ -1195,21 +1335,29 @@ interfaces 16.11, row S1. Consumes `equalUnderTies` (interfaces 9.4) as built.
       `schema.json` appears as `metric` with `ascending` absent, `true` and `false`"; "a
       line holds only a method, a path, a query and the headers its part names". A1: fail.
 - [ ] `test/s1/classify.test.ts`: "each class has its vectors: equal, equal under ties, order
-      undefined at the server, each server defect of the list, Worker defect"; "a walk on
-      the Worker side whose pages overlap, drop a row or disagree with the whole list's
+      undefined at the server, each server defect of the list, unstable (each kind of
+      evidence), Worker defect"; "a line with a listed server defect and another difference
+      is a Worker defect"; "an unstable line with no evidence is a Worker defect"; "a walk
+      on the Worker side whose pages overlap, drop a row or disagree with the whole list's
       length is a Worker defect"; "a header outside the allowed list differs"; "a Worker 5xx
-      is a Worker defect whatever the server answered". Implement `src/synthetic/`.
-      Commit.
+      is a Worker defect whatever the server answered"; "`/info` is compared by status,
+      content type and its keys". Implement `src/synthetic/`. Commit.
 - [ ] `backend/tests/test_synthetic_answers_recorded.py`: "`synthetic_answers.jsonl` holds
       the server's answers over the API fixture for the fixture profile's set, the clock
       fixed as `answers.jsonl`'s"; record them with `record_synthetic_answers.py`.
       `test/s1/fixture_run.test.ts`: "the fixture profile's set sent to the API Worker over
       `rows.jsonl` classifies with no Worker defect" (passes at the join, after R1 and O1).
       Commit.
-- [ ] `test/s1/runner.test.ts`, with three local stand-ins: "the server side is asked one
-      request at a time"; "bursts and the publish part go to the test address only"; "the
-      summary line, the run file and the exit status". Implement
-      `scripts/synthetic-test.ts`. A passes. Commit.
+- [ ] `test/s1/runner.test.ts`, with four local stand-ins and a clock the test moves: "the
+      server side is asked one request at a time, with a pause after each answer of twice
+      its time and at least 0.25 s"; "it refuses to start a part that asks the server
+      outside the window it is given"; "it stops, writing where, when the median of the
+      server's last 20 answers is over three times its part's baseline or three of its last
+      20 answers are 5xx"; "`--resume` goes on from the line after the last one written";
+      "bursts, idle, publish and the pipeline's paths go to the test address only, and no
+      pipeline path is ever sent to the server"; "the legacy slice goes through the legacy
+      stand-in with the forward-test headers"; "the summary line, the run file and the exit
+      status". Implement `scripts/synthetic-test.ts`. A passes. Commit.
 
 ### The coordinator, through phase 3
 
@@ -1220,16 +1368,18 @@ interfaces 16.11, row S1. Consumes `equalUnderTies` (interfaces 9.4) as built.
 2. [ ] One review of the whole branch with the review lens, by a fresh reviewer given the
        design, this section and the code; findings fixed.
 3. [ ] The preparatory ship: pull request, merge, `make ship` with the routing switch at
-       `statbotics-proxy`. Record the ship log's last line; check line 8 of "Before the
-       cutover ship"; read `/info`, `/v3/data/failures` and the four documentation paths at
-       the test address beside the server's own address. Then `make sentry-setup`: the uptime
-       monitor moves to the primary API address's failure check (the server answers it
-       there until the cutover, the API Worker passes it through after). The calibration
-       runs of interfaces 16.12.
+       `statbotics-proxy`. Record the ship log's last line and its start (the `SINCE` of
+       line 7); check line 8 of "Before the cutover ship"; read `/info`, `/v3/data/failures`
+       and the four documentation paths at the test address beside the server's own
+       address. Then `make sentry-setup`: the uptime monitor moves to the primary API
+       address's failure check (the server answers it there until the cutover, the API
+       Worker passes it through after). Then `make legacy-forward-check` and `make
+       route-flip-check` (lines 9 and 10), and the other exercises of interfaces 16.12.
 4. [ ] `make synthetic-catalogue` (once; the catalogue checked in by a pull request), then
-       `make synthetic-test`. Each Worker defect is fixed at its cause, shipped, and the run
-       repeated until it passes; each server defect is checked against its listed
-       signature. Record the summary line and the run file's name.
+       `make synthetic-test`, in the quiet window `make quiet-hours` names, resumed after
+       any stop. Each Worker defect is fixed at its cause, shipped, and the run repeated
+       until it passes; each server defect is checked against its listed signature. Record
+       the summary line and the run file's name.
 5. [ ] At the end of the bake (or of the owner's shortened period): lines 2 to 7 of "Before
        the cutover ship", each recorded.
 6. [ ] The cutover ship: a pull request setting `API_ADDRESSES_SERVED_BY=statbotics-api-worker`,
@@ -1246,11 +1396,15 @@ interfaces 16.11, row S1. Consumes `equalUnderTies` (interfaces 9.4) as built.
 
 | What | Command | Holds when |
 |---|---|---|
-| Latency against the targets | `make cutover-report AT=<api-routes time> BEFORE_HOURS=72` | per route family, the API Worker's 99th percentile at the API addresses is at most 2 s for ordinary requests and 5 s for bulk pages; the server's figures over the bake are printed beside it |
-| The 5xx share | the same report; `make sentry-open` | the API Worker's 5xx share at the API addresses is at most the server's over the bake, and every 5xx issue is found |
+| Latency against the targets | `make cutover-report AT=<api-routes time> BEFORE_HOURS=72` | per route family and size with at least 100 requests (`MIN_SAMPLE`; a block with fewer says `too few` and decides nothing), the API Worker's 99th percentile at the API addresses is at most 2 s for ordinary requests and 5 s for bulk pages; the server's figures over the bake are printed beside it |
+| The 5xx share | the same report; `make sentry-open` | the API Worker's 5xx share at the API addresses, the passed-through paths left out, is at most the server's over the bake (blocks of at least `MIN_SAMPLE`), and every 5xx issue is found |
+| The 4xx share | the same report | per family, the API Worker's 4xx share is at most the server's over the bake (blocks of at least `MIN_SAMPLE`), and each request form in its `refused` lines (interfaces 16.7) is read and found: a client broken by an incompatibility is answered 400, 404 or 422, not 5xx |
+| The passed-through paths | the same report's `server_path` row; `make failure-check` | they answer as the server does; a 500 there is the server's, read in its own row, and not a reason to go back |
+| The legacy API address the same as the primary | the synthetic test's HTTP part with `PART=http-legacy`, at 1 hour | every line equal between the two API addresses, headers included but the allowed list |
 | The same clients asking | the same report's user agents | every user agent with at least 100 requests a day during the bake asks after the cutover; one that fell to none is found before phase 3 is verified |
 | Both API addresses on the API Worker | `api-worker-check` inside the ship; `make api-latency` (`address` `primary` and `legacy`) | both carry the release's header; both have summary lines |
 | The pipeline still runs | `make runs`, `make failure-check`, `make info` | ticks, cycles and daily jobs finish as before; the failure check is ok through the API address |
+| The row store keeps up | `make runs` (`row_store_send_s`, `row_store_owed`, `row_store_owed_age_s` per publish and tick, beside the bake's); `make failure-check` | no `row-store-owed` and no `row-store-failed`; a send's length within the bake's range. A slow send delays no page (it runs after the snapshot, within 15 s); a debt that outlives its bound is a failure to find, not a reason to go back, since going back leaves the send as it is |
 | Answers still the server's | `make compare-live`, once a day for the 72 hours | `D` = 0 |
 | The limits, still logging | `make limits-table HOURS=24` | no line with `acting` 1; the figures are now the clients' own |
 
@@ -1267,12 +1421,16 @@ owner's word whenever it comes; the pause after phase 3 does not hold it.
 
 Two ships by `make ship`, every deploy identical: the preparatory ship (all of phase 3's
 code, the routing switch at `statbotics-proxy`), then the cutover ship (only the routing
-switch changed); one more per fix. The preparatory ship changes the pipeline's publish for
-production while the server still answers clients: the send now runs before the snapshot
-with no budget, so the first publish after each release builds every row again inside the
-server's process (21.8 s of CPU for the 2026 season, measured for decision 4's change) and
-sends the rows whose bytes changed; that once a release lengthens a run and the server's
-stall at a deploy, which until the cutover clients still meet.
+switch changed); one more per fix. The preparatory ship changes three things for the
+server while it still answers clients: its own calls go to its own address with their user
+agent, each tick pays the live seasons' debts within the 15 s budget, and a live season's
+debt is a failure after 15 minutes. The publish itself is as in phase 2.
+
+**What the cutover leaves unused, and when it goes.** The primary proxy, both proxies' copy
+code, the copy comparison in the API Worker, `make copy-differences`, the test forward and
+`make route-flip-check` have no caller after the cutover but through going back. They stay
+while going back is one ship, and go in phase 6, when the server is deleted and no going
+back remains.
 
 ---
 
@@ -1384,7 +1542,9 @@ is D1's or Q4's deliverable (interfaces 11).
 
 Makefile targets this phase adds, each D3's deliverable (its `Makefile` line) with the
 script's owner in brackets: `make synthetic-test` and `make synthetic-catalogue` (S1),
-`make cutover-report` (L1), `make outside-callers` (D3); the ship step `api-routes` (D3).
+`make cutover-report` and `make quiet-hours` (L1), `make outside-callers`, `make
+legacy-forward-check` and `make route-flip-check` (D3); the ship steps `api-routes`,
+`proxy-secrets` and `legacy-forward-check` (D3).
 `make row-store-timing` and `make idle-probes` are removed at step 0.
 
 | The design's guarantee | Contained test | Cmd | Unit | In production |
@@ -1398,13 +1558,20 @@ script's owner in brackets: `make synthetic-test` and `make synthetic-catalogue`
 | The limits still logging without acting | `client_queue.test.ts` (phase 2); `forwarded.test.ts` "… its client taken from the headers …" | A | Q3, R1 | `make limits-table HOURS=24`: `acting` 0, a client's own figures |
 | The pipeline's own calls go to the server's own address, by a setting | `test_settings.py` "`--list roll` names `BACKEND_URL`"; `test_ship_target.py` "the roll sets `BACKEND_URL` to the server's own address" | B, D | step 0 | `make runs` after the preparatory ship: a tick's change followed by its cycle |
 | The uptime monitor calls the API Worker | `test_ship_target.py` "`sentry-setup` gives the uptime monitor `https://<API_DOMAIN>/v3/data/failures`" | D | D3 | `make sentry-setup`'s line `uptime monitor changed (url)`, then `found` |
-| A run repeated after a failure sends what the failed one did not; writes are exact | `test_row_store_publish.py` "a send refused or not answered … stops the run before its snapshot …", "a publish builds and sends every planned row …" | B | P3 | `make runs`, `make failure-check` (`row-store-failed` names the table and the next run clears it) |
+| Writes are exact, delayed and never skipped; the pages never wait for the row store (Differences item 11) | `test_row_store_owed.py` "each tick pays the debts of the live seasons …", "a debt of a live season … older than `ROW_STORE_OWED_LIVE_S` … records `row-store-owed`", "a debt of a past season … after `ROW_STORE_OWED_PAST_S`"; `test_row_store_publish.py` (phases 1 and 2) | B | P3 | `make runs` (`row_store_owed`, `row_store_owed_age_s`, `row_store_send_s`), `make failure-check` |
+| The pipeline's paths and the publish protocol are not answered at the API addresses (decisions 24, 25) | `addresses.test.ts` | A | R1 | the synthetic test's HTTP part |
+| The legacy API address's forward works before any client depends on it | `proxy.test.ts` "under either value, a request carrying the forward-test headers …"; `forwarded.test.ts`; `test_legacy_forward_check.py` | A, D | D3, R1 | `make legacy-forward-check` after the preparatory ship and inside every ship; the synthetic test's legacy slice |
+| A route changes its Worker with no request unanswered | `test_route_flip_check.py`; `test_ship_target.py` "`api-routes` points …" | D | D3 | `make route-flip-check` |
+| Every proxy holds its copy token before a ship changes anything | `test_proxy_secrets.py`; `test_ship_target.py` "the first part runs `proxy-secrets` …" | D | D3 | the `proxy-secrets` line of every ship log |
+| Nothing but the pipeline itself is counted as the server's own calls | `test_pipeline_user_agent.py` "every call through `BACKEND_URL` carries the pipeline's user agent"; `test_outside_callers.py` | B, D | P3, D3 | `make outside-callers SINCE=…` |
+| The route table matches the server's | `route_table.test.ts`; `test_api_routes_file.py` | A, B | R1 | — |
 | The latency lines against the targets (2 s; 5 s for bulk pages) | `lines.test.ts` (L1) "one summary line per family, size and address …"; `test_sentry_setup.py` "`cutover-report` prints …" | A, D | L1 | `make cutover-report`, before the cutover over the bake and after it |
 | The 5xx share | `test_sentry_setup.py` "`cutover-report` prints … 5xx share …"; `routes.test.ts` "a request the row store fails is a 500 …" (phase 1) | D, A | L1, W1 | `make cutover-report`; `make sentry-open` |
 | The same user agents asking as before | `test_sentry_setup.py` "it prints each user agent of the `client-limits` lines …" | D | L1 | `make cutover-report` |
+| No client broken by a refused request form; no verdict on too few requests | `test_sentry_setup.py` "… 4xx share …", "a block of fewer than `--min-sample` requests has the verdict `too few`"; `lines.test.ts` (L1) "a request answered 400, 404 or 422 writes one `refused` line …" | D, A | L1 | `make cutover-report` (the 4xx row, the `refused` lines) |
 | Every check inside `make ship` | `test_ship_target.py`; `test_api_worker_check.py` "with `statbotics-proxy` the primary API address's `/v3/` carries no `x-statbotics-release`" | D | D3 | the preparatory and cutover ships' logs |
 | An extensive synthetic test passes before the cutover (the owner's condition) | `generator.test.ts`, `classify.test.ts`, `fixture_run.test.ts`, `runner.test.ts`, `test_synthetic_answers_recorded.py` | A, B | S1 | `make synthetic-test`, its pass condition |
-| Nothing outside the mirror calls the pipeline's paths at the API addresses | `test_outside_callers.py` | D | D3 | `make outside-callers DAYS=30` |
+| Nothing outside the mirror calls the pipeline's paths at the API addresses | `test_outside_callers.py` | D | D3 | `make outside-callers SINCE=<the preparatory ship's start>` |
 | The way back: the two addresses answered by the server again | `test_ship_target.py` "`api-routes` points …" (both values); `proxy.test.ts` "with `statbotics-proxy` it answers from the server's own address …"; `test_api_worker_check.py` (both values) | D, A | D3 | the ship log of a ship with the routing switch at `statbotics-proxy` (the preparatory ship shows it) |
 | The limits enforced by a later ship, on the owner's word | `client_queue.test.ts` "with `LIMITS_ACT` 1 the fifth waits and the queue's 31st second answers 429" (phase 2) | A | Q3 | `make limits-table` after that ship: requests waiting, no 429 for a client seen before |
 
@@ -1419,9 +1586,10 @@ As interfaces 12. Each fake carries what was seen from the real thing and what i
 believed; the calibration runs are coordinator steps 4 and 7 (the Worker runtime, the row
 store, Sentry from the Worker), 11 (the edge and the purge), phase 2's step 1 (the proxies'
 secret) and the first ship's output (the Cloudflare interface the rig reads), and in phase
-3 interfaces 16.12 (a forwarded request reaching the API Worker through a route of another
-account's zone; the route write of `api-routes`; the request logs `outside_callers.py`
-reads) and the production run of the synthetic test. None is part of the suite or runs on a
+3 interfaces 16.12 (each exercised after the preparatory ship and before the cutover: the
+forward from the legacy account, a route's Worker changed under requests, the proxies'
+secrets, the request logs `outside_callers.py` reads) and the production run of the
+synthetic test. None is part of the suite or runs on a
 schedule.
 
 ## Decisions this plan adds
@@ -1464,7 +1632,7 @@ schedule.
    partial run. Two effects of a recorded `row-store-failed` remain: the cycle's route
    answers 500, and the gate probes TBA at the next five-minute tick instead of waiting for
    the hourly probe; the probe finds the snapshot current and starts no cycle. In phase 3
-   the send moves before the snapshot and `ROW_STORE_SEND` is removed.
+   the send stays after the snapshot (decision 30) and `ROW_STORE_SEND` is removed.
 7. **The last-sent record** is per table and season in the pipeline's store, by generation,
    and takes every acknowledged row whatever the outcome; the fill reconciles from the row
    store's own keys and rewrites it; the replay keeps its own in memory.
@@ -1528,7 +1696,8 @@ schedule.
 22. **Phase 3's units:** R1 (the API Worker at the API addresses), L1 (the lines and their
     readers), O1 (the documentation pages), P3 (the publish step), D3 (deploy, rig and
     documents) and S1 (the synthetic test), all in parallel after step 0, which removes the
-    probes and `ROW_STORE_SEND`, puts `BACKEND_URL` in the roll and writes the skeletons, so
+    probes and `ROW_STORE_SEND`, puts `BACKEND_URL` in the roll, fixes the line shapes R1
+    and L1 share (`RequestFacts`, `requestClass`) and writes the skeletons, so
     no file is owned twice and each unit's suites pass in its worktree. S1's fixture run
     passes at the join.
 23. **`/info` and the failure check stay with the server in phase 3, reached through the
@@ -1548,9 +1717,11 @@ schedule.
     `/v3/data/*` (the failure check excepted) and `/v3/site/update_curr_year` are the
     server's 404 there. The design sends the pipeline's own calls to the server's own
     address by a setting, and Cloud Scheduler already calls that address; the paths are
-    left out of the server's API reference (`include_in_schema=False`) and would let anyone
-    start a full run. `make outside-callers` is read before the cutover; a caller found
-    there is a reason to hold it.
+    left out of the server's API reference (`include_in_schema=False`) and let anyone start
+    a full run through an API address. The 404 narrows that and does not close it: the
+    server's own address stays open to unauthenticated requests. `make outside-callers` is
+    read before the cutover over the hours since the preparatory ship; a caller found there
+    is a reason to hold it.
 25. **The publish protocol and the sort values read answer at the test address only**,
     and the `x-row-store-*` headers ride only there, so the API addresses serve exactly the
     server's paths.
@@ -1558,35 +1729,74 @@ schedule.
     design does not ask for it, and copying every answer back to the server would load its
     one thread with every request again. `make compare-live` runs once a day for the first
     72 hours instead.
-27. **The coordinator goes back without asking** when a guarantee of "Observing the
-    cutover" fails: the owner asked for the work to go on without questions, and going back
-    restores what clients had, fails nothing visibly, and costs one ship.
+27. **The coordinator goes back without asking** when a verdict of "Observing the
+    cutover" fails with at least its minimum sample (100 requests a block): the owner asked
+    for the work to go on without questions, and going back restores what clients had,
+    fails nothing visibly, and costs one ship. A `too few` verdict acts on nothing.
 28. **Headers as the server sends them** at the API addresses: an answer from the cache
     drops `age`, `last-modified` and `accept-ranges`; the CORS headers are the server's
     middleware's (none without an `Origin`); `Range` and conditional headers are ignored as
-    the server ignores them. Added on purpose: `x-statbotics-release`. Seen Thu 2026-12-17
-    at 07:24 PT: the test address answered a cache hit with `age: 12630`, `last-modified`,
-    `accept-ranges: bytes` and `access-control-allow-origin: *` to a request with no
-    `Origin`; the primary API address answered the same request with none of them.
+    the server ignores them; a slash redirect and a `HEAD` answered 405 carry the server's
+    `content-type` and `content-length`. Added on purpose: `x-statbotics-release`. Gone:
+    `x-cloud-trace-context`, Google's. `cf-cache-status` is kept as Cloudflare sets it
+    (`HIT` for an answer from the cache, where the proxied answer read `DYNAMIC`): it is
+    Cloudflare's and says nothing of the answer. Seen Thu 2026-12-17 at 07:24 PT: the test
+    address answered a cache hit with `age: 12630`, `last-modified`, `accept-ranges: bytes`
+    and `access-control-allow-origin: *` to a request with no `Origin`; the primary API
+    address answered the same request with none of them.
 29. **`BACKEND_URL` is set by every roll** to the server's own address, read from the
     service as the API Worker's `SERVER_ORIGIN` is, from the preparatory ship on, whatever
     the routing switch: the cutover then changes nothing for the pipeline, and going back
     needs no setting.
-30. **The send runs before the snapshot with no budget from the preparatory ship**: the
-    design's "Writes are exact" and "a run repeated after a failure sends what the failed
-    one did not". A failed send is `row-store-failed` and stops the run before its snapshot,
-    so the next tick repeats it; the phase 1 catch and its `kept` entry go. The budget and
-    the ledger stay where the sweep pays what is owed.
-31. **The synthetic test asks the server one request at a time** and sends its bursts and
-    its requests during a publish to the test address only: before the cutover the server
-    still answers every client on one thread, and 33 bulk pages at once held other clients
-    up to 39 s.
-32. **The API Worker's summary lines split by size and address** (`size` `ordinary` or
-    `bulk`, `address` `primary`, `legacy`, `test`, or `synthetic`), so the 2 s and 5 s lines
-    are read for what they are and the cutover's two addresses are seen apart.
+30. **The send stays after the snapshot, within its 15 s budget, in phase 3** (the owner's
+    ruling of Thu 2026-12-17; Differences item 11): a slow or failing row store never
+    delays a publish of prepared files. The ledger, `row-store-behind`, `row-store-owed`
+    and `row-store-failed` stay as in phase 2, and the send's catch keeps its `kept` entry.
+    For a live API the debt's bound is set from the tick's cadence: every tick (every 5
+    minutes) pays the live seasons' and the teams table's debts within the budget, and such
+    a debt older than three ticks (`send.OWED_LIVE_S`, 900 s) is `row-store-owed`. A
+    past season's debt keeps the daily sweep's payment and its 26 h bound
+    (`send.OWED_MAX_S`).
+31. **The synthetic test is paced against the production server.** Side A is asked one
+    request at a time with a pause after each answer of twice its time, and at least
+    0.25 s, so the run holds the server at most a third of the time: at the server's
+    median service time of 0.13 s that is about 2.6 requests a second, and a real client
+    arriving waits behind a synthetic request about one time in three, at most that
+    request's time (0.13 s at the median, about 1.5 s for a sort across every season). The
+    run asks the server only inside the day's quietest six hours, which `make quiet-hours`
+    reads from the server's summary lines over the last 7 days, and stops (writing where)
+    when the median of the server's last 20 answers is over three times its part's baseline
+    (its first 20 answers' median) or three of its last 20 answers are 5xx; `--resume` goes on
+    from there. Bursts, idle and publish parts go to the test address only: 33 bulk pages at
+    once held other clients of the server up to 39 s.
+32. **The API Worker's lines carry `size`, `address` and `synthetic`**: `size` `ordinary` or
+    `bulk`; `address` one of the three addresses (`primary`, `legacy`, `test`); `synthetic`
+    true for the synthetic test's user agent, kept apart from the address. The synthetic
+    test's lines are left out of the latency blocks only and stay in the limits' lines, so
+    a client sending that user agent cannot leave the table the owner reads.
 33. **The probes go at step 0** of phase 3 (decision 10's "their code goes in phase 3"),
     after phase 1's timing rule and the cause of the slow first requests are settled
     (line 1 of "Before the cutover ship").
+34. **The forward and the route are exercised before clients depend on them.** The legacy
+    proxy forwards a test-forwarded request (the copy token in `x-statbotics-forward-test`,
+    the target in `x-statbotics-forward-target`, `primary` or `test`) from the preparatory
+    ship on, and answers every other request as before; `make legacy-forward-check` reads
+    the legacy API address through it, and runs as a first-part step of every ship directly
+    after `api-routes`, so a cutover ship whose forward fails stops before the pages are
+    uploaded. `make route-flip-check` changes the Worker of a rig-only route-test address's
+    route twice under requests. Both are listed in interfaces 16.12.
+35. **The ship proves each proxy holds its copy token** (`proxy-secrets`, first part, before
+    anything is built): the 500 of a legacy proxy without it stays as the visible failure,
+    met only if the secret is lost between ships.
+36. **A difference that does not repeat is `unstable`** in the synthetic test, asked again
+    three times and judged only on evidence (the publish number in force changed between
+    the asks, or the server's answers differ among themselves while the API Worker's do
+    not); without evidence it is a Worker defect. A server-defect signature covers the
+    whole difference of its line, every differing header and the body; anything outside it
+    is a Worker defect.
+37. **The route table is held to the server**: `backend/tests/data/api_routes.json`, made
+    from the server's app, is compared with `ROUTES` (R1), so the synthetic test's generator,
+    built from `ROUTES`, cannot miss a parameter the server takes.
 
 Costs this plan adds, beyond the design's: the replay's Cloud Run job hours (one publish
 per minute of match play with matches, eight runs over two days); the publish probe's two
@@ -1596,7 +1806,11 @@ account's token required by every ship from phase 2. In phase 3: the synthetic t
 production run (about 6,350 request lines asked of both sides, about 2.5 GB sent from each, [the synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md#size-and-length));
 a forwarded request is two Worker requests (the legacy proxy's and the API Worker's), both
 inside the plans' included requests at the API's rate; each passed-through path is one
-request to the server (the uptime monitor's, at its interval, and the rig's).
+request to the server (the uptime monitor's, at its interval, and the rig's); the operator
+steps phase 3 adds: `make sentry-setup` after the preparatory ship, `make
+synthetic-catalogue` with its pull request, `make outside-callers`, `make quiet-hours`,
+`make legacy-forward-check`, `make route-flip-check`, and `make cutover-report` at 1, 24 and
+72 hours; the route-test address's placeholder record and route.
 
 ## What the design leaves open or gets wrong (checked against the code)
 
@@ -1632,4 +1846,6 @@ request to the server (the uptime monitor's, at its interval, and the rig's).
 12. **The design names no outside caller of the pipeline's paths** and moves only the
     pipeline's own calls; the API addresses would otherwise keep serving them. Decision 24.
 13. **The design's phase 3 does not say where the send runs** once clients read the row
-    store; its "a run repeated after a failure" and "Writes are exact" decide it. Decision 30.
+    store; its "a run repeated after a failure" would put it before the snapshot, where a
+    slow row store delays the pages. The owner ruled against that (decision 30,
+    Differences item 11).
