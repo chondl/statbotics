@@ -1,0 +1,431 @@
+[
+ {
+  "path": "/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/info",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/data/failures",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": [
+   "since"
+  ]
+ },
+ {
+  "path": "/v3/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/year/{year}",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [
+   "year"
+  ],
+  "query_params": []
+ },
+ {
+  "path": "/v3/years",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": [
+   "metric",
+   "ascending",
+   "limit",
+   "offset"
+  ]
+ },
+ {
+  "path": "/v3/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/team/{team}",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [
+   "team"
+  ],
+  "query_params": []
+ },
+ {
+  "path": "/v3/teams",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": [
+   "country",
+   "state",
+   "district",
+   "active",
+   "metric",
+   "ascending",
+   "limit",
+   "offset"
+  ]
+ },
+ {
+  "path": "/v3/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/team_year/{team}/{year}",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [
+   "team",
+   "year"
+  ],
+  "query_params": []
+ },
+ {
+  "path": "/v3/team_years",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": [
+   "team",
+   "year",
+   "country",
+   "state",
+   "district",
+   "metric",
+   "ascending",
+   "limit",
+   "offset"
+  ]
+ },
+ {
+  "path": "/v3/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/event/{event}",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [
+   "event"
+  ],
+  "query_params": []
+ },
+ {
+  "path": "/v3/events",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": [
+   "year",
+   "country",
+   "state",
+   "district",
+   "type",
+   "week",
+   "metric",
+   "ascending",
+   "limit",
+   "offset"
+  ]
+ },
+ {
+  "path": "/v3/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/team_event/{team}/{event}",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [
+   "team",
+   "event"
+  ],
+  "query_params": []
+ },
+ {
+  "path": "/v3/team_events",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": [
+   "team",
+   "year",
+   "event",
+   "country",
+   "state",
+   "district",
+   "type",
+   "week",
+   "metric",
+   "ascending",
+   "limit",
+   "offset"
+  ]
+ },
+ {
+  "path": "/v3/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/match/{match}",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [
+   "match"
+  ],
+  "query_params": []
+ },
+ {
+  "path": "/v3/matches",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": [
+   "team",
+   "year",
+   "event",
+   "week",
+   "elim",
+   "district",
+   "metric",
+   "ascending",
+   "limit",
+   "offset"
+  ]
+ },
+ {
+  "path": "/v3/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": true,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/data/",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/data/reset_all_years",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": [
+   "refresh_tba"
+  ]
+ },
+ {
+  "path": "/v3/data/reset_curr_year",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": [
+   "refresh_tba"
+  ]
+ },
+ {
+  "path": "/v3/data/update_curr_year",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/data/update_curr_year_debug",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/data/revalidate_tba",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/data/refresh_teams",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/data/update_icons",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": [
+   "full"
+  ]
+ },
+ {
+  "path": "/v3/data/gc_blobs",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": [
+   "dry_run"
+  ]
+ },
+ {
+  "path": "/v3/data/update_trailing_year",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": [
+   "full"
+  ]
+ },
+ {
+  "path": "/v3/data/close_trailing_year",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": []
+ },
+ {
+  "path": "/v3/site/update_curr_year",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": [
+   "force"
+  ]
+ },
+ {
+  "path": "/v3/site/upcoming_matches",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [],
+  "query_params": [
+   "country",
+   "state",
+   "district",
+   "elim",
+   "minutes",
+   "limit",
+   "metric",
+   "no_cache"
+  ]
+ },
+ {
+  "path": "/v3/site/noteworthy_matches/{year}",
+  "methods": [
+   "GET"
+  ],
+  "in_schema": false,
+  "path_params": [
+   "year"
+  ],
+  "query_params": [
+   "country",
+   "state",
+   "district",
+   "elim",
+   "week",
+   "no_cache"
+  ]
+ }
+]

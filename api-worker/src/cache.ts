@@ -14,6 +14,8 @@ export const KEPT_STATUSES: ReadonlySet<number> = new Set([200, 400, 404, 422]);
 // Headers of one answer only: the row store's timing of the read that made it.
 const OWN_HEADERS = ["x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms"];
 const STATUS_HEADER = "x-statbotics-cached-status";
+// Headers a cache may add to what it gives back, which no answer of the server's carries.
+const CACHE_HEADERS = ["age", "last-modified", "accept-ranges", "etag", "expires"];
 
 // The isolate's clock, which the tests move.
 export const clock = { now: (): number => Date.now() };
@@ -82,7 +84,8 @@ export async function answerCached(
   if (hit !== undefined) {
     const headers = new Headers(hit.headers);
     const status = Number(headers.get(STATUS_HEADER));
-    for (const name of [STATUS_HEADER, "cache-control", ...OWN_HEADERS]) headers.delete(name);
+    // The answer as the server gives it (interfaces 16.3): none of what the cache adds.
+    for (const name of [STATUS_HEADER, "cache-control", ...CACHE_HEADERS, ...OWN_HEADERS]) headers.delete(name);
     return { response: new Response(hit.body, { status, headers }), cached: true };
   }
   const made = await answer();
