@@ -24,7 +24,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Phase | State | Date | PR | Evidence |
 |---|---|---|---|---|
 | Design | approved | Thu 2026-12-17 | | the design document as approved |
-| 1 The row store, filled from Google | in progress | Thu 2026-12-17 | | all seven units built and joined on the build branch; the review's High and Medium findings fixed; nothing shipped |
+| 1 The row store, filled from Google | in progress | Thu 2026-12-17 | #117 | merged into `cph-staging` at `cf1bc878` and shipped with sending off (`ROW_STORE_SEND=0`): ship log `20261217T110826Z-cf1bc8781863.log`, `ship: live in 335 s`, last line `ship: ok`; the row store filled, every line `equal=yes`; `make compare-live` `70 differ` (coordinator step 7) |
 | 2 Real requests compared | not started | | | |
 | 3 The API answered by the API Worker | not started | | | |
 | 4 The pipeline moves to Cloudflare | not started | | | |
@@ -51,11 +51,11 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 |---|---|---|---|
 | 1 Join (fixture rows and board vectors made again; P2 started and merged) and suites' times | done | Thu 2026-12-17 | After P2's merge and the review's fixes: `make test-backend` `1657 passed` in 61 s; `make test-deploy` `Ran 378 tests … OK` (+5, +3) in 22 s; `make test-frontend` 514 node tests pass, `tsc` and lint clean, 7 s; `make test-api-worker` `88 passed (88)` in 21 s; `tsc --noEmit` in `api-worker` 4 s, exit 0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`; pins unchanged. At the six units' join, before: `make test-backend` `1631 passed` in 79 s; `make test-deploy` `Ran 378 tests … OK` (+5, +3) in 29 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 10 s; `make test-api-worker` `82 passed (82)` in 26 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python kept 27, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run at this join |
 | 2 Review of the whole | done; Highs and Mediums fixed | Thu 2026-12-17 | [the review](2026-12-17-server-on-cloudflare-phase-1-review.md): 3 High, 6 Medium, 7 Low; its "Disposition" table: every High and Medium fixed (finding 5 measured and stated, finding 6 in part as ruled), Lows 10, 12 and 15 done, 11, 13, 14 and 16 left |
-| 3 Token created and granted at Google; first ship, sending off | not started | | |
-| 4 Token in the Worker; calibration run | not started | | |
-| 5 Fill (scheduled jobs paused) | not started | | |
+| 3 Token created and granted at Google; first ship, sending off | done | Thu 2026-12-17 | `make row-store-token` 02:40 PT: `row-store-token: created, granted, worker absent`. PR #117 merged (`cf1bc878`); `make ship` 03:08 to 03:20 PT, ship log `20261217T110826Z-cf1bc8781863.log`: `deploy-api-worker` deployed `statbotics-api-worker` with the custom domain `api-test-statbotics.popcornpenguins.com`; `ship: live in 335 s` with `ship: finding: over 5 minutes to live`; `api-worker-check: https://api-test-statbotics.popcornpenguins.com/v3/ serves release cf1bc8781863 (after 0 s, 1 read)`; `commit: cf1bc8781863 on the server after 3 s and the pages after 0 s`; `SHIP CHECK PASSED`; `check-prepared: ok (10512 files)`; `failure-check: ok`; last line `ship: ok`. After: `make smoke` `OK: 10/10 checks passed`; `make verify-web` 200, 200, 200 and the legacy site's 301; `make failure-check` `failure-check: ok`; `make sentry-open` `sentry-open: nothing open`; `/info` names `cf1bc878…`. At the test address `/v3/` answers 200 with `x-statbotics-release: cf1bc878…`; `POST /_row-store/main/meta` with no token and with a wrong token answers 401 `{"detail":"Not authenticated"}`; `/v3/data/failures` answers 404. Pre-deploy checklist: `make test` all suites pass but `test-pages` (99 of 100, then 96 and 98 of 100 on two more runs, each run a different test of `requests.test.mjs` or `eventsOrder.test.mjs` seeing an extra `manifest` request before content drawn; the machine's load was 6 to 8 on 8 CPUs from other work; no page code changed since the release then in production, `98e87d99`); `make export-site` `postexport: 5 shells written` |
+| 4 Token in the Worker; calibration run | in progress | Thu 2026-12-17 | `make row-store-token` 03:21 PT: `row-store-token: exists, granted, worker set`. `make api-worker-sentry-test`: `the API Worker answered 200 {"sent":true}`, `sentry-logs-arrived: 1 of 1 log lines marked sentry-test arrived`; the test error arrived as STATBOTICS-SERVER-E and was archived as a test report. The calibration run not done |
+| 5 Fill (scheduled jobs paused) | done | Thu 2026-12-17 | `make row-store-fill` 03:22 to 03:41 PT, exit 0, the scheduled jobs resumed and the pause window deleted: 126 lines (2002 to 2027 without 2021, five or six tables a season), every line `equal=yes`, 433,226 rows in all (2026: matches 24,341, team_events 11,775, team_years 3,835, events 341; 2027: teams 8,528); `RUN job-row-store-fill finished in 1000 s`. Then `make row-store-fill CHECK_ONLY=1` 03:57 to 04:08 PT: 126 lines, every one `equal=yes` with `upserts=0 deletes=0`, `finished in 601 s`; `make failure-check` `failure-check: ok` |
 | 6 Ship with sending on; fill check-only all equal | not started | | |
-| 7 `make compare-live`, with and without headers | not started | | |
+| 7 `make compare-live`, with and without headers | in progress | Thu 2026-12-17 | First run after the fill, 03:42 to 03:56 PT, sending off: `compare-live: 2451 requests, 2356 equal, 25 equal under ties, 70 differ`. The 70 by route: `/v3/years` 34 (ascending orders, the server first a later season, the test address 2002 or 2003: seasons without the metric placed apart), `/v3/matches` 13 (district filters with no season, the server first a later season, `2020onbar_f1m1` against `2017onbar_f1m1`), `/v3/team_events` 11 (the same with districts), `/v3/team_years` 5, `/v3/teams` 4 and `/v3/events` 3 (rows of equal value in another order). Causes not yet found; `HEADERS=1` not run |
 | 8 Replays of two match days | not started | | |
 | 9 The timing rule's outcome | not started | | |
 | 10 The cause of the slow first requests | not started | | |
@@ -103,6 +103,16 @@ Units are listed here when each phase is detailed in the plan.
   serving process at each publish, outside the budget. The owner decides before
   `ROW_STORE_SEND=1` (coordinator step 6): the plan's "Differences from the approved
   design", item 4, with the options.
+- Thu 2026-12-17, the first ship's checklist: `make test-pages` failed three runs out of
+  three, each time a different test (`requests.test.mjs` team-254-2024, teams-2024,
+  team-254, team-254-settled; `eventsOrder.test.mjs` "no follows"), each seeing an extra
+  `manifest` (or season part) request before content drawn, with the machine's load at 6
+  to 8 on 8 CPUs from other work. No page code or page test changed in #117. The likely
+  cause is the store's 20 ms head start losing its race under load, so the suite depends on
+  the machine's speed; not yet confirmed on a quiet machine. DEPLOY.md §2's item
+  "Frontend exports" (`cd frontend && yarn export`, "4 shells") no longer works by
+  itself: the export refuses without its six settings; `make export-site` gives them and
+  printed `postexport: 5 shells written`.
 - Left for the owner: the Worker's slow-request lines have no daily cap (the server's are capped at
   `API_LINES_PER_DAY`); `make api-worker-sentry-test` matches its line by the text
   `sentry-test`, so an earlier line can count; the Mermaid diagram D1 changed in
