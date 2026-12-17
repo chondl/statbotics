@@ -10,7 +10,8 @@ fails.
         --base-url https://api-statbotics.popcornpenguins.com \
         --data-url https://data-statbotics.popcornpenguins.com \
         [--year 2027] \
-        [--run-update]      # trigger one cycle, assert the index advanced
+        [--server-url https://<the server's own run.app address>] \
+        [--run-update]      # trigger one cycle at --server-url, assert the index advanced
 
 Checks:
   1. liveness            /  and /info  -> 200
@@ -27,8 +28,10 @@ Checks:
   4. consistency probe   a sampled team's EPA in the event/KEY file matches
                          /v3/team_events?event=KEY, and team_years/Y matches
                          /v3/team_years?year=Y (guards against stale files).
-  5. --run-update        GET /v3/data/update_curr_year on --base-url, then
-                         assert the index changed.
+  5. --run-update        GET /v3/data/update_curr_year at --server-url (the
+                         server's own address: the pipeline's paths are not
+                         answered at the API addresses), then assert the index
+                         changed.
 
 The year-from-path rule and the hist-epoch rule are loaded from
 backend/src/google/year_path.py by file path, so there is no third copy.
@@ -90,9 +93,10 @@ def http_get(url):
 class Suite:
     """One run of the checks. `get(url) -> (status, body)` is the only way out."""
 
-    def __init__(self, get, base_url, data_url, year, curr, say=print):
+    def __init__(self, get, base_url, data_url, year, curr, server_url=None, say=print):
         self.get = get
         self.base = base_url.rstrip("/")
+        self.server = server_url.rstrip("/") if server_url else None
         self.data = data_url.rstrip("/")
         self.year = year
         self.curr = curr
@@ -232,7 +236,8 @@ class Suite:
 
             def _update_advances():
                 before = self.index_bytes()
-                code = self.get(f"{self.base}/v3/data/update_curr_year")[0]
+                assert self.server, "no --server-url for the update call"
+                code = self.get(f"{self.server}/v3/data/update_curr_year")[0]
                 assert code == 200, f"update endpoint HTTP {code}"
                 after = self.index_bytes()
                 assert after != before, "the index did not change"
@@ -287,13 +292,16 @@ def _nonempty(obj, label):
 
 def main(argv=None, get=http_get):
     p = argparse.ArgumentParser()
-    p.add_argument("--base-url", required=True, help="the server: liveness, the public API, the update trigger")
+    p.add_argument("--base-url", required=True, help="the API address: liveness and the public API")
     p.add_argument("--data-url", required=True, help="the data address the pages read")
+    p.add_argument("--server-url", help="the server's own address, where --run-update asks the update trigger")
     p.add_argument("--year", type=int, help="the season to check (default: CURR_YEAR)")
     p.add_argument("--run-update", action="store_true")
     a = p.parse_args(argv)
+    if a.run_update and not a.server_url:
+        sys.exit("smoke: --run-update needs --server-url (the update trigger is answered at the server's own address)")
     curr = curr_year()
-    suite = Suite(get, a.base_url, a.data_url, a.year or curr, curr)
+    suite = Suite(get, a.base_url, a.data_url, a.year or curr, curr, server_url=a.server_url)
     return suite.run(run_update=a.run_update)
 
 

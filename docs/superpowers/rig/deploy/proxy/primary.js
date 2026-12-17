@@ -13,6 +13,11 @@
 // answer; a copy that fails is an exception of waitUntil, which Cloudflare's log export
 // sends to Sentry.
 //
+// Phase 3: every `x-statbotics-*` header of a request is dropped before the server is
+// asked, and a request that carries `x-statbotics-copy-token` (a forwarded request of the
+// legacy proxy, met in the minutes between a ship's `upload-proxies` and `api-routes`) is
+// never copied.
+//
 // deploy.sh fills each placeholder below (a capitalised name between double underscores)
 // and uploads the script with the compatibility date of api-worker/wrangler.toml, the
 // date api-worker/test/q1/proxy.test.ts runs it at. The secret COPY_TOKEN is a binding of
@@ -32,8 +37,12 @@ async function handle(event) {
   const origin = MAP[address];
   if (!origin) return new Response("Not found", { status: 404 });
   url.hostname = origin; url.protocol = "https:"; url.port = "";
+  const headers = new Headers(request.headers);
+  for (const name of [...headers.keys()]) {
+    if (name.startsWith("x-statbotics-")) headers.delete(name);
+  }
   const started = Date.now();
-  const answer = await fetch(url.toString(), request);
+  const answer = await fetch(url.toString(), new Request(request, { headers }));
   if (!copied(request, url)) return answer;
   const serverMs = Date.now() - started;
   const passing = passedThrough(answer);
@@ -112,10 +121,10 @@ async function pump(server, client) {
   throw new Error(`copy: the answer's hash failed, so no copy was sent (${fault})`);
 }
 
-// The pipeline's own calls (/v3/data/…, /v3/site/update_curr_year) and every method but
-// GET are not copied.
+// The pipeline's own calls (/v3/data/…, /v3/site/update_curr_year), every method but GET
+// and every request carrying the copy token are not copied.
 function copied(request, url) {
-  return COPY_REQUESTS === "1" && request.method === "GET" &&
+  return COPY_REQUESTS === "1" && request.method === "GET" && !request.headers.has("x-statbotics-copy-token") &&
     !url.pathname.startsWith("/v3/data/") && url.pathname !== "/v3/site/update_curr_year";
 }
 

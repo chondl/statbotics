@@ -259,12 +259,26 @@ PROXY_PERMISSIONS_CMD = bash -c 'python3 -u $(RIG_DIR)/proxy_logs.py --prove && 
 # their scripts are the release's: the legacy account's with the unprefixed names (the legacy
 # account's in this repository), then the primary's and its log export; COPY_REQUESTS from
 # ship.env is written into both scripts.
-UPLOAD_PROXIES_CMD = env COPY_REQUESTS=$(COPY_REQUESTS) PROJECT_ID=$(PROJECT_ID) REGION=$(REGION) \
-  API_SERVICE=$(API_SERVICE) CF_API=$(CF_API) $(DEPLOY_DIR)/docs/superpowers/rig/deploy/deploy.sh upload-proxies
+UPLOAD_PROXIES_CMD = env COPY_REQUESTS=$(COPY_REQUESTS) API_ADDRESSES_SERVED_BY=$(API_ADDRESSES_SERVED_BY) \
+  PROJECT_ID=$(PROJECT_ID) REGION=$(REGION) API_SERVICE=$(API_SERVICE) API_DOMAIN=$(API_DOMAIN) CF_API=$(CF_API) \
+  $(DEPLOY_DIR)/docs/superpowers/rig/deploy/deploy.sh upload-proxies
+# Phase 3 (interfaces 16.2). proxy-secrets, before anything is built or uploaded: both proxies
+# and the API Worker hold the copy token; it writes nothing. api-routes, after the roll: the
+# primary API address's route names the routing switch API_ADDRESSES_SERVED_BY.
+# legacy-forward-check, directly after it: the legacy API address's forward, checked.
+PROXY_SECRETS_CMD = python3 -u $(RIG_DIR)/proxy_secrets.py --api-worker $(API_WORKER) --proxy $(PROXY_WORKER) \
+  --api $(CF_API)
+API_ROUTES_CMD = env API_ADDRESSES_SERVED_BY=$(API_ADDRESSES_SERVED_BY) API_DOMAIN=$(API_DOMAIN) CF_API=$(CF_API) \
+  $(DEPLOY_DIR)/docs/superpowers/rig/deploy/deploy.sh api-routes
+LEGACY_FORWARD_CHECK_CMD = python3 -u $(RIG_DIR)/legacy_forward_check.py --served-by $(API_ADDRESSES_SERVED_BY) \
+  --legacy https://$(LEGACY_API_DOMAIN) --primary https://$(API_DOMAIN) --test https://$(TEST_ADDRESS) \
+  --project $(PROJECT_ID) --secret $(COPY_TOKEN_SECRET)
 # The test address answers /v3/ with the release's header, and the primary API address's
-# route still names API_ADDRESSES_SERVED_BY (phases 1 and 2: the server answers every client).
+# route names API_ADDRESSES_SERVED_BY; each API address's /v3/ carries the release's header
+# when the API Worker answers it and none when the server does.
 API_WORKER_CHECK_CMD = python3 -u $(RIG_DIR)/api_worker_check.py --address https://$(TEST_ADDRESS) \
-  --commit $(RELEASE) --served-by $(API_ADDRESSES_SERVED_BY) --api-host $(API_DOMAIN) --api $(CF_API)
+  --commit $(RELEASE) --served-by $(API_ADDRESSES_SERVED_BY) --api-host $(API_DOMAIN) \
+  --legacy-host $(LEGACY_API_DOMAIN) --api $(CF_API)
 
 .PHONY: build-api
 build-api: require-ship check-deploy-src ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) Build the backend image
@@ -286,19 +300,22 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # log's name, and keeps its exit code (a report Sentry refuses is printed only).
 #
 # First part, which stops at the first failed step: settings-check (the live
-# service holds every setting it must; read-only), archive-check (each build
+# service holds every setting it must; read-only), proxy-permissions, proxy-secrets
+# (both proxies and the API Worker hold the copy token; read-only), archive-check (each build
 # archive's builds.json reads; an archive without its list stops the ship
 # before anything is built or written), build-api, export-site,
 # upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
-# Worker at its test address), upload-proxies (both accounts' proxy Workers with
-# COPY_REQUESTS, then the primary's log export), roll, then the two-step upload: upload-files
+# Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
+# routing switch, then the primary's log export), roll, api-routes (the primary API
+# address's route names API_ADDRESSES_SERVED_BY), legacy-forward-check (the legacy API
+# address's forward), then the two-step upload: upload-files
 # (step one: the live build's pages with every build's files), files-check (the
 # new build's files asked at the site until served, bounded) and upload-pages
 # (step two: the new pages, then `shipped`). Both halves are built before
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
 # Second part, each run even when an earlier one failed: api-worker-check (the
-# test address serves the commit; the primary API address still names the proxy),
+# test address serves the commit; the primary API address's route names the routing switch),
 # ship-check (with the commit), check-prepared, failure-check (with the ship's
 # start as `since`).
 # The last line is `ship: ok` or `ship: failed (<names>)`; the exit status is
@@ -318,6 +335,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	test -n "$(WORKER_COMPATIBILITY_DATE)" || { echo "ERROR: no compatibility_date read from $(DEPLOY_DIR)/api-worker/wrangler.toml"; exit 1; }; \
 	case "$(COPY_REQUESTS)" in 0|1) ;; *) echo "ERROR: COPY_REQUESTS must be 0 or 1 in ship.env, not '$(COPY_REQUESTS)'"; exit 1;; esac; \
 	case "$(LIMITS_ACT)" in 0|1) ;; *) echo "ERROR: LIMITS_ACT must be 0 or 1 in ship.env, not '$(LIMITS_ACT)'"; exit 1;; esac; \
+	case "$(API_ADDRESSES_SERVED_BY)" in statbotics-proxy|statbotics-api-worker) ;; *) echo "ERROR: API_ADDRESSES_SERVED_BY must be statbotics-proxy or statbotics-api-worker in ship.env, not '$(API_ADDRESSES_SERVED_BY)'"; exit 1;; esac; \
 	set -- $$(python3 -c 'import time; t = int(time.time()); g = time.gmtime(t); print(t, time.strftime("%Y-%m-%dT%H:%M:%SZ", g), time.strftime("%Y%m%dT%H%M%SZ", g))'); \
 	start=$$1; start_iso=$$2; mkdir -p $(SHIP_LOG_DIR) || exit 1; \
 	log=$(SHIP_LOG_DIR)/$$3-$(RELEASE12).log; \
@@ -328,6 +346,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first() { [ -z "$$failed" ] && step "$$@"; }; \
 	  first settings-check $(SETTINGS_CHECK); \
 	  first proxy-permissions $(PROXY_PERMISSIONS_CMD); \
+	  first proxy-secrets $(PROXY_SECRETS_CMD); \
 	  first archive-check $(ARCHIVE_CHECK_CMD); \
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
@@ -336,6 +355,8 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first deploy-api-worker bash -c '$(DEPLOY_API_WORKER_CMD)'; \
 	  first upload-proxies $(UPLOAD_PROXIES_CMD); \
 	  first roll bash -c '$(ROLL_CMD)'; \
+	  first api-routes $(API_ROUTES_CMD); \
+	  first legacy-forward-check $(LEGACY_FORWARD_CHECK_CMD); \
 	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
 	  first files-check $(FILES_CHECK_CMD); \
 	  first upload-pages bash -c '$(UPLOAD_PAGES_CMD)'; \
@@ -361,26 +382,33 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 # switch modes: there are no modes.
 
 # --------------------------- DATA: CURRENT YEAR ------------------------------
+# The pipeline's paths are answered at the server's own address only (phase 3, decision 24:
+# 404 at the API addresses once the API Worker answers them), so these targets read it from
+# the service (SERVER_URL_READ) and call it there, with the rig's own user agent, which `make
+# outside-callers` marks. $(call server_get,PATH,MAX_TIME_S)
+server_curl = curl -s -A 'statbotics-rig (make $@)' --max-time $(2) -w '\nHTTP %{http_code}\n' "$$server_url$(1)"
+server_get = server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) && $(call server_curl,$(1),$(2))
+
 .PHONY: reprocess-curr-year update-curr-year
-reprocess-curr-year: ## Full current-year recompute (re-ingests fresh from TBA; picks up new offseason events). ~4-6 min; 524 at the edge is fine, it continues server-side.
+reprocess-curr-year: ## Full current-year recompute (re-ingests fresh from TBA; picks up new offseason events). ~4-6 min; a curl time-out is fine, it continues server-side.
 	@echo "Triggering full current-year recompute (reset_curr_year)..."
-	curl -s --max-time 900 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/reset_curr_year" || true
-	@echo "If the edge returned 524, poll: make logs | grep 'Write Storage'"
+	@server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) && { $(call server_curl,/v3/data/reset_curr_year,900) || true; }
+	@echo "If curl timed out, poll: make logs | grep 'Write Storage'"
 
 update-curr-year: ## Cheap incremental current-year update (etag pre-check, same gate as the five-minute tick; force=1 probes even when idle)
-	curl -s --max-time 300 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/site/update_curr_year?force=1"
+	@$(call server_get,/v3/site/update_curr_year?force=1,300)
 
 .PHONY: tba-sweep
 tba-sweep: ## Manually run the daily TBA historical revalidation sweep (one round-robin year, serial conditional GETs; reprocesses the year in-request if anything changed — can take minutes)
-	curl -s --max-time 1800 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/revalidate_tba"
+	@$(call server_get,/v3/data/revalidate_tba,1800)
 
 .PHONY: refresh-teams
 refresh-teams: ## Manually run the daily team-fields refresh (TBA team re-sync + targeted artifact republish). Normally the statbotics-refresh-teams scheduler runs this at 06:30 UTC.
-	curl -s --max-time 1800 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/refresh_teams"
+	@$(call server_get,/v3/data/refresh_teams,1800)
 
 .PHONY: update-icons
 update-icons: ## Run the daily avatar fetch for the live seasons once, as a full fetch (no ETags). Normally the statbotics-update-icons scheduler runs it at 07:30 UTC.
-	curl -s --max-time 1800 -w '\nHTTP %{http_code}\n' "$(API_URL)/v3/data/update_icons?full=true"
+	@$(call server_get,/v3/data/update_icons?full=true,1800)
 
 # --------------------------- DATA: HISTORICAL YEAR ---------------------------
 # Targeted single-year reprocess as a Cloud Run JOB (jobs allow long timeouts;
@@ -637,6 +665,60 @@ compare-live: ## Send both request sets to the server's own address and the test
 	node --import tsx scripts/compare-live.ts --a $$url --b https://$(TEST_ADDRESS) \
 	  --requests $(COMPARE_REQUESTS) $(if $(filter 1,$(HEADERS)),--headers)
 
+# ---------------------- THE CUTOVER (phase 3, interfaces 16.9) ----------------------
+# The synthetic test (its script is api-worker/scripts/synthetic-test.ts; DEPLOY.md §3, "The
+# cutover"): the quiet window of the last 7 days' six quietest Pacific hours from
+# `quiet-hours`, then the runner against the server's own address, the two API addresses and
+# the test address. Its run file goes to synthetic-runs/ beside this Makefile (ignored by
+# git). synthetic-catalogue makes the catalogue once from the server's own address.
+# cutover-report and quiet-hours read the API latency lines from Sentry. outside-callers
+# reads the server's request logs for the pipeline's paths. legacy-forward-check is the
+# ship's step of that name run alone; route-flip-check changes the route-test address's
+# Worker under requests (its record and route made once by `deploy.sh route-test-address`).
+SYNTHETIC_CATALOGUE = $(API_WORKER_DIR)/scripts/synthetic/catalogue.json
+OUTSIDE_CALLERS_PY = python3 $(RIG_DIR)/outside_callers.py
+ROUTE_FLIP_CHECK_PY = python3 $(RIG_DIR)/route_flip_check.py
+ROUTE_TEST_DOMAIN ?= api-route-test-statbotics.popcornpenguins.com
+
+.PHONY: synthetic-test synthetic-catalogue cutover-report quiet-hours outside-callers legacy-forward-check route-flip-check
+synthetic-test: ## The synthetic test against the server and the API Worker, in the quiet window. Usage: make synthetic-test [PART=<part>] [RESUME=<run file>]
+	@set -e; \
+	quiet=$$($(SENTRY_SETUP) quiet-hours --days 7 --hours 6); \
+	printf '%s\n' "$$quiet"; \
+	window=$$(printf '%s\n' "$$quiet" | sed -n 's/^quiet-hours: \([0-9][0-9]\):00 to \([0-9][0-9]\):00 PT$$/\1-\2/p'); \
+	test -n "$$window" || { echo "ERROR: no quiet window in the output of quiet-hours" >&2; exit 1; }; \
+	server_url=$$($(SERVER_URL_READ)); $(SERVER_URL_REQUIRE); \
+	$(API_WORKER_DEPS_CMD) >/dev/null; \
+	cd $(API_WORKER_DIR); \
+	node --import tsx scripts/synthetic-test.ts --server $$server_url --public https://$(API_DOMAIN) \
+	  --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue $(SYNTHETIC_CATALOGUE) \
+	  --window $$window$(if $(PART), --part $(PART))$(if $(RESUME), --resume $(RESUME))
+
+synthetic-catalogue: ## Make the synthetic test's catalogue from the server's own address (read-only; checked in by a pull request)
+	@set -e; \
+	server_url=$$($(SERVER_URL_READ)); $(SERVER_URL_REQUIRE); \
+	$(API_WORKER_DEPS_CMD) >/dev/null; \
+	cd $(API_WORKER_DIR); \
+	node --import tsx scripts/synthetic-test.ts --make-catalogue --server $$server_url --catalogue $(SYNTHETIC_CATALOGUE)
+
+cutover-report: ## The latency, 4xx and 5xx of the server over the bake beside the API Worker's, before and after AT. Usage: make cutover-report AT=<ISO> [BEFORE_HOURS=72] [AFTER_HOURS=24] [MIN_REQUESTS=100] [MIN_SAMPLE=100]
+	@test -n "$(AT)" || { echo "ERROR: set AT=<the cutover ship's api-routes time, ISO>, e.g. make cutover-report AT=2026-12-21T18:00:00Z" >&2; exit 1; }
+	$(SENTRY_SETUP) cutover-report --at $(AT) --before-hours $(or $(BEFORE_HOURS),72) --after-hours $(or $(AFTER_HOURS),24) \
+	  --min-requests $(or $(MIN_REQUESTS),100) --min-sample $(or $(MIN_SAMPLE),100)
+
+quiet-hours: ## The server's public requests per Pacific hour and the quietest window. Usage: make quiet-hours [DAYS=7] [HOURS=6]
+	$(SENTRY_SETUP) quiet-hours --days $(or $(DAYS),7) --hours $(or $(HOURS),6)
+
+outside-callers: ## Who called the pipeline's paths at the server since SINCE, by network and user agent (read-only). Usage: make outside-callers SINCE=<ISO>
+	@test -n "$(SINCE)" || { echo "ERROR: set SINCE=<ISO>, e.g. make outside-callers SINCE=2026-12-18T17:00:00Z" >&2; exit 1; }
+	$(OUTSIDE_CALLERS_PY) --since $(SINCE) --project $(PROJECT_ID) --service $(API_SERVICE) --region $(REGION)
+
+legacy-forward-check: ## The legacy API address's forward, checked against the address it reaches (the ship's step, alone)
+	$(LEGACY_FORWARD_CHECK_CMD)
+
+route-flip-check: ## Change the route-test address's Worker to the API Worker and back under 10 requests a second; fail on any answer not a Worker's
+	$(ROUTE_FLIP_CHECK_PY) --zone $(CF_ZONE_NAME) --host $(ROUTE_TEST_DOMAIN) --api $(CF_API)
+
 # --------------------------------- SCHEDULER ---------------------------------
 # The five Cloud Scheduler jobs are the sources table's (sources.json): name,
 # schedule, route, each on the server's run.app address, deadline 1800 s, no
@@ -675,8 +757,10 @@ resume-cron: ## Resume the five scheduled jobs and delete the pause window
 # follow a season rollover without edits.
 CURR_YEAR := $(shell sed -n 's/^CURR_YEAR = //p' $(MAIN_DIR)/backend/src/constants.py)
 
-smoke: ## Run the smoke suite against the mirror: the server, the public API, and the prepared files through the index
-	python3 $(SMOKE) --base-url $(API_URL) --data-url https://$(DATA_DOMAIN) --year $${YEAR:-$(CURR_YEAR)}
+SMOKE_PY = python3 $(SMOKE)
+smoke: ## Run the smoke suite against the mirror: the public API, and the prepared files through the index (its --run-update asks the server's own address)
+	@server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) && \
+	$(SMOKE_PY) --base-url $(API_URL) --data-url https://$(DATA_DOMAIN) --server-url $$server_url --year $${YEAR:-$(CURR_YEAR)}
 
 verify-web: ## Primary site/API + legacy API expect 200; legacy site expects a 301 to the primary
 	@for u in https://$(FRONTEND_DOMAIN)/ https://$(API_DOMAIN)/v3/year/$(CURR_YEAR) https://$(LEGACY_API_DOMAIN)/v3/year/$(CURR_YEAR); do \
@@ -910,10 +994,10 @@ SENTRY_TEST_MARK := st-$(shell date -u +%Y%m%d%H%M%S)
 endif
 SENTRY_SETUP = python3 $(RIG_DIR)/sentry_setup.py
 .PHONY: sentry-setup sentry-usage sentry-recent sentry-open sentry-recent-logs runs api-latency proxy-logs-export sentry-test
+# The uptime monitor calls the primary API address's failure check (phase 3): the server
+# answers it there until the cutover, the API Worker passes it through to the server after.
 sentry-setup: ## Create or correct the Sentry projects, monitors, alerts and filters; writes the two DSNs into ship.env (needs SENTRY_AUTH_TOKEN)
-	@set -e; url=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) --format='value(status.url)'); \
-	test -n "$$url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; \
-	$(SENTRY_SETUP) setup --failure-check-url $$url/v3/data/failures
+	$(SENTRY_SETUP) setup --failure-check-url https://$(API_DOMAIN)/v3/data/failures
 
 sentry-usage: ## The month's accepted Sentry errors: the mirror's two projects and their sum, then the whole organisation's, which the free plan's 5,000 counts
 	$(SENTRY_SETUP) usage

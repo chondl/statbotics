@@ -52,6 +52,27 @@ class DeployDocument(unittest.TestCase):
         for step in ("api-worker-deps", "deploy-api-worker", "api-worker-check"):
             self.assertIn(f"`{step}`", section(self.deploy, 1), step)
 
+    def test_deploy_md_documents_phase_3_s_switch_steps_and_targets(self):
+        for step in ("proxy-secrets", "api-routes", "legacy-forward-check"):
+            self.assertIn(f"`{step}`", section(self.deploy, 1), step)
+        for name in ("legacy-forward-check", "route-flip-check", "outside-callers", "synthetic-test",
+                     "synthetic-catalogue", "cutover-report", "quiet-hours"):
+            self.assertTrue(f"make {name}" in self.deploy, name)
+        cutover = section(self.deploy, 3)
+        for words in ("API_ADDRESSES_SERVED_BY", "`statbotics-proxy`", "`statbotics-api-worker`",
+                      "x-statbotics-forward-test", "deploy.sh route-test-address", "statbotics-pipeline/",
+                      "15 minutes", "26 h"):
+            self.assertTrue(words in cutover, words)
+
+    def test_the_documents_of_phase_3_name_where_the_pipeline_s_own_calls_go(self):
+        refresh = read(HERE, "..", "DATA-REFRESH.md")
+        self.assertIn("statbotics-pipeline/<release 12>", refresh)
+        self.assertIn("pays the row store's live debts", refresh)
+        root = read(REPO, "CLAUDE.md")
+        self.assertIn("API_ADDRESSES_SERVED_BY", root)
+        self.assertIn("after 15 minutes", root)
+        self.assertIn("--server-url", read(HERE, "..", "RIG.md"))
+
     def test_deploy_md_reads_no_service_mirror_setting(self):
         self.assertFalse("R2_MIRROR" in self.deploy, "DEPLOY.md names R2_MIRROR")
 

@@ -80,7 +80,8 @@ class MakeCase(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
-                     "probe", "sentry_setup", "api_worker_check", "upload_proxies", "proxy_permissions"):
+                     "probe", "sentry_setup", "api_worker_check", "upload_proxies", "proxy_permissions",
+                     "api_routes", "proxy_secrets", "legacy_forward_check"):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
@@ -136,9 +137,22 @@ class MakeCase(unittest.TestCase):
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
                 "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
-                "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions", *overrides]
+                "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions",
+                "API_ROUTES_CMD=api_routes", "PROXY_SECRETS_CMD=proxy_secrets",
+                "LEGACY_FORWARD_CHECK_CMD=legacy_forward_check", *overrides]
         p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
+
+    def printed(self, var, *overrides):
+        """A make variable's value, printed by make itself ($(info)), never through a shell, with
+        no Cloudflare credential in the environment, so nothing here can run it."""
+        p = subprocess.run(["make", "-s", "-C", HERE, "--eval", f"print-it: ; $(info $({var}))", "print-it",
+                            f"DEPLOY_DIR={self.checkout}", f"RELEASE={COMMIT}", *overrides],
+                           capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items()
+                                if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL") and "CLOUDFLARE" not in k})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout.strip()
 
     def calls(self, cmd=None):
         """The logged calls, gcloud's leading `--project X` (or `--project=X`) dropped."""
@@ -458,6 +472,86 @@ class Ship(MakeCase):
         self.assertLess(out.index("== deploy-api-worker"), out.index("== upload-proxies"))
         self.assertLess(out.index("== upload-proxies"), out.index("== roll"))
 
+    def test_the_first_part_runs_api_routes_after_roll_and_before_upload_files(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.calls("api_routes")), 1)
+        self.assertLess(self.index("gcloud", "services", "update"), self.index("api_routes"))
+        self.assertLess(self.index("api_routes"), self.index("site_static", "stage"))
+        self.assertLess(out.index("== roll"), out.index("== api-routes"))
+        self.assertLess(out.index("== api-routes"), out.index("== upload-files"))
+
+    def test_the_first_part_runs_legacy_forward_check_directly_after_api_routes(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        steps = re.findall(r"(?m)^== (\S+)$", out)
+        self.assertEqual(steps[steps.index("api-routes") + 1], "legacy-forward-check")
+        self.assertEqual(len(self.calls("legacy_forward_check")), 1)
+        self.assertLess(self.index("api_routes"), self.index("legacy_forward_check"))
+        self.assertLess(self.index("legacy_forward_check"), self.index("site_static", "stage"))
+
+    def test_the_first_part_runs_proxy_secrets_after_proxy_permissions_before_anything_is_built_or_uploaded(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        steps = re.findall(r"(?m)^== (\S+)$", out)
+        self.assertEqual(steps[steps.index("proxy-permissions") + 1], "proxy-secrets")
+        self.assertLess(self.index("proxy_secrets"), self.index("gcloud", "builds"))
+        self.assertLess(self.index("proxy_secrets"), self.index("upload_proxies"))
+
+    def test_a_proxy_without_its_copy_token_stops_the_ship_before_anything_is_built_or_uploaded(self):
+        self.answer("proxy_secrets", [], "proxy-secrets: failed: legacy statbotics-proxy holds no COPY_TOKEN\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (proxy-secrets)")
+        self.assertFalse([c for c in self.calls("gcloud") if "builds" in c["args"] or "update" in c["args"]])
+        self.assertFalse(self.calls("upload_proxies") or self.api_worker_calls() or self.calls("api_routes"))
+
+    def test_a_failed_api_routes_or_forward_check_stops_the_ship_before_the_pages_are_uploaded(self):
+        for step, cmd in (("api-routes", "api_routes"), ("legacy-forward-check", "legacy_forward_check")):
+            open(self.log, "w").close()
+            self.answers = [a for a in self.answers if a[0] not in ("api_routes", "legacy_forward_check")]
+            self.answer(cmd, [], f"{step}: failed\n", 1)
+            rc, out, _ = self.make("ship")
+            self.assertNotEqual(rc, 0, step)
+            self.assertEqual(out.splitlines()[-1], f"ship: failed ({step})")
+            self.assertFalse([c for c in self.calls("site_static") if c["args"][0] == "stage"], step)
+            self.assertFalse([c for c in self.calls("wrangler") if "deploy" in c["args"]], step)
+
+    def test_a_routing_switch_other_than_the_two_workers_stops_the_ship_before_anything_is_built_naming_it(self):
+        for value in ("statbotics-site", "", "proxy"):
+            open(self.log, "w").close()
+            rc, out, err = self.make("ship", f"API_ADDRESSES_SERVED_BY={value}")
+            self.assertNotEqual(rc, 0, value)
+            self.assertIn("API_ADDRESSES_SERVED_BY", out + err)
+            self.assertIn(f"'{value}'", out + err)
+            self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("proxy_secrets"), value)
+
+    def test_api_routes_and_upload_proxies_are_given_the_routing_switch_and_the_release_s_deploy_sh(self):
+        for served in ("statbotics-proxy", "statbotics-api-worker"):
+            for var, step in (("API_ROUTES_CMD", "api-routes"), ("UPLOAD_PROXIES_CMD", "upload-proxies")):
+                words = self.printed(var, f"API_ADDRESSES_SERVED_BY={served}").split()
+                self.assertIn(f"API_ADDRESSES_SERVED_BY={served}", words, var)
+                self.assertEqual(words[-2:], [f"{self.checkout}/docs/superpowers/rig/deploy/deploy.sh", step])
+        # ship.env holds the switch at the proxy until the cutover ship.
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        self.assertEqual(env["API_ADDRESSES_SERVED_BY"], "statbotics-proxy")
+
+    def test_proxy_secrets_and_legacy_forward_check_are_given_their_names_and_addresses(self):
+        words = self.printed("PROXY_SECRETS_CMD").split()
+        self.assertTrue(words[2].endswith("/proxy_secrets.py"), words)
+        pairs = dict(zip(words[3::2], words[4::2]))
+        self.assertEqual(pairs, {"--api-worker": "statbotics-api-worker", "--proxy": "statbotics-proxy",
+                                 "--api": "https://api.cloudflare.com/client/v4"})
+        words = self.printed("LEGACY_FORWARD_CHECK_CMD", "API_ADDRESSES_SERVED_BY=statbotics-api-worker").split()
+        self.assertTrue(words[2].endswith("/legacy_forward_check.py"), words)
+        pairs = dict(zip(words[3::2], words[4::2]))
+        self.assertEqual(pairs, {"--served-by": "statbotics-api-worker",
+                                 "--legacy": "https://api-statbotics.iterativerefinement.com",
+                                 "--primary": "https://api-statbotics.popcornpenguins.com",
+                                 "--test": "https://api-test-statbotics.popcornpenguins.com",
+                                 "--project": "statbotics-staging", "--secret": "copy-token"})
+
     def test_both_accounts_log_export_permissions_are_proven_before_anything_is_built_or_uploaded(self):
         rc, out, err = self.passing_ship()
         self.assertEqual(rc, 0, out + err)
@@ -580,6 +674,7 @@ class Ship(MakeCase):
         self.assertEqual(pairs["--address"], "https://api-test-statbotics.popcornpenguins.com")
         self.assertEqual(pairs["--served-by"], "statbotics-proxy")
         self.assertEqual(pairs["--api-host"], "api-statbotics.popcornpenguins.com")
+        self.assertEqual(pairs["--legacy-host"], "api-statbotics.iterativerefinement.com")
         self.assertEqual(pairs["--commit"], COMMIT)
 
     def test_check_deploy_src_refuses_uncommitted_changes_under_api_worker(self):
@@ -925,6 +1020,136 @@ class RowStoreTargets(MakeCase):
         self.assertRegex(out, r"test-api-worker: \d+ s \(FAILED\)")
 
 
+class Phase3Targets(MakeCase):
+    """The rig's targets of phase 3 (interfaces 16.9): the pipeline's paths at the server's own
+    address, and the targets that call the phase's scripts with the addresses they name."""
+
+    def pairs(self, args):
+        return {a: args[i + 1] for i, a in enumerate(args) if a.startswith("--") and i + 1 < len(args)
+                and not args[i + 1].startswith("--")}
+
+    def test_the_rig_s_pipeline_targets_call_the_server_s_own_address(self):
+        fakes.fake_bin(self.bin, "curl")
+        want = {"reprocess-curr-year": "/v3/data/reset_curr_year", "update-curr-year": "/v3/site/update_curr_year?force=1",
+                "tba-sweep": "/v3/data/revalidate_tba", "refresh-teams": "/v3/data/refresh_teams",
+                "update-icons": "/v3/data/update_icons?full=true"}
+        for target, path in want.items():
+            open(self.log, "w").close()
+            rc, out, err = self.make(target)
+            self.assertEqual(rc, 0, out + err)
+            [call] = self.calls("curl")
+            self.assertIn(f"{RUN_APP}{path}", call["args"], target)
+            self.assertFalse([a for a in call["args"] if "popcornpenguins.com" in a or a.startswith(self.services.url)])
+            # The rig's own user agent, so `make outside-callers` can mark its calls.
+            self.assertEqual(call["args"][call["args"].index("-A") + 1], f"statbotics-rig (make {target})")
+            self.assertLess(self.index("gcloud", "--format=value(status.url)"), self.index("curl"))
+
+    def test_a_pipeline_target_fails_naming_the_service_when_its_own_address_cannot_be_read(self):
+        fakes.fake_bin(self.bin, "curl")
+        self.answer("gcloud", ["--format=value(status.url)"], "", 0)
+        for target in ("reprocess-curr-year", "update-curr-year", "tba-sweep", "refresh-teams", "update-icons"):
+            rc, out, err = self.make(target)
+            self.assertNotEqual(rc, 0, target)
+            self.assertIn("no run.app address read for statbotics-api", out + err)
+        self.assertFalse(self.calls("curl"))
+
+    def test_sentry_setup_gives_the_uptime_monitor_the_primary_api_address_s_failure_check(self):
+        rc, out, err = self.make("sentry-setup", "SENTRY_SETUP=sentry_setup")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")],
+                         [["setup", "--failure-check-url", "https://api-statbotics.popcornpenguins.com/v3/data/failures"]])
+        self.assertFalse(self.calls("gcloud"))
+
+    def test_smoke_gives_the_update_call_the_server_s_own_address(self):
+        rc, out, err = self.make("smoke", "SMOKE_PY=probe")
+        self.assertEqual(rc, 0, out + err)
+        pairs = self.pairs(self.calls("probe")[0]["args"])
+        self.assertEqual(pairs["--server-url"], RUN_APP)
+        self.assertEqual(pairs["--base-url"], self.services.url)
+
+    def test_synthetic_test_reads_the_quiet_window_then_runs_the_runner_with_the_four_addresses(self):
+        fakes.fake_bin(self.bin, "node")
+        self.answer("sentry_setup", ["quiet-hours"], "hour lines\nquiet-hours: 01:00 to 07:00 PT\n")
+        for extra in ((), ("PART=http-legacy", "RESUME=/tmp/run.jsonl")):
+            rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup", *extra)
+            self.assertEqual(rc, 0, out + err)
+            args = self.calls("node")[-1]["args"]
+            self.assertEqual(args[:3], ["--import", "tsx", "scripts/synthetic-test.ts"])
+            pairs = self.pairs(args)
+            self.assertEqual(pairs["--server"], RUN_APP)
+            self.assertEqual(pairs["--public"], "https://api-statbotics.popcornpenguins.com")
+            self.assertEqual(pairs["--legacy"], "https://api-statbotics.iterativerefinement.com")
+            self.assertEqual(pairs["--worker"], "https://api-test-statbotics.popcornpenguins.com")
+            self.assertEqual(pairs["--catalogue"], f"{self.checkout}/api-worker/scripts/synthetic/catalogue.json")
+            self.assertEqual(pairs["--window"], "01-07")
+            if extra:
+                self.assertEqual((pairs["--part"], pairs["--resume"]), ("http-legacy", "/tmp/run.jsonl"))
+            else:
+                self.assertNotIn("--part", args)
+                self.assertNotIn("--resume", args)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")][0], ["quiet-hours", "--days", "7", "--hours", "6"])
+        # The Worker's packages are installed first, so its pinned tsx is there.
+        self.assertLess(self.index("yarn", "install"), self.index("node"))
+
+    def test_synthetic_test_without_a_quiet_window_runs_nothing(self):
+        fakes.fake_bin(self.bin, "node")
+        self.answer("sentry_setup", ["quiet-hours"], "quiet-hours: no summary lines\n", 1)
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
+        self.assertNotEqual(rc, 0)
+        self.assertFalse(self.calls("node"))
+        self.answer("sentry_setup", ["quiet-hours"], "nothing like a window\n", 0)
+        rc, out, err = self.make("synthetic-test", "SENTRY_SETUP=sentry_setup")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no quiet window", out + err)
+        self.assertFalse(self.calls("node"))
+
+    def test_synthetic_catalogue_runs_the_script_against_the_server_s_own_address(self):
+        fakes.fake_bin(self.bin, "node")
+        rc, out, err = self.make("synthetic-catalogue")
+        self.assertEqual(rc, 0, out + err)
+        args = self.calls("node")[-1]["args"]
+        self.assertEqual(args[:3], ["--import", "tsx", "scripts/synthetic-test.ts"])
+        self.assertIn("--make-catalogue", args)
+        pairs = self.pairs(args)
+        self.assertEqual(pairs["--server"], RUN_APP)
+        self.assertEqual(pairs["--catalogue"], f"{self.checkout}/api-worker/scripts/synthetic/catalogue.json")
+
+    def test_cutover_report_and_quiet_hours_call_sentry_setup_with_their_own_defaults(self):
+        for target, extra in (("cutover-report", ("AT=2026-12-20T18:00:00Z",)),
+                              ("cutover-report", ("AT=2026-12-20T18:00:00Z", "BEFORE_HOURS=48", "AFTER_HOURS=1",
+                                                  "MIN_REQUESTS=10", "MIN_SAMPLE=20")),
+                              ("quiet-hours", ()), ("quiet-hours", ("DAYS=3", "HOURS=4"))):
+            rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
+            self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
+            ["cutover-report", "--at", "2026-12-20T18:00:00Z", "--before-hours", "72", "--after-hours", "24",
+             "--min-requests", "100", "--min-sample", "100"],
+            ["cutover-report", "--at", "2026-12-20T18:00:00Z", "--before-hours", "48", "--after-hours", "1",
+             "--min-requests", "10", "--min-sample", "20"],
+            ["quiet-hours", "--days", "7", "--hours", "6"], ["quiet-hours", "--days", "3", "--hours", "4"]])
+        rc, out, err = self.make("cutover-report", "SENTRY_SETUP=sentry_setup")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("AT=", out + err)
+
+    def test_outside_callers_legacy_forward_check_and_route_flip_check_call_their_scripts(self):
+        rc, out, err = self.make("outside-callers", "OUTSIDE_CALLERS_PY=probe", "SINCE=2026-12-18T17:00:00Z")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.pairs(self.calls("probe")[-1]["args"]),
+                         {"--since": "2026-12-18T17:00:00Z", "--project": "statbotics-staging",
+                          "--service": "statbotics-api", "--region": "us-central1"})
+        rc, out, err = self.make("outside-callers", "OUTSIDE_CALLERS_PY=probe")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("SINCE=", out + err)
+        rc, out, err = self.make("legacy-forward-check")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.calls("legacy_forward_check")), 1)
+        rc, out, err = self.make("route-flip-check", "ROUTE_FLIP_CHECK_PY=probe")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.pairs(self.calls("probe")[-1]["args"]),
+                         {"--zone": "popcornpenguins.com", "--host": "api-route-test-statbotics.popcornpenguins.com",
+                          "--api": self.services.cf_api})
+
+
 class PrivateBucket(MakeCase):
     def test_private_bucket_creates_the_bucket_once_with_no_public_address(self):
         self.services.cloudflare.buckets.clear()
@@ -988,7 +1213,9 @@ class SentryTest(MakeCase):
             rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
             self.assertEqual(rc, 0, out + err)
         self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
-            ["setup", "--failure-check-url", f"{RUN_APP}/v3/data/failures"],
+            # Phase 3: the uptime monitor calls the primary API address's failure check, which
+            # the API Worker passes through to the server after the cutover.
+            ["setup", "--failure-check-url", "https://api-statbotics.popcornpenguins.com/v3/data/failures"],
             ["usage"], ["recent", "--minutes", "30"], ["recent", "--minutes", "60"],
             ["recent-logs", "--minutes", "30"],
             # The failure check at the public address (a read only; no token goes to it).
@@ -1083,7 +1310,7 @@ class UploadProxies(FakeCommands):
         if refuse:
             state["cloudflare"]["refuse"] = refuse
         self.write_state(state)
-        env = CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py")}
+        env = CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py"), "API_ADDRESSES_SERVED_BY": "statbotics-proxy"}
         if copy_requests is not None:
             env["COPY_REQUESTS"] = copy_requests
         return self.run_cmd(["bash", str(DEPLOY_SH), "upload-proxies"], extra_env=env)
@@ -1149,10 +1376,101 @@ class UploadProxies(FakeCommands):
         self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}})
         env = {k: v for k, v in CF_ENV.items() if k != "CLOUDFLARE_API_TOKEN"}
         res = self.run_cmd(["bash", str(DEPLOY_SH), "upload-proxies"],
-                           extra_env=env | {"COPY_REQUESTS": "1", "PROXY_LOGS": str(self.bin / "proxy_logs.py")})
+                           extra_env=env | {"COPY_REQUESTS": "1", "PROXY_LOGS": str(self.bin / "proxy_logs.py"),
+                                            "API_ADDRESSES_SERVED_BY": "statbotics-proxy"})
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("CLOUDFLARE_API_TOKEN", res.stderr)
         self.assertEqual(self.events(), [])
+
+
+PRIMARY_ROUTE = "api-statbotics.popcornpenguins.com/*"
+ROUTE_TEST_HOST = "api-route-test-statbotics.popcornpenguins.com"
+
+
+class ApiRoutes(FakeCommands):
+    """`deploy.sh api-routes`, the ship's step that points the primary API address's route at the
+    routing switch (interfaces 16.2), against test_retirement's fake `curl`. BELIEVED (from
+    Cloudflare's documentation, calibrated by the preparatory ship's `api-routes` line):
+    `PUT /zones/{zone}/workers/routes/{id}` with `{"pattern", "script"}` changes the route's
+    Worker in one write."""
+
+    def run_step(self, served="statbotics-api-worker", routes=None, refuse=None, step="api-routes"):
+        cf = cloudflare()
+        if routes is not None:
+            cf["zones"]["popcornpenguins.com"]["routes"] = routes
+        if refuse:
+            cf["refuse"] = refuse
+        self.write_state({"cloudflare": cf, "services": {"statbotics-api": API_HOST}})
+        env = dict(CF_ENV)
+        if served is not None:
+            env["API_ADDRESSES_SERVED_BY"] = served
+        return self.run_cmd(["bash", str(DEPLOY_SH), step], extra_env=env)
+
+    def mutations(self):
+        return [c for c in self.calls("curl") if c["method"] != "GET"]
+
+    def test_api_routes_points_the_primary_api_address_s_route_at_the_routing_switch(self):
+        res = self.run_step("statbotics-api-worker")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual([(c["method"], c["path"], c["token"], json.loads(c["data"])) for c in self.mutations()],
+                         [("PUT", "/zones/zone-pp/workers/routes/zone-pp-r-api", PP_TOKEN,
+                           {"pattern": PRIMARY_ROUTE, "script": "statbotics-api-worker"})])
+        self.assertIn(f"api-routes: {PRIMARY_ROUTE} names statbotics-api-worker (changed)", res.stdout)
+        # Only the primary account's token is used; the legacy zone is not read.
+        self.assertEqual({c["token"] for c in self.calls("curl")}, {PP_TOKEN})
+        # The way back: the same step with the switch at the proxy writes the proxy back.
+        routes = [{"id": "zone-pp-r-api", "pattern": PRIMARY_ROUTE, "script": "statbotics-api-worker"}]
+        self.log.write_text("")
+        res = self.run_step("statbotics-proxy", routes=routes)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual([json.loads(c["data"]) for c in self.mutations()],
+                         [{"pattern": PRIMARY_ROUTE, "script": "statbotics-proxy"}])
+
+    def test_api_routes_writes_nothing_when_the_route_already_names_the_switch(self):
+        res = self.run_step("statbotics-proxy")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.mutations(), [])
+        self.assertIn(f"api-routes: {PRIMARY_ROUTE} names statbotics-proxy (unchanged)", res.stdout)
+
+    def test_no_route_of_the_primary_api_address_fails_naming_it(self):
+        res = self.run_step(routes=[{"id": "r-site", "pattern": "statbotics.popcornpenguins.com/*",
+                                     "script": "statbotics-site"}])
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn(f"no Worker route {PRIMARY_ROUTE}", res.stderr)
+        self.assertEqual(self.mutations(), [])
+
+    def test_a_refused_write_fails_the_step(self):
+        res = self.run_step(refuse={"method": "PUT", "path": r"/workers/routes/"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertNotIn("OK: api-routes", res.stdout)
+        self.assertIn("Cloudflare refused PUT", res.stderr)
+
+    def test_a_routing_switch_other_than_the_two_workers_reads_and_writes_nothing(self):
+        for served in (None, "", "statbotics-site"):
+            self.log.write_text("")
+            res = self.run_step(served)
+            self.assertNotEqual(res.returncode, 0, served)
+            self.assertIn("API_ADDRESSES_SERVED_BY", res.stderr)
+            self.assertEqual(self.calls("curl"), [], served)
+
+    def test_route_test_address_makes_its_placeholder_record_and_its_route_naming_the_proxy_once(self):
+        res = self.run_step(step="route-test-address")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        made = [(c["method"], c["path"], json.loads(c["data"])) for c in self.mutations()]
+        self.assertEqual(made, [
+            ("POST", "/zones/zone-pp/dns_records",
+             {"type": "AAAA", "name": ROUTE_TEST_HOST, "content": "100::", "proxied": True}),
+            ("POST", "/zones/zone-pp/workers/routes", {"pattern": f"{ROUTE_TEST_HOST}/*", "script": "statbotics-proxy"})])
+        # Made already: nothing is written.
+        cf = cloudflare()
+        zone = cf["zones"]["popcornpenguins.com"]
+        zone["dns"].append({"id": "d-rt", "name": ROUTE_TEST_HOST, "type": "AAAA"})
+        zone["routes"].append({"id": "r-rt", "pattern": f"{ROUTE_TEST_HOST}/*", "script": "statbotics-proxy"})
+        self.write_state({"cloudflare": cf, "services": {"statbotics-api": API_HOST}})
+        self.log.write_text("")
+        res = self.run_cmd(["bash", str(DEPLOY_SH), "route-test-address"], extra_env=CF_ENV)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.mutations(), [])
 
 
 class WranglerToml(unittest.TestCase):

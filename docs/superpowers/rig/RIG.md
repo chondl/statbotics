@@ -166,11 +166,12 @@ points it at any environment; non-zero exit on any failure.
 python3 docs/superpowers/rig/smoke/smoke.py \
   --base-url https://api-statbotics.popcornpenguins.com \
   --data-url https://data-statbotics.popcornpenguins.com \
-  [--year 2027] [--run-update]
+  [--year 2027] [--server-url https://<the server's own run.app address>] [--run-update]
 ```
 
-`--base-url` (the server) and `--data-url` (the data address the pages read) are
-required; `--year` defaults to `CURR_YEAR`. `make smoke` runs it inside `make ship`.
+`--base-url` (the API address) and `--data-url` (the data address the pages read) are
+required; `--year` defaults to `CURR_YEAR`; `--run-update` needs `--server-url`, the
+server's own address, which `make smoke` reads from the service and passes.
 
 Checks: (1) liveness `/` + `/info`; (2) API reads `/v3/team/254` (team==254 + EPA
 fields) and `/v3/team_years?year=Y` non-empty, served by DuckDB over Parquet;
@@ -181,7 +182,9 @@ year epoch `hist/{e}/`), zlib-decompressed and parsed; a path the index lacks or
 file that does not answer fails; (4) consistency probe: a sampled team's EPA in
 the `event/{key}` file equals `/v3/team_events?event=KEY`, and `team_years/{year}`
 equals `/v3/team_years?year=Y`, within 0.5 pt; (5) `--run-update` calls
-`GET /v3/data/update_curr_year` on the server and asserts the index changed. It
+`GET /v3/data/update_curr_year` at `--server-url` (the pipeline's paths are answered
+at the server's own address only once the API Worker answers the API addresses) and
+asserts the index changed. It
 reads no page route of the server and no copy in Google's storage.
 
 **Consistency-probe note (important for Track 1).** The literal repro in spec
