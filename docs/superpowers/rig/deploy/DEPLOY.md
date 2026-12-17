@@ -492,7 +492,11 @@ changes only the mirror's two projects (`SENTRY_PROJECT_SERVER`, `SENTRY_PROJECT
 of both projects (count, first and last seen, release, title), after archiving test reports
 and resolving alerts of the failure check whose source it no longer names; each issue it
 lists is something wrong now, fixed or resolved with a reason
-([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)). A
+([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)). An
+issue whose cause was outside the mirror and is over (The Blue Alliance not answering a
+read within its time-out, say) is resolved by a person in Sentry's own interface with a
+comment saying whose the fault was and how that was shown; the rig has no command that
+resolves or comments on an issue. A
 step of `make ship` that passes resolves its own `Deploy failed at <step>` issue. `make
 sentry-recent MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log
 lines, and `make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's exceptions
@@ -775,16 +779,11 @@ whole and abandons the copy with an exception. With `COPY_REQUESTS=0` a proxy re
 server's answer object itself, as before the copy existed. The copy cannot delay or change the client's answer; a copy that fails is an exception of the
 proxy, which each account's log export sends to Sentry.
 
-**The legacy account's plan.** Not read: the legacy token's read of the account's
-subscriptions (`GET /accounts/{account}/subscriptions`) was refused 403 on Thu 2026-12-17;
-it reads the account's Workers settings (usage model `standard`, which both plans show) and
-its observability destinations. If the legacy account is on the Workers Free plan, each
-request through its proxy has 10 ms of CPU and 50 subrequests (a copied request makes two:
-the server and the copy), and 100,000 requests a day (the copies count at the primary
-account's API Worker, not here); hashing a 6 MiB bulk page measured 2.3 ms of CPU on an
-aarch64 Linux machine, before passing its chunks through the script, so a bulk page through
-the legacy address may come near the 10 ms. Reading the plan needs a token with Billing
-Read on that account; check it before `COPY_REQUESTS=1`.
+**The legacy account's plan.** The legacy account is on the Workers Paid plan (Thu
+2026-12-17), as the primary account is, so its proxy has the Paid plan's CPU time and
+subrequests a request and no daily request limit. The legacy token cannot read the
+account's subscriptions (`GET /accounts/{account}/subscriptions` answered 403 on Thu
+2026-12-17); a token with Billing Read on that account reads the plan.
 
 The API Worker answers the copy
 as any request and compares its answer with the server's: a different SHA-256 is fetched
@@ -811,9 +810,9 @@ account's proxy (with the primary account's variables) and for the legacy accoun
 `copy-token: <created|exists|rotated>, set in statbotics-api-worker, statbotics-proxy, legacy
 statbotics-proxy`, is safe to run any number of times, and makes a new value only with
 `ROTATE=1`; a Worker's secret takes effect at once, so no ship need follow. Every proxy
-upload asks Cloudflare to keep the Worker's secrets (`keep_bindings`); that the secret
-survives is still to be seen, in the order of §9, "The copy token", before `COPY_REQUESTS`
-becomes `1`.
+upload asks Cloudflare to keep the Worker's secrets (`keep_bindings`), and the secret
+survives it: after the ship of Thu 2026-12-17 06:28 PT both proxies held `COPY_TOKEN`
+(§9, "The copy token").
 
 **The limits.** The API Worker identifies a client by its address and user agent (a copy's
 from the copy's headers, any other request's from its own), named by a client id keyed from
