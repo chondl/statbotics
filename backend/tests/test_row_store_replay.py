@@ -242,7 +242,7 @@ def test_publish_0_brings_the_replay_row_store_to_the_season_as_at_the_day_s_sta
     assert {t: {"upserts": s["upserts"], "deletes": s["deletes"]} for t, s in r.results[0].tables.items()} == expected
     assert expected["matches"]["deletes"] == 1
     assert line.startswith(f"replay {DAY} publish=0 matches=0 ")
-    assert r.record == start
+    assert {t: h.rows for t, h in r.record.items()} == start
     # Every match of the day and after is unplayed at the day's start.
     rows = store.stores["replay"].rows["matches"]
     for k in r.plan.masked:
@@ -280,6 +280,56 @@ def test_one_match_after_another_changes_the_rows_the_next_publish_sends_counted
                     assert f"{team}_{m.event}" in acked["team_events"]
         assert {t: _held(store, t) for t in after} == after
         before = after
+
+
+# --- the rows a minute changes ----------------------------------------------------
+#
+# A publish's rows are those whose hash moved between the season rated before and after
+# the minute, rated as a cycle rates it (the test above holds the sends to that). What
+# moves is the rating's own, so a replay's row count per publish reads against the
+# design's figures: after week 1 a scored match changes about 1,140 rows of the 2026
+# season; in week 1 every row the season holds, as week 1's matches make the season's
+# score average, from which every team's starting rating is made.
+
+# 2026cancmp's first qualification day, a day of week 6.
+LATER_WEEK_DAY = "2026-04-10"
+
+
+def test_after_week_1_a_minute_sends_its_own_match_the_matches_of_its_teams_and_the_team_rows_and_builds_only_what_moved(
+    job, store
+):
+    """Bound per publish on a day after week 1: of the played matches only the minute's,
+    of the unplayed ones only those that share a team with it (their predictions use its
+    teams' ratings), the year row, the minute's event, and team rows (a team's
+    normalised rating and ranks place it among every team's ratings); on the recorded
+    events 1 + 1 + 106 + 106 + 62 to 73 rows of the season's 414. Each later publish
+    builds, as the pipeline's publish does, only the rows whose inputs moved (their
+    sends equal a whole-season build diffed: the test above)."""
+
+    def teams_of(m):
+        return set(m.get_red() + m.get_blue())
+
+    r = replay.Replay(SEASON, LATER_WEEK_DAY, _client(), replay.load_season(SEASON), {})
+    r.publish_zero()
+    season_rows = sum(len(b) for b in r.results[0].built.values())
+    masked = set(r.plan.masked)
+    for i in (1, 2, 3):
+        minute = r.plan.minutes[i - 1]
+        r.publish(i)
+        masked -= set(minute)
+        matches = replay.season_at(replay.load_season(SEASON), masked, {})[4]
+        result = r.results[i]
+        sent = {t: {k for k, h in acked.items() if h is not None} for t, acked in result.acknowledged.items()}
+        teams = set().union(*(teams_of(matches[k]) for k in minute))
+        played = {k for k in sent["matches"] if matches[k].status == MatchStatus.COMPLETED}
+        assert played == set(minute)
+        assert all(teams & teams_of(matches[k]) for k in sent["matches"] - played)
+        assert len(sent["year"]) == 1
+        assert sent["events"] == {matches[k].event for k in minute}
+        assert sum(len(v) for v in sent.values()) <= 300
+        built = sum(len(b) for b in result.built.values())
+        assert all(sent[t] <= set(result.built[t]) for t in sent)
+        assert built < season_rows * 0.8
 
 
 # --- the job ----------------------------------------------------------------------

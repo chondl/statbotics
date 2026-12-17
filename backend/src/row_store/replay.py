@@ -16,7 +16,11 @@ zone (UTC for an event with none).
   replay row store's own keys. It is left out of every timing figure.
 - **Each later publish** holds the matches whose time falls in one minute of the day:
   they are played again, the season is rated again, and the rows whose hash changed
-  are sent against the replay's record of what it sent, kept in memory.
+  are sent against the replay's record of what it sent, kept in memory with each row's
+  input digest. Every publish is planned as the pipeline's (``send.plan_publish``):
+  only the rows whose inputs changed are built, which sends exactly what a
+  whole-season build diffed against the record sends, at a fraction of the build.
+  Publish 0, from the row store's keys alone, builds every row.
 - **Rankings and alliances** are TBA's, which only the ingest writes; the replay runs
   no ingest, so they stay as the tables hold them in every publish, and its row counts
   leave out ranking moves.
@@ -35,7 +39,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
+from typing import Dict, Iterator, List, Set, Tuple
 from zoneinfo import ZoneInfo
 
 from src import failures, settings
@@ -48,6 +52,7 @@ from src.db.models.match import MatchORM
 from src.db_duckdb.schema import columns
 from src.failures import sentry
 from src.row_store import client as rc
+from src.row_store import record
 from src.row_store import rows as rs
 from src.row_store import send as sd
 from src.row_store.client import RowStoreClient
@@ -172,27 +177,33 @@ class Replay:
         self.seed = seed
         self.plan = day_plan(base, day)
         self.masked = set(self.plan.masked)
-        # table -> k -> h, what the replay row store holds after the last publish
-        self.record: Dict[str, Dict[str, str]] = {}
+        # table -> what the replay row store holds after the last publish (k -> h) and
+        # the input digests of those rows, as the pipeline's last-sent record keeps them
+        self.record: Dict[str, record.Held] = {}
         self.results: List[sd.SendResult] = []
 
-    def _tables(self) -> rs.Tables:
-        return tables_at(self.season, season_at(self.base, self.masked, self.seed))
-
-    def _send(self, matches: int, tables: rs.Tables, previous: Callable[[str, Optional[int]], Dict[str, str]]) -> str:
+    def _send(self, matches: int, held: Dict[str, record.Held]) -> str:
+        """One publish of the season rated with ``self.masked`` unplayed, planned as the
+        pipeline plans its publish (``send.plan_publish``): only the rows whose inputs
+        differ from ``held``'s are built, and those whose hash differs are sent."""
         i = len(self.results)
+        objs = season_at(self.base, self.masked, self.seed)
+        plan = sd.plan_publish(self.season, objs, None, list(rs.SEASONAL), held)
         started = rc._monotonic()
-        result = sd.send_season(self.season, tables, previous=previous, client=self.client, source=SOURCE, budget_s=None)
+        result = sd.send_plan(
+            self.season,
+            plan,
+            previous=lambda table, year: held[table].rows,
+            client=self.client,
+            source=SOURCE,
+            budget_s=None,
+        )
         send_s = rc._monotonic() - started
         if result.publish is None or not result.complete:
             raise RuntimeError(f"publish {i} of the replay sent with no budget and did not complete")
-        for table, acked in result.acknowledged.items():
-            held = self.record.setdefault(table, {})
-            for k, h in acked.items():
-                if h is None:
-                    held.pop(k, None)
-                else:
-                    held[k] = h
+        self.record = {
+            t: record.taken(t, held[t], result.acknowledged[t], result.settled[t]) for t in held
+        }
         self.results.append(result)
         sd.count_sent(result)
         failures.gauge("row_store_send_s", send_s)
@@ -209,10 +220,11 @@ class Replay:
         own keys."""
         if self.results:
             raise RuntimeError("publish 0 is the replay's first")
-        tables = self._tables()
-        held = {t: self.client.keys(t, sd.season_of(t, self.season)) for t in tables}
-        self.record = {t: dict(h) for t, h in held.items()}
-        return self._send(0, tables, lambda table, year: held[table])
+        # The row store's own keys, with no input digests: every row is built.
+        held = {
+            t: record.Held(rows=self.client.keys(t, sd.season_of(t, self.season)), inputs={}) for t in rs.SEASONAL
+        }
+        return self._send(0, held)
 
     def publish(self, i: int) -> str:
         """Publish ``i``: the matches of the day's ``i``-th minute played."""
@@ -220,8 +232,7 @@ class Replay:
             raise RuntimeError(f"publish {i} out of turn: {len(self.results)} sent")
         minute = self.plan.minutes[i - 1]
         self.masked -= set(minute)
-        before = {t: dict(h) for t, h in self.record.items()}
-        return self._send(len(minute), self._tables(), lambda table, year: before.get(table, {}))
+        return self._send(len(minute), self.record)
 
     def run(self) -> None:
         self.publish_zero()
