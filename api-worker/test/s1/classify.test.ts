@@ -1,0 +1,188 @@
+// How the synthetic test classifies a line asked of two sides (the synthetic test document,
+// "How results are classified" and "Server defects"): hand-made vectors for each class,
+// each server defect's signature and each kind of unstable evidence.
+import { describe, expect, it } from "vitest";
+import { classify, judgeAgain, judgeWalk, type Observed, type RequestLine } from "../../src/synthetic";
+
+const encoder = new TextEncoder();
+const JSON_TYPE: [string, string] = ["content-type", "application/json"];
+
+function obs(status: number, body: unknown, headers: [string, string][] = [JSON_TYPE]): Observed {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  return { status, headers, body: encoder.encode(text), headersMs: 10, endMs: 20 };
+}
+
+function line(path: string, query = "", part: RequestLine["part"] = "parameters", walk?: RequestLine["walk"]): RequestLine {
+  const l: RequestLine = { part, id: `${part}/0`, method: "GET", path, query, headers: [], sides: "both" };
+  if (walk !== undefined) l.walk = walk;
+  return l;
+}
+
+const team = (n: number, epa: number) => ({ team: n, epa });
+const match = (key: string, v = 0) => ({ key, time: v });
+
+describe("the synthetic test's classes", () => {
+  it("equal: the same status, content type and bytes", () => {
+    expect(classify(line("/v3/team/254"), obs(200, { team: 254 }), obs(200, { team: 254 })).kind).toBe("equal");
+    // Outside the HTTP part no header is compared.
+    const b = obs(200, { team: 254 }, [JSON_TYPE, ["x-other", "1"]]);
+    expect(classify(line("/v3/team/254"), obs(200, { team: 254 }), b).kind).toBe("equal");
+  });
+
+  it("equal under ties: a run of equal metric values in another order", () => {
+    const l = line("/v3/teams", "metric=epa&limit=3");
+    const a = obs(200, [team(1, 5), team(2, 5), team(3, 1)]);
+    const b = obs(200, [team(2, 5), team(1, 5), team(3, 1)]);
+    expect(classify(l, a, b).kind).toBe("ties");
+    // The values read from the row store where given.
+    const values: Record<string, number> = { "1": 9, "2": 9, "3": 1 };
+    expect(classify(l, a, b, (k) => values[k]).kind).toBe("ties");
+  });
+
+  it("equal under ties for a list whose order the server's plan decides", () => {
+    const l = line("/v3/matches", "district=ont");
+    expect(classify(l, obs(200, [match("m1"), match("m2")]), obs(200, [match("m2"), match("m1")])).kind).toBe("ties");
+  });
+
+  it("order undefined at the server: a walk whose server pages hold a row twice and miss another of the same value", () => {
+    const walk = (page: number) => ({ key: "teams:epa:true", page, limit: 4 });
+    const lines = [line("/v3/teams", "metric=epa&ascending=true&limit=4&offset=0", "walks", walk(0)), line("/v3/teams", "metric=epa&ascending=true&limit=4&offset=4", "walks", walk(1))];
+    const a = [obs(200, [team(1, 0), team(2, 1), team(2, 1), team(5, 2)]), obs(200, [team(6, 3)])];
+    const b = [obs(200, [team(1, 0), team(2, 1), team(3, 1), team(5, 2)]), obs(200, [team(6, 3)])];
+    expect(judgeWalk(lines, a, b).kind).toBe("order_undefined");
+    // A row moved across pages within a tied run, seen in the server's own pages.
+    const across = [obs(200, [team(1, 0), team(2, 1), team(3, 1), team(3, 1)]), obs(200, [team(6, 3)])];
+    const worker = [obs(200, [team(1, 0), team(2, 1), team(3, 1), team(4, 1)]), obs(200, [team(6, 3)])];
+    expect(judgeWalk(lines, across, worker).kind).toBe("order_undefined");
+  });
+
+  it("a walk whose every page is equal or equal under ties is that", () => {
+    const walk = (page: number) => ({ key: "teams:epa:true", page, limit: 2 });
+    const lines = [line("/v3/teams", "metric=epa&limit=2&offset=0", "walks", walk(0)), line("/v3/teams", "metric=epa&limit=2&offset=2", "walks", walk(1))];
+    const a = [obs(200, [team(1, 5), team(2, 4)]), obs(200, [team(3, 3)])];
+    expect(judgeWalk(lines, a, a)).toEqual({ kind: "equal" });
+  });
+
+  describe("server defects", () => {
+    it("redirect-origin: the server's location names http:// and its own address", () => {
+      const l = line("/v3/years/", "limit=1", "http");
+      const a = obs(307, "", [["location", "http://server.run.app/v3/years?limit=1"], ["content-length", "0"]]);
+      const b = obs(307, "", [["location", "https://api-test.example/v3/years?limit=1"], ["content-length", "0"]]);
+      expect(classify(l, a, b)).toMatchObject({ kind: "server_defect", signature: "redirect-origin" });
+    });
+
+    it("tied-pages: a metric walk whose server pages move rows of tied values", () => {
+      const walk = (page: number) => ({ key: "matches:time:true", page, limit: 2 });
+      const lines = [line("/v3/matches", "metric=time&ascending=true&limit=2&offset=0", "walks", walk(0)), line("/v3/matches", "metric=time&ascending=true&limit=2&offset=2", "walks", walk(1))];
+      const a = [obs(200, [match("a", 0), match("c", 1)]), obs(200, [match("c", 1), match("d", 1)])];
+      const b = [obs(200, [match("a", 0), match("b", 0)]), obs(200, [match("c", 1), match("d", 1)])];
+      expect(judgeWalk(lines, a, b)).toMatchObject({ kind: "server_defect", signature: "tied-pages" });
+    });
+
+    it("plan-pages: a walk with no metric of a list its plan orders, whose server pages overlap", () => {
+      const walk = (page: number) => ({ key: "matches:district", page, limit: 2 });
+      const lines = [line("/v3/matches", "district=ont&limit=2&offset=0", "walks", walk(0)), line("/v3/matches", "district=ont&limit=2&offset=2", "walks", walk(1))];
+      const a = [obs(200, [match("m1"), match("m2")]), obs(200, [match("m2")])];
+      const b = [obs(200, [match("m1"), match("m2")]), obs(200, [match("m3")])];
+      expect(judgeWalk(lines, a, b)).toMatchObject({ kind: "server_defect", signature: "plan-pages" });
+    });
+
+    it("transient-5xx: the server's first answer a 5xx or none, its later asks the API Worker's answer", () => {
+      const l = line("/v3/team/254");
+      const good = obs(200, { team: 254 });
+      expect(classify(l, obs(503, "busy"), good)).toMatchObject({ kind: "server_defect", signature: "transient-5xx" });
+      const later = [1, 2, 3].map(() => ({ publishBefore: 7, a: good, b: good }));
+      expect(judgeAgain(l, { publishBefore: 7, a: obs(0, ""), b: good }, later)).toMatchObject({ signature: "transient-5xx" });
+      // Later asks that still differ make it the Worker's.
+      const differ = [1, 2, 3].map(() => ({ publishBefore: 7, a: good, b: obs(200, { team: 1 }) }));
+      expect(judgeAgain(l, { publishBefore: 7, a: obs(503, ""), b: good }, differ).kind).toBe("worker_defect");
+    });
+
+    it("a line with a listed server defect and another difference is a Worker defect", () => {
+      const l = line("/v3/years/", "limit=1", "http");
+      const a = obs(307, "", [["location", "http://server.run.app/v3/years?limit=1"], ["content-length", "0"]]);
+      const b = obs(307, "", [["location", "https://api-test.example/v3/years?limit=1"], ["content-length", "4"]]);
+      expect(classify(l, a, b).kind).toBe("worker_defect");
+      const c = obs(307, "x", [["location", "https://api-test.example/v3/years?limit=1"], ["content-length", "0"]]);
+      expect(classify(l, a, c).kind).toBe("worker_defect");
+      const elsewhere = obs(307, "", [["location", "https://api-test.example/v3/years?limit=2"], ["content-length", "0"]]);
+      expect(classify(l, a, elsewhere).kind).toBe("worker_defect");
+    });
+  });
+
+  describe("unstable", () => {
+    const l = line("/v3/team/254");
+    const old = obs(200, { team: 254, epa: 1 });
+    const fresh = obs(200, { team: 254, epa: 2 });
+
+    it("with the evidence publish: the publish number in force changed before the agreeing asks", () => {
+      const later = [1, 2, 3].map(() => ({ publishBefore: 8, a: fresh, b: fresh }));
+      expect(judgeAgain(l, { publishBefore: 7, a: fresh, b: old }, later)).toMatchObject({ kind: "unstable", evidence: "publish" });
+    });
+
+    it("with the evidence server_varies: the server's answers differ among themselves, the API Worker's do not", () => {
+      const later = [1, 2, 3].map(() => ({ publishBefore: 7, a: fresh, b: fresh }));
+      expect(judgeAgain(l, { publishBefore: 7, a: old, b: fresh }, later)).toMatchObject({ kind: "unstable", evidence: "server_varies" });
+    });
+
+    it("an unstable line with no evidence is a Worker defect", () => {
+      const later = [1, 2, 3].map(() => ({ publishBefore: 7, a: fresh, b: fresh }));
+      expect(judgeAgain(l, { publishBefore: 7, a: fresh, b: old }, later).kind).toBe("worker_defect");
+    });
+
+    it("a difference that repeats keeps its class", () => {
+      const later = [1, 2, 3].map(() => ({ publishBefore: 8, a: fresh, b: old }));
+      expect(judgeAgain(l, { publishBefore: 7, a: fresh, b: old }, later).kind).toBe("worker_defect");
+    });
+  });
+
+  describe("Worker defects", () => {
+    it("a body that differs, named by its pointer", () => {
+      const c = classify(line("/v3/team/254"), obs(200, { team: 254, epa: 1 }), obs(200, { team: 254, epa: 2 }));
+      expect(c).toMatchObject({ kind: "worker_defect", pointer: "/epa" });
+    });
+
+    it("a 5xx of the API Worker is a Worker defect whatever the server answered", () => {
+      expect(classify(line("/v3/team/254"), obs(500, "x"), obs(500, "x")).kind).toBe("worker_defect");
+      expect(classify(line("/v3/team/254"), obs(200, "x"), obs(0, "")).kind).toBe("worker_defect");
+    });
+
+    it("a header outside the allowed list differs in the HTTP part; one inside it may", () => {
+      const l = line("/v3/team/254", "", "http");
+      const a = obs(200, { team: 254 }, [JSON_TYPE, ["date", "Mon"], ["server", "Google Frontend"], ["vary", "Origin"]]);
+      const allowed = obs(200, { team: 254 }, [JSON_TYPE, ["date", "Tue"], ["server", "cloudflare"], ["vary", "Origin"], ["x-statbotics-release", "a".repeat(40)]]);
+      expect(classify(l, a, allowed).kind).toBe("equal");
+      const notAllowed = obs(200, { team: 254 }, [JSON_TYPE, ["date", "Mon"], ["server", "Google Frontend"]]);
+      expect(classify(l, a, notAllowed)).toMatchObject({ kind: "worker_defect" });
+      expect(classify(l, a, notAllowed).detail).toContain("vary");
+      for (const name of ["access-control-allow-origin", "content-length", "age", "accept-ranges"]) {
+        const b = obs(200, { team: 254 }, [JSON_TYPE, ["date", "Mon"], ["server", "Google Frontend"], ["vary", "Origin"], [name, "1"]]);
+        expect(classify(l, a, b).kind, name).toBe("worker_defect");
+      }
+      // The legacy slice compares headers too.
+      expect(classify({ ...l, part: "http-legacy" }, a, notAllowed).kind).toBe("worker_defect");
+    });
+
+    it("a walk of the API Worker whose pages overlap, drop a row or disagree with the whole list's length", () => {
+      const walk = (page: number) => ({ key: "matches:scope", page, limit: 2 });
+      const lines = [line("/v3/matches", "year=2026&limit=2&offset=0", "walks", walk(0)), line("/v3/matches", "year=2026&limit=2&offset=2", "walks", walk(1))];
+      const server = [obs(200, [match("m1"), match("m2")]), obs(200, [match("m3")])];
+      const overlap = [obs(200, [match("m1"), match("m2")]), obs(200, [match("m2")])];
+      expect(judgeWalk(lines, server, overlap)).toMatchObject({ kind: "worker_defect" });
+      expect(judgeWalk(lines, server, overlap).detail).toContain("overlap");
+      const dropped = [obs(200, [match("m1")]), obs(200, [match("m3")])];
+      expect(judgeWalk(lines, [obs(200, [match("m1")]), obs(200, [match("m3")])], dropped).detail).toContain("before the last");
+      const shorter = [obs(200, [match("m1"), match("m2")]), obs(200, [])];
+      expect(judgeWalk(lines, server, shorter).detail).toContain("length");
+      const stray = [obs(200, [match("m1"), match("m2")]), obs(200, [match("m9")])];
+      expect(judgeWalk(lines, stray, [obs(200, [match("m1"), match("m2")]), obs(200, [match("m3")])]).kind).toBe("worker_defect");
+    });
+  });
+
+  it("/info is compared by status, content type and its keys", () => {
+    const l = line("/info");
+    expect(classify(l, obs(200, { release: "a", runs: 1 }), obs(200, { runs: 2, release: "b" })).kind).toBe("equal");
+    expect(classify(l, obs(200, { release: "a", runs: 1 }), obs(200, { release: "a" })).kind).toBe("worker_defect");
+    expect(classify(l, obs(200, { release: "a" }), obs(200, { release: "a" }, [["content-type", "text/plain"]])).kind).toBe("worker_defect");
+  });
+});

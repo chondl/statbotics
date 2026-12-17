@@ -1,0 +1,543 @@
+// The synthetic test's request lines (the synthetic test document, "The generator" and
+// "The parts"). Deterministic: the inputs are the route table (routes.ts, held to the API
+// Worker's), the row store's schema and the catalogue; the order is fixed (route table
+// order, parameter order, value class order); no clock and no randomness. A line's id is
+// its part and its position in the part, so a run file's lines match across runs.
+import type { Param } from "../params";
+import type { Catalogue, PartName, RequestLine, Schema, TableName } from "./index";
+import { PARTS, TABLE_NAMES } from "./index";
+import { isPipelinePath, PASSED_THROUGH, SYNTHETIC_ROUTES, type SyntheticRoute } from "./routes";
+
+type Profile = "production" | "fixture";
+
+// One value as sent in a query string or a path segment: already encoded.
+type Sent = string;
+const enc = (v: string | number): Sent => encodeURIComponent(String(v));
+
+// The list route of each table.
+const LIST_OF: Record<TableName, string> = {
+  year: "/v3/years",
+  teams: "/v3/teams",
+  team_years: "/v3/team_years",
+  events: "/v3/events",
+  team_events: "/v3/team_events",
+  matches: "/v3/matches",
+};
+
+const ROUTE = (name: string): SyntheticRoute => SYNTHETIC_ROUTES.find((r) => r.name === name) as SyntheticRoute;
+const LISTS = SYNTHETIC_ROUTES.filter((r) => r.kind === "list");
+const SITES = SYNTHETIC_ROUTES.filter((r) => r.kind === "site");
+
+// The event types of backend/src/types/enums.py.
+const EVENT_TYPES = ["invalid", "regional", "district", "district_cmp", "champs_div", "einstein", "offseason"];
+// The parameters that are not filters.
+const NOT_FILTERS = new Set(["metric", "ascending", "limit", "offset", "no_cache", "minutes"]);
+// The row store's own columns and the matches table's extra columns, none a metric.
+const STORE_COLUMNS = ["rid", "k", "ord", "h", "body", "cols"];
+
+const dedupe = (values: Sent[]): Sent[] => [...new Set(values)];
+const title = (v: string) => (v === "" ? v : v[0].toUpperCase() + v.slice(1).toLowerCase());
+
+// The bounds a parameter's values are chosen around: its own, or for a path integer the
+// query parameter of the same name's.
+function bounds(name: string, p: Param, c: Catalogue): { lo: number; hi: number } {
+  if (p.kind !== "int") throw new Error(`${name} is not an integer parameter`);
+  if (p.ge === undefined) {
+    if (name === "year") return { lo: 2002, hi: c.seasons.current };
+    if (name === "team") return { lo: 0, hi: 99999 };
+    throw new Error(`no bounds for the path integer ${name}`);
+  }
+  const hi = p.le === "curr_year" ? c.seasons.current : p.le !== undefined ? p.le : (p.lt as number) - 1;
+  return { lo: p.ge, hi };
+}
+
+function integerValues(name: string, p: Param, c: Catalogue): Sent[] {
+  const { lo, hi } = bounds(name, p, c);
+  const values: Sent[] = [lo, lo + 1, lo - 1, hi, hi - 1, hi + 1, 0, -1].map(enc);
+  values.push("", "abc", "1.0", "1e3", "%2B1", "%201", "0x10", "2147483648", "9223372036854775808", "%EF%BC%91");
+  if (name === "limit") values.push("2", "999", "1000");
+  if (name === "offset") values.push("1000000000", "1000000001");
+  return dedupe(values);
+}
+
+const BOOLEANS: Sent[] = ["true", "false", "1", "0", "yes", "no", "on", "off", "TRUE", "False", "", "maybe", "2"];
+
+function textValues(name: string, c: Catalogue, profile: Profile): Sent[] {
+  // Each value in its stored case; the first ones (the filters' most and fewest rows, the
+  // first event type, the busiest event) also in upper case and title case.
+  let known: string[];
+  let cased: string[];
+  if (name === "country" || name === "state") [known, cased] = [c.filters[name], c.filters[name]];
+  else if (name === "district") [known, cased] = [[...c.filters.district, ...c.districts], c.filters.district];
+  else if (name === "type") [known, cased] = [EVENT_TYPES, [EVENT_TYPES[1]]];
+  else if (name === "event") [known, cased] = [Object.values(c.events), [c.events.busiest]];
+  else throw new Error(`no text values for ${name}`);
+  const values: Sent[] = known.map(enc);
+  for (const v of cased) values.push(enc(v.toUpperCase()), enc(title(v)));
+  values.push("Atlantis", "", enc(c.filters.spaced), c.filters.spaced.replaceAll(" ", "+"), "T%C3%BCrkiye");
+  if (name === "district") values.push("norcal", "socal", "NORCAL", "Socal");
+  if (name === "type") values.push("1");
+  void profile;
+  return dedupe(values);
+}
+
+function literalValues(p: Param, other: string): Sent[] {
+  if (p.kind !== "literal") throw new Error("not a literal");
+  return dedupe([...p.values.map(enc), ...p.values.map((v) => enc(v.toUpperCase())), "", enc(other)]);
+}
+
+// The values of a query parameter, by its kind.
+function queryValues(route: SyntheticRoute, name: string, c: Catalogue, profile: Profile): Sent[] {
+  const p = route.query[name];
+  if (name === "metric" && p.kind === "str") {
+    const column = TABLE_COLUMNS_CACHE.get(route.table)?.[1] as string;
+    return dedupe([enc(column), enc(column.toUpperCase()), "", "no_such_column"]);
+  }
+  switch (p.kind) {
+    case "int":
+      return integerValues(name, p, c);
+    case "bool":
+      return BOOLEANS;
+    case "str":
+      return textValues(name, c, profile);
+    case "literal":
+      return literalValues(p, name === "elim" ? "time" : "elim");
+  }
+}
+
+// Filled by generate() with the schema's columns, so queryValues can name a real column.
+const TABLE_COLUMNS_CACHE = new Map<string, string[]>();
+
+// A path segment's values beyond the catalogue's entities.
+function keyValues(example: string): Sent[] {
+  return ["2026zzzz", enc(example.toUpperCase()), "", `${enc(example)}%2Fx`, "a".repeat(300), enc(`${example}'--`)];
+}
+
+function pathIntValues(name: string, c: Catalogue): Sent[] {
+  return dedupe([...integerValues(name, { kind: "int" }, c), "%2F1", "1".repeat(300), enc("1'--")]);
+}
+
+class Lines {
+  readonly lines: RequestLine[] = [];
+  private n = new Map<PartName, number>();
+
+  add(part: PartName, path: string, query = "", extra: Partial<RequestLine> = {}): RequestLine {
+    const i = this.n.get(part) ?? 0;
+    this.n.set(part, i + 1);
+    const pipeline = isPipelinePath(path);
+    const line: RequestLine = {
+      part,
+      id: `${part}/${i}`,
+      method: "GET",
+      path,
+      query,
+      headers: [],
+      sides: pipeline ? "worker" : "both",
+      ...extra,
+    };
+    if (pipeline) line.sides = "worker";
+    this.lines.push(line);
+    return line;
+  }
+}
+
+const q = (pairs: [string, Sent][]): string => pairs.map(([k, v]) => `${k}=${v}`).join("&");
+
+function lookups(out: Lines, c: Catalogue): void {
+  const s = c.seasons;
+  const yearValues: Sent[] = [];
+  for (let y = s.first - 1; y <= s.next; y++) yearValues.push(String(y));
+  for (const v of dedupe([...yearValues, ...pathIntValues("year", c)])) out.add("lookups", `/v3/year/${v}`);
+
+  const teams = teamList(c);
+  for (const v of dedupe([...teams.map(enc), ...pathIntValues("team", c)])) out.add("lookups", `/v3/team/${v}`);
+
+  for (const t of teams) out.add("lookups", `/v3/team_year/${t}/${s.previous}`);
+  const famous = c.teams.famous[0];
+  for (const y of [s.first, s.shortened, s.absent, s.current, s.next]) out.add("lookups", `/v3/team_year/${famous}/${y}`);
+  for (const v of pathIntValues("team", c)) out.add("lookups", `/v3/team_year/${v}/${s.previous}`);
+  for (const v of pathIntValues("year", c)) out.add("lookups", `/v3/team_year/${famous}/${v}`);
+
+  const events = Object.values(c.events);
+  for (const v of dedupe([...events.map(enc), ...keyValues(c.events.busiest)])) out.add("lookups", `/v3/event/${v}`);
+
+  for (const [t, e] of c.team_events) out.add("lookups", `/v3/team_event/${t}/${e}`);
+  const [t0, e0] = c.team_events[0];
+  for (const v of pathIntValues("team", c)) out.add("lookups", `/v3/team_event/${v}/${e0}`);
+  for (const v of keyValues(e0)) out.add("lookups", `/v3/team_event/${t0}/${v}`);
+
+  const matches = Object.values(c.matches);
+  for (const v of dedupe([...matches.map(enc), ...keyValues(matches[0])])) out.add("lookups", `/v3/match/${v}`);
+}
+
+function teamList(c: Catalogue): number[] {
+  const t = c.teams;
+  return [...new Set([...t.famous, t.highest, t.no_events, t.offseason_only, ...t.lettered, t.israeli, t.norcal, t.socal])];
+}
+
+// The page exceptions' path: the noteworthy route at the current season.
+function routePath(route: SyntheticRoute, c: Catalogue): string {
+  return route.template.replace("{year}", String(c.seasons.current));
+}
+
+function parameters(out: Lines, c: Catalogue, profile: Profile): void {
+  for (const route of [...LISTS, ...SITES]) {
+    for (const name of Object.keys(route.query)) {
+      for (const v of queryValues(route, name, c, profile)) out.add("parameters", routePath(route, c), q([[name, v]]));
+    }
+  }
+}
+
+function pairs(out: Lines, c: Catalogue): void {
+  for (const route of [...LISTS, ...SITES]) {
+    const filters = Object.keys(route.query).filter((n) => !NOT_FILTERS.has(n));
+    for (let i = 0; i < filters.length; i++) {
+      for (let j = i + 1; j < filters.length; j++) {
+        const [x, y] = [filters[i], filters[j]];
+        const value = (row: Record<string, string>, name: string) => {
+          const v = row[name];
+          if (v === undefined) throw new Error(`the catalogue's anchor and apart need ${name}`);
+          return enc(route.kind === "site" && name === "elim" ? (v === "true" ? "elim" : "qual") : v);
+        };
+        out.add("pairs", routePath(route, c), q([[x, value(c.anchor, x)], [y, value(c.anchor, y)]]));
+        out.add("pairs", routePath(route, c), q([[x, value(c.anchor, x)], [y, value(c.apart, y)]]));
+      }
+    }
+  }
+}
+
+function columnsOf(schema: Schema, table: TableName): string[] {
+  const t = schema.tables[table];
+  if (t === undefined) throw new Error(`schema.json has no table ${table}`);
+  return t.columns.map(([name]) => name);
+}
+
+function metrics(out: Lines, c: Catalogue, schema: Schema, profile: Profile): void {
+  const directions: (string | null)[] = profile === "production" ? [null, "true", "false"] : [null];
+  for (const table of TABLE_NAMES) {
+    for (const column of columnsOf(schema, table)) {
+      for (const d of directions) {
+        const parts: [string, Sent][] = [["metric", enc(column)]];
+        if (d !== null) parts.push(["ascending", d]);
+        parts.push(["limit", "100"]);
+        out.add("metrics", LIST_OF[table], q(parts));
+      }
+    }
+  }
+  for (const table of TABLE_NAMES) {
+    if (c.table_rows[table] <= 100_000) continue;
+    for (const column of columnsOf(schema, table).slice(0, 3)) {
+      out.add("metrics", LIST_OF[table], q([["metric", enc(column)], ["limit", "100"], ["offset", "100000"]]));
+    }
+  }
+  const extraMatches = schema.extra.matches;
+  if (extraMatches === undefined) throw new Error("schema.json has no extra columns of matches");
+  const nb = extraMatches.map(([name]) => name).find((n) => n.startsWith("nb_")) as string;
+  for (const table of TABLE_NAMES) {
+    const columns = columnsOf(schema, table);
+    const other = TABLE_NAMES.map((t) => columnsOf(schema, t)).flat().find((col) => !columns.includes(col)) as string;
+    const refused = [
+      "no_such_column",
+      columns[1].toUpperCase(),
+      other,
+      ...STORE_COLUMNS,
+      "order_key",
+      nb,
+      "board_rows",
+      "",
+      "epa%3B--",
+      "epa%20desc",
+      "%65pa",
+    ];
+    for (const m of refused) out.add("metrics", LIST_OF[table], q([["metric", m.startsWith("%") || m.includes("%") ? m : enc(m)]]));
+  }
+}
+
+// One walk: its pages at offsets 0, limit, 2·limit, … until a page holds fewer rows than
+// its limit, as many as the scope's rows say (the runner asks further pages when the last
+// one is full).
+function walk(out: Lines, key: string, path: string, filter: string, rows: number, limit: number, sort: [string, Sent][] = []): void {
+  const pages = Math.floor(rows / limit) + 1;
+  for (let page = 0; page < pages; page++) {
+    const parts = filter === "" ? [] : [filter];
+    if (sort.length > 0) parts.push(q(sort));
+    parts.push(q([["limit", String(limit)], ["offset", String(page * limit)]]));
+    out.add("walks", path, parts.join("&"), { walk: { key, page, limit } });
+  }
+}
+
+function walks(out: Lines, c: Catalogue, schema: Schema, profile: Profile): void {
+  for (const table of TABLE_NAMES) {
+    const scope = c.walk_scopes[table];
+    const columns = columnsOf(schema, table);
+    const chosen = profile === "production" ? columns : columns.slice(0, 3);
+    for (const column of chosen) {
+      for (const d of ["true", "false"]) {
+        walk(out, `${table}:${column}:${d}`, LIST_OF[table], scope.query, scope.rows, 100, [["metric", enc(column)], ["ascending", d]]);
+      }
+    }
+  }
+  for (const route of LISTS) {
+    const table = route.table as TableName;
+    const scope = c.walk_scopes[table];
+    walk(out, `${table}:scope`, route.template, scope.query, scope.rows, 100);
+    if (route.name === "team_events" || route.name === "matches") {
+      const d = c.district_scopes[route.name];
+      walk(out, `${table}:district`, route.template, d.query, d.rows, 100);
+    }
+    if ("team" in route.query) {
+      const rows = c.team_scope.rows[table as "team_years" | "team_events" | "matches"];
+      walk(out, `${table}:team`, route.template, q([["team", enc(c.team_scope.team)]]), rows, 100);
+    }
+  }
+  const year = q([["year", enc(c.seasons.previous)]]);
+  walk(out, "matches:bulk", "/v3/matches", year, c.bulk.matches, 1000);
+  walk(out, "matches:bulk:time", "/v3/matches", year, c.bulk.matches, 1000, [["metric", "time"], ["ascending", "true"]]);
+  walk(out, "matches:bulk:red_score", "/v3/matches", year, c.bulk.matches, 1000, [["metric", "red_score"], ["ascending", "false"]]);
+  walk(out, "team_years:bulk", "/v3/team_years", year, c.bulk.team_years, 1000);
+  walk(out, "team_years:bulk:epa", "/v3/team_years", year, c.bulk.team_years, 1000, [["metric", "epa"], ["ascending", "false"]]);
+}
+
+function seasons(out: Lines, c: Catalogue): void {
+  for (let y = c.seasons.first; y <= c.seasons.next; y++) {
+    out.add("seasons", "/v3/events", q([["year", enc(y)]]));
+    out.add("seasons", "/v3/team_years", q([["year", enc(y)], ["metric", "epa"], ["limit", "5"]]));
+    out.add("seasons", "/v3/team_events", q([["year", enc(y)], ["limit", "5"]]));
+    out.add("seasons", "/v3/matches", q([["year", enc(y)], ["metric", "time"], ["limit", "5"]]));
+    out.add("seasons", `/v3/site/noteworthy_matches/${y}`);
+    out.add("seasons", "/v3/years", q([["metric", "year"], ["ascending", "true"], ["offset", enc(y - 2002)], ["limit", "1"]]));
+  }
+}
+
+function entities(out: Lines, c: Catalogue): void {
+  const t = c.teams;
+  for (const team of [t.highest, t.no_events, t.offseason_only, ...t.lettered, t.israeli]) {
+    out.add("entities", "/v3/team_years", q([["team", enc(team)]]));
+    out.add("entities", "/v3/team_events", q([["team", enc(team)]]));
+    out.add("entities", "/v3/matches", q([["team", enc(team)]]));
+  }
+  const e = c.events;
+  for (const event of [e.no_matches, e.offseason, e.no_playoffs, e.israeli, e.champs_div, e.einstein, e.busiest]) {
+    out.add("entities", "/v3/team_events", q([["event", enc(event)]]));
+    out.add("entities", "/v3/matches", q([["event", enc(event)]]));
+    out.add("entities", "/v3/matches", q([["event", enc(event)], ["elim", "true"]]));
+  }
+  // A season with no ranks yet: the current one.
+  const curr = enc(c.seasons.current);
+  out.add("entities", "/v3/team_events", q([["year", curr], ["metric", "rank"], ["limit", "10"]]));
+  out.add("entities", "/v3/team_events", q([["year", curr], ["metric", "rank"], ["ascending", "true"], ["limit", "10"]]));
+  out.add("entities", "/v3/team_years", q([["year", curr], ["metric", "epa"], ["limit", "10"]]));
+  out.add("entities", "/v3/matches", q([["year", curr], ["limit", "10"]]));
+  out.add("entities", "/v3/events", q([["year", curr], ["metric", "week"], ["limit", "10"]]));
+  for (const [kind, key] of Object.entries(c.matches)) {
+    if (kind !== "replayed" && kind !== "unplayed") continue;
+    const event = key.split("_")[0];
+    out.add("entities", "/v3/matches", q([["event", enc(event)]]));
+  }
+}
+
+const ORIGINS: (string | null)[] = [
+  null,
+  "https://statbotics.popcornpenguins.com",
+  "https://example.com",
+  "null",
+  "http://localhost:3000",
+];
+
+function http(out: Lines, c: Catalogue): void {
+  const one = `/v3/team/${c.teams.famous[0]}`;
+  const list = "/v3/teams";
+  const listQuery = q([["limit", "5"]]);
+  const site = "/v3/site/upcoming_matches";
+  const add = (path: string, query: string, method: string, headers: [string, string][] = []) =>
+    out.add("http", path, query, { method, headers });
+
+  for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+    for (const path of [one, list, site, "/", "/info", "/v3/nowhere"]) add(path, "", method);
+  }
+  const heads = [one, list, site, "/", "/v3/", "/v3/years", `/v3/event/${c.events.busiest}`, "/v3/nowhere", "/docs", "/openapi.json"];
+  for (const path of heads) add(path, "", "HEAD");
+
+  for (const path of [list, site]) {
+    for (const origin of ORIGINS) {
+      for (const method of ["GET", "POST", "DELETE"]) {
+        for (const asked of [null, "content-type", "x-custom, authorization"]) {
+          const headers: [string, string][] = [];
+          if (origin !== null) headers.push(["origin", origin]);
+          headers.push(["access-control-request-method", method]);
+          if (asked !== null) headers.push(["access-control-request-headers", asked]);
+          add(path, "", "OPTIONS", headers);
+        }
+      }
+      add(path, "", "GET", origin === null ? [] : [["origin", origin]]);
+    }
+  }
+
+  for (const route of SYNTHETIC_ROUTES) {
+    const path = route.template
+      .replace("{year}", String(c.seasons.previous))
+      .replace("{team}", String(c.teams.famous[0]))
+      .replace("{event}", c.events.busiest)
+      .replace("{match}", Object.values(c.matches)[0]);
+    add(`${path}/`, "", "GET");
+    add(path.replace(/\/([^/]*)$/, "$1"), "", "GET");
+  }
+  add("//v3/years", "", "GET");
+  add("/v3//years", "", "GET");
+
+  const unknown = [
+    "/v3/teamz",
+    "/v3/Team/254",
+    "/V3/years",
+    "/v3/years.json",
+    "/v3/team_year/254",
+    "/v3/team_year/254/2026/x",
+    "/api/v3/years",
+    "/favicon.ico",
+    "/robots.txt",
+    "/v2/team/254",
+  ];
+  for (const path of unknown) add(path, "", "GET");
+  for (const path of ["/v3/data/", "/v3/data/update_curr_year", "/v3/site/update_curr_year", "/_row-store/main/meta"]) {
+    add(path, "", "GET");
+  }
+
+  const event = c.events.busiest;
+  add(`/v3/team/%3${String(c.teams.famous[0]).slice(0, 1)}${String(c.teams.famous[0]).slice(1)}`, "", "GET");
+  add(`/v3/event/${[...event].map((ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`).join("")}`, "", "GET");
+  add("/v3/teams", q([["country", enc(c.filters.spaced).replaceAll("%20", "+")]]), "GET");
+  add("/v3/teams", q([["country", enc(c.filters.spaced)]]), "GET");
+  add("/v3/teams", "country=A%26B", "GET");
+  add("/v3/teams", "limit=5;offset=1", "GET");
+  add("/v3/teams", "limit=5&&offset=1", "GET");
+  add("/v3/teams", "&limit=5", "GET");
+  add("/v3/teams", "limit=5&", "GET");
+  add("/v3/teams", "country=%FF", "GET");
+  add("/v3/teams", "country=%C0%AF", "GET");
+  add("/v3/teams", "country=%00", "GET");
+
+  const twice: Record<string, [Sent, Sent]> = {
+    limit: ["5", "7"],
+    year: [enc(c.seasons.previous), enc(c.seasons.previous - 1)],
+    metric: ["", ""],
+    ascending: ["true", "false"],
+    district: [enc(c.filters.district[0]), enc(c.filters.district[c.filters.district.length - 1])],
+  };
+  for (const route of LISTS) {
+    for (const [name, [first, last]] of Object.entries(twice)) {
+      if (!(name in route.query)) continue;
+      const columns = TABLE_COLUMNS_CACHE.get(route.table) as string[];
+      const pair: [Sent, Sent] = name === "metric" ? [enc(columns[1]), enc(columns[2])] : [first, last];
+      add(route.template, q([[name, pair[0]], [name, pair[1]], ...(name === "limit" ? [] : ([["limit", "5"]] as [string, Sent][]))]), "GET");
+    }
+  }
+
+  const bulk = q([["year", enc(c.seasons.previous)], ["limit", "1000"]]);
+  for (const ae of [null, "identity", "gzip", "br", "deflate", "zstd", "*", "gzip;q=0, identity"]) {
+    for (const [path, query] of [[one, ""], ["/v3/matches", bulk], ["/v3/nowhere", ""]]) {
+      add(path, query, "GET", ae === null ? [] : [["accept-encoding", ae]]);
+    }
+  }
+  const conditional: [string, string][] = [
+    ["range", "bytes=0-99"],
+    ["range", "bytes=100-"],
+    ["range", "bytes=-50"],
+    ["range", "bytes=x-y"],
+    ["if-none-match", "*"],
+    ["if-none-match", '"0123456789abcdef"'],
+    ["if-modified-since", "Sat, 01 Jan 2000 00:00:00 GMT"],
+    ["if-modified-since", "Fri, 01 Jan 2100 00:00:00 GMT"],
+  ];
+  for (const [path, query] of [[one, ""], [list, listQuery]]) {
+    for (const h of conditional) add(path, query, "GET", [h]);
+  }
+  add("/v3/teams", `${listQuery}&x=${"a".repeat(9000 - listQuery.length - 3)}`, "GET");
+  add(list, listQuery, "GET", [["cookie", `session=${"c".repeat(7 * 1024 - 8)}`]]);
+
+  for (const path of ["/", "/docs", "/redoc", "/docs/oauth2-redirect", "/openapi.json", "/info", "/v3/data/failures"]) {
+    add(path, "", "GET");
+  }
+  add("/v3/data/failures", "since=2026-12-01T00%3A00%3A00Z", "GET");
+  add("/v3/data/failures", "since=bad", "GET");
+}
+
+// The legacy slice: the HTTP part's lines but the pipeline's paths, asked through the
+// legacy API address and of the test address directly.
+function httpLegacy(out: Lines, httpLines: RequestLine[]): void {
+  for (const l of httpLines) {
+    if (isPipelinePath(l.path)) continue;
+    out.add("http-legacy", l.path, l.query, { method: l.method, headers: l.headers, sides: "worker" });
+  }
+}
+
+export const BURSTS = 5;
+export const BURST_PAGES = 33;
+export const BURST_LOOKUPS = 20;
+const SECOND_CLIENT: [string, string] = ["user-agent", "statbotics-synthetic-test/1 second-client"];
+
+function bursts(out: Lines, c: Catalogue, schema: Schema): void {
+  const rows = c.bulk.matches;
+  const sorts: [string, Sent][][] = [[], [["metric", "time"]], [["metric", "time"], ["ascending", "true"]], [["metric", "red_score"]], [["metric", "blue_score"]]];
+  void schema;
+  for (let b = 0; b < BURSTS; b++) {
+    for (let i = 0; i < BURST_PAGES; i++) {
+      const offset = Math.floor((i * rows) / BURST_PAGES);
+      const parts: [string, Sent][] = [["year", enc(c.seasons.previous)], ...sorts[b], ["limit", "1000"], ["offset", String(offset)]];
+      out.add("bursts", "/v3/matches", q(parts), { sides: "worker" });
+    }
+    const teams = teamList(c);
+    for (let i = 0; i < BURST_LOOKUPS; i++) {
+      out.add("bursts", `/v3/team/${teams[i % teams.length]}`, "", { sides: "worker", headers: [SECOND_CLIENT] });
+    }
+  }
+}
+
+function idle(out: Lines, c: Catalogue): void {
+  for (let i = 0; i < 3; i++) {
+    out.add("idle", `/v3/team/${c.teams.famous[0]}`, "", { sides: "worker" });
+    out.add("idle", "/v3/matches", q([["year", enc(c.seasons.previous)], ["limit", "1000"]]), { sides: "worker" });
+  }
+}
+
+export const PUBLISH_LOOKUPS = 20;
+export const PUBLISH_PAGES = 5;
+
+// One publish's lines: 20 lookups and 5 bulk pages while it is open, then one request asked
+// before the publish asked again after its commit (the last line, of both sides).
+function publish(out: Lines, c: Catalogue): void {
+  const teams = teamList(c);
+  for (let i = 0; i < PUBLISH_LOOKUPS; i++) out.add("publish", `/v3/team/${teams[i % teams.length]}`, "", { sides: "worker" });
+  for (let i = 0; i < PUBLISH_PAGES; i++) {
+    out.add("publish", "/v3/matches", q([["year", enc(c.seasons.previous)], ["limit", "1000"], ["offset", String(i * 1000)]]), { sides: "worker" });
+  }
+  out.add("publish", "/v3/team_years", q([["year", enc(c.seasons.current)], ["metric", "epa"], ["limit", "100"]]));
+}
+
+export function generate(profile: Profile, catalogue: Catalogue, schema: Schema): RequestLine[] {
+  for (const table of TABLE_NAMES) TABLE_COLUMNS_CACHE.set(table, columnsOf(schema, table));
+  const out = new Lines();
+  lookups(out, catalogue);
+  parameters(out, catalogue, profile);
+  pairs(out, catalogue);
+  metrics(out, catalogue, schema, profile);
+  walks(out, catalogue, schema, profile);
+  seasons(out, catalogue);
+  entities(out, catalogue);
+  http(out, catalogue);
+  if (profile === "fixture") {
+    // The parts asked of both sides, but the passed-through paths, whose answers are the
+    // server's own at both sides.
+    return out.lines.filter((l) => l.sides === "both" && !PASSED_THROUGH.has(l.path));
+  }
+  httpLegacy(out, out.lines.filter((l) => l.part === "http"));
+  bursts(out, catalogue, schema);
+  idle(out, catalogue);
+  publish(out, catalogue);
+  return out.lines;
+}
+
+export function partCounts(lines: readonly RequestLine[]): Record<PartName, number> {
+  const counts = Object.fromEntries(PARTS.map((p) => [p, 0])) as Record<PartName, number>;
+  for (const l of lines) counts[l.part] += 1;
+  return counts;
+}

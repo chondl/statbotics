@@ -1,0 +1,215 @@
+// The synthetic test's generator (the synthetic test document, "The generator", "The
+// parts" and "Size and length"): deterministic lines, their counts per part, every route
+// and parameter at each value class, every column as a metric three ways, and lines that
+// hold only what their part names.
+/// <reference types="vite/client" />
+import { describe, expect, it } from "vitest";
+import schemaJson from "../../../backend/src/row_store/schema.json";
+import fixtureCatalogue from "../../scripts/synthetic/fixture-catalogue.json";
+import { ROUTES } from "../../src/routes";
+import { generate, partCounts, type Catalogue, type RequestLine, type Schema } from "../../src/synthetic";
+import { isPipelinePath, SYNTHETIC_ROUTES } from "../../src/synthetic/routes";
+import sampleCatalogue from "./sample-catalogue.json";
+
+const schema = schemaJson as unknown as Schema;
+// A production-shaped catalogue (the real one is made by `make synthetic-catalogue` from the
+// server's own address): its counts are pinned here.
+const sample = sampleCatalogue as unknown as Catalogue;
+const fixture = fixtureCatalogue as unknown as Catalogue;
+
+const fixtureLinesText = import.meta.glob(["../../scripts/synthetic/fixture-lines.jsonl"], {
+  query: "?raw",
+  import: "default",
+}) as Record<string, () => Promise<string>>;
+
+const production = () => generate("production", sample, schema);
+
+// The synthetic test document's "The parts" table, each figure "about".
+const DOCUMENT: Record<string, number> = {
+  lookups: 190,
+  parameters: 750,
+  pairs: 190,
+  metrics: 1230,
+  walks: 3500,
+  seasons: 160,
+  entities: 60,
+  http: 270,
+  "http-legacy": 260,
+  bursts: 265,
+  idle: 6,
+  publish: 26,
+};
+
+describe("the synthetic test's generator", () => {
+  it("the production profile's set is the same bytes on every run", () => {
+    const first = JSON.stringify(production());
+    const again = JSON.stringify(generate("production", JSON.parse(JSON.stringify(sample)), schema));
+    expect(again).toBe(first);
+    const ids = production().map((l) => l.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("its size per part is the document's table", () => {
+    const counts = partCounts(production());
+    expect(counts).toEqual({
+      lookups: 184,
+      parameters: 947,
+      pairs: 180,
+      metrics: 1215,
+      walks: 2127,
+      seasons: 162,
+      entities: 46,
+      http: 268,
+      "http-legacy": 264,
+      bursts: 265,
+      idle: 6,
+      publish: 26,
+    });
+    // Each part within its order of size in the document (the walks' pages and the
+    // parameters' values depend on the catalogue's scopes and on the route table).
+    for (const [part, about] of Object.entries(DOCUMENT)) {
+      expect(counts[part as keyof typeof counts], part).toBeGreaterThanOrEqual(about * 0.5);
+      expect(counts[part as keyof typeof counts], part).toBeLessThanOrEqual(about * 1.5);
+    }
+  });
+
+  it("its route table is the API Worker's ROUTES", () => {
+    const plain = (r: { name: string; template: string; kind: string; table: string; path: unknown; query: unknown }) => ({
+      name: r.name,
+      template: r.template,
+      kind: r.kind,
+      table: r.table,
+      path: r.path,
+      query: r.query,
+    });
+    expect(SYNTHETIC_ROUTES.map(plain)).toEqual(ROUTES.map(plain));
+  });
+
+  it("every route of ROUTES and every parameter of each appears with each of its value classes", () => {
+    const lines = production();
+    const queries = new Map<string, Set<string>>();
+    for (const l of lines.filter((x) => x.part === "parameters")) {
+      const [name, value] = l.query.split("=");
+      const key = `${l.path.replace(/\/\d+$/, "/{year}")} ${name}`;
+      queries.set(key, (queries.get(key) ?? new Set()).add(value));
+    }
+    // One representative of every value class, by kind.
+    const classes: Record<string, string[]> = {
+      int: ["", "abc", "1.0", "1e3", "%2B1", "%201", "0x10", "2147483648", "9223372036854775808", "%EF%BC%91", "-1", "0"],
+      bool: ["true", "false", "1", "0", "yes", "no", "on", "off", "TRUE", "False", "", "maybe", "2"],
+      str: ["", "Atlantis", "Chinese%20Taipei", "Chinese+Taipei", "T%C3%BCrkiye"],
+      literal: [""],
+    };
+    for (const route of ROUTES.filter((r) => r.kind !== "one")) {
+      for (const [name, param] of Object.entries(route.query)) {
+        const got = queries.get(`${route.template} ${name}`);
+        expect(got, `${route.template} ${name}`).toBeDefined();
+        const want = name === "metric" && param.kind === "str" ? ["", "no_such_column"] : classes[param.kind];
+        for (const v of want) expect(got!.has(v), `${route.template} ${name}=${v}`).toBe(true);
+        if (param.kind === "int" && param.ge !== undefined) {
+          for (const v of [param.ge, param.ge + 1, param.ge - 1]) expect(got!.has(String(v)), `${route.template} ${name}=${v}`).toBe(true);
+          const hi = param.le === "curr_year" ? sample.seasons.current : param.le !== undefined ? param.le : (param.lt as number) - 1;
+          for (const v of [hi, hi - 1, hi + 1]) expect(got!.has(String(v)), `${route.template} ${name}=${v}`).toBe(true);
+        }
+        if (param.kind === "literal") {
+          for (const v of param.values) expect(got!.has(v) && got!.has(v.toUpperCase()), `${route.template} ${name}=${v}`).toBe(true);
+        }
+      }
+    }
+    expect(queries.get("/v3/team_events district")!.has("norcal")).toBe(true);
+    expect(queries.get("/v3/events type")!.has("einstein")).toBe(true);
+    expect(queries.get("/v3/events type")!.has("1")).toBe(true);
+    expect(queries.get("/v3/matches limit")!.has("999")).toBe(true);
+    expect(queries.get("/v3/matches offset")!.has("1000000001")).toBe(true);
+
+    // Every one-row route with its path values: the catalogue's entities and each class.
+    const lookups = lines.filter((l) => l.part === "lookups").map((l) => l.path);
+    for (const route of ROUTES.filter((r) => r.kind === "one")) {
+      const mine = lookups.filter((p) => p.startsWith(route.template.split("{")[0]));
+      expect(mine.filter((p) => route.regex.test(p)).length, route.template).toBeGreaterThan(3);
+      expect(mine.some((p) => p.includes("%2F")), `${route.template} with %2F`).toBe(true);
+      expect(mine.some((p) => p.includes("'--")), `${route.template} with '--`).toBe(true);
+      expect(mine.some((p) => /a{300}|1{300}/.test(p)), `${route.template} with 300 characters`).toBe(true);
+      expect(mine.some((p) => p.endsWith("/") || p.includes("//")), `${route.template} with an empty segment`).toBe(true);
+    }
+    for (let y = 2001; y <= 2028; y++) expect(lookups).toContain(`/v3/year/${y}`);
+    expect(lookups).toContain(`/v3/match/${sample.matches.replayed}`);
+  });
+
+  it("every column of schema.json appears as metric with ascending absent, true and false", () => {
+    const metrics = new Set(production().filter((l) => l.part === "metrics").map((l) => `${l.path}?${l.query}`));
+    const lists: Record<string, string> = {
+      year: "/v3/years", teams: "/v3/teams", team_years: "/v3/team_years", events: "/v3/events", team_events: "/v3/team_events", matches: "/v3/matches",
+    };
+    let columns = 0;
+    for (const [table, def] of Object.entries(schema.tables)) {
+      for (const [column] of def.columns) {
+        columns += 1;
+        const m = encodeURIComponent(column);
+        expect(metrics.has(`${lists[table]}?metric=${m}&limit=100`), `${table}.${column}`).toBe(true);
+        expect(metrics.has(`${lists[table]}?metric=${m}&ascending=true&limit=100`), `${table}.${column} ascending`).toBe(true);
+        expect(metrics.has(`${lists[table]}?metric=${m}&ascending=false&limit=100`), `${table}.${column} descending`).toBe(true);
+      }
+    }
+    expect(columns).toBe(371);
+    for (const refused of ["rid", "k", "ord", "h", "body", "cols", "order_key", "board_rows", "epa%3B--", "epa%20desc", "%65pa", ""]) {
+      expect(metrics.has(`/v3/matches?metric=${refused}`), refused).toBe(true);
+    }
+    // Every column walked both ways.
+    const walks = new Set(production().filter((l) => l.walk !== undefined).map((l) => l.walk!.key));
+    for (const [table, def] of Object.entries(schema.tables)) {
+      for (const [column] of def.columns) {
+        expect(walks.has(`${table}:${column}:true`) && walks.has(`${table}:${column}:false`), `${table}.${column}`).toBe(true);
+      }
+    }
+  });
+
+  it("a line holds only a method, a path, a query and the headers its part names", () => {
+    const allowed: Record<string, Set<string>> = {
+      http: new Set(["origin", "access-control-request-method", "access-control-request-headers", "accept-encoding", "range", "if-none-match", "if-modified-since", "cookie"]),
+      "http-legacy": new Set(["origin", "access-control-request-method", "access-control-request-headers", "accept-encoding", "range", "if-none-match", "if-modified-since", "cookie"]),
+      bursts: new Set(["user-agent"]),
+    };
+    for (const l of production()) {
+      const keys = Object.keys(l).filter((k) => k !== "walk");
+      expect(keys.sort()).toEqual(["headers", "id", "method", "part", "path", "query", "sides"]);
+      for (const [name] of l.headers) {
+        expect(allowed[l.part]?.has(name), `${l.id} ${name}`).toBe(true);
+        expect(name.startsWith("x-statbotics-")).toBe(false);
+      }
+      if (l.headers.some(([k]) => k === "user-agent")) {
+        expect(l.headers.find(([k]) => k === "user-agent")![1].startsWith("statbotics-synthetic-test/")).toBe(true);
+      }
+    }
+  });
+
+  it("the pipeline's paths are the test address's lines only, as are the parts that ask no server", () => {
+    const lines = production();
+    const pipeline = lines.filter((l) => isPipelinePath(l.path));
+    expect(pipeline.map((l) => l.path).sort()).toEqual(["/_row-store/main/meta", "/v3/data/", "/v3/data/update_curr_year", "/v3/site/update_curr_year"]);
+    for (const l of pipeline) expect(l.sides).toBe("worker");
+    for (const l of lines.filter((x) => ["http-legacy", "bursts", "idle"].includes(x.part))) expect(l.sides).toBe("worker");
+    const publish = lines.filter((l) => l.part === "publish");
+    expect(publish.slice(0, 25).every((l) => l.sides === "worker")).toBe(true);
+    expect(publish[25].sides).toBe("both");
+    expect(lines.filter((l) => l.sides === "both").every((l) => !isPipelinePath(l.path))).toBe(true);
+  });
+
+  it("isPipelinePath sees a pipeline path however it is written", () => {
+    for (const p of ["/v3/data/reset_all_years", "/v3/data/", "//v3//data/update_curr_year", "/v3/%64ata/reset_all_years", "/V3/DATA/x", "/v3/site/update_curr_year", "/_row-store/main/meta", "/v3/%2564ata/x"]) {
+      expect(isPipelinePath(p), p).toBe(true);
+    }
+    for (const p of ["/v3/data/failures", "/v3/years", "/info", "/v3/database"]) expect(isPipelinePath(p), p).toBe(false);
+  });
+
+  it("the fixture profile asks both sides only, never a passed-through path, and fixture-lines.jsonl is its output", async () => {
+    const lines = generate("fixture", fixture, schema);
+    expect(lines.every((l) => l.sides === "both")).toBe(true);
+    expect(lines.some((l) => l.path === "/info" || l.path === "/v3/data/failures")).toBe(false);
+    expect(partCounts(lines)).toMatchObject({ "http-legacy": 0, bursts: 0, idle: 0, publish: 0 });
+    const file = fixtureLinesText["../../scripts/synthetic/fixture-lines.jsonl"];
+    expect(file, "fixture-lines.jsonl: run node --import tsx api-worker/scripts/synthetic-test.ts --fixture-lines").toBeDefined();
+    const want = lines.map((l: RequestLine) => JSON.stringify(l)).join("\n") + "\n";
+    expect((await file()) === want, "fixture-lines.jsonl is not the generator's output: run synthetic-test.ts --fixture-lines").toBe(true);
+  });
+});
