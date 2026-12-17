@@ -404,8 +404,10 @@ def public_bucket():
 
 class DeployStepsTest(FakeCommands):
     def deploy(self, step):
+        # COPY_REQUESTS: the proxies' copy switch, required by every step that uploads one
+        # (test_proxy_scripts.py).
         return self.run_cmd(["bash", str(DEPLOY_SH), step],
-                            extra_env=CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py")})
+                            extra_env=CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py"), "COPY_REQUESTS": "0"})
 
     def mutations(self):
         return [c for c in self.calls("curl") if c["method"] != "GET"]
@@ -478,9 +480,11 @@ class DeployStepsTest(FakeCommands):
         self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}})
         failing = self.bin / "proxy_logs_failing.py"
         failing.write_text(f"#!{sys.executable}\nimport sys\nsys.exit('proxy-logs: failed')\n")
-        res = self.run_cmd(["bash", str(DEPLOY_SH), "proxy"], extra_env=CF_ENV | {"PROXY_LOGS": str(failing)})
+        res = self.run_cmd(["bash", str(DEPLOY_SH), "proxy"],
+                           extra_env=CF_ENV | {"PROXY_LOGS": str(failing), "COPY_REQUESTS": "0"})
         self.assertNotEqual(res.returncode, 0)
         self.assertNotIn("OK: proxy", res.stdout)
+        self.assertIn("proxy-logs: failed", res.stderr)
 
 
 class OldServiceGoneTest(unittest.TestCase):
