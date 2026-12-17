@@ -121,7 +121,7 @@ account's proxy it reached. `make test-deploy` `Ran 423 tests … OK` (+5, +3) i
 `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`. **An outside call made by
 mistake while building it:** a first version of a test printed the step's command through
 a shell, whose quoting ran `proxy_logs.py --prove --account legacy` once with the real
-legacy token, about 14:25 PT. It created the destination `statbotics-sentry-logs` in the
+legacy token, about 06:15 PT. It created the destination `statbotics-sentry-logs` in the
 legacy account (used by no Worker: the legacy proxy's log setting names none, read after)
 and so showed that the legacy token holds Workers Observability write. The test now prints
 with make's own `$(info)` and no Cloudflare credential in its environment. The destination
