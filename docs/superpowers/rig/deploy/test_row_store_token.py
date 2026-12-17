@@ -116,6 +116,35 @@ class DeployStep(unittest.TestCase):
         # Nothing was written beside the fake's own files.
         self.assertEqual(sorted(os.listdir(self.tmp)), ["bin", "gcloud.jsonl"])
 
+    def copy_step(self, listed, rotate=""):
+        env = {k: v for k, v in os.environ.items() if k not in ("ROTATE", "COPY_TOKEN_SECRET")}
+        env.update(PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log, FAKE_LISTED=listed,
+                   PROJECT_ID="statbotics-staging", COPY_TOKEN_SECRET="copy-token", ROTATE=rotate)
+        p = subprocess.run([os.path.join(HERE, "deploy.sh"), "copy-secret"], env=env, cwd=self.tmp,
+                           capture_output=True, text=True, timeout=60)
+        return p.returncode, p.stdout, p.stderr, fakes.read_log(self.log)
+
+    def test_the_copy_secret_is_made_once_through_standard_input_and_granted_to_no_one(self):
+        # The copy token is read only by the rig, into the Workers: no account of Google's needs it.
+        rc, out, err, calls = self.copy_step("row-store-token\n")
+        self.assertEqual(rc, 0, out + err)
+        [create] = self.by(calls, "secrets", "create", "copy-token")
+        self.assertIn("--data-file=-", create["args"])
+        self.assertTrue(create["stdin_shape"])
+        self.assertFalse(self.by(calls, "add-iam-policy-binding"))
+        self.assertEqual(out, "copy-secret: created\nOK: copy-secret\n")
+        open(self.log, "w").close()
+        rc, out, err, calls = self.copy_step("row-store-token\ncopy-token\n")
+        self.assertEqual(rc, 0, out + err)
+        self.assertFalse(self.by(calls, "create") or self.by(calls, "versions", "add"))
+        self.assertEqual(out, "copy-secret: exists\nOK: copy-secret\n")
+        rc, out, err, calls = self.copy_step("copy-token\n", rotate="1")
+        self.assertEqual(rc, 0, out + err)
+        [add] = self.by(calls, "secrets", "versions", "add", "copy-token")
+        self.assertTrue(add["stdin_shape"])
+        self.assertEqual(out.splitlines()[0], "copy-secret: rotated")
+        self.assertIsNone(TOKEN_SHAPE.search(out + err))
+
     def test_a_refused_grant_fails_the_step(self):
         with open(os.path.join(self.bin, "gcloud"), "a") as f:
             f.write('if "add-iam-policy-binding" in joined:\n    sys.exit(1)\n')
@@ -139,6 +168,8 @@ class Runner:
         out = ""
         if args[-1] == "row-store-secret":
             out = f"row-store-secret: {self.state}, granted\nOK: row-store-secret\n"
+        elif args[-1] == "copy-secret":
+            out = f"copy-secret: {self.state}\nOK: copy-secret\n"
         elif "versions access latest" in joined:
             out = self.latest
         return subprocess.CompletedProcess(args, 0, out, "")
@@ -257,6 +288,128 @@ class RowStoreToken(unittest.TestCase):
             self.assertIn("refused", out)
             self.assertNotIn(PLANTED, out)
             self.assertNotRegex(out, re.compile("^row-store-token: exists", re.M))
+
+
+LEGACY_SCRIPTS = "https://cf.test/client/v4/accounts/LEGACY_ACCOUNT/workers/scripts"
+
+
+def run_copy(runner, *extra, absent=(), environ=PRIMARY):
+    """`make copy-token`: the script in its copy mode, both accounts' Worker lists answered from the
+    recording (the primary's with the API Worker added), less the (account, Worker) pairs in `absent`."""
+    seen = []
+
+    def transport(url, method, timeout_s, headers):
+        seen.append((url, headers))
+        account = {SCRIPTS: "primary", LEGACY_SCRIPTS: "legacy"}[url]
+        _, _, _, data = fakes.recorded("workers-scripts.json")
+        body = json.loads(data)
+        if account == "primary":
+            body["result"].append({"id": "statbotics-api-worker", "routes": []})
+        body["result"] = [s for s in body["result"] if (account, s["id"]) not in absent]
+        return 200, {"content-type": "application/json"}, json.dumps(body).encode()
+    out = io.StringIO()
+    argv = ["--project", "statbotics-staging", "--secret", "copy-token", "--worker", "statbotics-api-worker",
+            "--proxy", "statbotics-proxy", "--wrangler", "yarn --cwd /checkout/api-worker -s wrangler",
+            "--api", "https://cf.test/client/v4", *extra]
+    with redirect_stdout(out):
+        try:
+            rc = rst.main(argv, run=runner, transport=transport, environ=environ)
+        except SystemExit as e:
+            out.write(f"{e.code}\n" if isinstance(e.code, str) else "")
+            rc = 1 if e.code else 0
+    return rc, out.getvalue(), seen
+
+
+class CopyToken(unittest.TestCase):
+    """`make copy-token` (interfaces 1, 10 and 11): one value in Google's secret store, put into the
+    API Worker and both accounts' proxies."""
+
+    def puts(self, r):
+        return [c for c in r.calls if c["args"][-3:-1] == ["COPY_TOKEN", "--name"]]
+
+    def test_it_puts_one_value_into_the_three_workers_through_standard_input_and_is_safe_to_run_twice(self):
+        for state in ("created", "exists"):
+            r = Runner(state=state)
+            rc, out, _ = run_copy(r)
+            self.assertEqual(rc, 0, out)
+            [step] = [c for c in r.calls if c["args"][-1] == "copy-secret"]
+            self.assertEqual(step["args"], [os.path.join(HERE, "deploy.sh"), "copy-secret"])
+            self.assertEqual((step["env"]["COPY_TOKEN_SECRET"], step["env"]["ROTATE"]), ("copy-token", ""))
+            [access] = r.by("versions", "access")
+            self.assertEqual(access["args"][-1], "--secret=copy-token")
+            puts = self.puts(r)
+            self.assertEqual([(c["args"][-1], c["env"]["CLOUDFLARE_ACCOUNT_ID"], c["env"]["CLOUDFLARE_API_TOKEN"])
+                              for c in puts],
+                             [("statbotics-api-worker", "PRIMARY_ACCOUNT", "primary-cf-token"),
+                              ("statbotics-proxy", "PRIMARY_ACCOUNT", "primary-cf-token"),
+                              ("statbotics-proxy", "LEGACY_ACCOUNT", "legacy-cf-token")])
+            for c in puts:
+                self.assertEqual(c["args"][:7], ["yarn", "--cwd", "/checkout/api-worker", "-s", "wrangler",
+                                                 "secret", "put"])
+                self.assertEqual(c["input"], PLANTED)
+            self.assertEqual(out, f"copy-token: {state}, set in statbotics-api-worker, statbotics-proxy, "
+                                  "legacy statbotics-proxy\n")
+            # No row store token is touched.
+            self.assertFalse([c for c in r.calls if "row-store-secret" in c["args"] or "ROW_STORE_TOKEN" in c["args"]])
+
+    def test_rotate_adds_a_version_and_puts_it_into_the_three_workers(self):
+        r = Runner(state="rotated")
+        rc, out, _ = run_copy(r, "--rotate")
+        self.assertEqual(rc, 0, out)
+        [step] = [c for c in r.calls if c["args"][-1] == "copy-secret"]
+        self.assertEqual(step["env"]["ROTATE"], "1")
+        self.assertEqual(len(self.puts(r)), 3)
+        self.assertEqual(out.splitlines(), ["copy-token: rotated, set in statbotics-api-worker, statbotics-proxy, "
+                                            "legacy statbotics-proxy"])
+
+    def test_both_accounts_lists_are_read_each_with_its_own_token(self):
+        rc, out, seen = run_copy(Runner())
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([(u, h["Authorization"]) for u, h in seen],
+                         [(SCRIPTS, "Bearer primary-cf-token"), (LEGACY_SCRIPTS, "Bearer legacy-cf-token")])
+
+    def test_a_worker_that_does_not_exist_stops_it_naming_the_worker_before_any_put(self):
+        # wrangler's `secret put` on an absent Worker would make a new one.
+        for absent, named in ((("primary", "statbotics-api-worker"),), "statbotics-api-worker"), \
+                             ((("legacy", "statbotics-proxy"),), "legacy account's statbotics-proxy"):
+            r = Runner()
+            rc, out, _ = run_copy(r, absent=absent)
+            self.assertEqual(rc, 1, out)
+            self.assertIn(named, out)
+            self.assertEqual(self.puts(r), [])
+
+    def test_a_missing_legacy_variable_fails_naming_it_before_anything_runs(self):
+        for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"):
+            r = Runner()
+            rc, out, _ = run_copy(r, environ={k: v for k, v in PRIMARY.items() if k != name})
+            self.assertEqual(rc, 1)
+            self.assertIn(name, out)
+            self.assertEqual(r.calls, [])
+
+    def test_the_token_appears_in_no_output_argument_or_file(self):
+        r = Runner()
+        writes = []
+        real_open = builtins.open
+
+        def watching_open(file, mode="r", *a, **k):
+            if any(m in mode for m in "wax+"):
+                writes.append(file)
+            return real_open(file, mode, *a, **k)
+        with mock.patch("builtins.open", watching_open):
+            rc, out, seen = run_copy(r)
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(PLANTED, out)
+        self.assertFalse([c for c in r.calls if PLANTED in " ".join(c["args"])])
+        self.assertFalse([c for c in r.calls if c["env"] and PLANTED in json.dumps(c["env"])])
+        self.assertNotIn(PLANTED, json.dumps(seen))
+        self.assertEqual(writes, [])
+
+    def test_a_refused_put_stops_naming_it_and_not_the_token(self):
+        r = Runner(fail="secret put COPY_TOKEN")
+        rc, out, _ = run_copy(r)
+        self.assertEqual(rc, 1)
+        self.assertIn("wrangler secret put COPY_TOKEN", out)
+        self.assertNotIn(PLANTED, out)
 
 
 if __name__ == "__main__":

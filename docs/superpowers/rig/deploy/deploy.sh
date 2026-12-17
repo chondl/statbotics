@@ -47,10 +47,10 @@
 #                                          S3 key, stored as Secret Manager
 #                                          entries r2-access-key-id and
 #                                          r2-secret-access-key)
-#   POPCORNPENGUINS_CLOUDFLARE_API_TOKEN  (steps: dns-pp, proxy, blobs-retire — PRIMARY zone popcornpenguins.com)
-#   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (steps: dns-pp, proxy, blobs-retire)
-#   CLOUDFLARE_API_TOKEN                  (steps: dns-legacy, blobs-retire — legacy zone iterativerefinement.com)
-#   CLOUDFLARE_ACCOUNT_ID                 (steps: dns-legacy, blobs-retire)
+#   POPCORNPENGUINS_CLOUDFLARE_API_TOKEN  (steps: dns-pp, proxy, upload-proxies, blobs-retire — PRIMARY zone popcornpenguins.com)
+#   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (steps: dns-pp, proxy, upload-proxies, blobs-retire)
+#   CLOUDFLARE_API_TOKEN                  (steps: dns-legacy, upload-proxies, blobs-retire — legacy zone iterativerefinement.com)
+#   CLOUDFLARE_ACCOUNT_ID                 (steps: dns-legacy, upload-proxies, blobs-retire)
 #
 # Prereqs on the operator machine:
 #   - gcloud authenticated (gcloud auth login) with rights to the target project
@@ -75,9 +75,15 @@
 #     ./deploy.sh proxy        # upload the proxy Worker's script alone, its map naming only the API's address
 #     ./deploy.sh blobs-retire # delete both zones' blob Workers, their routes and their DNS records,
 #                              #   then make the GCS bucket private (public access prevention enforced)
-#   Run by `make row-store-token` (row_store_token.py), never in `all`:
+#   Run by `make row-store-token` and `make copy-token` (row_store_token.py), never in `all`:
 #     ./deploy.sh row-store-secret  # the row store's token made once at Google and granted to the
 #                                   #   compute account; ROTATE=1 adds a new value
+#     ./deploy.sh copy-secret       # the copy token made once at Google, granted to no one (only
+#                                   #   the rig reads it, into the Workers); ROTATE=1 adds a new value
+#   Run by `make ship` (its step upload-proxies), never in `all`:
+#     ./deploy.sh upload-proxies    # both accounts' proxy Workers uploaded, the legacy account's
+#                                   #   first, then the primary's and its log export; needs
+#                                   #   COPY_REQUESTS (0 or 1, from ship.env)
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -141,7 +147,12 @@ R2_KEY_ID_SECRET="${R2_KEY_ID_SECRET:-r2-access-key-id}"
 R2_SECRET_SECRET="${R2_SECRET_SECRET:-r2-secret-access-key}"
 # The row store's token in Secret Manager (step: row-store-secret); ROTATE=1 adds a value.
 ROW_STORE_TOKEN_SECRET="${ROW_STORE_TOKEN_SECRET:-row-store-token}"
+# The copy token in Secret Manager (step: copy-secret), shared by the proxies and the API Worker.
+COPY_TOKEN_SECRET="${COPY_TOKEN_SECRET:-copy-token}"
 ROTATE="${ROTATE:-}"
+# Whether the proxies copy each API request to the API Worker (step: upload-proxies, which
+# refuses any value but 0 or 1); `make ship` passes ship.env's.
+COPY_REQUESTS="${COPY_REQUESTS:-}"
 
 IMAGE_API="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$API_SERVICE:latest"
 
@@ -340,18 +351,27 @@ new_row_store_token() {
   python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_urlsafe(32))'
 }
 
-step_row_store_secret() {
-  local name="$ROW_STORE_TOKEN_SECRET" listed state=exists num
+# ensure_token_secret NAME — the secret NAME made with a new random value when Secret Manager
+# has none, or given a new version when ROTATE=1; prints `created`, `rotated` or `exists`.
+ensure_token_secret() {
+  local name="$1" listed
   listed="$(gc secrets list --filter="name:$name" --format='value(name)')"
   if ! python3 -c 'import sys
 names = [l.strip().split("/")[-1] for l in sys.argv[2].splitlines()]
 sys.exit(0 if sys.argv[1] in names else 1)' "$name" "$listed"; then
     new_row_store_token | gc secrets create "$name" --replication-policy=automatic --data-file=- >/dev/null
-    state=created
+    echo created
   elif [ "$ROTATE" = 1 ]; then
     new_row_store_token | gc secrets versions add "$name" --data-file=- >/dev/null
-    state=rotated
+    echo rotated
+  else
+    echo exists
   fi
+}
+
+step_row_store_secret() {
+  local name="$ROW_STORE_TOKEN_SECRET" state num
+  state="$(ensure_token_secret "$name")"
   num="$(gc projects describe "$PROJECT_ID" --format='value(projectNumber)')"
   if [ -z "$num" ]; then
     echo "ERROR: no project number read for $PROJECT_ID" >&2
@@ -361,6 +381,17 @@ sys.exit(0 if sys.argv[1] in names else 1)' "$name" "$listed"; then
     --member="serviceAccount:${num}-compute@developer.gserviceaccount.com" \
     --role=roles/secretmanager.secretAccessor >/dev/null
   echo "row-store-secret: $state, granted"
+}
+
+# The copy token at Google (interfaces 1, 10 and 11), run by `make copy-token` through
+# row_store_token.py: made or rotated as the row store's token is, its value never in a
+# variable, an argument, a file or the output. No account of Google's is granted it: only
+# the rig reads it, into the API Worker and the two proxies. Prints `copy-secret:
+# <created|exists|rotated>`.
+step_copy_secret() {
+  local state
+  state="$(ensure_token_secret "$COPY_TOKEN_SECRET")"
+  echo "copy-secret: $state"
 }
 
 step_images() {
@@ -516,6 +547,27 @@ step_proxy() {
   put_proxy_script "$token" "$account" "$API_DOMAIN" "$host"
 }
 
+# Phase 2 of the server on Cloudflare (interfaces 10 and 11): `make ship` uploads both
+# accounts' proxy Workers at every ship, after the API Worker, so the proxies' code and
+# their COPY_REQUESTS switch are the release's. The legacy account's goes first, then the
+# primary's and its log export (put_proxy_script), which the upload resets. Every variable
+# is read before the first upload, so a missing one uploads nothing; a refused upload stops
+# the step there.
+step_upload_proxies() {
+  local pp_token pp_account legacy_token legacy_account host
+  case "$COPY_REQUESTS" in
+    0|1) ;;
+    *) echo "ERROR: COPY_REQUESTS must be 0 or 1, not '$COPY_REQUESTS' (ship.env)" >&2; return 1 ;;
+  esac
+  pp_token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
+  pp_account="$(require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)"
+  legacy_token="$(require_env CLOUDFLARE_API_TOKEN)"
+  legacy_account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
+  host="$(api_host)"
+  put_legacy_proxy_script "$legacy_token" "$legacy_account" "$host"
+  put_proxy_script "$pp_token" "$pp_account" "$API_DOMAIN" "$host"
+}
+
 # retire_blob_address TOKEN ACCOUNT ZONE_NAME BLOB_DOMAIN — delete the blob
 # address's Worker routes, its DNS records and the Worker
 # `statbotics-blob-proxy` of the account, in that order. Each answer is checked;
@@ -568,6 +620,18 @@ step_dns_legacy() {
     cf_ensure_record "$token" "$zone" "$name"
   done
 
+  put_legacy_proxy_script "$token" "$account" "$api_host"
+  for name in "$LEGACY_FRONTEND_DOMAIN" "$LEGACY_API_DOMAIN"; do
+    cf_ensure_route "$token" "$zone" "$name" "$WORKER_NAME"
+  done
+}
+
+# put_legacy_proxy_script TOKEN ACCOUNT API_HOST — upload the legacy account's proxy
+# Worker: the legacy site's host redirected to the primary site, the legacy API address
+# proxied to the run.app origin. (proxy_logs.py sets the primary account's proxy's log
+# export only.)
+put_legacy_proxy_script() {
+  local token="$1" account="$2" api_host="$3"
   local worker; worker="$(mktemp).js"
   cat > "$worker" <<EOF
 const REDIRECT_HOST = "$LEGACY_FRONTEND_DOMAIN";
@@ -593,9 +657,6 @@ EOF
     return 1
   fi
   rm -f "$worker"
-  for name in "$LEGACY_FRONTEND_DOMAIN" "$LEGACY_API_DOMAIN"; do
-    cf_ensure_route "$token" "$zone" "$name" "$WORKER_NAME"
-  done
 }
 
 case "${1:-all}" in
@@ -611,6 +672,8 @@ case "${1:-all}" in
   proxy) step_proxy ;;
   blobs-retire) step_blobs_retire ;;
   row-store-secret) step_row_store_secret ;;
+  copy-secret) step_copy_secret ;;
+  upload-proxies) step_upload_proxies ;;
   all)
     step_apis; step_bucket; step_secrets; step_images
     step_backend; step_seed; step_scheduler; step_dns_pp; step_dns_legacy ;;

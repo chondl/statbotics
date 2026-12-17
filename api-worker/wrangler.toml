@@ -1,8 +1,8 @@
 # The API Worker (docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md,
 # section 7.4). Uploaded only by `make ship`, which passes RELEASE_COMMIT, SENTRY_DSN,
-# PUBLISH_PROBE and IDLE_PROBE as --var; its secret ROW_STORE_TOKEN is set by
-# `make row-store-token`. No [vars] here: a setting this file defaulted would ship
-# unseen.
+# PUBLISH_PROBE, IDLE_PROBE, LIMITS_ACT and SERVER_ORIGIN as --var; its secrets are
+# ROW_STORE_TOKEN, set by `make row-store-token`, and COPY_TOKEN, set by `make copy-token`.
+# No [vars] here: a setting this file defaulted would ship unseen.
 name = "statbotics-api-worker"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
@@ -16,9 +16,18 @@ routes = [
 name = "ROW_STORE"
 class_name = "RowStore"
 
+# Phase 2: one object per client, holding its queue and its limits' counts (section 8.4).
+[[durable_objects.bindings]]
+name = "CLIENT_QUEUE"
+class_name = "ClientQueue"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RowStore"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["ClientQueue"]
 
 [triggers]
 crons = ["0 * * * *"]
