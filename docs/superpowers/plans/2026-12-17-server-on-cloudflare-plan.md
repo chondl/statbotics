@@ -53,22 +53,48 @@ adds".
 3. **New identifiers** the design does not name: the publish number, a row's key, order key
    and row hash, the store names `main` and `replay`, and the client id. They are defined
    in interfaces 3, 5 and 8.4.
-4. **Building a whole season's rows costs more than the design's "seconds the sending
-   takes".** Measured Thu 2026-12-17 on an aarch64 Linux machine, from the 2026 season's
-   pipeline tables read from production (read-only): 48,821 rows (24,341 matches, 11,775
-   team events, 3,835 team years, 341 events, 1 year, 8,528 teams) took 28 to 30 s of CPU on one
-   core over two runs (`build_rows` 11 s, the matches' board columns `with_boards` 17 s), held about
-   630 MB of Python objects at its peak (`tracemalloc`) and grew the process's resident
-   memory by 1.1 GB; the stored answers alone are 155 MB. The step builds every row of the
-   season at each publish, whatever changed, in the serving process, holding the
-   interpreter while it runs. The budget does not bound it (it counts from the built rows),
-   so in phases 1 and 2 a publish of the current season, once it holds a full season's
-   matches, lengthens its run by about half a minute and stalls the server's event loop for
-   that long. A trailing-season publish holds 2026 whole now. Before `ROW_STORE_SEND=1`
-   (coordinator step 6) the owner decides between building only the rows a cycle changed
-   (and the boards' columns only for the seasons whose completed matches changed), building
-   in the fill job alone until phase 4 moves the pipeline out of the server, or accepting
-   the half-minute; the figures are the backing.
+4. **A publish builds only the rows that changed**, not the whole season (decided Thu
+   2026-12-17: the half-minute a whole-season build costs at every publish is not
+   accepted; the whole build is the fill's). The design says a publish costs "seconds the
+   sending takes"; building a whole season costs more. Measured Thu 2026-12-17 on an
+   aarch64 Linux machine, from the 2026 season's pipeline tables read from production
+   (read-only): 48,821 rows (24,341 matches, 11,775 team events, 3,835 team years, 341
+   events, 1 year, 8,528 teams) took 28 to 30 s of CPU on one core over two runs
+   (`build_rows` 11 s, the matches' board columns `with_boards` 17 s), held about 630 MB
+   of Python objects at its peak (`tracemalloc`) and grew the process's resident memory by
+   1.1 GB; the stored answers alone are 155 MB.
+
+   **How.** The last-sent record keeps beside each row's hash the digest of what the row
+   was built from (the object's field values, and for a match its event's name and week and
+   its place in the season's order), under a version of the code that builds rows. Each
+   publish digests every object of the season and builds only the rows whose digest
+   differs from the record's, the board columns only for those matches: a row whose inputs
+   are the record's has the record's hash, so it sends exactly what a whole-season build
+   diffed against the record sends. Ranks and percentiles that move across the season
+   move their rows' digests. The suite proves the equality batch for batch over partial
+   runs of the recorded events, through a refused send and a change of code
+   (`backend/tests/test_row_store_changed_rows.py`). The budget now covers building
+   (interfaces, section 5): a publish with more to build than fits sends what it built,
+   records `row-store-behind`, and the next publishes build the rest.
+
+   **Result**, the same day and machine, the 2026 season's 40,293 seasonal rows (the
+   trailing publish: no teams table), the season rated again from its tables, the row
+   store a fake in the same process with its own time left out:
+
+   | Publish | CPU | Rows built | Peak of Python objects (`tracemalloc`) |
+   |---|---|---|---|
+   | Whole season built (as before) | 21.8 s | 40,293 | 623 MB |
+   | After one scored match (a qualification match of a championship division) | 4.3 s | 2,522, the rows it changed | 138 MB, the fake row store's copies of the rows sent included |
+   | After a run that changed nothing | 3.0 to 3.1 s | 0 | 26 MB |
+
+   The part that does not shrink with the change is the digests of the whole season, 1.3
+   to 2.7 s of CPU at every publish (pickling every object's fields; the season's order
+   0.2 s of it); building is under 1 ms a row. So the step still holds the interpreter
+   for about 3 to 4 s at a publish of a full season, inside its budget of 15 s. A new
+   release changes the version and builds every row again (about 20 s of CPU, two
+   publishes of the budget, each noting `row-store-behind`); so does the first publish
+   after the fill for the rows whose values a run holds in other types than its tables
+   (an int in a float column, JSON read back), which are built and not sent.
 5. **The test address is open to reads in phase 1.** Publishing needs the token; reading
    does not, and every read that the cache does not hold reaches the one row store. The
    cache key holds only the parameters a route takes (FastAPI ignores the rest), so a

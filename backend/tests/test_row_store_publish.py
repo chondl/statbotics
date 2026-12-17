@@ -465,31 +465,31 @@ def test_a_last_sent_record_that_cannot_be_written_records_row_store_failed_and_
     ]
 
 
-def test_the_budget_counts_from_the_built_rows_and_holds_the_record_s_reads(
+def test_the_budget_counts_from_the_step_s_start_and_holds_the_record_s_reads_and_the_building(
     pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
 ):
-    # Building the rows is outside the budget (measured, the plan); the record's reads,
-    # the calls and the check are inside it.
+    # The record's reads, the digests, building the rows, the calls and the check are
+    # all inside the budget (the plan, "Differences from the approved design", item 4).
     from src.row_store import record
-    from src.row_store import send as sd
+    from src.row_store import rows as rs
 
-    built, read = sd._tables, record.state_objects.read
+    build, read = rs.build_some, record.state_objects.read
 
-    def slow_build(*a, **k):
-        clock.t += 20.0
-        return built(*a, **k)
+    def slow_build(year, table, objects, objs, order):
+        clock.t += 0.1 * len(objects)
+        return build(year, table, objects, objs, order)
 
     def slow_read(bucket, name):
         clock.t += 1.0
         return read(bucket, name)
 
-    monkeypatch.setattr(sd, "_tables", slow_build)
+    monkeypatch.setattr(rs, "build_some", slow_build)
     monkeypatch.setattr(record.state_objects, "read", slow_read)
     transport.adapter = Store(fake, clock, cost=0.5)
     start = clock.t
     _reprocess(pipeline, season)
     assert pipeline.order[-2:] == AFTER
-    assert clock.t - start <= 20.0 + 15.0
-    # 5 s of reads, then 0.5 s calls: the send completes and the check runs.
-    assert _row_store_failures(failures_seen) == []
+    assert clock.t - start <= 15.0
+    # 5 s of reads and 0.1 s a row built: the season's rows do not fit in what is left.
+    assert [s[2] for s in _row_store_failures(failures_seen)] == ["row-store-behind"]
     assert fake.stores["main"].in_force == 1

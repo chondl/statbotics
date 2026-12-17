@@ -14,8 +14,16 @@ A float that is not a number cannot be sent as JSON: it raises ``ValueError``.
 
 import hashlib
 import json
+import pickle
+import sys
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from functools import lru_cache
+from importlib import metadata
+from operator import attrgetter
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import attr
 
 from src.data.utils import objs_type
 from src.db.models import Team
@@ -167,9 +175,95 @@ def with_boards(year: int, objs: objs_type, tables: Tables) -> Tables:
     """The matches rows given the page exceptions' extra columns
     (``boards.season_board_columns``), their hashes made again. Every match of the
     season has its extra columns; one left out is a ``KeyError``."""
-    extra = boards.season_board_columns(year, objs)
-    matches: Dict[str, Row] = {}
-    for k, row in tables["matches"].items():
+    return {**tables, "matches": _boarded(tables["matches"], boards.season_board_columns(year, objs))}
+
+
+def _boarded(matches: Dict[str, Row], extra: Dict[str, Dict[str, Any]]) -> Dict[str, Row]:
+    out: Dict[str, Row] = {}
+    for k, row in matches.items():
         cols = {**row.cols, **extra[k]}
-        matches[k] = Row(k=k, ord=row.ord, cols=cols, h=row_hash(row.ord, cols, row.body), body=row.body)
-    return {**tables, "matches": matches}
+        out[k] = Row(k=k, ord=row.ord, cols=cols, h=row_hash(row.ord, cols, row.body), body=row.body)
+    return out
+
+
+# --- the rows that changed --------------------------------------------------------
+#
+# A row is a function of its object's fields, the season, and the code that builds it;
+# a matches row also of ``boards.board_inputs``. So the last-sent record keeps, beside
+# each row's hash, the digest of those inputs as the row was built (``input_digests``),
+# under ``inputs_version``, and a publish builds only the rows whose digest differs
+# from the record's: a row whose inputs are the record's has the record's hash. The
+# digest is over the pickled field values, so equal digests mean equal values (pickle
+# is read back to the values it was made from); values equal but pickled otherwise
+# only build a row again.
+
+
+@lru_cache(maxsize=1)
+def _code_digest() -> str:
+    """Every module of ``src`` and the schema, the Python and the packages that make a
+    row's bytes: a release that changes any of them builds every row again."""
+    root = Path(__file__).resolve().parents[1]
+    h = hashlib.sha256()
+    for path in sorted(root.rglob("*.py")) + [root / "row_store" / "schema.json"]:
+        h.update(str(path.relative_to(root)).encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+    h.update(sys.version.encode("utf-8"))
+    for dist in ("fastapi", "starlette", "pydantic", "pydantic_core", "numpy"):
+        h.update(f"\0{dist}={metadata.version(dist)}".encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
+def inputs_version() -> str:
+    """The version the record's input digests are kept under: the code (read once a
+    process) and the current season, which ``TeamYear.to_dict`` reads."""
+    from src import constants
+
+    return f"{_code_digest()}:{constants.CURR_YEAR}"
+
+
+@lru_cache(maxsize=None)
+def _fields(cls: type) -> Callable[[Any], Any]:
+    names = tuple(a.name for a in attr.fields(cls))
+    return attrgetter(*names)
+
+
+def _digest(*parts: Any) -> str:
+    return hashlib.blake2b(pickle.dumps(parts, protocol=5), digest_size=8).hexdigest()
+
+
+def season_index(objs: objs_type, table: str) -> Dict[str, Model]:
+    """One seasonal table's objects by row key."""
+    return {o.pk(): o for o in _season_objects(objs, table)}
+
+
+def input_digests(
+    year: int, table: str, index: Dict[str, Model], objs: objs_type, order: Optional[Dict[str, Any]]
+) -> Dict[str, str]:
+    """Row key -> the digest of what the row is built from. ``order``: the season's
+    order (``boards.season_order``), for the matches table only."""
+    if table == "matches":
+        if order is None:
+            raise ValueError("the matches table's digests need the season's order")
+        events = objs[2]
+        return {
+            k: _digest(year, _fields(type(m))(m), boards.board_inputs(m, events, order))  # type: ignore[arg-type]
+            for k, m in index.items()
+        }
+    season = None if table == "teams" else year
+    return {k: _digest(season, _fields(type(o))(o)) for k, o in index.items()}
+
+
+def build_some(
+    year: int, table: str, objects: List[Model], objs: objs_type, order: Optional[Dict[str, Any]]
+) -> Dict[str, Row]:
+    """These objects' rows, as ``build_rows`` and ``with_boards`` build them for the
+    whole season; ``teams`` rows when ``table`` is ``teams``. Each row's key is its
+    object's key."""
+    rows = _table_rows(table, objects, None if table == "teams" else year)
+    if table == "matches":
+        if order is None:
+            raise ValueError("the matches table's board columns need the season's order")
+        rows = _boarded(rows, boards.board_columns(year, objs[2], objects, order))  # type: ignore[arg-type]
+    keys = [o.pk() for o in objects]
+    if sorted(keys) != sorted(rows):
+        raise ValueError(f"{table}: rows built under keys other than their objects'")
+    return rows

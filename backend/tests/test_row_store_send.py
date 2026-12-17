@@ -251,6 +251,28 @@ def test_the_last_sent_record_takes_every_acknowledged_row_by_generation_no_stor
     assert record.read_record("replay", "events", 2026) == {}
 
 
+def test_the_record_keeps_input_digests_by_version_beside_the_hashes_they_were_built_with(gcs):
+    held = record.read_held("main", "events", 2026, "v1")
+    assert held.rows == {} and held.inputs.rows == {}
+    record.update_record("main", "events", 2026, 3, {"a": "1" * 16, "b": "2" * 16}, held, {"a": "da", "b": "db"})
+    held = record.read_held("main", "events", 2026, "v1")
+    assert held.rows == {"a": "1" * 16, "b": "2" * 16} and held.inputs.rows == {"a": "da", "b": "db"}
+    # A row sent again without its digest settled loses the digest; a deleted row too;
+    # a row built whose hash the record holds already gains its new one.
+    record.update_record("main", "events", 2026, 4, {"a": "3" * 16, "b": None}, held, {})
+    held = record.read_held("main", "events", 2026, "v1")
+    assert held.rows == {"a": "3" * 16} and held.inputs.rows == {}
+    record.update_record("main", "events", 2026, 5, {}, held, {"a": "da2"})
+    assert record.read_held("main", "events", 2026, "v1").inputs.rows == {"a": "da2"}
+    # Digests kept under another version are none.
+    assert record.read_held("main", "events", 2026, "v2").inputs.rows == {}
+    assert record.read_record("main", "events", 2026) == {"a": "3" * 16}
+    # Nothing to take in: no write.
+    writes = len(gcs.writes)
+    record.update_record("main", "events", 2026, 6, {}, record.read_held("main", "events", 2026, "v1"), {"a": "da2"})
+    assert len(gcs.writes) == writes
+
+
 def test_the_last_sent_record_replaced_with_every_row_by_the_fill(gcs):
     record.update_record("main", "events", 2026, 3, {"a": "1" * 16})
     record.replace_record("main", "events", 2026, 7, {"z": "9" * 16})

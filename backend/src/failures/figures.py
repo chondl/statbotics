@@ -87,6 +87,7 @@ FIGURES: Dict[str, Figure] = {
     "icon_sheets_written": Figure(COUNT, "icon sheets written"),
     "icon_sheets_deleted": Figure(COUNT, "icon sheets no index names, deleted"),
     # The publish step to the row store (src/row_store/send.py, client.py).
+    "row_store_built": Figure(COUNT, "rows built for the row store (those whose inputs changed)"),
     "row_store_upserts": Figure(COUNT, "rows sent to the row store as new or changed"),
     "row_store_deletes": Figure(COUNT, "rows deleted from the row store"),
     "row_store_rows_written": Figure(COUNT, "rows the row store reports written (its rowsWritten)"),
@@ -98,7 +99,7 @@ FIGURES: Dict[str, Figure] = {
 }
 
 _ROW_STORE = (
-    "row_store_upserts", "row_store_deletes", "row_store_rows_written", "row_store_batches",
+    "row_store_built", "row_store_upserts", "row_store_deletes", "row_store_rows_written", "row_store_batches",
     "row_store_retries", "row_store_checked", "row_store_differs", "row_store_send_s",
 )
 

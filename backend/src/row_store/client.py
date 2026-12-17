@@ -85,12 +85,12 @@ class RowStoreClient:
             return None
         return max(0.0, self._deadline - _monotonic())
 
-    def nearly_spent(self, calls_after: int = 1) -> bool:
-        """Less is left than one batch and the ``calls_after`` calls that must follow it
-        (the commit, and the check's calls), each as long as the longest call so far
-        (or nothing at all)."""
+    def nearly_spent(self, calls_after: int = 1, before_s: float = 0.0) -> bool:
+        """Less is left than ``before_s`` (the work before the batch: building its rows),
+        one batch and the ``calls_after`` calls that must follow it (the commit, and the
+        check's calls), each as long as the longest call so far (or nothing at all)."""
         left = self.left()
-        return left is not None and (left <= 0.0 or left <= (1 + calls_after) * self.slowest_s)
+        return left is not None and (left <= 0.0 or left <= before_s + (1 + calls_after) * self.slowest_s)
 
     def pause(self, seconds: float) -> None:
         """A wait inside the budget: cut to what is left."""
