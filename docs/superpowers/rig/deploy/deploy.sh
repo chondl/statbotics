@@ -516,6 +516,19 @@ require_copy_requests() {
   esac
 }
 
+# The routing switch (the server on Cloudflare, phase 3; ship.env's API_ADDRESSES_SERVED_BY):
+# the Worker that answers the API addresses, exactly `statbotics-proxy` or
+# `statbotics-api-worker`. Required, with no default, by every step that uploads the legacy
+# proxy (whose forward it switches) and by `api-routes`.
+require_served_by() {
+  case "${API_ADDRESSES_SERVED_BY:-}" in
+    statbotics-proxy|statbotics-api-worker) printf '%s' "$API_ADDRESSES_SERVED_BY" ;;
+    *) echo "ERROR: \$API_ADDRESSES_SERVED_BY must be statbotics-proxy or statbotics-api-worker (ship.env's)," \
+         "not '${API_ADDRESSES_SERVED_BY:-}'." >&2
+       return 1 ;;
+  esac
+}
+
 # proxy_script FILE NAME=VALUE… — the proxy script FILE (proxy/primary.js or
 # proxy/legacy.js) with each placeholder `__NAME__` replaced by its VALUE; fails when
 # one is left unfilled.
@@ -604,6 +617,7 @@ step_proxy() {
 step_upload_proxies() {
   local pp_token pp_account legacy_token legacy_account host
   require_copy_requests >/dev/null
+  require_served_by >/dev/null
   pp_token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
   pp_account="$(require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)"
   legacy_token="$(require_env CLOUDFLARE_API_TOKEN)"
@@ -624,6 +638,49 @@ step_upload_proxies() {
     return 1
   fi
   echo "upload-proxies: the primary account's proxy uploaded and its log export set"
+}
+
+# The ship's step `api-routes` (the server on Cloudflare, phase 3; interfaces 16.2), after the
+# roll: the primary zone's Worker route `$API_DOMAIN/*` names the routing switch
+# API_ADDRESSES_SERVED_BY. It reads the zone's routes, finds that one (none is a failure
+# naming it) and writes `{"pattern", "script"}` to it only when it names another Worker; one
+# write, so no request finds no Worker. Prints `api-routes: <pattern> names <script>
+# (changed|unchanged)`. The proxy script is uploaded at every ship, so the switch set back
+# restores it by one ship.
+step_api_routes() {
+  local served token zone found pattern route id current
+  served="$(require_served_by)"
+  token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
+  zone="$(cf_zone "$token" "$CF_ZONE_NAME")"
+  found="$(cf_call "$token" GET "/zones/$zone/workers/routes")"
+  pattern="$API_DOMAIN/*"
+  route="$(python3 -c 'import json, sys
+hits = [r for r in json.loads(sys.argv[1]) or [] if r.get("pattern") == sys.argv[2]]
+if not hits:
+    sys.exit("ERROR: no Worker route %s in the zone" % sys.argv[2])
+if len(hits) > 1:
+    sys.exit("ERROR: %d Worker routes %s in the zone, expected one" % (len(hits), sys.argv[2]))
+print(hits[0]["id"], hits[0].get("script") or "-")' "$found" "$pattern")"
+  read -r id current <<< "$route"
+  if [ "$current" = "$served" ]; then
+    echo "api-routes: $pattern names $served (unchanged)"
+    return 0
+  fi
+  cf_call "$token" PUT "/zones/$zone/workers/routes/$id" "{\"pattern\":\"$pattern\",\"script\":\"$served\"}" >/dev/null
+  echo "api-routes: $pattern names $served (changed)"
+}
+
+# The route-test address (interfaces 16.1), made once by hand before `make route-flip-check`:
+# its proxied placeholder record and its Worker route naming the proxy, each created only when
+# absent, as `dns-pp` makes the API address's.
+ROUTE_TEST_DOMAIN="${ROUTE_TEST_DOMAIN:-api-route-test-statbotics.popcornpenguins.com}"
+step_route_test_address() {
+  local token zone
+  token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
+  zone="$(cf_zone "$token" "$CF_ZONE_NAME")"
+  cf_ensure_record "$token" "$zone" "$ROUTE_TEST_DOMAIN"
+  cf_ensure_route "$token" "$zone" "$ROUTE_TEST_DOMAIN" "$WORKER_NAME"
+  echo "route-test-address: $ROUTE_TEST_DOMAIN/* routed to $WORKER_NAME"
 }
 
 # retire_blob_address TOKEN ACCOUNT ZONE_NAME BLOB_DOMAIN — delete the blob
@@ -669,6 +726,8 @@ step_blobs_retire() {
 # statbotics-proxy Worker script in acct #1. Nothing else in the zone is touched.
 step_dns_legacy() {
   local token account zone api_host name
+  require_copy_requests >/dev/null
+  require_served_by >/dev/null
   token="$(require_env CLOUDFLARE_API_TOKEN)"
   account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
   zone="$(cf_zone "$token" "$LEGACY_CF_ZONE_NAME")"
@@ -685,16 +744,20 @@ step_dns_legacy() {
 }
 
 # put_legacy_proxy_script TOKEN ACCOUNT API_HOST — upload the legacy account's
-# `statbotics-proxy` (proxy/legacy.js): the site's legacy address redirected, the
-# legacy API address proxied to the run.app origin and, with COPY_REQUESTS 1, copied
-# to the API Worker; then its log export (proxy_logs.py --account legacy).
+# `statbotics-proxy` (proxy/legacy.js): the site's legacy address redirected, and the
+# legacy API address, by the routing switch API_ADDRESSES_SERVED_BY, either proxied to the
+# run.app origin and, with COPY_REQUESTS 1, copied to the API Worker (`statbotics-proxy`), or
+# forwarded to the primary API address API_DOMAIN (`statbotics-api-worker`); then its log
+# export (proxy_logs.py --account legacy).
 put_legacy_proxy_script() {
-  local token="$1" account="$2" api_host="$3" copy script
+  local token="$1" account="$2" api_host="$3" copy served script
   copy="$(require_copy_requests)"
+  served="$(require_served_by)"
   script="$(proxy_script "$PROXY_DIR/legacy.js" "LEGACY_FRONTEND_DOMAIN=$LEGACY_FRONTEND_DOMAIN" \
     "FRONTEND_DOMAIN=$FRONTEND_DOMAIN" "REDIRECT_STATUS=$REDIRECT_STATUS" \
     "LEGACY_API_DOMAIN=$LEGACY_API_DOMAIN" "API_HOST=$api_host" \
-    "COPY_REQUESTS=$copy" "TEST_ADDRESS=$TEST_ADDRESS")"
+    "COPY_REQUESTS=$copy" "TEST_ADDRESS=$TEST_ADDRESS" \
+    "SERVED_BY=$served" "API_DOMAIN=$API_DOMAIN")"
   put_worker_script "$token" "$account" "$script" || return 1
   # Its log export set again with the legacy account's own variables, so a failing copy
   # there reaches Sentry too.
@@ -705,6 +768,8 @@ put_legacy_proxy_script() {
 # touched).
 step_proxy_legacy() {
   local token account
+  require_copy_requests >/dev/null
+  require_served_by >/dev/null
   token="$(require_env CLOUDFLARE_API_TOKEN)"
   account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
   put_legacy_proxy_script "$token" "$account" "$(api_host)"
@@ -726,6 +791,8 @@ case "${1:-all}" in
   row-store-secret) step_row_store_secret ;;
   copy-secret) step_copy_secret ;;
   upload-proxies) step_upload_proxies ;;
+  api-routes) step_api_routes ;;
+  route-test-address) step_route_test_address ;;
   all)
     step_apis; step_bucket; step_secrets; step_images
     step_backend; step_seed; step_scheduler; step_dns_pp; step_dns_legacy ;;
