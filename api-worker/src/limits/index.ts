@@ -40,7 +40,7 @@ export const realClock: Clock = {
   },
 };
 
-/** The bindings and settings the limits read (Env gains them at the phase 2 join). */
+/** The bindings and settings the limits read (part of Env since the phase 2 join). */
 export interface LimitsEnv {
   CLIENT_QUEUE: DurableObjectNamespace<ClientQueue>;
   LIMITS_ACT: string;
@@ -480,7 +480,7 @@ export class ClientQueue extends DurableObject {
 
   constructor(ctx: DurableObjectState, env: unknown) {
     super(ctx, env as never);
-    this.kept = new KeptLimits(ctx, realClock, writeLine);
+    this.kept = new KeptLimits(ctx, realClock, (line) => writeLine(line, ctx));
     void ctx.blockConcurrencyWhile(() => this.kept.ready);
   }
 

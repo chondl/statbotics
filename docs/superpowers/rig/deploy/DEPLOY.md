@@ -611,8 +611,8 @@ the row store (§6); every client is still answered by the server.
 refresh), the pipeline sends the season's rows whose hash changed since its last-sent
 record to the row store, in batches of `ROW_STORE_BATCH_ROWS` (500) rows with a pause of
 `ROW_STORE_PAUSE_S` (0.05 s) between them, commits, and checks the row store against the
-pipeline tables. `ROW_STORE_SEND` in [ship.env](ship.env) switches it: `0` until the
-fill, then `1`; every roll sets it, so `ROW_STORE_SEND=0` and one ship switch the step off.
+pipeline tables. `ROW_STORE_SEND` in [ship.env](ship.env) switches it: `1` since the
+fill; every roll sets it, so `ROW_STORE_SEND=0` and one ship switch the step off.
 The send holds the server's process for at most `ROW_STORE_SEND_BUDGET_S` (15 s) a
 publish and never makes a run happen again: a refusal, or a row store that does not
 answer, records the failure `row-store-failed`. What a publish planned and did not
@@ -663,8 +663,13 @@ its gap.
 (`backend/tests/data/api_fixture/requests_real.txt` and `requests_edge.txt`; `REQUESTS=`
 with absolute paths for others) to the server's own `run.app` address and to the test
 address, one request at a time, and ends `compare-live: N requests, E equal, T equal under
-ties, D differ`, failing when `D` is not 0. `HEADERS=1` also prints the response headers
-that differ for the first request of each route family.
+ties, D differ`, failing when `D` is not 0. It judges rows of equal sort value by the
+values the test address's `GET /_compare/sort-values` gives (read only, at most 100 rows a
+request; the server's answers do not show every sort value), and for a page of a list
+whose order the server leaves to its plan (`/v3/matches` with a district, `/v3/team_events`
+with `norcal` or `socal`, no `metric`) it reads both whole lists page by page and judges the
+page by them. `HEADERS=1` also prints the response headers that differ for the first
+request of each route family.
 
 **The edge check.** `make edge-copy-check` writes `test/edge-copy-check.bin` in the site
 bucket with `cache-control: public, s-maxage=86400, max-age=60`, reads it at the data
@@ -689,7 +694,11 @@ every request from the server exactly as before. When `COPY_REQUESTS` is `1`, ea
 outside `/v3/data/` and other than `/v3/site/update_curr_year` (the pipeline's own calls) is
 then copied in the background to the test address, with the copy token, the client's
 address and user agent, the address asked, and the server's status, SHA-256 and time. The
-copy cannot delay or change the client's answer; a copy that fails is an exception of the
+proxy hashes the answer chunk by chunk on its way to the client and reads the server no
+faster than the client reads, so it never holds an answer whole; the copy is sent once the
+client has read the whole answer, and a client that stops reading before the end leaves no
+copy and an exception naming why. With `COPY_REQUESTS=0` a proxy returns the server's answer
+object itself, as before the copy existed. The copy cannot delay or change the client's answer; a copy that fails is an exception of the
 proxy, which reaches Sentry for the primary account's proxy. The API Worker answers the copy
 as any request and compares its answer with the server's: a different SHA-256 is fetched
 again from the server's own address (`SERVER_ORIGIN`) and judged equal under ties or written
@@ -720,7 +729,12 @@ requests in flight a `ClientQueue` object: at most 4 requests in flight, a queue
 30 s, and 600 requests a minute at one location. With `LIMITS_ACT=0` (ship.env, passed as
 `--var` by every ship) they only log: one `client-limits` line per client and five minutes,
 with its requests, its most in flight, its most in a minute, and how many would have waited
-or been refused, and no address. `make limits-table [HOURS=24]` prints the clients by how
+or been refused, and no address. With `LIMITS_ACT=0` a request enters its client's queue
+beside its answer, never before it, so no answer waits on the queue. A failure inside the
+limits or the copy comparison leaves the answer as it would be without them: it is one
+Sentry error per cause a day ("The limits failed, the answer unchanged", "The copy
+comparison failed, the answer unchanged") and `observe_failed` on the API Worker's summary
+lines (`make api-latency`). `make limits-table [HOURS=24]` prints the clients by how
 near each came to a limit. The limits act (`LIMITS_ACT=1`) only once the owner has read that
 table on real traffic, in phase 3.
 

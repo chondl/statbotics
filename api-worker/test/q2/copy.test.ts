@@ -262,6 +262,12 @@ describe("the copy comparison", () => {
     await expect(got).rejects.toThrow("x-statbotics-server-sha256");
   });
 
+  it("the server's SHA-256 is read as the proxy writes it, 64 lowercase hex characters, and nothing else", async () => {
+    const upper = (await sha256("[1]")).toUpperCase();
+    const got = copy({ path: "/v3/teams", serverBody: "[1]", headers: { "x-statbotics-server-sha256": upper } }, "[1]");
+    await expect(got).rejects.toThrow("x-statbotics-server-sha256");
+  });
+
   it("with SERVER_ORIGIN unset a copy fails, naming the setting", async () => {
     const got = copy({ path: "/v3/teams", serverBody: "[1]" }, "[1]", { env: copyEnv({ SERVER_ORIGIN: "" }) });
     await expect(got).rejects.toThrow("SERVER_ORIGIN");

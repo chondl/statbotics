@@ -18,6 +18,9 @@ export default defineConfig({
           PUBLISH_PROBE: "0",
           IDLE_PROBE: "0",
           ROW_STORE_TOKEN: TEST_TOKEN,
+          LIMITS_ACT: "0",
+          SERVER_ORIGIN: "https://server.statbotics.invalid",
+          COPY_TOKEN: "copy-token-for-tests",
         },
         outboundService: () => {
           throw new Error("outbound fetch refused in the API Worker's tests");

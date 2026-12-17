@@ -1,5 +1,6 @@
 // Shapes shared by the API Worker's modules (interfaces, sections 5, 7 and 8). Written
 // at step 0; a change is an interface deviation, made by the coordinator.
+import type { ClientQueue } from "./limits";
 import type { RowStore } from "./row_store";
 
 export interface Env {
@@ -9,6 +10,14 @@ export interface Env {
   PUBLISH_PROBE: string;
   IDLE_PROBE: string;
   ROW_STORE_TOKEN?: string;
+  // Phase 2 (interfaces 8.4, 10): one queue object per client; the limits' switch, "0"
+  // logging without acting and "1" acting; the server's own run.app address, which the copy
+  // comparison asks again; the copy token, a secret set by `make copy-token`, absent until
+  // then (a copy is then refused 401).
+  CLIENT_QUEUE: DurableObjectNamespace<ClientQueue>;
+  LIMITS_ACT: string;
+  SERVER_ORIGIN: string;
+  COPY_TOKEN?: string;
 }
 
 export type StoreName = "main" | "replay";

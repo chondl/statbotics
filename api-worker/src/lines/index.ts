@@ -26,7 +26,13 @@ export type RequestFacts = {
   cached: boolean;
   colo: string;
   timing: StoreTiming | null;
+  // What the limits' queue added to the request, in milliseconds; null when the request
+  // did not wait on it (logging without acting, or a path the limits do not cover).
+  queueMs: number | null;
 };
+
+// The two observers of phase 2 whose failure leaves the answer unchanged (index.ts).
+export type Observer = "copy" | "limits";
 
 export type PublishProbeFacts = {
   store: string;
@@ -112,6 +118,7 @@ let colo = "";
 let interval: number | null = null;
 let hists = new Map<string, Histogram>();
 let dropped = 0;
+let observeFailures = 0;
 let errorDay = -1;
 let errorsSent = new Set<string>();
 
@@ -128,13 +135,16 @@ function isolateId(): string {
   return isolate;
 }
 
-// Replaces the row store's token wherever it appears in what is sent.
+// Replaces the row store's token and the copy token wherever they appear in what is sent.
 function scrub<T>(x: T): T {
-  const token = env.ROW_STORE_TOKEN;
-  if (!token) return x;
-  const text = JSON.stringify(x);
-  if (!text.includes(token)) return x;
-  return JSON.parse(text.split(token).join("[Filtered]")) as T;
+  let text = JSON.stringify(x);
+  let changed = false;
+  for (const token of [env.ROW_STORE_TOKEN, env.COPY_TOKEN]) {
+    if (!token || !text.includes(token)) continue;
+    text = text.split(token).join("[Filtered]");
+    changed = true;
+  }
+  return changed ? (JSON.parse(text) as T) : x;
 }
 
 // The log and error items of a serialized envelope: what a refused send loses.
@@ -311,6 +321,7 @@ function closeInterval(): void {
         colo,
         cache_hits: h.cacheHits,
         lines_dropped: dropped,
+        observe_failed: observeFailures,
       };
       BUCKETS.forEach((b, i) => (attrs[b] = h.counts[i]));
       if (h.store.some((c) => c > 0)) {
@@ -357,6 +368,7 @@ export function request(e: RequestFacts): void {
         ...timingAttrs(e.timing),
       };
       if (e.storeMs !== null) attrs.store_ms = e.storeMs;
+      if (e.queueMs !== null) attrs.queue_ms = e.queueMs;
       const store = e.storeMs === null ? "" : `, the row store ${Math.round(e.storeMs)} ms`;
       log(`Slow API answer: ${attrs.path} took ${secs(seconds)} (API Worker, ${e.status}${store})`, attrs);
     }
@@ -426,36 +438,83 @@ function raisedIn(err: Error): string {
  */
 export function error(err: unknown, facts: { path: string; family: string }): void {
   safely("error", () => {
-    const e = err instanceof Error ? err : new Error(String(err));
-    const fn = raisedIn(e);
-    const now = conf().now();
-    const day = Math.floor(now / DAY_MS);
-    if (day !== errorDay) {
-      errorDay = day;
-      errorsSent = new Set();
-    }
-    const key = `${facts.family}\n${e.name}\n${fn}`;
-    if (errorsSent.has(key)) return;
-    const c = sentry();
-    if (c === null) return;
-    errorsSent.add(key);
-    const scope = new Sentry.Scope();
-    scope.setClient(c);
-    scope.setTags({ part: PART, family: facts.family, subject: facts.family });
-    scope.setFingerprint(["api-worker-request", facts.family, e.name, fn]);
-    const url = facts.path;
-    const family = facts.family;
-    scope.addEventProcessor((event) => {
-      event.request = { url };
-      const values = event.exception?.values;
-      if (values !== undefined && values.length > 0) {
-        const last = values[values.length - 1];
-        last.value = `API request failed: ${family} (API Worker) — ${last.value}`;
-      }
-      return event;
+    captureOnce(err, facts.path, {
+      fingerprint: "api-worker-request",
+      subject: facts.family,
+      tags: { family: facts.family },
+      title: `API request failed: ${facts.family} (API Worker)`,
     });
-    c.captureException(e, undefined, scope);
   });
+}
+
+const OBSERVER_TITLES: Record<Observer, string> = {
+  copy: "The copy comparison failed, the answer unchanged (API Worker)",
+  limits: "The limits failed, the answer unchanged (API Worker)",
+};
+
+/**
+ * A failure inside one of phase 2's observers (the copy comparison, the limits), whose
+ * request was answered as if the observer were not there (index.ts, `observed`): counted
+ * as `observe_failed` on every later summary line of the isolate, and one Sentry error per
+ * observer and cause a UTC day per isolate, with the path and its query and never a header.
+ */
+export function observeFailed(err: unknown, facts: { path: string; what: Observer }): void {
+  safely("observe-failed", () => {
+    observeFailures += 1;
+    captureOnce(err, facts.path, {
+      fingerprint: "api-worker-observer",
+      subject: facts.what,
+      tags: { observer: facts.what },
+      title: OBSERVER_TITLES[facts.what],
+    });
+  });
+}
+
+// One Sentry error per fingerprint kind, subject and cause (error type and the function
+// that raised it) a UTC day per isolate.
+function captureOnce(
+  err: unknown,
+  url: string,
+  how: { fingerprint: string; subject: string; tags: Record<string, string>; title: string },
+): void {
+  const e = err instanceof Error ? err : new Error(String(err));
+  const fn = raisedIn(e);
+  const now = conf().now();
+  const day = Math.floor(now / DAY_MS);
+  if (day !== errorDay) {
+    errorDay = day;
+    errorsSent = new Set();
+  }
+  const key = `${how.fingerprint}\n${how.subject}\n${e.name}\n${fn}`;
+  if (errorsSent.has(key)) return;
+  const c = sentry();
+  if (c === null) return;
+  errorsSent.add(key);
+  const scope = new Sentry.Scope();
+  scope.setClient(c);
+  scope.setTags({ part: PART, subject: how.subject, ...how.tags });
+  scope.setFingerprint([how.fingerprint, how.subject, e.name, fn]);
+  const title = how.title;
+  scope.addEventProcessor((event) => {
+    event.request = { url };
+    const values = event.exception?.values;
+    if (values !== undefined && values.length > 0) {
+      const last = values[values.length - 1];
+      last.value = `${title} — ${last.value}`;
+    }
+    return event;
+  });
+  c.captureException(e, undefined, scope);
+}
+
+/** A line of the copy comparison (interfaces 8.5): `copy-summary` and `copy-difference`. */
+export function copyLine(message: string, attributes: Record<string, string | number | boolean>): void {
+  safely("copy", () => log(message, attributes));
+}
+
+/** The `client-limits` line of one client's interval (interfaces 8.4), written by its queue. */
+export function clientLimits(message: string, attributes: Record<string, string | number | boolean>): void {
+  safely("client-limits", () => log(message, attributes));
 }
 
 /** One `sentry-test` log line and one test error (the route of interfaces 7.1). */
@@ -477,7 +536,7 @@ export function sentryTest(): void {
  * Sends what is due, in `waitUntil`: the lines of an interval that has ended, and every
  * line and error the SDK holds. Called at the end of every request and scheduled run.
  */
-export function flush(ctx: ExecutionContext): void {
+export function flush(ctx: Pick<ExecutionContext, "waitUntil">): void {
   safely("flush", () => {
     due(conf().now());
     const c = sentry();
@@ -495,6 +554,7 @@ export function _setForTests(s: Settings): void {
   interval = null;
   hists = new Map();
   dropped = 0;
+  observeFailures = 0;
   errorDay = -1;
   errorsSent = new Set();
 }

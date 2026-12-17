@@ -432,6 +432,7 @@ each match day of the season.
 | `/v3/site/upcoming_matches`, `/v3/site/noteworthy_matches/{year}` | from `main`, W2's answers | 1 |
 | `/_row-store/{store}/…` | section 5 | 1 |
 | `POST /_row-store/main/sentry-test` (with the token) | writes one `sentry-test` log line and one test error through `lines.sentryTest()`, answers `200 {"sent": true}` | 1 |
+| `GET /_compare/sort-values?path=<list route>&metric=<column>&key=<row key>…` | the live comparison's read (`src/sort_values.ts`): `200 {"values": {key: value}}`, each key's value of the metric as the row store sorts the list by it, a key the table does not hold left out; at most 100 keys, one primary-key read of `main`, never cached; 404 for a path that is no list route, 400 for no metric, a metric that is no column, no key or more than 100, 405 for another method | 1 |
 | `/`, `/info`, `/docs`, `/openapi.json`, `/v3/data/failures` | section 13 | 3 |
 | `/v3/data/*`, `/v3/site/update_curr_year`, anything else | `404 {"detail":"Not Found"}` | 1 |
 
@@ -578,9 +579,11 @@ W3 owns all six; W1 calls `error` for every 5xx and `sentryTest` from its route.
   `count_429`, `p50_s`, `p90_s`, `p99_s`, `max_s` and the bucket counts of
   `api_lines.BUCKETS`; `state` is `"none"`; instead of the instance's attributes,
   `isolate` (a random id per isolate), `colo` (`request.cf.colo`), `cache_hits`,
-  `store_ms_p99`. Families as `api_lines.family`.
+  `store_ms_p99`, `lines_dropped` and (phase 2) `observe_failed`. Families as
+  `api_lines.family`.
 - `event: "slow"` for a request of 1 s or more: `family`, `path` (cut to the server's
-  `PATH_BYTES`), `status`, `duration_s`, `store_ms`, `cached`, `colo`, the store timing.
+  `PATH_BYTES`), `status`, `duration_s`, `store_ms`, `cached`, `colo`, the store timing,
+  and (phase 2) `queue_ms` when the limits' queue held the request.
 - `make api-latency` merges the server's and the Worker's lines and prints them side by
   side by `part` (`server`, `api-worker`). Its stalls and gaps are read from the server's
   lines only (`part: server`): a gap is an interval with no summary line from the server,
@@ -615,7 +618,7 @@ came from), `copies`, `equal`, `equal_under_ties`, `differ`, `server_changed` (t
 server's answer fetched again differed from the first), `copy_failed`. `event:
 "copy-difference"` for each difference, at most `COPY_LINES_PER_DAY` (1,000) a UTC day
 per isolate: `address`, `path` (cut), `server_status`, `worker_status`, `pointer` (the
-first differing JSON pointer), `server_value`, `worker_value` (each cut to 200 bytes),
+first differing JSON pointer), `family` (the route family), `server_value`, `worker_value` (each cut to 200 bytes),
 `in_force`. `make copy-differences [HOURS=24]` prints them grouped by route family and
 pointer.
 
@@ -672,14 +675,17 @@ when each answer is equal under ties to the recorded one.
 both, one at a time; a difference is asked again once of both (a publish between the two
 asks is not a difference when the second asks agree); prints one line per difference and
 `compare-live: N requests, E equal, T equal under ties, D differ`, exit 1 when `D > 0`.
-With `--headers` it also prints, for the first request of each route family, every
+It judges a tie by the sort values it reads from `--b`'s `GET /_compare/sort-values`
+(section 7.1), and for a page of a list whose order is undefined (rule (b) below) it reads
+both whole lists, page by page, and passes them as `whole`. With `--headers` it also prints, for the first request of each route family, every
 response header that differs between the two, other than those section 7.1 adds on
 purpose.
 
 ### 9.4 Equal under ties (`api-worker/src/compare/index.ts`)
 
 ```ts
-export function equalUnderTies(req: URL, a: Answer, b: Answer, sortValueOf?: (key: string) => unknown): Verdict;
+export function equalUnderTies(req: URL, a: Answer, b: Answer, sortValueOf?: (key: string) => unknown,
+                               whole?: { a: unknown[]; b: unknown[] }): Verdict;
 type Answer = { status: number; contentType: string; body: string };
 type Verdict = { kind: "equal" | "ties" | "differ"; pointer?: string; a?: string; b?: string };
 ```
@@ -692,8 +698,12 @@ values holds rows that are equal as JSON objects once the run is taken as a mult
 their metric value is the run's value, read through `sortValueOf`); or (b) the request has
 no `metric` and is `/v3/matches` with any `district`, or `/v3/team_events` with `district`
 `norcal` or `socal` (the server's order there depends on DuckDB's plan for its subquery),
-and the lists are equal as multisets. Anything else differs, with the first differing JSON
-pointer.
+and the lists are equal as multisets; or (c) as (b) but a page (`limit` or `offset` given)
+whose rows differ, with `whole` given and both pages of one length: every row of both pages
+and of `whole.a` is a row of `whole.b` (the side whose order is defined, the API Worker's)
+and the whole lists have one length (the server's pages of such a list can overlap and drop
+rows, so of `whole.a` only its length and its rows' membership are judged). Anything else
+differs, with the first differing JSON pointer.
 
 ## 10. Phase 2: the copy
 
@@ -701,12 +711,15 @@ pointer.
   fills in `MAP`, the legacy redirect and `COPY_REQUESTS` as constants of the script text,
   as it fills `MAP` as built): for a `GET` whose path is not under
   `/v3/data/` and is not `/v3/site/update_curr_year`, and when `COPY_REQUESTS` is `1`, the
-  proxy returns the server's answer unchanged and, in `event.waitUntil`, reads a clone of
-  it, computes its SHA-256 and sends `GET https://api-test-statbotics.popcornpenguins.com`
+  proxy returns the server's answer unchanged, passing it to the client chunk by chunk and
+  hashing each chunk on its way (it reads the server no faster than the client reads, so it
+  never holds an answer whole), and, in `event.waitUntil` once the client has read the whole
+  answer, sends `GET https://api-test-statbotics.popcornpenguins.com`
   + the same path and query with headers `x-statbotics-copy-token: <COPY_TOKEN>`,
   `x-statbotics-client-ip` (`CF-Connecting-IP`), `x-statbotics-client-ua` (the request's
   `user-agent`), `x-statbotics-address` (the host asked), `x-statbotics-server-status`,
-  `x-statbotics-server-sha256`, `x-statbotics-server-ms`. Nothing in the copy can change
+  `x-statbotics-server-sha256` (64 lowercase hex characters), `x-statbotics-server-ms` (a
+  whole number of milliseconds, from the proxy's call to the server's headers). Nothing in the copy can change
   or delay the client's answer; a copy that fails is an exception of the proxy's
   `waitUntil`, which reaches Sentry for the primary account's proxy. The copy is built
   afresh: no `x-statbotics-*` header the client sent is passed into it.
@@ -948,3 +961,71 @@ the sections above now agree with each line.
   [--headers]`.
 - **The suite's time bound** (12): `vitest.config.ts` sets `testTimeout` to 120 s, a bound
   for a hung test only, so no test passes or fails by its time on a loaded machine.
+
+## Settled at the phase 2 join
+
+Where a unit's report found this page unworkable or silent, or left wiring to the join,
+Thu 2026-12-17. The code and the sections above now agree with each line.
+
+- **The copy's headers** (10): `x-statbotics-server-sha256` is 64 lowercase hex characters,
+  written so by both proxies and read only so by the API Worker (another form fails the
+  copy's comparison, naming the header); `x-statbotics-server-ms` is a whole number of
+  milliseconds from the proxy's call to the server's headers. The API Worker reads it on no
+  line yet.
+- **The proxy's hash** (10): the proxy does not read a clone of the answer. It passes the
+  server's answer to the client chunk by chunk, hashing each chunk on its way, and reads the
+  server no faster than the client reads (`hashedOnTheWay` in both scripts), so a proxy
+  holds no answer whole, whatever its size, its client's speed or the number of bulk pages
+  at once (`proxy.test.ts`: "33 bulk pages copied at once …", "a copied answer reaches the
+  client chunk by chunk …"). The copy is sent once the client has read the whole answer; a
+  client that stops reading first leaves no copy and an exception of `waitUntil` naming why.
+  With `COPY_REQUESTS` 0 the proxy returns the server's answer object itself.
+- **`Env`** (1, 7.4): gains `CLIENT_QUEUE`, `LIMITS_ACT`, `SERVER_ORIGIN` and the secret
+  `COPY_TOKEN` (absent until `make copy-token`: a copy is then refused 401). `copy/`'s
+  `CopyEnv` and `limits/`'s `LimitsEnv` are parts of it. `index.ts` exports `ClientQueue`.
+- **The request path** (7.1, 8.4, 10): a path under `/_row-store/` passes neither observer.
+  Every other request passes the limits, then the copy comparison
+  (`copy.answerWithCopy`), then its route. With `LIMITS_ACT` 0 the request is admitted to its
+  client's queue beside its answer, never before it, and leaves once the answer is made, so
+  no answer waits on the queue; with 1 it waits its turn or is answered 429. A route's own
+  failure is the server's 500 and `lines.error`, inside the comparison's `answer`.
+- **The observers' boundary** (8; the design's
+  [phase 2](../specs/2026-12-16-server-on-cloudflare-design.md#phase-2-real-requests-compared):
+  "a fault in it must not reach the client's answer"): one function, `observed` in
+  `index.ts`, `kept` on the allowed-fallbacks list. A failure inside the limits or the copy
+  comparison (before the answer, or in its `waitUntil`) leaves the answer as it would be
+  without them and calls `lines.observeFailed(err, {path, what})`, `what` being `copy` or
+  `limits`: one Sentry error per observer and cause a UTC day per isolate (fingerprint
+  `["api-worker-observer", what, type, function]`, title "The copy comparison failed, the
+  answer unchanged" or "The limits failed, the answer unchanged") and `observe_failed`, the
+  isolate's count, on every later `summary` line. The comparison's own `copy_failed` count
+  stays as section 8.5 says. Tested in `test/join/observers.test.ts`.
+- **The lines module** (8): gains `copyLine(message, attributes)` (Q2's sink, with
+  `flush`), `clientLimits(message, attributes)` (written by a `ClientQueue` through
+  `limits/sink.ts`, then flushed in the object's own `waitUntil`) and `observeFailed`;
+  `flush` takes anything with `waitUntil`. `RequestFacts` gains `queueMs`, what the queue
+  held the request (null when it did not wait on it), written as `queue_ms` on the `slow`
+  line. Every line has the copy token filtered out, as the row store's token.
+- **`copy-difference`** (8.5): carries `family` too, by which `make copy-differences`
+  groups.
+- **The readers' command lines** (11): `sentry_setup.py limits-table --hours N` and
+  `copy-differences --hours N`, each `HOURS` defaulting to 24 in the `Makefile`.
+- **The sort values** (7.1, 9.3, 9.4): the read `GET /_compare/sort-values`, the `whole`
+  argument and rule (c), from the live differences
+  ([the live differences document](2026-12-17-server-on-cloudflare-live-differences.md)).
+  The read is public at the test address: one statement of at most 100 primary-key lookups
+  in `main`, the metric checked against the table's columns and the keys bound as
+  parameters, never cached, and it passes the limits as any request. It gives a row's sort
+  column, which a list's order already reveals and some answers do not show (a year's
+  `foul_mean` before 2016, a match's `red_foul`), all of it the public data the API is built
+  from; it names nothing of a request, a setting or a secret.
+- **The legacy proxy's upload** (11): `deploy.sh upload-proxies` uploads the legacy
+  account's script (`put_legacy_proxy_script`, from `proxy/legacy.js`) with
+  `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`, then the primary's with the
+  `POPCORNPENGUINS_CLOUDFLARE_*` pair and its log export; `deploy.sh proxy-legacy` uploads the
+  legacy script alone. Every step that uploads a proxy requires `COPY_REQUESTS` to be `0` or
+  `1`.
+- **ship.env for the first ship of phase 2** (the plan's phase 2, coordinator step 1):
+  `ROW_STORE_SEND=1` (phase 1's sending goes live with it), `COPY_REQUESTS=0`, `LIMITS_ACT=0`.
+  The copying is switched on by a later ship that changes only `COPY_REQUESTS`, after phase
+  1 is verified in production and the copy token is seen to survive the proxies' upload.

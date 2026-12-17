@@ -195,6 +195,18 @@ class Run(unittest.TestCase):
         self.assertEqual(lines[-1], "key [removed] and token [removed]")
         self.assertNotIn("tba-secret-xyz", json.dumps(model.envelopes))
 
+    def test_the_legacy_account_s_token_is_removed_too(self):
+        # Every ship holds the legacy account's token since phase 2 (its proxy's upload).
+        model = fakes.SentryModel()
+        script = "import sys\nprint('legacy legacy-secret-123 at [removed]')\nsys.exit(2)\n"
+        env = {"CLOUDFLARE_API_TOKEN": "legacy-secret-123"}
+        log = "/x/ship-logs/20261216T030000Z-aaaaaaaaaaaa.log"
+        with mock.patch.dict(os.environ, env):
+            rc, _ = quiet(sr.main, ["run", "--dsn", DSN, "--release", COMMIT, "--step", "upload-proxies", "--log", log,
+                                    "--", sys.executable, "-c", script], opener=fakes.opener(model))
+        self.assertEqual(rc, 2)
+        self.assertEqual(model.events()[0]["extra"]["lines"].splitlines()[-1], "legacy [removed] at [removed]")
+
     def test_a_passing_command_sends_nothing(self):
         model = fakes.SentryModel()
         rc, out = quiet(sr.main, ["run", "--dsn", DSN, "--release", COMMIT, "--step", "s", "--log", "l.log", "--",

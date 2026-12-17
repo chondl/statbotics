@@ -21,7 +21,6 @@ import {
   type LimitsEnv,
   type QueueState,
 } from "../../src/limits";
-import { writeLine } from "../../src/limits/sink";
 import { FakeClock } from "./clock";
 
 const COPY = "copy-token-for-tests";
@@ -296,10 +295,6 @@ describe("the setting and the queue's object", () => {
     const w = world("0");
     (w.env as { LIMITS_ACT: string }).LIMITS_ACT = "yes";
     await expect(admitted(w, own())).rejects.toThrow(/LIMITS_ACT/);
-  });
-
-  it("a `client-limits` line written before the lines module has its call is an error, never lost unseen", () => {
-    expect(() => writeLine({ message: "m", attributes: { event: "client-limits" } })).toThrow(/client-limits/);
   });
 
   it("the interval's figures survive the queue's object being started again, and its alarm writes the line", async () => {

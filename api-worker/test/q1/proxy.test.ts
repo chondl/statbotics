@@ -138,6 +138,36 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+// A server answer of `chunks` chunks of `size` bytes, made only as its reader pulls them
+// (no chunk is made ahead), counting how many the proxy has taken.
+function paged(chunks: number, size: number, seed = 0) {
+  let made = 0;
+  const chunkOf = (i: number) => new Uint8Array(size).fill((seed * 31 + i) % 251);
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (made === chunks) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(chunkOf(made));
+        made += 1;
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  return {
+    response: new Response(body, { status: 200, headers: { "content-type": "application/json" } }),
+    sent: () => made,
+    async sha256(): Promise<string> {
+      const all = new Uint8Array(chunks * size);
+      for (let i = 0; i < chunks; i++) all.set(chunkOf(i), i * size);
+      const digest = await crypto.subtle.digest("SHA-256", all);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    },
+  };
+}
+
 function headersOf(call: Call): Headers {
   const init = call.init;
   if (init instanceof Request) return init.headers;
@@ -196,7 +226,9 @@ for (const name of ["primary", "legacy"] as const) {
           throw new Error("API Worker unreachable");
         },
       });
-      const { background } = await proxy.ask(`${base}/v3/event/2026casj`, { headers: CLIENT });
+      const { answer, background } = await proxy.ask(`${base}/v3/event/2026casj`, { headers: CLIENT });
+      // The copy is sent once the client has read the whole answer.
+      expect(await answer.text()).toBe(BODY);
       await expect(background[0]).rejects.toThrow("API Worker unreachable");
     });
 
@@ -271,6 +303,7 @@ for (const name of ["primary", "legacy"] as const) {
     it("a client with no user agent is copied with an empty one, and one with no address fails the copy", async () => {
       const proxy = load(name, { copy: "1", server: serverAnswer(), worker: async () => new Response("[]") });
       const first = await proxy.ask(`${base}/v3/teams`, { headers: { "cf-connecting-ip": "203.0.113.8" } });
+      expect(await first.answer.text()).toBe(BODY);
       await first.background[0];
       expect(headersOf(proxy.calls[1]).get("x-statbotics-client-ua")).toBe("");
       const second = await proxy.ask(`${base}/v3/teams`, { headers: { "user-agent": "x" } });
@@ -280,7 +313,7 @@ for (const name of ["primary", "legacy"] as const) {
 
     it("an x-statbotics-* header sent by the client is not passed into the copy", async () => {
       const proxy = load(name, { copy: "1", server: serverAnswer(), worker: async () => new Response("[]") });
-      const { background } = await proxy.ask(`${base}/v3/teams`, {
+      const { answer, background } = await proxy.ask(`${base}/v3/teams`, {
         headers: {
           ...CLIENT,
           "x-statbotics-copy-token": "forged",
@@ -293,6 +326,7 @@ for (const name of ["primary", "legacy"] as const) {
           cookie: "a=b",
         },
       });
+      expect(await answer.text()).toBe(BODY);
       await background[0];
       const h = headersOf(proxy.calls[1]);
       expect(h.get("x-statbotics-copy-token")).toBe(TOKEN);
@@ -313,6 +347,79 @@ for (const name of ["primary", "legacy"] as const) {
       const { answer, background } = await proxy.ask(`${base}/v3/teams`, { headers: CLIENT });
       expect(await answer.text()).toBe(BODY);
       expect(background).toEqual([]);
+      expect(proxy.calls.length).toBe(1);
+    });
+
+    it("with COPY_REQUESTS 0 the client gets the very answer the server's fetch returned, as before the copy existed", async () => {
+      const served = new Response(BODY, { status: 200, headers: { "content-type": "application/json", "content-length": "77" } });
+      const proxy = load(name, { copy: "0", server: async () => served });
+      const { answer, background } = await proxy.ask(`${base}/v3/team_years?limit=1000`, { headers: CLIENT });
+      expect(answer).toBe(served);
+      expect(background).toEqual([]);
+    });
+
+    it("a copied answer reaches the client chunk by chunk as the server sends it, and the server is read no faster than the client reads", async () => {
+      const page = paged(8, 64 * 1024);
+      const proxy = load(name, { copy: "1", server: async () => page.response, worker: async () => new Response("[]") });
+      const { answer, background } = await proxy.ask(`${base}/v3/matches?year=2026&limit=1000`, { headers: CLIENT });
+      const reader = answer.body!.getReader();
+      // The first chunk arrives before the server has sent the second: nothing waits for
+      // the whole answer.
+      const first = await reader.read();
+      expect(first.value!.byteLength).toBe(64 * 1024);
+      let read = 1;
+      expect(page.sent()).toBeLessThanOrEqual(read + 2);
+      for (;;) {
+        const { done } = await reader.read();
+        if (done) break;
+        read += 1;
+        // The proxy holds no more than the chunk in hand and the one the stream reads ahead.
+        expect(page.sent()).toBeLessThanOrEqual(read + 2);
+      }
+      expect(read).toBe(8);
+      await background[0];
+      expect(headersOf(proxy.calls[1]).get("x-statbotics-server-sha256")).toBe(await page.sha256());
+    });
+
+    it("33 bulk pages copied at once are each whole, each copy's SHA-256 is its page's, and no proxy reads ahead of its client", async () => {
+      const pages = Array.from({ length: 33 }, (_, i) => paged(16, 64 * 1024, i));
+      let next = 0;
+      const proxy = load(name, {
+        copy: "1",
+        server: async () => pages[next++].response,
+        worker: async () => new Response("[]"),
+      });
+      const asked = await Promise.all(
+        pages.map(() => proxy.ask(`${base}/v3/matches?year=2026&limit=1000`, { headers: CLIENT })),
+      );
+      const readers = asked.map((a) => a.answer.body!.getReader());
+      const lengths = new Array<number>(pages.length).fill(0);
+      let ahead = 0;
+      // The clients read in turn, one chunk each, as slow clients on one isolate would.
+      for (let round = 0; round <= 16; round++) {
+        await Promise.all(
+          readers.map(async (r, i) => {
+            const { done, value } = await r.read();
+            if (!done) lengths[i] += value!.byteLength;
+            ahead = Math.max(ahead, pages[i].sent() - (round + 1));
+          }),
+        );
+      }
+      expect(lengths).toEqual(new Array(pages.length).fill(16 * 64 * 1024));
+      expect(ahead).toBeLessThanOrEqual(2);
+      await Promise.all(asked.map((a) => a.background[0]));
+      const sent = proxy.calls.filter((c) => new URL(c.url).hostname === TEST_ADDRESS).map((c) => headersOf(c).get("x-statbotics-server-sha256"));
+      expect(new Set(sent)).toEqual(new Set(await Promise.all(pages.map((p) => p.sha256()))));
+    });
+
+    it("a client that stops reading before the end leaves no copy and an exception of waitUntil naming why", async () => {
+      const page = paged(8, 1024);
+      const proxy = load(name, { copy: "1", server: async () => page.response, worker: async () => new Response("[]") });
+      const { answer, background } = await proxy.ask(`${base}/v3/matches?year=2026`, { headers: CLIENT });
+      const reader = answer.body!.getReader();
+      await reader.read();
+      await reader.cancel("client went away");
+      await expect(background[0]).rejects.toThrow(/stopped reading/);
       expect(proxy.calls.length).toBe(1);
     });
 

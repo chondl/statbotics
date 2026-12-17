@@ -49,8 +49,11 @@ export type CopyEnv = Pick<Env, "ROW_STORE"> & { COPY_TOKEN?: string; SERVER_ORI
 // Where the lines go: the lines module's copy line and its flush.
 export type CopySink = {
   line(message: string, attributes: Record<string, string | number | boolean>): void;
-  flush(ctx: ExecutionContext): void;
+  flush(ctx: Background): void;
 };
+
+// The part of an invocation's context the copy uses: its background work.
+export type Background = Pick<ExecutionContext, "waitUntil">;
 
 // The isolate's clock and the server, which the tests stand in for.
 export const clock = { now: (): number => Date.now() };
@@ -104,8 +107,9 @@ function header(request: Request, name: string): string {
 function copyOf(request: Request): Copy {
   const status = header(request, STATUS_HEADER);
   if (!/^[1-5][0-9][0-9]$/.test(status)) throw new Error(`a copy whose header ${STATUS_HEADER} is not a status`);
-  const sha = header(request, SHA_HEADER).toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error(`a copy whose header ${SHA_HEADER} is not a SHA-256 in hex`);
+  // Written by the proxies as 64 lowercase hex characters (interfaces 10).
+  const sha = header(request, SHA_HEADER);
+  if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error(`a copy whose header ${SHA_HEADER} is not a SHA-256 in lowercase hex`);
   return { address: header(request, ADDRESS_HEADER), serverStatus: Number(status), serverSha256: sha };
 }
 
@@ -163,7 +167,7 @@ function countsOf(address: string): Counts {
 export async function answerWithCopy(
   request: Request,
   env: CopyEnv,
-  ctx: ExecutionContext,
+  ctx: Background,
   answer: () => Promise<Response>,
   sink: CopySink,
 ): Promise<Response> {
@@ -192,7 +196,7 @@ async function compare(
   facts: Copy,
   worker: Answer,
   env: CopyEnv,
-  ctx: ExecutionContext,
+  ctx: Background,
   sink: CopySink,
 ): Promise<void> {
   due(sink, clock.now());
