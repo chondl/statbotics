@@ -24,6 +24,9 @@ export type RouteParams = { path: string[]; query: string };
 // `probe_year` when no key is given), and the bulk page of `probe_year`'s matches.
 export const PROBE_LOOKUP = "probe_lookup";
 export const PROBE_PAGE = "probe_page";
+// The sort values of a list's rows (src/sort_values.ts).
+export const SORT_VALUES = "sort_values";
+export type SortValuesParams = { table: string; metric: string; keys: string[] };
 
 const CA_HALVES = new Set(["norcal", "socal"]);
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
@@ -110,6 +113,15 @@ function filters(def: RouteDef, v: Values): Where {
   return w;
 }
 
+// The SQL value a list is sorted by for `metric`, or the server's 400 when the metric is
+// no column of the table. `year` holds its metrics in `cols`.
+function sortValueSql(table: string, metric: string): string | Answer {
+  if (!SCHEMA.tables[table].columns.some(([c]) => c === metric)) {
+    return { status: 400, body: detail(`metric ${metric} is not a column of ${SCHEMA.tables[table].tablename}`) };
+  }
+  return table === "year" && metric !== "year" ? `json_extract("cols", '$."${metric}"')` : quote(metric);
+}
+
 // The SQL of one list page: the page's rows by rid, then their bodies by primary key.
 export function listSql(def: RouteDef, v: Values): { sql: string; params: (string | number)[] } | Answer {
   const table = def.table;
@@ -118,10 +130,9 @@ export function listSql(def: RouteDef, v: Values): { sql: string; params: (strin
   let sortValue = "NULL";
   let direction = "";
   if (metric !== undefined) {
-    if (!SCHEMA.tables[table].columns.some(([c]) => c === metric)) {
-      return { status: 400, body: detail(`metric ${metric} is not a column of ${SCHEMA.tables[table].tablename}`) };
-    }
-    sortValue = table === "year" && metric !== "year" ? `json_extract("cols", '$."${metric}"')` : quote(metric);
+    const value = sortValueSql(table, metric);
+    if (typeof value !== "string") return value;
+    sortValue = value;
     w.add(`${sortValue} IS NOT NULL`);
     direction = v.ascending === true ? "ASC" : "DESC";
   }
@@ -185,6 +196,24 @@ function site(sql: SqlStorage, def: RouteDef, v: Values, meta: Meta, nowMs: numb
   return answerNoteworthy(sql, v.year as number, p, meta);
 }
 
+// The sort values of a list's rows by key (the live comparison's `sortValueOf`,
+// src/sort_values.ts): `{"values": {k: value}}`, a key the table does not hold left out.
+function sortValues(sql: SqlStorage, table: string, metric: string, keys: string[]): Answer {
+  const value = sortValueSql(table, metric);
+  if (typeof value !== "string") return value;
+  const values: Record<string, unknown> = {};
+  if (keys.length > 0) {
+    const rows = sql
+      .exec<{ k: string; v: string | number | null }>(
+        `SELECT k, ${value} AS v FROM ${quote(table)} WHERE k IN (${keys.map(() => "?").join(", ")})`,
+        ...keys,
+      )
+      .toArray();
+    for (const r of rows) values[r.k] = r.v;
+  }
+  return { status: 200, body: JSON.stringify({ values }) };
+}
+
 function probeYear(meta: Meta): number {
   if (meta.probe_year === null) throw new Error("the row store holds no probe_year: no publish has been committed");
   return meta.probe_year;
@@ -199,6 +228,10 @@ export function answerRead(sql: SqlStorage, req: ReadRequest, meta: Meta, nowMs:
   }
   if (req.route === PROBE_PAGE) {
     return list(sql, ROUTES_BY_NAME.matches, { year: probeYear(meta), limit: 1000 });
+  }
+  if (req.route === SORT_VALUES) {
+    const { table, metric, keys } = req.params as SortValuesParams;
+    return sortValues(sql, table, metric, keys);
   }
   const def = ROUTES_BY_NAME[req.route];
   if (def === undefined) throw new Error(`no route named ${req.route}`);
