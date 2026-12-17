@@ -251,6 +251,35 @@ def test_the_last_sent_record_takes_every_acknowledged_row_by_generation_no_stor
     assert record.read_record("replay", "events", 2026) == {}
 
 
+def test_the_record_keeps_input_digests_beside_the_hashes_they_were_built_with(gcs):
+    held = record.read_held("main", "events", 2026)
+    assert held.rows == {} and held.inputs == {}
+    record.update_record("main", "events", 2026, 3, {"a": "1" * 16, "b": "2" * 16}, held, {"a": "da:v1", "b": "db:v1"})
+    held = record.read_held("main", "events", 2026)
+    assert held.rows == {"a": "1" * 16, "b": "2" * 16} and held.inputs == {"a": "da:v1", "b": "db:v1"}
+    # A row sent again without its digest settled loses the digest; a deleted row too;
+    # a row built whose hash the record holds already gains its new one.
+    record.update_record("main", "events", 2026, 4, {"a": "3" * 16, "b": None}, held, {})
+    held = record.read_held("main", "events", 2026)
+    assert held.rows == {"a": "3" * 16} and held.inputs == {}
+    record.update_record("main", "events", 2026, 5, {}, held, {"a": "da:v2"})
+    assert record.read_held("main", "events", 2026).inputs == {"a": "da:v2"}
+    assert record.read_record("main", "events", 2026) == {"a": "3" * 16}
+    # Nothing to take in: no write.
+    writes = len(gcs.writes)
+    record.update_record("main", "events", 2026, 6, {}, record.read_held("main", "events", 2026), {"a": "da:v2"})
+    assert len(gcs.writes) == writes
+
+
+def test_the_ledger_of_what_is_owed_reads_empty_when_absent_and_refuses_another_shape(gcs):
+    assert record.read_owed("main") == {}
+    record.write_owed("main", {"2019": {"since": 1.0, "rows": 3, "changed": 1}})
+    assert record.read_owed("main") == {"2019": {"since": 1.0, "rows": 3, "changed": 1}}
+    gcs.objects["state/row_store/replay/owed.json"] = json.dumps({"schema": 1, "owed": {"2019": {"rows": 3}}}).encode()
+    with pytest.raises(record.RecordUnavailable):
+        record.read_owed("replay")
+
+
 def test_the_last_sent_record_replaced_with_every_row_by_the_fill(gcs):
     record.update_record("main", "events", 2026, 3, {"a": "1" * 16})
     record.replace_record("main", "events", 2026, 7, {"z": "9" * 16})

@@ -19,6 +19,8 @@ import unittest
 from datetime import datetime
 
 import test_fakes as fakes
+from test_retirement import (API_HOST, CF_ENV, DEPLOY_SH, LEGACY_ACCOUNT, LEGACY_TOKEN, PP_ACCOUNT, PP_TOKEN,
+                             FakeCommands, cloudflare)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
@@ -26,6 +28,9 @@ BACKEND = os.path.join(REPO, "backend")
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 TBA_KEY = "planted-tba-key-" + "7" * 48
 CF_TOKEN = "planted-cloudflare-token-xyz"
+# The legacy account's pair, the unprefixed names in this repository: the ship uploads the
+# legacy account's proxy with them (phase 2). Planted, so no test ever holds a real one.
+LEGACY_CF = {"CLOUDFLARE_API_TOKEN": "planted-legacy-token-abc", "CLOUDFLARE_ACCOUNT_ID": "LEGACY_ACCOUNT"}
 R2_SECRET = "planted-r2-secret-key-abc"
 RUN_APP = "https://statbotics-api-abc123-uc.a.run.app"
 SERVICE_SETTINGS = ["PROD", "GCS_BUCKET", "TBA_AUTH_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID",
@@ -75,10 +80,14 @@ class MakeCase(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
-                     "probe", "sentry_setup", "api_worker_check"):
+                     "probe", "sentry_setup", "api_worker_check", "upload_proxies", "proxy_permissions"):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
+        # The release's API Worker settings: the compatibility date every upload names.
+        os.makedirs(os.path.join(self.checkout, "api-worker"))
+        shutil.copy(os.path.join(HERE, "..", "..", "..", "..", "api-worker", "wrangler.toml"),
+                    os.path.join(self.checkout, "api-worker", "wrangler.toml"))
         self.logs = os.path.join(self.tmp, "ship-logs")
         self.log = os.path.join(self.tmp, "calls.jsonl")
         self.answers = [
@@ -107,7 +116,7 @@ class MakeCase(unittest.TestCase):
     def answer(self, cmd, pattern, out="", code=0):
         self.answers.insert(0, [cmd, pattern, out, code])
 
-    def make(self, target, *overrides, fake_env="R2_SECRET_ACCESS_KEY", env_extra=None):
+    def make(self, target, *overrides, fake_env="R2_SECRET_ACCESS_KEY", env_extra=None, drop=()):
         with open(os.path.join(self.tmp, "answers.json"), "w") as f:
             json.dump(self.answers, f)
         # A suite run by `make test-deploy` must not hand its make's flags (such as -w,
@@ -118,13 +127,16 @@ class MakeCase(unittest.TestCase):
         env = dict(inherited, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
                    FAKE_ANSWERS=os.path.join(self.tmp, "answers.json"), FAKE_ENV=fake_env,
                    TBA_AUTH_KEY=TBA_KEY, POPCORNPENGUINS_CLOUDFLARE_API_TOKEN=CF_TOKEN,
-                   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID="ACCOUNT_ID", **(env_extra or {}))
+                   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID="ACCOUNT_ID", **dict(LEGACY_CF, **(env_extra or {})))
+        for name in drop:
+            env.pop(name, None)
         args = ["make", "-s", "-C", HERE, target, f"DEPLOY_DIR={self.checkout}", f"BACKEND_DIR={BACKEND}",
                 f"SHIP_LOG_DIR={self.logs}", f"SENTRY_DSN_SERVER={self.services.dsn('1')}",
                 f"SENTRY_DSN_PAGES={self.services.dsn('2')}", f"CF_API={self.services.cf_api}",
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
-                "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe", *overrides]
+                "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
+                "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions", *overrides]
         p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
 
@@ -413,9 +425,123 @@ class Ship(MakeCase):
                                          "CLOUDFLARE_ACCOUNT_ID": sha("ACCOUNT_ID")})
         args = deploy["args"]
         given = [args[i + 1] for i, a in enumerate(args) if a == "--var"]
+        # Phase 2: the limits' switch from ship.env, and the server's own address, read from
+        # the service at the ship, which the copy comparison asks again on a difference.
         self.assertEqual(given, [f"RELEASE_COMMIT:{COMMIT}", f"SENTRY_DSN:{self.services.dsn('1')}",
-                                 "PUBLISH_PROBE:1", "IDLE_PROBE:1"])
+                                 "PUBLISH_PROBE:1", "IDLE_PROBE:1", "LIMITS_ACT:0", f"SERVER_ORIGIN:{RUN_APP}"])
         self.assertNotIn(CF_TOKEN, json.dumps(args))
+
+    def test_deploy_api_worker_fails_when_the_server_s_own_address_cannot_be_read(self):
+        self.answer("gcloud", ["--format=value(status.url)"], "", 0)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no run.app address read for statbotics-api", out)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (deploy-api-worker)")
+        self.assertFalse([c for c in self.api_worker_calls() if "deploy" in c["args"]])
+        self.assertFalse(self.calls("upload_proxies"))
+
+    def test_the_first_part_runs_upload_proxies_after_deploy_api_worker_and_before_the_roll(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        worker = [c["args"][1] for c in self.calls("yarn") if c["args"][:1] == ["--cwd"]][0]
+        deploy = self.index("yarn", "--cwd", worker, "wrangler", "deploy")
+        upload = self.index("upload_proxies")
+        self.assertLess(deploy, upload)
+        self.assertLess(upload, self.index("gcloud", "services", "update"))
+        self.assertEqual(len(self.calls("upload_proxies")), 1)
+        self.assertLess(out.index("== deploy-api-worker"), out.index("== upload-proxies"))
+        self.assertLess(out.index("== upload-proxies"), out.index("== roll"))
+
+    def test_both_accounts_log_export_permissions_are_proven_before_anything_is_built_or_uploaded(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.calls("proxy_permissions")), 1)
+        self.assertLess(out.index("== settings-check"), out.index("== proxy-permissions"))
+        self.assertLess(out.index("== proxy-permissions"), out.index("== archive-check"))
+        self.assertLess(self.index("proxy_permissions"), self.index("gcloud", "builds"))
+        # The command proves each account's permission with proxy_logs.py --prove. Printed by
+        # make itself ($(info)), never through a shell, and with no Cloudflare credential in
+        # the environment, so nothing here can run it.
+        p = subprocess.run(["make", "-s", "-C", HERE, "--eval", "print-it: ; $(info $(PROXY_PERMISSIONS_CMD))",
+                            "print-it"], capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items()
+                                if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL") and "CLOUDFLARE" not in k})
+        self.assertIn("proxy_logs.py --prove &&", p.stdout)
+        self.assertIn("proxy_logs.py --prove --account legacy", p.stdout)
+
+    def test_a_refused_permission_stops_the_ship_before_production_changes(self):
+        self.answer("proxy_permissions", [], "statbotics-sentry-logs: refused (403: Authentication error)\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (proxy-permissions)")
+        self.assertFalse([c for c in self.calls("gcloud") if "builds" in c["args"] or "update" in c["args"]])
+        self.assertFalse(self.calls("upload_proxies") or self.calls("wrangler") or self.api_worker_calls())
+
+    def test_a_failed_proxy_upload_stops_the_ship_before_the_roll(self):
+        self.answer("upload_proxies", [], "ERROR: Cloudflare refused PUT /accounts/LEGACY_ACCOUNT/…\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (upload-proxies)")
+        self.assertFalse([c for c in self.calls("gcloud") if "update" in c["args"]])
+
+    def test_upload_proxies_uploads_both_accounts_proxies_with_copy_requests_from_ship_env(self):
+        p = subprocess.run(["make", "-s", "-C", HERE, "--eval", "print-it: ; @echo $(UPLOAD_PROXIES_CMD)",
+                            "print-it", f"DEPLOY_DIR={self.checkout}"], capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        words = p.stdout.split()
+        with open(os.path.join(HERE, "ship.env")) as f:
+            env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
+        self.assertIn(env["COPY_REQUESTS"], ("0", "1"))
+        self.assertIn(f"COPY_REQUESTS={env['COPY_REQUESTS']}", words)
+        for setting in ("PROJECT_ID=statbotics-staging", "REGION=us-central1", "API_SERVICE=statbotics-api"):
+            self.assertIn(setting, words)
+        # The release's own deploy.sh, so the proxies' scripts are the deploy checkout's.
+        self.assertEqual(words[-2:], [f"{self.checkout}/docs/superpowers/rig/deploy/deploy.sh", "upload-proxies"])
+        p = subprocess.run(["make", "-s", "-C", HERE, "--eval", "print-it: ; @echo $(UPLOAD_PROXIES_CMD)",
+                            "print-it", f"DEPLOY_DIR={self.checkout}", "COPY_REQUESTS=1"],
+                           capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")})
+        self.assertIn("COPY_REQUESTS=1", p.stdout.split())
+
+    def test_every_wrangler_upload_names_the_one_compatibility_date(self):
+        # The API Worker, both steps of the site: each `wrangler deploy` names the date of
+        # api-worker/wrangler.toml, the one the tests run at (proxies: test_proxy_scripts.py).
+        import compatibility_date
+        date = compatibility_date.compatibility_date(os.path.join(self.checkout, "api-worker", "wrangler.toml"))
+        for var in ("DEPLOY_API_WORKER_CMD", "SITE_DEPLOY"):
+            # Printed by make itself, never through a shell, with no Cloudflare credential.
+            p = subprocess.run(["make", "-s", "-C", HERE, "--eval", f"print-it: ; $(info $({var}))",
+                                "print-it", f"DEPLOY_DIR={self.checkout}"], capture_output=True, text=True,
+                               env={k: v for k, v in os.environ.items()
+                                    if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL") and "CLOUDFLARE" not in k})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(f"--compatibility-date {date}", p.stdout, var)
+
+    def test_a_missing_legacy_token_fails_the_ship_before_anything_is_built_naming_it(self):
+        for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"):
+            open(self.log, "w").close()
+            rc, out, err = self.make("ship", drop=(name,))
+            self.assertNotEqual(rc, 0, name)
+            self.assertIn(f"{name} is not set", out + err)
+            self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("upload_proxies"), name)
+
+    def test_a_copy_or_limits_switch_other_than_0_or_1_fails_the_ship_before_anything_is_built(self):
+        for setting in ("COPY_REQUESTS=yes", "LIMITS_ACT=", "COPY_REQUESTS="):
+            open(self.log, "w").close()
+            rc, out, err = self.make("ship", setting)
+            self.assertNotEqual(rc, 0, setting)
+            self.assertIn(setting.split("=")[0], out + err)
+            self.assertFalse(self.calls("gcloud") or self.calls("yarn"), setting)
+
+    def test_check_deploy_src_refuses_uncommitted_changes_under_the_proxy_folder(self):
+        self.answer("git", ["status", "--porcelain", "--", "backend", "frontend", "api-worker",
+                            "docs/superpowers/rig/deploy/proxy"],
+                    " M docs/superpowers/rig/deploy/proxy/primary.js\n")
+        rc, out, err = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("docs/superpowers/rig/deploy/proxy/primary.js", out + err)
+        self.assertFalse(self.calls("gcloud") or self.calls("yarn"))
 
     def test_a_failed_api_worker_deploy_stops_the_ship_before_the_roll(self):
         self.answer("yarn", ["wrangler", "deploy"], "error: custom domain refused\n", 1)
@@ -701,6 +827,30 @@ class RowStoreTargets(MakeCase):
             ["row-store-timing", "--hours", "3", "--store", "replay"],
             ["idle-probes", "--days", "3"], ["idle-probes", "--days", "1"]])
 
+    def test_limits_table_and_copy_differences_call_sentry_setup(self):
+        for target, extra in (("limits-table", ()), ("limits-table", ("HOURS=72",)),
+                              ("copy-differences", ()), ("copy-differences", ("HOURS=3",))):
+            rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
+            self.assertEqual(rc, 0, out + err)
+        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
+            ["limits-table", "--hours", "24"], ["limits-table", "--hours", "72"],
+            ["copy-differences", "--hours", "24"], ["copy-differences", "--hours", "3"]])
+
+    def test_copy_token_gives_the_script_the_copy_secret_the_api_worker_the_proxy_and_rotate(self):
+        for extra in ((), ("ROTATE=1",)):
+            rc, out, err = self.make("copy-token", "ROW_STORE_TOKEN_PY=probe", *extra)
+            self.assertEqual(rc, 0, out + err)
+        first, second = (c["args"] for c in fakes.read_log(self.log) if c["cmd"] == "probe")
+        pairs = dict(zip(first[0::2], first[1::2]))
+        self.assertEqual(pairs["--secret"], "copy-token")
+        self.assertEqual(pairs["--worker"], "statbotics-api-worker")
+        self.assertEqual(pairs["--proxy"], "statbotics-proxy")
+        self.assertEqual(pairs["--project"], "statbotics-staging")
+        self.assertEqual(pairs["--wrangler"], f"yarn --cwd {self.checkout}/api-worker -s wrangler")
+        self.assertNotIn("--rotate", first)
+        self.assertEqual(second[-1], "--rotate")
+        self.assertLess(self.index("yarn", "install"), self.index("probe"))
+
     def test_row_store_token_gives_the_script_its_names_and_rotate(self):
         for extra in ((), ("ROTATE=1",)):
             rc, out, err = self.make("row-store-token", "ROW_STORE_TOKEN_PY=probe", *extra)
@@ -713,6 +863,7 @@ class RowStoreTargets(MakeCase):
         self.assertEqual(pairs["--project"], "statbotics-staging")
         self.assertEqual(pairs["--wrangler"], f"yarn --cwd {self.checkout}/api-worker -s wrangler")
         self.assertNotIn("--rotate", first)
+        self.assertNotIn("--proxy", first)
         self.assertEqual(second[-1], "--rotate")
         # The Worker's packages are installed first, so its pinned wrangler is there.
         self.assertLess(self.index("yarn", "install"), self.index("probe"))
@@ -740,7 +891,7 @@ class RowStoreTargets(MakeCase):
 
     def test_compare_live_compares_the_server_s_own_address_with_the_test_address(self):
         fakes.fake_bin(self.bin, "node")
-        os.makedirs(os.path.join(self.checkout, "api-worker"))
+        os.makedirs(os.path.join(self.checkout, "api-worker"), exist_ok=True)
         fixture = os.path.join(REPO, "backend", "tests", "data", "api_fixture")
         for extra, headers in (((), False), (("HEADERS=1", "REQUESTS=/tmp/one.txt"), True)):
             rc, out, err = self.make("compare-live", *extra)
@@ -915,6 +1066,106 @@ class ReadOnlyChecks(MakeCase):
         self.assertEqual(call["args"][-2:], ["python", "scripts/check_health.py"])
         want = {"PROD": "False", "GCS_BUCKET": "statbotics-staging-site"}
         self.assertEqual(call["env"], {k: hashlib.sha256(v.encode()).hexdigest() for k, v in want.items()})
+
+
+class UploadProxies(FakeCommands):
+    """`deploy.sh upload-proxies`, the ship's `upload-proxies` step (interfaces 10, 11), run for real
+    against test_retirement's fake `curl` holding both accounts (what that fake rests on is written
+    there). What the proxies' scripts do with `COPY_REQUESTS` is proxy/'s and its own tests'."""
+
+    def upload(self, copy_requests="1", refuse=None):
+        state = {"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}}
+        if refuse:
+            state["cloudflare"]["refuse"] = refuse
+        self.write_state(state)
+        env = CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py")}
+        if copy_requests is not None:
+            env["COPY_REQUESTS"] = copy_requests
+        return self.run_cmd(["bash", str(DEPLOY_SH), "upload-proxies"], extra_env=env)
+
+    def events(self):
+        return [c for c in map(json.loads, self.log.read_text().splitlines())
+                if c["cmd"] == "proxy_logs" or (c["cmd"] == "curl" and c["method"] != "GET")]
+
+    def test_it_uploads_both_accounts_proxies_each_with_its_own_token_then_sets_the_log_export(self):
+        for copy in ("0", "1"):
+            self.log.write_text("")
+            res = self.upload(copy)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertIn("OK: upload-proxies", res.stdout)
+            events = self.events()
+            self.assertEqual([(e["cmd"], e.get("method"), e.get("path"), e.get("token"), e.get("args")) for e in events], [
+                ("curl", "PUT", f"/accounts/{LEGACY_ACCOUNT}/workers/scripts/statbotics-proxy", LEGACY_TOKEN, None),
+                ("proxy_logs", None, None, None, ["--account", "legacy"]),
+                ("curl", "PUT", f"/accounts/{PP_ACCOUNT}/workers/scripts/statbotics-proxy", PP_TOKEN, None),
+                ("proxy_logs", None, None, None, [])])
+            legacy, primary = events[0]["data"], events[2]["data"]
+            self.assertIn("api-statbotics.iterativerefinement.com", legacy)
+            self.assertIn(API_HOST, legacy)
+            self.assertIn("statbotics.iterativerefinement.com", legacy)
+            self.assertIn("api-statbotics.popcornpenguins.com", primary)
+            self.assertIn(API_HOST, primary)
+            # Neither proxy names the other account's address.
+            self.assertNotIn("iterativerefinement.com", primary)
+            self.assertNotIn("popcornpenguins.com\":", legacy)
+
+    def test_a_copy_switch_other_than_0_or_1_uploads_nothing_and_names_it(self):
+        for copy in (None, "", "yes", "2"):
+            self.log.write_text("")
+            res = self.upload(copy)
+            self.assertNotEqual(res.returncode, 0, copy)
+            self.assertIn("COPY_REQUESTS", res.stderr)
+            self.assertEqual(self.events(), [], copy)
+
+    def test_a_refused_legacy_upload_stops_before_the_primary_s(self):
+        res = self.upload(refuse={"method": "PUT", "path": rf"/accounts/{LEGACY_ACCOUNT}/workers/scripts/"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertNotIn("OK: upload-proxies", res.stdout)
+        self.assertEqual([e["path"] for e in self.events()],
+                         [f"/accounts/{LEGACY_ACCOUNT}/workers/scripts/statbotics-proxy"])
+        # The ship log says what state production is in.
+        self.assertIn("upload-proxies: stopped in the legacy account; the primary account's proxy is unchanged",
+                      res.stdout)
+
+    def test_the_ship_log_says_each_account_s_proxy_as_it_is_uploaded(self):
+        res = self.upload("0")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        lines = [l for l in res.stdout.splitlines() if l.startswith("upload-proxies: ")]
+        self.assertEqual(lines, ["upload-proxies: the legacy account's proxy uploaded and its log export set",
+                                 "upload-proxies: the primary account's proxy uploaded and its log export set"])
+
+    def test_a_refused_primary_upload_says_the_legacy_account_s_proxy_is_this_release_s(self):
+        res = self.upload("0", refuse={"method": "PUT", "path": rf"/accounts/{PP_ACCOUNT}/workers/scripts/"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("upload-proxies: stopped in the primary account; the legacy account's proxy is this release's",
+                      res.stdout)
+
+    def test_a_missing_legacy_token_uploads_nothing_and_names_it(self):
+        self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}})
+        env = {k: v for k, v in CF_ENV.items() if k != "CLOUDFLARE_API_TOKEN"}
+        res = self.run_cmd(["bash", str(DEPLOY_SH), "upload-proxies"],
+                           extra_env=env | {"COPY_REQUESTS": "1", "PROXY_LOGS": str(self.bin / "proxy_logs.py")})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("CLOUDFLARE_API_TOKEN", res.stderr)
+        self.assertEqual(self.events(), [])
+
+
+class WranglerToml(unittest.TestCase):
+    """The API Worker's configuration for phase 2 (interfaces 7.4)."""
+
+    def test_the_client_queue_is_bound_and_migrated_and_no_setting_is_defaulted(self):
+        # Read as text: the rig's suite runs on the operator's python3, which may predate tomllib.
+        with open(os.path.join(REPO, "api-worker", "wrangler.toml")) as f:
+            text = re.sub(r"(?m)#.*$", "", f.read())
+        tables = [(m.group(1), dict(re.findall(r'(?m)^(\w+) = (.+)$', m.group(2))))
+                  for m in re.finditer(r"(?ms)^\[\[?([\w.]+)\]\]?\n(.*?)(?=^\[|\Z)", text)]
+        self.assertEqual([(t["name"], t["class_name"]) for n, t in tables if n == "durable_objects.bindings"],
+                         [('"ROW_STORE"', '"RowStore"'), ('"CLIENT_QUEUE"', '"ClientQueue"')])
+        self.assertEqual([(t["tag"], t["new_sqlite_classes"]) for n, t in tables if n == "migrations"],
+                         [('"v1"', '["RowStore"]'), ('"v2"', '["ClientQueue"]')])
+        # LIMITS_ACT and SERVER_ORIGIN, like every plain setting, come from `make ship` as --var.
+        self.assertNotIn("vars", [n for n, _ in tables])
+        self.assertNotRegex(text, r"LIMITS_ACT|SERVER_ORIGIN")
 
 
 class Removed(unittest.TestCase):

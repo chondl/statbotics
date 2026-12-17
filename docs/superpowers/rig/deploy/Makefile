@@ -139,9 +139,9 @@ check-deploy-src:
 	  echo "Deploys build only from a clean cph-staging checkout (production == branch history, always)."; \
 	  exit 1; \
 	fi; \
-	dirty=$$(git -C $(DEPLOY_DIR) status --porcelain -- backend frontend api-worker); \
+	dirty=$$(git -C $(DEPLOY_DIR) status --porcelain -- backend frontend api-worker docs/superpowers/rig/deploy/proxy); \
 	if [ -n "$$dirty" ]; then \
-	  echo "ERROR: uncommitted backend/, frontend/ or api-worker/ changes in $(DEPLOY_DIR) — land them via a PR to cph-staging before shipping:"; \
+	  echo "ERROR: uncommitted backend/, frontend/, api-worker/ or docs/superpowers/rig/deploy/proxy/ changes in $(DEPLOY_DIR) — land them via a PR to cph-staging before shipping:"; \
 	  echo "$$dirty"; \
 	  exit 1; \
 	fi
@@ -202,9 +202,14 @@ ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
 # with every retained build's files and the new build's; files-check asks the new build's
 # files at the site until they are served; only then does step two upload the new pages.
 STEP_ONE_DIR = $(FRONTEND_DIR)/out-step-one
+# The one compatibility date every Worker the rig uploads runs at: the release's
+# api-worker/wrangler.toml's, the date the API Worker's and the proxies' tests run at
+# (compatibility_date.py; deploy.sh names it in each proxy's upload). The ship refuses to
+# start without it.
+WORKER_COMPATIBILITY_DATE = $(shell python3 $(RIG_DIR)/compatibility_date.py $(DEPLOY_DIR)/api-worker/wrangler.toml)
 SITE_DEPLOY = cd $(FRONTEND_DIR) && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
-  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) --assets
+  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) --compatibility-date $(WORKER_COMPATIBILITY_DATE) --assets
 UPLOAD_FILES_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
   && $(SITE_STATIC) step-one --archive $(SITE_ARCHIVE) --site https://$(SITE_DOMAIN) $(FRONTEND_DIR)/out $(STEP_ONE_DIR) \
   && $(SITE_DEPLOY) $(STEP_ONE_DIR)
@@ -231,8 +236,25 @@ PRIMARY_CF = CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
 API_WORKER_DEPS_CMD = yarn --cwd $(API_WORKER_DIR) install --frozen-lockfile --non-interactive \
   --cache-folder $(SHIP_YARN_CACHE)
-DEPLOY_API_WORKER_CMD = $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --var RELEASE_COMMIT:$(RELEASE) \
-  --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var PUBLISH_PROBE:$(PUBLISH_PROBE) --var IDLE_PROBE:$(IDLE_PROBE)
+# Phase 2 adds the limits' switch (LIMITS_ACT of ship.env) and the server's own run.app
+# address (SERVER_ORIGIN, read from the service here), which the API Worker asks again when
+# a copy's answer differs from the server's.
+DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) \
+  --format="value(status.url)") && { test -n "$$origin" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; \
+  exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
+  --var RELEASE_COMMIT:$(RELEASE) \
+  --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var PUBLISH_PROBE:$(PUBLISH_PROBE) --var IDLE_PROBE:$(IDLE_PROBE) \
+  --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin
+# Before anything of production changes: each account's token may write the proxies' log
+# destination (Workers Observability write), the one permission upload-proxies needs that a
+# script upload does not prove. Written with the values it holds, so no Worker changes.
+PROXY_PERMISSIONS_CMD = bash -c 'python3 -u $(RIG_DIR)/proxy_logs.py --prove && python3 -u $(RIG_DIR)/proxy_logs.py --prove --account legacy'
+# Both accounts' proxy Workers (phase 2, DEPLOY.md §6), by the deploy checkout's deploy.sh so
+# their scripts are the release's: the legacy account's with the unprefixed names (the legacy
+# account's in this repository), then the primary's and its log export; COPY_REQUESTS from
+# ship.env is written into both scripts.
+UPLOAD_PROXIES_CMD = env COPY_REQUESTS=$(COPY_REQUESTS) PROJECT_ID=$(PROJECT_ID) REGION=$(REGION) \
+  API_SERVICE=$(API_SERVICE) CF_API=$(CF_API) $(DEPLOY_DIR)/docs/superpowers/rig/deploy/deploy.sh upload-proxies
 # The test address answers /v3/ with the release's header, and the primary API address's
 # route still names API_ADDRESSES_SERVED_BY (phases 1 and 2: the server answers every client).
 API_WORKER_CHECK_CMD = python3 -u $(RIG_DIR)/api_worker_check.py --address https://$(TEST_ADDRESS) \
@@ -262,7 +284,8 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # archive's builds.json reads; an archive without its list stops the ship
 # before anything is built or written), build-api, export-site,
 # upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
-# Worker at its test address), roll, then the two-step upload: upload-files
+# Worker at its test address), upload-proxies (both accounts' proxy Workers with
+# COPY_REQUESTS, then the primary's log export), roll, then the two-step upload: upload-files
 # (step one: the live build's pages with every build's files), files-check (the
 # new build's files asked at the site until served, bounded) and upload-pages
 # (step two: the new pages, then `shipped`). Both halves are built before
@@ -284,6 +307,11 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	test -n "$(SENTRY_DSN_PAGES)" || { echo "ERROR: SENTRY_DSN_PAGES is empty in ship.env (make sentry-setup writes it)"; exit 1; }; \
 	test -n "$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_API_TOKEN is not set"; exit 1; }; \
 	test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }; \
+	test -n "$$CLOUDFLARE_API_TOKEN" || { echo "ERROR: CLOUDFLARE_API_TOKEN is not set (the legacy account's, for its proxy's upload)"; exit 1; }; \
+	test -n "$$CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: CLOUDFLARE_ACCOUNT_ID is not set (the legacy account's, for its proxy's upload)"; exit 1; }; \
+	test -n "$(WORKER_COMPATIBILITY_DATE)" || { echo "ERROR: no compatibility_date read from $(DEPLOY_DIR)/api-worker/wrangler.toml"; exit 1; }; \
+	case "$(COPY_REQUESTS)" in 0|1) ;; *) echo "ERROR: COPY_REQUESTS must be 0 or 1 in ship.env, not '$(COPY_REQUESTS)'"; exit 1;; esac; \
+	case "$(LIMITS_ACT)" in 0|1) ;; *) echo "ERROR: LIMITS_ACT must be 0 or 1 in ship.env, not '$(LIMITS_ACT)'"; exit 1;; esac; \
 	set -- $$(python3 -c 'import time; t = int(time.time()); g = time.gmtime(t); print(t, time.strftime("%Y-%m-%dT%H:%M:%SZ", g), time.strftime("%Y%m%dT%H%M%SZ", g))'); \
 	start=$$1; start_iso=$$2; mkdir -p $(SHIP_LOG_DIR) || exit 1; \
 	log=$(SHIP_LOG_DIR)/$$3-$(RELEASE12).log; \
@@ -293,12 +321,14 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n --log "$$log" -- "$$@" || failed="$$failed $$n"; }; \
 	  first() { [ -z "$$failed" ] && step "$$@"; }; \
 	  first settings-check $(SETTINGS_CHECK); \
+	  first proxy-permissions $(PROXY_PERMISSIONS_CMD); \
 	  first archive-check $(ARCHIVE_CHECK_CMD); \
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \
 	  first upload-tool $(WRANGLER) --version; \
 	  first api-worker-deps $(API_WORKER_DEPS_CMD); \
 	  first deploy-api-worker bash -c '$(DEPLOY_API_WORKER_CMD)'; \
+	  first upload-proxies $(UPLOAD_PROXIES_CMD); \
 	  first roll $(ROLL_CMD); \
 	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
 	  first files-check $(FILES_CHECK_CMD); \
@@ -550,6 +580,16 @@ row-store-timing: ## The publish probe's figures of the last HOURS (default 24) 
 idle-probes: ## The idle probe's lines of the last DAYS (default 3), one per probe with its gap
 	$(SENTRY_SETUP) idle-probes --days $(or $(DAYS),3)
 
+# Phase 2's readers (interfaces 8.4 and 8.5): the API Worker's `client-limits` lines, clients
+# ordered by how near each came to a limit, and its `copy-difference` lines, grouped by route
+# family and pointer. Each target's HOURS default is its own.
+.PHONY: limits-table copy-differences
+limits-table: ## The limits' lines of the last HOURS (default 24) as a table of clients, nearest to a limit first
+	$(SENTRY_SETUP) limits-table --hours $(or $(HOURS),24)
+
+copy-differences: ## The copy comparison's differences of the last HOURS (default 24), grouped by route family and pointer
+	$(SENTRY_SETUP) copy-differences --hours $(or $(HOURS),24)
+
 # The row store's token (interfaces 1 and 11): made once in Google's secret store and
 # granted to the compute account, copied into the API Worker's secret when the Worker
 # exists; ROTATE=1 adds a new value, after which `make ship` must follow at once.
@@ -561,12 +601,24 @@ EDGE_COPY_CHECK_PY = python3 $(RIG_DIR)/edge_copy_check.py
 CF_ZONE_NAME ?= popcornpenguins.com
 COMPARE_REQUESTS = $(or $(REQUESTS),$(MAIN_DIR)/backend/tests/data/api_fixture/requests_real.txt $(MAIN_DIR)/backend/tests/data/api_fixture/requests_edge.txt)
 
-.PHONY: row-store-token api-worker-sentry-test edge-copy-check compare-live
+.PHONY: row-store-token copy-token api-worker-sentry-test edge-copy-check compare-live
 row-store-token: ## Make the row store's token once at Google (granted to the compute account) and copy it into the API Worker when it exists. ROTATE=1 adds a new value; `make ship` must follow
 	@set -e; \
 	$(API_WORKER_DEPS_CMD) >/dev/null; \
 	$(ROW_STORE_TOKEN_PY) --project $(PROJECT_ID) --secret $(ROW_STORE_TOKEN_SECRET) --worker $(API_WORKER) \
 	  --wrangler "$(API_WORKER_WRANGLER)" --api $(CF_API) $(if $(filter 1,$(ROTATE)),--rotate)
+
+# The copy token (phase 2, interfaces 10 and 11): made once in Google's secret store, granted
+# to no one, and put into the three Workers that share it: the API Worker and the proxy
+# `statbotics-proxy` of each account (the legacy one's with the unprefixed names). Each Worker
+# must exist. Safe to run again: it makes no new value unless ROTATE=1.
+COPY_TOKEN_SECRET ?= copy-token
+PROXY_WORKER ?= statbotics-proxy
+copy-token: ## Make the copy token once at Google and put it into the API Worker and both accounts' proxies. ROTATE=1 adds a new value
+	@set -e; \
+	$(API_WORKER_DEPS_CMD) >/dev/null; \
+	$(ROW_STORE_TOKEN_PY) --project $(PROJECT_ID) --secret $(COPY_TOKEN_SECRET) --worker $(API_WORKER) \
+	  --proxy $(PROXY_WORKER) --wrangler "$(API_WORKER_WRANGLER)" --api $(CF_API) $(if $(filter 1,$(ROTATE)),--rotate)
 
 api-worker-sentry-test: ## One test log line and one test error from the API Worker at the test address; the line read back from Sentry
 	@set -e; \
@@ -910,7 +962,9 @@ TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/smoke -p "test_*.py" \
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/verify -p "test_*.py"
 TEST_PAGES    = cd $(MAIN_DIR)/frontend && yarn -s test:pages
-TEST_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive && yarn -s vitest run
+# The API Worker's suite, then the proxies read over HTTP in the local runtime (test-http/).
+TEST_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive && yarn -s vitest run \
+  && node --test --test-reporter=dot test-http/*.test.mjs
 # $(call timed,name,command): run the command in a subshell, print its time, keep its status.
 timed = _s=$$(date +%s); ( $(2) ); _rc=$$?; echo "$(1): $$(( $$(date +%s) - _s )) s$$( [ $$_rc = 0 ] || echo ' (FAILED)' )"; [ $$_rc = 0 ]
 

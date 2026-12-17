@@ -1,0 +1,408 @@
+// The limits, logging without acting (interfaces 8.4 and 10; the design's "Heavy clients"):
+// a client is its address and user agent; a cap of 4 requests in flight with a queue of up
+// to 30 s; a budget of 600 requests a minute at one isolate; one `client-limits` line per
+// client per five minutes. With `LIMITS_ACT` 0 nothing waits and nothing is refused.
+//
+// The queue's state is `ClientLimits`, run here in the test's process behind a stand-in for
+// the `CLIENT_QUEUE` namespace; the clock is the test's.
+import { createExecutionContext } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  admit,
+  ClientLimits,
+  clientId,
+  identify,
+  KeptLimits,
+  _resetForTests,
+  type Admission,
+  type ClientLimitsLine,
+  type Entered,
+  type EnterFacts,
+  type LimitsEnv,
+  type QueueState,
+  TICKET_STALE_MS,
+} from "../../src/limits";
+import { FakeClock } from "./clock";
+
+const COPY = "copy-token-for-tests";
+// The Worker's secret the client id's key is derived from.
+const SECRET = "row-store-token-for-tests";
+// Thu 2026-12-17 18:00:00 UTC, the start of a five-minute interval and of a minute.
+const T0 = Date.UTC(2026, 11, 17, 18, 0, 0);
+const IP = "203.0.113.7";
+const UA = "scouting-app/2.1";
+
+type World = { clock: FakeClock; lines: ClientLimitsLine[]; cores: Map<string, ClientLimits>; env: LimitsEnv };
+
+function world(acting: "0" | "1", copyToken: string | undefined = COPY): World {
+  const clock = new FakeClock(T0);
+  const lines: ClientLimitsLine[] = [];
+  const cores = new Map<string, ClientLimits>();
+  const core = (name: string): ClientLimits => {
+    let c = cores.get(name);
+    if (c === undefined) {
+      c = new ClientLimits(clock, (line) => lines.push(line));
+      cores.set(name, c);
+    }
+    return c;
+  };
+  const namespace = {
+    idFromName: (name: string) => ({ name }),
+    get: (id: { name: string }) => ({
+      enter: (f: EnterFacts): Promise<Entered> => core(id.name).enter(f),
+      leave: async (ticket: string): Promise<void> => core(id.name).leave(ticket),
+    }),
+  };
+  const env = {
+    CLIENT_QUEUE: namespace,
+    LIMITS_ACT: acting,
+    COPY_TOKEN: copyToken,
+    ROW_STORE_TOKEN: SECRET,
+  } as unknown as LimitsEnv;
+  return { clock, lines, cores, env };
+}
+
+function req(headers: Record<string, string>, path = "/v3/team_years?year=2026&limit=1000"): Request {
+  return new Request(`https://api-test-statbotics.popcornpenguins.com${path}`, { headers });
+}
+
+function own(ip = IP, ua = UA): Request {
+  return req({ "cf-connecting-ip": ip, "user-agent": ua });
+}
+
+function copied(ip: string, ua: string, token = COPY): Request {
+  return req({
+    "cf-connecting-ip": "198.51.100.1",
+    "user-agent": "Cloudflare-Workers",
+    "x-statbotics-copy-token": token,
+    "x-statbotics-client-ip": ip,
+    "x-statbotics-client-ua": ua,
+  });
+}
+
+async function admitted(w: World, request: Request): Promise<Admission> {
+  return admit(request, w.env, createExecutionContext(), w.clock);
+}
+
+// Ends the interval that holds the clock and closes it, as the queue's alarm does.
+function endInterval(w: World): void {
+  w.clock.advance(5 * 60_000 - ((w.clock.now() - T0) % (5 * 60_000)));
+  for (const c of w.cores.values()) c.close();
+}
+
+// One turn of the runtime's event loop, for the promises before it to settle.
+function turn(): Promise<void> {
+  return new Promise((r) => setTimeout(r, 0));
+}
+
+// Until `n` requests wait in the one client's queue.
+async function queued(w: World, n: number): Promise<void> {
+  for (;;) {
+    const waiting = [...w.cores.values()].reduce((s, c) => s + c.waiting(), 0);
+    if (waiting >= n) return;
+    await turn();
+  }
+}
+
+function only(w: World): Record<string, string | number | boolean> {
+  expect(w.lines).toHaveLength(1);
+  return w.lines[0].attributes;
+}
+
+beforeEach(() => {
+  _resetForTests();
+});
+
+describe("who a client is", () => {
+  it("a client is its IP and user agent, named by a hash keyed from the Worker's secret; a copy's client is read from its headers", async () => {
+    const enc = new TextEncoder();
+    const sign = async (key: ArrayBuffer | Uint8Array, text: string) =>
+      crypto.subtle.sign("HMAC", await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]), enc.encode(text));
+    const key = await sign(enc.encode(SECRET), "statbotics client id v1");
+    const hex = [...new Uint8Array(await sign(key, `${IP}\n${UA}`))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const id = await clientId(IP, UA, SECRET);
+    expect(id).toBe(hex.slice(0, 16));
+    // Not the plain hash of the address and agent, which anyone could try addresses against.
+    const plain = await crypto.subtle.digest("SHA-256", enc.encode(`${IP}\n${UA}`));
+    expect(id).not.toBe([...new Uint8Array(plain)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join(""));
+    expect(await clientId(IP, UA, "another-secret")).not.toBe(id);
+    expect(await clientId(IP, "other-agent", SECRET)).not.toBe(id);
+    expect(await clientId("203.0.113.8", UA, SECRET)).not.toBe(id);
+    for (const missing of [undefined, ""]) await expect(clientId(IP, UA, missing)).rejects.toThrow(/ROW_STORE_TOKEN/);
+
+    expect(await identify(own(), COPY)).toEqual({ ip: IP, userAgent: UA, copy: false });
+    expect(await identify(copied(IP, UA), COPY)).toEqual({ ip: IP, userAgent: UA, copy: true });
+
+    // The copy's client, not the proxy's address, names the queue.
+    const w = world("0");
+    const a = await admitted(w, copied(IP, UA));
+    expect(a.client).toBe(await clientId(IP, UA, SECRET));
+    expect([...w.cores.keys()]).toEqual([await clientId(IP, UA, SECRET)]);
+  });
+
+  it("a request without a valid copy token is identified by its own address, whatever `x-statbotics-client-*` headers it carries", async () => {
+    const spoof = { "x-statbotics-client-ip": "192.0.2.99", "x-statbotics-client-ua": "someone-else" };
+    const mine = { ip: IP, userAgent: UA, copy: false };
+    expect(await identify(req({ "cf-connecting-ip": IP, "user-agent": UA, ...spoof }), COPY)).toEqual(mine);
+    for (const token of ["wrong", "", COPY.slice(0, -1), `${COPY}x`]) {
+      const r = req({ "cf-connecting-ip": IP, "user-agent": UA, "x-statbotics-copy-token": token, ...spoof });
+      expect(await identify(r, COPY)).toEqual(mine);
+    }
+    // A Worker holding no copy token trusts no copy.
+    for (const held of [undefined, ""]) {
+      const r = req({ "cf-connecting-ip": IP, "user-agent": UA, "x-statbotics-copy-token": "", ...spoof });
+      expect(await identify(r, held)).toEqual(mine);
+    }
+    // A request with no user agent is that client: its address and an empty agent.
+    expect(await identify(req({ "cf-connecting-ip": IP }), COPY)).toEqual({ ip: IP, userAgent: "", copy: false });
+  });
+
+  it("a request with no client address fails naming the header it lacks", async () => {
+    await expect(identify(req({ "user-agent": UA }), COPY)).rejects.toThrow(/cf-connecting-ip/);
+    const noClient = req({ "cf-connecting-ip": "198.51.100.1", "x-statbotics-copy-token": COPY });
+    await expect(identify(noClient, COPY)).rejects.toThrow(/x-statbotics-client-ip/);
+  });
+});
+
+describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
+  it("a fifth request in flight is counted `would_wait` and answered at once", async () => {
+    const w = world("0");
+    const held: Admission[] = [];
+    for (let i = 0; i < 5; i++) held.push(await admitted(w, own()));
+    expect(held.map((a) => a.response)).toEqual([null, null, null, null, null]);
+    expect(held.map((a) => a.queueMs)).toEqual([0, 0, 0, 0, 0]);
+    for (const a of held) await a.done();
+    endInterval(w);
+    expect(only(w)).toMatchObject({ requests: 5, max_in_flight: 5, would_wait: 1, would_refuse_queue: 0, acting: 0 });
+  });
+
+  it("a request that would have waited past 30 s is counted `would_refuse_queue`", async () => {
+    const w = world("0");
+    const first: Admission[] = [];
+    for (let i = 0; i < 4; i++) first.push(await admitted(w, own()));
+    const fifth = await admitted(w, own());
+    const sixth = await admitted(w, own());
+    // At 29 s one of the four ends: the fifth would have started then, inside its 30 s.
+    w.clock.advance(29_000);
+    await first[0].done();
+    // The sixth is still behind the other three at 30 s.
+    w.clock.advance(1_500);
+    for (const a of [...first.slice(1), fifth, sixth]) await a.done();
+    endInterval(w);
+    // The fifth would have waited 29 s; the sixth its whole 30 s, then been refused.
+    expect(only(w)).toMatchObject({
+      requests: 6,
+      max_in_flight: 6,
+      would_wait: 2,
+      would_refuse_queue: 1,
+      would_wait_ms_max: 30_000,
+      would_wait_ms_total: 59_000,
+    });
+    expect(w.clock.pending()).toBe(0);
+  });
+
+  it("a request that would wait sets no timer, so nothing keeps the queue object awake between requests", async () => {
+    const w = world("0");
+    const held: Admission[] = [];
+    for (let i = 0; i < 6; i++) held.push(await admitted(w, own()));
+    expect(w.cores.size).toBe(1);
+    expect([...w.cores.values()][0].waiting()).toBe(2);
+    expect(w.clock.pending()).toBe(0);
+    // Its 30 s are judged at the queue's next call: the alarm at the interval's end.
+    endInterval(w);
+    expect(only(w)).toMatchObject({ would_wait: 2, would_refuse_queue: 2 });
+    for (const a of held) await a.done();
+  });
+
+  it("the most requests in a minute is the queue's own count, every isolate's", async () => {
+    // 601 requests of one client within a minute, each reaching another isolate (each
+    // isolate counts 1): the queue object sees them all.
+    const w = world("0");
+    for (let i = 0; i < 601; i++) {
+      _resetForTests();
+      const a = await admitted(w, own());
+      expect(a.response).toBeNull();
+      await a.done();
+      w.clock.advance(50);
+    }
+    // The next minute starts again.
+    w.clock.advance(60_000 - 30_050);
+    for (let i = 0; i < 10; i++) await (await admitted(w, own())).done();
+    endInterval(w);
+    expect(only(w)).toMatchObject({ requests: 611, max_per_minute: 601, would_refuse_budget: 1, would_wait: 0 });
+  });
+
+  it("a ticket never left is dropped after TICKET_STALE_MS and counted, and frees its place", async () => {
+    const w = world("0");
+    // A request whose leave was lost.
+    await admitted(w, own());
+    w.clock.advance(TICKET_STALE_MS);
+    const four: Admission[] = [];
+    for (let i = 0; i < 4; i++) four.push(await admitted(w, own()));
+    for (const a of four) await a.done();
+    endInterval(w);
+    const last = w.lines.at(-1)!.attributes;
+    expect(last).toMatchObject({ requests: 4, would_wait: 0, max_in_flight: 4 });
+    expect(w.lines.reduce((n, l) => n + Number(l.attributes.tickets_dropped), 0)).toBe(1);
+  });
+
+  it("tickets are random, so a ticket of a queue object started before leaves nothing of a new one's", async () => {
+    const clock = new FakeClock(T0);
+    const facts: EnterFacts = { client: "c1", perMinute: 1, acting: false, userAgent: UA, country: "US", asOrg: "Example" };
+    const before = new ClientLimits(clock, () => undefined);
+    const old = await before.enter(facts);
+    const after = new ClientLimits(clock, () => undefined);
+    const lines: ClientLimitsLine[] = [];
+    const fresh = new ClientLimits(clock, (l) => lines.push(l));
+    const mine = await fresh.enter(facts);
+    expect(mine.ticket).not.toBe(old.ticket);
+    expect(after.waiting()).toBe(0);
+    fresh.leave(old.ticket as string);
+    // The new object's request is still in flight: a fifth would still have to wait behind it.
+    for (let i = 0; i < 3; i++) await fresh.enter(facts);
+    await fresh.enter(facts);
+    expect(fresh.waiting()).toBe(1);
+  });
+
+  it("one `client-limits` line per client per interval, holding no IP address", async () => {
+    const w = world("0");
+    const long = "agent/".repeat(40);
+    await (await admitted(w, own())).done();
+    await (await admitted(w, own())).done();
+    await (await admitted(w, copied("192.0.2.50", long))).done();
+    endInterval(w);
+    expect(w.lines).toHaveLength(2);
+    const byClient = new Map(w.lines.map((l) => [l.attributes.client, l.attributes]));
+    const a = byClient.get(await clientId(IP, UA, SECRET));
+    const b = byClient.get(await clientId("192.0.2.50", long, SECRET));
+    expect(a).toEqual({
+      event: "client-limits",
+      client: await clientId(IP, UA, SECRET),
+      user_agent: UA,
+      country: "none",
+      as_org: "none",
+      interval_start: "2026-12-17T18:00:00Z",
+      requests: 2,
+      max_in_flight: 1,
+      max_per_minute: 2,
+      would_wait: 0,
+      would_wait_ms_max: 0,
+      would_wait_ms_total: 0,
+      would_refuse_queue: 0,
+      would_refuse_budget: 0,
+      tickets_dropped: 0,
+      acting: 0,
+    });
+    expect(new TextEncoder().encode(String(b?.user_agent)).length).toBe(120);
+    for (const line of w.lines) {
+      const text = JSON.stringify(line);
+      for (const ip of [IP, "192.0.2.50", "198.51.100.1"]) expect(text).not.toContain(ip);
+    }
+    // An interval with no request writes no line; closing twice writes nothing more.
+    for (const c of w.cores.values()) c.close();
+    endInterval(w);
+    expect(w.lines).toHaveLength(2);
+  });
+
+  it("a request of a later interval first closes the earlier one, and requests still in flight count in the next", async () => {
+    const w = world("0");
+    const long = await admitted(w, own());
+    await (await admitted(w, own())).done();
+    w.clock.advance(5 * 60_000 + 1_000);
+    await (await admitted(w, own())).done();
+    expect(w.lines.map((l) => [l.attributes.interval_start, l.attributes.requests])).toEqual([["2026-12-17T18:00:00Z", 2]]);
+    await long.done();
+    endInterval(w);
+    expect(w.lines[1].attributes).toMatchObject({ interval_start: "2026-12-17T18:05:00Z", requests: 1, max_in_flight: 2 });
+  });
+});
+
+describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's word)", () => {
+  it("the fifth waits and the queue's 31st second answers 429", async () => {
+    const w = world("1");
+    const first: Admission[] = [];
+    for (let i = 0; i < 4; i++) first.push(await admitted(w, own()));
+    let fifth: Admission | null = null;
+    const pending = admitted(w, own()).then((a) => (fifth = a));
+    await queued(w, 1);
+    w.clock.advance(2_000);
+    await turn();
+    expect(fifth).toBeNull();
+    await first[0].done();
+    await pending;
+    expect(fifth).toMatchObject({ response: null, queueMs: 2_000 });
+
+    // The sixth waits behind four in flight that never end within 30 s.
+    const sixth = admitted(w, own());
+    await queued(w, 1);
+    w.clock.advance(30_000);
+    const refused = await sixth;
+    expect(refused.response?.status).toBe(429);
+    expect(await refused.response?.json()).toEqual({ detail: "Too Many Requests" });
+    expect(refused.queueMs).toBe(30_000);
+    for (const a of [...first.slice(1), fifth as unknown as Admission]) await a.done();
+    await refused.done();
+    endInterval(w);
+    expect(only(w)).toMatchObject({ requests: 6, would_wait: 2, would_refuse_queue: 1, acting: 1 });
+  });
+
+  it("past 600 a minute is answered 429 with the time to wait, and waits in no queue", async () => {
+    const w = world("1");
+    w.clock.advance(15_000);
+    for (let i = 0; i < 600; i++) await (await admitted(w, own())).done();
+    const over = await admitted(w, own());
+    expect(over.response?.status).toBe(429);
+    expect(over.response?.headers.get("retry-after")).toBe("45");
+    await over.done();
+    endInterval(w);
+    expect(only(w)).toMatchObject({ requests: 601, would_refuse_budget: 1, would_wait: 0, max_in_flight: 1 });
+  });
+
+  it("what the queue adds to a request is the admission's `queueMs`, the figure for the request's line", async () => {
+    const w = world("1");
+    const a = await admitted(w, own());
+    expect(a.queueMs).toBe(0);
+    await a.done();
+  });
+});
+
+describe("the setting and the queue's object", () => {
+  it("`LIMITS_ACT` other than 0 or 1 is refused naming it", async () => {
+    const w = world("0");
+    (w.env as { LIMITS_ACT: string }).LIMITS_ACT = "yes";
+    await expect(admitted(w, own())).rejects.toThrow(/LIMITS_ACT/);
+  });
+
+  it("the interval's figures survive the queue's object being started again, and its alarm writes the line", async () => {
+    const stored = new Map<string, unknown>();
+    const alarms: number[] = [];
+    const written: ClientLimitsLine[] = [];
+    const ctx: QueueState = {
+      storage: {
+        get: async <T>(k: string) => stored.get(k) as T | undefined,
+        put: async (k: string, v: unknown) => void stored.set(k, structuredClone(v)),
+        delete: async (k: string) => stored.delete(k),
+        setAlarm: async (at: number) => void alarms.push(at),
+      },
+      waitUntil: () => undefined,
+    };
+    const clock = new FakeClock(T0 + 1_000);
+    const start = async () => {
+      const q = new KeptLimits(ctx, clock, (l) => written.push(l));
+      await q.ready;
+      return q;
+    };
+    const facts: EnterFacts = { client: "c1", perMinute: 1, acting: false, userAgent: UA, country: "US", asOrg: "Example" };
+    let q = await start();
+    const e = await q.enter(facts);
+    await q.leave(e.ticket as string);
+    expect(alarms).toEqual([T0 + 5 * 60_000]);
+    // The object is evicted and started again before its alarm.
+    q = await start();
+    clock.advance(5 * 60_000);
+    await q.alarm();
+    expect(written).toHaveLength(1);
+    expect(written[0].attributes).toMatchObject({ client: "c1", requests: 1, country: "US", as_org: "Example" });
+    expect(stored.has("interval")).toBe(false);
+  });
+});

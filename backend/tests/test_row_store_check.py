@@ -57,7 +57,7 @@ def _sent(store):
 def test_a_check_that_agrees_records_nothing(store, failures_seen):
     tables, client = _sent(store)
     with failures.run("cycle-current", long=True) as run:
-        assert sd.check_season(2026, tables, client) == []
+        assert sd.check_season(2026, sd.hashes(tables), client) == []
     assert not run.failed and run.figures["row_store_checked"] == 2
     assert [s for s in failures_seen if s[1] != "start"] == []
 
@@ -67,12 +67,12 @@ def test_a_differing_count_or_checksum_records_row_store_differs(store, failures
     with failures.run("cycle-current", long=True) as run:
         # A row the row store does not hold: the count differs.
         tables["teams"]["1678"] = _team_row(1678)
-        assert sd.check_season(2026, tables, client) == ["teams"]
+        assert sd.check_season(2026, sd.hashes(tables), client) == ["teams"]
         # The same count, one row's hash not the one sent: the checksum differs.
         del tables["teams"]["1678"]
         tables["teams"]["604"] = _team_row(604, name="renamed")
         tables["year"]["2026"] = _year_row(2026)
-        assert sd.check_season(2026, tables, client) == ["teams"]
+        assert sd.check_season(2026, sd.hashes(tables), client) == ["teams"]
     assert failures_seen.count(("cycle-current", "fail", "row-store-differs", "row_store/teams")) == 2
     assert run.failed and run.figures["row_store_differs"] == 2 and run.figures["row_store_checked"] == 4
 
@@ -84,22 +84,29 @@ def test_an_incomplete_send_runs_no_check(store, monkeypatch, failures_seen):
     monkeypatch.setenv("ROW_STORE_SEND", "1")
     monkeypatch.setenv("ROW_STORE_URL", URL)
     monkeypatch.setenv("ROW_STORE_TOKEN", TOKEN)
-    monkeypatch.setattr(sd, "_tables", lambda year, objs, teams, only: tables)
-    monkeypatch.setattr(sd.record, "read_record", lambda store_name, table, year: {})
+    monkeypatch.setattr(sd, "_table_names", lambda teams, only: ["year"])
+    monkeypatch.setattr(sd, "plan_publish", lambda year, objs, teams, names, held: sd.prebuilt(tables))
+    monkeypatch.setattr(
+        sd.record, "read_held", lambda store_name, table, year: sd.record.Held({}, {})
+    )
+    monkeypatch.setattr(sd, "record_owed", lambda *a: None)
     monkeypatch.setattr(sd.record, "update_record", lambda *a: None)
 
     def stopped(*a, **k):
         return sd.SendResult(tables={"year": {"upserts": 0, "deletes": 0, "rows_written": 0, "batches": 0}},
-                             acknowledged={"year": {}}, complete=False, publish=1, stopped_at="year")
+                             acknowledged={"year": {}}, settled={"year": {}}, complete=False, publish=1,
+                             stopped_at="year")
 
-    monkeypatch.setattr(sd, "send_season", stopped)
+    monkeypatch.setattr(sd, "send_plan", stopped)
     with failures.run("cycle-current", long=True):
         sd.publish_rows(2026, None, None)  # type: ignore[arg-type]
     assert checked == []
     assert ("cycle-current", "note", "row-store-behind", "row_store/year/2026") in failures_seen
 
     monkeypatch.setattr(
-        sd, "send_season", lambda *a, **k: sd.SendResult(tables={}, acknowledged={}, complete=True, publish=2)
+        sd, "send_plan",
+        lambda *a, **k: sd.SendResult(tables={}, acknowledged={}, built={"year": {"2026": tables["year"]["2026"].h}},
+                                      complete=True, publish=2),
     )
     with failures.run("cycle-current", long=True):
         sd.publish_rows(2026, None, None)  # type: ignore[arg-type]

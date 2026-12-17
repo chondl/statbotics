@@ -29,7 +29,7 @@ from fastapi.encoders import jsonable_encoder
 
 from src.data.match_order import placement
 from src.data.utils import objs_type
-from src.db.models import Match
+from src.db.models import Event, Match
 from src.db.models.main import Model
 from src.db.models.match import MatchORM
 from src.db_duckdb.schema import Column, columns, from_row, to_row
@@ -114,13 +114,35 @@ def _order_key(key: Any) -> str:
     return f"{anchor:012d}\t{event}\t{index:05d}"
 
 
+def season_order(year: int, objs: objs_type) -> Dict[str, Any]:
+    """The season's order over its completed matches (``placement``), by match key:
+    the boards' tie-break, computed over the whole season."""
+    played = [m for m in objs[4].values() if m.status == MatchStatus.COMPLETED]
+    order, _ = placement(year, objs[2], played)
+    return order
+
+
+def board_inputs(m: Match, events: Dict[str, Event], order: Dict[str, Any]) -> tuple:
+    """Everything a match's board columns are made from besides the match itself and
+    the season: for a completed match its event's name and week and its place in the
+    season's order; nothing for another (its columns are all NULL)."""
+    if m.status != MatchStatus.COMPLETED:
+        return ()
+    event = events[m.event]
+    return (event.name, event.week, order[m.key])
+
+
 def season_board_columns(year: int, objs: objs_type) -> Dict[str, Dict[str, Any]]:
     """Match key -> {"order_key": …, "nb_<board>": …, "board_rows": JSON text}, for every
     match of the season (NULLs for a match not completed)."""
-    events = objs[2]
-    matches = list(objs[4].values())
-    played = [m for m in matches if m.status == MatchStatus.COMPLETED]
-    order, _ = placement(year, events, played)
+    return board_columns(year, objs[2], list(objs[4].values()), season_order(year, objs))
+
+
+def board_columns(
+    year: int, events: Dict[str, Event], matches: List[Match], order: Dict[str, Any]
+) -> Dict[str, Dict[str, Any]]:
+    """``season_board_columns`` for these matches alone, given the season's order: a
+    match's columns depend only on the match, ``board_inputs`` and the season."""
     cols = columns(MatchORM)
     offered = offered_boards(year)
     out: Dict[str, Dict[str, Any]] = {}

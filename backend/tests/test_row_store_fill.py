@@ -140,6 +140,25 @@ def test_check_only_sends_nothing(tables_dir, store, gcs, capsys, failures_seen)
     assert [k for k in gcs.objects if k.startswith("state/row_store")] == []
 
 
+def test_the_fill_keeps_each_row_s_input_digest_so_a_publish_of_the_same_season_builds_nothing(
+    tables_dir, store, gcs, monkeypatch, failures_seen
+):
+    assert fill.main(["--year", "2019"]) == 0
+    monkeypatch.setenv("ROW_STORE_SEND", "1")
+    monkeypatch.setenv("ROW_STORE_SEND_BUDGET_S", "15")
+    # The fixture's board columns stand in for W2's; the check's sample builds real ones.
+    monkeypatch.setenv("ROW_STORE_CHECK_SAMPLE", "0")
+    built = []
+    real = rs.build_some
+    monkeypatch.setattr(rs, "build_some", lambda *a: built.append(a[1]) or real(*a))
+    store.calls_seen.clear()
+    with failures.run("job-reprocess", long=True, season=2019) as run:
+        sd.publish_rows(2019, rs.objs_from_tables(2019), None)
+    assert built == []
+    assert [p for _, p in store.calls_seen if p.endswith("/rows")] == []
+    assert not run.failed and run.figures["row_store_checked"] == 5
+
+
 def test_the_fill_runs_with_no_budget(tables_dir, store, gcs, monkeypatch):
     budgets = []
     real = sd.send_season

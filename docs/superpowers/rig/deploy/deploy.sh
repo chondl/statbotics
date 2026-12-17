@@ -47,10 +47,10 @@
 #                                          S3 key, stored as Secret Manager
 #                                          entries r2-access-key-id and
 #                                          r2-secret-access-key)
-#   POPCORNPENGUINS_CLOUDFLARE_API_TOKEN  (steps: dns-pp, proxy, blobs-retire — PRIMARY zone popcornpenguins.com)
-#   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (steps: dns-pp, proxy, blobs-retire)
-#   CLOUDFLARE_API_TOKEN                  (steps: dns-legacy, blobs-retire — legacy zone iterativerefinement.com)
-#   CLOUDFLARE_ACCOUNT_ID                 (steps: dns-legacy, blobs-retire)
+#   POPCORNPENGUINS_CLOUDFLARE_API_TOKEN  (steps: dns-pp, proxy, upload-proxies, blobs-retire — PRIMARY zone popcornpenguins.com)
+#   POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (steps: dns-pp, proxy, upload-proxies, blobs-retire)
+#   CLOUDFLARE_API_TOKEN                  (steps: dns-legacy, proxy-legacy, upload-proxies, blobs-retire — legacy zone iterativerefinement.com)
+#   CLOUDFLARE_ACCOUNT_ID                 (steps: dns-legacy, proxy-legacy, upload-proxies, blobs-retire)
 #
 # Prereqs on the operator machine:
 #   - gcloud authenticated (gcloud auth login) with rights to the target project
@@ -75,9 +75,20 @@
 #     ./deploy.sh proxy        # upload the proxy Worker's script alone, its map naming only the API's address
 #     ./deploy.sh blobs-retire # delete both zones' blob Workers, their routes and their DNS records,
 #                              #   then make the GCS bucket private (public access prevention enforced)
-#   Run by `make row-store-token` (row_store_token.py), never in `all`:
+#   The proxies' scripts are proxy/primary.js and proxy/legacy.js, filled here. Every step
+#   that uploads one (dns-pp, dns-legacy, proxy, proxy-legacy, upload-proxies) needs
+#   COPY_REQUESTS (0 or 1, ship.env's): with 1 each proxy copies API requests to the API
+#   Worker at TEST_ADDRESS.
+#     ./deploy.sh proxy-legacy # upload the legacy account's proxy script alone (no record or route)
+#   Run by `make row-store-token` and `make copy-token` (row_store_token.py), never in `all`:
 #     ./deploy.sh row-store-secret  # the row store's token made once at Google and granted to the
 #                                   #   compute account; ROTATE=1 adds a new value
+#     ./deploy.sh copy-secret       # the copy token made once at Google, granted to no one (only
+#                                   #   the rig reads it, into the Workers); ROTATE=1 adds a new value
+#   Run by `make ship` (its step upload-proxies), never in `all`:
+#     ./deploy.sh upload-proxies    # both accounts' proxy Workers uploaded, the legacy account's
+#                                   #   first, then the primary's and its log export; needs
+#                                   #   COPY_REQUESTS (0 or 1, from ship.env)
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).
@@ -131,6 +142,11 @@ WORKER_NAME="${WORKER_NAME:-statbotics-proxy}"
 BLOB_WORKER_NAME="${BLOB_WORKER_NAME:-statbotics-blob-proxy}"
 # Sets the proxy Worker's log export (make proxy-logs-export), after each upload.
 PROXY_LOGS="${PROXY_LOGS:-$REPO_DIR/docs/superpowers/rig/deploy/proxy_logs.py}"
+# The two proxy Workers' scripts, filled and uploaded by put_proxy_script and
+# put_legacy_proxy_script.
+PROXY_DIR="$REPO_DIR/docs/superpowers/rig/deploy/proxy"
+# Where both proxies send their copies (ship.env's TEST_ADDRESS).
+TEST_ADDRESS="${TEST_ADDRESS:-api-test-statbotics.popcornpenguins.com}"
 
 # The R2 bucket of the site's prepared files (backend/src/google/site_store.py).
 # The account id and bucket name are plain settings; the S3 key pair comes
@@ -141,15 +157,20 @@ R2_KEY_ID_SECRET="${R2_KEY_ID_SECRET:-r2-access-key-id}"
 R2_SECRET_SECRET="${R2_SECRET_SECRET:-r2-secret-access-key}"
 # The row store's token in Secret Manager (step: row-store-secret); ROTATE=1 adds a value.
 ROW_STORE_TOKEN_SECRET="${ROW_STORE_TOKEN_SECRET:-row-store-token}"
+# The copy token in Secret Manager (step: copy-secret), shared by the proxies and the API Worker.
+COPY_TOKEN_SECRET="${COPY_TOKEN_SECRET:-copy-token}"
 ROTATE="${ROTATE:-}"
+# Whether the proxies copy each API request to the API Worker (step: upload-proxies, which
+# refuses any value but 0 or 1); `make ship` passes ship.env's.
+COPY_REQUESTS="${COPY_REQUESTS:-}"
 
 IMAGE_API="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$API_SERVICE:latest"
 
 gc() { gcloud --project="$PROJECT_ID" "$@"; }
 
 # cf_call TOKEN METHOD PATH [BODY] — one call to Cloudflare's interface; prints
-# the answer's `result` as JSON. BODY is JSON text, or @FILE for a file's bytes
-# (a Worker script). A call that fails, or an answer that is not 2xx with
+# the answer's `result` as JSON. BODY is JSON text, @FILE for a file's bytes, or
+# form:METADATA_FILE:SCRIPT_FILE for a Worker script with its metadata. A call that fails, or an answer that is not 2xx with
 # "success": true, prints Cloudflare's errors and returns 1, which stops the
 # step (set -e).
 cf_call() {
@@ -158,6 +179,10 @@ cf_call() {
   local args=(-s -X "$method" -H "Authorization: Bearer $token" -o "$out" -w '%{http_code}')
   case "$body" in
     "") ;;
+    form:*:*)
+      # A Worker script with its metadata, as multipart: form:METADATA_FILE:SCRIPT_FILE.
+      local files="${body#form:}"
+      args+=(-F "metadata=@${files%%:*};type=application/json" -F "script=@${files#*:};type=application/javascript") ;;
     @*) args+=(-H "Content-Type: application/javascript" --data-binary "$body") ;;
     *) args+=(-H "Content-Type: application/json" --data "$body") ;;
   esac
@@ -340,18 +365,27 @@ new_row_store_token() {
   python3 -c 'import secrets, sys; sys.stdout.write(secrets.token_urlsafe(32))'
 }
 
-step_row_store_secret() {
-  local name="$ROW_STORE_TOKEN_SECRET" listed state=exists num
+# ensure_token_secret NAME — the secret NAME made with a new random value when Secret Manager
+# has none, or given a new version when ROTATE=1; prints `created`, `rotated` or `exists`.
+ensure_token_secret() {
+  local name="$1" listed
   listed="$(gc secrets list --filter="name:$name" --format='value(name)')"
   if ! python3 -c 'import sys
 names = [l.strip().split("/")[-1] for l in sys.argv[2].splitlines()]
 sys.exit(0 if sys.argv[1] in names else 1)' "$name" "$listed"; then
     new_row_store_token | gc secrets create "$name" --replication-policy=automatic --data-file=- >/dev/null
-    state=created
+    echo created
   elif [ "$ROTATE" = 1 ]; then
     new_row_store_token | gc secrets versions add "$name" --data-file=- >/dev/null
-    state=rotated
+    echo rotated
+  else
+    echo exists
   fi
+}
+
+step_row_store_secret() {
+  local name="$ROW_STORE_TOKEN_SECRET" state num
+  state="$(ensure_token_secret "$name")"
   num="$(gc projects describe "$PROJECT_ID" --format='value(projectNumber)')"
   if [ -z "$num" ]; then
     echo "ERROR: no project number read for $PROJECT_ID" >&2
@@ -361,6 +395,17 @@ sys.exit(0 if sys.argv[1] in names else 1)' "$name" "$listed"; then
     --member="serviceAccount:${num}-compute@developer.gserviceaccount.com" \
     --role=roles/secretmanager.secretAccessor >/dev/null
   echo "row-store-secret: $state, granted"
+}
+
+# The copy token at Google (interfaces 1, 10 and 11), run by `make copy-token` through
+# row_store_token.py: made or rotated as the row store's token is, its value never in a
+# variable, an argument, a file or the output. No account of Google's is granted it: only
+# the rig reads it, into the API Worker and the two proxies. Prints `copy-secret:
+# <created|exists|rotated>`.
+step_copy_secret() {
+  local state
+  state="$(ensure_token_secret "$COPY_TOKEN_SECRET")"
+  echo "copy-secret: $state"
 }
 
 step_images() {
@@ -460,34 +505,68 @@ for s in json.load(open(sys.argv[1]))["sources"]:
   done <<< "$rows"
 }
 
-# put_proxy_script TOKEN ACCOUNT API_DOMAIN API_HOST — upload the PRIMARY
-# zone's reverse-proxy Worker, whose map names only the API's address: it
-# rewrites Host to the run.app origin (Cloud Run routes by host). The site's
-# address is served by the assets-only Worker `statbotics-site`, never by it.
-put_proxy_script() {
-  local token="$1" account="$2" api_domain="$3" api_host="$4"
-  local worker; worker="$(mktemp).js"
-  cat > "$worker" <<EOF
-const MAP = {
-  "$api_domain": "$api_host",
-};
-addEventListener("fetch", (e) => e.respondWith(handle(e.request)));
-async function handle(request) {
-  const url = new URL(request.url);
-  const origin = MAP[url.hostname];
-  if (!origin) return new Response("Not found", { status: 404 });
-  url.hostname = origin; url.protocol = "https:"; url.port = "";
-  return fetch(url.toString(), request);
+# The copy switch of both proxies (the server on Cloudflare, phase 2): `1` copies each
+# API request to the API Worker at the test address, `0` copies nothing. Required, with
+# no default, by every step that uploads a proxy: `make ship` passes ship.env's value.
+require_copy_requests() {
+  case "${COPY_REQUESTS:-}" in
+    0|1) printf '%s' "$COPY_REQUESTS" ;;
+    *) echo "ERROR: \$COPY_REQUESTS must be 0 or 1 (ship.env's COPY_REQUESTS), not '${COPY_REQUESTS:-}'." >&2
+       return 1 ;;
+  esac
 }
-EOF
-  if ! cf_call "$token" PUT "/accounts/$account/workers/scripts/$WORKER_NAME" "@$worker" >/dev/null; then
-    rm -f "$worker"
+
+# proxy_script FILE NAME=VALUE… — the proxy script FILE (proxy/primary.js or
+# proxy/legacy.js) with each placeholder `__NAME__` replaced by its VALUE; fails when
+# one is left unfilled.
+proxy_script() {
+  local file="$1" text pair key value left
+  shift
+  text="$(cat "$file")"
+  for pair in "$@"; do
+    key="${pair%%=*}"; value="${pair#*=}"
+    text="${text//"__${key}__"/"$value"}"
+  done
+  left="$(grep -oE '__[A-Z_]+__' <<< "$text" | sort -u | tr '\n' ' ' || true)"
+  if [ -n "$left" ]; then
+    echo "ERROR: $file: placeholders left unfilled: $left" >&2
     return 1
   fi
-  rm -f "$worker"
+  printf '%s\n' "$text"
+}
+
+# put_proxy_script TOKEN ACCOUNT API_DOMAIN API_HOST — upload the PRIMARY
+# zone's reverse-proxy Worker (proxy/primary.js), whose map names only the API's
+# address: it rewrites Host to the run.app origin (Cloud Run routes by host) and,
+# with COPY_REQUESTS 1, copies each API request to the API Worker. The site's
+# address is served by the assets-only Worker `statbotics-site`, never by it.
+put_proxy_script() {
+  local token="$1" account="$2" api_domain="$3" api_host="$4" copy script
+  copy="$(require_copy_requests)"
+  script="$(proxy_script "$PROXY_DIR/primary.js" "API_DOMAIN=$api_domain" "API_HOST=$api_host" \
+    "COPY_REQUESTS=$copy" "TEST_ADDRESS=$TEST_ADDRESS")"
+  put_worker_script "$token" "$account" "$script" || return 1
   # An upload resets the Worker's observability setting to none (seen Wed
   # 12-16), which would stop its exceptions reaching Sentry: set it again.
   python3 "$PROXY_LOGS" || return 1
+}
+
+# put_worker_script TOKEN ACCOUNT SCRIPT — upload the account's `statbotics-proxy` with
+# SCRIPT's text, as multipart with its metadata: the compatibility date every Worker the rig
+# uploads runs at (compatibility_date.py: api-worker/wrangler.toml's, the date the proxies'
+# tests run at), and the Worker's secrets kept from its previous version (its COPY_TOKEN).
+put_worker_script() {
+  local token="$1" account="$2" script="$3" date worker meta
+  date="$(python3 "$REPO_DIR/docs/superpowers/rig/deploy/compatibility_date.py" "$REPO_DIR/api-worker/wrangler.toml")"
+  worker="$(mktemp).js"
+  meta="$(mktemp).json"
+  printf '%s\n' "$script" > "$worker"
+  printf '{"body_part":"script","compatibility_date":"%s","keep_bindings":["secret_text"]}\n' "$date" > "$meta"
+  if ! cf_call "$token" PUT "/accounts/$account/workers/scripts/$WORKER_NAME" "form:$meta:$worker" >/dev/null; then
+    rm -f "$worker" "$meta"
+    return 1
+  fi
+  rm -f "$worker" "$meta"
 }
 
 # The PRIMARY zone's edge config for the API: its proxied placeholder AAAA
@@ -514,6 +593,37 @@ step_proxy() {
   account="$(require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)"
   host="$(api_host)"
   put_proxy_script "$token" "$account" "$API_DOMAIN" "$host"
+}
+
+# Phase 2 of the server on Cloudflare (interfaces 10 and 11): `make ship` uploads both
+# accounts' proxy Workers at every ship, after the API Worker, so the proxies' code and
+# their COPY_REQUESTS switch are the release's. The legacy account's goes first, then the
+# primary's and its log export (put_proxy_script), which the upload resets. Every variable
+# is read before the first upload, so a missing one uploads nothing; a refused upload stops
+# the step there.
+step_upload_proxies() {
+  local pp_token pp_account legacy_token legacy_account host
+  require_copy_requests >/dev/null
+  pp_token="$(require_env POPCORNPENGUINS_CLOUDFLARE_API_TOKEN)"
+  pp_account="$(require_env POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID)"
+  legacy_token="$(require_env CLOUDFLARE_API_TOKEN)"
+  legacy_account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
+  host="$(api_host)"
+  # The legacy account's first: a refusal there leaves the primary account's production as
+  # the previous ship left it. Each outcome is a line of the ship log. Each account's upload
+  # runs as its own step (a process of its own, so `set -e` holds inside it).
+  if ! bash "${BASH_SOURCE[0]}" proxy-legacy; then
+    echo "upload-proxies: stopped in the legacy account; the primary account's proxy is unchanged" \
+      "(the previous release's); the legacy account's proxy may hold the new script without its log export"
+    return 1
+  fi
+  echo "upload-proxies: the legacy account's proxy uploaded and its log export set"
+  if ! bash "${BASH_SOURCE[0]}" proxy; then
+    echo "upload-proxies: stopped in the primary account; the legacy account's proxy is this release's," \
+      "the primary account's may hold the new script without its log export"
+    return 1
+  fi
+  echo "upload-proxies: the primary account's proxy uploaded and its log export set"
 }
 
 # retire_blob_address TOKEN ACCOUNT ZONE_NAME BLOB_DOMAIN — delete the blob
@@ -568,34 +678,36 @@ step_dns_legacy() {
     cf_ensure_record "$token" "$zone" "$name"
   done
 
-  local worker; worker="$(mktemp).js"
-  cat > "$worker" <<EOF
-const REDIRECT_HOST = "$LEGACY_FRONTEND_DOMAIN";
-const REDIRECT_TO = "https://$FRONTEND_DOMAIN";
-const REDIRECT_STATUS = $REDIRECT_STATUS;
-const MAP = {
-  "$LEGACY_API_DOMAIN": "$api_host",
-};
-addEventListener("fetch", (e) => e.respondWith(handle(e.request)));
-async function handle(request) {
-  const url = new URL(request.url);
-  if (url.hostname === REDIRECT_HOST) {
-    return Response.redirect(REDIRECT_TO + url.pathname + url.search, REDIRECT_STATUS);
-  }
-  const origin = MAP[url.hostname];
-  if (!origin) return new Response("Not found", { status: 404 });
-  url.hostname = origin; url.protocol = "https:"; url.port = "";
-  return fetch(url.toString(), request);
-}
-EOF
-  if ! cf_call "$token" PUT "/accounts/$account/workers/scripts/$WORKER_NAME" "@$worker" >/dev/null; then
-    rm -f "$worker"
-    return 1
-  fi
-  rm -f "$worker"
+  put_legacy_proxy_script "$token" "$account" "$api_host"
   for name in "$LEGACY_FRONTEND_DOMAIN" "$LEGACY_API_DOMAIN"; do
     cf_ensure_route "$token" "$zone" "$name" "$WORKER_NAME"
   done
+}
+
+# put_legacy_proxy_script TOKEN ACCOUNT API_HOST — upload the legacy account's
+# `statbotics-proxy` (proxy/legacy.js): the site's legacy address redirected, the
+# legacy API address proxied to the run.app origin and, with COPY_REQUESTS 1, copied
+# to the API Worker; then its log export (proxy_logs.py --account legacy).
+put_legacy_proxy_script() {
+  local token="$1" account="$2" api_host="$3" copy script
+  copy="$(require_copy_requests)"
+  script="$(proxy_script "$PROXY_DIR/legacy.js" "LEGACY_FRONTEND_DOMAIN=$LEGACY_FRONTEND_DOMAIN" \
+    "FRONTEND_DOMAIN=$FRONTEND_DOMAIN" "REDIRECT_STATUS=$REDIRECT_STATUS" \
+    "LEGACY_API_DOMAIN=$LEGACY_API_DOMAIN" "API_HOST=$api_host" \
+    "COPY_REQUESTS=$copy" "TEST_ADDRESS=$TEST_ADDRESS")"
+  put_worker_script "$token" "$account" "$script" || return 1
+  # Its log export set again with the legacy account's own variables, so a failing copy
+  # there reaches Sentry too.
+  python3 "$PROXY_LOGS" --account legacy || return 1
+}
+
+# One checked upload of the legacy account's proxy script alone (no record or route
+# touched).
+step_proxy_legacy() {
+  local token account
+  token="$(require_env CLOUDFLARE_API_TOKEN)"
+  account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
+  put_legacy_proxy_script "$token" "$account" "$(api_host)"
 }
 
 case "${1:-all}" in
@@ -609,8 +721,11 @@ case "${1:-all}" in
   dns-pp) step_dns_pp ;;
   dns-legacy) step_dns_legacy ;;
   proxy) step_proxy ;;
+  proxy-legacy) step_proxy_legacy ;;
   blobs-retire) step_blobs_retire ;;
   row-store-secret) step_row_store_secret ;;
+  copy-secret) step_copy_secret ;;
+  upload-proxies) step_upload_proxies ;;
   all)
     step_apis; step_bucket; step_secrets; step_images
     step_backend; step_seed; step_scheduler; step_dns_pp; step_dns_legacy ;;

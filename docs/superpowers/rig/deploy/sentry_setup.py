@@ -10,6 +10,8 @@
   sentry_setup.py api-latency [--hours N|--days N]  make api-latency [HOURS=N|DAYS=N]
   sentry_setup.py row-store-timing [--hours N] [--store S]  make row-store-timing [HOURS=N] [STORE=S]
   sentry_setup.py idle-probes [--days N]            make idle-probes [DAYS=N]
+  sentry_setup.py copy-differences [--hours N]      make copy-differences [HOURS=N]
+  sentry_setup.py limits-table [--hours N]          make limits-table [HOURS=N]
   sentry_setup.py open --failure-check-url URL      make sentry-open
   sentry_setup.py archive-tests                     (inside make sentry-test)
 
@@ -71,6 +73,14 @@ lines with `probe_failed`, and a verdict per store from the lookups' 99th percen
 batches hold` at 1 s or under and `two row stores taking turns` over; with no line it exits 1.
 `idle-probes` prints the idle-probe lines (7.7, 8.3), one per probe with the row store's idle
 time before it.
+`copy-differences` prints the copy comparison of phase 2 (8.5): the copy-summary lines summed per
+API address (copies, equal, equal under ties, differ, the server's answer changed, failed), then
+the copy-difference lines grouped by route family and JSON pointer, each list index as `*`, the
+largest group first with its newest line; when more lines were written than it reads, it says so.
+`limits-table` prints the API Worker's client-limits lines (8.4) of the last N
+hours, one row per client nearest a limit first (the larger of its most requests in flight over
+the cap of 4 and its most in a minute over the budget of 600), with its requests and how many
+would have waited or been refused; the lines hold no address.
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -1030,6 +1040,144 @@ def idle_probes(api: Sentry, mirror: Mirror, report: Report, days: int) -> int:
     return 0
 
 
+# -- the copy comparison (phase 2; interfaces 8.5) ---------------------------------------------
+COPY_COUNTS = ("copies", "equal", "equal_under_ties", "differ", "server_changed", "copy_failed", "order_undefined",
+               "not_compared")
+# Pages of copy-difference lines read, newest first: the API Worker writes at most 1,000 a
+# UTC day per isolate, so a busy day can hold more than are read; the reader says so.
+COPY_PAGES = 30
+COPY_DIFFERENCE_FIELDS = ["timestamp", "address", "family", "path", "pointer", "server_value", "worker_value",
+                          _num("server_status"), _num("worker_status")]
+
+
+def _pointer_shape(pointer: str) -> str:
+    """A JSON pointer with each list index as `*`, so the differences at one field of a list's
+    rows are one group (`/3/epa` and `/17/epa` are `/*/epa`)."""
+    return "/".join("*" if part.isdigit() else part for part in pointer.split("/"))
+
+
+def copy_differences(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
+    """The copy-summary lines of the last `hours` summed per API address, then the
+    copy-difference lines grouped by route family and pointer (list indices as `*`), the
+    largest group first, each with its newest line."""
+    minutes = hours * 60
+    fields = ["address"] + [f"sum({_num(c)})" for c in COPY_COUNTS]
+    status, body = _log_rows(api, mirror, minutes, query="event:copy-summary", fields=fields, sort="address")
+    if status != 200:
+        report.say(f"copy-differences: Sentry answered {detail(status, body)}")
+        return 1
+    if not body["data"]:
+        report.say(f"copy-differences: no copy-summary lines in the last {hours} h")
+    else:
+        report.say(f"Copies compared, last {hours} h (copy-summary lines):")
+        report.say("(an isolate writes its last interval's counts only when a later copy reaches it,"
+                   " so these totals are a lower bound; every difference has its own line below)")
+        report.say(f"{'address':<40} {'copies':>9} {'equal':>9} {'ties':>9} {'differ':>9} {'changed':>9}"
+                   f" {'failed':>9} {'unordered':>9} {'uncompared':>10}")
+        for r in body["data"]:
+            cells = " ".join(f"{int(r[f'sum({_num(c)})']):>9,}" for c in COPY_COUNTS)
+            report.say(f"{r['address']:<40} {cells}")
+        report.say("(ties: equal under ties; changed: the server's answer changed before it was fetched again;"
+                   " unordered: a page of a list whose order the server leaves to its plan, not judged;"
+                   " uncompared: past the ceiling on asking the server again)")
+
+    rows: list = []
+    full = True
+    for page in range(COPY_PAGES):
+        status, body = _log_rows(api, mirror, minutes, query="event:copy-difference",
+                                 fields=COPY_DIFFERENCE_FIELDS, cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"copy-differences: Sentry answered {detail(status, body)}")
+            return 1
+        rows += body["data"]
+        if len(body["data"]) < PAGE:
+            full = False
+            break
+    if not rows:
+        report.say(f"copy-differences: no copy-difference lines in the last {hours} h")
+        return 0
+    groups: dict = {}
+    for r in rows:
+        # The root's pointer is the empty text, which Sentry may hold as no value (believed).
+        if r["pointer"] is None:
+            r["pointer"] = ""
+        groups.setdefault((r["family"], _pointer_shape(r["pointer"])), []).append(r)
+    report.say(f"Differences by route family and pointer, last {hours} h ({len(rows):,} copy-difference"
+               f" line{'' if len(rows) == 1 else 's'}):")
+    for (family, shape), members in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
+        report.say(f"  {len(members):,}  {family}  {shape or '(the whole answer)'}")
+        newest = max(members, key=lambda r: r["timestamp"])
+        server_status, worker_status = newest[_num("server_status")], newest[_num("worker_status")]
+        if server_status != worker_status:
+            where = f"status {int(server_status)} and {int(worker_status)}"
+        else:
+            where = newest["pointer"] or "(the whole answer)"
+        report.say(f"     {pacific(newest['timestamp'])}  {newest['path']}  {where}"
+                   f"  server {newest['server_value'] or '-'}  API Worker {newest['worker_value'] or '-'}")
+    if full:
+        report.say(f"only the newest {len(rows):,} copy-difference lines were read; older ones are not counted")
+    return 0
+
+
+# -- the limits' table (the design's "Heavy clients"; interfaces 8.4, 11) -----------------------
+# The cap on one client's requests in flight and its budget a minute (api-worker/src/limits).
+CAP_IN_FLIGHT = 4
+BUDGET_PER_MINUTE = 600
+LIMITS_SUMS = ("requests", "would_wait", "would_refuse_queue", "would_refuse_budget")
+LIMITS_MAXES = ("max_in_flight", "max_per_minute", "would_wait_ms_max")
+
+
+def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
+    """The clients of the client-limits lines of the last `hours`, nearest a limit first: the
+    larger of the most requests in flight over the cap and the most in a minute over the budget.
+    The clients nearest a limit are among the first PAGE by either figure, so two reads, one
+    sorted by each, hold every client shown."""
+    minutes = hours * 60
+    fields = ["client", "user_agent"] + [f"sum({_num(a)})" for a in LIMITS_SUMS] + [
+        f"max({_num(a)})" for a in LIMITS_MAXES]
+    clients: dict = {}
+    more = False
+    for by in ("max_in_flight", "max_per_minute"):
+        status, body = _log_rows(api, mirror, minutes, query="event:client-limits", fields=fields,
+                                 sort=f"-max({_num(by)})", per_page=PAGE)
+        if status != 200:
+            report.say(f"limits-table: Sentry answered {detail(status, body)}")
+            return 1
+        more = more or len(body["data"]) == PAGE
+        for r in body["data"]:
+            clients[(r["client"], r["user_agent"])] = r
+
+    if not clients:
+        report.say(f"limits-table: no client-limits lines in the last {hours} h")
+        return 0
+
+    def figure(r: dict, f: str, name: str) -> int:
+        return int(r[f"{f}({_num(name)})"])
+
+    def nearness(r: dict) -> float:
+        return max(figure(r, "max", "max_in_flight") / CAP_IN_FLIGHT,
+                   figure(r, "max", "max_per_minute") / BUDGET_PER_MINUTE)
+
+    rows = sorted(clients.values(), key=lambda r: (-nearness(r), r["client"]))[:PAGE]
+    report.say(f"Clients by nearness to a limit, last {hours} h (client-limits lines; nearness is the larger of"
+               f" the most in flight over {CAP_IN_FLIGHT} and the most in a minute over {BUDGET_PER_MINUTE}):")
+    report.say("While the limits see only the proxies' copies (phase 2), each sent after its client has its"
+               " answer, in_flight and the waits understate a client's own; a_minute counts every copy of the client.")
+    report.say(f"{'nearness':>8} {'in_flight':>9} {'a_minute':>8} {'requests':>10} {'would_wait':>10} {'wait_ms_max':>11}"
+               f" {'refuse_queue':>12} {'refuse_budget':>13}  {'client':<16}  user_agent")
+    for r in rows:
+        report.say(f"{nearness(r):>8.2f} {figure(r, 'max', 'max_in_flight'):>9,} {figure(r, 'max', 'max_per_minute'):>8,}"
+                   f" {figure(r, 'sum', 'requests'):>10,} {figure(r, 'sum', 'would_wait'):>10,}"
+                   f" {figure(r, 'max', 'would_wait_ms_max'):>11,}"
+                   f" {figure(r, 'sum', 'would_refuse_queue'):>12,} {figure(r, 'sum', 'would_refuse_budget'):>13,}"
+                   f"  {r['client']:<16}  {r['user_agent']}")
+    if more:
+        report.say(f"more than {PAGE} clients in the last {hours} h; the {len(rows)} nearest a limit shown")
+    else:
+        report.say(f"{len(rows)} client{'' if len(rows) == 1 else 's'} in the last {hours} h, all shown")
+    return 0
+
+
 # -- the issue list (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md) --------
 # How far back the issue list reaches: beyond the free plan's 30 days of retention.
 ISSUE_PERIOD = "90d"
@@ -1166,8 +1314,9 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
          now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
-                                        "api-latency", "row-store-timing", "idle-probes", "open",
-                                        "archive-tests"))
+                                        "api-latency", "row-store-timing", "idle-probes", "copy-differences",
+                                        "limits-table",
+                                        "open", "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
     ap.add_argument("--hours", type=int, default=24)
@@ -1215,6 +1364,10 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return row_store_timing(api, mirror, report, args.hours, args.store)
     if args.command == "idle-probes":
         return idle_probes(api, mirror, report, args.days if args.days else IDLE_DAYS)
+    if args.command == "copy-differences":
+        return copy_differences(api, mirror, report, args.hours)
+    if args.command == "limits-table":
+        return limits_table(api, mirror, report, args.hours)
     if args.command == "open":
         return open_issues(api, mirror, report, args.failure_check_url, now())
     if args.command == "archive-tests":

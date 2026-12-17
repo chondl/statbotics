@@ -2,6 +2,12 @@
 import { describe, expect, it } from "vitest";
 import { equalUnderTies, firstDifference, rowKey } from "../../src/compare";
 import type { Answer } from "../../src/types";
+import liveVectors from "./live_vectors.json";
+
+// Answers recorded from the server and the test address that the live comparison counted
+// as differences, with each row's sort value (the live differences document).
+type LiveVector = { note: string; request: string; server: string; worker: string; sort_values: Record<string, number> };
+const LIVE_VECTORS = liveVectors as LiveVector[];
 
 const json = "application/json";
 const answer = (body: unknown, status = 200, contentType = json): Answer => ({
@@ -38,6 +44,16 @@ describe("equal under ties", () => {
     const a = answer([ty(1, 9), ty(2, 8), ty(3, 8), ty(4, 8), ty(5, 7)]);
     const b = answer([ty(1, 9), ty(4, 8), ty(2, 8), ty(3, 8), ty(5, 7)]);
     expect(equalUnderTies(req, a, b, valueOf)).toEqual({ kind: "ties" });
+  });
+
+  it("a tie recorded live is equal under ties through the row store's sort values, and differs without them", () => {
+    for (const v of LIVE_VECTORS) {
+      const req = url(v.request);
+      const server = { status: 200, contentType: json, body: v.server };
+      const worker = { status: 200, contentType: json, body: v.worker };
+      expect([v.request, equalUnderTies(req, server, worker, (k) => v.sort_values[k]).kind]).toEqual([v.request, "ties"]);
+      expect([v.request, equalUnderTies(req, server, worker).kind]).toEqual([v.request, "differ"]);
+    }
   });
 
   it("a metric's value may be read from the row itself when it is a field of the row", () => {
@@ -78,6 +94,51 @@ describe("equal under ties", () => {
                      "/v3/team_events?district=norcal", "/v3/team_events?year=2026&district=socal"]) {
       expect(equalUnderTies(url(q), a, b)).toEqual({ kind: "ties" });
     }
+  });
+
+  it("a page of such a list holding other rows of the whole list is equal under ties, given both whole lists", () => {
+    // The server's order there is its plan's, so its LIMIT keeps rows of its plan's
+    // choosing (the live differences document): a page is any rows of the whole list.
+    const rows = ["a", "b", "c", "d", "e"].map((key) => ({ key, event: "e1" }));
+    const whole = { a: rows, b: [rows[4], rows[3], rows[2], rows[1], rows[0]] };
+    for (const q of ["/v3/matches?district=ont&limit=2", "/v3/team_events?district=norcal&limit=2&offset=1",
+                     "/v3/team_events?district=socal&district=socal&limit=2"]) {
+      expect(equalUnderTies(url(q), answer([rows[3], rows[4]]), answer([rows[0], rows[1]]), undefined, whole))
+        .toEqual({ kind: "ties" });
+    }
+  });
+
+  it("the server's whole list read page by page may hold a row twice and miss another", () => {
+    // Its pages of such a list overlap: /v3/matches?district=ont read 1,000 rows a page
+    // gave 7,030 rows, 6,196 of them distinct (the live differences document).
+    const rows = ["a", "b", "c", "d"].map((key) => ({ key, event: "e1" }));
+    const whole = { a: [rows[0], rows[1], rows[1], rows[3]], b: rows };
+    expect(equalUnderTies(url("/v3/matches?district=ont&limit=2"), answer([rows[1], rows[3]]), answer([rows[0], rows[1]]), undefined, whole))
+      .toEqual({ kind: "ties" });
+  });
+
+  it("a page of such a list differs when a row is no row of the other side's whole list, or the whole lists differ", () => {
+    const rows = ["a", "b", "c"].map((key) => ({ key, event: "e1" }));
+    const req = url("/v3/matches?district=ont&limit=2");
+    const page = answer([rows[0], rows[1]]);
+    // The server's page holds a row the Worker's whole list does not.
+    const stray = { key: "z", event: "e1" };
+    expect(equalUnderTies(req, answer([stray, rows[1]]), page, undefined, { a: [stray, ...rows], b: rows }))
+      .toEqual({ kind: "differ", pointer: "/0", a: JSON.stringify(stray), b: undefined });
+    // A row both whole lists hold, with another body on one side.
+    const changed = { key: "c", event: "e2" };
+    expect(equalUnderTies(req, answer([rows[2], rows[1]]), page, undefined, { a: rows, b: [rows[0], rows[1], changed] }))
+      .toEqual({ kind: "differ", pointer: "/0", a: JSON.stringify(rows[2]), b: undefined });
+    // Pages of other lengths.
+    expect(equalUnderTies(req, answer([rows[2]]), page, undefined, { a: rows, b: rows }).kind).toBe("differ");
+    // Whole lists of other lengths.
+    expect(equalUnderTies(req, answer([rows[2], rows[1]]), page, undefined, { a: rows.slice(1), b: rows }))
+      .toEqual({ kind: "differ", pointer: "", a: "whole list of 2 rows", b: "whole list of 3 rows" });
+    // Without the whole lists a page that holds other rows differs.
+    expect(equalUnderTies(req, answer([rows[2], rows[1]]), page).kind).toBe("differ");
+    // A request whose order is the server's ord is never judged so.
+    expect(equalUnderTies(url("/v3/matches?year=2026&limit=2"), answer([rows[2], rows[1]]), page, undefined, { a: rows, b: rows }).kind)
+      .toBe("differ");
   });
 
   it("another order is a difference for any other list without metric", () => {

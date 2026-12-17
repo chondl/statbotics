@@ -18,7 +18,7 @@ It prints one line per table and season,
 
 import argparse
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from src import failures, settings
 from src.db_duckdb import main as duck
@@ -31,10 +31,14 @@ from src.row_store.client import RowStoreClient
 SOURCE = "job-row-store-fill"
 
 
-def _season_tables(year: int, newest: int) -> rs.Tables:
+def _season_tables(year: int, newest: int) -> Tuple[rs.Tables, Dict[str, Dict[str, str]]]:
+    """The season's rows and each row's input digest, so the record the fill makes lets
+    the next publish build only the rows whose inputs changed."""
     objs = rs.objs_from_tables(year)
     teams = rs.teams_from_tables() if year == newest else None
-    return rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
+    tables = rs.with_boards(year, objs, rs.build_rows(year, objs, teams))
+    _, digests, _ = sd.season_inputs(year, objs, teams, list(tables))
+    return tables, digests
 
 
 def _owed(rows: Dict[str, rs.Row], held: Dict[str, str]) -> Dict[str, int]:
@@ -46,7 +50,7 @@ def _owed(rows: Dict[str, rs.Row], held: Dict[str, str]) -> Dict[str, int]:
 
 def fill_season(year: int, newest: int, client: RowStoreClient, store: str, check_only: bool) -> bool:
     """One season; whether every table is equal."""
-    tables = _season_tables(year, newest)
+    tables, digests = _season_tables(year, newest)
     held = {t: client.keys(t, sd.season_of(t, year)) for t in tables}
     owed = {t: _owed(tables[t], held[t]) for t in tables}
     if not check_only:
@@ -63,12 +67,21 @@ def fill_season(year: int, newest: int, client: RowStoreClient, store: str, chec
                     now.pop(k, None)
                 else:
                     now[k] = h
-            record.replace_record(store, table, sd.season_of(table, year), result.publish, now)
+            # A complete send: the row store holds every row built, each from its inputs.
+            record.replace_record(
+                store, table, sd.season_of(table, year), result.publish, now, {k: digests[table][k] for k in now}
+            )
+        # Nothing of the season (and the teams, with the newest) is owed any more.
+        ledger = record.read_owed(store)
+        paid = {sd.owed_entry(t, year) for t in tables}
+        if paid & set(ledger):
+            record.write_owed(store, {k: v for k, v in ledger.items() if k not in paid})
     all_equal = True
+    expected = sd.hashes(tables)
     for table in sd.TABLE_ORDER:
         if table not in tables:
             continue
-        count, equal = sd.check_table(year, table, tables[table], client)
+        count, equal = sd.check_table(year, table, expected[table], client)
         all_equal = all_equal and equal
         print(
             f"row-store-fill {year} {table} upserts={owed[table]['upserts']} "

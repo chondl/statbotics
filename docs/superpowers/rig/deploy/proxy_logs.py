@@ -18,8 +18,10 @@ each upload.
 It prints `found`, `created` or `changed` per item and `proxy-logs: ok`, or exits 1 naming
 what Cloudflare refused. Run it again after a refusal: it only changes what still differs.
 Needs `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` (with Workers Observability and Workers Scripts
-write) and `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` in the environment; the token is never
-printed. Standard library only.
+write) and `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` in the environment, or with `--account
+legacy` the legacy account's `CLOUDFLARE_API_TOKEN` (the same permissions) and
+`CLOUDFLARE_ACCOUNT_ID`, for that account's proxy; the token is never printed. Standard
+library only.
 """
 import argparse
 import json
@@ -34,7 +36,13 @@ API = "https://api.cloudflare.com/client/v4/accounts/{account}/workers/"
 SCRIPT = "statbotics-proxy"
 DESTINATION = "statbotics-sentry-logs"
 TIMEOUT_S = 30
-ENV = ("POPCORNPENGUINS_CLOUDFLARE_API_TOKEN", "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID")
+# Each account's variables: the primary account's (the default) and the legacy account's,
+# whose proxy exports its exceptions to the same Sentry project (phase 2: its failing copies).
+ACCOUNTS = {
+    "primary": ("POPCORNPENGUINS_CLOUDFLARE_API_TOKEN", "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"),
+    "legacy": ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"),
+}
+ENV = ACCOUNTS["primary"]
 
 
 class Refused(Exception):
@@ -138,28 +146,55 @@ def export(cf: Cloudflare, dsn: str, say) -> None:
     say(f"{what}: changed")
 
 
+def prove(cf: Cloudflare, dsn: str, say) -> None:
+    """Proves the token may write the account's log destination, the one permission an
+    upload does not prove, without changing what any Worker does: the destination is written
+    with the values it holds (created, unused by any Worker, when there is none yet). Its
+    Workers Scripts write, which the script's log setting needs, is the upload's own."""
+    url, headers = sentry_log_address(dsn)
+    config = {"type": "logpush", "logpushDataset": "opentelemetry-logs", "url": url, "headers": headers}
+    what = f"destination {DESTINATION}"
+    listed = [d for d in cf.call(what, "GET", "observability/destinations") if d["name"] == DESTINATION]
+    if not listed:
+        cf.call(what, "POST", "observability/destinations", {"name": DESTINATION, "enabled": True, "configuration": config})
+        say(f"{what}: created")
+        return
+    d = listed[0]
+    if d["configuration"]["url"] != url:
+        # Another address there: writing ours would change where the logs go.
+        raise Refused(f"{what}: holds another address; run make proxy-logs-export to correct it")
+    cf.call(what, "PATCH", f"observability/destinations/{d['slug']}", {"enabled": d["enabled"], "configuration": config})
+    say(f"{what}: written as it was")
+
+
 def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
+    ap.add_argument("--account", choices=sorted(ACCOUNTS), default="primary",
+                    help="whose proxy: the primary account's (default) or the legacy account's")
+    ap.add_argument("--prove", action="store_true",
+                    help="only prove the token may write the log destination, changing no Worker (the ship's preflight)")
     args = ap.parse_args(argv)
-    missing = [n for n in ENV if n not in environ or not environ[n]]
+    token_var, account_var = ACCOUNTS[args.account]
+    missing = [n for n in (token_var, account_var) if n not in environ or not environ[n]]
     if missing:
         sys.exit(f"proxy-logs: missing environment variable {', '.join(missing)}")
-    token = environ["POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"]
+    token = environ[token_var]
     dsn = read_dsn(args.settings)
 
     def say(line: str) -> None:
         out.write(line.replace(token, "[removed]") + "\n")
 
-    cf = Cloudflare(token, environ["POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"], opener)
+    cf = Cloudflare(token, environ[account_var], opener)
     try:
-        export(cf, dsn, say)
+        (prove if args.prove else export)(cf, dsn, say)
     except Refused as e:
         say(str(e))
-        say("proxy-logs: failed: the token needs Workers Observability and Workers Scripts write"
-            " (an owner setting in Cloudflare's dashboard), or Cloudflare refused the value above")
+        say(f"proxy-logs: failed ({args.account} account, {token_var}): the token needs Workers Observability"
+            " and Workers Scripts write (an owner setting in Cloudflare's dashboard), or Cloudflare refused the"
+            " value above")
         sys.exit(1)
-    say("proxy-logs: ok")
+    say("proxy-logs: permission proven" if args.prove else "proxy-logs: ok")
     return 0
 
 

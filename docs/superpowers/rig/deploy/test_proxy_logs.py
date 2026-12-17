@@ -313,5 +313,54 @@ class ProxyLogsTests(unittest.TestCase):
         self.assertEqual(self.fake.calls, [])
 
 
+    def prove(self, *argv):
+        out = io.StringIO()
+        code = pl.main(["--settings", self.settings, "--prove", *argv], opener=self.fake, environ=ENV, out=out)
+        return code, out.getvalue()
+
+    def test_prove_writes_the_destination_as_it_is_and_changes_nothing_of_the_script(self):
+        # Made by an earlier export; --prove writes it again with the same values.
+        self.run_cmd()
+        destinations, settings = copy.deepcopy(self.fake.destinations), copy.deepcopy(self.fake.settings)
+        self.fake.calls.clear()
+        code, out = self.prove()
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(m, p) for m, p, _ in self.fake.writes()],
+                         [("PATCH", f"observability/destinations/{pl.DESTINATION}")])
+        self.assertEqual(self.fake.destinations, destinations)
+        self.assertEqual(self.fake.settings, settings)
+        self.assertIn("proxy-logs: permission proven", out)
+
+    def test_prove_with_no_destination_yet_creates_it_and_touches_no_script(self):
+        settings = copy.deepcopy(self.fake.settings)
+        code, out = self.prove()
+        self.assertEqual(code, 0, out)
+        self.assertEqual([(m, p) for m, p, _ in self.fake.writes()], [("POST", "observability/destinations")])
+        self.assertEqual(self.fake.settings, settings)
+
+    def test_prove_refused_fails_naming_the_permission_and_writes_nothing(self):
+        self.fake.destinations_allowed = False
+        with self.assertRaises(SystemExit):
+            self.prove()
+        self.assertEqual(self.fake.writes(), [])
+
+    def test_the_legacy_account_s_proxy_is_exported_with_the_legacy_account_s_own_variables(self):
+        # The legacy proxy's failing copies are exceptions of its waitUntil too: its account
+        # exports them to the same Sentry project (the phase 2 review, finding 6).
+        legacy = {"CLOUDFLARE_API_TOKEN": TOKEN, "CLOUDFLARE_ACCOUNT_ID": ACCOUNT}
+        out = io.StringIO()
+        code = pl.main(["--settings", self.settings, "--account", "legacy"], opener=self.fake, environ=legacy, out=out)
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("proxy-logs: ok", out.getvalue())
+        self.assertEqual(self.fake.settings["observability"]["logs"]["destinations"], [pl.DESTINATION])
+        self.assertNotIn(TOKEN, out.getvalue())
+        # The primary account's names are not read for it, nor the legacy ones for the primary.
+        for argv, env, name in ((["--account", "legacy"], ENV, "CLOUDFLARE_API_TOKEN"),
+                                ([], legacy, "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN")):
+            with self.assertRaises(SystemExit) as e:
+                pl.main(["--settings", self.settings, *argv], opener=self.fake, environ=env, out=io.StringIO())
+            self.assertIn(name, str(e.exception.code))
+
+
 if __name__ == "__main__":
     unittest.main()

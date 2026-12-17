@@ -109,6 +109,70 @@ describe("the live comparison", () => {
     ]);
   });
 
+  it("a tie whose values the answers do not show is judged by the API Worker's sort values", async () => {
+    // A team's wins are in its record, under another name: the answers do not show the
+    // metric's value, so the run is read through the test address's sort values.
+    const team = (n: number, wins: number) => ({ team: n, record: { wins } });
+    const req = "/v3/teams?district=ca&metric=wins&limit=3";
+    const files = { "real.txt": `${req}\n`, "edge.txt": "" };
+    const a: Stand = () => ({ body: JSON.stringify([team(1, 9), team(2, 8), team(3, 8)]) });
+    const values = { "1": 9, "2": 8, "3": 8, "4": 8 };
+    const sortValues = (path: string) => {
+      const u = new URL(path, "https://b.invalid");
+      const keys = u.searchParams.getAll("key");
+      return { body: JSON.stringify({ values: Object.fromEntries(keys.map((k) => [k, values[k as keyof typeof values]])) }) };
+    };
+    const b: Stand = (path) =>
+      path.startsWith("/_compare/sort-values") ? sortValues(path) : { body: JSON.stringify([team(1, 9), team(2, 8), team(4, 8)]) };
+    const { io, out, asked } = standIns(files, a, b);
+    expect(await main(ARGS, io)).toBe(0);
+    expect(out).toEqual(["compare-live: 1 requests, 0 equal, 1 equal under ties, 0 differ"]);
+    // Asked again once, then the values of the rows both answers hold, from the test address.
+    expect(asked).toEqual([
+      `a ${req}`, `b ${req}`, `a ${req}`, `b ${req}`,
+      "b /_compare/sort-values?path=%2Fv3%2Fteams&metric=wins&key=1&key=2&key=3&key=4",
+    ]);
+
+    // Values that make the sequences differ are a difference.
+    values["4"] = 7;
+    const again = standIns(files, a, b);
+    expect(await main(ARGS, again.io)).toBe(1);
+    expect(again.out[0]).toBe("differ /v3/teams?district=ca&metric=wins&limit=3 /2/team a=3 b=4");
+  });
+
+  it("sort values the test address does not give stop the comparison, naming the request", async () => {
+    const req = "/v3/teams?metric=wins&limit=2";
+    const files = { "real.txt": `${req}\n`, "edge.txt": "" };
+    const a: Stand = () => ({ body: JSON.stringify([{ team: 1 }, { team: 2 }]) });
+    const b: Stand = (path) =>
+      path.startsWith("/_compare/sort-values") ? { status: 404, body: '{"detail":"Not Found"}' } : { body: JSON.stringify([{ team: 2 }, { team: 1 }]) };
+    const { io } = standIns(files, a, b);
+    await expect(main(ARGS, io)).rejects.toThrow(`compare-live: the sort values of ${req} from https://b.invalid answered 404`);
+  });
+
+  it("a page of a list whose order is the server's plan's is judged against both whole lists", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => ({ key: `m${i}`, event: "e" }));
+    const req = "/v3/matches?district=ont&limit=2";
+    const files = { "real.txt": `${req}\n`, "edge.txt": "" };
+    // Each side pages its own whole list: the server in its plan's order, the Worker in key order.
+    const pager = (list: typeof rows) => (path: string) => {
+      const u = new URL(path, "https://x.invalid");
+      const limit = Number(u.searchParams.get("limit"));
+      const offset = Number(u.searchParams.get("offset") ?? "0");
+      return { body: JSON.stringify(list.slice(offset, offset + limit)) };
+    };
+    const a = pager([rows[3], rows[4], rows[0], rows[1], rows[2]]);
+    const b = pager(rows);
+    const { io, out, asked } = standIns(files, a, b);
+    expect(await main(ARGS, io)).toBe(0);
+    expect(out).toEqual(["compare-live: 1 requests, 0 equal, 1 equal under ties, 0 differ"]);
+    // The whole lists are read a thousand rows a page, with neither limit nor offset of the request's own.
+    expect(asked.slice(4)).toEqual([
+      "a /v3/matches?district=ont&limit=1000&offset=0",
+      "b /v3/matches?district=ont&limit=1000&offset=0",
+    ]);
+  });
+
   it("a command line without both origins and a request file is refused", async () => {
     const { io } = standIns({}, () => ({ body: "" }), () => ({ body: "" }));
     await expect(main(["--a", "https://a.invalid"], io)).rejects.toThrow("usage: compare-live");

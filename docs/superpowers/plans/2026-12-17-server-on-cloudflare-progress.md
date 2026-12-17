@@ -24,8 +24,8 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Phase | State | Date | PR | Evidence |
 |---|---|---|---|---|
 | Design | approved | Thu 2026-12-17 | | the design document as approved |
-| 1 The row store, filled from Google | in progress | Thu 2026-12-17 | | all seven units built and joined on the build branch; the review's High and Medium findings fixed; nothing shipped |
-| 2 Real requests compared | not started | | | |
+| 1 The row store, filled from Google | in progress | Thu 2026-12-17 | #117 | first ship done: merged into `cph-staging` at `cf1bc878` and shipped with sending off (`ROW_STORE_SEND=0`): ship log `20261217T110826Z-cf1bc8781863.log`, `ship: live in 335 s`, last line `ship: ok`; the fill equal, every line `equal=yes`; `make compare-live` `2356 equal, 25 equal under ties, 70 differ`, the differences' causes classified in [the live differences](2026-12-17-server-on-cloudflare-live-differences.md) (none a wrong answer); the changed-rows publish and the comparison fix built. Next ship sends (`ROW_STORE_SEND=1`) |
+| 2 Real requests compared | built and joined | Thu 2026-12-17 | | Q1 to Q4 built and joined on `soc/phase1b` with the changed-rows publish and the comparison fix; not shipped. The next ship uploads both proxies with `COPY_REQUESTS=0`; the copying is switched on by a later ship after phase 1 is verified |
 | 3 The API answered by the API Worker | not started | | | |
 | 4 The pipeline moves to Cloudflare | not started | | | |
 | 5 The watcher's calendar, the purge and the clean-up | not started | | | |
@@ -51,11 +51,11 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 |---|---|---|---|
 | 1 Join (fixture rows and board vectors made again; P2 started and merged) and suites' times | done | Thu 2026-12-17 | After P2's merge and the review's fixes: `make test-backend` `1657 passed` in 61 s; `make test-deploy` `Ran 378 tests … OK` (+5, +3) in 22 s; `make test-frontend` 514 node tests pass, `tsc` and lint clean, 7 s; `make test-api-worker` `88 passed (88)` in 21 s; `tsc --noEmit` in `api-worker` 4 s, exit 0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`; pins unchanged. At the six units' join, before: `make test-backend` `1631 passed` in 79 s; `make test-deploy` `Ran 378 tests … OK` (+5, +3) in 29 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 10 s; `make test-api-worker` `82 passed (82)` in 26 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python kept 27, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run at this join |
 | 2 Review of the whole | done; Highs and Mediums fixed | Thu 2026-12-17 | [the review](2026-12-17-server-on-cloudflare-phase-1-review.md): 3 High, 6 Medium, 7 Low; its "Disposition" table: every High and Medium fixed (finding 5 measured and stated, finding 6 in part as ruled), Lows 10, 12 and 15 done, 11, 13, 14 and 16 left |
-| 3 Token created and granted at Google; first ship, sending off | not started | | |
-| 4 Token in the Worker; calibration run | not started | | |
-| 5 Fill (scheduled jobs paused) | not started | | |
-| 6 Ship with sending on; fill check-only all equal | not started | | |
-| 7 `make compare-live`, with and without headers | not started | | |
+| 3 Token created and granted at Google; first ship, sending off | done | Thu 2026-12-17 | `make row-store-token` 02:40 PT: `row-store-token: created, granted, worker absent`. PR #117 merged (`cf1bc878`); `make ship` 03:08 to 03:20 PT, ship log `20261217T110826Z-cf1bc8781863.log`: `deploy-api-worker` deployed `statbotics-api-worker` with the custom domain `api-test-statbotics.popcornpenguins.com`; `ship: live in 335 s` with `ship: finding: over 5 minutes to live`; `api-worker-check: https://api-test-statbotics.popcornpenguins.com/v3/ serves release cf1bc8781863 (after 0 s, 1 read)`; `commit: cf1bc8781863 on the server after 3 s and the pages after 0 s`; `SHIP CHECK PASSED`; `check-prepared: ok (10512 files)`; `failure-check: ok`; last line `ship: ok`. After: `make smoke` `OK: 10/10 checks passed`; `make verify-web` 200, 200, 200 and the legacy site's 301; `make failure-check` `failure-check: ok`; `make sentry-open` `sentry-open: nothing open`; `/info` names `cf1bc878…`. At the test address `/v3/` answers 200 with `x-statbotics-release: cf1bc878…`; `POST /_row-store/main/meta` with no token and with a wrong token answers 401 `{"detail":"Not authenticated"}`; `/v3/data/failures` answers 404. Pre-deploy checklist: `make test` all suites pass but `test-pages` (99 of 100, then 96 and 98 of 100 on two more runs, each run a different test of `requests.test.mjs` or `eventsOrder.test.mjs` seeing an extra `manifest` request before content drawn; the machine's load was 6 to 8 on 8 CPUs from other work; no page code changed since the release then in production, `98e87d99`); `make export-site` `postexport: 5 shells written` |
+| 4 Token in the Worker; calibration run | in progress | Thu 2026-12-17 | `make row-store-token` 03:21 PT: `row-store-token: exists, granted, worker set`. `make api-worker-sentry-test`: `the API Worker answered 200 {"sent":true}`, `sentry-logs-arrived: 1 of 1 log lines marked sentry-test arrived`; the test error arrived as STATBOTICS-SERVER-E and was archived as a test report. The calibration run not done |
+| 5 Fill (scheduled jobs paused) | done | Thu 2026-12-17 | `make row-store-fill` 03:22 to 03:41 PT, exit 0, the scheduled jobs resumed and the pause window deleted: 126 lines (2002 to 2027 without 2021, five or six tables a season), every line `equal=yes`, 433,226 rows in all (2026: matches 24,341, team_events 11,775, team_years 3,835, events 341; 2027: teams 8,528); `RUN job-row-store-fill finished in 1000 s`. Then `make row-store-fill CHECK_ONLY=1` 03:57 to 04:08 PT: 126 lines, every one `equal=yes` with `upserts=0 deletes=0`, `finished in 601 s`; `make failure-check` `failure-check: ok` |
+| 6 Ship with sending on; fill check-only all equal | ready to ship | Thu 2026-12-17 | `ship.env` on `soc/phase1b`: `ROW_STORE_SEND=1`, `COPY_REQUESTS=0`, `LIMITS_ACT=0`. The changed-rows publish (the review's finding 5, decided Thu 2026-12-17: the plan's "Differences from the approved design", item 4) is built and joined. Not shipped |
+| 7 `make compare-live`, with and without headers | in progress | Thu 2026-12-17 | First run after the fill, 03:42 to 03:56 PT, sending off: `compare-live: 2451 requests, 2356 equal, 25 equal under ties, 70 differ`. The 70 by route: `/v3/years` 34 (ascending orders, the server first a later season, the test address 2002 or 2003: seasons without the metric placed apart), `/v3/matches` 13 (district filters with no season, the server first a later season, `2020onbar_f1m1` against `2017onbar_f1m1`), `/v3/team_events` 11 (the same with districts), `/v3/team_years` 5, `/v3/teams` 4 and `/v3/events` 3 (rows of equal value in another order). Causes classified (`soc/diffs` at `45a2998d`, joined): every one an order the server leaves undefined, 60 of tied metric values and 8 of district pages, 2 not recurring; the comparison now reads the API Worker's sort values (`GET /_compare/sort-values`) and whole lists ([the live differences](2026-12-17-server-on-cloudflare-live-differences.md)). Cause B 8 of 8 equal under ties live; cause A proved only after the next ship, by `make compare-live` with `D` = 0. `HEADERS=1` not run |
 | 8 Replays of two match days | not started | | |
 | 9 The timing rule's outcome | not started | | |
 | 10 The cause of the slow first requests | not started | | |
@@ -67,13 +67,65 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 
 | Unit | State | Date | PR | Evidence |
 |---|---|---|---|---|
-| Q1 The copying proxies | not started | | | |
-| Q2 The copy comparison in the API Worker | not started | | | |
-| Q3 The limits, logging without acting | not started | | | |
-| Q4 Deploy and rig for phase 2 | not started | | | |
+| Q1 The copying proxies | built and joined | Thu 2026-12-17 | | `soc/q1` at `e24aa950` merged; at the join the proxies hash the answer on its way instead of reading a clone (interfaces, "Settled at the phase 2 join") |
+| Q2 The copy comparison in the API Worker | built and joined | Thu 2026-12-17 | | `soc/q2` at `8b6197f2` merged; wired into `index.ts` at the join |
+| Q3 The limits, logging without acting | built and joined | Thu 2026-12-17 | | `soc/q3` at `bcf07701` merged; wired into `index.ts` and the lines at the join |
+| Q4 Deploy and rig for phase 2 | built and joined | Thu 2026-12-17 | | `soc/q4` at `028cb513` merged; `deploy.sh`'s legacy upload joined with Q1's script |
+| Join of the four and the live differences | done | Thu 2026-12-17 | | see "Phase 2 join" below |
 | Observed: does the proxies' `COPY_TOKEN` survive an upload? | not started | | | |
 | Three days with no difference left unexplained | not started | | | |
 | The limits' table given to the owner | not started | | | |
+
+### Phase 2 join
+
+Thu 2026-12-17, on `soc/phase1b`: `origin/cph-staging` (nothing new), then `soc/diffs`,
+`soc/q1`, `soc/q2`, `soc/q3` and `soc/q4` merged; conflicts in `sentry_setup.py` (both
+readers kept) and `deploy.sh` (Q1's script-file upload of the legacy proxy kept, Q4's
+`upload-proxies` calling it). The wiring and settlements are in
+[the interfaces](2026-12-17-server-on-cloudflare-interfaces.md#settled-at-the-phase-2-join).
+Suites, on a machine loaded to 16 to 18 on 8 CPUs by other work (times inflated):
+`make test-backend` `1670 passed` in 248 s; `make test-deploy` `Ran 412 tests … OK` (+5,
++3) in 87 s; `make test-frontend` node tests, `tsc` and lint clean, 5 s; `make
+test-api-worker` `170 passed (170)` in 57 s; `tsc --noEmit` in `api-worker` exit 0;
+`test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py`
+`Ran 5 tests … OK`. Pins: Python kept 27, baseline 14, unfixed 0; TypeScript kept 42 (the
+observers' boundary `observed`), baseline 5, unfixed 3; `"round"` 2. `make test-pages` not
+run: the machine stayed at a load of 13 to 18 on 8 CPUs from other work's CPU-bound
+processes from 13:15 to 13:34 PT, so the question of its 1 to 4 failures on a loaded
+machine is still open for a quiet one.
+
+### Phase 2 review's findings fixed
+
+Thu 2026-12-17: [the phase 2 review](2026-12-17-server-on-cloudflare-phase-2-review.md)
+(0 High, 3 High-2, 9 Medium, 4 Low), every finding fixed, its "Disposition" table naming
+each fix and test. Suites after, on a quiet machine: `make test-backend` `1673 passed` in
+66 s; `make test-deploy` `Ran 416 tests … OK` (+5, +3) in 28 s; `make test-frontend` 514
+node tests pass, `tsc` and lint clean, 6 s; `make test-api-worker` `184 passed (184)` and
+the proxies over HTTP (`test-http/`, 2 tests) in 16 s; `tsc --noEmit` in `api-worker` exit
+0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python
+kept 28 (the sweep's budgeted read, `_answers_within_budget`), baseline 14, unfixed 0;
+TypeScript kept 42, baseline 5, unfixed 3; `"round"` 2. Found: the legacy account's plan is
+not readable with its token (`GET /accounts/{account}/subscriptions` refused 403); the
+queue objects' cost estimated at about $0.30 to $0.60 a month (the plan's "Differences from
+the approved design", item 6). The next ship needs the legacy token to hold Workers
+Observability write (its proxy's log export) and changes both proxies' compatibility date
+(DEPLOY.md §1, `upload-proxies`).
+
+### A refused permission costs nothing
+
+Thu 2026-12-17: the ship's new first-part step `proxy-permissions` (after `settings-check`,
+before anything is built) runs `proxy_logs.py --prove` for both accounts, writing each
+log destination with the values it holds, so a token without Workers Observability write
+stops the ship before production changes; `upload-proxies` says in the ship log which
+account's proxy it reached. `make test-deploy` `Ran 423 tests … OK` (+5, +3) in 29 s;
+`test_documents.py` with `test_allowed_fallbacks.py` `21 passed`. **An outside call made by
+mistake while building it:** a first version of a test printed the step's command through
+a shell, whose quoting ran `proxy_logs.py --prove --account legacy` once with the real
+legacy token, about 06:15 PT. It created the destination `statbotics-sentry-logs` in the
+legacy account (used by no Worker: the legacy proxy's log setting names none, read after)
+and so showed that the legacy token holds Workers Observability write. The test now prints
+with make's own `$(info)` and no Cloudflare credential in its environment. The destination
+is what the next ship's `proxy-permissions` would create; it was left as it is.
 
 ## Phases 3 to 6
 
@@ -103,6 +155,16 @@ Units are listed here when each phase is detailed in the plan.
   serving process at each publish, outside the budget. The owner decides before
   `ROW_STORE_SEND=1` (coordinator step 6): the plan's "Differences from the approved
   design", item 4, with the options.
+- Thu 2026-12-17, the first ship's checklist: `make test-pages` failed three runs out of
+  three, each time a different test (`requests.test.mjs` team-254-2024, teams-2024,
+  team-254, team-254-settled; `eventsOrder.test.mjs` "no follows"), each seeing an extra
+  `manifest` (or season part) request before content drawn, with the machine's load at 6
+  to 8 on 8 CPUs from other work. No page code or page test changed in #117. The likely
+  cause is the store's 20 ms head start losing its race under load, so the suite depends on
+  the machine's speed; not yet confirmed on a quiet machine. DEPLOY.md §2's item
+  "Frontend exports" (`cd frontend && yarn export`, "4 shells") no longer works by
+  itself: the export refuses without its six settings; `make export-site` gives them and
+  printed `postexport: 5 shells written`.
 - Left for the owner: the Worker's slow-request lines have no daily cap (the server's are capped at
   `API_LINES_PER_DAY`); `make api-worker-sentry-test` matches its line by the text
   `sentry-test`, so an earlier line can count; the Mermaid diagram D1 changed in

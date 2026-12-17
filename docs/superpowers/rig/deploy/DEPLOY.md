@@ -58,15 +58,23 @@ make ship        # build both halves, roll the mirror's server, upload the stati
 `make ship` reads the release once: the commit the deploy checkout is at
 (`git rev-parse HEAD`). It refuses to start without the two reporting
 addresses in [ship.env](ship.env) (`SENTRY_DSN_SERVER`, `SENTRY_DSN_PAGES`,
-written by `make sentry-setup`) and the two `POPCORNPENGUINS_CLOUDFLARE_*`
-variables (§9), and `check-deploy-src` refuses a checkout that is not on
-`cph-staging` or holds uncommitted changes under `backend/`, `frontend/` or
-`api-worker/`. Its first part stops at the first step that fails:
+written by `make sentry-setup`), the two `POPCORNPENGUINS_CLOUDFLARE_*`
+variables and the legacy account's `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+(§9), and with `COPY_REQUESTS` or `LIMITS_ACT` of ship.env other than `0` or `1`,
+naming it; `check-deploy-src` refuses a checkout that is not on
+`cph-staging` or holds uncommitted changes under `backend/`, `frontend/`,
+`api-worker/` or `docs/superpowers/rig/deploy/proxy/`. Its first part stops at the
+first step that fails:
 
 1. `settings-check`: reads the live `statbotics-api` service's setting names
    (read-only) and refuses the roll, naming each one, when the service lacks a
    setting it must hold (`python3 -m src.settings --list service` in the
-   backend gives the list).
+   backend gives the list). Then `proxy-permissions`: `proxy_logs.py --prove`, for the
+   primary account and then with `--account legacy`, writes each account's log destination
+   `statbotics-sentry-logs` with the values it already holds (or creates it, used by no
+   Worker yet), which proves the token's Workers Observability write, the one permission
+   `upload-proxies` needs that a script upload does not prove. No Worker changes; a refusal
+   stops the ship before anything of production has changed.
 2. `archive-check`: `site_static.py check` reads `builds.json` from
    `SITE_ARCHIVE` and from `SITE_ARCHIVE_ALSO` (read-only), and stops the ship
    when either has none or cannot be read (§10, "An archive without its list").
@@ -83,12 +91,52 @@ variables (§9), and `check-deploy-src` refuses a checkout that is not on
    lockfile pins, which uploads the API Worker `statbotics-api-worker` to its test
    address (`TEST_ADDRESS` of [ship.env](ship.env), §6) with `--var` for the release
    (`RELEASE_COMMIT`), the server project's reporting address (`SENTRY_DSN`, from
-   `SENTRY_DSN_SERVER`) and the two probe switches (`PUBLISH_PROBE`, `IDLE_PROBE` of
-   ship.env). The command sets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from
+   `SENTRY_DSN_SERVER`), the two probe switches (`PUBLISH_PROBE`, `IDLE_PROBE` of
+   ship.env), the limits' switch (`LIMITS_ACT` of ship.env) and the server's own
+   `run.app` address (`SERVER_ORIGIN`, read from the service; the step fails when none
+   is read). The command sets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from
    the two `POPCORNPENGUINS_CLOUDFLARE_*` variables, because in this repository the
    unprefixed names are the legacy account's (§9). A Worker deploy has no gap:
    Cloudflare switches its code between requests.
-8. `roll`: `gcloud run services update statbotics-api --image …
+8. `upload-proxies`: `deploy.sh upload-proxies` from the deploy checkout uploads the
+   proxy Worker `statbotics-proxy` of both accounts with `COPY_REQUESTS` of ship.env
+   written into their scripts: the legacy account's first (with the unprefixed
+   `CLOUDFLARE_*` names, its own) and its log export, then the primary account's and its
+   log export, each set again because an upload resets it (§3, "The copy and the
+   limits"); the legacy token therefore needs Workers Scripts and Workers Observability
+   write in its account. Each upload is multipart with metadata naming the compatibility
+   date and keeping the Worker's secrets (`keep_bindings`). Every answer of Cloudflare's
+   interface is checked; a refused upload stops the ship before the roll. The ship log says
+   where production stands: `upload-proxies: the legacy account's proxy uploaded and its log
+   export set`, then the same for the primary account's. A refusal in the legacy account
+   (`stopped in the legacy account; the primary account's proxy is unchanged`) leaves the
+   primary account's proxy, the server and the site as the previous release left them; only
+   the API Worker at the test address is new. A refusal in the primary account (`stopped in
+   the primary account; the legacy account's proxy is this release's`) leaves the legacy
+   proxy new and the primary old, with the server and the site as before; with
+   `COPY_REQUESTS=0` both proxies answer every client as before. The next `make ship` uploads
+   both again.
+
+   **One compatibility date.** Every Worker the rig uploads (the API Worker, the site and
+   both proxies) names the compatibility date of `api-worker/wrangler.toml`
+   (`compatibility_date.py`), the date the API Worker's and the proxies' tests run at;
+   the ship refuses to start without it. **The first ship that names it changes the
+   proxies' date**: before it they were uploaded with none, so they ran at Cloudflare's
+   oldest date, 2021-11-02. Read against Cloudflare's list of compatibility flags (Thu
+   2026-12-17), the flags between that date and 2026-12-01 that can change what a
+   pass-through proxy does for a client are: `url_standard` (2022-10-31: the WHATWG URL
+   parser, so a path with `//`, a percent-encoded character or a malformed escape reaches
+   the server as the client wrote it, where the old parser collapsed, re-encoded or
+   refused it), `fetch_standard_url` (2024-06-03), `upper_case_all_http_methods`
+   (2024-10-14: a lower-case method such as `patch` is accepted), `brotli_content_encoding`
+   (2024-04-29: `br` passes between client and server), and
+   `strip_authorization_on_cross_origin_redirect` (2025-09-01, only for a redirect the
+   proxy follows; it follows none, since the client's request is forwarded with its
+   `manual` redirect mode). The streams flags (`streams_enable_constructors`,
+   `transformstream_enable_standard_constructor`, `fixup-transform-stream-backpressure`)
+   are what the copying path needs. None changes a well-formed `GET` of the API; the
+   API's own paths and parameters hold no `//` or malformed escapes.
+9. `roll`: `gcloud run services update statbotics-api --image …
    --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN`,
    `R2_PRIVATE_BUCKET`, the row store's `ROW_STORE_URL` and `ROW_STORE_SEND`, the
    five API latency settings and the run lines' progress ceiling from
@@ -97,16 +145,16 @@ variables (§9), and `check-deploy-src` refuses a checkout that is not on
    `python3 -m src.settings --list roll`, §7), and `--update-secrets
    ROW_STORE_TOKEN=row-store-token:latest` (`--list roll-secrets`); every other
    setting the service holds is kept.
-9. `upload-files`: `site_static.py stage`, then `site_static.py step-one`, which
+10. `upload-files`: `site_static.py stage`, then `site_static.py step-one`, which
    writes step one of the two-step upload into `frontend/out-step-one` (the live
    build's pages with every file under `_next/static/`: the new build's and
    every retained build's), then `wrangler deploy --assets frontend/out-step-one`
    to the Worker `statbotics-site` (§10, "The two-step upload").
-10. `files-check`: `ship_check.py --new-files frontend/out` asks every file of the
+11. `files-check`: `ship_check.py --new-files frontend/out` asks every file of the
    new build at the site (HEAD), in whole rounds 5 s apart, until every file
    answers 200 with its type and keeping in 3 rounds in a row, for at most 180 s;
    past the bound the ship fails here, before the new pages are uploaded.
-11. `upload-pages`: `wrangler deploy --assets frontend/out` (the new pages), then
+12. `upload-pages`: `wrangler deploy --assets frontend/out` (the new pages), then
    `site_static.py shipped`, which writes the commit and the time it went live
    into the build's `builds.json` entry and keeps the build's pages for the next
    ship's step one (§10).
@@ -263,8 +311,10 @@ affected — that is precisely the situation this rule exists for. Run `make shi
 Prereqs: `gcloud` auth (chondl@gmail.com), ADC present, `node` and `yarn`, and
 `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` and
 `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` in the environment (§9) for the
-upload, the API Worker's deploy and check, the build archive and the private
-bucket; the ship check inside `make ship` also needs `playwright-cli`.
+upload, the API Worker's deploy and check, the primary proxy's upload, the build
+archive and the private bucket, and the legacy account's `CLOUDFLARE_API_TOKEN` and
+`CLOUDFLARE_ACCOUNT_ID` for the legacy proxy's upload; the ship check inside
+`make ship` also needs `playwright-cli`.
 
 The ship's export step installs the site's packages itself: it runs
 `yarn install --frozen-lockfile` in `frontend/` before `yarn export`, which
@@ -597,14 +647,25 @@ the row store (§6); every client is still answered by the server.
 refresh), the pipeline sends the season's rows whose hash changed since its last-sent
 record to the row store, in batches of `ROW_STORE_BATCH_ROWS` (500) rows with a pause of
 `ROW_STORE_PAUSE_S` (0.05 s) between them, commits, and checks the row store against the
-pipeline tables. `ROW_STORE_SEND` in [ship.env](ship.env) switches it: `0` until the
-fill, then `1`; every roll sets it, so `ROW_STORE_SEND=0` and one ship switch the step off.
+pipeline tables. `ROW_STORE_SEND` in [ship.env](ship.env) switches it: `1` since the
+fill; every roll sets it, so `ROW_STORE_SEND=0` and one ship switch the step off.
 The send holds the server's process for at most `ROW_STORE_SEND_BUDGET_S` (15 s) a
 publish and never makes a run happen again: a refusal, or a row store that does not
-answer, records the failure `row-store-failed`; a send stopped by the budget records the
-note `row-store-behind`, and the next publish of the season sends what is still owed; a
-check that finds a table different records `row-store-differs`, repaired by the fill
-once its cause is found. ship.env's batch and pause are given to the fill job and are the
+answer, records the failure `row-store-failed`. What a publish planned and did not
+bring to the row store (a publish the budget stopped, a refused send) is written to the
+ledger of what is owed (`state/row_store/main/owed.json`), paid by the next publish of
+the season and by the daily sweep, which pays every season the ledger holds with no
+budget, once the row store has answered one read within the budget; the first payment that
+fails ends the paying for that run, so a row store that is down costs the sweep one read's
+budget, not every entry's tries. A publish the budget stopped records the note `row-store-behind`, its log line
+`ROW STORE {year} behind: … {n} rows owed, {c} of them changed` (the run line's
+`row_store_owed` and `row_store_owed_age_s` give the ledger's rows and the age of its
+oldest debt); a debt older than 26 h, which the sweep has had its day to pay, is the
+failure `row-store-owed`. A release builds every row again, the rows whose inputs
+changed first, so the note is expected for a publish or two after a ship, and a
+`row-store-owed` is not. A check that finds a table different, or a row the publish did
+not build different when built for the check's sample, records `row-store-differs`,
+repaired by the fill once its cause is found; the fill's own check compares every row. ship.env's batch and pause are given to the fill job and are the
 replay's first settings; the service runs with the defaults of `backend/src/settings.py`,
 the same values.
 
@@ -640,8 +701,13 @@ its gap.
 (`backend/tests/data/api_fixture/requests_real.txt` and `requests_edge.txt`; `REQUESTS=`
 with absolute paths for others) to the server's own `run.app` address and to the test
 address, one request at a time, and ends `compare-live: N requests, E equal, T equal under
-ties, D differ`, failing when `D` is not 0. `HEADERS=1` also prints the response headers
-that differ for the first request of each route family.
+ties, D differ`, failing when `D` is not 0. It judges rows of equal sort value by the
+values the test address's `GET /_compare/sort-values` gives (read only, at most 100 rows a
+request; the server's answers do not show every sort value), and for a page of a list
+whose order the server leaves to its plan (`/v3/matches` with a district, `/v3/team_events`
+with `norcal` or `socal`, no `metric`) it reads both whole lists page by page and judges the
+page by them. `HEADERS=1` also prints the response headers that differ for the first
+request of each route family.
 
 **The edge check.** `make edge-copy-check` writes `test/edge-copy-check.bin` in the site
 bucket with `cache-control: public, s-maxage=86400, max-age=60`, reads it at the data
@@ -653,6 +719,90 @@ also after a failure. It needs the deploy token's permission to purge the zone's
 **The API Worker's reports.** `make api-worker-sentry-test` asks the API Worker at the test
 address for one `sentry-test` log line and one test error (the row store's token read
 from Google's secret store and sent in a header), then reads the line back from Sentry.
+
+### The copy and the limits
+
+Phase 2 of [the server on Cloudflare](../../specs/2026-12-16-server-on-cloudflare-design.md)
+holds the API Worker to the server's answers on real requests, with nothing a client sees
+changed.
+
+**The copy.** Both accounts' proxy Workers (`statbotics-proxy`, in front of
+`api-statbotics.popcornpenguins.com` and `api-statbotics.iterativerefinement.com`) answer
+every request from the server exactly as before. When `COPY_REQUESTS` is `1`, each `GET`
+outside `/v3/data/` and other than `/v3/site/update_curr_year` (the pipeline's own calls) is
+then copied in the background to the test address, with the copy token, the client's
+address and user agent, the address asked, and the server's status, SHA-256 and time. The
+proxy passes the answer to the client chunk by chunk, each chunk written to the client first
+and hashed after, and reads the server no faster than the client reads, so it never holds an
+answer whole; an answer with `Content-Length` keeps it (a fixed-length stream), so a client
+gets the same status, headers and bytes with copying on as off (`test-http/`, over HTTP).
+The copy is sent once the client has read the whole answer; a client that stops reading
+first leaves no copy and nothing reported, and a hash that fails leaves the client's answer
+whole and abandons the copy with an exception. With `COPY_REQUESTS=0` a proxy returns the
+server's answer object itself, as before the copy existed. The copy cannot delay or change the client's answer; a copy that fails is an exception of the
+proxy, which each account's log export sends to Sentry.
+
+**The legacy account's plan.** Not read: the legacy token's read of the account's
+subscriptions (`GET /accounts/{account}/subscriptions`) was refused 403 on Thu 2026-12-17;
+it reads the account's Workers settings (usage model `standard`, which both plans show) and
+its observability destinations. If the legacy account is on the Workers Free plan, each
+request through its proxy has 10 ms of CPU and 50 subrequests (a copied request makes two:
+the server and the copy), and 100,000 requests a day (the copies count at the primary
+account's API Worker, not here); hashing a 6 MiB bulk page measured 2.3 ms of CPU on an
+aarch64 Linux machine, before passing its chunks through the script, so a bulk page through
+the legacy address may come near the 10 ms. Reading the plan needs a token with Billing
+Read on that account; check it before `COPY_REQUESTS=1`.
+
+The API Worker answers the copy
+as any request and compares its answer with the server's: a different SHA-256 is fetched
+again from the server's own address (`SERVER_ORIGIN`) and judged as the live comparison
+judges (a metric list by the row store's sort values): equal under ties, or written as one
+`copy-difference` log line. A differing page of a list whose order the server leaves to its
+plan is counted `order_undefined` and not judged (only `make compare-live` reads the whole
+lists). The server is asked again at most 4 at a time and 100 times an interval per
+isolate; a copy past either is counted `not_compared`. Each isolate writes a `copy-summary`
+line per interval, when a later copy reaches it, so the totals are a lower bound.
+`make copy-differences [HOURS=24]` prints the differences grouped by route family and the
+first differing JSON pointer. Every ship uploads both proxies (§1, `upload-proxies`) with
+`COPY_REQUESTS` of [ship.env](ship.env) written into their scripts, so `COPY_REQUESTS=0`
+and one ship switch the copying off.
+
+**The copy token.** `COPY_TOKEN` is the secret the two proxies and the API Worker share; a
+request carrying a wrong one is refused 401, and one carrying none is an ordinary request
+identified by its own address. It is in no operator's environment. `make copy-token` makes it
+once in Google's secret store as `copy-token` (the step `deploy.sh copy-secret`; no account
+of Google's is granted it), reads Google's latest version into its own process and gives it
+to `wrangler secret put COPY_TOKEN` through standard input for the API Worker and the primary
+account's proxy (with the primary account's variables) and for the legacy account's proxy
+(with the legacy account's own); each of the three must exist, or nothing is put. It prints
+`copy-token: <created|exists|rotated>, set in statbotics-api-worker, statbotics-proxy, legacy
+statbotics-proxy`, is safe to run any number of times, and makes a new value only with
+`ROTATE=1`; a Worker's secret takes effect at once, so no ship need follow. Every proxy
+upload asks Cloudflare to keep the Worker's secrets (`keep_bindings`); that the secret
+survives is still to be seen, in the order of §9, "The copy token", before `COPY_REQUESTS`
+becomes `1`.
+
+**The limits.** The API Worker identifies a client by its address and user agent (a copy's
+from the copy's headers, any other request's from its own), named by a client id keyed from
+the Worker's row store token, so a line cannot be turned back into an address, and gives
+each client with requests in flight a `ClientQueue` object: at most 4 requests in flight, a
+queue of up to 30 s, and 600 requests a minute at one location. With `LIMITS_ACT=0`
+(ship.env, passed as `--var` by every ship) they only log: one `client-limits` line per
+client and five minutes, with its requests, its most in flight, its most in a minute (the
+queue's own count, every location's), how many would have waited and for how long at most,
+how many would have been refused, and no address. With `LIMITS_ACT=0` a request enters its
+client's queue beside its answer, never before it, so no answer waits on the queue, and the
+queue sets no timer, so nothing keeps its object awake between a client's requests. **What
+phase 2's lines can show:** the limits see the proxies' copies, each sent after its client
+has the server's whole answer, so `max_in_flight` and the waits are the copies' overlap and
+understate a client's own requests in flight (a client of 33 bulk pages at once shows few);
+the figures are the client's own only when the API Worker answers it directly (phase 3). A failure inside the
+limits or the copy comparison leaves the answer as it would be without them: it is one
+Sentry error per cause a day ("The limits failed, the answer unchanged", "The copy
+comparison failed, the answer unchanged") and `observe_failed` on the API Worker's summary
+lines (`make api-latency`). `make limits-table [HOURS=24]` prints the clients by how
+near each came to a limit. The limits act (`LIMITS_ACT=1`) only once the owner has read that
+table on real traffic, in phase 3.
 
 ### After a rebuild
 
@@ -752,7 +902,10 @@ flowchart TB
 The API Worker and the row store are phases 1 and 2 of
 [the server on Cloudflare](../../specs/2026-12-16-server-on-cloudflare-design.md): the
 API Worker answers the public API and the two filtered tabs at the test address only,
-from the row store, and no client or page is sent there yet.
+from the row store, and no client or page is sent there yet. In phase 2 the proxies in
+front of both API addresses also copy each API request to it in the background when
+`COPY_REQUESTS` is `1`, and the API Worker compares its answer with the server's (§3, "The
+copy and the limits"); the client's answer is still the server's.
 
 There is no relational DB: the blob store is the pipeline's whole datastore
 (2026-07-27 on). The edge blob store holds every file a page reads, written by
@@ -832,9 +985,9 @@ and API after each cycle.
 | Edge blob store | **Cloudflare R2** bucket `statbotics-site`, custom domain `data-statbotics.popcornpenguins.com` (no Worker route) | Every site-read object is written there as key + `.bin`, plus the index `manifest.bin` (backend `src/google/site_store.py`); the icon files live only there. The server and its jobs require `R2_ACCOUNT_ID`, `R2_BUCKET` and the key pair below (`src/settings.py`); there is no mode without them. See [DATA-REFRESH.md §8](../DATA-REFRESH.md#8-the-r2-mirror-and-the-home-page-files). |
 | Private bucket | **Cloudflare R2** bucket `statbotics-private`, no public address, no custom domain | The failure record (`failures/{source}.json`, `failures/_started.json`, `failures/pause.json`, `failures/_alerted.json`), TBA's answers kept as evidence (`evidence/tba/…`) and, from the seeing ship, the build archive (`site-builds/`, §10). Created by `make private-bucket` (prints `exists` or `created`). The server reaches it with its R2 key and the setting `R2_PRIVATE_BUCKET`, which the roll sets; `make private-bucket-check` puts, reads and deletes `failures/_probe.json` with that key. The rig reaches it with the Cloudflare token (`r2_api.py`). |
 | Scheduler | **Cloud Scheduler** `statbotics-update`, `statbotics-gc`, `statbotics-tba-sweep`, `statbotics-refresh-teams`, `statbotics-update-icons` | The sources table (`backend/src/failures/sources.json`) defines all five. `statbotics-update`: `*/5 * * * *` → `/v3/site/update_curr_year`. Daily (UTC): `statbotics-gc` 04:30 → `/v3/data/gc_blobs`, `statbotics-tba-sweep` 05:30 → `/v3/data/revalidate_tba`, `statbotics-refresh-teams` 06:30 → `/v3/data/refresh_teams`, `statbotics-update-icons` 07:30 → `/v3/data/update_icons`. Each calls the server's `run.app` address (never a Cloudflare address, which cuts a long run off at the edge), GET, deadline 1800 s, no retries. `make schedule` creates each absent job and updates each present one to match the table; `make pause-cron` / `resume-cron` cover all five and the pause window (§3); `make run-job SOURCE=…` runs one now. |
-| CDN/DNS/TLS | **Cloudflare**, in **two accounts** — PRIMARY zone `popcornpenguins.com` (`deploy.sh dns-pp`) and legacy zone `iterativerefinement.com` (`deploy.sh dns-legacy`) | PRIMARY routes: `statbotics.popcornpenguins.com/*` → `statbotics-site`; `api-statbotics.popcornpenguins.com/*` → `statbotics-proxy`, which rewrites Host to the `*.run.app` origin and whose map names only the API's address. `preview-statbotics…` is the custom domain of `statbotics-site`; `data-statbotics…` is the custom domain of the R2 bucket. Edge TLS throughout. Legacy worker 301s the site's legacy hostname to the primary (path+query preserved; `REDIRECT_STATUS=302` env overrides for a staged cutover) and still proxies the legacy api hostname. Each `deploy.sh` step checks every answer of Cloudflare's interface and creates records and routes only when absent. The blob addresses (`blobs-statbotics.*`, Workers `statbotics-blob-proxy` over Google's storage) stay until the decommissioning deletes them (§11); no step creates them. run.app hosts are stable across revisions, so redeploys need no DNS change. |
-| API Worker | **Cloudflare** Worker `statbotics-api-worker` (`api-worker/wrangler.toml`), custom domain `api-test-statbotics.popcornpenguins.com`, Durable Object class `RowStore` (SQLite) with the objects `main` and `replay`, created with the location hint `enam` | Uploaded by `make ship` (`deploy-api-worker`, §1) with `RELEASE_COMMIT`, `SENTRY_DSN`, `PUBLISH_PROBE` and `IDLE_PROBE` as `--var`; `wrangler.toml` holds no `[vars]`, so a deploy has only what the ship passes. Its secret `ROW_STORE_TOKEN` is set by `make row-store-token`. Hourly cron for the idle probe. Its log lines and errors go to Sentry's server project. Checked by `api-worker-check` inside every ship. |
-| Secrets | **Secret Manager** `tba-auth-key`, `r2-access-key-id`, `r2-secret-access-key`, `row-store-token` | compute SA granted `secretAccessor`. The R2 pair comes from `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the operator's environment (`./deploy.sh secrets`). `row-store-token` is made, granted and copied into the API Worker by `make row-store-token` (§9). `db-password` was deleted with Cloud SQL on 2026-07-27. |
+| CDN/DNS/TLS | **Cloudflare**, in **two accounts** — PRIMARY zone `popcornpenguins.com` (`deploy.sh dns-pp`) and legacy zone `iterativerefinement.com` (`deploy.sh dns-legacy`) | PRIMARY routes: `statbotics.popcornpenguins.com/*` → `statbotics-site`; `api-statbotics.popcornpenguins.com/*` → `statbotics-proxy`, which rewrites Host to the `*.run.app` origin and whose map names only the API's address. `preview-statbotics…` is the custom domain of `statbotics-site`; `data-statbotics…` is the custom domain of the R2 bucket. Edge TLS throughout. Legacy worker 301s the site's legacy hostname to the primary (path+query preserved; `REDIRECT_STATUS=302` env overrides for a staged cutover) and still proxies the legacy api hostname. Each `deploy.sh` step checks every answer of Cloudflare's interface and creates records and routes only when absent. Every `make ship` uploads both accounts' `statbotics-proxy` scripts (`deploy.sh upload-proxies`, §1), which copy API requests to the API Worker when `COPY_REQUESTS` is `1` (§3, "The copy and the limits"); their secret `COPY_TOKEN` is set by `make copy-token`. The blob addresses (`blobs-statbotics.*`, Workers `statbotics-blob-proxy` over Google's storage) stay until the decommissioning deletes them (§11); no step creates them. run.app hosts are stable across revisions, so redeploys need no DNS change. |
+| API Worker | **Cloudflare** Worker `statbotics-api-worker` (`api-worker/wrangler.toml`), custom domain `api-test-statbotics.popcornpenguins.com`, Durable Object class `RowStore` (SQLite) with the objects `main` and `replay`, created with the location hint `enam`; class `ClientQueue` (SQLite, migration `v2`), one object per client with requests in flight | Uploaded by `make ship` (`deploy-api-worker`, §1) with `RELEASE_COMMIT`, `SENTRY_DSN`, `PUBLISH_PROBE`, `IDLE_PROBE`, `LIMITS_ACT` and `SERVER_ORIGIN` as `--var`; `wrangler.toml` holds no `[vars]`, so a deploy has only what the ship passes. Its secrets: `ROW_STORE_TOKEN`, set by `make row-store-token`, and `COPY_TOKEN`, set by `make copy-token`. Hourly cron for the idle probe. Its log lines and errors go to Sentry's server project. Checked by `api-worker-check` inside every ship. |
+| Secrets | **Secret Manager** `tba-auth-key`, `r2-access-key-id`, `r2-secret-access-key`, `row-store-token`, `copy-token` | compute SA granted `secretAccessor` on each but `copy-token`, which only the rig reads, into the Workers (`make copy-token`, §9). The R2 pair comes from `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the operator's environment (`./deploy.sh secrets`). `row-store-token` is made, granted and copied into the API Worker by `make row-store-token` (§9). `db-password` was deleted with Cloud SQL on 2026-07-27. |
 | Images | **Artifact Registry** repo `statbotics` | built by Cloud Build |
 
 **The server's settings** (`backend/src/settings.py`). The service must hold
@@ -933,17 +1086,17 @@ the operator's environment.
 | Env var | Used by |
 |---|---|
 | `TBA_AUTH_KEY` | `deploy.sh secrets` (writes it to Secret Manager); rig scripts via `rig_bootstrap.py` |
-| `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` | `make ship` (the upload to `statbotics-site`, the API Worker's deploy, given to wrangler as `CLOUDFLARE_API_TOKEN` on its own command, and its check, the build archive in the private bucket, `failures/_started.json`); `make ship-check` (the Worker rule); `make row-store-token` (the Worker scripts list and `wrangler secret put`); `make edge-copy-check` (the test file and the purge, which needs the permission Zone, Cache Purge); `make private-bucket`, `archive-init`, `archive-copy`, `archive-compare`; `make pause-cron`, `resume-cron`, `reprocess-year` (the pause window); `make site-route-show`; `deploy.sh dns-pp`, `proxy` and `blobs-retire` (PRIMARY zone popcornpenguins.com) |
+| `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` | `make ship` (the upload to `statbotics-site`, the API Worker's deploy, given to wrangler as `CLOUDFLARE_API_TOKEN` on its own command, and its check, the build archive in the private bucket, `failures/_started.json`); `make ship-check` (the Worker rule); `make row-store-token` and `make copy-token` (the Worker scripts list and `wrangler secret put`); `make edge-copy-check` (the test file and the purge, which needs the permission Zone, Cache Purge); `make private-bucket`, `archive-init`, `archive-copy`, `archive-compare`; `make pause-cron`, `resume-cron`, `reprocess-year` (the pause window); `make site-route-show`; `deploy.sh dns-pp`, `proxy`, `upload-proxies` and `blobs-retire` (PRIMARY zone popcornpenguins.com) |
 | `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` | the same targets; also the R2 account id (`R2_ACCOUNT_ID`) given to reprocess jobs, `make sentry-test`'s job and `make private-bucket-check` |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | `deploy.sh secrets` (writes them to Secret Manager as `r2-access-key-id` and `r2-secret-access-key`, which the mirror's server and the reprocess jobs read; `make private-bucket-check` reads them from there) |
 | `SENTRY_AUTH_TOKEN` | `make sentry-setup`, `sentry-usage`, `sentry-recent`, `sentry-open`, `sentry-test`: reading and setting up Sentry through its interface. Never printed or written. `make ship` reports without it (the two reporting addresses are plain settings in [ship.env](ship.env)) and uses it, where present, only to resolve a passed step's issue; the workflows do not need it |
-| `CLOUDFLARE_API_TOKEN` | `deploy.sh dns-legacy` and `blobs-retire` (legacy zone iterativerefinement.com) |
-| `CLOUDFLARE_ACCOUNT_ID` | `deploy.sh dns-legacy` and `blobs-retire` |
+| `CLOUDFLARE_API_TOKEN` | `make ship` (the legacy account's proxy and its log export, `deploy.sh upload-proxies`: Workers Scripts and Workers Observability write); `make copy-token` (the legacy account's Worker scripts list and its proxy's `wrangler secret put`); `deploy.sh dns-legacy` and `blobs-retire` (legacy zone iterativerefinement.com) |
+| `CLOUDFLARE_ACCOUNT_ID` | the same |
 
 Routine `make ship` needs `gcloud` auth, the two
-`POPCORNPENGUINS_CLOUDFLARE_*` variables and the two reporting addresses in
-`ship.env`. `CLOUDFLARE_*` are needed only when (re)running `dns-legacy` or
-`blobs-retire`,
+`POPCORNPENGUINS_CLOUDFLARE_*` variables, the legacy account's two `CLOUDFLARE_*`
+variables (for its proxy's upload; the ship refuses to start without them) and the two
+reporting addresses in `ship.env`.
 `TBA_AUTH_KEY` and the `R2_*` pair only when (re)writing the Secret Manager
 entries, and `SENTRY_AUTH_TOKEN` only to read or set up Sentry.
 
@@ -972,6 +1125,19 @@ absent`), `make ship` (which creates the API Worker and attaches the token to th
 service), `make row-store-token` again (`worker set`). The rig commands that need the
 token (`make api-worker-sentry-test`) read Google's latest version into their own process
 and send it in a header; it is never on a command line, in a file or in output.
+
+### The copy token
+
+`COPY_TOKEN` is the secret the two proxy Workers and the API Worker share for the copy of
+phase 2 (§3, "The copy and the limits"). It is in no operator's environment. `make
+copy-token` makes it the same way as the row store's token, through the step `deploy.sh
+copy-secret` (the secret `copy-token`, granted to no one), and puts Google's latest version
+into the three Workers through standard input. Order at phase 2's start: `make
+copy-token`, then a `make ship` with `COPY_REQUESTS=0` (its proxy uploads come after the
+token), then each proxy's bindings and compatibility date read to see that the secret
+survived the upload (the upload asks Cloudflare to keep the Worker's secrets,
+`keep_bindings`) and that the date is the one the ship named; only then a pull request
+setting `COPY_REQUESTS=1` and `make ship`.
 
 ### The R2 write key, and replacing it with one limited to the bucket
 

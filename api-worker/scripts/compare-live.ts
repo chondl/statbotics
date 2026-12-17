@@ -11,7 +11,7 @@
 // when D > 0. With --headers it also prints, for the first request of each route family,
 // every response header that differs between the two, other than the ones the API Worker
 // adds on purpose (interfaces 7.1).
-import { equalUnderTies } from "../src/compare";
+import { equalUnderTies, orderUndefined, rowKey, SORT_VALUES_MAX_KEYS } from "../src/compare";
 import type { Answer, Verdict } from "../src/types";
 
 export type Io = {
@@ -80,6 +80,94 @@ function differenceLine(request: string, v: Verdict): string {
   return `differ ${request} ${pointer} a=${cut(v.a)} b=${cut(v.b)}`;
 }
 
+// Two list answers that still differ, judged again with what the answers themselves do
+// not hold: for a metric sort, the sort value of every row either answer holds, read from
+// the test address's `/_compare/sort-values` (the server's answers do not show every
+// metric, and it orders rows of equal value as its plan happens to); for a page of a list
+// whose order is the server's plan's, both sides' whole lists. Anything else keeps its
+// verdict.
+async function judgedWithTheirOrder(
+  io: Io,
+  args: Args,
+  request: string,
+  url: URL,
+  a: Answer,
+  b: Answer,
+  verdict: Verdict,
+): Promise<Verdict> {
+  if (a.status !== 200 || b.status !== 200 || !(url.pathname in LIST_ROUTES)) return verdict;
+  const metric = url.searchParams.getAll("metric").at(-1);
+  if (metric !== undefined) {
+    const keys = [...new Set([...rowKeys(url.pathname, a.body), ...rowKeys(url.pathname, b.body)])];
+    if (keys.length === 0) return verdict;
+    const values = await sortValues(io, args.b, request, url.pathname, metric, keys);
+    return equalUnderTies(url, a, b, (key) => values.get(key));
+  }
+  if (orderUndefined(url) && (url.searchParams.has("limit") || url.searchParams.has("offset"))) {
+    const whole = { a: await wholeList(io, args.a, url), b: await wholeList(io, args.b, url) };
+    return equalUnderTies(url, a, b, undefined, whole);
+  }
+  return verdict;
+}
+
+// The list routes, whose rows rowKey names.
+const LIST_ROUTES: Record<string, true> = {
+  "/v3/matches": true, "/v3/events": true, "/v3/team_events": true, "/v3/team_years": true, "/v3/teams": true, "/v3/years": true,
+};
+
+function rowKeys(path: string, body: string): string[] {
+  const rows = JSON.parse(body) as unknown;
+  if (!Array.isArray(rows)) return [];
+  return rows.map((r) => rowKey(path, r)).filter((k): k is string => k !== undefined);
+}
+
+async function sortValues(
+  io: Io,
+  origin: string,
+  request: string,
+  path: string,
+  metric: string,
+  keys: string[],
+): Promise<Map<string, unknown>> {
+  const values = new Map<string, unknown>();
+  for (let i = 0; i < keys.length; i += SORT_VALUES_MAX_KEYS) {
+    const query = new URLSearchParams([["path", path], ["metric", metric]]);
+    for (const k of keys.slice(i, i + SORT_VALUES_MAX_KEYS)) query.append("key", k);
+    const r = await io.fetch(`${origin.replace(/\/$/, "")}/_compare/sort-values?${query}`);
+    const text = await r.text();
+    if (r.status !== 200) {
+      throw new Error(`compare-live: the sort values of ${request} from ${origin} answered ${r.status}: ${text.slice(0, VALUE_CHARS)}`);
+    }
+    const got = (JSON.parse(text) as { values: Record<string, unknown> }).values;
+    for (const [k, v] of Object.entries(got)) values.set(k, v);
+  }
+  return values;
+}
+
+// A list asked whole: the request without its own limit and offset, a thousand rows a page
+// (the routes' largest limit) until a page holds fewer.
+async function wholeList(io: Io, origin: string, url: URL): Promise<unknown[]> {
+  const query = new URLSearchParams(url.search);
+  query.delete("limit");
+  query.delete("offset");
+  const rows: unknown[] = [];
+  for (let offset = 0; ; offset += WHOLE_PAGE) {
+    const page = new URLSearchParams(query);
+    page.set("limit", String(WHOLE_PAGE));
+    page.set("offset", String(offset));
+    const r = await io.fetch(`${origin.replace(/\/$/, "")}${url.pathname}?${page}`);
+    const text = await r.text();
+    if (r.status !== 200) {
+      throw new Error(`compare-live: the whole list of ${url.pathname}${url.search} from ${origin} answered ${r.status}`);
+    }
+    const got = JSON.parse(text) as unknown[];
+    rows.push(...got);
+    if (got.length < WHOLE_PAGE) return rows;
+  }
+}
+
+const WHOLE_PAGE = 1000;
+
 export async function main(argv: string[], io: Io = nodeIo()): Promise<number> {
   const args = parseArgs(argv);
   const seen = new Set<string>();
@@ -104,6 +192,7 @@ export async function main(argv: string[], io: Io = nodeIo()): Promise<number> {
       b = await ask(io, args.b, request);
       verdict = equalUnderTies(url, a.answer, b.answer);
     }
+    if (verdict.kind === "differ") verdict = await judgedWithTheirOrder(io, args, request, url, a.answer, b.answer, verdict);
     counts[verdict.kind] += 1;
     if (verdict.kind === "differ") io.print(differenceLine(request, verdict));
     const fam = family(url.pathname);

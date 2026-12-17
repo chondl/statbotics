@@ -8,9 +8,14 @@ export const idleProbe = vi.fn();
 export const error = vi.fn();
 export const sentryTest = vi.fn();
 export const flush = vi.fn();
+export const copyLine = vi.fn();
+export const clientLimits = vi.fn();
+export const observeFailed = vi.fn();
 
 export function clearLines(): void {
-  for (const f of [request, publishProbe, idleProbe, error, sentryTest, flush]) f.mockClear();
+  for (const f of [request, publishProbe, idleProbe, error, sentryTest, flush, copyLine, clientLimits, observeFailed]) {
+    f.mockClear();
+  }
 }
 
 // Every argument of every recorded call, as JSON text.

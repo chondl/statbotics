@@ -24,6 +24,22 @@ Reads POPCORNPENGUINS_CLOUDFLARE_API_TOKEN and POPCORNPENGUINS_CLOUDFLARE_ACCOUN
 one fails naming it); every wrangler call sets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
 from them on its own command, because in this repository the unprefixed names are the legacy
 account's.
+
+The copy token: `make copy-token [ROTATE=1]` (phase 2, interfaces 10 and 11), the same script
+given `--proxy statbotics-proxy`:
+
+  row_store_token.py --project P --secret copy-token --worker statbotics-api-worker \\
+      --proxy statbotics-proxy --wrangler "…" [--rotate]
+
+Google's half is `deploy.sh copy-secret`, which makes or rotates the secret as above and grants
+it to no one. The token goes into three Workers, `wrangler secret put COPY_TOKEN` each: the API
+Worker and the proxy of the primary account, and the proxy of the legacy account, whose wrangler
+call keeps the unprefixed names, the legacy account's own (CLOUDFLARE_API_TOKEN and
+CLOUDFLARE_ACCOUNT_ID are then required too). Each of the three must exist, read from its
+account's Worker scripts list before any is changed: `secret put` on an absent Worker would make
+a new one. It prints `copy-token: <created|exists|rotated>, set in statbotics-api-worker,
+statbotics-proxy, legacy statbotics-proxy`; a Worker's secret takes effect at once, so no ship
+need follow.
 """
 import argparse
 import json
@@ -38,9 +54,13 @@ from http_reads import Reader, urlopen_transport
 API = "https://api.cloudflare.com/client/v4"
 TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"
 ACCOUNT_VAR = "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"
+LEGACY_TOKEN_VAR = "CLOUDFLARE_API_TOKEN"
+LEGACY_ACCOUNT_VAR = "CLOUDFLARE_ACCOUNT_ID"
 WORKER_SECRET = "ROW_STORE_TOKEN"
+COPY_SECRET = "COPY_TOKEN"
 DEPLOY_SH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "deploy.sh")
 SECRET_LINE = re.compile(r"^row-store-secret: (created|exists|rotated), granted$", re.M)
+COPY_LINE = re.compile(r"^copy-secret: (created|exists|rotated)$", re.M)
 
 
 def need(environ, name):
@@ -76,25 +96,55 @@ class Commands:
     def gcloud(self, *args):
         return self._call(["gcloud", "--project", self.project, *args], "gcloud " + " ".join(args))
 
-    def wrangler(self, *args, input=None):
-        return self._call([*self.wrangler_cmd, *args], "wrangler " + " ".join(args), input=input,
-                          env=self.wrangler_env)
+    def wrangler(self, *args, input=None, legacy=False):
+        """wrangler on the primary account, or with `legacy` on the legacy account, whose
+        unprefixed names are its own."""
+        env = dict(self.environ) if legacy else self.wrangler_env
+        return self._call([*self.wrangler_cmd, *args], "wrangler " + " ".join(args), input=input, env=env)
 
     def hide(self, value):
         self.hidden.append(value)
         return value
 
 
-def worker_exists(read, api, token, account, worker):
+def worker_names(read, api, token, account, name="row-store-token"):
+    """The Worker names of an account's Worker scripts list."""
     url = f"{api.rstrip('/')}/accounts/{account}/workers/scripts"
     status, _, body = read(url, headers={"Authorization": f"Bearer {token}"})
     if status != 200:
-        sys.exit(f"row-store-token: the Worker scripts list: Cloudflare answered {status}: "
+        sys.exit(f"{name}: the Worker scripts list: Cloudflare answered {status}: "
                  f"{body[:300].decode(errors='replace')}")
     answer = json.loads(body)
     if answer.get("success") is not True:
-        sys.exit(f"row-store-token: the Worker scripts list: {json.dumps(answer.get('errors'))}")
-    return worker in [s["id"] for s in answer["result"]]
+        sys.exit(f"{name}: the Worker scripts list: {json.dumps(answer.get('errors'))}")
+    return [s["id"] for s in answer["result"]]
+
+
+def worker_exists(read, api, token, account, worker):
+    return worker in worker_names(read, api, token, account)
+
+
+def copy_token(a, cmd, read, environ):
+    """`make copy-token`: the copy token made at Google and put into the three Workers."""
+    said = cmd.deploy_step("copy-secret", PROJECT_ID=a.project, COPY_TOKEN_SECRET=a.secret,
+                           ROTATE="1" if a.rotate else "")
+    m = COPY_LINE.search(said)
+    if not m:
+        sys.exit(f"copy-token: deploy.sh copy-secret did not say what it did: {said[-300:]!r}")
+    primary = worker_names(read, a.api, environ[TOKEN_VAR], environ[ACCOUNT_VAR], "copy-token")
+    legacy = worker_names(read, a.api, environ[LEGACY_TOKEN_VAR], environ[LEGACY_ACCOUNT_VAR], "copy-token")
+    targets = [(a.worker, False, a.worker), (a.proxy, False, a.proxy), (a.proxy, True, f"legacy {a.proxy}")]
+    for worker, on_legacy, shown in targets:
+        if worker not in (legacy if on_legacy else primary):
+            account = "the legacy account's" if on_legacy else "the primary account's"
+            sys.exit(f"copy-token: {account} {worker} does not exist; nothing was put into any Worker")
+    latest = cmd.hide(cmd.gcloud("secrets", "versions", "access", "latest", f"--secret={a.secret}"))
+    if not latest:
+        sys.exit(f"copy-token: Google's latest version of {a.secret} is empty")
+    for worker, on_legacy, _ in targets:
+        cmd.wrangler("secret", "put", COPY_SECRET, "--name", worker, input=latest, legacy=on_legacy)
+    print(f"copy-token: {m.group(1)}, set in {', '.join(shown for _, _, shown in targets)}")
+    return 0
 
 
 def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=os.environ):
@@ -102,12 +152,20 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
     ap.add_argument("--project", required=True)
     ap.add_argument("--secret", required=True, help="the secret's name in Google's secret store")
     ap.add_argument("--worker", required=True, help="the API Worker's name")
+    ap.add_argument("--proxy", help="the proxy Workers' name: the copy token, put into the API Worker and both proxies")
     ap.add_argument("--wrangler", required=True, help="the command that runs the Worker's pinned wrangler")
     ap.add_argument("--api", default=API, help=argparse.SUPPRESS)  # tests point it at a fake
-    ap.add_argument("--rotate", action="store_true", help="add a new value (make ship must follow)")
+    ap.add_argument("--rotate", action="store_true",
+                    help="add a new value (for the row store's token, make ship must follow)")
     a = ap.parse_args(argv)
     token, account = need(environ, TOKEN_VAR), need(environ, ACCOUNT_VAR)
+    if a.proxy:
+        need(environ, LEGACY_TOKEN_VAR)
+        need(environ, LEGACY_ACCOUNT_VAR)
     cmd = Commands(run, a.project, a.wrangler, environ)
+    read = Reader(tries=3, waits=(2.0, 5.0), timeout_s=30.0, transport=transport)
+    if a.proxy:
+        return copy_token(a, cmd, read, environ)
 
     said = cmd.deploy_step("row-store-secret", PROJECT_ID=a.project, ROW_STORE_TOKEN_SECRET=a.secret,
                            ROTATE="1" if a.rotate else "")
@@ -116,7 +174,6 @@ def main(argv=None, *, run=subprocess.run, transport=urlopen_transport, environ=
         sys.exit(f"row-store-token: deploy.sh row-store-secret did not say what it did: {said[-300:]!r}")
     state = m.group(1)
 
-    read = Reader(tries=3, waits=(2.0, 5.0), timeout_s=30.0, transport=transport)
     worker = "absent"
     if worker_exists(read, a.api, token, account, a.worker):
         latest = cmd.hide(cmd.gcloud("secrets", "versions", "access", "latest", f"--secret={a.secret}"))

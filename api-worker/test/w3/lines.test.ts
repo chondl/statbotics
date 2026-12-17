@@ -74,6 +74,7 @@ function request(over: Partial<lines.RequestFacts> = {}): void {
     cached: false,
     colo: "SJC",
     timing: { query_ms: 3, instance_age_ms: 61_000, idle_ms: 900, first: false },
+    queueMs: null,
     ...over,
   });
 }
@@ -307,6 +308,51 @@ describe("the API latency lines", () => {
       expect(body).not.toMatch(/\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/);
     }
     expect(sentErrors().every((e) => e.user === undefined)).toBe(true);
+  });
+
+  it("a request the queue held carries queue_ms on its slow line; one it did not hold carries none", async () => {
+    request({ family: "teams", durationMs: 1500, queueMs: 1200 });
+    request({ family: "teams", durationMs: 1500, queueMs: null });
+    await flush();
+    const slow = ofEvent("slow");
+    expect(slow.map((l) => l.attributes.queue_ms)).toEqual([1200, undefined]);
+  });
+
+  it("copy and client-limits lines go to Sentry with their attributes, the copy token filtered from every line", async () => {
+    const token = env.COPY_TOKEN!;
+    expect(token.length).toBeGreaterThan(0);
+    lines.copyLine(`Copy differs: /v3/teams?x=${token}`, { event: "copy-difference", address: "api.example", pointer: "/0/epa" });
+    lines.clientLimits("Client limits: 0123456789abcdef, 3 requests in 5 min", {
+      event: "client-limits", client: "0123456789abcdef", requests: 3,
+    });
+    await flush();
+    expect(ofEvent("copy-difference")[0].attributes).toMatchObject({ part: "api-worker", address: "api.example", pointer: "/0/epa" });
+    expect(ofEvent("copy-difference")[0].body).toBe("Copy differs: /v3/teams?x=[Filtered]");
+    expect(ofEvent("client-limits")[0].attributes).toMatchObject({ part: "api-worker", client: "0123456789abcdef", requests: 3 });
+    for (const body of bodies) expect(body).not.toContain(token);
+  });
+
+  it("a failure of the copy comparison or the limits is counted as observe_failed on the next summary and is one Sentry error per observer and cause a day", async () => {
+    const boom = () => new TypeError("client queue did not answer");
+    lines.observeFailed(boom(), { path: "/v3/teams?limit=5", what: "limits" });
+    lines.observeFailed(boom(), { path: "/v3/teams", what: "limits" });
+    lines.observeFailed(new RangeError("server not reached"), { path: "/v3/teams", what: "copy" });
+    request({ family: "teams", durationMs: 40 });
+    clock = T0 + INTERVAL_MS;
+    await flush();
+    const errors = sentErrors();
+    expect(errors).toHaveLength(2);
+    expect(errors[0].fingerprint).toEqual(["api-worker-observer", "limits", "TypeError", expect.any(String)]);
+    expect(errors[0].tags).toMatchObject({ part: "api-worker", observer: "limits" });
+    expect(errors[0].exception.values[0].value).toBe(
+      "The limits failed, the answer unchanged (API Worker) — client queue did not answer",
+    );
+    expect(errors[0].request).toEqual({ url: "/v3/teams?limit=5" });
+    expect(errors[1].exception.values[0].value).toBe(
+      "The copy comparison failed, the answer unchanged (API Worker) — server not reached",
+    );
+    const [summary] = ofEvent("summary");
+    expect(summary.attributes.observe_failed).toBe(3);
   });
 
   it("with no SENTRY_DSN nothing is sent and nothing fails", async () => {

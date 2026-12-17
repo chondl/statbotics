@@ -7,6 +7,13 @@ import { defineConfig } from "vitest/config";
 
 export const TEST_TOKEN = "contract-token";
 
+// No fetch of Cloudflare's request metadata (cf.json) when the local runtime starts:
+// Miniflare fetches it unless NODE_ENV is "test", and an agent container sets
+// NODE_ENV=development; the plugin's runtimes do not take Miniflare's `cf` option, so
+// Miniflare's own switch is set for this process. `request.cf` is the runtime's fixed
+// stand-in.
+process.env.CLOUDFLARE_CF_FETCH_ENABLED = "false";
+
 export default defineConfig({
   plugins: [
     cloudflareTest({
@@ -18,6 +25,9 @@ export default defineConfig({
           PUBLISH_PROBE: "0",
           IDLE_PROBE: "0",
           ROW_STORE_TOKEN: TEST_TOKEN,
+          LIMITS_ACT: "0",
+          SERVER_ORIGIN: "https://server.statbotics.invalid",
+          COPY_TOKEN: "copy-token-for-tests",
         },
         outboundService: () => {
           throw new Error("outbound fetch refused in the API Worker's tests");
@@ -27,6 +37,8 @@ export default defineConfig({
   ],
   test: {
     reporters: ["dot"],
+    // test-http/ runs under Node's own runner, with Miniflare over HTTP (make test-api-worker).
+    exclude: ["**/node_modules/**", "test-http/**"],
     // A test never passes or fails by how long it took: on a loaded machine the local
     // runtime's first request in a file can take seconds. The bound only ends a test that
     // hangs.

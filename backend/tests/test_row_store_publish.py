@@ -337,6 +337,51 @@ def test_a_row_store_that_does_not_answer_holds_the_run_for_no_longer_than_the_b
     assert fake.stores["main"].rows == {}
 
 
+def test_the_sweep_s_payment_of_what_is_owed_ends_at_a_row_store_that_does_not_answer_within_the_budget(
+    monkeypatch, fake, transport, gcs, clock, failures_seen
+):
+    # Three seasons owed (a release's rebuild): a row store that does not answer costs the
+    # sweep one attempt inside the budget, not three tries of every entry (the phase 2
+    # review, finding 11). The debts stay on the ledger, where row-store-owed names them.
+    from src.row_store import record
+    from src.row_store import send as sd
+
+    now = 2_000_000_000.0
+    monkeypatch.setattr(sd, "_now", lambda: now)
+    # Owed for an hour: not yet the failure row-store-owed.
+    owed = {str(y): {"since": now - 3600 + y, "rows": 10, "changed": 1} for y in (2019, 2024, 2025)}
+    record.write_owed("main", owed)
+    built = []
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year: built.append(year))
+    transport.adapter = Store(fake, clock, hang=True)
+    start = clock.t
+    with failures.run("job-tba-sweep", long=True) as run:
+        sd.pay_owed()
+    assert clock.t - start <= 15.0
+    assert built == []
+    assert record.read_owed("main") == owed
+    assert [s for s in failures_seen if s[1] == "fail"] == [("job-tba-sweep", "fail", "row-store-failed", "row_store/year/2019")]
+    assert run.figures["row_store_owed"] == 30
+
+
+def test_the_sweep_s_payment_stops_at_the_first_entry_whose_payment_failed(monkeypatch, fake, transport, gcs, clock):
+    from src.row_store import record
+    from src.row_store import send as sd
+
+    record.write_owed("main", {str(y): {"since": 1_000.0 + y, "rows": 10, "changed": 1} for y in (2019, 2024, 2025)})
+    paid = []
+
+    def publish(year, objs, teams, *, only=None, budget=True):
+        paid.append(year)
+        return year != 2019  # the first entry's payment fails
+
+    monkeypatch.setattr(sd, "publish_rows", publish)
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year: {})
+    with failures.run("job-tba-sweep", long=True):
+        sd.pay_owed()
+    assert paid == [2019]
+
+
 def test_a_send_stopped_by_the_budget_records_the_note_row_store_behind(
     pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
 ):
@@ -353,6 +398,31 @@ def test_a_send_stopped_by_the_budget_records_the_note_row_store_behind(
     assert calls == ["publish", "rows", "rows", "commit"]  # no check after an incomplete send
     assert run.figures.get("row_store_checked", 0) == 0
     assert fake.stores["main"].in_force == 1
+
+
+def test_a_send_stopped_by_the_budget_whose_record_cannot_then_be_written_still_leaves_what_it_owes_on_the_ledger(
+    pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
+):
+    # The phase 2 review, finding 16: for a past season the ledger is the only thing that
+    # brings the rows the budget left, so it is written before the last-sent record.
+    from src.row_store import record
+
+    real = record.state_objects.upload
+
+    def records_unwritable(bucket, name, data, content_type, **kwargs):
+        if not name.endswith("owed.json"):
+            raise RuntimeError("the store refused the write")
+        return real(bucket, name, data, content_type, **kwargs)
+
+    monkeypatch.setenv("ROW_STORE_BATCH_ROWS", "65")
+    pipeline.given[PAST] = season(PAST, matches=60)
+    transport.adapter = Store(fake, clock, cost=1.5)
+    monkeypatch.setattr(record.state_objects, "upload", records_unwritable)
+    with failures.run("job-reprocess", long=True, season=PAST):
+        data_main.process_year(PAST, False, False, True, [], pipeline.given[PAST], {})
+    assert ("job-reprocess", "fail", "row-store-failed", f"row_store/year/{PAST}") in failures_seen
+    owed = record.read_owed("main")
+    assert set(owed) == {str(PAST)} and owed[str(PAST)]["rows"] > 0
 
 
 def test_a_past_season_s_recompute_sends_its_season_and_no_teams(
@@ -465,31 +535,31 @@ def test_a_last_sent_record_that_cannot_be_written_records_row_store_failed_and_
     ]
 
 
-def test_the_budget_counts_from_the_built_rows_and_holds_the_record_s_reads(
+def test_the_budget_counts_from_the_step_s_start_and_holds_the_record_s_reads_and_the_building(
     pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
 ):
-    # Building the rows is outside the budget (measured, the plan); the record's reads,
-    # the calls and the check are inside it.
+    # The record's reads, the digests, building the rows, the calls and the check are
+    # all inside the budget (the plan, "Differences from the approved design", item 4).
     from src.row_store import record
-    from src.row_store import send as sd
+    from src.row_store import rows as rs
 
-    built, read = sd._tables, record.state_objects.read
+    build, read = rs.build_some, record.state_objects.read
 
-    def slow_build(*a, **k):
-        clock.t += 20.0
-        return built(*a, **k)
+    def slow_build(year, table, objects, objs, order):
+        clock.t += 0.1 * len(objects)
+        return build(year, table, objects, objs, order)
 
     def slow_read(bucket, name):
         clock.t += 1.0
         return read(bucket, name)
 
-    monkeypatch.setattr(sd, "_tables", slow_build)
+    monkeypatch.setattr(rs, "build_some", slow_build)
     monkeypatch.setattr(record.state_objects, "read", slow_read)
     transport.adapter = Store(fake, clock, cost=0.5)
     start = clock.t
     _reprocess(pipeline, season)
     assert pipeline.order[-2:] == AFTER
-    assert clock.t - start <= 20.0 + 15.0
-    # 5 s of reads, then 0.5 s calls: the send completes and the check runs.
-    assert _row_store_failures(failures_seen) == []
+    assert clock.t - start <= 15.0
+    # 5 s of reads and 0.1 s a row built: the season's rows do not fit in what is left.
+    assert [s[2] for s in _row_store_failures(failures_seen)] == ["row-store-behind"]
     assert fake.stores["main"].in_force == 1
