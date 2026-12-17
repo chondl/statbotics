@@ -89,7 +89,10 @@ Suites, on a machine loaded to 16 to 18 on 8 CPUs by other work (times inflated)
 test-api-worker` `170 passed (170)` in 57 s; `tsc --noEmit` in `api-worker` exit 0;
 `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py`
 `Ran 5 tests … OK`. Pins: Python kept 27, baseline 14, unfixed 0; TypeScript kept 42 (the
-observers' boundary `observed`), baseline 5, unfixed 3; `"round"` 2.
+observers' boundary `observed`), baseline 5, unfixed 3; `"round"` 2. `make test-pages` not
+run: the machine stayed at a load of 13 to 18 on 8 CPUs from other work's CPU-bound
+processes from 13:15 to 13:34 PT, so the question of its 1 to 4 failures on a loaded
+machine is still open for a quiet one.
 
 ## Phases 3 to 6
 
