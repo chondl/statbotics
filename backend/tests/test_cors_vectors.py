@@ -4,6 +4,7 @@ to the server's middleware or routing that changes a header fails here with the 
 that remakes the file, and then `api-worker/test/r1/headers.test.ts` fails until the API
 Worker gives the new headers too."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -16,7 +17,8 @@ def test_the_vectors_are_the_script_s_output():
 
 
 def test_without_an_origin_an_answer_has_no_cors_header():
-    for v in make_cors_vectors.vectors():
+    # The file, which the test above holds to the server's app.
+    for v in json.loads(make_cors_vectors.OUT.read_text()):
         if "origin" not in v["headers"]:
             names = [name for name, _ in v["response_headers"]]
             assert not [n for n in names if n.startswith("access-control-")], v

@@ -20,7 +20,10 @@
 //
 // A request carrying an invalid copy token (or any, while the Worker's own `COPY_TOKEN` is
 // unset or empty) is 401 and compared with nothing. A request with no copy token is
-// answered as it is. The token is compared in constant time, digest against digest, and
+// answered as it is. A request with a valid token and no `x-statbotics-server-*` header is
+// a forwarded request (interfaces 16.4), and a copy of a passed-through or pipeline path is
+// not compared (16.5): both are answered as any request. A copy of the synthetic test's
+// request is compared and counted and writes no `copy-difference` line (16.5). The token is compared in constant time, digest against digest, and
 // appears on no line.
 import { percentDecode } from "../params";
 import { SYNTHETIC_AGENT_PREFIX } from "../request_class";

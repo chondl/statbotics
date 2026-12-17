@@ -4,6 +4,7 @@
 carried into the file fails here with the command that remakes it, and then
 `api-worker/test/r1/route_table.test.ts` fails until the API Worker's `ROUTES` has it."""
 
+import json
 import sys
 from pathlib import Path
 
@@ -16,7 +17,8 @@ def test_the_file_is_the_script_s_output():
 
 
 def test_the_file_names_the_public_routes_with_their_parameters_in_order():
-    by_path = {r["path"]: r for r in make_api_routes.routes()}
+    # The file, which the test above holds to the server's app.
+    by_path = {r["path"]: r for r in json.loads(make_api_routes.OUT.read_text())}
     assert by_path["/v3/teams"]["query_params"] == [
         "country",
         "state",
