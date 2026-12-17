@@ -5,14 +5,68 @@ The one record of the build's progress across sessions, for
 [the plan](2026-12-17-server-on-cloudflare-plan.md) and
 [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md).
 
-**How to resume.** Read this file's tables from the top: the first phase not marked
-`verified in production` is the current one, and within it the first unit or coordinator
-step not done. Read that phase's section of the plan and the interfaces it cites, then the
-last ship log named in the evidence column (`docs/superpowers/rig/deploy/ship-logs/`), then
-`make failure-check` and `make sentry-open`. Update a row at every merge, ship and check,
-with the date (Pacific, weekday and date), the PR number and the line that shows the
-result. Nothing is marked done on a belief: the evidence column quotes a ship log's last
-line, a command's summary line or a test run's last line.
+**How to resume** (as of Thu 2026-12-17, after phase 3's join). **The build is paused after
+phase 3's join until the owner says to go on**; nothing below starts before that word.
+
+- **Live in production** (`cph-staging`, last ship the copy switch, PR #123): the server at
+  Google answers every API client through the two proxies; phases 1 and 2's code (the row
+  store filled and sent to after each publish, the API Worker at the test address
+  api-test-statbotics.popcornpenguins.com only, both proxies copying every API request to
+  it, `COPY_REQUESTS=1`, limits logging only, `LIMITS_ACT=0`); the routing switch
+  `API_ADDRESSES_SERVED_BY=statbotics-proxy`. Copying has been live since Thu 2026-12-17
+  08:49 PT, so the bake's 72 hours end Sun 2026-12-20 08:49 PT unless the owner shortens it
+  (the owner may assess the traffic on Fri 2026-12-18).
+- **Built and waiting**: all of phase 3 on the branch `soc/phase3-plan` (worktree
+  `.worktrees/soc-phase3-plan`), joined and every suite passing, not pushed, no pull request
+  ([the interfaces](2026-12-17-server-on-cloudflare-interfaces.md#settled-at-the-phase-3-join)
+  hold what the join settled). Shipped as it stands it is the preparatory ship: the switch
+  stays at `statbotics-proxy`.
+- **What remains before the cutover ship, in order** (the plan's phase 3, "The coordinator,
+  through phase 3" and "Before the cutover ship"):
+  1. One review of the whole joined phase 3 code by a fresh reviewer with the review lens;
+     findings fixed. Open points for it: the tick's payment reads a season's tables with no
+     time limit of its own; the tick's payment builds rows under the interpreter lock (the
+     team refresh's 8.2 s row-store step held the server's loop 7.8 s, below).
+  2. The preparatory ship: pull request, merge, `make ship`. Then `make sentry-setup` (the
+     uptime monitor moves to `https://api-statbotics.popcornpenguins.com/v3/data/failures`),
+     `make legacy-forward-check`, `make route-flip-check`, the test address's `/info`,
+     `/v3/data/failures` and four documentation paths read beside the server's own address.
+  3. `make synthetic-catalogue` (checked in by a pull request), then `make synthetic-test`
+     in the quiet window `make quiet-hours` names, resumed with `RESUME=<run file>` after
+     any stop, until its pass condition holds.
+  4. The cutover conditions, each recorded here with its evidence: (1) phase 1 verified,
+     its steps 8 to 13 below; (2) the bake ended or shortened by the owner; (3) `make
+     copy-differences HOURS=<the bake's hours>` read whole, every difference classified,
+     and `make compare-live` with `D` = 0; (4) `make synthetic-test` passed on the release
+     the cutover ship carries; (5) `make cutover-report AT=<now> BEFORE_HOURS=<the bake's
+     hours>`: the API Worker's 99th percentile at most 2 s ordinary, 5 s bulk, with the
+     minimum sample; (6) the same report's 5xx share at most the server's, and `make
+     sentry-open` with each API Worker 5xx issue found and fixed; (7) `make outside-callers
+     SINCE=<the preparatory ship's start>` over at least 24 hours names no outside caller;
+     (8) the preparatory ship's log ends `ship: ok` with `proxy-secrets` and
+     `api-worker-check` as stated, and `make runs` shows the pipeline's calls at its own
+     address; (9) `make legacy-forward-check` passed; (10) `make route-flip-check` passed.
+  5. The cutover ship: a pull request setting `API_ADDRESSES_SERVED_BY=statbotics-api-worker`
+     alone, merge, `make ship`; then "Observing the cutover" at 1, 24 and 72 hours.
+- **Still open from phase 1**: the replay of two match days (step 8: the replay's pace to
+  fix, then run again) and the timing rule's verdict (step 9), the slow first requests'
+  cause (step 10), the edge check (step 11).
+- **The failure check** answers 503 until about Fri 2026-12-18 08:51 PT: the team refresh's
+  `run-failed` of Thu 2026-12-17 06:50 PT (a TBA read that timed out) stands for its 26 h
+  window though later runs ended ok. **Open Sentry issues** STATBOTICS-SERVER-F, -G, -H, -J
+  (the stopped runs), -9 (the ship's `failure-check` step) and -A (the uptime monitor) are
+  those TBA time-outs of Thu 2026-12-17 06:35 and 06:50 PT; the tick's stop on them is fixed
+  and shipped, and each is resolved with a comment once the failure check is clear.
+- **No ship while other CPU-heavy work runs on the machine**: a ship's checks are bounded in
+  time, and a `ship-check` failed on Thu 2026-12-17 for that reason. Run the suites one at a
+  time too.
+
+Then read the current phase's section of the plan and the interfaces it cites, the last ship
+log (`docs/superpowers/rig/deploy/ship-logs/`), `make failure-check` and `make sentry-open`.
+Update a row at every merge, ship and check, with the date (Pacific, weekday and date), the
+PR number and the line that shows the result. Nothing is marked done on a belief: the
+evidence column quotes a ship log's last line, a command's summary line or a test run's last
+line.
 
 **The Google project is deleted only on the owner's yes**, asked for before phase 6 and
 recorded here with its date.
@@ -25,8 +79,8 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 |---|---|---|---|---|
 | Design | approved | Thu 2026-12-17 | | the design document as approved |
 | 1 The row store, filled from Google | in progress | Thu 2026-12-17 | #117 | first ship done: merged into `cph-staging` at `cf1bc878` and shipped with sending off (`ROW_STORE_SEND=0`): ship log `20261217T110826Z-cf1bc8781863.log`, `ship: live in 335 s`, last line `ship: ok`; the fill equal, every line `equal=yes`; `make compare-live` `2356 equal, 25 equal under ties, 70 differ`, the differences' causes classified in [the live differences](2026-12-17-server-on-cloudflare-live-differences.md) (none a wrong answer); the changed-rows publish and the comparison fix built. Next ship sends (`ROW_STORE_SEND=1`) |
-| 2 Real requests compared | shipped, copying off | Thu 2026-12-17 | #121 | merged at `f0f58b8d` and shipped with `COPY_REQUESTS=0`, `LIMITS_ACT=0`: ship log `20261217T142835Z-f0f58b8d1655.log`, `upload-proxies: the legacy account's proxy uploaded and its log export set`, the same for the primary account's, last line `ship: failed (failure-check)` (a TBA read that timed out at 06:35 PT, below). Both proxies hold `COPY_TOKEN` and the compatibility date 2026-12-01 after the upload. The copying is switched on by a later ship after phase 1 is verified |
-| 3 The API answered by the API Worker | detailed, not built | Thu 2026-12-17 | | the plan's phase 3 written in full with [the synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md) and interfaces section 16. **After phase 3 is shipped and verified the build pauses until the owner says to go on** (owner, Thu 2026-12-17); phase 4 is not started, its first part included |
+| 2 Real requests compared | shipped, copying on | Thu 2026-12-17 | #121, #123 | merged at `f0f58b8d` and shipped with `COPY_REQUESTS=0`, `LIMITS_ACT=0`: ship log `20261217T142835Z-f0f58b8d1655.log`, `upload-proxies: the legacy account's proxy uploaded and its log export set`, the same for the primary account's, last line `ship: failed (failure-check)` (a TBA read that timed out at 06:35 PT, below). Both proxies hold `COPY_TOKEN` and the compatibility date 2026-12-01 after the upload. The copying is switched on by a later ship after phase 1 is verified. Copying switched on by the ship of PR #123 (`COPY_REQUESTS=1`, with the tick's TBA time-out fix): live since Thu 2026-12-17 08:49 PT, so the bake ends Sun 2026-12-20 08:49 PT unless the owner shortens it |
+| 3 The API answered by the API Worker | built and joined, not shipped | Thu 2026-12-17 | | the six units built and joined on `soc/phase3-plan` with `origin/cph-staging` (below, "Phase 3 units"); every suite passes; not pushed. **The build pauses here until the owner's go-ahead**; after phase 3 is shipped and verified it pauses again until the owner says to go on (owner, Thu 2026-12-17); phase 4 is not started, its first part included |
 | 4 The pipeline moves to Cloudflare | not started | | | |
 | 5 The watcher's calendar, the purge and the clean-up | not started | | | |
 | 6 Google removed | not started | | | the owner's yes: not asked |
@@ -132,18 +186,18 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | Unit | State | Date | PR | Evidence |
 |---|---|---|---|---|
 | Step 0 (coordinator) | built | Thu 2026-12-17 | | on `soc/phase3-plan`: the probes and `ROW_STORE_SEND` removed; `BACKEND_URL` set by the roll from the service; `TEST_ADDRESS` passed to the API Worker; `Address`, `Size`, `RequestFacts`' three fields and `request_class.ts` with `test/step0/request_class.test.ts`; the skeletons; the backend suite's row store fake and recorder (interfaces, "Settled at phase 3's step 0"). Suites through the Makefile: `make test-backend` `1665 passed` in 151 s; `make test-deploy` `Ran 419 tests … OK` (+5, +3) in 76 s; `make test-frontend` node tests (both guards), `tsc` and lint clean, 56 s; `make test-api-worker` `185 passed (185)` in 23 files and `test-http/` in 76 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python kept 28, baseline 14, unfixed 0; TypeScript kept 41 (the publish probe's `probeRead` gone), baseline 5, unfixed 3; `"round"` 2. The machine was loaded by other work (a first API Worker run took 216 s) |
-| R1 The API Worker at the API addresses | not started | | | |
-| L1 The lines and their readers | not started | | | |
-| O1 The documentation pages | not started | | | |
-| P3 The publish step, now that clients read the row store | not started | | | |
-| D3 Deploy, rig and documents for phase 3 | not started | | | |
-| S1 The synthetic test | not started | | | |
+| R1 The API Worker at the API addresses | built and joined | Thu 2026-12-17 | | `soc/r1` at `59a4f50d` merged; at the join a path integer past 2^53 is named exactly and a `HEAD` 404 names its length |
+| L1 The lines and their readers | built and joined | Thu 2026-12-17 | | `soc/l1` at `57b3e8f6` merged; at the join `refused` lines carry `synthetic`, counted apart, and `cutover-report` leaves them out |
+| O1 The documentation pages | built and joined | Thu 2026-12-17 | | `soc/o1` at `21390583` merged; `test/join/docs.test.ts` holds the pages through the Worker's fetch with R1's redirects and headers |
+| P3 The publish step, now that clients read the row store | built and joined | Thu 2026-12-17 | | `soc/p3` at `34a29987` merged; the backend suite passes whole at the join |
+| D3 Deploy, rig and documents for phase 3 | built and joined | Thu 2026-12-17 | | `soc/d3` at `1567ea08` merged; at the join `make synthetic-test` passes `--project` |
+| S1 The synthetic test | built and joined | Thu 2026-12-17 | | `soc/s1` at `0e8dbebe` merged; `fixture_run.test.ts` passes at the join: 1,922 lines, no Worker defect |
 
 ## Phase 3 coordinator steps
 
 | Step | State | Date | Evidence |
 |---|---|---|---|
-| 1 Step 0, units, join and suites' times | not started | | |
+| 1 Step 0, units, join and suites' times | done but the page suite | Thu 2026-12-17 | `origin/cph-staging` (`5ab62b93`) merged first (conflicts in this file and DEPLOY.md's legacy plan paragraph, both sides kept), then D3, L1, P3, R1, O1, S1 without conflict; the cross-unit work in [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md#settled-at-the-phase-3-join). Suites through the Makefile, one at a time on a quiet machine (load 1 to 2 on 8 CPUs): `make test-backend` `1689 passed` in 79 s; `make test-deploy` `Ran 478 tests … OK` (+6, +3) in 39 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 7 s; `make test-api-worker` `283 passed (283)` in 36 files and `test-http/` in 31 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py` `Ran 7 tests … OK`. Pins unchanged: Python kept 28, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run (the owner asked for low CPU use) |
 | 2 Review of the whole | not started | | |
 | 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup`; `make legacy-forward-check`; `make route-flip-check` | not started | | |
 | 4 The catalogue; `make synthetic-test` passed | not started | | |

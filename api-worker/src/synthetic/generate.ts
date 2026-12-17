@@ -280,7 +280,8 @@ function metrics(out: Lines, c: Catalogue, schema: Schema, profile: Profile): vo
 function walk(out: Lines, key: string, path: string, filter: string, rows: number, limit: number, sort: [string, Sent][] = []): void {
   const pages = Math.floor(rows / limit) + 1;
   for (let page = 0; page < pages; page++) {
-    const parts = filter === "" ? [] : [filter];
+    const parts: string[] = [];
+    if (filter !== "") parts.push(filter);
     if (sort.length > 0) parts.push(q(sort));
     parts.push(q([["limit", String(limit)], ["offset", String(page * limit)]]));
     out.add("walks", path, parts.join("&"), { walk: { key, page, limit } });
@@ -391,7 +392,9 @@ function http(out: Lines, c: Catalogue): void {
           add(path, "", "OPTIONS", headers);
         }
       }
-      add(path, "", "GET", origin === null ? [] : [["origin", origin]]);
+      const simple: [string, string][] = [];
+      if (origin !== null) simple.push(["origin", origin]);
+      add(path, "", "GET", simple);
     }
   }
 
@@ -450,14 +453,18 @@ function http(out: Lines, c: Catalogue): void {
       if (!(name in route.query)) continue;
       const columns = TABLE_COLUMNS_CACHE.get(route.table) as string[];
       const pair: [Sent, Sent] = name === "metric" ? [enc(columns[1]), enc(columns[2])] : [first, last];
-      add(route.template, q([[name, pair[0]], [name, pair[1]], ...(name === "limit" ? [] : ([["limit", "5"]] as [string, Sent][]))]), "GET");
+      const given: [string, Sent][] = [[name, pair[0]], [name, pair[1]]];
+      if (name !== "limit") given.push(["limit", "5"]);
+      add(route.template, q(given), "GET");
     }
   }
 
   const bulk = q([["year", enc(c.seasons.previous)], ["limit", "1000"]]);
   for (const ae of [null, "identity", "gzip", "br", "deflate", "zstd", "*", "gzip;q=0, identity"]) {
     for (const [path, query] of [[one, ""], ["/v3/matches", bulk], ["/v3/nowhere", ""]]) {
-      add(path, query, "GET", ae === null ? [] : [["accept-encoding", ae]]);
+      const encoding: [string, string][] = [];
+      if (ae !== null) encoding.push(["accept-encoding", ae]);
+      add(path, query, "GET", encoding);
     }
   }
   const conditional: [string, string][] = [

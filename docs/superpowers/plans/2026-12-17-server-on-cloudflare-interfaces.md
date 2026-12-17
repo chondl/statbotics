@@ -1422,3 +1422,91 @@ line.
   kept the step out of the other tests; the step's last-sent record lives in the pipeline's
   store, which most tests do not fake, and building every season's rows in every pipeline
   test would slow the suite.
+
+### Settled at the phase 3 join
+
+Joined Thu 2026-12-17 on `soc/phase3-plan`: `origin/cph-staging` (`5ab62b93`, production's
+copying on, the tick's TBA time-out fix), then `soc/d3` (`1567ea08`), `soc/l1` (`57b3e8f6`),
+`soc/p3` (`34a29987`), `soc/r1` (`59a4f50d`), `soc/o1` (`21390583`) and `soc/s1`
+(`0e8dbebe`). The code and the sections above agree with each line; where a line corrects a
+section, the line holds.
+
+- **`ship.env` at the join**: `API_ADDRESSES_SERVED_BY=statbotics-proxy`, `COPY_REQUESTS=1`,
+  `LIMITS_ACT=0`, as production has them; `ROW_STORE_SEND`, `PUBLISH_PROBE` and
+  `IDLE_PROBE` gone (step 0). Shipping the branch as it stands is the preparatory ship.
+- **16.3, the documentation pages and the slash redirects**: `routes.ts` answers a preflight
+  first, then `/`, then `docsAnswer` for the four paths, then the passed-through paths;
+  `/docs/`, `/redoc/`, `/openapi.json/` and `/docs/oauth2-redirect/` are the server's 307 to
+  the page, since `served()` knows the documentation paths; `index.ts` adds the CORS headers
+  and `x-statbotics-release` to every answer, the copies' included (each `docsAnswer` is a
+  new object). Held by `test/join/docs.test.ts`.
+- **16.3, the 307 carries no `content-type`**: the server's redirect has none, only
+  `content-length: 0` (`cors_vectors.json`), so the Worker sends none.
+- **16.3, a body's length**: the runtime sends the `content-length` of a body it holds with
+  a `GET`'s answer, and with a `HEAD`'s only a length the Worker names itself (seen in
+  workerd over HTTP at the join: a 22-byte body answers a `GET` with `content-length: 22` and
+  a `HEAD` with none; a `HEAD` answer with no body and an explicit length keeps it). So every
+  JSON answer to a `HEAD` names its length (`routes.ts` `jsonFor`: the 405 and, new at the
+  join, the 404, `headers.test.ts` "a `HEAD` answered 404 carries the server's
+  `content-length` and no body"), and the fixture run adds a `GET` answer's measured length
+  as the runtime would (`fixture_run.test.ts` `asSent`). The production run's HTTP part sees
+  it at Cloudflare.
+- **16.3, a path integer past 2^53**: Python's int has no bound, so `/v3/year/2^63` is the
+  server's 404 naming the integer exactly; `params.ts` keeps an integer outside the safe
+  range as a `bigint` (only an unbounded path parameter can be one), and the noteworthy
+  route reads its season with `Number()` as before (`params.test.ts` "a path integer past
+  2^53 is read exactly").
+- **16.5, the time-out**: `SERVER_PATH_TIMEOUT_MS` stays a constant; the tests replace the
+  one in force through `server_paths.timing`.
+- **16.6, `HEAD`**: the server answers `HEAD` on the four documentation paths 200 with the
+  `GET`'s headers and no body (Starlette adds `HEAD` to a `GET` route); only another method
+  is its 405. Its `allow` lists `GET` and `HEAD` in either order from one process to the
+  next, so the copy holds them sorted and the test compares them as a set.
+- **16.7, `refused` lines**: each carries `synthetic`, and the synthetic test's forms are
+  counted apart with their own `REFUSED_PER_DAY`, so a synthetic run cannot use up the
+  clients' 500 a day (`lines.test.ts` "a `refused` line carries `synthetic` …");
+  `cutover-report` leaves synthetic `refused` lines out of both the bake's forms and the
+  forms after the cutover (`test_sentry_setup.py`). The server's summary lines carry no
+  size: its block holds every size and prints as size `all`, once per family. API Worker
+  lines written before the preparatory ship carry no address, so those hours cannot count
+  as copies; the report leaves them out and prints how many requests that was.
+- **16.8**: the constants are `send.OWED_LIVE_S` (900) and `send.OWED_MAX_S` (93,600); the
+  plan's Verification row now names them. The tick pays live debts after its probes and on
+  an idle tick too, which has no probe (else a live debt waits up to an hour and fails the
+  900 s bound); it calls `sweep.pay_owed`, the name the backend suite's recorder replaces;
+  `publish_rows` takes `budget_left_s` so each payment gets what is left of the one budget.
+  Open for the review: reading a season's tables before a payment counts against the
+  tick's budget but has no time limit of its own.
+- **16.9, `make synthetic-test`** passes `--project $(PROJECT_ID)`: the runner reads the
+  row store's and the copy token from Google's secret store of that project into its own
+  process (`RunnerIo.secret`; `RunnerIo` also gained `appendFile` and `writeFile`). The
+  target runs the runner from `api-worker/` (tsx resolves only there); the runner resolves
+  its paths (`--resume`, the run files under `docs/superpowers/rig/deploy/synthetic-runs/`)
+  from the repository's root.
+- **16.9, the ship's `SENTRY_AUTH_TOKEN`**: `legacy-forward-check` needs it and checks it at
+  its own step, after `roll` and `api-routes`; a check at the ship's start would need the
+  ship tests to hold a token, with which `sentry_report.py` would ask the real Sentry. Left
+  as built: a ship without it fails at `legacy-forward-check` before the pages are
+  uploaded. The step also waits up to 10 minutes for its `client-limits` line, inside every
+  ship.
+- **The synthetic test's sizes**: over the sample catalogue, as generated (the document's
+  table now gives them): `lookups` 184, `parameters` 947, `pairs` 180, `metrics` 1,215,
+  `walks` 2,127 pages, `seasons` 162, `entities` 46, `http` 268, `http-legacy` 264; the
+  fixture profile 1,922 lines. A replayed match cannot be found through the API, so the
+  catalogue maker leaves it out.
+- **The classifier**: in the HTTP part two bodies equal under ties may differ in
+  `content-length`, which each side must then state as its own body's length
+  (`classify.test.ts`). `equalUnderTies` matches a tied run from the server's side only, so
+  a row the server gave twice is not seen; that hides a server defect, never a Worker one.
+- **The fixture run passes** with R1 and O1 joined: 1,922 lines, no Worker defect.
+- **The generator** builds its optional headers and query parts by `push`, not a ternary
+  to `[]`, which the TypeScript fallback guard flags; the lines are byte-identical.
+- **The suites under load**: `test_api_lines.py`'s real-loop test now reads the watchdog
+  itself, once with the loop blocked and once after the block's sleep, with
+  `WATCH_SLACK_S` past any wait, so the hold it sees is at least the sleep and none is
+  seen outside the block. Its pass no longer depends on how promptly the watchdog thread is
+  scheduled, which a loaded machine delays past `WATCH_S + WATCH_SLACK_S` (0.11 s in the
+  test), so the hold went uncounted. The API Worker suite's "Timeout starting cloudflare-pool
+  runner" is vitest's own bound on a runner's start, a fixed 90 s (`WORKER_START_TIMEOUT` in
+  vitest 5.1.2, no setting changes it), outlasted when one runtime per CPU less one starts
+  at once on a busy machine; `vitest.config.ts` sets `maxWorkers` to half the CPUs.
