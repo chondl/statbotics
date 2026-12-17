@@ -111,6 +111,22 @@ the approved design", item 6). The next ship needs the legacy token to hold Work
 Observability write (its proxy's log export) and changes both proxies' compatibility date
 (DEPLOY.md §1, `upload-proxies`).
 
+### A refused permission costs nothing
+
+Thu 2026-12-17: the ship's new first-part step `proxy-permissions` (after `settings-check`,
+before anything is built) runs `proxy_logs.py --prove` for both accounts, writing each
+log destination with the values it holds, so a token without Workers Observability write
+stops the ship before production changes; `upload-proxies` says in the ship log which
+account's proxy it reached. `make test-deploy` `Ran 423 tests … OK` (+5, +3) in 29 s;
+`test_documents.py` with `test_allowed_fallbacks.py` `21 passed`. **An outside call made by
+mistake while building it:** a first version of a test printed the step's command through
+a shell, whose quoting ran `proxy_logs.py --prove --account legacy` once with the real
+legacy token, about 14:25 PT. It created the destination `statbotics-sentry-logs` in the
+legacy account (used by no Worker: the legacy proxy's log setting names none, read after)
+and so showed that the legacy token holds Workers Observability write. The test now prints
+with make's own `$(info)` and no Cloudflare credential in its environment. The destination
+is what the next ship's `proxy-permissions` would create; it was left as it is.
+
 ## Phases 3 to 6
 
 Units are listed here when each phase is detailed in the plan.

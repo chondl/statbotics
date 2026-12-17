@@ -609,8 +609,21 @@ step_upload_proxies() {
   legacy_token="$(require_env CLOUDFLARE_API_TOKEN)"
   legacy_account="$(require_env CLOUDFLARE_ACCOUNT_ID)"
   host="$(api_host)"
-  put_legacy_proxy_script "$legacy_token" "$legacy_account" "$host"
-  put_proxy_script "$pp_token" "$pp_account" "$API_DOMAIN" "$host"
+  # The legacy account's first: a refusal there leaves the primary account's production as
+  # the previous ship left it. Each outcome is a line of the ship log. Each account's upload
+  # runs as its own step (a process of its own, so `set -e` holds inside it).
+  if ! bash "${BASH_SOURCE[0]}" proxy-legacy; then
+    echo "upload-proxies: stopped in the legacy account; the primary account's proxy is unchanged" \
+      "(the previous release's); the legacy account's proxy may hold the new script without its log export"
+    return 1
+  fi
+  echo "upload-proxies: the legacy account's proxy uploaded and its log export set"
+  if ! bash "${BASH_SOURCE[0]}" proxy; then
+    echo "upload-proxies: stopped in the primary account; the legacy account's proxy is this release's," \
+      "the primary account's may hold the new script without its log export"
+    return 1
+  fi
+  echo "upload-proxies: the primary account's proxy uploaded and its log export set"
 }
 
 # retire_blob_address TOKEN ACCOUNT ZONE_NAME BLOB_DOMAIN — delete the blob

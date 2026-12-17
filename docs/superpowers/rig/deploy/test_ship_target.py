@@ -80,7 +80,7 @@ class MakeCase(unittest.TestCase):
         self.bin = os.path.join(self.tmp, "bin")
         os.makedirs(self.bin)
         for name in ("gcloud", "wrangler", "git", "yarn", "site_static", "ship_check", "files_check", "check_prepared",
-                     "probe", "sentry_setup", "api_worker_check", "upload_proxies"):
+                     "probe", "sentry_setup", "api_worker_check", "upload_proxies", "proxy_permissions"):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
@@ -136,7 +136,7 @@ class MakeCase(unittest.TestCase):
                 f"API_URL={self.services.url}", "WRANGLER=wrangler", "SITE_STATIC=site_static",
                 "SHIP_CHECK_CMD=ship_check", "FILES_CHECK_CMD=files_check", "CHECK_PREPARED_CMD=check_prepared",
                 "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
-                "UPLOAD_PROXIES_CMD=upload_proxies", *overrides]
+                "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions", *overrides]
         p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
 
@@ -452,6 +452,31 @@ class Ship(MakeCase):
         self.assertLess(out.index("== deploy-api-worker"), out.index("== upload-proxies"))
         self.assertLess(out.index("== upload-proxies"), out.index("== roll"))
 
+    def test_both_accounts_log_export_permissions_are_proven_before_anything_is_built_or_uploaded(self):
+        rc, out, err = self.passing_ship()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.calls("proxy_permissions")), 1)
+        self.assertLess(out.index("== settings-check"), out.index("== proxy-permissions"))
+        self.assertLess(out.index("== proxy-permissions"), out.index("== archive-check"))
+        self.assertLess(self.index("proxy_permissions"), self.index("gcloud", "builds"))
+        # The command proves each account's permission with proxy_logs.py --prove. Printed by
+        # make itself ($(info)), never through a shell, and with no Cloudflare credential in
+        # the environment, so nothing here can run it.
+        p = subprocess.run(["make", "-s", "-C", HERE, "--eval", "print-it: ; $(info $(PROXY_PERMISSIONS_CMD))",
+                            "print-it"], capture_output=True, text=True,
+                           env={k: v for k, v in os.environ.items()
+                                if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL") and "CLOUDFLARE" not in k})
+        self.assertIn("proxy_logs.py --prove &&", p.stdout)
+        self.assertIn("proxy_logs.py --prove --account legacy", p.stdout)
+
+    def test_a_refused_permission_stops_the_ship_before_production_changes(self):
+        self.answer("proxy_permissions", [], "statbotics-sentry-logs: refused (403: Authentication error)\n", 1)
+        rc, out, _ = self.make("ship")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(out.splitlines()[-1], "ship: failed (proxy-permissions)")
+        self.assertFalse([c for c in self.calls("gcloud") if "builds" in c["args"] or "update" in c["args"]])
+        self.assertFalse(self.calls("upload_proxies") or self.calls("wrangler") or self.api_worker_calls())
+
     def test_a_failed_proxy_upload_stops_the_ship_before_the_roll(self):
         self.answer("upload_proxies", [], "ERROR: Cloudflare refused PUT /accounts/LEGACY_ACCOUNT/…\n", 1)
         rc, out, _ = self.make("ship")
@@ -485,9 +510,11 @@ class Ship(MakeCase):
         import compatibility_date
         date = compatibility_date.compatibility_date(os.path.join(self.checkout, "api-worker", "wrangler.toml"))
         for var in ("DEPLOY_API_WORKER_CMD", "SITE_DEPLOY"):
-            p = subprocess.run(["make", "-s", "-C", HERE, "--eval", f"print-it: ; @echo '$({var})'",
+            # Printed by make itself, never through a shell, with no Cloudflare credential.
+            p = subprocess.run(["make", "-s", "-C", HERE, "--eval", f"print-it: ; $(info $({var}))",
                                 "print-it", f"DEPLOY_DIR={self.checkout}"], capture_output=True, text=True,
-                               env={k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")})
+                               env={k: v for k, v in os.environ.items()
+                                    if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL") and "CLOUDFLARE" not in k})
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertIn(f"--compatibility-date {date}", p.stdout, var)
 
@@ -1096,6 +1123,22 @@ class UploadProxies(FakeCommands):
         self.assertNotIn("OK: upload-proxies", res.stdout)
         self.assertEqual([e["path"] for e in self.events()],
                          [f"/accounts/{LEGACY_ACCOUNT}/workers/scripts/statbotics-proxy"])
+        # The ship log says what state production is in.
+        self.assertIn("upload-proxies: stopped in the legacy account; the primary account's proxy is unchanged",
+                      res.stdout)
+
+    def test_the_ship_log_says_each_account_s_proxy_as_it_is_uploaded(self):
+        res = self.upload("0")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        lines = [l for l in res.stdout.splitlines() if l.startswith("upload-proxies: ")]
+        self.assertEqual(lines, ["upload-proxies: the legacy account's proxy uploaded and its log export set",
+                                 "upload-proxies: the primary account's proxy uploaded and its log export set"])
+
+    def test_a_refused_primary_upload_says_the_legacy_account_s_proxy_is_this_release_s(self):
+        res = self.upload("0", refuse={"method": "PUT", "path": rf"/accounts/{PP_ACCOUNT}/workers/scripts/"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("upload-proxies: stopped in the primary account; the legacy account's proxy is this release's",
+                      res.stdout)
 
     def test_a_missing_legacy_token_uploads_nothing_and_names_it(self):
         self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}})

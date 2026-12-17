@@ -245,6 +245,10 @@ DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --r
   --var RELEASE_COMMIT:$(RELEASE) \
   --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var PUBLISH_PROBE:$(PUBLISH_PROBE) --var IDLE_PROBE:$(IDLE_PROBE) \
   --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin
+# Before anything of production changes: each account's token may write the proxies' log
+# destination (Workers Observability write), the one permission upload-proxies needs that a
+# script upload does not prove. Written with the values it holds, so no Worker changes.
+PROXY_PERMISSIONS_CMD = bash -c 'python3 -u $(RIG_DIR)/proxy_logs.py --prove && python3 -u $(RIG_DIR)/proxy_logs.py --prove --account legacy'
 # Both accounts' proxy Workers (phase 2, DEPLOY.md §6), by the deploy checkout's deploy.sh so
 # their scripts are the release's: the legacy account's with the unprefixed names (the legacy
 # account's in this repository), then the primary's and its log export; COPY_REQUESTS from
@@ -317,6 +321,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  step() { n=$$1; shift; echo "== $$n"; $(SENTRY_RUN) --step $$n --log "$$log" -- "$$@" || failed="$$failed $$n"; }; \
 	  first() { [ -z "$$failed" ] && step "$$@"; }; \
 	  first settings-check $(SETTINGS_CHECK); \
+	  first proxy-permissions $(PROXY_PERMISSIONS_CMD); \
 	  first archive-check $(ARCHIVE_CHECK_CMD); \
 	  first build-api $(BUILD_API_CMD); \
 	  first export-site bash -c '$(EXPORT_CMD)'; \

@@ -69,7 +69,12 @@ first step that fails:
 1. `settings-check`: reads the live `statbotics-api` service's setting names
    (read-only) and refuses the roll, naming each one, when the service lacks a
    setting it must hold (`python3 -m src.settings --list service` in the
-   backend gives the list).
+   backend gives the list). Then `proxy-permissions`: `proxy_logs.py --prove`, for the
+   primary account and then with `--account legacy`, writes each account's log destination
+   `statbotics-sentry-logs` with the values it already holds (or creates it, used by no
+   Worker yet), which proves the token's Workers Observability write, the one permission
+   `upload-proxies` needs that a script upload does not prove. No Worker changes; a refusal
+   stops the ship before anything of production has changed.
 2. `archive-check`: `site_static.py check` reads `builds.json` from
    `SITE_ARCHIVE` and from `SITE_ARCHIVE_ALSO` (read-only), and stops the ship
    when either has none or cannot be read (§10, "An archive without its list").
@@ -101,7 +106,16 @@ first step that fails:
    limits"); the legacy token therefore needs Workers Scripts and Workers Observability
    write in its account. Each upload is multipart with metadata naming the compatibility
    date and keeping the Worker's secrets (`keep_bindings`). Every answer of Cloudflare's
-   interface is checked; a refused upload stops the ship before the roll.
+   interface is checked; a refused upload stops the ship before the roll. The ship log says
+   where production stands: `upload-proxies: the legacy account's proxy uploaded and its log
+   export set`, then the same for the primary account's. A refusal in the legacy account
+   (`stopped in the legacy account; the primary account's proxy is unchanged`) leaves the
+   primary account's proxy, the server and the site as the previous release left them; only
+   the API Worker at the test address is new. A refusal in the primary account (`stopped in
+   the primary account; the legacy account's proxy is this release's`) leaves the legacy
+   proxy new and the primary old, with the server and the site as before; with
+   `COPY_REQUESTS=0` both proxies answer every client as before. The next `make ship` uploads
+   both again.
 
    **One compatibility date.** Every Worker the rig uploads (the API Worker, the site and
    both proxies) names the compatibility date of `api-worker/wrangler.toml`
