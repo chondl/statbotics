@@ -380,7 +380,7 @@ def test_chain_is_its_own_request(monkeypatch):
         (
             f"{data_main.constants.backend_url()}/v3/data/reset_curr_year",
             (5, 5),
-            {"X-Statbotics-Trigger": "chain"},
+            data_main.pipeline_headers("chain"),
             True,
         )
     ]

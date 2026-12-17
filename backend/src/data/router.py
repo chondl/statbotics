@@ -11,6 +11,7 @@ import src.constants as constants
 from src import failures
 from src.data import avatars
 from src.data import main as data_main
+from src.data import sweep
 from src.data import trailing
 from src.data.pipeline_lock import PIPELINE_LOCK, try_hold
 from src.data.main import refresh_teams, reset_all_years, update_curr_year
@@ -187,27 +188,28 @@ def close_trailing_year_endpoint():
 
 
 # The tick's own calls say so (main.RunTrigger): their runs' lines carry
-# trigger "tick".
-TICK_STARTED = {"X-Statbotics-Trigger": "tick"}
+# trigger "tick"; and they carry the pipeline's user agent
+# (data_main.pipeline_headers).
+TICK = "tick"
 
 
 def update_curr_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/update_curr_year", headers=TICK_STARTED)
+    requests.get(f"{constants.backend_url()}/v3/data/update_curr_year", headers=data_main.pipeline_headers(TICK))
 
 
 def update_trailing_year_background(full: bool):
     requests.get(
         f"{constants.backend_url()}/v3/data/update_trailing_year?full={int(full)}",
-        headers=TICK_STARTED,
+        headers=data_main.pipeline_headers(TICK),
     )
 
 
 def close_trailing_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/close_trailing_year", headers=TICK_STARTED)
+    requests.get(f"{constants.backend_url()}/v3/data/close_trailing_year", headers=data_main.pipeline_headers(TICK))
 
 
 def reset_curr_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", headers=TICK_STARTED)
+    requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", headers=data_main.pipeline_headers(TICK))
 
 
 def chain_gate_pending() -> bool:
@@ -500,6 +502,7 @@ def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
     # its dates. force=1 (make update-curr-year) always probes.
     if not force and not _probe_due_now():
         failures.gauge("idle", 1)
+        _pay_live_debts()
         return {"status": "skipped", "reason": "idle", "trailing": None, "chain": False}
     global _last_probe_mono
     _last_probe_mono = time.monotonic()
@@ -512,7 +515,27 @@ def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
     # so a current-year cycle finishes before the trailing call arrives.
     started = result.get("reason") in ("snapshot-absent", "snapshot-refused")
     result.update(_schedule_trailing_and_chain(background_tasks, curr_cycle_started=started))
+    _pay_live_debts()
     return result
+
+
+def _pay_live_debts() -> None:
+    """Every tick, after its probes (none on an idle tick), pays what the live seasons
+    and the teams table owe the row store, within one ROW_STORE_SEND_BUDGET_S, while it
+    holds the pipeline lock (interfaces 16.8): a send a publish's budget stopped, or one
+    that failed, is paid within minutes, and a live debt three ticks have not paid is
+    row-store-owed. The cycles a probe scheduled start after the tick answers, so they
+    meet the lock free. Another holder of the lock (a cycle, the sweep) is publishing,
+    and its own publish pays its season: the tick pays nothing and the debts keep their
+    age. Without Google's storage (DISABLE_GCS, local only) no publish sends, so there
+    is no ledger."""
+    if data_main.DISABLE_GCS:
+        return
+    with try_hold() as held:
+        if not held:
+            print("ROW STORE tick: the pipeline lock is held; nothing paid")
+            return
+        sweep.pay_owed(store="main", live_only=True)
 
 
 def _curr_year_gate(background_tasks: BackgroundTasks) -> Dict[str, Any]:
