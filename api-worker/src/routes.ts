@@ -4,6 +4,7 @@
 // route asked with another method is a 405), the CORS middleware's preflight, and the
 // read from the row store through the cache.
 import { answerCached } from "./cache";
+import type { Made } from "./cache";
 import type { Param, ParamSpec } from "./params";
 import { percentDecode } from "./params";
 import { rowStore } from "./row_store";
@@ -259,16 +260,21 @@ export async function route(request: Request, env: Env, ctx: ExecutionContext): 
   const { def, pathValues } = found;
   let storeMs: number | null = null;
   let timing: StoreTiming | null = null;
-  const fromStore = async (): Promise<Response> => {
+  const fromStore = async (): Promise<Made> => {
     const started = performance.now();
     const answer = await rowStore(env, "main").read({ route: def.name, params: { path: pathValues, query: url.search } });
     storeMs = performance.now() - started;
     timing = answer.timing;
-    return json(answer.status, answer.body, {
-      "x-row-store-query-ms": String(answer.timing.query_ms),
-      "x-row-store-age-ms": String(answer.timing.instance_age_ms),
-      "x-row-store-idle-ms": answer.timing.idle_ms === null ? "first" : String(answer.timing.idle_ms),
-    });
+    return {
+      status: answer.status,
+      body: answer.body,
+      headers: {
+        "content-type": JSON_TYPE,
+        "x-row-store-query-ms": String(answer.timing.query_ms),
+        "x-row-store-age-ms": String(answer.timing.instance_age_ms),
+        "x-row-store-idle-ms": answer.timing.idle_ms === null ? "first" : String(answer.timing.idle_ms),
+      },
+    };
   };
   // A read the row store fails, or cannot be reached for, raises: index.ts answers it 500
   // with one Sentry error (interfaces 7.1).

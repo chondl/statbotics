@@ -23,6 +23,11 @@ export type CallOptions = {
 };
 
 export async function call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
+  const { response, text } = await send(method, path, options);
+  return new Response(method === "HEAD" || response.status === 307 ? null : text, response);
+}
+
+async function send(method: string, path: string, options: CallOptions): Promise<{ response: Response; text: string }> {
   const headers: Record<string, string> = { ...options.headers };
   const auth = options.auth === undefined ? "token" : options.auth;
   if (auth === "token") headers.authorization = `Bearer ${TOKEN}`;
@@ -35,12 +40,13 @@ export async function call(method: string, path: string, options: CallOptions = 
   const response = await worker.fetch(request, { ...env, ...options.env } as Env, ctx);
   const text = await response.text();
   await waitOnExecutionContext(ctx);
-  return new Response(method === "HEAD" || response.status === 307 ? null : text, response);
+  return { response, text };
 }
 
+// A public request: its status, its body and the answer (its headers; its body read).
 export async function get(path: string, options: CallOptions = {}): Promise<{ status: number; body: string; response: Response }> {
-  const response = await call("GET", path, { auth: "none", ...options });
-  return { status: response.status, body: await response.clone().text(), response };
+  const { response, text } = await send("GET", path, { auth: "none", ...options });
+  return { status: response.status, body: text, response };
 }
 
 // Every row and meta entry of a row store removed, and the isolate's publish number

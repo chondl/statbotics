@@ -48,13 +48,18 @@ export function cacheKey(inForceNumber: number, url: URL): string {
   return `${CACHE_ORIGIN}/${inForceNumber}${url.pathname}?${url.search.slice(1)}`;
 }
 
+// An answer made for a request: its status, its body and its headers.
+export type Made = { status: number; body: string; headers: Record<string, string> };
+
 // The answer to a public route's request: from the cache when it holds it, else made by
-// `answer` and put in the cache in the background when its status is kept.
+// `answer` and put in the cache in the background when its status is kept. The answer's
+// body is one string, from which both the client's answer and the cache's copy are made:
+// no body is read back or held twice.
 export async function answerCached(
   request: Request,
   env: Env,
   ctx: ExecutionContext,
-  answer: () => Promise<Response>,
+  answer: () => Promise<Made>,
   family = "other",
 ): Promise<{ response: Response; cached: boolean }> {
   const url = new URL(request.url);
@@ -66,18 +71,15 @@ export async function answerCached(
     for (const name of [STATUS_HEADER, "cache-control", ...OWN_HEADERS]) headers.delete(name);
     return { response: new Response(hit.body, { status, headers }), cached: true };
   }
-  const response = await answer();
-  if (KEPT_STATUSES.has(response.status)) {
-    // The body is read once, as text, and both answers are made from that one string.
+  const made = await answer();
+  if (KEPT_STATUSES.has(made.status)) {
     // The cache keeps an answer as a 200 holding its own status in a header: HTTP's
     // rules, which a cache may follow, store no 400 or 422 however long its max-age.
-    const body = await response.text();
-    const stored = new Response(body, { status: 200, headers: response.headers });
-    stored.headers.set(STATUS_HEADER, String(response.status));
-    stored.headers.set("cache-control", "public, max-age=86400");
-    for (const name of OWN_HEADERS) stored.headers.delete(name);
-    ctx.waitUntil(caches.default.put(key, stored));
-    return { response: new Response(body, { status: response.status, headers: response.headers }), cached: false };
+    const stored = new Headers(made.headers);
+    stored.set(STATUS_HEADER, String(made.status));
+    stored.set("cache-control", "public, max-age=86400");
+    for (const name of OWN_HEADERS) stored.delete(name);
+    ctx.waitUntil(caches.default.put(key, new Response(made.body, { status: 200, headers: stored })));
   }
-  return { response, cached: false };
+  return { response: new Response(made.body, { status: made.status, headers: made.headers }), cached: false };
 }

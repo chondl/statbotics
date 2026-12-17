@@ -23,7 +23,7 @@ type Vector = {
   body: string;
   calls: { reader: string; args: Record<string, unknown> }[];
 };
-const VECTORS = vectors as Vector[];
+const VECTORS = vectors as unknown as Vector[];
 const SERVER_ORIGIN = "http://testserver";
 
 const pathOf = (request: string) => decodeURIComponent(request.split("?")[0]);
