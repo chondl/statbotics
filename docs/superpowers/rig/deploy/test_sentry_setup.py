@@ -180,6 +180,12 @@ class FakeSentry:
         "sort=-sum(tags[write_ms,number]) orders grouped rows by that aggregate, largest first",
         "query=event:summary part:server keeps the server's lines: the API Worker's carry"
         " part api-worker (interfaces 8)",
+        # The cutover report and the quiet hours (phase 3, interfaces 16.7); not yet tried.
+        "start=ISO&end=ISO in place of statsPeriod keep the lines whose timestamp is in"
+        " [start, end)",
+        "query=family:[a,b,c] (Sentry's search syntax for a list) keeps the lines whose"
+        " attribute is any of the values",
+        "a boolean attribute (synthetic) is a field like a text one, grouped by its value",
     ]
 
     def __init__(self):
@@ -488,15 +494,27 @@ class FakeSentry:
             return {"data": [], "meta": {"dataset": "logs", "dataScanned": "partial"}}
         scope = self.scope(query)
         rows = [row for at, row in self.log_lines if at <= read and (scope is None or row["project"] in scope)]
+        if "start" in query or "end" in query:
+            # A period by its two ends, never with statsPeriod (believed: see BELIEVED).
+            assert "statsPeriod" not in query, query
+            start, end = (datetime.fromisoformat(query[k][0].replace("Z", "+00:00")) for k in ("start", "end"))
+            rows = [row for row in rows
+                    if start <= datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")) < end]
         q = query.get("query", [""])[0]
         m = re.fullmatch(r"message:\*(.+)\*", q)
         if m:
             rows = [row for row in rows if m.group(1) in row["message"]]
         elif q:
-            # Attribute terms, all of which a line must match (believed: see BELIEVED).
+            # Attribute terms, all of which a line must match; `key:[a,b]` any of a list
+            # (believed: see BELIEVED).
             terms = [t.split(":", 1) for t in q.split(" ")]
             assert all(len(t) == 2 for t in terms), q
-            rows = [row for row in rows if all(row.get(k) == v for k, v in terms)]
+
+            def holds(row, k, v):
+                if v.startswith("[") and v.endswith("]"):
+                    return row.get(k) in v[1:-1].split(",")
+                return row.get(k) == v
+            rows = [row for row in rows if all(holds(row, k, v) for k, v in terms)]
         fields = query["field"]
         if any("(" in f for f in fields):
             rows = self._aggregate(rows, fields)
@@ -1250,6 +1268,206 @@ class LogTests(Base):
         cursors = [q.get("cursor") for q in self.fake.stats_queries if q.get("cursor")]
         self.assertEqual(cursors, [["0:0:0"], ["0:100:0"], ["0:200:0"]] * 2)
         self.assertIn("loop stalled: 0.00 s in 0 stalls (the heartbeat late by 0.1 s or more)", out)
+
+    # -- phase 3: the cutover report and the quiet hours (interfaces 16.7) --------------------
+    AT = "2026-12-15T08:00:00Z"  # Tue 12-15 00:00 PT
+
+    def line(self, ts, family, part, buckets, max_s, c4xx=0, c5xx=0, **attrs):
+        """A summary line sent at `ts`: the server's (no size, address or synthetic) or the API
+        Worker's (with them, interfaces 16.7)."""
+        counts = {b: 0 for b in ss.BUCKETS} | buckets
+        self.fake.add_log_line(f"API latency: {family}", severity="info", event="summary", family=family,
+                               state="none", interval_start=ts.replace("+00:00", "Z"), interval_s=300, part=part,
+                               count=sum(buckets.values()), count_4xx=c4xx, count_5xx=c5xx, count_429=0,
+                               max_s=max_s, timestamp=ts, **counts, **attrs)
+
+    def worker(self, ts, family, buckets, max_s, size="ordinary", address="primary", synthetic=False, **more):
+        self.line(ts, family, "api-worker", buckets, max_s, size=size, address=address, synthetic=synthetic,
+                  isolate="5f0c2a9e13b4", colo="SJC", **({"cache_hits": 0} | more))
+
+    def refused(self, ts, family, status, keys, path, address="primary"):
+        self.fake.add_log_line(f"Refused API request: {family} {status}", severity="info", event="refused",
+                               family=family, status=status, keys=keys, path=path, address=address,
+                               part="api-worker", timestamp=ts)
+
+    def cutover_world(self):
+        # The server over the bake, and one line before it that is left out.
+        self.line("2026-12-14T10:00:00+00:00", "match", "server", {"b_0_5": 90, "b_5": 10}, 4.0, c4xx=5, c5xx=2)
+        self.line("2026-12-11T00:00:00+00:00", "match", "server", {"b_inf": 1000}, 900.0)
+        # The API Worker's copies over the bake, at both API addresses.
+        self.worker("2026-12-14T10:00:00+00:00", "match", {"b_0_1": 150}, 0.09, c4xx=3, cache_hits=60)
+        self.worker("2026-12-14T11:00:00+00:00", "match", {"b_0_1": 50}, 0.08, address="legacy")
+        self.worker("2026-12-14T10:00:00+00:00", "match", {"b_2": 20}, 1.5, size="bulk")
+        # Left out of the blocks: the test address, the synthetic test's, a line with no address.
+        self.worker("2026-12-14T10:00:00+00:00", "match", {"b_10": 500}, 9.0, address="test")
+        self.worker("2026-12-14T10:00:00+00:00", "match", {"b_30": 300}, 29.0, synthetic=True)
+        self.worker("2026-12-14T11:05:00+00:00", "match", {"b_0_1": 100}, 0.09, address="test", synthetic=True)
+        self.fake.add_log_line("API latency: match", severity="info", event="summary", family="match", state="none",
+                               interval_start="2026-12-13T10:00:00Z", interval_s=300, part="api-worker",
+                               count=7, count_4xx=0, count_5xx=0, count_429=0, max_s=0.09, cache_hits=0,
+                               timestamp="2026-12-13T10:05:00+00:00", **({b: 0 for b in ss.BUCKETS} | {"b_0_1": 7}))
+        # The API Worker at the API addresses after the cutover.
+        self.worker("2026-12-15T09:00:00+00:00", "match", {"b_0_25": 80, "b_5": 40}, 4.5, c5xx=6, address="legacy")
+        self.worker("2026-12-15T09:00:00+00:00", "server_path", {"b_0_5": 200}, 0.4, c5xx=50)
+
+    def test_cutover_report_prints_the_three_blocks_per_family_and_size_with_their_verdicts(self):
+        self.cutover_world()
+        code, out = self.run_logs("cutover-report", "--at", self.AT, "--before-hours", "72", "--after-hours", "12",
+                                  "--min-requests", "100", "--min-sample", "100")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Cutover report at Tue 12-15 00:00 PT: the server's lines and the API Worker's"
+                                   " copies over the 72 h before, the API Worker at the API addresses over the 12 h"
+                                   " after.")
+        rows = [line.split() for line in lines]
+        self.assertEqual(rows[2], ["family", "size", "block", "requests", "median", "90%", "99%", "max", "4xx",
+                                   "5xx", "cache"])
+        match = [r for r in rows if r[:1] == ["match"]]
+        # The server's block holds every size (its lines carry none); the API Worker's per size.
+        self.assertEqual([r[:4] for r in match], [["match", "all", "server", "100"],
+                                                  ["match", "ordinary", "copies", "200"],
+                                                  ["match", "ordinary", "after", "120"],
+                                                  ["match", "bulk", "copies", "20"],
+                                                  ["match", "bulk", "after", "0"]])
+        # requests, p50, p90, p99, max, 4xx, 5xx, cache hits
+        self.assertEqual(match[0][-3:], ["5.0%", "2.0%", "-"])
+        self.assertEqual(match[1][-3:], ["1.5%", "0.0%", "30.0%"])
+        self.assertEqual(match[2][8:10], ["4.4", "s"])
+        verdicts = [line.strip() for line in lines if line.strip().startswith("verdict")]
+        self.assertEqual(verdicts, [
+            "verdict copies: within 2 s; 4xx 1.5%, at most the server's 5.0%; 5xx 0.0%, at most the server's 2.0%",
+            "verdict after: over (99% 4.4 s, the bound 2 s); 4xx 0.0%, at most the server's 5.0%;"
+            " 5xx 5.0%, above the server's 2.0%",
+            "verdict copies: too few (20 requests, fewer than 100)",
+            "verdict after: too few (0 requests, fewer than 100)",
+        ])
+        # The passed-through paths in their own row, outside the verdicts.
+        at = lines.index("Passed-through paths (family server_path), outside the verdicts:")
+        self.assertEqual([r[:4] for r in rows[at + 1:at + 3]], [["server_path", "ordinary", "copies", "0"],
+                                                                ["server_path", "ordinary", "after", "200"]])
+        self.assertEqual(rows[at + 2][-3:-1], ["0.0%", "25.0%"])
+        self.assertIn("synthetic test runs inside the server's block: Mon 12-14 02:00 to 04:00 PT (400 requests)",
+                      lines)
+        self.assertIn("left out: 7 requests of API Worker lines with no address (written before phase 3's lines)",
+                      lines)
+        self.assert_mirror_only(self.fake.stats_queries)
+        self.assertEqual(self.fake.writes(), [])
+        for q in self.fake.stats_queries:
+            self.assertNotIn("statsPeriod", q)
+        self.assertEqual({(q["start"][0], q["end"][0]) for q in self.fake.stats_queries
+                          if q["query"] == ["event:summary"]},
+                         {("2026-12-12T08:00:00Z", "2026-12-15T08:00:00Z"),
+                          ("2026-12-15T08:00:00Z", "2026-12-15T20:00:00Z")})
+
+    def test_cutover_report_prints_the_user_agents_and_the_new_refused_forms(self):
+        for ua, before, after in (("scouting-app/2.1", 3000, 5), ("python-requests/2.32", 600, None),
+                                  ("tiny/1", 150, 40), ("statbotics-synthetic-test/1", 900, 900)):
+            self.limits_line("a" * 16, ua, before, 1, 10, start="2026-12-14T00:00:00Z")
+            self.fake.log_lines[-1][1]["timestamp"] = "2026-12-14T00:05:00+00:00"
+            if after is not None:
+                self.limits_line("b" * 16, ua, after, 1, 10, start="2026-12-15T10:00:00Z")
+                self.fake.log_lines[-1][1]["timestamp"] = "2026-12-15T10:05:00+00:00"
+        self.limits_line("c" * 16, "new-client/1", 999, 1, 10, start="2026-12-15T10:00:00Z")
+        self.fake.log_lines[-1][1]["timestamp"] = "2026-12-15T10:05:00+00:00"
+        self.refused("2026-12-14T09:00:00+00:00", "team", 404, "", "/v3/team/99999")
+        self.refused("2026-12-15T09:00:00+00:00", "team", 404, "", "/v3/team/99998")
+        self.refused("2026-12-15T09:00:00+00:00", "teams", 422, "limit,offset", "/v3/teams?offset=1&limit=x")
+        self.refused("2026-12-15T10:00:00+00:00", "teams", 422, "limit,offset", "/v3/teams?limit=1.0&offset=2",
+                     address="legacy")
+        self.refused("2026-12-15T11:00:00+00:00", "match", 422, "elim", "/v3/matches?elim=maybe")
+        self.worker("2026-12-14T10:00:00+00:00", "match", {"b_0_1": 150}, 0.09)
+        code, out = self.run_logs("cutover-report", "--at", self.AT, "--before-hours", "72", "--after-hours", "12",
+                                  "--min-requests", "100", "--min-sample", "100")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        at = lines.index("User agents of the client-limits lines with at least 100 requests a day before"
+                         " (requests a day):")
+        self.assertEqual([line.split() for line in lines[at + 1:at + 5]], [
+            ["before", "after", "user", "agent"],
+            ["1,000", "10", "scouting-app/2.1"],
+            ["300", "1,800", "statbotics-synthetic-test/1"],
+            ["200", "0", "python-requests/2.32", "fell", "to", "none"],
+        ])
+        at = lines.index("Refused request forms after the cutover that no refused line of the bake holds:")
+        self.assertEqual(lines[at + 1:], [
+            "  teams  422  keys limit,offset  2 lines, the newest Tue 12-15 02:00 PT  /v3/teams?limit=1.0&offset=2"
+            "  (legacy)",
+            "  match  422  keys elim  1 line, the newest Tue 12-15 03:00 PT  /v3/matches?elim=maybe  (primary)",
+        ])
+
+    def test_cutover_report_before_the_cutover_has_an_empty_after_block_and_judges_no_user_agent(self):
+        self.line("2026-12-15T19:00:00+00:00", "team", "server", {"b_0_5": 150}, 0.4)
+        self.worker("2026-12-15T19:00:00+00:00", "team", {"b_0_1": 150}, 0.09)
+        self.limits_line("a" * 16, "scouting-app/2.1", 3000, 1, 10, start="2026-12-15T19:00:00Z")
+        self.fake.log_lines[-1][1]["timestamp"] = "2026-12-15T19:05:00+00:00"
+        code, out = self.run_logs("cutover-report", "--at", "2026-12-15T20:00:00Z", "--before-hours", "24",
+                                  "--min-requests", "100", "--min-sample", "100")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        rows = [line.split() for line in lines]
+        self.assertIn(["team", "ordinary", "after", "0"], [r[:4] for r in rows])
+        self.assertIn("verdict after: too few (0 requests, fewer than 100)", [line.strip() for line in lines])
+        self.assertIn(["3,000", "-", "scouting-app/2.1"], rows)
+        self.assertIn("no hours after the cutover yet: the user agents' requests after are not read", lines)
+        self.assertIn("Refused request forms after the cutover that no refused line of the bake holds: none", lines)
+
+    def test_cutover_report_needs_at_with_a_time_zone(self):
+        with self.assertRaises(SystemExit) as e:
+            self.run_logs("cutover-report")
+        self.assertIn("--at", str(e.exception.code))
+        with self.assertRaises(SystemExit) as e:
+            self.run_logs("cutover-report", "--at", "2026-12-15T08:00:00")
+        self.assertIn("--at", str(e.exception.code))
+
+    def test_quiet_hours_names_the_quietest_window_of_the_server_s_public_requests(self):
+        # Two days of the server's lines, one an hour: 100 public requests, 10 from 01:00 to 07:00 PT.
+        for i in range(48):
+            t = datetime.fromtimestamp(NOW.timestamp() - 48 * 3600 + i * 3600, timezone.utc)
+            hour = t.astimezone(ss.PACIFIC).hour
+            ts = t.isoformat()
+            self.line(ts, "team", "server", {"b_0_1": 10 if 1 <= hour < 7 else 100}, 0.09)
+            # Not the server's public requests: a pipeline family, and the API Worker's lines.
+            self.line(ts, "failure_check", "server", {"b_0_1": 1000 if hour == 3 else 0}, 0.09)
+            self.worker(ts, "team", {"b_0_1": 5000 if hour == 3 else 0}, 0.09)
+        code, out = self.run_logs("quiet-hours", "--days", "2", "--hours", "6")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "The server's public API requests per Pacific hour, a day on average over the"
+                                   " last 2 days:")
+        hours = {r[0]: r[1] for r in (line.split() for line in lines[1:25])}
+        self.assertEqual(len(hours), 24)
+        self.assertEqual((hours["00:00"], hours["03:00"], hours["07:00"]), ("100", "10", "100"))
+        self.assertEqual(lines[-1], "quiet-hours: 01:00 to 07:00 PT")
+        [q, *_] = self.fake.stats_queries
+        self.assertEqual(q["query"], ["event:summary part:server family:[" + ",".join(ss.PUBLIC) + "]"])
+        self.assertEqual(q["statsPeriod"], ["2880m"])
+
+    def test_quiet_hours_window_may_cross_midnight(self):
+        for i in range(24):
+            t = datetime.fromtimestamp(NOW.timestamp() - 24 * 3600 + i * 3600, timezone.utc)
+            hour = t.astimezone(ss.PACIFIC).hour
+            self.line(t.isoformat(), "match", "server", {"b_0_1": 1 if hour in (22, 23, 0, 1) else 50}, 0.09)
+        code, out = self.run_logs("quiet-hours", "--days", "1", "--hours", "4")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[-1], "quiet-hours: 22:00 to 02:00 PT")
+
+    def test_quiet_hours_with_no_server_line_fails(self):
+        code, out = self.run_logs("quiet-hours", "--days", "7", "--hours", "6")
+        self.assertEqual((code, out), (1, "quiet-hours: no summary lines of the server in the last 7 days\n"))
+
+    def test_api_latency_reads_size_and_address(self):
+        self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6}, 0.1)
+        self.worker("2026-12-15T19:00:00+00:00", "match", {"b_0_05": 9}, 0.04)
+        self.worker("2026-12-15T19:00:00+00:00", "match", {"b_2": 4}, 1.8, size="bulk", address="legacy")
+        code, out = self.run_logs("api-latency", "--hours", "1")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        at = lines.index("by size and address (the API Worker's lines):")
+        rows = [line.split() for line in lines[at + 2:at + 4]]
+        self.assertEqual([r[:4] for r in rows], [["match", "ordinary", "primary", "9"],
+                                                 ["match", "bulk", "legacy", "4"]])
+        self.assertIn("size", self.fake.stats_queries[0]["field"])
+        self.assertIn("address", self.fake.stats_queries[0]["field"])
 
     def test_logs_arrived_fails_naming_how_many_arrived(self):
         self.fake.add_log_line("Test log line from the server (release 0123456789ab) st-2")
