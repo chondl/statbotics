@@ -40,27 +40,28 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | W2 The page exceptions | not started | | | |
 | W3 The Worker's lines and their readers | not started | | | |
 | P1 The publish step | not started | | | |
-| P2 The replay of two match days | not started | | | |
+| P2 The replay of two match days (starts when P1 and W2 have merged) | not started | | | |
 | C1 The answer comparison | not started | | | |
-| D1 Deploy, rig and rules | not started | | | |
+| D1 Deploy, rig and documents | not started | | | |
 | T1 Two row stores taking turns (only if the rule calls for it) | not started | | | |
 
 ## Phase 1 coordinator steps
 
 | Step | State | Date | Evidence |
 |---|---|---|---|
-| 1 Join and suites' times | not started | | |
+| 1 Join (fixture rows and board vectors made again; P2 started and merged) and suites' times | not started | | |
 | 2 Review of the whole | not started | | |
-| 3 Token at Google; first ship, sending off | not started | | |
+| 3 Token created and granted at Google; first ship, sending off | not started | | |
 | 4 Token in the Worker; calibration run | not started | | |
-| 5 Fill | not started | | |
-| 6 Ship with sending on | not started | | |
-| 7 `make compare-live` | not started | | |
+| 5 Fill (scheduled jobs paused) | not started | | |
+| 6 Ship with sending on; fill check-only all equal | not started | | |
+| 7 `make compare-live`, with and without headers | not started | | |
 | 8 Replays of two match days | not started | | |
 | 9 The timing rule's outcome | not started | | |
 | 10 The cause of the slow first requests | not started | | |
 | 11 The edge check (waits for the deploy token's purge permission) | not started | | |
 | 12 Every real publish checked; rows per publish measured | not started | | |
+| 13 Last fill check-only all equal; phase 1 marked verified | not started | | |
 
 ## Phase 2 units
 
@@ -70,6 +71,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Q2 The copy comparison in the API Worker | not started | | | |
 | Q3 The limits, logging without acting | not started | | | |
 | Q4 Deploy and rig for phase 2 | not started | | | |
+| Observed: does the proxies' `COPY_TOKEN` survive an upload? | not started | | | |
 | Three days with no difference left unexplained | not started | | | |
 | The limits' table given to the owner | not started | | | |
 
