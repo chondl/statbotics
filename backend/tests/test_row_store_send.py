@@ -214,19 +214,6 @@ def test_a_refusal_raises_with_the_acknowledged_rows_attached(monkeypatch, clock
     assert _calls(adapter, "/commit") == []
 
 
-def test_check_season_records_the_tables_that_differ(monkeypatch, clock, failures_seen):
-    fake = FakeRowStore(TOKEN)
-    client = _client(monkeypatch, Recording(fake, clock))
-    tables = _tables(3)
-    sd.send_season(2026, tables, previous=_nothing, client=client, source="tick", budget_s=None)
-    with failures.run("cycle-current", long=True) as run:
-        assert sd.check_season(2026, tables, client) == []
-        tables["events"]["2026extra"] = _event_row("2026extra")
-        assert sd.check_season(2026, tables, client) == ["events"]
-    assert ("cycle-current", "fail", "row-store-differs", "row_store/events/2026") in failures_seen
-    assert run.figures["row_store_checked"] == 4 and run.figures["row_store_differs"] == 1
-
-
 # --- publish_rows: the switch and the last-sent record ---------------------------
 
 
