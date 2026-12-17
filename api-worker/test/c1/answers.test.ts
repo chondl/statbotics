@@ -4,6 +4,7 @@
 //
 // `rows.jsonl` is made at the join from P1's and W2's code (interfaces 9.1); until it is
 // in the checkout this comparison is skipped, and shown as skipped.
+/// <reference types="vite/client" />
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { equalUnderTies } from "../../src/compare";
