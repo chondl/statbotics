@@ -1285,10 +1285,10 @@ class LogTests(Base):
         self.line(ts, family, "api-worker", buckets, max_s, size=size, address=address, synthetic=synthetic,
                   isolate="5f0c2a9e13b4", colo="SJC", **({"cache_hits": 0} | more))
 
-    def refused(self, ts, family, status, keys, path, address="primary"):
+    def refused(self, ts, family, status, keys, path, address="primary", synthetic=False):
         self.fake.add_log_line(f"Refused API request: {family} {status}", severity="info", event="refused",
                                family=family, status=status, keys=keys, path=path, address=address,
-                               part="api-worker", timestamp=ts)
+                               synthetic=synthetic, part="api-worker", timestamp=ts)
 
     def cutover_world(self):
         # The server over the bake, and one line before it that is left out.
@@ -1375,6 +1375,10 @@ class LogTests(Base):
         self.refused("2026-12-15T10:00:00+00:00", "teams", 422, "limit,offset", "/v3/teams?limit=1.0&offset=2",
                      address="legacy")
         self.refused("2026-12-15T11:00:00+00:00", "match", 422, "elim", "/v3/matches?elim=maybe")
+        # The synthetic test's refused lines are left out on both sides (settled at the phase 3
+        # join): one in the bake hides no client's form, one after it is no client's.
+        self.refused("2026-12-14T11:00:00+00:00", "match", 422, "elim", "/v3/matches?elim=x", synthetic=True)
+        self.refused("2026-12-15T11:30:00+00:00", "event", 422, "week", "/v3/events?week=x", synthetic=True)
         self.worker("2026-12-14T10:00:00+00:00", "match", {"b_0_1": 150}, 0.09)
         code, out = self.run_logs("cutover-report", "--at", self.AT, "--before-hours", "72", "--after-hours", "12",
                                   "--min-requests", "100", "--min-sample", "100")

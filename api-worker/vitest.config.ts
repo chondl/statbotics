@@ -2,6 +2,7 @@
 // integration. It reaches nothing outside the machine: every outbound fetch is refused
 // (test/step0/outbound.test.ts shows it). The Worker's settings are given here, never
 // as defaults in wrangler.toml, so a deploy has only what `make ship` passes.
+import { availableParallelism } from "node:os";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
@@ -42,5 +43,12 @@ export default defineConfig({
     // runtime's first request in a file can take seconds. The bound only ends a test that
     // hangs.
     testTimeout: 120_000,
+    // Each test runner is a local runtime (workerd) that must start within vitest's own
+    // bound, a fixed 90 s (WORKER_START_TIMEOUT in vitest 5, no setting changes it). By
+    // default vitest starts one runner per CPU less one, all at once, and on a machine
+    // busy with other work those starts compete with each other and outlast the bound
+    // ("Timeout starting cloudflare-pool runner", seen at the phase 3 units' runs). Half
+    // the CPUs keeps the starts few while the suite stays parallel.
+    maxWorkers: Math.max(1, Math.floor(availableParallelism() / 2)),
   },
 });

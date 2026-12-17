@@ -163,6 +163,23 @@ describe("the synthetic test's classes", () => {
       expect(classify({ ...l, part: "http-legacy" }, a, notAllowed).kind).toBe("worker_defect");
     });
 
+    // Settled at the phase 3 join: `content-length` measures the body, so two bodies equal
+    // under ties may differ in it; two equal bodies may not.
+    it("in the HTTP part `content-length` is compared when the bodies are the same bytes, and follows the body when they are equal under ties", () => {
+      const l = line("/v3/teams", "metric=epa&limit=1", "http");
+      const withLength = (rows: unknown[]) => {
+        const text = JSON.stringify(rows);
+        return obs(200, text, [JSON_TYPE, ["content-length", String(encoder.encode(text).length)]]);
+      };
+      const a = withLength([team(1, 5)]);
+      const b = withLength([{ team: 22, epa: 5 }]);
+      expect(classify(l, a, b).kind).toBe("ties");
+      const wrong = obs(200, JSON.stringify([team(1, 5)]), [JSON_TYPE, ["content-length", "999"]]);
+      expect(classify(l, a, wrong).kind).toBe("worker_defect");
+      const wrongTied = obs(200, JSON.stringify([{ team: 22, epa: 5 }]), [JSON_TYPE, ["content-length", "999"]]);
+      expect(classify(l, a, wrongTied).kind).toBe("worker_defect");
+    });
+
     it("a walk of the API Worker whose pages overlap, drop a row or disagree with the whole list's length", () => {
       const walk = (page: number) => ({ key: "matches:scope", page, limit: 2 });
       const lines = [line("/v3/matches", "year=2026&limit=2&offset=0", "walks", walk(0)), line("/v3/matches", "year=2026&limit=2&offset=2", "walks", walk(1))];

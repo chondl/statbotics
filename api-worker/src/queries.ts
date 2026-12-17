@@ -189,7 +189,8 @@ function site(sql: SqlStorage, def: RouteDef, v: Values, meta: Meta, nowMs: numb
     return answerUpcoming(sql, p, meta, nowMs);
   }
   const p: NoteworthyParams = { ...scope, week: asNum(v.week) };
-  return answerNoteworthy(sql, v.year as number, p, meta);
+  // The season is read as a number, as before integers past 2^53 became bigints (params.ts).
+  return answerNoteworthy(sql, Number(v.year), p, meta);
 }
 
 // The sort values of a list's rows by key (the live comparison's `sortValueOf`,

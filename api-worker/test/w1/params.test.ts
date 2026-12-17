@@ -88,6 +88,22 @@ describe("parameters", () => {
     expect(compared).toBeGreaterThan(120);
   });
 
+  // Python's int has no bound, so the server's 404 names the path's integer exactly
+  // (the synthetic test's lookups part asks 2^63, settled at the phase 3 join).
+  it("a path integer past 2^53 is read exactly: the 404 names it as the server does", async () => {
+    const big = "9223372036854775808";
+    const asked: [string, string][] = [
+      [`/v3/year/${big}`, `Year ${big} not found`],
+      [`/v3/team/${big}`, `Team ${big} not found`],
+      [`/v3/team_year/254/${big}`, `Team year 254 ${big} not found`],
+      [`/v3/team_event/${big}/2026caclv`, `Team event ${big} 2026caclv not found`],
+    ];
+    for (const [path, detail] of asked) {
+      const r = await call("GET", path, { auth: "none" });
+      expect([path, r.status, await r.text()]).toEqual([path, 404, JSON.stringify({ detail })]);
+    }
+  });
+
   it("bounds come from `meta.curr_year`", async () => {
     const at = async (curr: number) => {
       await reset("main");

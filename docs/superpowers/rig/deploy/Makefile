@@ -692,7 +692,7 @@ synthetic-test: ## The synthetic test against the server and the API Worker, in 
 	cd $(API_WORKER_DIR); \
 	node --import tsx scripts/synthetic-test.ts --server $$server_url --public https://$(API_DOMAIN) \
 	  --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue $(SYNTHETIC_CATALOGUE) \
-	  --window $$window$(if $(PART), --part $(PART))$(if $(RESUME), --resume $(RESUME))
+	  --window $$window --project $(PROJECT_ID)$(if $(PART), --part $(PART))$(if $(RESUME), --resume $(RESUME))
 
 synthetic-catalogue: ## Make the synthetic test's catalogue from the server's own address (read-only; checked in by a pull request)
 	@set -e; \

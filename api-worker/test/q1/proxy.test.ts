@@ -672,7 +672,7 @@ describe("proxy/legacy.js, the routing switch", () => {
         expect(h.get("x-statbotics-client-ua")).toBe("statbotics-client/1.0");
       }
       // A wrong token, a missing target and an unknown one: answered as any request.
-      for (const headers of [
+      for (const headers of <Record<string, string>[]>[
         { "x-statbotics-forward-test": "wrong-token", "x-statbotics-forward-target": "test" },
         { "x-statbotics-forward-test": TOKEN },
         { "x-statbotics-forward-test": TOKEN, "x-statbotics-forward-target": "server" },

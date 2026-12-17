@@ -832,7 +832,13 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
     during the block. Shows what the fake clocks cannot: that the protocol
     first sees them only after the block, in the turns the heartbeat marks as
     after a stall, so each line counts the block as its wait, the summary
-    counts them, and the requests read in one turn are in flight together."""
+    counts them, and the requests read in one turn are in flight together.
+
+    The watchdog's readings are the test's, not its thread's: one when the
+    loop is blocked, one after the block's sleep, and a late reading counts
+    (WATCH_SLACK_S past any wait). So the hold it sees is at least the sleep
+    however busy the machine, and none is seen outside the block: the test
+    does not pass or fail by how promptly a thread is scheduled."""
     import socket
     import time
 
@@ -843,6 +849,7 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
     block_s = 0.4
     monkeypatch.setattr(al, "BEAT_S", 0.02)
     monkeypatch.setattr(al, "WATCH_S", 0.01)
+    monkeypatch.setattr(al, "WATCH_SLACK_S", HANG_S)
     lat = al.reset_for_tests(al.Conf(slow_s=0.0, summary_s=300, stall_s=60.0, lines_per_day=100, stalls_per_day=10))
 
     async def inner(scope, receive, send):
@@ -875,7 +882,6 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
         await server.startup()
         loop = asyncio.get_running_loop()
         lat.start_beat(loop)
-        lat.watchdog.start()  # a stall is the loop held while the watchdog runs
         port = server.servers[0].sockets[0].getsockname()[1]
 
         def client():
@@ -885,11 +891,13 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
                 answer(sock)
             loop.call_soon_threadsafe(blocked_on_the_test_s_event)
             assert entered.wait(HANG_S)
+            lat.watchdog.check()  # a stall is the loop held between two readings
             for sock in kept:
                 ask(sock)
             new = socket.create_connection(("127.0.0.1", port), timeout=HANG_S)
             ask(new)
             time.sleep(block_s)
+            lat.watchdog.check()
             release.set()
             for sock in kept + [new]:
                 answer(sock)
@@ -900,7 +908,6 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
         finally:
             release.set()
             lat.stop_beat()
-            lat.watchdog.stop()
             server.should_exit = True
             await server.shutdown()
         await al.shutdown()
@@ -911,9 +918,9 @@ def test_requests_sent_while_a_real_loop_is_blocked_carry_the_block_as_their_wai
         slow = by_event(api_lines, "slow")
         assert len(slow) == 5
         before, after = [x["attributes"] for x in slow[:2]], [x["attributes"] for x in slow[2:]]
-        # Bounds wide enough for a busy machine's scheduling (re-review finding
-        # 11): the block is 0.4 s, the bound what the watchdog saw of it.
-        assert all(a["waited_s"] < block_s / 2 for a in before)
+        # Outside the block the watchdog read nothing, so no wait is counted; in
+        # it, the hold is at least the sleep less one heartbeat.
+        assert all(a["waited_s"] == 0 and a["timed_from"] == "read" and a["in_flight"] == 0 for a in before), before
         assert all(a["timed_from"] == "stall" and a["waited_s"] >= block_s / 2 for a in after), after
         assert all(a["duration_s"] >= a["waited_s"] for a in after)
         assert sorted(a["in_flight"] for a in after[:2]) == [0, 1]  # read in one turn

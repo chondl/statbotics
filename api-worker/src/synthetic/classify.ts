@@ -131,9 +131,20 @@ export function classify(
     return headersDiffer.length === 0 ? { kind: "equal" } : headerDefect(a, b, headersDiffer);
   }
   const verdict = equalUnderTies(lineUrl(line), ra, rb, sortValueOf);
-  if (verdict.kind === "ties") return headersDiffer.length === 0 ? { kind: "ties" } : headerDefect(a, b, headersDiffer);
+  if (verdict.kind === "ties") {
+    // Bodies equal under ties may differ in length; each side's `content-length` is then
+    // held to its own body instead of to the other side's.
+    const still = headersDiffer.filter((n) => n !== "content-length" || !(measures(a) && measures(b)));
+    return still.length === 0 ? { kind: "ties" } : headerDefect(a, b, still);
+  }
   if (verdict.kind === "equal") return { kind: "equal" };
   return defect(`server ${cut(verdict.a)} worker ${cut(verdict.b)}`, verdict.pointer);
+}
+
+// Whether an answer's `content-length` is its body's length. A body sent encoded is
+// compared decoded, so its length on the wire is not known here: it does not measure.
+function measures(o: Observed): boolean {
+  return header(o, "content-encoding") === undefined && header(o, "content-length") === String(o.body.length);
 }
 
 function headerDefect(a: Observed, b: Observed, names: string[]): Classification {

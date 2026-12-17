@@ -104,17 +104,17 @@ export type Classification = { kind: "equal" | "ties" | "order_undefined" | "ser
 
 ## The parts
 
-| Part | What it holds | Lines (production profile) |
+| Part | What it holds | Lines (production profile, as generated over the sample catalogue at the phase 3 join) |
 |---|---|---|
-| `lookups` | the six one-row routes: `/v3/year/{y}` for 2001 to 2028 and the path-integer list; `/v3/team/{t}`, `/v3/team_year/{t}/{y}`, `/v3/event/{e}`, `/v3/team_event/{t}/{e}`, `/v3/match/{m}` over the catalogue's entities and the path value classes | about 190 |
-| `parameters` | every query parameter of every list route and both page exceptions alone, at each value of its class, the other parameters absent (the noteworthy route at the current season) | about 750 |
-| `pairs` | every pair of filter parameters of each list route and each page exception, twice: two catalogue values whose rows overlap, and two whose rows do not (an empty list) | about 190 |
-| `metrics` | every column of `schema.json` as `metric`, with `ascending` absent, `true` and `false`, `limit=100`, across all seasons (371 columns, 1,113 lines); three columns per table at an offset of 100,000 where the table is that long; per table the `metric` values that must be refused: a name no column has, a real column in other case, another table's column, the row store's own columns (`rid`, `k`, `ord`, `h`, `body`, `cols`), the matches table's extra columns (`order_key`, an `nb_` column, `board_rows`), `""`, `epa;--`, `epa desc`, and `%65pa` | about 1,230 |
-| `walks` | for every column and both directions, a walk of the table's walk scope (a filter from the catalogue giving 200 to 400 rows) at `limit=100` (742 walks); per list route three walks with no `metric` (an ordinary scope, a district scope through events where the route has one, and one team across every season); three bulk walks of `/v3/matches?year=2026` (no metric, `metric=time` ascending, `metric=red_score` descending) and two of `/v3/team_years?year=2026` | about 3,500 pages |
-| `seasons` | each season from 2002 to 2028 (the first, every one, the current 2027 with no match played, the next): `/v3/events?year=`, `/v3/team_years?year=…&metric=epa&limit=5`, `/v3/team_events?year=…&limit=5`, `/v3/matches?year=…&metric=time&limit=5`, `/v3/site/noteworthy_matches/{y}`, `/v3/years?metric=year&ascending=true&offset=<y-2002>&limit=1`; 2021, which the tables do not hold, among them | about 160 |
-| `entities` | list requests about the catalogue's edge entities (below): a team with no events, an event with no matches, offseason events, a season with no ranks, teams with letters in their keys, a championship division and Einstein, a replayed match | about 60 |
-| `http` | below | about 270 |
-| `http-legacy` | the legacy slice: the HTTP part's lines but the pipeline's paths, through the legacy API address as test-forwarded requests, against the test address asked directly | about 260 |
+| `lookups` | the six one-row routes: `/v3/year/{y}` for 2001 to 2028 and the path-integer list; `/v3/team/{t}`, `/v3/team_year/{t}/{y}`, `/v3/event/{e}`, `/v3/team_event/{t}/{e}`, `/v3/match/{m}` over the catalogue's entities and the path value classes | 184 |
+| `parameters` | every query parameter of every list route and both page exceptions alone, at each value of its class, the other parameters absent (the noteworthy route at the current season) | 947 |
+| `pairs` | every pair of filter parameters of each list route and each page exception, twice: two catalogue values whose rows overlap, and two whose rows do not (an empty list) | 184 |
+| `metrics` | every column of `schema.json` as `metric`, with `ascending` absent, `true` and `false`, `limit=100`, across all seasons (371 columns, 1,113 lines); three columns per table at an offset of 100,000 where the table is that long; per table the `metric` values that must be refused: a name no column has, a real column in other case, another table's column, the row store's own columns (`rid`, `k`, `ord`, `h`, `body`, `cols`), the matches table's extra columns (`order_key`, an `nb_` column, `board_rows`), `""`, `epa;--`, `epa desc`, and `%65pa` | 1,215 |
+| `walks` | for every column and both directions, a walk of the table's walk scope (a filter from the catalogue giving 200 to 400 rows) at `limit=100` (742 walks); per list route three walks with no `metric` (an ordinary scope, a district scope through events where the route has one, and one team across every season); three bulk walks of `/v3/matches?year=2026` (no metric, `metric=time` ascending, `metric=red_score` descending) and two of `/v3/team_years?year=2026` | 2,127 pages |
+| `seasons` | each season from 2002 to 2028 (the first, every one, the current 2027 with no match played, the next): `/v3/events?year=`, `/v3/team_years?year=…&metric=epa&limit=5`, `/v3/team_events?year=…&limit=5`, `/v3/matches?year=…&metric=time&limit=5`, `/v3/site/noteworthy_matches/{y}`, `/v3/years?metric=year&ascending=true&offset=<y-2002>&limit=1`; 2021, which the tables do not hold, among them | 162 |
+| `entities` | list requests about the catalogue's edge entities (below): a team with no events, an event with no matches, offseason events, a season with no ranks, teams with letters in their keys, a championship division and Einstein, a replayed match | 46 |
+| `http` | below | 268 |
+| `http-legacy` | the legacy slice: the HTTP part's lines but the pipeline's paths, through the legacy API address as test-forwarded requests, against the test address asked directly | 264 |
 | `bursts` | five bursts of 33 bulk pages at once (`/v3/matches?year=2026&limit=1000&offset=…`, distinct offsets so the cache holds none), each with a second client (another user agent) asking one lookup every 100 ms during the burst; test address only | 265 |
 | `idle` | a lookup and a bulk page as the run's first requests, and again after each of two pauses of 10 minutes in which the run sends nothing; test address only | 6 |
 | `publish` | armed for the whole run: the runner reads `GET /_row-store/main/meta` every 2 s (the row store's token read from Google's secret store into its own process, as the rig's commands do), and while a publish is open sends 20 lookups and 5 bulk pages; 6 s after its commit it asks again a request it asked before the publish; test address only | 26 a publish |
@@ -173,7 +173,7 @@ made again only when the season turns or an entity it names is gone. It holds:
 
 | | Lines |
 |---|---|
-| Asked of both sides (`lookups` to `http`) | about 6,350 |
+| Asked of both sides (`lookups` to `http`) | 5,129 over the sample catalogue |
 | Asked of the test address only (`bursts`, `idle`, the HTTP part's pipeline paths, and `publish` for each publish seen) | about 300, and 26 a publish |
 | Asked of the legacy API address and the test address (`http-legacy`) | about 260 |
 | Sort values read from the test address to judge ties | one read per differing metric page, at most 100 keys each |
@@ -205,7 +205,7 @@ after the last one written, in the next window.
 
 **Length.** The server's busy time is that of about 1,600 small answers at its median of
 0.13 s, about 1,230 metric pages of which the ones across every season of matches, team events
-and team years cost about 1 to 1.5 s each at the server, about 3,500 walk pages, 85 bulk pages
+and team years cost about 1 to 1.5 s each at the server, about 2,100 walk pages, 85 bulk pages
 at about 0.75 s, and its stalls (its 99th percentile was 3.8 to 30.7 s by route family): about
 one to two hours. Paced to a third, a run takes about three to six hours of window, so one or
 two days' windows, the `publish` part apart, which waits for publishes as they come (after
@@ -257,9 +257,10 @@ Each line asked of both sides gets one class, in this order:
 
 Every other header, the CORS headers, `content-type`, `content-encoding`, `content-length`,
 `vary`, `location`, `allow`, `age`, `last-modified` and `accept-ranges` included, must be
-equal. Bodies are compared after the content encoding is undone; outside the HTTP part
-`content-encoding` and `content-length` are not compared (the server's own address does not
-compress).
+equal, except that two bodies equal under ties may differ in `content-length`, which each
+side's then must state as its own body's length. Bodies are compared after the content
+encoding is undone; outside the HTTP part `content-encoding` and `content-length` are not
+compared (the server's own address does not compress).
 
 ## Server defects
 
@@ -351,7 +352,7 @@ In the suite, and fast (the plan's S1):
   defect; a walk on side B that overlaps, drops or disagrees in length is a Worker defect; a
   header outside the allowed list differs; a side B 5xx is a Worker defect.
 - `api-worker/test/s1/fixture_run.test.ts`: the fixture profile's lines (the parts asked of
-  both sides, over the API fixture's entities: about 1,500 lines) sent to the API Worker's
+  both sides, over the API fixture's entities: 1,922 lines) sent to the API Worker's
   `fetch` in the local runtime over `rows.jsonl`, classified against
   `backend/tests/data/api_fixture/synthetic_answers.jsonl.gz.base64`, the server's app's
   answers over the same fixture with the clock fixed as `answers.jsonl`'s

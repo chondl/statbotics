@@ -1082,6 +1082,9 @@ class Phase3Targets(MakeCase):
             self.assertEqual(pairs["--worker"], "https://api-test-statbotics.popcornpenguins.com")
             self.assertEqual(pairs["--catalogue"], f"{self.checkout}/api-worker/scripts/synthetic/catalogue.json")
             self.assertEqual(pairs["--window"], "01-07")
+            # The runner reads the tokens it sends from Google's secret store of this project
+            # (settled at the phase 3 join).
+            self.assertEqual(pairs["--project"], "statbotics-staging")
             if extra:
                 self.assertEqual((pairs["--part"], pairs["--resume"]), ("http-legacy", "/tmp/run.jsonl"))
             else:

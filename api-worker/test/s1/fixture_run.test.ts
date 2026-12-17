@@ -57,6 +57,19 @@ async function call(path: string, body: unknown): Promise<Record<string, unknown
 
 const encoder = new TextEncoder();
 
+/**
+ * The headers of an in-process answer as the runtime sends them over HTTP. The runtime
+ * measures a body it holds and sends its `content-length` with a `GET`'s answer; to a `HEAD`
+ * it sends only a length the Worker names itself (routes.ts `jsonFor`). Seen in workerd
+ * over HTTP at the phase 3 join (interfaces, "Settled at the phase 3 join"); the synthetic
+ * test's HTTP part sees it at Cloudflare.
+ */
+function asSent(method: string, headers: Headers, body: Uint8Array): [string, string][] {
+  const out = [...headers];
+  if (method !== "HEAD" && !headers.has("content-length")) out.push(["content-length", String(body.length)]);
+  return out;
+}
+
 describe("the synthetic test's fixture run", () => {
   it("the fixture profile's set sent to the API Worker over rows.jsonl classifies with no Worker defect", async () => {
     const rows = (await unpack("rows.jsonl.gz.base64")).split("\n").filter((l) => l !== "");
@@ -111,7 +124,8 @@ describe("the synthetic test's fixture run", () => {
           headers: line.headers,
           redirect: "manual",
         });
-        const b: Observed = { status: r.status, headers: [...r.headers], body: new Uint8Array(await r.arrayBuffer()), headersMs: 0, endMs: 0 };
+        const body = new Uint8Array(await r.arrayBuffer());
+        const b: Observed = { status: r.status, headers: asSent(line.method, r.headers, body), body, headersMs: 0, endMs: 0 };
         const a = recorded.get(line.id) as Observed;
         if (line.walk !== undefined) {
           const w = walks.get(line.walk.key) ?? { lines: [], a: [], b: [] };

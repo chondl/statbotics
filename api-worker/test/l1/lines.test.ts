@@ -180,6 +180,19 @@ describe("the refused lines", () => {
     expect(line.attributes.keys).toBe("country");
   });
 
+  // Settled at the phase 3 join: the synthetic test asks hundreds of refused forms, which
+  // must not use up the lines of the clients' own.
+  it("a `refused` line carries `synthetic`, and the synthetic test's have their own 500 a day", async () => {
+    for (let i = 0; i < 600; i++) request({ family: "teams", path: `/v3/teams?s${i}=1`, status: 422, synthetic: true });
+    request({ family: "teams", path: "/v3/teams?s0=1", status: 422 });
+    await flush();
+    const refused = ofEvent("refused").map((l) => l.attributes);
+    expect(refused.filter((a) => a.synthetic === true)).toHaveLength(lines.REFUSED_PER_DAY);
+    expect(refused.filter((a) => a.synthetic === false)).toEqual([expect.objectContaining({ keys: "s0", synthetic: false })]);
+    expect(ofEvent("refused").at(-1)!.body).toBe("Refused API request: teams 422, query keys s0 (primary)");
+    expect(ofEvent("refused")[0].body).toBe("Refused API request: teams 422, query keys s0 (primary, synthetic)");
+  });
+
   it("at most 500 `refused` lines a day per isolate", async () => {
     for (let i = 0; i < 600; i++) request({ family: "teams", path: `/v3/teams?k${i}=1`, status: 422 });
     await flush();

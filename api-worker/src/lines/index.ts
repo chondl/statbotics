@@ -116,6 +116,7 @@ let interval: number | null = null;
 let hists = new Map<string, { key: SummaryKey; h: Histogram }>();
 let refusedDay = -1;
 let refusedSent = new Set<string>();
+let refusedSentSynthetic = new Set<string>();
 let dropped = 0;
 let observeFailures = 0;
 let errorDay = -1;
@@ -424,19 +425,24 @@ function refusedLine(e: RequestFacts, family: string, now: number): void {
   if (day !== refusedDay) {
     refusedDay = day;
     refusedSent = new Set();
+    refusedSentSynthetic = new Set();
   }
   const keys = queryKeys(e.path);
+  // The synthetic test's forms are counted apart, with their own REFUSED_PER_DAY, so its
+  // run cannot use up the lines of the clients' own forms (settled at the phase 3 join).
+  const sent = e.synthetic ? refusedSentSynthetic : refusedSent;
   const form = `${family}\n${e.status}\n${keys}`;
-  if (refusedSent.has(form) || refusedSent.size >= REFUSED_PER_DAY) return;
-  refusedSent.add(form);
+  if (sent.has(form) || sent.size >= REFUSED_PER_DAY) return;
+  sent.add(form);
   const named = keys === "" ? "no query keys" : `query keys ${keys}`;
-  log(`Refused API request: ${family} ${e.status}, ${named} (${e.address})`, {
+  log(`Refused API request: ${family} ${e.status}, ${named} (${e.address}${e.synthetic ? ", synthetic" : ""})`, {
     event: "refused",
     family,
     status: e.status,
     keys,
     path: cut(e.path, PATH_BYTES),
     address: e.address,
+    synthetic: e.synthetic,
   });
 }
 
@@ -578,4 +584,5 @@ export function _setForTests(s: Settings): void {
   errorsSent = new Set();
   refusedDay = -1;
   refusedSent = new Set();
+  refusedSentSynthetic = new Set();
 }

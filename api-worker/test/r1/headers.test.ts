@@ -92,7 +92,7 @@ describe("the server's headers", () => {
   it("`If-None-Match` and `If-Modified-Since` are answered 200 with the whole body", async () => {
     await load({ teams: [row("teams", "254", "254", { team: 254 }, '{"k":"254"}')] });
     await get("/v3/team/254", { origin: API_ORIGIN });
-    for (const headers of [{ "if-none-match": "*" }, { "if-modified-since": "Wed, 01 Jan 2020 00:00:00 GMT" }]) {
+    for (const headers of <Record<string, string>[]>[{ "if-none-match": "*" }, { "if-modified-since": "Wed, 01 Jan 2020 00:00:00 GMT" }]) {
       const r = await get("/v3/team/254", { origin: API_ORIGIN, headers });
       expect([JSON.stringify(headers), r.status, r.body]).toEqual([JSON.stringify(headers), 200, '{"k":"254"}']);
     }
@@ -140,6 +140,21 @@ describe("the server's headers", () => {
         "31",
         "application/json",
         "GET",
+      ]);
+    }
+  });
+
+  // Settled at the phase 3 join: the synthetic test's fixture run found a `HEAD` of an
+  // unknown path without the server's length.
+  it("a `HEAD` answered 404 carries the server's `content-length` and no body", async () => {
+    for (const path of ["/v3/nowhere", "/v3/data/update_curr_year", "/_row-store/main/meta"]) {
+      const r = await call("HEAD", path, { auth: "none", origin: API_ORIGIN });
+      expect([path, r.status, r.headers.get("content-length"), r.headers.get("content-type"), await r.text()]).toEqual([
+        path,
+        404,
+        "22",
+        "application/json",
+        "",
       ]);
     }
   });

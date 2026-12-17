@@ -271,9 +271,18 @@ function preflight(request: Request): Response {
  * length of the body it would have had, as the server's answer carries it.
  */
 export function notAllowed(method: string): Response {
-  if (method !== "HEAD") return json(405, NOT_ALLOWED, { allow: "GET" });
-  const length = String(new TextEncoder().encode(NOT_ALLOWED).length);
-  return new Response(null, { status: 405, headers: { allow: "GET", "content-length": length, "content-type": JSON_TYPE } });
+  return jsonFor(method, 405, NOT_ALLOWED, { allow: "GET" });
+}
+
+/**
+ * A JSON answer to a request of `method`: to a `HEAD`, no body and the length of the body
+ * a `GET` would have had, as the server's answer carries it (the runtime has no body to
+ * measure); to any other method, `json`'s.
+ */
+export function jsonFor(method: string, status: number, body: string, extra: Record<string, string> = {}): Response {
+  if (method !== "HEAD") return json(status, body, extra);
+  const length = String(new TextEncoder().encode(body).length);
+  return new Response(null, { status, headers: { ...extra, "content-length": length, "content-type": JSON_TYPE } });
 }
 
 function withSlashToggled(path: string): string {
@@ -312,7 +321,7 @@ export async function route(request: Request, env: Env, ctx: ExecutionContext, h
       const location = `https://${host}${withSlashToggled(url.pathname)}${url.search}`;
       return plain(new Response(null, { status: 307, headers: { "content-length": "0", location } }));
     }
-    return plain(json(404, NOT_FOUND));
+    return plain(jsonFor(request.method, 404, NOT_FOUND));
   }
   if (request.method !== "GET") return plain(notAllowed(request.method));
   if ("root" in found) return plain(json(200, found.root));

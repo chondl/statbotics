@@ -1338,25 +1338,27 @@ def _new_refused(api: Sentry, mirror: Mirror, report: Report, before, after) -> 
         report.say(f"{title}: none")
         return 0
     status_field = _num("status")
-    refused, rows, complete = _paged(api, mirror, before, "event:refused", ["family", status_field, "keys", "count()"],
-                                     "family", CUTOVER_PAGES)
+    # The synthetic test's refused lines are left out on both sides: in the bake they would
+    # hide a client's form, after the cutover they are no client's.
+    refused, rows, complete = _paged(api, mirror, before, "event:refused",
+                                     ["family", status_field, "keys", "synthetic", "count()"], "family", CUTOVER_PAGES)
     if refused is None and not complete:
         refused = f"more than {CUTOVER_PAGES * PAGE:,} refused forms in the bake"
     if refused is not None:
         report.say(f"cutover-report: the refused lines: {refused}")
         return 1
     # An empty set of keys may come back from Sentry as no value (believed, as a root pointer).
-    seen = {(r["family"], int(float(r[status_field])), r["keys"] or "") for r in rows}
+    seen = {(r["family"], int(float(r[status_field])), r["keys"] or "") for r in rows if not _is_true(r["synthetic"])}
     refused, rows, complete = _paged(api, mirror, after, "event:refused",
-                                     ["timestamp", "family", status_field, "keys", "path", "address"], "-timestamp",
-                                     CUTOVER_PAGES)
+                                     ["timestamp", "family", status_field, "keys", "path", "address", "synthetic"],
+                                     "-timestamp", CUTOVER_PAGES)
     if refused is not None:
         report.say(f"cutover-report: the refused lines: {refused}")
         return 1
     groups: dict[tuple[str, int, str], list] = {}
     for r in rows:
         form = (r["family"], int(float(r[status_field])), r["keys"] or "")
-        if form not in seen:
+        if form not in seen and not _is_true(r["synthetic"]):
             groups.setdefault(form, []).append(r)
     if not groups:
         report.say(f"{title}: none")
