@@ -1,8 +1,12 @@
 """The replay of a match day into the replay row store (interfaces, section 6.6; the
 plan's decision 11).
 
-``python -m src.row_store.replay --day YYYY-MM-DD --season 2026 [--batch-rows N]
-[--pause-s S]`` or ``--season 2026 --list-days``
+``python -m src.row_store.replay --day YYYY-MM-DD --season 2026 --max-publishes N
+[--batch-rows N] [--pause-s S]`` or ``--season 2026 --list-days``
+
+A run replays a slice of the day: publish 0 and at most ``--max-publishes`` minutes,
+a bound it refuses to start without. Before it writes it prints the slice's projected
+publishes, upserts and deletes (``Replay.project``).
 
 It runs as the Cloud Run job ``statbotics-replay`` (``make replay-match-day``) inside
 ``failures.run("job-replay")``, sending to the row store ``replay`` only, with no
@@ -39,7 +43,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Dict, Iterator, List, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 from zoneinfo import ZoneInfo
 
 from src import failures, settings
@@ -131,6 +135,17 @@ def day_plan(objs: objs_type, day: str) -> DayPlan:
             by_minute.setdefault(m.time // 60, []).append(m.key)
     if not by_minute:
         raise ValueError(f"the season holds no scored match on {day}")
+    # The season's score spread is made from the week 1 matches scored at the day's
+    # start, and every starting rating divides by it (``get_init_epa``). A cycle never
+    # rates a season with none scored: before its first week 1 match a season runs on
+    # placeholder means (``avg.process_year``), kept only for the season to come.
+    start = process_year_avg(deepcopy(objs[0]), [m for m in objs[4].values() if m.key not in masked])
+    if not start.score_sd:
+        raise ValueError(
+            f"{day} cannot be replayed: its start holds no scored week 1 match, from which the "
+            "season's score average and spread are made, so the season cannot be rated as at "
+            "that start; replay a later day"
+        )
     return DayPlan(day=day, masked=masked, minutes=[sorted(by_minute[t]) for t in sorted(by_minute)])
 
 
@@ -182,13 +197,54 @@ class Replay:
         self.record: Dict[str, record.Held] = {}
         self.results: List[sd.SendResult] = []
 
-    def _send(self, matches: int, held: Dict[str, record.Held]) -> str:
-        """One publish of the season rated with ``self.masked`` unplayed, planned as the
+    def _planned(self, masked: Set[str], held: Dict[str, record.Held]) -> sd.Plan:
+        """The publish of the season rated with ``masked`` unplayed, planned as the
         pipeline plans its publish (``send.plan_publish``): only the rows whose inputs
         differ from ``held``'s are built, and those whose hash differs are sent."""
+        objs = season_at(self.base, masked, self.seed)
+        return sd.plan_publish(self.season, objs, None, list(rs.SEASONAL), held)
+
+    def _held_at_start(self) -> Dict[str, record.Held]:
+        """The row store's own keys, with no input digests: every row is built."""
+        return {
+            t: record.Held(rows=self.client.keys(t, sd.season_of(t, self.season)), inputs={}) for t in rs.SEASONAL
+        }
+
+    def project(self, minutes: int) -> Tuple[int, int]:
+        """The upserts and deletes publish 0 and the day's first ``minutes`` minutes will
+        send, worked out before anything is written: each publish rated, planned and its
+        rows built as it will be, and each changed row counted by the rule ``send_plan``
+        sends by (a hash other than the record's; a key the season no longer holds), the
+        record carried from one to the next by ``record.taken``. It costs a second
+        rating of every publish, and reads the row store's keys."""
+        held = self._held_at_start()
+        masked = set(self.masked)
+        batch_rows = int(settings.tunable("ROW_STORE_BATCH_ROWS"))
+        upserts = deletes = 0
+        for i in range(minutes + 1):
+            if i:
+                masked -= set(self.plan.minutes[i - 1])
+            plan = self._planned(masked, held)
+            after: Dict[str, record.Held] = {}
+            for table, tp in plan.items():
+                before = held[table].rows
+                acked: Dict[str, Optional[str]] = {k: None for k in before if k not in tp.keys}
+                built: Dict[str, str] = {}
+                keys = tp.candidates + tp.rebuild
+                for start in range(0, len(keys), batch_rows):
+                    for k, row in tp.build(keys[start : start + batch_rows]).items():
+                        built[k] = tp.inputs[k]
+                        if before.get(k) != row.h:
+                            acked[k] = row.h
+                upserts += sum(1 for h in acked.values() if h is not None)
+                deletes += sum(1 for h in acked.values() if h is None)
+                after[table] = record.taken(table, held[table], acked, built)
+            held = after
+        return upserts, deletes
+
+    def _send(self, matches: int, held: Dict[str, record.Held]) -> str:
         i = len(self.results)
-        objs = season_at(self.base, self.masked, self.seed)
-        plan = sd.plan_publish(self.season, objs, None, list(rs.SEASONAL), held)
+        plan = self._planned(self.masked, held)
         started = rc._monotonic()
         result = sd.send_plan(
             self.season,
@@ -220,11 +276,7 @@ class Replay:
         own keys."""
         if self.results:
             raise RuntimeError("publish 0 is the replay's first")
-        # The row store's own keys, with no input digests: every row is built.
-        held = {
-            t: record.Held(rows=self.client.keys(t, sd.season_of(t, self.season)), inputs={}) for t in rs.SEASONAL
-        }
-        return self._send(0, held)
+        return self._send(0, self._held_at_start())
 
     def publish(self, i: int) -> str:
         """Publish ``i``: the matches of the day's ``i``-th minute played."""
@@ -234,9 +286,21 @@ class Replay:
         self.masked -= set(minute)
         return self._send(len(minute), self.record)
 
-    def run(self) -> None:
+    def run(self, max_publishes: int) -> None:
+        """Publish 0 and the day's first ``max_publishes`` minutes (all of them when the
+        day has fewer), after the projected line: ``replay {day} projected
+        publishes={p} minutes={n}/{day's minutes} upserts=… deletes=…``."""
+        if max_publishes < 1:
+            raise ValueError("a replay needs a bound of at least one publish after publish 0")
+        minutes = min(max_publishes, len(self.plan.minutes))
+        upserts, deletes = self.project(minutes)
+        print(
+            f"replay {self.day} projected publishes={minutes + 1} minutes={minutes}/{len(self.plan.minutes)} "
+            f"upserts={upserts} deletes={deletes}",
+            flush=True,
+        )
         self.publish_zero()
-        for i in range(1, len(self.plan.minutes) + 1):
+        for i in range(1, minutes + 1):
             self.publish(i)
 
 
@@ -258,9 +322,9 @@ def _tunables(values: Dict[str, str]) -> Iterator[None]:
                 del os.environ[name]
 
 
-def replay_day(season: int, day: str) -> None:
+def replay_day(season: int, day: str, max_publishes: int) -> None:
     client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
-    Replay(season, day, client, load_season(season), epa_seed(season)).run()
+    Replay(season, day, client, load_season(season), epa_seed(season)).run(max_publishes)
 
 
 def main(argv: List[str]) -> int:
@@ -269,11 +333,16 @@ def main(argv: List[str]) -> int:
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--day")
     which.add_argument("--list-days", action="store_true")
+    parser.add_argument("--max-publishes", type=int)
     parser.add_argument("--batch-rows", type=int)
     parser.add_argument("--pause-s", type=float)
     args = parser.parse_args(argv)
     if args.day is not None:
         datetime.strptime(args.day, "%Y-%m-%d")
+        # A slice of a day answers the replay's question; a whole day costs hours and
+        # tens of millions of rows written, so no run is unbounded by accident.
+        if args.max_publishes is None or args.max_publishes < 1:
+            parser.error("--day needs --max-publishes N (N >= 1): the publishes after publish 0")
     overrides: Dict[str, str] = {}
     if args.batch_rows is not None:
         overrides["ROW_STORE_BATCH_ROWS"] = str(args.batch_rows)
@@ -286,7 +355,7 @@ def main(argv: List[str]) -> int:
                 print(f"{day} {scored} week={week}")
         else:
             with _tunables(overrides):
-                replay_day(args.season, args.day)
+                replay_day(args.season, args.day, args.max_publishes)
     return 0
 
 

@@ -1055,7 +1055,10 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   with no budget, makes each last-sent record again (with each row's input digest) and prints
   `row-store-fill {year} {table} upserts=… deletes=… count=… equal=yes|no`.
 - **The replay** (`python -m src.row_store.replay --day YYYY-MM-DD --season 2026
-  [--batch-rows N] [--pause-s S]`, or `--season 2026 --list-days`; source `job-replay`,
+  --max-publishes N [--batch-rows N] [--pause-s S]`, or `--season 2026 --list-days`;
+  a slice of the day, publish 0 and at most `N` minutes, its projected upserts and
+  deletes printed before it writes (`Replay.project`); the first day of week 1 refused,
+  as its start has no week 1 score to rate from; source `job-replay`,
   the Cloud Run job of `make replay-match-day`, run limit 21,600 s) sends to the row store
   `replay` only, with no budget, to time publishes against reads. Publish 0 brings it to
   the season as at the day's start (every match of the day and after unplayed, the season

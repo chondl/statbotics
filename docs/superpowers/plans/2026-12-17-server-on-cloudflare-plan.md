@@ -148,6 +148,33 @@ adds".
    measured on Cloudflare: the duration per call is an estimate from the code, to be read
    from the account's Durable Objects usage after the switch ship.
 
+7. **The replay runs slices of match days, not whole days** (decided Thu 2026-12-17,
+   after the first run). The design's two days replayed in full are replaced by a slice of
+   each: publish 0, then the day's first `PUBLISHES` minutes, a bound the job refuses to
+   start without, with the slice's upserts and deletes printed before it writes. The
+   question, how reads behave while publishes write, needs a slice; a whole day is long
+   and dear. 2026-03-07, the busiest day of week 1, changes the whole season's 40,000 rows
+   at every publish (week 1's matches make the season's score average, from which every
+   starting rating is made, as the design's week 1 figure says), about 170,000 rows
+   written, so the day would take about 18 hours and write about 94 million rows, about
+   $94. The replay also overstates production's volume: it holds every later match of the
+   season unplayed, and the tables do not say which schedules production then held, so
+   those rows stay (23,747 of the 39,916 rows of 2026-03-07's first publish). The first day
+   of week 1 cannot be replayed (its start holds no scored week 1 match to make the
+   season's score spread from) and is refused.
+
+   **Measured** from the cancelled run of 2026-03-07 (Thu 2026-12-17, 34 publishes after
+   publish 0, about 37,000 to 40,000 rows each, 65 to 92 s each): 2,854 probe lines; the
+   lookup's 50th percentile 256 ms, 90th 471 ms, 99th 838 ms, longest 3,575 ms; the bulk
+   page's 99th 1,030 ms; 80 probes failed (7 of the page, 73 of both), nearly all at 07:00
+   and 07:01 PT during publish 0, before a probe year was committed. The verdict, from the
+   lookup's 99th percentile, is "paced batches hold" (at or under 1,000 ms): two row stores
+   taking turns are not built on this evidence, though the 99th percentile is close to the
+   line, under a volume above production's own in week 1. **Still to run:** a slice of
+   2026-03-21, the busiest day of weeks 2 to 8 (2,300 to 4,500 rows a publish), after the
+   ship carrying the bound and before phase 3's preparatory ship removes the publish probe
+   that times its reads.
+
 ## Global constraints
 
 The repository's rules that bind every unit and every step:
@@ -593,10 +620,12 @@ Produces interfaces 11. Step 0 has already written the roll's lines; D1 owns
 7. [ ] `make compare-live` and `make compare-live HEADERS=1`: `D` is 0, or each difference
        is found, fixed at its cause and asked again; the boolean column's calibration read
        here. Recorded with the summary line.
-8. [ ] `make replay-match-day DAY=list`; replay the busiest match day of week 1 and the
-       busiest day of weeks 2 to 8, first with the settings of `ship.env`, then with batches
-       of 100, 250 and 1,000 rows; each run starts with its publish 0 at the day's start;
-       `make row-store-timing STORE=replay` after each. Record each run's lines.
+8. [ ] `make replay-match-day DAY=list`; replay a slice (`PUBLISHES=`, difference 7) of the
+       busiest match day of week 1 and of the busiest day of weeks 2 to 8, first with the
+       settings of `ship.env`, then with batches of 100, 250 and 1,000 rows; each run starts
+       with its publish 0 at the day's start; `make row-store-timing STORE=replay` after
+       each. Record each run's lines. Week 1's slice is the cancelled run of 2026-03-07
+       (difference 7); 2026-03-21's is still to run.
 9. [ ] Apply the design's rule: with the largest batch that keeps a publish's row writes
        under 10 seconds, is the lookup's 99th percentile during publishes over 1 second? If
        not, set that batch and pause in `ship.env` and ship; paced batches hold. If so,
@@ -939,8 +968,8 @@ of the suite or runs on a schedule.
     allow), masks later matches as unplayed and holds rankings and alliances as at the day's
     start, so its measured row counts leave out ranking moves. Each run begins with a
     publish 0 that brings the replay row store to the day's start and is left out of the
-    timing. The days: the busiest match day of week 1 and the busiest of weeks 2 to 8, by
-    scored matches. It runs as a Cloud Run job of the server's image, with no budget, and
+    timing. The days: a slice of the busiest match day of week 1 and of the busiest of
+    weeks 2 to 8, by scored matches (difference 7). It runs as a Cloud Run job of the server's image, with no budget, and
     writes nothing but the replay row store and its failure record.
 12. **The two page exceptions** keep their board rules' one definition in Python: the
     pipeline stores each match's sort value per board, its season-order key and its MatchRow

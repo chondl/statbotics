@@ -215,6 +215,20 @@ def test_a_day_with_no_scored_match_is_refused_naming_it(season):
         replay.day_plan(season, "2026-04-19")
 
 
+def test_a_day_whose_start_holds_no_scored_week_1_match_is_refused_naming_why(season):
+    """The season's score spread is made from week 1's scored matches
+    (``avg.process_year``) and every starting rating divides by it: on the first day of
+    week 1 the day's start holds none, so the season cannot be rated as at that start.
+    A cycle never meets it: a season before its first week 1 match runs on its
+    placeholder means, which the code keeps only for the season to come."""
+    first = replay.match_days(season)[0]
+    assert first[2] == 1
+    with pytest.raises(ValueError, match=f"{first[0]}.*no scored week 1 match"):
+        replay.day_plan(season, first[0])
+    # The next day of week 1 starts with the first day's matches scored.
+    assert replay.day_plan(season, replay.match_days(season)[1][0]).minutes
+
+
 # --- the publishes ----------------------------------------------------------------
 
 
@@ -353,10 +367,15 @@ def test_the_job_replays_the_day_into_the_replay_row_store_alone(
     monkeypatch.setenv("ROW_STORE_BATCH_ROWS", "500")
     monkeypatch.setenv("ROW_STORE_PAUSE_S", "0.05")
 
-    assert replay.main(["--day", DAY, "--season", str(SEASON), "--batch-rows", "40", "--pause-s", "0.5"]) == 0
+    assert (
+        replay.main(
+            ["--day", DAY, "--season", str(SEASON), "--max-publishes", "10", "--batch-rows", "40", "--pause-s", "0.5"]
+        )
+        == 0
+    )
 
     lines = capsys.readouterr().out.splitlines()
-    replay_lines = [ln for ln in lines if ln.startswith("replay ")]
+    replay_lines = [ln for ln in lines if ln.startswith("replay ") and " publish=" in ln]
     assert [ln.split()[2] for ln in replay_lines] == [f"publish={i}" for i in range(11)]
     # Only the replay row store, nothing of TBA, Google's storage or the site bucket.
     assert {path.split("?")[0].split("/")[2] for _, path, _ in store.sent} == {"replay"}
@@ -390,6 +409,40 @@ def test_the_job_replays_the_day_into_the_replay_row_store_alone(
         fields = dict(f.split("=") for f in ln.split()[2:])
         assert set(fields) == {"publish", "matches", "upserts", "deletes", "rows_written", "send_s"}
         assert float(fields["send_s"]) == pytest.approx((n_batches + 2) * 0.25 + n_batches * 0.5)
+
+
+def test_the_job_refuses_a_day_without_its_bound_and_sends_nothing(job, store, capsys):
+    """No run is unbounded by accident: a day needs ``--max-publishes``, at least 1."""
+    for extra in ([], ["--max-publishes", "0"]):
+        with pytest.raises(SystemExit) as stopped:
+            replay.main(["--day", DAY, "--season", str(SEASON), *extra])
+        assert stopped.value.code != 0
+        assert "--max-publishes" in capsys.readouterr().err
+    assert store.sent == []
+
+
+def test_the_bound_stops_the_run_and_the_projection_printed_first_is_what_the_row_store_receives(
+    job, store, capsys
+):
+    """``--max-publishes 3``: publish 0 and the day's first three minutes, no more. The
+    projected line comes before any write, and its upserts and deletes are those the
+    row store then receives."""
+    assert replay.main(["--day", DAY, "--season", str(SEASON), "--max-publishes", "3"]) == 0
+    lines = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("replay ")]
+    assert [ln.split()[2] for ln in lines] == ["projected"] + [f"publish={i}" for i in range(4)]
+    projected = dict(f.split("=") for f in lines[0].split()[3:])
+    assert projected == {
+        "publishes": "4",
+        "minutes": f"3/{len(replay.day_plan(replay.load_season(SEASON), DAY).minutes)}",
+        "upserts": projected["upserts"],
+        "deletes": projected["deletes"],
+    }
+    first_write = next(i for i, (method, _, _) in enumerate(store.sent) if method == "POST")
+    assert all(method == "GET" for method, _, _ in store.sent[:first_write])
+    batches = [json.loads(body) for _, path, body in store.sent if path.endswith("/rows")]
+    assert int(projected["upserts"]) == sum(len(b["upserts"]) for b in batches) > 0
+    assert int(projected["deletes"]) == sum(len(b["deletes"]) for b in batches)
+    assert sum(1 for _, path, _ in store.sent if path.endswith("/publish")) == 4
 
 
 def _batches_per_publish(sent):
