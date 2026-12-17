@@ -1,14 +1,18 @@
 // The limits on heavy clients (the design's "Heavy clients"; interfaces 8.4 and 10).
 //
-// A client is its IP address and user agent, named by its client id. Two limits:
+// A client is its IP address and user agent, named by its client id, a keyed hash that
+// cannot be turned back into the address. Two limits:
 // - a cap of 4 requests in flight, exact: each client has one `ClientQueue` object, and
 //   each of its requests enters it before it is answered and leaves it after; a request
 //   beyond the cap waits in that queue for up to 30 s and is then answered 429;
-// - a budget of 600 requests a minute, approximate: counted in each isolate separately;
-//   past it the request is answered 429 with the time to wait.
+// - a budget of 600 requests a minute: acting, counted in each isolate separately; past it
+//   the request is answered 429 with the time to wait. The line's figure is the queue
+//   object's own count, every request of the client, whichever isolate it reached.
 // With `LIMITS_ACT` 0 (phase 2) nothing waits and nothing is refused: the queue counts what
 // would have waited or been refused, as if the cap held, and writes one `client-limits` line
-// per client per five-minute interval in which it made a request. With `LIMITS_ACT` 1 the
+// per client per five-minute interval in which it made a request. It then sets no timer and
+// holds no call open, so nothing keeps its object awake between a client's requests: what
+// would have waited past 30 s is found at the queue's next call. With `LIMITS_ACT` 1 the
 // same counts are what waited and what was refused.
 //
 // A copy from a proxy (interfaces 10) is the proxy's client's request: only a request with
@@ -22,8 +26,14 @@ export const QUEUE_WAIT_MS = 30_000;
 export const BUDGET_PER_MINUTE = 600;
 export const INTERVAL_MS = 5 * 60_000;
 export const USER_AGENT_BYTES = 120;
+// A ticket not left this long after it entered is dropped at the queue's next call and
+// counted (`tickets_dropped`): longer than any answer takes, so only a ticket whose leave
+// was lost (an invocation that ended, a failed call) is dropped.
+export const TICKET_STALE_MS = 10 * 60_000;
 const MINUTE_MS = 60_000;
 const TOO_MANY = JSON.stringify({ detail: "Too Many Requests" });
+// What the client id's key is derived from the Worker's secret with (HMAC-SHA-256).
+const CLIENT_ID_LABEL = "statbotics client id v1";
 
 /** Time as the limits read it: the tests move it, with the timers. */
 export interface Clock {
@@ -45,6 +55,9 @@ export interface LimitsEnv {
   CLIENT_QUEUE: DurableObjectNamespace<ClientQueue>;
   LIMITS_ACT: string;
   COPY_TOKEN?: string;
+  // The secret the client id's key is derived from (the row store's token, which the
+  // Worker holds already); never written anywhere.
+  ROW_STORE_TOKEN?: string;
 }
 
 export type EnterFacts = {
@@ -59,7 +72,7 @@ export type EnterFacts = {
 
 export type Entered = {
   /** The request's place in the queue, to leave by; null when refused. */
-  ticket: number | null;
+  ticket: string | null;
   outcome: "go" | "refused-queue" | "refused-budget";
 };
 
@@ -83,9 +96,27 @@ async function sha256(text: string): Promise<ArrayBuffer> {
   return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 }
 
-/** The first 16 hex of SHA-256 of `ip + "\n" + user_agent`. */
-export async function clientId(ip: string, userAgent: string): Promise<string> {
-  const bytes = new Uint8Array(await sha256(`${ip}\n${userAgent}`));
+async function hmac(key: ArrayBuffer | Uint8Array, text: string): Promise<ArrayBuffer> {
+  const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text));
+}
+
+// The key of the client id, derived once per isolate and secret.
+let derived: { secret: string; key: ArrayBuffer } | null = null;
+
+/**
+ * The first 16 hex of HMAC-SHA-256 of `ip + "\n" + user_agent`, keyed by a key derived from
+ * the Worker's secret: the same client has the same id on every line, and no one without
+ * the secret can try addresses against it.
+ */
+export async function clientId(ip: string, userAgent: string, secret: string | undefined): Promise<string> {
+  if (secret === undefined || secret === "") {
+    throw new Error("limits: the setting ROW_STORE_TOKEN is not set, so no client id can be made");
+  }
+  if (derived === null || derived.secret !== secret) {
+    derived = { secret, key: await hmac(new TextEncoder().encode(secret), CLIENT_ID_LABEL) };
+  }
+  const bytes = new Uint8Array(await hmac(derived.key, `${ip}\n${userAgent}`));
   return [...bytes.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
@@ -125,7 +156,7 @@ function cfText(request: Request, field: "country" | "asOrganization"): string {
   return typeof value === "string" ? value : "none";
 }
 
-// --- the budget, counted in this isolate ----------------------------------------------------
+// --- the budget, counted in this isolate for acting ------------------------------------------
 
 let minute = -1;
 let perMinute = new Map<string, number>();
@@ -145,6 +176,7 @@ function countInMinute(client: string, now: number): number {
 export function _resetForTests(): void {
   minute = -1;
   perMinute = new Map();
+  derived = null;
 }
 
 function switchOn(value: string, name: string): boolean {
@@ -168,7 +200,7 @@ export async function admit(request: Request, env: LimitsEnv, ctx: ExecutionCont
   const started = clock.now();
   const acting = switchOn(env.LIMITS_ACT, "LIMITS_ACT");
   const who = await identify(request, env.COPY_TOKEN);
-  const client = await clientId(who.ip, who.userAgent);
+  const client = await clientId(who.ip, who.userAgent, env.ROW_STORE_TOKEN);
   const count = countInMinute(client, started);
   const stub = env.CLIENT_QUEUE.get(env.CLIENT_QUEUE.idFromName(client));
   const entered = await stub.enter({
@@ -206,8 +238,12 @@ export type Figures = {
   maxInFlight: number;
   maxPerMinute: number;
   wouldWait: number;
+  // The longest and the total time a request waited (or, without acting, would have).
+  wouldWaitMsMax: number;
+  wouldWaitMsTotal: number;
   wouldRefuseQueue: number;
   wouldRefuseBudget: number;
+  ticketsDropped: number;
   acting: boolean;
   userAgent: string;
   country: string;
@@ -245,14 +281,18 @@ export function lineOf(f: Figures): ClientLimitsLine {
     max_in_flight: f.maxInFlight,
     max_per_minute: f.maxPerMinute,
     would_wait: f.wouldWait,
+    would_wait_ms_max: f.wouldWaitMsMax,
+    would_wait_ms_total: f.wouldWaitMsTotal,
     would_refuse_queue: f.wouldRefuseQueue,
     would_refuse_budget: f.wouldRefuseBudget,
+    tickets_dropped: f.ticketsDropped,
     acting: f.acting ? 1 : 0,
   };
   const message =
     `Client limits: ${f.client}, ${f.requests} request${f.requests === 1 ? "" : "s"} in 5 min,` +
     ` at most ${f.maxInFlight} in flight (cap ${CAP_IN_FLIGHT}) and ${f.maxPerMinute} in a minute` +
-    ` (budget ${BUDGET_PER_MINUTE}); ${f.wouldWait} ${f.acting ? "waited" : "would have waited"},` +
+    ` (budget ${BUDGET_PER_MINUTE}); ${f.wouldWait} ${f.acting ? "waited" : "would have waited"}` +
+    ` (at most ${Math.round(f.wouldWaitMsMax / 1000)} s),` +
     ` ${f.wouldRefuseQueue + f.wouldRefuseBudget} ${f.acting ? "refused" : "would have been refused"}`;
   return { message, attributes };
 }
@@ -261,14 +301,17 @@ export function lineOf(f: Figures): ClientLimitsLine {
  * One client's queue: its requests in flight, those waiting, and the current interval's
  * figures. Without acting, a request beyond the cap is answered at once but stays in the
  * queue's order as if it waited, so a later end of an earlier request is when it would have
- * started; one still in that order 30 s after it arrived would have been refused.
+ * started; one still in that order 30 s after it arrived would have been refused, which the
+ * queue finds at its next call (no timer: nothing keeps the object awake for it).
  */
 export class ClientLimits {
-  private tickets = new Map<number, Ticket>();
-  private order: number[] = [];
+  private tickets = new Map<string, Ticket>();
+  private order: string[] = [];
   private admitted = 0;
-  private next = 1;
   private figures: Figures | null;
+  // The client's requests in the current minute, every isolate's (the line's figure).
+  private minute = -1;
+  private inMinute = 0;
 
   constructor(
     private clock: Clock,
@@ -291,11 +334,12 @@ export class ClientLimits {
 
   /** Writes the interval's line once it has ended. */
   close(): void {
+    this.expire();
     const f = this.figures;
     if (f === null || this.clock.now() < f.start + INTERVAL_MS) return;
     this.figures = null;
     this.changed(null);
-    if (f.requests > 0 || f.wouldRefuseQueue > 0) this.write(lineOf(f));
+    if (f.requests > 0 || f.wouldRefuseQueue > 0 || f.ticketsDropped > 0) this.write(lineOf(f));
   }
 
   private current(client: string, now: number): Figures {
@@ -309,8 +353,11 @@ export class ClientLimits {
         maxInFlight: this.tickets.size,
         maxPerMinute: 0,
         wouldWait: 0,
+        wouldWaitMsMax: 0,
+        wouldWaitMsTotal: 0,
         wouldRefuseQueue: 0,
         wouldRefuseBudget: 0,
+        ticketsDropped: 0,
         acting: false,
         userAgent: "",
         country: "none",
@@ -318,6 +365,30 @@ export class ClientLimits {
       };
     }
     return this.figures;
+  }
+
+  private waited(f: Figures, ms: number): void {
+    f.wouldWaitMsMax = Math.max(f.wouldWaitMsMax, ms);
+    f.wouldWaitMsTotal += ms;
+  }
+
+  // Without acting: every request in the order that has been there 30 s would have been
+  // refused then. Any ticket not left within TICKET_STALE_MS is dropped (its leave was lost).
+  private expire(): void {
+    const now = this.clock.now();
+    for (const id of [...this.order]) {
+      const t = this.tickets.get(id) as Ticket;
+      if (t.resolve === null && now - t.arrived >= QUEUE_WAIT_MS) this.pastWait(id);
+    }
+    for (const [id, t] of [...this.tickets]) {
+      if (now - t.arrived < TICKET_STALE_MS || !this.tickets.has(id)) continue;
+      const f = this.figures;
+      if (f !== null) {
+        f.ticketsDropped += 1;
+        this.changed(f);
+      }
+      this.remove(id);
+    }
   }
 
   enter(e: EnterFacts): Promise<Entered> {
@@ -328,15 +399,23 @@ export class ClientLimits {
     f.userAgent = e.userAgent;
     f.country = e.country;
     f.asOrg = e.asOrg;
-    f.maxPerMinute = Math.max(f.maxPerMinute, e.perMinute);
-    if (e.perMinute > BUDGET_PER_MINUTE) {
+    const m = Math.floor(now / MINUTE_MS);
+    if (m !== this.minute) {
+      this.minute = m;
+      this.inMinute = 0;
+    }
+    this.inMinute += 1;
+    f.maxPerMinute = Math.max(f.maxPerMinute, this.inMinute);
+    // Acting refuses by the isolate's count (the design's budget, kept at each location);
+    // the line counts what the client sent, every isolate's.
+    if (e.acting ? e.perMinute > BUDGET_PER_MINUTE : this.inMinute > BUDGET_PER_MINUTE) {
       f.wouldRefuseBudget += 1;
       if (e.acting) {
         this.changed(f);
         return Promise.resolve({ ticket: null, outcome: "refused-budget" });
       }
     }
-    const id = this.next++;
+    const id = crypto.randomUUID();
     const t: Ticket = { arrived: now, state: "admitted", cancel: null, resolve: null };
     this.tickets.set(id, t);
     f.maxInFlight = Math.max(f.maxInFlight, this.tickets.size);
@@ -348,22 +427,25 @@ export class ClientLimits {
     f.wouldWait += 1;
     t.state = "waiting";
     this.order.push(id);
-    t.cancel = this.clock.after(QUEUE_WAIT_MS, () => this.pastWait(e.client, id));
     this.changed(f);
     if (!e.acting) return Promise.resolve({ ticket: id, outcome: "go" });
+    t.cancel = this.clock.after(QUEUE_WAIT_MS, () => this.pastWait(id));
     return new Promise((resolve) => {
       t.resolve = resolve;
     });
   }
 
-  private pastWait(client: string, id: number): void {
+  private pastWait(id: string): void {
     const t = this.tickets.get(id);
     if (t === undefined || t.state !== "waiting") return;
     this.order = this.order.filter((x) => x !== id);
     t.cancel = null;
-    const f = this.current(client, this.clock.now());
-    f.wouldRefuseQueue += 1;
-    this.changed(f);
+    const f = this.figures;
+    if (f !== null) {
+      f.wouldRefuseQueue += 1;
+      this.waited(f, QUEUE_WAIT_MS);
+      this.changed(f);
+    }
     if (t.resolve !== null) {
       // Acting: refused, and no longer in flight.
       this.tickets.delete(id);
@@ -374,7 +456,15 @@ export class ClientLimits {
     }
   }
 
-  leave(id: number): void {
+  /** A request's answer is made: it leaves the queue. A ticket this object never gave, or
+   * already dropped, removes nothing. */
+  leave(id: string): void {
+    // What passed its 30 s before now is judged first, so no request is promoted late.
+    this.expire();
+    this.remove(id);
+  }
+
+  private remove(id: string): void {
     const t = this.tickets.get(id);
     if (t === undefined) return;
     this.tickets.delete(id);
@@ -388,12 +478,14 @@ export class ClientLimits {
 
   private promote(): void {
     while (this.admitted < CAP_IN_FLIGHT && this.order.length > 0) {
-      const id = this.order.shift() as number;
+      const id = this.order.shift() as string;
       const t = this.tickets.get(id) as Ticket;
       if (t.cancel !== null) t.cancel();
       t.cancel = null;
       t.state = "admitted";
       this.admitted += 1;
+      const f = this.figures;
+      if (f !== null) this.waited(f, this.clock.now() - t.arrived);
       if (t.resolve !== null) t.resolve({ ticket: id, outcome: "go" });
     }
   }
@@ -413,7 +505,8 @@ export interface QueueState {
 /**
  * One client's queue with its interval's figures kept in the object's storage, so its line
  * is written by the alarm at the interval's end even when the object was started again
- * meanwhile. Requests in flight are not kept: the object is not evicted while one is.
+ * meanwhile. Requests in flight are not kept: their tickets are random, so a request that
+ * entered before a restart and leaves after it removes nothing of the new object's.
  */
 export class KeptLimits {
   private core: ClientLimits;
@@ -456,7 +549,7 @@ export class KeptLimits {
     return this.core.enter(e);
   }
 
-  async leave(ticket: number): Promise<void> {
+  async leave(ticket: string): Promise<void> {
     await this.ready;
     this.core.leave(ticket);
   }
@@ -488,7 +581,7 @@ export class ClientQueue extends DurableObject {
     return this.kept.enter(e);
   }
 
-  leave(ticket: number): Promise<void> {
+  leave(ticket: string): Promise<void> {
     return this.kept.leave(ticket);
   }
 

@@ -421,6 +421,32 @@ def record_owed(store: str, year: int, owed: Dict[str, Tuple[int, int]], run: "f
     judge_owed(ledger, run, now)
 
 
+def record_and_ledger(
+    year: int,
+    plan: Plan,
+    result: SendResult,
+    held: Dict[str, "record.Held"],
+    hashes_held: Dict[str, Dict[str, str]],
+    run: "failures.Run",
+) -> Dict[str, Tuple[int, int]]:
+    """The last-sent record, then what is still owed on the ledger; returns what is owed.
+    A record that cannot be written leaves every row the publish planned owed on the
+    ledger, then raises: for a past season the ledger is the only thing that brings them
+    (rows acknowledged and not recorded are sent again, harmlessly)."""
+    owed = owed_by(plan, result, hashes_held)
+    try:
+        record_sent(STORE, year, result, held)
+    except record.RecordUnavailable as unwritten:
+        try:
+            record_owed(STORE, year, owed_by(plan, SendResult(), hashes_held), run)
+        except record.RecordUnavailable as also:
+            # Both unwritable: the record's failure is the one named.
+            raise unwritten from also
+        raise
+    record_owed(STORE, year, owed, run)
+    return owed
+
+
 def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: float) -> None:
     oldest = min((e["since"] for e in ledger.values()), default=now)
     failures.gauge("row_store_owed", sum(e["rows"] for e in ledger.values()))
@@ -439,13 +465,39 @@ def pay_owed(store: str = STORE) -> None:
     if not settings.switch("ROW_STORE_SEND"):
         return
     run = failures.current()
-    for entry, _ in sorted(record.read_owed(store).items(), key=lambda kv: (kv[1]["since"], kv[0])):
-        print(f"ROW STORE paying what is owed: {entry}")
-        if entry == "teams":
-            publish_rows(rs.newest_season(), None, rs.teams_from_tables(), only=("teams",), budget=False)  # type: ignore[arg-type]
-        else:
-            publish_rows(int(entry), rs.objs_from_tables(int(entry)), None, budget=False)
+    entries = [e for e, _ in sorted(record.read_owed(store).items(), key=lambda kv: (kv[1]["since"], kv[0]))]
+    # Bounded when the row store is down or slow: one read inside the publish budget first,
+    # and the first payment that fails ends the paying for this run. What is left stays on
+    # the ledger, for the next publish of its season and the next sweep, and is the failure
+    # row-store-owed once it is 26 h old.
+    if entries and _answers_within_budget(entries[0], run):
+        for entry in entries:
+            print(f"ROW STORE paying what is owed: {entry}")
+            if entry == "teams":
+                done = publish_rows(rs.newest_season(), None, rs.teams_from_tables(), only=("teams",), budget=False)  # type: ignore[arg-type]
+            else:
+                done = publish_rows(int(entry), rs.objs_from_tables(int(entry)), None, budget=False)
+            if not done:
+                print(f"ROW STORE paying what is owed stopped at {entry}: its payment failed")
+                break
     judge_owed(record.read_owed(store), run, _now())
+
+
+def _answers_within_budget(entry: str, run: "failures.Run") -> bool:
+    """One read of the row store inside ``ROW_STORE_SEND_BUDGET_S``, before any payment: a
+    row store that does not answer is one ``row-store-failed`` (subject the first entry's
+    season, or the teams) and no payment this run."""
+    client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
+    client.start_budget(float(settings.tunable("ROW_STORE_SEND_BUDGET_S")))
+    try:
+        client.check("teams", None)
+    except PublishStepFailed as e:
+        # The payment's outer edge, as publish_rows' (the design's phase 1: a row store
+        # that fails costs the run nothing but its failure on record).
+        print(f"ROW STORE not paying what is owed: {e}")
+        run.fail("row-store-failed", "row_store/teams" if entry == "teams" else subject("year", int(entry)))
+        return False
+    return True
 
 
 # --- the plan of a publish ----------------------------------------------------------
@@ -526,13 +578,14 @@ def publish_rows(
     *,
     only: Optional[Tuple[str, ...]] = None,
     budget: bool = True,
-) -> None:
+) -> bool:
     """The step the pipeline calls after the snapshot (phases 1 and 2); nothing when
     ``settings.switch("ROW_STORE_SEND")`` is False. ``teams``: the newest season's
     teams, given only by the current season's publishes. ``only=("teams",)``: the
-    teams table alone (``refresh_teams``). ``budget=False``: no budget (``pay_owed``)."""
+    teams table alone (``refresh_teams``). ``budget=False``: no budget (``pay_owed``).
+    False when the step failed (its ``row-store-failed`` recorded), else True."""
     if not settings.switch("ROW_STORE_SEND"):
-        return
+        return True
     started = rc._monotonic()
     run = failures.current()
     first = "teams" if only == ("teams",) else TABLE_ORDER[0]
@@ -547,8 +600,10 @@ def publish_rows(
         # from Google": its failure costs nothing a client sees; the plan's decision 6).
         print(f"ROW STORE {year} not updated: {e}")
         run.fail("row-store-failed", subject(e.table or first, year))
+        return False
     finally:
         failures.gauge("row_store_send_s", rc._monotonic() - started)
+    return True
 
 
 def _publish(
@@ -583,14 +638,11 @@ def _publish(
         # The acknowledged rows go on the record first, and what is still owed on the
         # ledger, so a later publish sends what is owed and nothing twice.
         failed: SendResult = e.result  # type: ignore[attr-defined]
-        record_sent(STORE, year, failed, held)
+        record_and_ledger(year, plan, failed, held, hashes_held, run)
         count_sent(failed)
-        record_owed(STORE, year, owed_by(plan, failed, hashes_held), run)
         raise
-    record_sent(STORE, year, result, held)
+    owed = record_and_ledger(year, plan, result, held, hashes_held, run)
     count_sent(result)
-    owed = owed_by(plan, result, hashes_held)
-    record_owed(STORE, year, owed, run)
     left = sum(rows for rows, _ in owed.values())
     if result.stopped_at is not None:
         changed = sum(c for _, c in owed.values())

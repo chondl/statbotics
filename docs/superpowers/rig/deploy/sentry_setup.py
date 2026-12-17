@@ -1041,7 +1041,8 @@ def idle_probes(api: Sentry, mirror: Mirror, report: Report, days: int) -> int:
 
 
 # -- the copy comparison (phase 2; interfaces 8.5) ---------------------------------------------
-COPY_COUNTS = ("copies", "equal", "equal_under_ties", "differ", "server_changed", "copy_failed")
+COPY_COUNTS = ("copies", "equal", "equal_under_ties", "differ", "server_changed", "copy_failed", "order_undefined",
+               "not_compared")
 # Pages of copy-difference lines read, newest first: the API Worker writes at most 1,000 a
 # UTC day per isolate, so a busy day can hold more than are read; the reader says so.
 COPY_PAGES = 30
@@ -1069,12 +1070,16 @@ def copy_differences(api: Sentry, mirror: Mirror, report: Report, hours: int) ->
         report.say(f"copy-differences: no copy-summary lines in the last {hours} h")
     else:
         report.say(f"Copies compared, last {hours} h (copy-summary lines):")
+        report.say("(an isolate writes its last interval's counts only when a later copy reaches it,"
+                   " so these totals are a lower bound; every difference has its own line below)")
         report.say(f"{'address':<40} {'copies':>9} {'equal':>9} {'ties':>9} {'differ':>9} {'changed':>9}"
-                   f" {'failed':>9}")
+                   f" {'failed':>9} {'unordered':>9} {'uncompared':>10}")
         for r in body["data"]:
             cells = " ".join(f"{int(r[f'sum({_num(c)})']):>9,}" for c in COPY_COUNTS)
             report.say(f"{r['address']:<40} {cells}")
-        report.say("(ties: equal under ties; changed: the server's answer changed before it was fetched again)")
+        report.say("(ties: equal under ties; changed: the server's answer changed before it was fetched again;"
+                   " unordered: a page of a list whose order the server leaves to its plan, not judged;"
+                   " uncompared: past the ceiling on asking the server again)")
 
     rows: list = []
     full = True
@@ -1119,7 +1124,7 @@ def copy_differences(api: Sentry, mirror: Mirror, report: Report, hours: int) ->
 CAP_IN_FLIGHT = 4
 BUDGET_PER_MINUTE = 600
 LIMITS_SUMS = ("requests", "would_wait", "would_refuse_queue", "would_refuse_budget")
-LIMITS_MAXES = ("max_in_flight", "max_per_minute")
+LIMITS_MAXES = ("max_in_flight", "max_per_minute", "would_wait_ms_max")
 
 
 def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
@@ -1132,7 +1137,7 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
         f"max({_num(a)})" for a in LIMITS_MAXES]
     clients: dict = {}
     more = False
-    for by in LIMITS_MAXES:
+    for by in ("max_in_flight", "max_per_minute"):
         status, body = _log_rows(api, mirror, minutes, query="event:client-limits", fields=fields,
                                  sort=f"-max({_num(by)})", per_page=PAGE)
         if status != 200:
@@ -1156,11 +1161,14 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
     rows = sorted(clients.values(), key=lambda r: (-nearness(r), r["client"]))[:PAGE]
     report.say(f"Clients by nearness to a limit, last {hours} h (client-limits lines; nearness is the larger of"
                f" the most in flight over {CAP_IN_FLIGHT} and the most in a minute over {BUDGET_PER_MINUTE}):")
-    report.say(f"{'nearness':>8} {'in_flight':>9} {'a_minute':>8} {'requests':>10} {'would_wait':>10}"
+    report.say("While the limits see only the proxies' copies (phase 2), each sent after its client has its"
+               " answer, in_flight and the waits understate a client's own; a_minute counts every copy of the client.")
+    report.say(f"{'nearness':>8} {'in_flight':>9} {'a_minute':>8} {'requests':>10} {'would_wait':>10} {'wait_ms_max':>11}"
                f" {'refuse_queue':>12} {'refuse_budget':>13}  {'client':<16}  user_agent")
     for r in rows:
         report.say(f"{nearness(r):>8.2f} {figure(r, 'max', 'max_in_flight'):>9,} {figure(r, 'max', 'max_per_minute'):>8,}"
                    f" {figure(r, 'sum', 'requests'):>10,} {figure(r, 'sum', 'would_wait'):>10,}"
+                   f" {figure(r, 'max', 'would_wait_ms_max'):>11,}"
                    f" {figure(r, 'sum', 'would_refuse_queue'):>12,} {figure(r, 'sum', 'would_refuse_budget'):>13,}"
                    f"  {r['client']:<16}  {r['user_agent']}")
     if more:

@@ -127,6 +127,27 @@ adds".
    delay the pipeline's batches (a delay the budget bounds, recorded `row-store-behind` or
    `row-store-failed`). This is phase 1's known exposure.
 
+6. **A cost the design did not list: the limits' queue objects** (`ClientQueue`, phase 2
+   on). The design's cost table has no line for them. Estimated Thu 2026-12-17 from the
+   code at production's rate of about 32,000 public API requests a day (0.96 million a
+   30-day month, every one copied in phase 2), at Cloudflare's prices read that day
+   (Durable Objects on the Workers Paid plan: 1 million requests a month included, then
+   $0.15 a million; 400,000 GB-s of duration included, then $12.50 a million GB-s, billed
+   at 128 MB an object while it runs or is idle but cannot hibernate, and not while it
+   could hibernate; SQLite rows written: 50 million included).
+
+   | What | Per API request | A month | Cost |
+   |---|---|---|---|
+   | Queue object requests | 2 (`enter`, `leave`) and at most 1 alarm | 1.9 to 2.9 million | with the row store's own (up to 1.9 million), 2.8 to 4.8 million, less the 1 million included: **$0.27 to $0.57** |
+   | Queue object duration | two short calls, each a few milliseconds of the object's work and its storage write (about 10 ms in all, up to 15 ms when the object wakes from hibernation and reads its figures); no timer and no open call keeps it awake in between (logging without acting sets none), so it can hibernate at once | about 0.0013 to 0.0019 GB-s, so 1,200 to 1,800 GB-s | **$0** while the row store's own duration and these stay inside the 400,000 GB-s included; past it, Cloudflare bills the excess rounded up to a million GB-s, $12.50 |
+   | Queue object rows written | 1 to 3 (its interval's figures, its alarm, the delete) | 1 to 3 million | $0, inside the 50 million |
+
+   **About $0.30 to $0.60 a month.** The phase 2 review's estimate of $5 to $10 assumed each
+   request held its client's object in memory for about 10 s; by design it no longer does
+   (the queue sets no timer in observe-only mode and answers each call at once). Not
+   measured on Cloudflare: the duration per call is an estimate from the code, to be read
+   from the account's Durable Objects usage after the switch ship.
+
 ## Global constraints
 
 The repository's rules that bind every unit and every step:

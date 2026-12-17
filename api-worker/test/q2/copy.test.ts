@@ -10,6 +10,8 @@ import {
   answerWithCopy,
   clock,
   COPY_LINES_PER_DAY,
+  COPY_REFETCHES_IN_FLIGHT,
+  COPY_REFETCHES_PER_INTERVAL,
   COPY_SUMMARY_S,
   server,
   _resetForTests,
@@ -35,10 +37,22 @@ const sink: CopySink = {
   flush: vi.fn(),
 };
 
+// The row store's sort values by key, as `GET /_compare/sort-values` reads them.
+let sortValuesInStore: Record<string, unknown> = {};
+let sortValueReads: { table: string; metric: string; keys: string[] }[] = [];
+
 function rowStore(): CopyEnv["ROW_STORE"] {
   return {
     idFromName: (n: string) => n,
-    get: () => ({ inForce: () => Promise.resolve(IN_FORCE) }),
+    get: () => ({
+      inForce: () => Promise.resolve(IN_FORCE),
+      read: (req: { route: string; params: { table: string; metric: string; keys: string[] } }) => {
+        if (req.route !== "sort_values") throw new Error(`unexpected read ${req.route}`);
+        sortValueReads.push(req.params);
+        const values = Object.fromEntries(req.params.keys.filter((k) => k in sortValuesInStore).map((k) => [k, sortValuesInStore[k]]));
+        return Promise.resolve({ status: 200, body: JSON.stringify({ values }), timing: null });
+      },
+    }),
   } as unknown as CopyEnv["ROW_STORE"];
 }
 
@@ -117,6 +131,8 @@ beforeEach(() => {
   serverCalls = [];
   serverAnswers = [];
   lineCalls = [];
+  sortValuesInStore = {};
+  sortValueReads = [];
   server.fetch = async (url: string) => {
     serverCalls.push(url);
     const next = serverAnswers.shift();
@@ -127,6 +143,80 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+});
+
+describe("the copy comparison, as the live comparison judges", () => {
+  it("rows tied on a sort value no answer shows are judged by the row store's sort values: equal under ties", async () => {
+    // A year's foul_mean before 2016 is in no answer; both seasons hold the same value.
+    const path = "/v3/team_years?year=2026&metric=foul_mean&limit=2";
+    const serverBody = '[{"team":254,"year":2026},{"team":1678,"year":2026}]';
+    const workerBody = '[{"team":1678,"year":2026},{"team":254,"year":2026}]';
+    sortValuesInStore = { "254_2026": 5, "1678_2026": 5 };
+    serverAnswers.push(jsonAnswer(serverBody));
+    await copy({ path, serverBody }, workerBody);
+    expect(sortValueReads).toEqual([{ table: "team_years", metric: "foul_mean", keys: ["254_2026", "1678_2026"] }]);
+    expect(differences()).toEqual([]);
+    await closeInterval();
+    expect(summaries()[0]).toMatchObject({ copies: 1, equal_under_ties: 1, differ: 0 });
+  });
+
+  it("rows of different sort values in another order are still a difference", async () => {
+    const path = "/v3/team_years?year=2026&metric=foul_mean&limit=2";
+    const serverBody = '[{"team":254,"year":2026},{"team":1678,"year":2026}]';
+    const workerBody = '[{"team":1678,"year":2026},{"team":254,"year":2026}]';
+    sortValuesInStore = { "254_2026": 6, "1678_2026": 5 };
+    serverAnswers.push(jsonAnswer(serverBody));
+    await copy({ path, serverBody }, workerBody);
+    expect(differences()).toHaveLength(1);
+  });
+
+  it("a page of a list whose order the server leaves to its plan, differing, is counted order_undefined and writes no difference line", async () => {
+    const path = "/v3/matches?district=ont&limit=2&offset=2";
+    const serverBody = '[{"key":"2026onbar_qm1"},{"key":"2026onbar_qm2"}]';
+    const workerBody = '[{"key":"2026onbar_qm3"},{"key":"2026onbar_qm4"}]';
+    serverAnswers.push(jsonAnswer(serverBody));
+    await copy({ path, serverBody }, workerBody);
+    expect(differences()).toEqual([]);
+    await closeInterval();
+    expect(summaries()[0]).toMatchObject({ copies: 1, order_undefined: 1, differ: 0 });
+  });
+});
+
+describe("the server asked again, bounded", () => {
+  it(`past ${COPY_REFETCHES_PER_INTERVAL} fetches again in an interval, a copy that differs is counted not_compared`, async () => {
+    for (let i = 0; i < COPY_REFETCHES_PER_INTERVAL + 2; i++) {
+      serverAnswers.push(jsonAnswer("[1]"));
+      await copy({ path: `/v3/teams?offset=${i}`, serverBody: "[1]" }, "[2]");
+    }
+    expect(serverCalls).toHaveLength(COPY_REFETCHES_PER_INTERVAL);
+    serverAnswers = [];
+    await closeInterval();
+    expect(summaries()[0]).toMatchObject({
+      copies: COPY_REFETCHES_PER_INTERVAL + 2,
+      differ: COPY_REFETCHES_PER_INTERVAL,
+      not_compared: 2,
+    });
+  });
+
+  it(`past ${COPY_REFETCHES_IN_FLIGHT} fetches in flight, a copy that differs is counted not_compared`, async () => {
+    const held: ((r: Response) => void)[] = [];
+    server.fetch = (url: string) => {
+      serverCalls.push(url);
+      return new Promise<Response>((resolve) => held.push(resolve));
+    };
+    const waiting: Promise<unknown>[] = [];
+    for (let i = 0; i < COPY_REFETCHES_IN_FLIGHT + 1; i++) {
+      waiting.push(copy({ path: `/v3/teams?offset=${i}`, serverBody: "[1]" }, "[2]"));
+    }
+    // Let every copy reach its fetch again (or its ceiling).
+    for (let i = 0; i < 50 && serverCalls.length < COPY_REFETCHES_IN_FLIGHT; i++) await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(serverCalls).toHaveLength(COPY_REFETCHES_IN_FLIGHT);
+    for (const resolve of held) resolve(jsonAnswer("[1]"));
+    await Promise.all(waiting);
+    await closeInterval();
+    expect(summaries()[0]).toMatchObject({ differ: COPY_REFETCHES_IN_FLIGHT, not_compared: 1 });
+  });
 });
 
 describe("the copy comparison", () => {
@@ -288,6 +378,8 @@ describe("the copy comparison", () => {
     const serverBody = '{"team":254,"epa":1}';
     const workerBody = '{"team":254,"epa":2}';
     for (let i = 0; i < COPY_LINES_PER_DAY + 5; i++) {
+      // A new summary interval every 50 copies, inside the server's ceiling an interval.
+      if (i > 0 && i % 50 === 0) now += COPY_SUMMARY_S * 1000;
       serverAnswers.push(jsonAnswer(serverBody));
       await copy({ path: "/v3/team/254", serverBody }, workerBody);
     }

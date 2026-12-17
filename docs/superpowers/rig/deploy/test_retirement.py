@@ -139,11 +139,21 @@ state = json.load(open(state_path))
 cf = state["cloudflare"]
 args = sys.argv[1:]
 method, url, data, out, write, headers = "GET", None, None, None, None, []
+form = {}
 i = 0
 while i < len(args):
     a = args[i]
     if a in ("-X", "--request"):
         method = args[i + 1]; i += 2
+    elif a in ("-F", "--form"):
+        # name=@FILE;type=…: a multipart part read from a file (a Worker script and its
+        # metadata); the script's text is recorded as the call's data.
+        name, value = args[i + 1].split("=", 1)
+        part = value.split(";")
+        form[name] = {"text": open(part[0][1:]).read(), "type": part[1].split("=", 1)[1] if len(part) > 1 else None}
+        if name == "script":
+            data = form[name]["text"]
+        i += 2
     elif a in ("-H", "--header"):
         headers.append(args[i + 1]); i += 2
     elif a in ("-d", "--data", "--data-binary", "--data-raw"):
@@ -169,7 +179,7 @@ path = parsed.path.replace("/client/v4", "", 1)
 query = dict(urllib.parse.parse_qsl(parsed.query))
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps({"cmd": "curl", "method": method, "path": path, "query": query,
-                          "token": token, "data": data}) + "\n")
+                          "token": token, "data": data, "form": form}) + "\n")
 def answer(status, result=None, errors=None):
     body = json.dumps({"success": 200 <= status < 300, "errors": errors or [], "result": result})
     if out:

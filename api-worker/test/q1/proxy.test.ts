@@ -45,7 +45,15 @@ type Proxy = {
 
 function load(
   name: "primary" | "legacy",
-  opts: { copy: "0" | "1"; server: FetchStub; worker?: FetchStub; token?: string | undefined; clock?: number[] },
+  opts: {
+    copy: "0" | "1";
+    server: FetchStub;
+    worker?: FetchStub;
+    token?: string | undefined;
+    clock?: number[];
+    // Stands in for the runtime's DigestStream (a hash made to fail).
+    digestStream?: typeof crypto.DigestStream;
+  },
 ): Proxy {
   const text = fill(source(name), {
     API_DOMAIN,
@@ -82,6 +90,7 @@ function load(
     },
   };
   const globals: Record<string, unknown> = { addEventListener, fetch: fetchStub, Date: clock };
+  if (opts.digestStream) globals.crypto = { subtle: crypto.subtle, DigestStream: opts.digestStream };
   if ("token" in opts) {
     if (opts.token !== undefined) globals.COPY_TOKEN = opts.token;
   } else {
@@ -412,15 +421,83 @@ for (const name of ["primary", "legacy"] as const) {
       expect(new Set(sent)).toEqual(new Set(await Promise.all(pages.map((p) => p.sha256()))));
     });
 
-    it("a client that stops reading before the end leaves no copy and an exception of waitUntil naming why", async () => {
+    it("a client that stops reading before the end leaves no copy and nothing reported", async () => {
       const page = paged(8, 1024);
       const proxy = load(name, { copy: "1", server: async () => page.response, worker: async () => new Response("[]") });
       const { answer, background } = await proxy.ask(`${base}/v3/matches?year=2026`, { headers: CLIENT });
       const reader = answer.body!.getReader();
       await reader.read();
       await reader.cancel("client went away");
-      await expect(background[0]).rejects.toThrow(/stopped reading/);
+      await expect(background[0]).resolves.toBeUndefined();
       expect(proxy.calls.length).toBe(1);
+    });
+
+    it("a hash that fails leaves the client's answer whole and abandons the copy with an exception of waitUntil", async () => {
+      // The hash's third write fails.
+      class FailingDigest extends crypto.DigestStream {
+        constructor(algorithm: string) {
+          super(algorithm);
+          let writes = 0;
+          const writer = super.getWriter();
+          this.getWriter = () =>
+            ({
+              write: (chunk: Uint8Array) => {
+                writes += 1;
+                if (writes === 3) return Promise.reject(new Error("hash broke"));
+                return writer.write(chunk);
+              },
+              close: () => writer.close(),
+            }) as unknown as WritableStreamDefaultWriter;
+        }
+      }
+      const page = paged(16, 64 * 1024);
+      const proxy = load(name, {
+        copy: "1",
+        server: async () => page.response,
+        worker: async () => new Response("[]"),
+        digestStream: FailingDigest as unknown as typeof crypto.DigestStream,
+      });
+      const { answer, background } = await proxy.ask(`${base}/v3/matches?year=2026&limit=1000`, { headers: CLIENT });
+      const bytes = new Uint8Array(await answer.arrayBuffer());
+      expect(bytes.byteLength).toBe(16 * 64 * 1024);
+      await expect(background[0]).rejects.toThrow(/hash failed.*hash broke/);
+      expect(proxy.calls.length).toBe(1);
+    });
+
+    it("a hash that cannot be made leaves the client's answer whole", async () => {
+      class NoDigest {
+        constructor() {
+          throw new Error("no digest here");
+        }
+      }
+      const proxy = load(name, {
+        copy: "1",
+        server: serverAnswer(),
+        worker: async () => new Response("[]"),
+        digestStream: NoDigest as unknown as typeof crypto.DigestStream,
+      });
+      const { answer, background } = await proxy.ask(`${base}/v3/teams`, { headers: CLIENT });
+      expect(await answer.text()).toBe(BODY);
+      await expect(background[0]).rejects.toThrow(/hash failed.*no digest here/);
+    });
+
+    it("a server stream that fails part way breaks the client's answer there, as with copying off, and is reported", async () => {
+      let n = 0;
+      const broken = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          n += 1;
+          if (n === 3) controller.error(new Error("server went away"));
+          else controller.enqueue(new Uint8Array(1024));
+        },
+      });
+      const proxy = load(name, {
+        copy: "1",
+        server: async () => new Response(broken, { status: 200 }),
+        worker: async () => new Response("[]"),
+      });
+      const { answer, background } = await proxy.ask(`${base}/v3/matches?year=2026`, { headers: CLIENT });
+      await expect(answer.arrayBuffer()).rejects.toThrow();
+      await expect(background[0]).rejects.toThrow(/server went away/);
     });
 
     it("an address the map does not name is 404 and neither forwarded nor copied", async () => {

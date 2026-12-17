@@ -602,20 +602,28 @@ W3 owns all six; W1 calls `error` for every 5xx and `sentryTest` from its route.
 
 ### 8.4 The limits log (phase 2, `ClientQueue`)
 
-A **client id** is the first 16 hex of SHA-256 of `ip + "\n" + user_agent`. One line per
+A **client id** is the first 16 hex of HMAC-SHA-256 of `ip + "\n" + user_agent`, keyed by
+HMAC-SHA-256 of the label `statbotics client id v1` under the Worker's `ROW_STORE_TOKEN`
+(a secret the Worker holds already; the key is never logged), so a line's id cannot be
+turned back into an address by trying addresses. One line per
 client per five-minute interval in which it made a request, written by its `ClientQueue`
 at the interval's end (an alarm): `event: "client-limits"`, `client`, `user_agent` (cut to
 120 bytes), `country` and `as_org` (`request.cf`), `interval_start`, `requests`,
-`max_in_flight`, `max_per_minute`, `would_wait`, `would_refuse_queue` (waited past
-30 s), `would_refuse_budget` (past 600 a minute), `acting` (`LIMITS_ACT`). No line holds
-an IP address. `make limits-table [HOURS=72]` prints clients by how near each came to a
+`max_in_flight`, `max_per_minute` (the queue object's own count, every isolate's),
+`would_wait`, `would_wait_ms_max` and `would_wait_ms_total` (how long they waited, or
+would have), `would_refuse_queue` (waited past 30 s), `would_refuse_budget` (past 600 a
+minute), `tickets_dropped` (a ticket not left within 10 minutes), `acting` (`LIMITS_ACT`).
+No line holds an IP address. Tickets are random ids. `make limits-table [HOURS=72]` prints clients by how near each came to a
 limit: the largest of `max_in_flight / 4` and `max_per_minute / 600` first.
 
 ### 8.5 Copy lines (phase 2)
 
 `event: "copy-summary"` per isolate per interval: `address` (which API address the copy
 came from), `copies`, `equal`, `equal_under_ties`, `differ`, `server_changed` (the
-server's answer fetched again differed from the first), `copy_failed`. `event:
+server's answer fetched again differed from the first), `copy_failed`, `order_undefined`
+(a differing page of a list whose order the server leaves to its plan, not judged),
+`not_compared` (past the ceiling on asking the server again: 4 in flight, 100 an interval,
+per isolate). A metric list is judged with the row store's sort values. `event:
 "copy-difference"` for each difference, at most `COPY_LINES_PER_DAY` (1,000) a UTC day
 per isolate: `address`, `path` (cut), `server_status`, `worker_status`, `pointer` (the
 first differing JSON pointer), `family` (the route family), `server_value`, `worker_value` (each cut to 200 bytes),
@@ -711,18 +719,23 @@ differs, with the first differing JSON pointer.
   fills in `MAP`, the legacy redirect and `COPY_REQUESTS` as constants of the script text,
   as it fills `MAP` as built): for a `GET` whose path is not under
   `/v3/data/` and is not `/v3/site/update_curr_year`, and when `COPY_REQUESTS` is `1`, the
-  proxy returns the server's answer unchanged, passing it to the client chunk by chunk and
-  hashing each chunk on its way (it reads the server no faster than the client reads, so it
-  never holds an answer whole), and, in `event.waitUntil` once the client has read the whole
-  answer, sends `GET https://api-test-statbotics.popcornpenguins.com`
+  proxy returns the server's answer as with copying off (status, every header,
+  `Content-Length` through a fixed-length stream when the server sent it with no
+  `Content-Encoding`, the same bytes), passing each chunk to the client first and to the
+  hash after (it reads the server no faster than the client reads, so it never holds an
+  answer whole, and a hash that fails abandons the copy, never the answer), and, in
+  `event.waitUntil` once the client has read the whole answer, sends `GET https://api-test-statbotics.popcornpenguins.com`
   + the same path and query with headers `x-statbotics-copy-token: <COPY_TOKEN>`,
   `x-statbotics-client-ip` (`CF-Connecting-IP`), `x-statbotics-client-ua` (the request's
   `user-agent`), `x-statbotics-address` (the host asked), `x-statbotics-server-status`,
   `x-statbotics-server-sha256` (64 lowercase hex characters), `x-statbotics-server-ms` (a
-  whole number of milliseconds, from the proxy's call to the server's headers). Nothing in the copy can change
-  or delay the client's answer; a copy that fails is an exception of the proxy's
-  `waitUntil`, which reaches Sentry for the primary account's proxy. The copy is built
-  afresh: no `x-statbotics-*` header the client sent is passed into it.
+  whole number of milliseconds, from the proxy's call to the server's headers). Nothing in
+  the copy can change, delay, truncate or fail the client's answer; a client that stops
+  reading first leaves no copy and nothing reported; a copy that fails is an exception of
+  the proxy's `waitUntil`, which each account's log export sends to Sentry. The copy is
+  built afresh: no `x-statbotics-*` header the client sent is passed into it. Each proxy is
+  uploaded as multipart with metadata `{"body_part": "script", "compatibility_date": <the
+  one date>, "keep_bindings": ["secret_text"]}`.
 - **The API Worker** treats a request with a valid `x-statbotics-copy-token` (compared in
   constant time) as a copy: answers it as any request (cache included), takes the client
   from the `x-statbotics-client-*` headers into the limits (section 8.4), compares its
@@ -730,12 +743,13 @@ differs, with the first differing JSON pointer.
   `SERVER_ORIGIN` and judges it with `equalUnderTies`. A request carrying an invalid copy
   token is `401`. A request with no copy token is identified by its own address and user
   agent, whatever `x-statbotics-client-*` headers it carries.
-- **Not yet observed:** whether a proxy's secret survives the plain script upload that
-  `upload-proxies` does at every ship (the code records that such an upload resets the
-  observability setting). Phase 2's first coordinator step observes it before any ship
-  copies: upload, then read the script's bindings, recorded as seen. If the secret does
-  not survive, `upload-proxies` sets it at each upload from Google's secret store, read
-  into the process as section 11 says.
+- **Not yet observed:** whether a proxy's secret survives the upload with `keep_bindings`
+  that `upload-proxies` does at every ship (the code records that an upload resets the
+  observability setting, which each upload sets again). Phase 2's first coordinator step
+  observes it before any ship copies: `make copy-token`, then a ship, then read each
+  script's bindings and compatibility date, recorded as seen. If the secret does not
+  survive, `upload-proxies` sets it at each upload from Google's secret store, read into
+  the process as section 11 says.
 
 ## 11. Make targets and command lines
 
@@ -973,13 +987,18 @@ Thu 2026-12-17. The code and the sections above now agree with each line.
   milliseconds from the proxy's call to the server's headers. The API Worker reads it on no
   line yet.
 - **The proxy's hash** (10): the proxy does not read a clone of the answer. It passes the
-  server's answer to the client chunk by chunk, hashing each chunk on its way, and reads the
-  server no faster than the client reads (`hashedOnTheWay` in both scripts), so a proxy
-  holds no answer whole, whatever its size, its client's speed or the number of bulk pages
-  at once (`proxy.test.ts`: "33 bulk pages copied at once …", "a copied answer reaches the
-  client chunk by chunk …"). The copy is sent once the client has read the whole answer; a
-  client that stops reading first leaves no copy and an exception of `waitUntil` naming why.
-  With `COPY_REQUESTS` 0 the proxy returns the server's answer object itself.
+  server's answer to the client chunk by chunk, each chunk to the client first and to the
+  hash after, and reads the server no faster than the client reads (`passedThrough` in both
+  scripts), so a proxy holds no answer whole, whatever its size, its client's speed or the
+  number of bulk pages at once (`proxy.test.ts`: "33 bulk pages copied at once …", "a
+  copied answer reaches the client chunk by chunk …"), and an answer with `Content-Length`
+  keeps it through a `FixedLengthStream` (`test-http/proxy_headers.test.mjs`, over HTTP,
+  every kind of answer equal with copying on and off). The copy is sent once the client
+  has read the whole answer; a client that stops reading first leaves no copy and nothing
+  reported; a hash that fails leaves the client's answer whole and is an exception of
+  `waitUntil`. With `COPY_REQUESTS` 0 the proxy returns the server's answer object itself.
+  (Settled again after [the phase 2 review](2026-12-17-server-on-cloudflare-phase-2-review.md),
+  findings 2, 3 and 13.)
 - **`Env`** (1, 7.4): gains `CLIENT_QUEUE`, `LIMITS_ACT`, `SERVER_ORIGIN` and the secret
   `COPY_TOKEN` (absent until `make copy-token`: a copy is then refused 401). `copy/`'s
   `CopyEnv` and `limits/`'s `LimitsEnv` are parts of it. `index.ts` exports `ClientQueue`.
@@ -1029,3 +1048,31 @@ Thu 2026-12-17. The code and the sections above now agree with each line.
   `ROW_STORE_SEND=1` (phase 1's sending goes live with it), `COPY_REQUESTS=0`, `LIMITS_ACT=0`.
   The copying is switched on by a later ship that changes only `COPY_REQUESTS`, after phase
   1 is verified in production and the copy token is seen to survive the proxies' upload.
+
+Settled after [the phase 2 review](2026-12-17-server-on-cloudflare-phase-2-review.md), the
+same day (its "Disposition" names each finding's fix):
+
+- **One compatibility date** (7.4, 10, 11): `api-worker/wrangler.toml`'s
+  `compatibility_date`, read by `compatibility_date.py`, is the date every Worker the rig
+  uploads names: the API Worker's and the site's `wrangler deploy --compatibility-date`, and
+  each proxy's multipart upload (metadata above, with `keep_bindings`). The proxies' tests
+  run at it. `frontend/wrangler.toml` holds no date of its own.
+- **The client id** (8.4): keyed, as above; `clientId(ip, user_agent, secret)` takes the
+  Worker's `ROW_STORE_TOKEN`, and `LimitsEnv` gains it. A missing one fails the limits
+  (an observer's failure, section "Settled at the phase 2 join").
+- **The queue object** (8.4): with `LIMITS_ACT` 0 it sets no timer and holds no call open;
+  what would have waited past 30 s is found at its next call (an `enter`, a `leave` or its
+  alarm). Its minute is counted in the object; tickets are random; a ticket older than
+  10 minutes is dropped and counted.
+- **The copy comparison** (8.5): sort values from the row store (`sortValuesOf` in
+  `sort_values.ts`, 100 keys a read), `order_undefined`, and the ceiling (`not_compared`).
+- **The legacy proxy's log export** (10, 11): `proxy_logs.py --account legacy`, after the
+  legacy upload, with the legacy account's variables.
+- **The sweep's payment** (6.4): one budgeted read first; the first failed payment ends it.
+  The ledger holds every planned row when the last-sent record cannot be written.
+- **Tests make no outside call**: Miniflare fetched Cloudflare's `cf.json` when the local
+  runtime started, since `NODE_ENV` is `development` in an agent container and Miniflare
+  fetches unless it is `test`. `vitest.config.ts` sets Miniflare's switch
+  `CLOUDFLARE_CF_FETCH_ENABLED=false` for its process (the plugin does not take the `cf`
+  option), and `test-http/` builds its runtime with `cf: false`; with the cached file
+  removed, neither suite fetches it again.

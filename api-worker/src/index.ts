@@ -133,9 +133,13 @@ async function answeredUnderLimits(request: Request, env: Env, ctx: ExecutionCon
         queueMs: admission.queueMs,
       };
     }
-    const made = await answeredAndCompared(request, env, ctx, url, path);
-    void admission.done();
-    return { ...made, queueMs: admission.queueMs };
+    // The request leaves its queue however its answer ends, a raised one included.
+    try {
+      const made = await answeredAndCompared(request, env, ctx, url, path);
+      return { ...made, queueMs: admission.queueMs };
+    } finally {
+      void admission.done();
+    }
   }
   let answerMade!: () => void;
   const made = new Promise<void>((resolve) => {

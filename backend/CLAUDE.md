@@ -994,7 +994,9 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   teams in the ledger `state/row_store/main/owed.json` (`record.read_owed`: since when,
   rows, rows whose inputs changed). The next publish of the season pays it, and the daily
   sweep (`send.pay_owed`, at the end of `revalidate_tba`'s run) pays every entry with no
-  budget, each season from its pipeline tables, so a past season, which publishes only at
+  budget, each season from its pipeline tables, once the row store has answered one read
+  within `ROW_STORE_SEND_BUDGET_S` (else one `row-store-failed` and nothing paid), stopping
+  at the first payment that fails, so a past season, which publishes only at
   its reprocess, ends caught up without anyone acting; the fill clears its seasons'
   entries. A publish the budget stopped notes `row-store-behind`, its log line giving the
   rows owed; the run figures `row_store_owed` and `row_store_owed_age_s` give the

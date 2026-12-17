@@ -1138,13 +1138,14 @@ class LogTests(Base):
         self.assertEqual((q["query"], q["statsPeriod"], q["sort"]), (["event:idle-probe"], ["4320m"], ["timestamp"]))
 
     def limits_line(self, client, ua, requests, max_in_flight, max_per_minute, would_wait=0, refuse_queue=0,
-                    refuse_budget=0, start="2026-12-15T19:40:00Z"):
+                    refuse_budget=0, start="2026-12-15T19:40:00Z", wait_ms_max=0):
         """A client-limits line (interfaces 8.4)."""
         self.fake.add_log_line(f"Client limits: {client}", severity="info", event="client-limits",
                                client=client, user_agent=ua, country="US", as_org="Example", interval_start=start,
                                requests=requests, max_in_flight=max_in_flight, max_per_minute=max_per_minute,
-                               would_wait=would_wait, would_refuse_queue=refuse_queue,
-                               would_refuse_budget=refuse_budget, acting=0, part="api-worker")
+                               would_wait=would_wait, would_wait_ms_max=wait_ms_max, would_wait_ms_total=wait_ms_max,
+                               would_refuse_queue=refuse_queue, would_refuse_budget=refuse_budget, acting=0,
+                               part="api-worker")
 
     def test_limits_table_orders_clients_by_nearness_to_a_limit(self):
         # a: at most 2 in flight (0.5 of 4) and 50 a minute; b: 540 a minute (0.9 of 600) in its
@@ -1152,19 +1153,23 @@ class LogTests(Base):
         self.limits_line("a" * 16, "scouting-app/2.1", 40, 2, 50)
         self.limits_line("b" * 16, "python-requests/2.32", 300, 1, 120)
         self.limits_line("b" * 16, "python-requests/2.32", 900, 1, 540, start="2026-12-15T19:45:00Z")
-        self.limits_line("c" * 16, "bulk-reader", 33, 6, 33, would_wait=3, refuse_queue=1)
+        self.limits_line("c" * 16, "bulk-reader", 33, 6, 33, would_wait=3, refuse_queue=1, wait_ms_max=31_000)
         code, out = self.run_logs("limits-table", "--hours", "72")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
         self.assertEqual(lines[0], "Clients by nearness to a limit, last 72 h (client-limits lines; nearness is the"
                                    " larger of the most in flight over 4 and the most in a minute over 600):")
-        self.assertEqual(lines[1].split(), ["nearness", "in_flight", "a_minute", "requests", "would_wait",
-                                            "refuse_queue", "refuse_budget", "client", "user_agent"])
-        rows = [line.split() for line in lines[2:5]]
-        self.assertEqual(rows, [["1.50", "6", "33", "33", "3", "1", "0", "c" * 16, "bulk-reader"],
-                                ["0.90", "1", "540", "1,200", "0", "0", "0", "b" * 16, "python-requests/2.32"],
-                                ["0.50", "2", "50", "40", "0", "0", "0", "a" * 16, "scouting-app/2.1"]])
-        self.assertEqual(lines[5:], ["3 clients in the last 72 h, all shown"])
+        # What the phase 2 figures can show (the phase 2 review, finding 10).
+        self.assertEqual(lines[1], "While the limits see only the proxies' copies (phase 2), each sent after its"
+                                   " client has its answer, in_flight and the waits understate a client's own;"
+                                   " a_minute counts every copy of the client.")
+        self.assertEqual(lines[2].split(), ["nearness", "in_flight", "a_minute", "requests", "would_wait",
+                                            "wait_ms_max", "refuse_queue", "refuse_budget", "client", "user_agent"])
+        rows = [line.split() for line in lines[3:6]]
+        self.assertEqual(rows, [["1.50", "6", "33", "33", "3", "31,000", "1", "0", "c" * 16, "bulk-reader"],
+                                ["0.90", "1", "540", "1,200", "0", "0", "0", "0", "b" * 16, "python-requests/2.32"],
+                                ["0.50", "2", "50", "40", "0", "0", "0", "0", "a" * 16, "scouting-app/2.1"]])
+        self.assertEqual(lines[6:], ["3 clients in the last 72 h, all shown"])
         q = self.fake.stats_queries
         self.assertTrue(all(x["query"] == ["event:client-limits"] and x["statsPeriod"] == ["4320m"] for x in q))
         self.assertEqual({x["sort"][0] for x in q},
@@ -1178,11 +1183,12 @@ class LogTests(Base):
         code, out = self.run_logs("idle-probes")
         self.assertEqual((code, out), (0, "idle-probes: no idle-probe lines in the last 3 days\n"))
 
-    def copy_summary(self, address, copies, equal, ties, differ, changed=0, failed=0):
+    def copy_summary(self, address, copies, equal, ties, differ, changed=0, failed=0, unordered=0, uncompared=0):
         """A copy-summary line (interfaces 8.5)."""
         self.fake.add_log_line(f"Copy comparison: {address}", severity="info", event="copy-summary",
                                address=address, copies=copies, equal=equal, equal_under_ties=ties,
-                               differ=differ, server_changed=changed, copy_failed=failed, part="api-worker")
+                               differ=differ, server_changed=changed, copy_failed=failed,
+                               order_undefined=unordered, not_compared=uncompared, part="api-worker")
 
     def copy_difference(self, family, path, pointer, server_value, worker_value, timestamp="2026-12-15T19:41:07+00:00",
                         server_status=200, worker_status=200):
@@ -1195,7 +1201,7 @@ class LogTests(Base):
 
     def test_copy_differences_groups_lines_by_route_family_and_pointer(self):
         self.copy_summary("api-statbotics.popcornpenguins.com", 900, 880, 10, 8, changed=2)
-        self.copy_summary("api-statbotics.popcornpenguins.com", 100, 98, 0, 2)
+        self.copy_summary("api-statbotics.popcornpenguins.com", 100, 95, 0, 2, unordered=2, uncompared=1)
         self.copy_summary("api-statbotics.iterativerefinement.com", 50, 50, 0, 0, failed=1)
         # Three differences at the epa of some row of /v3/team_years, one at a team's name.
         self.copy_difference("team_year", "/v3/team_years?year=2026", "/3/epa", "30.25", "30.5",
@@ -1211,10 +1217,13 @@ class LogTests(Base):
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
         self.assertEqual(lines[0], "Copies compared, last 24 h (copy-summary lines):")
-        rows = {r[0]: r[1:] for r in (line.split() for line in lines[1:5]) if r and r[0].startswith("api-")}
-        # copies, equal, equal under ties, differ, server changed, failed
-        self.assertEqual(rows["api-statbotics.popcornpenguins.com"], ["1,000", "978", "10", "10", "2", "0"])
-        self.assertEqual(rows["api-statbotics.iterativerefinement.com"], ["50", "50", "0", "0", "0", "1"])
+        # The summaries' totals are a lower bound (the phase 2 review, finding 14).
+        self.assertEqual(lines[1], "(an isolate writes its last interval's counts only when a later copy reaches it,"
+                                   " so these totals are a lower bound; every difference has its own line below)")
+        rows = {r[0]: r[1:] for r in (line.split() for line in lines[2:7]) if r and r[0].startswith("api-")}
+        # copies, equal, equal under ties, differ, server changed, failed, order undefined, not compared
+        self.assertEqual(rows["api-statbotics.popcornpenguins.com"], ["1,000", "975", "10", "10", "2", "0", "2", "1"])
+        self.assertEqual(rows["api-statbotics.iterativerefinement.com"], ["50", "50", "0", "0", "0", "1", "0", "0"])
         at = lines.index("Differences by route family and pointer, last 24 h (5 copy-difference lines):")
         self.assertEqual(lines[at + 1:], [
             "  3  team_year  /*/epa",

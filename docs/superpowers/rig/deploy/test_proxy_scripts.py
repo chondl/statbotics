@@ -9,11 +9,13 @@ import re
 import unittest
 from pathlib import Path
 
+import compatibility_date
 from test_retirement import API_HOST, CF_ENV, DEPLOY_SH, LEGACY_ACCOUNT, LEGACY_TOKEN, PP_ACCOUNT, PP_TOKEN, \
     FakeCommands, cloudflare
 
 HERE = Path(__file__).resolve().parent
 PROXY = HERE / "proxy"
+WRANGLER_TOML = HERE.parents[3] / "api-worker" / "wrangler.toml"
 TEST_ADDRESS = "api-test-statbotics.popcornpenguins.com"
 
 # The placeholders api-worker/test/q1/proxy.test.ts fills, and their values in a deploy.
@@ -43,6 +45,30 @@ class ProxyScriptsTest(FakeCommands):
     def setUp(self):
         super().setUp()
         self.write_state({"cloudflare": cloudflare(), "services": {"statbotics-api": API_HOST}})
+
+    def test_every_proxy_upload_names_the_compatibility_date_the_tests_run_at_and_keeps_the_secrets(self):
+        # The phase 2 review, finding 1: an upload with no date runs at the oldest one, under
+        # which the copying path fails; the tests run the scripts at wrangler.toml's date.
+        date = compatibility_date.compatibility_date(str(WRANGLER_TOML))
+        self.assertRegex(date, r"^\d{4}-\d{2}-\d{2}$")
+        for step in ("proxy", "proxy-legacy", "dns-pp", "dns-legacy"):
+            self.log.write_text("")
+            res = self.deploy(step, COPY_REQUESTS="1")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            uploads = [c for c in self.puts() if c["path"].endswith("/workers/scripts/statbotics-proxy")]
+            self.assertEqual(len(uploads), 1, step)
+            form = uploads[0]["form"]
+            self.assertEqual(set(form), {"metadata", "script"}, step)
+            self.assertEqual(form["metadata"]["type"], "application/json")
+            self.assertEqual(form["script"]["type"], "application/javascript")
+            self.assertEqual(json.loads(form["metadata"]["text"]),
+                             {"body_part": "script", "compatibility_date": date, "keep_bindings": ["secret_text"]}, step)
+
+    def test_the_legacy_proxy_s_upload_sets_its_log_export_with_the_legacy_account_s_variables(self):
+        res = self.deploy("proxy-legacy", COPY_REQUESTS="0")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        exports = [c["args"] for c in self.calls("proxy_logs")]
+        self.assertEqual(exports, [["--account", "legacy"]])
 
     def test_each_script_s_placeholders_are_the_ones_deploy_sh_fills(self):
         for name, values in (("primary.js", PRIMARY), ("legacy.js", LEGACY)):

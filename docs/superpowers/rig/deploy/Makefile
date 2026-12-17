@@ -202,9 +202,14 @@ ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
 # with every retained build's files and the new build's; files-check asks the new build's
 # files at the site until they are served; only then does step two upload the new pages.
 STEP_ONE_DIR = $(FRONTEND_DIR)/out-step-one
+# The one compatibility date every Worker the rig uploads runs at: the release's
+# api-worker/wrangler.toml's, the date the API Worker's and the proxies' tests run at
+# (compatibility_date.py; deploy.sh names it in each proxy's upload). The ship refuses to
+# start without it.
+WORKER_COMPATIBILITY_DATE = $(shell python3 $(RIG_DIR)/compatibility_date.py $(DEPLOY_DIR)/api-worker/wrangler.toml)
 SITE_DEPLOY = cd $(FRONTEND_DIR) && CLOUDFLARE_API_TOKEN="$$POPCORNPENGUINS_CLOUDFLARE_API_TOKEN" \
   CLOUDFLARE_ACCOUNT_ID="$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" \
-  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) --assets
+  $(WRANGLER) deploy --name $(SITE_WORKER) --domain $(PREVIEW_DOMAIN) --compatibility-date $(WORKER_COMPATIBILITY_DATE) --assets
 UPLOAD_FILES_CMD = $(SITE_STATIC) stage $(ARCHIVE_ARGS) $(FRONTEND_DIR)/out \
   && $(SITE_STATIC) step-one --archive $(SITE_ARCHIVE) --site https://$(SITE_DOMAIN) $(FRONTEND_DIR)/out $(STEP_ONE_DIR) \
   && $(SITE_DEPLOY) $(STEP_ONE_DIR)
@@ -236,7 +241,8 @@ API_WORKER_DEPS_CMD = yarn --cwd $(API_WORKER_DIR) install --frozen-lockfile --n
 # a copy's answer differs from the server's.
 DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --region $(REGION) \
   --format="value(status.url)") && { test -n "$$origin" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; \
-  exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --var RELEASE_COMMIT:$(RELEASE) \
+  exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
+  --var RELEASE_COMMIT:$(RELEASE) \
   --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var PUBLISH_PROBE:$(PUBLISH_PROBE) --var IDLE_PROBE:$(IDLE_PROBE) \
   --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin
 # Both accounts' proxy Workers (phase 2, DEPLOY.md §6), by the deploy checkout's deploy.sh so
@@ -299,6 +305,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }; \
 	test -n "$$CLOUDFLARE_API_TOKEN" || { echo "ERROR: CLOUDFLARE_API_TOKEN is not set (the legacy account's, for its proxy's upload)"; exit 1; }; \
 	test -n "$$CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: CLOUDFLARE_ACCOUNT_ID is not set (the legacy account's, for its proxy's upload)"; exit 1; }; \
+	test -n "$(WORKER_COMPATIBILITY_DATE)" || { echo "ERROR: no compatibility_date read from $(DEPLOY_DIR)/api-worker/wrangler.toml"; exit 1; }; \
 	case "$(COPY_REQUESTS)" in 0|1) ;; *) echo "ERROR: COPY_REQUESTS must be 0 or 1 in ship.env, not '$(COPY_REQUESTS)'"; exit 1;; esac; \
 	case "$(LIMITS_ACT)" in 0|1) ;; *) echo "ERROR: LIMITS_ACT must be 0 or 1 in ship.env, not '$(LIMITS_ACT)'"; exit 1;; esac; \
 	set -- $$(python3 -c 'import time; t = int(time.time()); g = time.gmtime(t); print(t, time.strftime("%Y-%m-%dT%H:%M:%SZ", g), time.strftime("%Y%m%dT%H%M%SZ", g))'); \
@@ -950,7 +957,9 @@ TEST_DEPLOY   = python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/smoke -p "test_*.py" \
   && python3 -m unittest discover -s $(MAIN_DIR)/docs/superpowers/rig/verify -p "test_*.py"
 TEST_PAGES    = cd $(MAIN_DIR)/frontend && yarn -s test:pages
-TEST_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive && yarn -s vitest run
+# The API Worker's suite, then the proxies read over HTTP in the local runtime (test-http/).
+TEST_API_WORKER = cd $(MAIN_DIR)/api-worker && yarn -s install --frozen-lockfile --non-interactive && yarn -s vitest run \
+  && node --test --test-reporter=dot test-http/*.test.mjs
 # $(call timed,name,command): run the command in a subshell, print its time, keep its status.
 timed = _s=$$(date +%s); ( $(2) ); _rc=$$?; echo "$(1): $$(( $$(date +%s) - _s )) s$$( [ $$_rc = 0 ] || echo ' (FAILED)' )"; [ $$_rc = 0 ]
 

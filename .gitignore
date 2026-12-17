@@ -6,3 +6,5 @@ core.[0-9]*
 /backend/core
 __pycache__/
 *.pyc
+# The local Workers runtime's state (wrangler, Miniflare), wherever it is run.
+.wrangler/

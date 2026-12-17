@@ -94,6 +94,23 @@ run: the machine stayed at a load of 13 to 18 on 8 CPUs from other work's CPU-bo
 processes from 13:15 to 13:34 PT, so the question of its 1 to 4 failures on a loaded
 machine is still open for a quiet one.
 
+### Phase 2 review's findings fixed
+
+Thu 2026-12-17: [the phase 2 review](2026-12-17-server-on-cloudflare-phase-2-review.md)
+(0 High, 3 High-2, 9 Medium, 4 Low), every finding fixed, its "Disposition" table naming
+each fix and test. Suites after, on a quiet machine: `make test-backend` `1673 passed` in
+66 s; `make test-deploy` `Ran 416 tests … OK` (+5, +3) in 28 s; `make test-frontend` 514
+node tests pass, `tsc` and lint clean, 6 s; `make test-api-worker` `184 passed (184)` and
+the proxies over HTTP (`test-http/`, 2 tests) in 16 s; `tsc --noEmit` in `api-worker` exit
+0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python
+kept 28 (the sweep's budgeted read, `_answers_within_budget`), baseline 14, unfixed 0;
+TypeScript kept 42, baseline 5, unfixed 3; `"round"` 2. Found: the legacy account's plan is
+not readable with its token (`GET /accounts/{account}/subscriptions` refused 403); the
+queue objects' cost estimated at about $0.30 to $0.60 a month (the plan's "Differences from
+the approved design", item 6). The next ship needs the legacy token to hold Workers
+Observability write (its proxy's log export) and changes both proxies' compatibility date
+(DEPLOY.md §1, `upload-proxies`).
+
 ## Phases 3 to 6
 
 Units are listed here when each phase is detailed in the plan.

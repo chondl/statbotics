@@ -18,8 +18,10 @@ each upload.
 It prints `found`, `created` or `changed` per item and `proxy-logs: ok`, or exits 1 naming
 what Cloudflare refused. Run it again after a refusal: it only changes what still differs.
 Needs `POPCORNPENGUINS_CLOUDFLARE_API_TOKEN` (with Workers Observability and Workers Scripts
-write) and `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` in the environment; the token is never
-printed. Standard library only.
+write) and `POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID` in the environment, or with `--account
+legacy` the legacy account's `CLOUDFLARE_API_TOKEN` (the same permissions) and
+`CLOUDFLARE_ACCOUNT_ID`, for that account's proxy; the token is never printed. Standard
+library only.
 """
 import argparse
 import json
@@ -34,7 +36,13 @@ API = "https://api.cloudflare.com/client/v4/accounts/{account}/workers/"
 SCRIPT = "statbotics-proxy"
 DESTINATION = "statbotics-sentry-logs"
 TIMEOUT_S = 30
-ENV = ("POPCORNPENGUINS_CLOUDFLARE_API_TOKEN", "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID")
+# Each account's variables: the primary account's (the default) and the legacy account's,
+# whose proxy exports its exceptions to the same Sentry project (phase 2: its failing copies).
+ACCOUNTS = {
+    "primary": ("POPCORNPENGUINS_CLOUDFLARE_API_TOKEN", "POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"),
+    "legacy": ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"),
+}
+ENV = ACCOUNTS["primary"]
 
 
 class Refused(Exception):
@@ -141,17 +149,20 @@ def export(cf: Cloudflare, dsn: str, say) -> None:
 def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
+    ap.add_argument("--account", choices=sorted(ACCOUNTS), default="primary",
+                    help="whose proxy: the primary account's (default) or the legacy account's")
     args = ap.parse_args(argv)
-    missing = [n for n in ENV if n not in environ or not environ[n]]
+    token_var, account_var = ACCOUNTS[args.account]
+    missing = [n for n in (token_var, account_var) if n not in environ or not environ[n]]
     if missing:
         sys.exit(f"proxy-logs: missing environment variable {', '.join(missing)}")
-    token = environ["POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"]
+    token = environ[token_var]
     dsn = read_dsn(args.settings)
 
     def say(line: str) -> None:
         out.write(line.replace(token, "[removed]") + "\n")
 
-    cf = Cloudflare(token, environ["POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID"], opener)
+    cf = Cloudflare(token, environ[account_var], opener)
     try:
         export(cf, dsn, say)
     except Refused as e:

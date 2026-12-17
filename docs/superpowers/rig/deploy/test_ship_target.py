@@ -84,6 +84,10 @@ class MakeCase(unittest.TestCase):
             fakes.fake_bin(self.bin, name)
         self.checkout = os.path.join(self.tmp, "checkout")
         os.makedirs(os.path.join(self.checkout, "frontend", "out"))
+        # The release's API Worker settings: the compatibility date every upload names.
+        os.makedirs(os.path.join(self.checkout, "api-worker"))
+        shutil.copy(os.path.join(HERE, "..", "..", "..", "..", "api-worker", "wrangler.toml"),
+                    os.path.join(self.checkout, "api-worker", "wrangler.toml"))
         self.logs = os.path.join(self.tmp, "ship-logs")
         self.log = os.path.join(self.tmp, "calls.jsonl")
         self.answers = [
@@ -475,6 +479,18 @@ class Ship(MakeCase):
                            env={k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")})
         self.assertIn("COPY_REQUESTS=1", p.stdout.split())
 
+    def test_every_wrangler_upload_names_the_one_compatibility_date(self):
+        # The API Worker, both steps of the site: each `wrangler deploy` names the date of
+        # api-worker/wrangler.toml, the one the tests run at (proxies: test_proxy_scripts.py).
+        import compatibility_date
+        date = compatibility_date.compatibility_date(os.path.join(self.checkout, "api-worker", "wrangler.toml"))
+        for var in ("DEPLOY_API_WORKER_CMD", "SITE_DEPLOY"):
+            p = subprocess.run(["make", "-s", "-C", HERE, "--eval", f"print-it: ; @echo '$({var})'",
+                                "print-it", f"DEPLOY_DIR={self.checkout}"], capture_output=True, text=True,
+                               env={k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")})
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(f"--compatibility-date {date}", p.stdout, var)
+
     def test_a_missing_legacy_token_fails_the_ship_before_anything_is_built_naming_it(self):
         for name in ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID"):
             open(self.log, "w").close()
@@ -848,7 +864,7 @@ class RowStoreTargets(MakeCase):
 
     def test_compare_live_compares_the_server_s_own_address_with_the_test_address(self):
         fakes.fake_bin(self.bin, "node")
-        os.makedirs(os.path.join(self.checkout, "api-worker"))
+        os.makedirs(os.path.join(self.checkout, "api-worker"), exist_ok=True)
         fixture = os.path.join(REPO, "backend", "tests", "data", "api_fixture")
         for extra, headers in (((), False), (("HEADERS=1", "REQUESTS=/tmp/one.txt"), True)):
             rc, out, err = self.make("compare-live", *extra)
@@ -1051,11 +1067,12 @@ class UploadProxies(FakeCommands):
             self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
             self.assertIn("OK: upload-proxies", res.stdout)
             events = self.events()
-            self.assertEqual([(e["cmd"], e.get("method"), e.get("path"), e.get("token")) for e in events], [
-                ("curl", "PUT", f"/accounts/{LEGACY_ACCOUNT}/workers/scripts/statbotics-proxy", LEGACY_TOKEN),
-                ("curl", "PUT", f"/accounts/{PP_ACCOUNT}/workers/scripts/statbotics-proxy", PP_TOKEN),
-                ("proxy_logs", None, None, None)])
-            legacy, primary = events[0]["data"], events[1]["data"]
+            self.assertEqual([(e["cmd"], e.get("method"), e.get("path"), e.get("token"), e.get("args")) for e in events], [
+                ("curl", "PUT", f"/accounts/{LEGACY_ACCOUNT}/workers/scripts/statbotics-proxy", LEGACY_TOKEN, None),
+                ("proxy_logs", None, None, None, ["--account", "legacy"]),
+                ("curl", "PUT", f"/accounts/{PP_ACCOUNT}/workers/scripts/statbotics-proxy", PP_TOKEN, None),
+                ("proxy_logs", None, None, None, [])])
+            legacy, primary = events[0]["data"], events[2]["data"]
             self.assertIn("api-statbotics.iterativerefinement.com", legacy)
             self.assertIn(API_HOST, legacy)
             self.assertIn("statbotics.iterativerefinement.com", legacy)

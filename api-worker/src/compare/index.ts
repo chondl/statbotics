@@ -274,6 +274,11 @@ function isObject(v: unknown): v is Record<string, Json> {
 }
 
 // A body that is not JSON is undefined: the caller reports it as a difference at the root.
+// A body's JSON, or undefined when it is not JSON.
+export function parseJson(body: string): Json | undefined {
+  return parse(body);
+}
+
 function parse(body: string): Json | undefined {
   try {
     return JSON.parse(body) as Json;

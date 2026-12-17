@@ -68,7 +68,7 @@ describe("the limits, logging without acting", () => {
   it("with LIMITS_ACT 0 a request enters its client's queue and leaves it once answered", async () => {
     const r = await get("/v3/", { headers: { ...CLIENT, "user-agent": "enters-and-leaves/1.0" } });
     expect([r.status, r.body]).toEqual([200, ROOT]);
-    const id = await clientId(CLIENT["cf-connecting-ip"], "enters-and-leaves/1.0");
+    const id = await clientId(CLIENT["cf-connecting-ip"], "enters-and-leaves/1.0", env.ROW_STORE_TOKEN);
     const stub = env.CLIENT_QUEUE.get(env.CLIENT_QUEUE.idFromName(id));
     const kept = await runInDurableObject(stub, async (_instance, state) => state.storage.get<Record<string, unknown>>("interval"));
     expect(kept).toMatchObject({ client: id, requests: 1, maxInFlight: 1, wouldWait: 0, acting: false });

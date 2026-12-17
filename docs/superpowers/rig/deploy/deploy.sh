@@ -169,8 +169,8 @@ IMAGE_API="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/$API_SERVICE:latest"
 gc() { gcloud --project="$PROJECT_ID" "$@"; }
 
 # cf_call TOKEN METHOD PATH [BODY] — one call to Cloudflare's interface; prints
-# the answer's `result` as JSON. BODY is JSON text, or @FILE for a file's bytes
-# (a Worker script). A call that fails, or an answer that is not 2xx with
+# the answer's `result` as JSON. BODY is JSON text, @FILE for a file's bytes, or
+# form:METADATA_FILE:SCRIPT_FILE for a Worker script with its metadata. A call that fails, or an answer that is not 2xx with
 # "success": true, prints Cloudflare's errors and returns 1, which stops the
 # step (set -e).
 cf_call() {
@@ -179,6 +179,10 @@ cf_call() {
   local args=(-s -X "$method" -H "Authorization: Bearer $token" -o "$out" -w '%{http_code}')
   case "$body" in
     "") ;;
+    form:*:*)
+      # A Worker script with its metadata, as multipart: form:METADATA_FILE:SCRIPT_FILE.
+      local files="${body#form:}"
+      args+=(-F "metadata=@${files%%:*};type=application/json" -F "script=@${files#*:};type=application/javascript") ;;
     @*) args+=(-H "Content-Type: application/javascript" --data-binary "$body") ;;
     *) args+=(-H "Content-Type: application/json" --data "$body") ;;
   esac
@@ -541,16 +545,28 @@ put_proxy_script() {
   copy="$(require_copy_requests)"
   script="$(proxy_script "$PROXY_DIR/primary.js" "API_DOMAIN=$api_domain" "API_HOST=$api_host" \
     "COPY_REQUESTS=$copy" "TEST_ADDRESS=$TEST_ADDRESS")"
-  local worker; worker="$(mktemp).js"
-  printf '%s\n' "$script" > "$worker"
-  if ! cf_call "$token" PUT "/accounts/$account/workers/scripts/$WORKER_NAME" "@$worker" >/dev/null; then
-    rm -f "$worker"
-    return 1
-  fi
-  rm -f "$worker"
+  put_worker_script "$token" "$account" "$script" || return 1
   # An upload resets the Worker's observability setting to none (seen Wed
   # 12-16), which would stop its exceptions reaching Sentry: set it again.
   python3 "$PROXY_LOGS" || return 1
+}
+
+# put_worker_script TOKEN ACCOUNT SCRIPT — upload the account's `statbotics-proxy` with
+# SCRIPT's text, as multipart with its metadata: the compatibility date every Worker the rig
+# uploads runs at (compatibility_date.py: api-worker/wrangler.toml's, the date the proxies'
+# tests run at), and the Worker's secrets kept from its previous version (its COPY_TOKEN).
+put_worker_script() {
+  local token="$1" account="$2" script="$3" date worker meta
+  date="$(python3 "$REPO_DIR/docs/superpowers/rig/deploy/compatibility_date.py" "$REPO_DIR/api-worker/wrangler.toml")"
+  worker="$(mktemp).js"
+  meta="$(mktemp).json"
+  printf '%s\n' "$script" > "$worker"
+  printf '{"body_part":"script","compatibility_date":"%s","keep_bindings":["secret_text"]}\n' "$date" > "$meta"
+  if ! cf_call "$token" PUT "/accounts/$account/workers/scripts/$WORKER_NAME" "form:$meta:$worker" >/dev/null; then
+    rm -f "$worker" "$meta"
+    return 1
+  fi
+  rm -f "$worker" "$meta"
 }
 
 # The PRIMARY zone's edge config for the API: its proxied placeholder AAAA
@@ -658,7 +674,7 @@ step_dns_legacy() {
 # put_legacy_proxy_script TOKEN ACCOUNT API_HOST — upload the legacy account's
 # `statbotics-proxy` (proxy/legacy.js): the site's legacy address redirected, the
 # legacy API address proxied to the run.app origin and, with COPY_REQUESTS 1, copied
-# to the API Worker. (proxy_logs.py sets the primary account's proxy's log export only.)
+# to the API Worker; then its log export (proxy_logs.py --account legacy).
 put_legacy_proxy_script() {
   local token="$1" account="$2" api_host="$3" copy script
   copy="$(require_copy_requests)"
@@ -666,13 +682,10 @@ put_legacy_proxy_script() {
     "FRONTEND_DOMAIN=$FRONTEND_DOMAIN" "REDIRECT_STATUS=$REDIRECT_STATUS" \
     "LEGACY_API_DOMAIN=$LEGACY_API_DOMAIN" "API_HOST=$api_host" \
     "COPY_REQUESTS=$copy" "TEST_ADDRESS=$TEST_ADDRESS")"
-  local worker; worker="$(mktemp).js"
-  printf '%s\n' "$script" > "$worker"
-  if ! cf_call "$token" PUT "/accounts/$account/workers/scripts/$WORKER_NAME" "@$worker" >/dev/null; then
-    rm -f "$worker"
-    return 1
-  fi
-  rm -f "$worker"
+  put_worker_script "$token" "$account" "$script" || return 1
+  # Its log export set again with the legacy account's own variables, so a failing copy
+  # there reaches Sentry too.
+  python3 "$PROXY_LOGS" --account legacy || return 1
 }
 
 # One checked upload of the legacy account's proxy script alone (no record or route

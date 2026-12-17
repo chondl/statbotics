@@ -25,10 +25,17 @@
 import { percentDecode } from "../params";
 import { familyOf } from "../routes";
 import { rowStore } from "../row_store";
-import { equalUnderTies } from "../compare";
+import { equalUnderTies, orderUndefined, parseJson, rowKey } from "../compare";
+import { isListRoute, sortValuesOf } from "../sort_values";
 import type { Answer, Env } from "../types";
 
 export const COPY_LINES_PER_DAY = 1000;
+// The server asked again, bounded per isolate: at most this many fetches in flight, and this
+// many in one summary interval. A copy that differs past either is counted `not_compared`,
+// so the server is never sent a burst of its own requests again (the 33 bulk pages at once
+// of one client would otherwise be sent twice).
+export const COPY_REFETCHES_IN_FLIGHT = 4;
+export const COPY_REFETCHES_PER_INTERVAL = 100;
 // The interval of the summary lines: the API latency lines' (lines.API_SUMMARY_S).
 export const COPY_SUMMARY_S = 300;
 // A line's path and each value on it are cut to this many bytes (interfaces 8.5).
@@ -66,19 +73,29 @@ type Counts = {
   differ: number;
   server_changed: number;
   copy_failed: number;
+  // A page of a list whose order the server leaves to its plan that differs: not judged
+  // here (the live comparison reads both whole lists for it), and no difference line.
+  order_undefined: number;
+  // A copy that differs past the ceiling on asking the server again.
+  not_compared: number;
 };
 
-// The isolate's state: the open interval's counts per address, and the day's lines.
+// The isolate's state: the open interval's counts per address, the day's lines, and the
+// server's fetches again in flight and in the open interval.
 let interval: number | null = null;
 let counts = new Map<string, Counts>();
 let day = -1;
 let linesToday = 0;
+let refetchesInFlight = 0;
+let refetchesInInterval = 0;
 
 export function _resetForTests(): void {
   interval = null;
   counts = new Map();
   day = -1;
   linesToday = 0;
+  refetchesInFlight = 0;
+  refetchesInInterval = 0;
 }
 
 type Copy = { address: string; serverStatus: number; serverSha256: string };
@@ -115,6 +132,12 @@ function copyOf(request: Request): Copy {
 
 // An answer's content type as compared: an answer without the header is named so on both
 // sides alike, and so differs from any answer that has one.
+// A body that is a JSON list, or null (not JSON, or JSON of another shape).
+function jsonList(text: string): unknown[] | null {
+  const parsed = parseJson(text);
+  return Array.isArray(parsed) ? parsed : null;
+}
+
 function contentTypeOf(r: Response): string {
   const value = r.headers.get("content-type");
   return value === null ? "no content-type" : value;
@@ -140,11 +163,13 @@ function due(sink: CopySink, nowMs: number): void {
       sink.line(
         `Copy comparison: ${address}, ${c.copies} cop${c.copies === 1 ? "y" : "ies"} in ${COPY_SUMMARY_S / 60} min,` +
           ` ${c.equal} equal, ${c.equal_under_ties} equal under ties, ${c.differ} differ,` +
-          ` ${c.server_changed} server changed, ${c.copy_failed} failed`,
+          ` ${c.server_changed} server changed, ${c.copy_failed} failed, ${c.order_undefined} of an order` +
+          ` the server leaves open, ${c.not_compared} not compared`,
         { event: "copy-summary", address, interval_start: start, interval_s: COPY_SUMMARY_S, ...c },
       );
     }
     counts = new Map();
+    refetchesInInterval = 0;
   }
   interval = idx;
 }
@@ -152,7 +177,16 @@ function due(sink: CopySink, nowMs: number): void {
 function countsOf(address: string): Counts {
   let c = counts.get(address);
   if (c === undefined) {
-    c = { copies: 0, equal: 0, equal_under_ties: 0, differ: 0, server_changed: 0, copy_failed: 0 };
+    c = {
+      copies: 0,
+      equal: 0,
+      equal_under_ties: 0,
+      differ: 0,
+      server_changed: 0,
+      copy_failed: 0,
+      order_undefined: 0,
+      not_compared: 0,
+    };
     counts.set(address, c);
   }
   return c;
@@ -208,17 +242,38 @@ async function compare(
       return;
     }
     const url = new URL(requestUrl);
-    const again = await server.fetch(`${origin}${url.pathname}${url.search}`);
-    const serverAnswer: Answer = {
-      status: again.status,
-      contentType: contentTypeOf(again),
-      body: await again.text(),
-    };
+    if (refetchesInFlight >= COPY_REFETCHES_IN_FLIGHT || refetchesInInterval >= COPY_REFETCHES_PER_INTERVAL) {
+      c.not_compared += 1;
+      return;
+    }
+    refetchesInFlight += 1;
+    refetchesInInterval += 1;
+    let serverAnswer: Answer;
+    try {
+      const again = await server.fetch(`${origin}${url.pathname}${url.search}`);
+      serverAnswer = { status: again.status, contentType: contentTypeOf(again), body: await again.text() };
+    } finally {
+      refetchesInFlight -= 1;
+    }
     if (serverAnswer.status !== facts.serverStatus || (await sha256Hex(serverAnswer.body)) !== facts.serverSha256) {
       c.server_changed += 1;
       return;
     }
-    const verdict = equalUnderTies(url, serverAnswer, worker);
+    let verdict = equalUnderTies(url, serverAnswer, worker);
+    if (verdict.kind === "differ") {
+      const metric = url.searchParams.getAll("metric").at(-1);
+      const rows = [jsonList(serverAnswer.body), jsonList(worker.body)];
+      if (metric !== undefined && rows[0] !== null && rows[1] !== null && isListRoute(url.pathname)) {
+        // Judged as the live comparison judges: by the row store's sort values, which the
+        // answers do not all show.
+        const keys = [...new Set(rows.flat().map((r) => rowKey(url.pathname, r)).filter((k): k is string => k !== undefined))];
+        const values = await sortValuesOf(env, url.pathname, metric, keys);
+        verdict = equalUnderTies(url, serverAnswer, worker, (k) => values.get(k));
+      } else if (orderUndefined(url) && (url.searchParams.has("limit") || url.searchParams.has("offset"))) {
+        c.order_undefined += 1;
+        return;
+      }
+    }
     if (verdict.kind === "equal") c.equal += 1;
     else if (verdict.kind === "ties") c.equal_under_ties += 1;
     else {
