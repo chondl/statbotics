@@ -138,27 +138,34 @@ def update_record(
     without input digests."""
     settled = settled or {}
     if held is None:
+        if not acknowledged:
+            return
         rows = read_record(store, table, year)
-        inputs = None
-    else:
-        rows = dict(held.rows)
-        inputs = dict(held.inputs)
-    if not acknowledged and (inputs is None or all(inputs.get(k) == d for k, d in settled.items())):
+        _write(record_key(store, table, year), table, publish, taken(table, Held(rows, {}), acknowledged, {}).rows, None)
         return
+    if not acknowledged and all(held.inputs.get(k) == d for k, d in settled.items()):
+        return
+    after = taken(table, held, acknowledged, settled)
+    _write(record_key(store, table, year), table, publish, after.rows, after.inputs)
+
+
+def taken(table: str, held: Held, acknowledged: Dict[str, Optional[str]], settled: Dict[str, str]) -> Held:
+    """The record ``held`` with every acknowledged row taken in (None removes the key)
+    and the input digests of ``settled``; ``held`` is left as it was. The last-sent
+    record's rule, which the replay also keeps its in-memory record by."""
+    rows, inputs = dict(held.rows), dict(held.inputs)
     for k, h in acknowledged.items():
         # The row's hash changed: its digest goes with it, unless settled again below.
-        if inputs is not None:
-            inputs.pop(k, None)
+        inputs.pop(k, None)
         if h is None:
             rows.pop(k, None)
         else:
             rows[k] = h
-    if inputs is not None:
-        for k, d in settled.items():
-            if k not in rows:
-                raise ValueError(f"{table}: an input digest settled for {k}, which the record does not hold")
-            inputs[k] = d
-    _write(record_key(store, table, year), table, publish, rows, inputs)
+    for k, d in settled.items():
+        if k not in rows:
+            raise ValueError(f"{table}: an input digest settled for {k}, which the record does not hold")
+        inputs[k] = d
+    return Held(rows=rows, inputs=inputs)
 
 
 def replace_record(
