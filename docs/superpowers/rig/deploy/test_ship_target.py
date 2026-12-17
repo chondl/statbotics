@@ -766,7 +766,7 @@ class RowStoreTargets(MakeCase):
 
     def test_the_fill_and_replay_jobs_are_given_every_required_setting(self):
         for target, extra, job in (("row-store-fill", (), "statbotics-row-store-fill"),
-                                   ("replay-match-day", ("DAY=2026-03-07",), "statbotics-replay")):
+                                   ("replay-match-day", ("DAY=2026-03-07", "PUBLISHES=30"), "statbotics-replay")):
             rc, out, err = self.make(target, *extra)
             self.assertEqual(rc, 0, out + err)
             create = self.job_create(job)
@@ -795,13 +795,13 @@ class RowStoreTargets(MakeCase):
                          ["-m", "src.row_store.fill", "--store", "replay", "--year", "2019", "--check-only"])
 
     def test_replay_match_day_runs_the_replay_s_command_and_pauses_nothing(self):
-        rc, out, err = self.make("replay-match-day", "DAY=2026-03-07")
+        rc, out, err = self.make("replay-match-day", "DAY=2026-03-07", "PUBLISHES=30")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.job_args(self.job_create("statbotics-replay")),
                          ["-m", "src.row_store.replay", "--season", "2026", "--day", "2026-03-07",
-                          "--batch-rows", "500", "--pause-s", "0.05"])
+                          "--max-publishes", "30", "--batch-rows", "500", "--pause-s", "0.05"])
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["scheduler", "jobs"]])
-        rc, out, err = self.make("replay-match-day", "DAY=2026-03-07", "BATCH_ROWS=100", "PAUSE_S=0.2")
+        rc, out, err = self.make("replay-match-day", "DAY=2026-03-07", "PUBLISHES=30", "BATCH_ROWS=100", "PAUSE_S=0.2")
         self.assertEqual(rc, 0, out + err)
         creates = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]]
         self.assertEqual(self.job_args(creates[-1])[-4:], ["--batch-rows", "100", "--pause-s", "0.2"])
@@ -810,11 +810,12 @@ class RowStoreTargets(MakeCase):
         creates = [c["args"] for c in self.calls("gcloud") if c["args"][:3] == ["run", "jobs", "create"]]
         self.assertEqual(self.job_args(creates[-1]), ["-m", "src.row_store.replay", "--season", "2026", "--list-days"])
 
-    def test_replay_match_day_refuses_a_list_without_a_season_and_a_missing_day(self):
-        for extra in (("DAY=list",), ()):
+    def test_replay_match_day_refuses_a_list_without_a_season_a_missing_day_and_a_day_without_its_bound(self):
+        for extra in (("DAY=list",), (), ("DAY=2026-03-07",), ("DAY=2026-03-07", "PUBLISHES=0"),
+                      ("DAY=2026-03-07", "PUBLISHES=all")):
             rc, out, err = self.make("replay-match-day", *extra)
             self.assertNotEqual(rc, 0, extra)
-            self.assertRegex(out + err, "SEASON|DAY")
+            self.assertRegex(out + err, "SEASON|DAY|PUBLISHES")
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
 
     def test_row_store_timing_and_idle_probes_call_sentry_setup(self):

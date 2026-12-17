@@ -686,14 +686,47 @@ length, so no publish of the service meets the fill's, and on every exit, failur
 included, resumes them and deletes the window. It runs as the source
 `job-row-store-fill`.
 
-**Replaying a match day.** `make replay-match-day DAY=<YYYY-MM-DD>` runs the Cloud Run job
-`statbotics-replay` (the same image, settings and size, at most six hours), which replays
-that day of its season into the replay row store, one publish per minute of match time,
-after a publish 0 that brings the replay row store to the day's start; it prints one line
-a publish. `BATCH_ROWS=` and `PAUSE_S=` replace ship.env's batch and pause.
-`make replay-match-day DAY=list SEASON=<season>` prints the season's match days with their
-scored matches and week. It writes nothing but the replay row store and its source's
-failure record, so it pauses nothing. It runs as the source `job-replay`.
+**Replaying a slice of a match day.** `make replay-match-day DAY=<YYYY-MM-DD>
+PUBLISHES=<N>` runs the Cloud Run job `statbotics-replay` (the same image, settings and
+size, at most six hours), which replays the start of that day of its season into the
+replay row store: a publish 0 that brings the replay row store to the day's start, then
+one publish per minute of match time for the day's first `N` minutes. `PUBLISHES` is
+required, so no run replays a whole day by accident. Before it writes, the job prints
+`replay {day} projected publishes=… minutes={n}/{day's minutes} upserts=… deletes=…`,
+what the slice will send (worked out by rating and building each publish once more, so
+the job's computing doubles); then one line a publish. `BATCH_ROWS=` and `PAUSE_S=`
+replace ship.env's batch and pause. `make replay-match-day DAY=list SEASON=<season>`
+prints the season's match days with their scored matches and week. It writes nothing but
+the replay row store and its source's failure record, so it pauses nothing. It runs as
+the source `job-replay`. The first day of week 1 is refused, naming why: its start holds
+no scored week 1 match, from which the season's score average and spread are made, so the
+season cannot be rated as at that start.
+
+- **Why slices.** The replay's question is how reads behave while publishes write, which
+  a slice of a day answers. A whole day is long and dear: 2026-03-07, the busiest day of
+  week 1 (1,167 matches in 551 minutes), changes the whole season's 40,000 rows at every
+  publish (about 170,000 rows written), so it would take about 18 hours and write about
+  94 million rows, about $94 at $1 a million. 2026-03-21, the busiest day of weeks 2 to 8
+  (1,572 matches in 571 minutes), changes 2,300 to 4,500 rows a publish and would still
+  take about six hours, rating the season again at every publish being most of it.
+- **The replay overstates production's volume.** At the day's start the replay holds every
+  later match of the season, unplayed, and each one's prediction moves with its teams'
+  ratings. Production then held only the schedules TBA had posted, and the tables do not
+  say when a schedule was first posted, so the replay cannot leave out exactly the matches
+  production did not hold. Measured on the 2026 tables: of the 39,916 rows the first
+  publish of 2026-03-07 changes, 23,747 are such unplayed matches; on 2026-03-21, 335 of
+  4,472 and 497 of 2,289.
+- **What was measured** (Thu 2026-12-17, the cancelled run of 2026-03-07: 34 publishes
+  after publish 0, about 37,000 to 40,000 rows each, 65 to 92 s each): 2,854 probe lines;
+  the lookup's 50th percentile 256 ms, 90th 471 ms, 99th 838 ms, longest 3,575 ms; the
+  bulk page's 99th 1,030 ms; 80 probes failed (7 of the page, 73 of both), nearly all at
+  07:00 and 07:01 PT, during publish 0 before a probe year was committed. The verdict
+  read from the lookup's 99th percentile is "paced batches hold" (at or under 1,000 ms),
+  so two row stores taking turns are not built on this evidence. The 99th percentile is
+  close to the line, under a volume above production's own in week 1.
+- **Still to run:** a slice of 2026-03-21, after the ship that carries the bound and
+  before phase 3's preparatory ship removes the publish probe, which times its reads,
+  then `make row-store-timing STORE=replay`.
 
 **Reading the timings.** `make row-store-timing [HOURS=24] [STORE=main]` prints the
 publish probe's figures (the lookup's and the bulk page's percentiles during publishes,

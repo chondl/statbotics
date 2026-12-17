@@ -1055,15 +1055,29 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   with no budget, makes each last-sent record again (with each row's input digest) and prints
   `row-store-fill {year} {table} upserts=… deletes=… count=… equal=yes|no`.
 - **The replay** (`python -m src.row_store.replay --day YYYY-MM-DD --season 2026
-  [--batch-rows N] [--pause-s S]`, or `--season 2026 --list-days`; source `job-replay`,
+  --max-publishes N [--batch-rows N] [--pause-s S]`, or `--season 2026 --list-days`;
+  a slice of the day, publish 0 and at most `N` minutes, its projected upserts and
+  deletes printed before it writes (`Replay.project`); the first day of week 1 refused,
+  as its start has no week 1 score to rate from; source `job-replay`,
   the Cloud Run job of `make replay-match-day`, run limit 21,600 s) sends to the row store
   `replay` only, with no budget, to time publishes against reads. Publish 0 brings it to
   the season as at the day's start (every match of the day and after unplayed, the season
   rated again) against its own keys; each later publish plays the matches of one minute of
   the day and rates the season again as a cycle does, sending against an in-memory
-  record. It asks TBA nothing, so rankings and alliances stay as the tables hold them, and
-  writes nothing to Google's storage or the site bucket. One line per publish: `replay
-  {day} publish={i} matches={m} upserts=… deletes=… rows_written=… send_s=…`.
+  record kept with each row's input digest (`record.taken`, the last-sent record's rule).
+  Every publish is planned as the pipeline's (`send.plan_publish`), so a later publish
+  builds only the rows whose inputs moved; publish 0, from the row store's keys alone,
+  builds every row. It asks TBA nothing, so rankings and alliances stay as the tables hold
+  them, and writes nothing to Google's storage or the site bucket. One line per publish:
+  `replay {day} publish={i} matches={m} upserts=… deletes=… rows_written=… send_s=…`
+  (`send_s` includes building the rows the publish builds, as the pipeline's budget does).
+  **A day of week 1 changes every row of the season at every publish** (about 40,000 for
+  2026, about 170,000 `rows_written`): week 1's scored matches make the season's score
+  average (`avg.process_year`), from which every team's starting rating is made, and the
+  replay also holds every later match of the season as unplayed, each with predictions
+  that move with every rating. After week 1 a minute changes its own matches, the
+  unplayed matches of its teams, the year and its event, and team rows
+  (`test_row_store_replay.py`).
 - **Run figures**: `row_store_built` (rows built), `row_store_sampled` (rows the check's
   sample built), the gauges `row_store_owed` and `row_store_owed_age_s`, `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`,
   `row_store_batches`, `row_store_retries`, `row_store_checked`, `row_store_differs` and the

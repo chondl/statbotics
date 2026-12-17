@@ -535,7 +535,9 @@ fill-events-order: require-YEAR ## Write past seasons' Events order files from t
 # replay-match-day: the replay of one match day into the replay row store as a Cloud
 # Run job (src.row_store.replay), with the batch and pause of ship.env unless
 # BATCH_ROWS or PAUSE_S is given; DAY=list prints the season's match days (SEASON
-# required then). It writes only the replay row store, so nothing is paused.
+# required then). A day needs PUBLISHES=N, the publishes after publish 0: a run
+# replays a slice of the day, never a whole one by accident. It writes only the
+# replay row store, so nothing is paused.
 #
 # Both jobs are made afresh from :latest with every setting a job must hold
 # (JOB_ENV, JOB_SECRETS) and the release, as reprocess-year's.
@@ -545,7 +547,7 @@ FILL_STORE = $(or $(STORE),main)
 ROW_STORE_FILL_ARGS = ^@@@^-m@@@src.row_store.fill@@@--store@@@$(FILL_STORE)$(if $(YEAR),@@@--year@@@$(YEAR))$(if $(filter 1,$(CHECK_ONLY)),@@@--check-only)
 ROW_STORE_JOB_ENV = $(JOB_ENV)|RELEASE_COMMIT=$(RELEASE)|ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS)|ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
 REPLAY_SEASON = $(or $(SEASON),$(if $(filter list,$(DAY)),,$(firstword $(subst -, ,$(DAY)))))
-REPLAY_ARGS = ^@@@^-m@@@src.row_store.replay@@@--season@@@$(REPLAY_SEASON)$(if $(filter list,$(DAY)),@@@--list-days,@@@--day@@@$(DAY)@@@--batch-rows@@@$(or $(BATCH_ROWS),$(ROW_STORE_BATCH_ROWS))@@@--pause-s@@@$(or $(PAUSE_S),$(ROW_STORE_PAUSE_S)))
+REPLAY_ARGS = ^@@@^-m@@@src.row_store.replay@@@--season@@@$(REPLAY_SEASON)$(if $(filter list,$(DAY)),@@@--list-days,@@@--day@@@$(DAY)@@@--max-publishes@@@$(PUBLISHES)@@@--batch-rows@@@$(or $(BATCH_ROWS),$(ROW_STORE_BATCH_ROWS))@@@--pause-s@@@$(or $(PAUSE_S),$(ROW_STORE_PAUSE_S)))
 # make_row_store_job NAME ARGS TIMEOUT_S: the job made afresh and run, waiting for its end.
 make_row_store_job = if $(GC) run jobs describe $(1) --region $(REGION) >/dev/null 2>&1; then \
 	  $(GC) run jobs delete $(1) --region $(REGION) --quiet; \
@@ -566,9 +568,10 @@ row-store-fill: ## Bring the row store to the pipeline tables, season by season,
 	echo "Filling the row store $(FILL_STORE) as a Cloud Run job..."; \
 	$(call make_row_store_job,$(ROW_STORE_FILL_JOB),$(ROW_STORE_FILL_ARGS),3600)
 
-replay-match-day: ## Replay one match day into the replay row store, one publish a minute of match time. Usage: make replay-match-day DAY=2026-03-07 [BATCH_ROWS=…] [PAUSE_S=…] | DAY=list SEASON=2026
+replay-match-day: ## Replay a slice of one match day into the replay row store, one publish a minute of match time. Usage: make replay-match-day DAY=2026-03-21 PUBLISHES=30 [BATCH_ROWS=…] [PAUSE_S=…] | DAY=list SEASON=2026
 	@set -e; \
 	test -n "$(DAY)" || { echo "ERROR: set DAY=<YYYY-MM-DD>, or DAY=list SEASON=<season>" >&2; exit 1; }; \
+	if [ "$(DAY)" != list ]; then case "$(PUBLISHES)" in ''|*[!0-9]*|0*) echo "ERROR: set PUBLISHES=<N>, N >= 1: the publishes after publish 0 (a slice of the day, never a whole one by accident)" >&2; exit 1;; esac; fi; \
 	case "$(REPLAY_SEASON)" in [12][0-9][0-9][0-9]) ;; *) echo "ERROR: no season: give DAY=YYYY-MM-DD, or SEASON=<season> with DAY=list" >&2; exit 1;; esac; \
 	$(REQUIRE_JOB_SETTINGS); \
 	echo "Replaying $(DAY) of $(REPLAY_SEASON) as a Cloud Run job..."; \
