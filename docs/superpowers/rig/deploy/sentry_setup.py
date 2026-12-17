@@ -8,6 +8,8 @@
   sentry_setup.py logs-arrived --mark M --expect N  (inside make sentry-test)
   sentry_setup.py runs [--hours N]                  make runs
   sentry_setup.py api-latency [--hours N|--days N]  make api-latency [HOURS=N|DAYS=N]
+  sentry_setup.py row-store-timing [--hours N] [--store S]  make row-store-timing [HOURS=N] [STORE=S]
+  sentry_setup.py idle-probes [--days N]            make idle-probes [DAYS=N]
   sentry_setup.py open --failure-check-url URL      make sentry-open
   sentry_setup.py archive-tests                     (inside make sentry-test)
 
@@ -57,9 +59,18 @@ then the runs skipped as busy (the run lines design,
 docs/superpowers/specs/2026-12-15-pipeline-run-lines-design.md). `api-latency` prints the API
 latency lines of the last N hours: per route family and for the public API together, requests,
 median, 90th and 99th percentile, maximum and 5xx and 429 shares, read from the summary lines'
-summed buckets, then the same by state; the slowest requests; the stalls; the five-minute
-intervals with no summary line from any instance (the API latency lines design,
-docs/superpowers/specs/2026-12-15-api-latency-lines-design.md).
+summed buckets, then the same by state, each row once per part, the server's (`server`) and the
+API Worker's (`api-worker`) side by side; the slowest requests; the stalls; the five-minute
+intervals with no summary line from any server instance (the API latency lines design,
+docs/superpowers/specs/2026-12-15-api-latency-lines-design.md). The stalls and the gaps are read
+from the server's lines only, so the API Worker's lines never fill a gap of the server's.
+`row-store-timing` prints the API Worker's publish-probe lines (the server on Cloudflare,
+docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md, 7.6 and 8.2): each row
+store's lookup and page percentiles during publishes, the longest publish's summed writes, the
+lines with `probe_failed`, and a verdict per store from the lookups' 99th percentile, `paced
+batches hold` at 1 s or under and `two row stores taking turns` over; with no line it exits 1.
+`idle-probes` prints the idle-probe lines (7.7, 8.3), one per probe with the row store's idle
+time before it.
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -680,10 +691,10 @@ def _share(n: float, of: float) -> str:
     return f"{100 * n / of:.1f}%" if of else "-"
 
 
-def _latency_row(name: str, t: dict) -> str:
+def _latency_row(name: str, part: str, t: dict) -> str:
     counts = t["counts"]
     after = "-" if t["after"] is None else f"{t['after']:,}"
-    return (f"{name:<20} {t['n']:>9,} {_secs(_percentile(counts, 0.5, t['max'])):>9}"
+    return (f"{name:<20} {part:<10} {t['n']:>9,} {_secs(_percentile(counts, 0.5, t['max'])):>9}"
             f" {_secs(_percentile(counts, 0.9, t['max'])):>9} {_secs(_percentile(counts, 0.99, t['max'])):>9}"
             f" {_secs(t['max']):>9} {_share(t['c4xx'], t['n']):>6} {_share(t['c5xx'], t['n']):>6}"
             f" {_share(t['c429'], t['n']):>6} {after:>11}")
@@ -715,7 +726,15 @@ LATENCY_MEANING = (
     " a request read after a loop stall counts the whole stall (an upper bound).",
     "Left out: time before the request reached the process and requests never answered."
     " Cloud Run's request log remains the measure of what the client saw.",
+    "The API Worker's lines (part api-worker) time each request it answered inside the Worker,"
+    " cached answers included; it has no pipeline runs and no loop stalls (state none, after"
+    " stall -).",
 )
+# The server's own lines (part server): the stalls and the gaps are read from these alone,
+# so an interval the server did not answer stays a gap whatever the API Worker answered.
+SERVER_SUMMARY = "event:summary part:server"
+# The parts, in the order printed side by side (interfaces 8.1).
+PARTS = ("server", "api-worker")
 
 
 def _stalled(api: Sentry, mirror: Mirror, minutes: int, report: Report) -> int:
@@ -723,7 +742,7 @@ def _stalled(api: Sentry, mirror: Mirror, minutes: int, report: Report) -> int:
     line of an interval carries the instance's `stalled_s` and `stalls`)."""
     total_s, count, known = 0.0, 0, False
     for page in range(GAP_PAGES):
-        status, body = _log_rows(api, mirror, minutes, query="event:summary",
+        status, body = _log_rows(api, mirror, minutes, query=SERVER_SUMMARY,
                                  fields=["instance", "interval_start", f"max({_num('stalled_s')})",
                                          f"max({_num('stalls')})"],
                                  sort="interval_start", cursor=f"0:{page * PAGE}:0")
@@ -752,7 +771,7 @@ def _gaps(api: Sentry, mirror: Mirror, minutes: int, now: datetime, report: Repo
     seen: set[int] = set()
     interval_s = 0
     for page in range(GAP_PAGES):
-        status, body = _log_rows(api, mirror, minutes, query="event:summary",
+        status, body = _log_rows(api, mirror, minutes, query=SERVER_SUMMARY,
                                  fields=["interval_start", _num("interval_s"), "count()"],
                                  sort="interval_start", cursor=f"0:{page * PAGE}:0")
         if status != 200:
@@ -779,7 +798,7 @@ def _gaps(api: Sentry, mirror: Mirror, minutes: int, now: datetime, report: Repo
     if not runs:
         report.say("gaps: none")
         return 0
-    report.say("gaps (no summary line from any instance):")
+    report.say("gaps (no summary line from any server instance):")
     for r in runs:
         when = pacific(datetime.fromtimestamp(r[0], timezone.utc).isoformat())
         report.say(f"  {when}, {len(r)} interval{'' if len(r) == 1 else 's'} ({len(r) * interval_s // 60} min)")
@@ -790,11 +809,12 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
     """The API latency of the last `hours`, from Sentry's log lines: per route family and for
     the public API together, requests, median, 90th and 99th percentile, maximum, 4xx (client
     errors), 5xx (server errors) and 429 shares, from the summed buckets of the summary lines;
-    the same by state; the slowest requests; the stalls; the gaps."""
+    the same by state; each row once per part, the server's (`server`) and the API Worker's
+    (`api-worker`) side by side; the slowest requests of both; the server's stalls and gaps."""
     minutes = hours * 60
-    fields = ["family", "state", f"sum({_num('count')})", f"sum({_num('count_4xx')})", f"sum({_num('count_5xx')})",
-              f"sum({_num('count_429')})", f"max({_num('max_s')})", f"sum({_num('read_after_stall')})"] + [
-        f"sum({_num(b)})" for b in BUCKETS]
+    fields = ["family", "part", "state", f"sum({_num('count')})", f"sum({_num('count_4xx')})",
+              f"sum({_num('count_5xx')})", f"sum({_num('count_429')})", f"max({_num('max_s')})",
+              f"sum({_num('read_after_stall')})"] + [f"sum({_num(b)})" for b in BUCKETS]
     status, body = _log_rows(api, mirror, minutes, query="event:summary", fields=fields, sort="family")
     if status != 200:
         report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
@@ -802,38 +822,46 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
     if not body["data"]:
         report.say(f"sentry-api-latency: no summary lines in the last {hours} h")
         return 0
-    by_family: dict[str, dict] = {}
-    by_state: dict[tuple[str, str], dict] = {}
-    public = _total()
+    by_family: dict[tuple[str, str], dict] = {}
+    by_state: dict[tuple[str, str, str], dict] = {}
+    public: dict[str, dict] = {}
     for row in body["data"]:
-        _add(by_family.setdefault(row["family"], _total()), row)
-        _add(by_state.setdefault((row["family"], row["state"]), _total()), row)
+        part = row["part"] or "-"
+        _add(by_family.setdefault((row["family"], part), _total()), row)
+        _add(by_state.setdefault((row["family"], part, row["state"]), _total()), row)
         if row["family"] in PUBLIC:
-            _add(public, row)
-            _add(by_state.setdefault(("public API", row["state"]), _total()), row)
-    order = [f for f in FAMILIES if f in by_family] + sorted(f for f in by_family if f not in FAMILIES)
-    head = (f"{'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'4xx':>6} {'5xx':>6} {'429':>6}"
-            f" {'after stall':>11}")
+            _add(public.setdefault(part, _total()), row)
+            _add(by_state.setdefault(("public API", part, row["state"]), _total()), row)
+    families = {f for f, _ in by_family}
+    order = [f for f in FAMILIES if f in families] + sorted(f for f in families if f not in FAMILIES)
+    seen_parts = {p for _, p in by_family}
+    parts = [p for p in PARTS if p in seen_parts] + sorted(p for p in seen_parts if p not in PARTS)
+    head = (f"{'part':<10} {'requests':>9} {'median':>9} {'90%':>9} {'99%':>9} {'max':>9} {'4xx':>6} {'5xx':>6}"
+            f" {'429':>6} {'after stall':>11}")
     report.say(f"API latency, last {hours} h:")
     for line in LATENCY_MEANING:
         report.say(line)
     report.say(f"{'family':<20} {head}")
-    if public["n"]:
-        report.say(_latency_row("public API", public))
+    for p in parts:
+        if p in public:
+            report.say(_latency_row("public API", p, public[p]))
     for f in order:
-        report.say(_latency_row(f, by_family[f]))
+        for p in parts:
+            if (f, p) in by_family:
+                report.say(_latency_row(f, p, by_family[(f, p)]))
     report.say("by state (open: a pipeline run open on the instance when the request arrived):")
     report.say(f"{'family':<20} {head}")
     for f in ["public API"] + order:
         for state in ("open", "none"):
-            if (f, state) in by_state:
-                report.say(_latency_row(f"{f} {state}", by_state[(f, state)]))
+            for p in parts:
+                if (f, p, state) in by_state:
+                    report.say(_latency_row(f"{f} {state}", p, by_state[(f, p, state)]))
     if _stalled(api, mirror, minutes, report):
         return 1
 
     status, body = _log_rows(api, mirror, minutes, query="event:slow", per_page=SLOWEST,
                              sort=f"-{_num('duration_s')}",
-                             fields=["timestamp", _num("duration_s"), _num("status"), "path", "pipeline_open",
+                             fields=["timestamp", "part", _num("duration_s"), _num("status"), "path", "pipeline_open",
                                      _num("in_flight"), "first_request", _num("waited_s")])
     if status != 200:
         report.say(f"sentry-api-latency: Sentry answered {detail(status, body)}")
@@ -843,13 +871,15 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
     else:
         report.say(f"slowest requests (at most {SLOWEST}):")
         for r in body["data"]:
+            # The API Worker's slow lines carry no run, no count in flight and no stall.
             first = "  first request" if str(r["first_request"]).lower() == "true" else ""
             run = f"  while {r['pipeline_open']}" if r["pipeline_open"] else ""
+            in_flight = f"  {int(r[_num('in_flight')])} in flight" if r[_num("in_flight")] is not None else ""
             waited = float(r[_num("waited_s")]) if r[_num("waited_s")] is not None else 0.0
             took = _secs(float(r[_num("duration_s")]))
             took = f"up to {took} ({_secs(waited)} behind a stall)" if waited > 0 else took
-            report.say(f"  {pacific(r['timestamp'])}  {took:>8}"
-                       f"  {int(r[_num('status')])}  {r['path']}{run}  {int(r[_num('in_flight')])} in flight{first}")
+            report.say(f"  {pacific(r['timestamp'])}  {r['part'] or '-':<10}  {took:>8}"
+                       f"  {int(r[_num('status')])}  {r['path']}{run}{in_flight}{first}")
 
     stalls = {}
     for event in ("stall-start", "stall-end"):
@@ -876,6 +906,128 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
             run = start["pipeline_open"] or "no run"
             report.say(f"  {pacific(start['timestamp'])}  {length}  {run}  {frames}")
     return _gaps(api, mirror, minutes, now, report)
+
+
+# -- the row store's timing (interfaces 7.6, 7.7, 8.2, 8.3, 11) ---------------------------------
+# The verdict reads the lookups' 99th percentile against half their 2 s target (the design's
+# rule, "over 1 second, half the target"); the bulk page is printed beside it against its own
+# 5 s target.
+VERDICT_LOOKUP_MS = 1000
+PAGE_TARGET_MS = 5000
+PROBE_FAILED_SHOWN = 20
+QUANTILES = ("p50", "p90", "p99")
+# The period `idle-probes` reads by default (`make idle-probes [DAYS=3]`).
+IDLE_DAYS = 3
+
+
+def _ms(x) -> str:
+    return "-" if x is None else f"{int(round(float(x))):,} ms"
+
+
+def row_store_timing(api: Sentry, mirror: Mirror, report: Report, hours: int, store: str | None) -> int:
+    """The publish-probe lines of the last `hours`: each store's lookup and page percentiles
+    during publishes, the longest publish's summed writes, the lines with `probe_failed`, and
+    the verdict line of each store. Exits 1 with no line read: there is then no verdict."""
+    minutes = hours * 60
+    query = "event:publish-probe" + (f" store:{store}" if store else "")
+    timed = ["lookup_ms", "page_ms"]
+    fields = ["store", "count()"] + [f"{q}({_num(a)})" for a in timed for q in QUANTILES] + [
+        f"max({_num(a)})" for a in timed]
+    status, body = _log_rows(api, mirror, minutes, query=query, fields=fields, sort="store")
+    if status != 200:
+        report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
+        return 1
+    rows = body["data"]
+    if not rows:
+        of = f" of store {store}" if store else ""
+        report.say(f"row-store-timing: no publish-probe lines{of} in the last {hours} h, so no verdict")
+        return 1
+    report.say(f"Row store timing during publishes, last {hours} h (publish-probe lines; times from the"
+               " API Worker's call to the end of each answer):")
+    report.say(f"{'store':<8} {'lines':>6}  {'lookup p50':>10} {'p90':>9} {'p99':>9} {'max':>9}"
+               f"  {'page p50':>10} {'p90':>9} {'p99':>9} {'max':>9}")
+    for r in rows:
+        cells = [f"{_ms(r[f'{q}({_num(a)})']):>9}" for a in timed for q in QUANTILES + ("max",)]
+        report.say(f"{r['store']:<8} {int(r['count()']):>6}  {cells[0]:>10} {cells[1]} {cells[2]} {cells[3]}"
+                   f"  {cells[4]:>10} {cells[5]} {cells[6]} {cells[7]}")
+
+    write = f"sum({_num('write_ms')})"
+    for r in rows:
+        status, body = _log_rows(api, mirror, minutes, query=f"event:publish-probe store:{r['store']}",
+                                 fields=["store", "publish", write, "count()"], sort=f"-{write}", per_page=1)
+        if status != 200:
+            report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
+            return 1
+        for p in body["data"]:
+            batches = int(p["count()"])
+            report.say(f"longest publish: {p['store']} publish {p['publish']}, {_ms(p[write])} of writes in"
+                       f" {batches:,} batch{'' if batches == 1 else 'es'}")
+
+    status, body = _log_rows(api, mirror, minutes, query=query, fields=["store", "probe_failed", "count()"],
+                             sort="store")
+    if status != 200:
+        report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
+        return 1
+    failed = [f for f in body["data"] if f["probe_failed"] is not None]
+    report.say("probes failed: " + ("; ".join(f"{f['store']} {f['probe_failed']} {int(f['count()']):,}"
+                                              for f in failed) or "none"))
+    for f in failed:
+        status, body = _log_rows(api, mirror, minutes,
+                                 query=f"event:publish-probe store:{f['store']} probe_failed:{f['probe_failed']}",
+                                 fields=["timestamp", "store", "publish", "table", "probe_failed"],
+                                 per_page=PROBE_FAILED_SHOWN)
+        if status != 200:
+            report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
+            return 1
+        for line in body["data"]:
+            report.say(f"  {pacific(line['timestamp'])}  {line['store']}  publish {line['publish']}  {line['table']}"
+                       f"  {line['probe_failed']} failed")
+
+    for r in rows:
+        lookup, page = r[f"p99({_num('lookup_ms')})"], r[f"p99({_num('page_ms')})"]
+        beside = f"page p99 {_ms(page)} against its {PAGE_TARGET_MS:,} ms target"
+        if lookup is None:
+            report.say(f"verdict {r['store']}: none, no lookup was timed ({beside})")
+        elif float(lookup) <= VERDICT_LOOKUP_MS:
+            report.say(f"verdict {r['store']}: paced batches hold (lookup p99 {_ms(lookup)}, at or under"
+                       f" {VERDICT_LOOKUP_MS:,} ms; {beside})")
+        else:
+            report.say(f"verdict {r['store']}: two row stores taking turns (lookup p99 {_ms(lookup)}, over"
+                       f" {VERDICT_LOOKUP_MS:,} ms; {beside})")
+    return 0
+
+
+def _gap(idle_ms) -> str:
+    """The row store's idle time before a probe; none for its first request since it started."""
+    if idle_ms is None:
+        return "none: its first request since it started"
+    minutes = float(idle_ms) / 60000
+    return f"{int(round(minutes))} min" if minutes < 90 else f"{minutes / 60:.1f} h"
+
+
+def idle_probes(api: Sentry, mirror: Mirror, report: Report, days: int) -> int:
+    """The idle-probe lines of the last `days`, oldest first, one per probe with its gap."""
+    minutes = days * 24 * 60
+    rows: list = []
+    for page in range(GAP_PAGES):
+        status, body = _log_rows(api, mirror, minutes, query="event:idle-probe", sort="timestamp",
+                                 fields=["timestamp", _num("hour_utc"), _num("read_ms"), _num("query_ms"),
+                                         _num("instance_age_ms"), _num("idle_ms"), "first", "colo"],
+                                 cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"idle-probes: Sentry answered {detail(status, body)}")
+            return 1
+        rows += body["data"]
+        if len(body["data"]) < PAGE:
+            break
+    if not rows:
+        report.say(f"idle-probes: no idle-probe lines in the last {days} days")
+        return 0
+    report.say(f"Idle probes, last {days} days (the gap: the row store's time since the request before the probe):")
+    for r in rows:
+        report.say(f"  {pacific(r['timestamp'])}  {int(r[_num('hour_utc')]):02d} UTC  read {_ms(r[_num('read_ms')])}"
+                   f"  query {_ms(r[_num('query_ms')])}  gap {_gap(r[_num('idle_ms')])}  {r['colo']}")
+    return 0
 
 
 # -- the issue list (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md) --------
@@ -1014,11 +1166,15 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
          now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
-                                        "api-latency", "open", "archive-tests"))
+                                        "api-latency", "row-store-timing", "idle-probes", "open",
+                                        "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
     ap.add_argument("--hours", type=int, default=24)
-    ap.add_argument("--days", type=int, help="api-latency: a period of whole days, in place of --hours")
+    ap.add_argument("--days", type=int,
+                    help="api-latency: a period of whole days, in place of --hours; idle-probes: the period"
+                         f" (default {IDLE_DAYS})")
+    ap.add_argument("--store", help="row-store-timing: one store (main or replay) instead of each")
     ap.add_argument("--mark")
     ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
@@ -1055,6 +1211,10 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return runs(api, mirror, report, args.hours)
     if args.command == "api-latency":
         return api_latency(api, mirror, report, args.days * 24 if args.days else args.hours, now())
+    if args.command == "row-store-timing":
+        return row_store_timing(api, mirror, report, args.hours, args.store)
+    if args.command == "idle-probes":
+        return idle_probes(api, mirror, report, args.days if args.days else IDLE_DAYS)
     if args.command == "open":
         return open_issues(api, mirror, report, args.failure_check_url, now())
     if args.command == "archive-tests":
