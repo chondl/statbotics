@@ -10,9 +10,9 @@ const seasonal = (table: string, year: number, k: string, cols: Record<string, s
   row(table, k, `${String(year).padStart(4, "0")}\t${k}`, { year, ...cols }, body(k));
 
 export const YEARS: UpsertRow[] = [
-  row("year", "2025", "2025\t2025", { year: 2025, cols: JSON.stringify({ score_mean: 80.5, epa_max: 90 }) }, body("2025")),
-  row("year", "2026", "2026\t2026", { year: 2026, cols: JSON.stringify({ score_mean: 101.5, epa_max: null }) }, body("2026")),
-  row("year", "2019", "2019\t2019", { year: 2019, cols: JSON.stringify({ score_mean: 70, epa_max: 95 }) }, body("2019")),
+  row("year", "2025", "2025\t2025", { year: 2025, cols: JSON.stringify({ score_mean: 80.5, epa_99p: 90 }) }, body("2025")),
+  row("year", "2026", "2026\t2026", { year: 2026, cols: JSON.stringify({ score_mean: 101.5, epa_99p: null }) }, body("2026")),
+  row("year", "2019", "2019\t2019", { year: 2019, cols: JSON.stringify({ score_mean: 70, epa_99p: 95 }) }, body("2019")),
 ];
 
 export const TEAMS: UpsertRow[] = [
