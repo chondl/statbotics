@@ -24,13 +24,14 @@ SERVICE = (
     "SENTRY_DSN",
     "BACKEND_URL",
     "RELEASE_COMMIT",
-    # The row store (the server-on-Cloudflare interfaces, section 1).
+    # The row store (the server-on-Cloudflare interfaces, sections 1 and 16).
     "ROW_STORE_URL",
-    "ROW_STORE_SEND",
     "ROW_STORE_TOKEN",
 )
 JOB = tuple(n for n in SERVICE if n not in ("BACKEND_URL", "RELEASE_COMMIT"))
-ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "ROW_STORE_SEND")
+# BACKEND_URL joins the roll at phase 3's step 0 (interfaces 16.9): every roll sets it to
+# the server's own address.
+ROLL = ("RELEASE_COMMIT", "SENTRY_DSN", "R2_PRIVATE_BUCKET", "ROW_STORE_URL", "BACKEND_URL")
 # Set by the roll's --update-secrets from Google's secret store.
 ROLL_SECRETS = ("ROW_STORE_TOKEN",)
 ROW_STORE_TUNABLES = {
@@ -52,7 +53,6 @@ def _production(monkeypatch):
     for name in SERVICE:
         monkeypatch.setenv(name, f"value-of-{name}")
     monkeypatch.setenv("PROD", "True")
-    monkeypatch.setenv("ROW_STORE_SEND", "1")
 
 
 def _settings_cli(*args, env):
@@ -129,7 +129,7 @@ def test_each_required_setting_missing_in_production_raises_naming_it(
     monkeypatch, name
 ):
     _production(monkeypatch)
-    assert settings.required(name) == ("1" if name == "ROW_STORE_SEND" else f"value-of-{name}")
+    assert settings.required(name) == f"value-of-{name}"
     monkeypatch.delenv(name)
     with pytest.raises(settings.MissingSetting) as e:
         settings.required(name)
@@ -142,7 +142,6 @@ def test_each_required_setting_missing_in_production_raises_naming_it(
 def test_the_check_names_each_missing_setting():
     full = {n: f"value-of-{n}" for n in SERVICE}
     full["PROD"] = "True"
-    full["ROW_STORE_SEND"] = "1"
     assert _settings_cli("--check", "server", env=full).returncode == 0
     lacking = {k: v for k, v in full.items() if k not in ("GCS_BUCKET", "SENTRY_DSN")}
     lacking["R2_BUCKET"] = ""
@@ -200,7 +199,6 @@ def test_local_mode_gives_the_local_defaults(monkeypatch):
         "RELEASE_COMMIT": "0" * 40,
         "TBA_AUTH_KEY": "",
         "ROW_STORE_URL": "http://localhost:8787",
-        "ROW_STORE_SEND": "0",
         "ROW_STORE_TOKEN": "",
     }
     for name, default in settings.LOCAL_DEFAULTS.items():
@@ -230,34 +228,26 @@ def test_list_service_job_and_roll_print_exactly_the_interface_names():
 
 
 def test_the_row_store_s_settings_are_required_for_the_service_and_the_jobs():
-    for name in ("ROW_STORE_URL", "ROW_STORE_SEND", "ROW_STORE_TOKEN"):
+    for name in ("ROW_STORE_URL", "ROW_STORE_TOKEN"):
         assert name in settings.REQUIRED_SERVICE
         assert name in settings.REQUIRED_JOB
 
 
-@pytest.mark.parametrize("value,expected", [("1", True), ("0", False)])
-def test_a_switch_is_exactly_0_or_1(monkeypatch, value, expected):
-    monkeypatch.setenv("ROW_STORE_SEND", value)
-    assert settings.switch("ROW_STORE_SEND") is expected
+def test_row_store_send_is_gone_and_the_step_always_sends():
+    """Phase 3's step 0 removes the switch (interfaces 1 and 16.9)."""
+    assert "ROW_STORE_SEND" not in settings.REQUIRED_SERVICE + settings.SET_BY_ROLL
+    assert "ROW_STORE_SEND" not in settings.LOCAL_DEFAULTS
+    assert not hasattr(settings, "switch")
 
 
-@pytest.mark.parametrize("value", ["true", "yes", "2", " 1", "on"])
-def test_row_store_send_other_than_0_or_1_is_refused_naming_it(monkeypatch, value):
-    monkeypatch.setenv("ROW_STORE_SEND", value)
-    with pytest.raises(settings.BadSetting, match="^ROW_STORE_SEND$"):
-        settings.switch("ROW_STORE_SEND")
-    full = {n: f"value-of-{n}" for n in SERVICE}
-    full.update(PROD="True", ROW_STORE_SEND=value)
-    check = _settings_cli("--check", "server", env=full)
-    assert check.returncode == 1
-    assert check.stdout.splitlines() == ["bad setting: ROW_STORE_SEND (0 or 1)"]
-
-
-def test_the_check_accepts_row_store_send_0_and_1():
-    for value in ("0", "1"):
-        full = {n: f"value-of-{n}" for n in SERVICE}
-        full.update(PROD="True", ROW_STORE_SEND=value)
-        assert _settings_cli("--check", "server", env=full).returncode == 0
+def test_the_roll_sets_backend_url_the_server_s_own_address():
+    """BACKEND_URL is set by every roll (interfaces 16.9), so the live service need not hold
+    it before a roll and the pipeline's own calls follow the service's address."""
+    assert "BACKEND_URL" in settings.SET_BY_ROLL
+    listed = _settings_cli("--list", "roll", env={"PROD": "False"}).stdout.splitlines()
+    assert "BACKEND_URL" in listed
+    service = _settings_cli("--list", "service", env={"PROD": "False"}).stdout.splitlines()
+    assert "BACKEND_URL" not in service
 
 
 def _hist_epoch_comment() -> str:

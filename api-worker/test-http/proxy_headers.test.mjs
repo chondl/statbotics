@@ -20,8 +20,9 @@ const API_HOST = "statbotics-api-abc123-uc.a.run.app";
 const TEST_ADDRESS = "api-test-statbotics.popcornpenguins.com";
 const ADDRESSES = { primary: "api-statbotics.popcornpenguins.com", legacy: "api-statbotics.iterativerefinement.com" };
 
-function filled(name, copy) {
+function filled(name, copy, servedBy = "statbotics-proxy") {
   const values = {
+    SERVED_BY: servedBy,
     API_DOMAIN: ADDRESSES.primary,
     LEGACY_API_DOMAIN: ADDRESSES.legacy,
     LEGACY_FRONTEND_DOMAIN: "statbotics.iterativerefinement.com",
@@ -55,11 +56,11 @@ function server(request) {
 
 const PATHS = ["/v3/team/254", "/v3/matches?year=2026&limit=1000", "/v3/team/99999", "/v3/teams?limit=0", "/v3/old", "/v3/broken"];
 
-async function start(name, copy, copies) {
+async function start(name, copy, copies, servedBy = "statbotics-proxy") {
   const mf = new Miniflare(
     convertV4MiniflareOptions({
       cf: false,
-      script: filled(name, copy),
+      script: filled(name, copy, servedBy),
       modules: false,
       compatibilityDate: DATE,
       bindings: { COPY_TOKEN: "copy-token-for-tests" },
@@ -119,3 +120,29 @@ for (const name of ["primary", "legacy"]) {
     });
   });
 }
+
+// Phase 3: with the routing switch at the API Worker the legacy proxy forwards every request
+// to the primary API address (stood in for by the same server answers). What its client
+// reads over HTTP is what the primary address answered: status, every header, the same bytes.
+describe("proxy/legacy.js forwarding over HTTP", () => {
+  let primary;
+  let legacy;
+  before(async () => {
+    primary = await start("primary", "0", []);
+    legacy = await start("legacy", "0", [], "statbotics-api-worker");
+  });
+  after(async () => {
+    await primary.dispose();
+    await legacy.dispose();
+  });
+
+  it("every kind of answer reaches the legacy address's client as the primary address answered it", async () => {
+    for (const method of ["GET", "HEAD"]) {
+      for (const path of PATHS) {
+        const a = await read(primary, ADDRESSES.primary, path, method);
+        const b = await read(legacy, ADDRESSES.legacy, path, method);
+        assert.deepEqual(b, a, `${method} ${path}`);
+      }
+    }
+  });
+});

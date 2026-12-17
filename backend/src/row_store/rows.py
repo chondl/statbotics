@@ -12,9 +12,11 @@ value, ``json`` as ``json.dumps`` text, ``str`` as text. The ``year`` table stor
 A float that is not a number cannot be sent as JSON: it raises ``ValueError``.
 """
 
+import enum
 import hashlib
 import io
 import json
+import math
 import pickle
 import sys
 from dataclasses import dataclass
@@ -239,8 +241,29 @@ def _canonical(parts: Any) -> bytes:
     return out.getvalue()
 
 
+def _one_typing(value: Any) -> Any:
+    """A value in one typing whichever path read it: a run holds an int where the
+    pipeline tables (Parquet, read back through ``db_duckdb``) hold the column's float
+    (``0`` against ``0.0``), so a float of a whole value is its int; a mapping's items in
+    key order; a list or tuple as a tuple; an enum member (``MatchStatus.COMPLETED``, which a
+    JSON column reads back as ``"Completed"``) as its value. Equal values digest the same,
+    so a row a tick builds from the tables has the digest the cycle that wrote them gave
+    it."""
+    if isinstance(value, enum.Enum):
+        return _one_typing(value.value)
+    if isinstance(value, bool) or value is None or isinstance(value, (int, str, bytes)):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else value
+    if isinstance(value, dict):
+        return tuple((k, _one_typing(v)) for k, v in sorted(value.items(), key=lambda kv: str(kv[0])))
+    if isinstance(value, (list, tuple)):
+        return tuple(_one_typing(v) for v in value)
+    return value
+
+
 def _digest(*parts: Any) -> str:
-    return hashlib.blake2b(_canonical(parts), digest_size=8).hexdigest()
+    return hashlib.blake2b(_canonical(_one_typing(parts)), digest_size=8).hexdigest()
 
 
 def season_index(objs: objs_type, table: str) -> Dict[str, Model]:

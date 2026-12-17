@@ -49,6 +49,10 @@ function load(
     copy: "0" | "1";
     server: FetchStub;
     worker?: FetchStub;
+    // The routing switch (phase 3), "statbotics-proxy" unless given.
+    servedBy?: string;
+    // Stands in for the primary API address, which the legacy proxy forwards to.
+    primary?: FetchStub;
     token?: string | undefined;
     clock?: number[];
     // Stands in for the runtime's DigestStream (a hash made to fail).
@@ -64,6 +68,7 @@ function load(
     TEST_ADDRESS,
     REDIRECT_STATUS: "301",
     COPY_REQUESTS: opts.copy,
+    SERVED_BY: opts.servedBy ?? "statbotics-proxy",
   });
   const calls: Call[] = [];
   let handler: ((e: unknown) => void) | undefined;
@@ -77,6 +82,10 @@ function load(
     if (new URL(url).hostname === TEST_ADDRESS) {
       if (!opts.worker) throw new Error("no copy expected");
       return opts.worker(url, init);
+    }
+    if (new URL(url).hostname === API_DOMAIN) {
+      if (!opts.primary) throw new Error("no forward to the primary API address expected");
+      return opts.primary(url, init);
     }
     return opts.server(url, init);
   };
@@ -325,7 +334,8 @@ for (const name of ["primary", "legacy"] as const) {
       const { answer, background } = await proxy.ask(`${base}/v3/teams`, {
         headers: {
           ...CLIENT,
-          "x-statbotics-copy-token": "forged",
+          // The primary proxy copies no request carrying a copy token (shown below).
+          ...(name === "legacy" ? { "x-statbotics-copy-token": "forged" } : {}),
           "x-statbotics-client-ip": "198.51.100.1",
           "x-statbotics-client-ua": "forged-agent",
           "x-statbotics-address": "forged.example",
@@ -346,9 +356,11 @@ for (const name of ["primary", "legacy"] as const) {
       expect(h.get("x-statbotics-extra")).toBeNull();
       expect(h.get("authorization")).toBeNull();
       expect(h.get("cookie")).toBeNull();
-      // The server still gets the client's request as it came.
+      // The legacy proxy asks the server with the client's request as it came; the primary
+      // proxy drops every x-statbotics-* header first (phase 3) and keeps the others.
       const server = proxy.calls[0].init as Request;
-      expect(server.headers.get("x-statbotics-extra")).toBe("forged");
+      expect(server.headers.get("x-statbotics-extra")).toBe(name === "legacy" ? "forged" : null);
+      expect(server.headers.get("cookie")).toBe("a=b");
     });
 
     it("with COPY_REQUESTS 0 nothing is copied", async () => {
@@ -529,5 +541,161 @@ describe("proxy/primary.js", () => {
     const { answer } = await proxy.ask(`https://${LEGACY_FRONTEND_DOMAIN}/team/254`, { headers: CLIENT });
     expect(answer.status).toBe(404);
     expect(proxy.calls).toEqual([]);
+  });
+
+  it("drops every x-statbotics-* header before asking the server and copies no request that carries the copy token", async () => {
+    const proxy = load("primary", { copy: "1", server: serverAnswer(), worker: serverAnswer() });
+    const { answer, background } = await proxy.ask(`https://${API_DOMAIN}/v3/teams?limit=2`, {
+      headers: {
+        ...CLIENT,
+        "x-statbotics-copy-token": TOKEN,
+        "x-statbotics-client-ip": "198.51.100.1",
+        "x-statbotics-client-ua": "a-client/2",
+        "x-statbotics-address": LEGACY_API_DOMAIN,
+        "X-Statbotics-Other": "x",
+      },
+    });
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toBe(BODY);
+    expect(background).toEqual([]);
+    expect(proxy.calls.length).toBe(1);
+    const server = proxy.calls[0].init as Request;
+    expect([...server.headers.keys()].filter((k) => k.startsWith("x-statbotics-"))).toEqual([]);
+    expect(server.headers.get("user-agent")).toBe("statbotics-client/1.0");
+    expect(proxy.calls[0].url).toBe(`https://${API_HOST}/v3/teams?limit=2`);
+  });
+});
+
+// Phase 3: the routing switch and the forward (interfaces 16.4).
+describe("proxy/legacy.js, the routing switch", () => {
+  const LEGACY = `https://${LEGACY_API_DOMAIN}`;
+  const primaryAnswer: FetchStub = async () =>
+    new Response('{"from":"primary"}', { status: 200, headers: { "content-type": "application/json", "x-origin": "primary" } });
+
+  it("with statbotics-api-worker every request, any method, is sent to the primary API address with the copy token, the client's address and user agent and the legacy address, and nothing is copied", async () => {
+    for (const method of ["GET", "HEAD", "OPTIONS", "POST", "DELETE"]) {
+      const proxy = load("legacy", { copy: "1", servedBy: "statbotics-api-worker", server: serverAnswer(), worker: serverAnswer(), primary: primaryAnswer });
+      const init: RequestInit = {
+        method,
+        headers: {
+          ...CLIENT,
+          origin: "https://example.org",
+          "x-statbotics-copy-token": "forged",
+          "x-statbotics-client-ip": "198.51.100.1",
+          "x-statbotics-server-status": "200",
+        },
+      };
+      if (method === "POST") init.body = '{"a":1}';
+      const { answer, background } = await proxy.ask(`${LEGACY}/v3/team_years?team=254&x=%20y`, init);
+      expect(answer.status, method).toBe(200);
+      expect(answer.headers.get("x-origin")).toBe("primary");
+      expect(background).toEqual([]);
+      expect(proxy.calls.length).toBe(1);
+      const call = proxy.calls[0];
+      expect(call.url).toBe(`https://${API_DOMAIN}/v3/team_years?team=254&x=%20y`);
+      const init2 = call.init as RequestInit;
+      expect(init2.method).toBe(method);
+      expect(init2.redirect).toBe("manual");
+      const h = headersOf(call);
+      expect(h.get("x-statbotics-copy-token")).toBe(TOKEN);
+      expect(h.get("x-statbotics-client-ip")).toBe("203.0.113.7");
+      expect(h.get("x-statbotics-client-ua")).toBe("statbotics-client/1.0");
+      expect(h.get("x-statbotics-address")).toBe(LEGACY_API_DOMAIN);
+      // The client's own headers pass, its x-statbotics-* headers and host do not.
+      expect(h.get("origin")).toBe("https://example.org");
+      expect(h.get("user-agent")).toBe("statbotics-client/1.0");
+      expect(h.get("x-statbotics-server-status")).toBeNull();
+      expect(h.get("host")).toBeNull();
+      if (method === "POST") expect(await new Response(init2.body).text()).toBe('{"a":1}');
+    }
+  });
+
+  it("a forwarded answer is returned as it comes, a redirect included, and a client with no user agent is forwarded with an empty one", async () => {
+    const redirect = new Response(null, { status: 307, headers: { location: `https://${LEGACY_API_DOMAIN}/v3/years?limit=1` } });
+    const proxy = load("legacy", { copy: "0", servedBy: "statbotics-api-worker", server: serverAnswer(), primary: async () => redirect });
+    const { answer } = await proxy.ask(`${LEGACY}/v3/years/?limit=1`, { headers: { "cf-connecting-ip": "203.0.113.8" } });
+    expect(answer).toBe(redirect);
+    expect(headersOf(proxy.calls[0]).get("x-statbotics-client-ua")).toBe("");
+  });
+
+  it("with statbotics-proxy it answers from the server's own address and copies as in phase 2", async () => {
+    const proxy = load("legacy", { copy: "1", servedBy: "statbotics-proxy", server: serverAnswer(), worker: async () => new Response("[]") });
+    const { answer, background } = await proxy.ask(`${LEGACY}/v3/teams`, { headers: CLIENT });
+    expect(await answer.text()).toBe(BODY);
+    await background[0];
+    expect(proxy.calls.map((c) => new URL(c.url).hostname)).toEqual([API_HOST, TEST_ADDRESS]);
+  });
+
+  it("the legacy site's redirect is the same under both values", async () => {
+    for (const servedBy of ["statbotics-proxy", "statbotics-api-worker"]) {
+      const proxy = load("legacy", { copy: "1", servedBy, server: serverAnswer() });
+      const { answer } = await proxy.ask(`https://${LEGACY_FRONTEND_DOMAIN}/teams?x=1`, { headers: CLIENT });
+      expect(answer.status).toBe(301);
+      expect(answer.headers.get("location")).toBe(`https://${FRONTEND_DOMAIN}/teams?x=1`);
+      expect(proxy.calls).toEqual([]);
+    }
+  });
+
+  it("a legacy proxy holding no copy token, with the switch at the API Worker, answers 500 naming the missing secret and forwards nothing", async () => {
+    for (const token of [undefined, ""]) {
+      const proxy = load("legacy", { copy: "1", servedBy: "statbotics-api-worker", server: serverAnswer(), primary: primaryAnswer, token });
+      const { answer, background } = await proxy.ask(`${LEGACY}/v3/teams`, { headers: CLIENT });
+      expect(answer.status).toBe(500);
+      expect(await answer.json()).toEqual({ detail: "the legacy proxy holds no COPY_TOKEN" });
+      expect(background).toEqual([]);
+      expect(proxy.calls).toEqual([]);
+    }
+  });
+
+  it("a routing switch other than the two Workers' names does not load", () => {
+    expect(() => load("legacy", { copy: "0", servedBy: "statbotics-site", server: serverAnswer() })).toThrow(/SERVED_BY/);
+  });
+
+  it("under either value, a request carrying the forward-test headers with a valid token is forwarded to the target it names, and one with a wrong token is answered as any request", async () => {
+    const testAnswer: FetchStub = async () => new Response('{"from":"test"}', { status: 200 });
+    for (const servedBy of ["statbotics-proxy", "statbotics-api-worker"]) {
+      for (const [target, host] of [["primary", API_DOMAIN], ["test", TEST_ADDRESS]] as const) {
+        const proxy = load("legacy", { copy: "1", servedBy, server: serverAnswer(), worker: testAnswer, primary: primaryAnswer });
+        const { answer, background } = await proxy.ask(`${LEGACY}/v3/team/254`, {
+          method: "HEAD",
+          headers: { ...CLIENT, "x-statbotics-forward-test": TOKEN, "x-statbotics-forward-target": target },
+        });
+        expect(answer.status).toBe(200);
+        expect(background).toEqual([]);
+        expect(proxy.calls.map((c) => c.url)).toEqual([`https://${host}/v3/team/254`]);
+        const h = headersOf(proxy.calls[0]);
+        expect((proxy.calls[0].init as RequestInit).method).toBe("HEAD");
+        expect(h.get("x-statbotics-forward-test")).toBeNull();
+        expect(h.get("x-statbotics-forward-target")).toBeNull();
+        expect(h.get("x-statbotics-copy-token")).toBe(TOKEN);
+        expect(h.get("x-statbotics-address")).toBe(LEGACY_API_DOMAIN);
+        expect(h.get("x-statbotics-client-ua")).toBe("statbotics-client/1.0");
+      }
+      // A wrong token, a missing target and an unknown one: answered as any request.
+      for (const headers of <Record<string, string>[]>[
+        { "x-statbotics-forward-test": "wrong-token", "x-statbotics-forward-target": "test" },
+        { "x-statbotics-forward-test": TOKEN },
+        { "x-statbotics-forward-test": TOKEN, "x-statbotics-forward-target": "server" },
+      ]) {
+        const proxy = load("legacy", { copy: "0", servedBy, server: serverAnswer(), worker: testAnswer, primary: primaryAnswer });
+        const { answer } = await proxy.ask(`${LEGACY}/v3/team/254`, { headers: { ...CLIENT, ...headers } });
+        expect(answer.status).toBe(200);
+        const host = new URL(proxy.calls[0].url).hostname;
+        expect(host, `${servedBy} ${JSON.stringify(headers)}`).toBe(servedBy === "statbotics-proxy" ? API_HOST : API_DOMAIN);
+        if (servedBy === "statbotics-api-worker") {
+          // A plain forwarded request: the forward-test headers are not passed on.
+          expect(headersOf(proxy.calls[0]).get("x-statbotics-forward-test")).toBeNull();
+        }
+      }
+    }
+  });
+
+  it("a test forward with no copy token on the proxy is answered as any request", async () => {
+    const proxy = load("legacy", { copy: "0", servedBy: "statbotics-proxy", server: serverAnswer(), token: undefined });
+    const { answer } = await proxy.ask(`${LEGACY}/v3/team/254`, {
+      headers: { ...CLIENT, "x-statbotics-forward-test": "", "x-statbotics-forward-target": "test" },
+    });
+    expect(await answer.text()).toBe(BODY);
+    expect(new URL(proxy.calls[0].url).hostname).toBe(API_HOST);
   });
 });

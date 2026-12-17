@@ -24,7 +24,8 @@ PRIMARY = {"API_DOMAIN": "api-statbotics.popcornpenguins.com", "API_HOST": API_H
 LEGACY = {"LEGACY_FRONTEND_DOMAIN": "statbotics.iterativerefinement.com",
           "FRONTEND_DOMAIN": "statbotics.popcornpenguins.com", "REDIRECT_STATUS": "301",
           "LEGACY_API_DOMAIN": "api-statbotics.iterativerefinement.com", "API_HOST": API_HOST,
-          "TEST_ADDRESS": TEST_ADDRESS}
+          "TEST_ADDRESS": TEST_ADDRESS, "API_DOMAIN": "api-statbotics.popcornpenguins.com",
+          "SERVED_BY": "statbotics-proxy"}
 
 
 def filled(name, values):
@@ -36,8 +37,11 @@ def filled(name, values):
 
 class ProxyScriptsTest(FakeCommands):
     def deploy(self, step, **env):
+        # The routing switch, required (no default) by every step that uploads the legacy proxy.
+        given = {"API_ADDRESSES_SERVED_BY": "statbotics-proxy"} | env
+        given = {k: v for k, v in given.items() if v is not None}
         return self.run_cmd(["bash", str(DEPLOY_SH), step],
-                            extra_env=CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py")} | env)
+                            extra_env=CF_ENV | {"PROXY_LOGS": str(self.bin / "proxy_logs.py")} | given)
 
     def puts(self):
         return [c for c in self.calls("curl") if c["method"] == "PUT"]
@@ -111,6 +115,28 @@ class ProxyScriptsTest(FakeCommands):
                 self.assertIn("COPY_REQUESTS", res.stderr, f"{step} {value!r}")
                 self.assertNotIn(f"OK: {step}", res.stdout)
                 self.assertEqual(self.puts(), [], f"{step} {value!r}")
+
+    def test_the_legacy_proxy_is_filled_with_the_routing_switch_and_the_primary_api_address(self):
+        for served in ("statbotics-proxy", "statbotics-api-worker"):
+            for step in ("proxy-legacy", "dns-legacy"):
+                self.log.write_text("")
+                res = self.deploy(step, COPY_REQUESTS="1", API_ADDRESSES_SERVED_BY=served)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                [put] = [c for c in self.puts() if c["path"].endswith("/workers/scripts/statbotics-proxy")]
+                self.assertEqual(put["data"], filled("legacy.js", LEGACY | {"COPY_REQUESTS": "1", "SERVED_BY": served}))
+                self.assertIn('const FORWARD_TO = "https://api-statbotics.popcornpenguins.com";', put["data"])
+
+    def test_every_step_that_uploads_the_legacy_proxy_refuses_a_routing_switch_other_than_the_two_workers(self):
+        for step in ("proxy-legacy", "dns-legacy", "upload-proxies"):
+            for value in (None, "", "statbotics-site", "statbotics-api-worker "):
+                self.log.write_text("")
+                res = self.deploy(step, COPY_REQUESTS="1", API_ADDRESSES_SERVED_BY=value)
+                self.assertNotEqual(res.returncode, 0, f"{step} {value!r}")
+                self.assertIn("API_ADDRESSES_SERVED_BY", res.stderr, f"{step} {value!r}")
+                self.assertEqual(self.puts(), [], f"{step} {value!r}")
+        # The primary proxy's upload alone does not read it.
+        res = self.deploy("proxy", COPY_REQUESTS="1", API_ADDRESSES_SERVED_BY=None)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
     def test_no_secret_reaches_a_script_or_the_output(self):
         res = self.deploy("proxy", COPY_REQUESTS="1")

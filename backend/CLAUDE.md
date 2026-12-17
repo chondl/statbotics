@@ -281,6 +281,14 @@ Use `trailing.is_live_year(year)`, not `year == CURR_YEAR`, for behaviour an ong
 
 **Chained current-year re-render.** When a trailing cycle or window close changes the trailing year's `parquet/{Y}/team_years` digest, team pages (which embed every season) need a full current-year re-render plus `refresh_teams`. From the endpoints it is a separate HTTP request, `GET /v3/data/reset_curr_year`, sent from a daemon thread after the lock is released (inside the lock it would skip as busy). From `reprocess_year` / a Cloud Run job it runs inline (`chain="inline"`), because the job's process exits when the driver returns. The need for the chain lives in the manifest, so a crash between the publish and the chain loses nothing: the manifest write that changes a past or trailing year's `team_years` digest (the trailing publish, `write_parquet`) sets `chain_pending: true`; the full current-year publish (`publish_curr_year`) clears it in its own manifest write; a trailing cycle or window close chains whenever the flag is set after its work, and the gate schedules `GET /v3/data/reset_curr_year` whenever the flag is set, the lock is free and it scheduled no trailing action.
 
+**The server's own calls** (the tick's four background calls in `src/data/router.py` and
+the chain's in `src/data/main.py`) go to `BACKEND_URL`, which every roll sets to the
+server's own `run.app` address, and carry `data_main.pipeline_headers(trigger)`:
+`X-Statbotics-Trigger` and `User-Agent: statbotics-pipeline/<RELEASE_COMMIT's first 12>`.
+So a request for a pipeline path with another user agent, or reaching the server through
+Cloudflare, is an outside caller (the rig reads them from the service's request logs).
+`tests/test_pipeline_user_agent.py` holds every call through `BACKEND_URL` to it.
+
 **Manifest writes.** Every `manifest.json` write goes through `storage.update_manifest(mutate)`: a read pinned to one generation, the idempotent `mutate`, a write with `if_generation_match` (the manifest precondition); on a 412 it re-reads and re-applies, up to 5 retries, then raises and counts `MANIFEST_CONFLICTS` in `/info`. `read_manifest` returns `None` only when the object does not exist; any other failure raises `ManifestReadError` and the writer aborts (planning from an empty manifest would erase `hist_epochs`). Digest skips — `plan_uploads` and `_fold_parquet` deciding a path is unchanged — compare against the manifest read at plan time, not the one `update_manifest` re-reads at commit. That is safe because the planners run under `PIPELINE_LOCK`, so no other pipeline in the process changes those entries between plan and commit; the commit applies only the plan's delta, so another process's entries survive.
 
 ## EPA Model (`src/models/epa/`)
@@ -959,6 +967,8 @@ database in a Durable Object holding each row's filter columns and its finished 
 ([the design](../docs/superpowers/specs/2026-12-16-server-on-cloudflare-design.md); the
 shapes in [the interfaces](../docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md),
 sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every request.
+From phase 3's cutover the API Worker answers the public API at both API addresses from
+it, while the server keeps the pipeline and this step.
 
 - **What the step does.** `send.publish_rows(year, objs, teams)` builds only the rows
   that changed and sends those whose hash differs from the last-sent record
@@ -986,23 +996,51 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   of code, and field by field that every field a row reads moves its digest. Ranks and
   percentiles that move across the season move their rows' digests. The record takes
   every acknowledged row, and the digest of every row built whose hash it now holds,
-  whatever the outcome. A record the fill made from the tables builds again, and does
-  not send, the rows whose values the run holds in other types (an int in a float
-  column, JSON read back).
+  whatever the outcome. A digest is taken over the values in one typing
+  (`rows._one_typing`: a float of a whole value as its int, an enum as its value, a
+  mapping in key order), so a season read from its tables (the fill, the tick's payment,
+  the sweep's) digests exactly as the run that wrote them, though the run holds an int
+  where a float column reads back a float and an enum where a JSON column reads back text
+  (`test_row_store_changed_rows.py` "a season read from its tables digests as the run that
+  wrote them").
 - **What is owed.** What a publish planned and did not bring to the record (rows not
   built, built and not acknowledged, deletes not sent) is kept per season and for the
   teams in the ledger `state/row_store/main/owed.json` (`record.read_owed`: since when,
-  rows, rows whose inputs changed). The next publish of the season pays it, and the daily
-  sweep (`send.pay_owed`, at the end of `revalidate_tba`'s run) pays every entry with no
+  rows, rows whose inputs changed). The next publish of the season pays it. **Every
+  tick** (`src/data/router.py` `_pay_live_debts`, after its probes, an idle tick's too)
+  pays the debts of the live seasons (the current season, the trailing season while its
+  window is open: `send.is_live_entry`) and of the teams table, through
+  `send.pay_owed(store="main", live_only=True)`, under the pipeline lock, all within one
+  `ROW_STORE_SEND_BUDGET_S` (each payment given what is left), oldest debt first,
+  stopping at the first payment that fails; a tick that finds the lock held (a cycle or
+  the sweep is publishing) pays nothing, and the debts keep their age. The daily sweep
+  (`send.pay_owed()`, at the end of `revalidate_tba`'s run) pays every entry with no
   budget, each season from its pipeline tables, once the row store has answered one read
   within `ROW_STORE_SEND_BUDGET_S` (else one `row-store-failed` and nothing paid), stopping
   at the first payment that fails, so a past season, which publishes only at
   its reprocess, ends caught up without anyone acting; the fill clears its seasons'
   entries. A publish the budget stopped notes `row-store-behind`, its log line giving the
   rows owed; the run figures `row_store_owed` and `row_store_owed_age_s` give the
-  ledger's rows and its oldest debt's age; a debt older than `send.OWED_MAX_S` (26 h: the
-  sweep's day and 2 h of slack) is the failure `row-store-owed`, subject
-  `row_store/{year}` or `row_store/teams`, at every publish and sweep while it stands.
+  ledger's rows and its oldest debt's age. **Two bounds** (`send.overdue`): rows whose
+  inputs changed, of a live season or of the teams table, owed longer than
+  `send.OWED_LIVE_S` (900 s, three ticks, counted from the entry's `changed_since`), and any
+  debt older than `send.OWED_MAX_S` (26 h: the sweep's day and 2 h of slack), are the
+  failure `row-store-owed`, subject `row_store/{year}` or `row_store/teams`, at every
+  publish, tick and sweep while it stands. Rows owed only because the code that builds them
+  changed (a release's rebuild, about 40,000 rows a live season) answer a client the same
+  before and after, so they keep the long bound; the next tick pays what the cycle's
+  publish left (`test_row_store_changed_rows.py`). The tick's read of a season's tables is inside its
+  budget, its length the figure `row_store_owed_read_s`; a tick that scheduled a cycle pays
+  after it, in a tick run of its own; a tick in a daily job's minute pays nothing.
+- **What a client of the API sees when the row store is behind** (from phase 3; the
+  plan's "Differences from the approved design", item 11, the owner's ruling of Thu
+  2026-12-17: live pages served fast outrank the API's freshness). The send stays after
+  the snapshot within its budget, so a slow or failing row store never delays a publish
+  of prepared files. The API answers from the rows last sent: after a stopped or failed
+  send they can lag the prepared files, by at most about 15 minutes for a live season
+  before the lag is the recorded failure `row-store-owed`; a row store that keeps
+  refusing is `row-store-failed` at every publish and every tick that owes. Writes stay
+  exact: nothing is rounded or skipped, only delayed.
   A step that fails before its plan (a last-sent record that cannot be read) writes no
   ledger entry: it is the failure `row-store-failed`, and for a past season the fill
   (`make row-store-fill YEAR=…`) is what repairs it.
@@ -1016,8 +1054,8 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   current-season cycle, `publish_curr_year`, the trailing publish, a past season's
   recompute (after its record and Events order files) and `refresh_teams` (the teams table
   alone). Only the current season's publishes send the teams: the API reads the newest
-  season's teams file only. `ROW_STORE_SEND=0` switches the step off (nothing sent, nothing
-  recorded).
+  season's teams file only. The step always sends: its switch `ROW_STORE_SEND` was removed
+  at phase 3's step 0.
 - **How it fails.** A call answered 5xx or not answered within `ROW_STORE_TIMEOUT_S` is
   tried again after `ROW_STORE_RETRY_S`, three tries in all (`client.TRIES`); a 4xx is not
   tried again. Every answer is read through `client._int`/`_str`: a 200 of another shape is
@@ -1027,8 +1065,8 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   cannot be read or written, `record.RecordUnavailable`) and records one
   `row-store-failed` naming the table (`row_store/{table}/{year}`, `row_store/teams`)
   without raising: the run's files and snapshot are already written, its later steps run
-  and no run is repeated (the design's phase 1; the one catch, `kept` on the
-  allowed-fallbacks list). Nothing inside the step catches these. The daily sweep records
+  and no run is repeated (the design's phase 1, and from phase 3 the plan's Differences
+  item 11; the one catch, `kept` on the allowed-fallbacks list). Nothing inside the step catches these. The daily sweep records
   a season's etags when its reprocess recorded only these kinds or `health-check-failed`
   (`sweep.AFTER_THE_PUBLISH`). A check that differs records `row-store-differs`; the fill
   repairs it once its cause is found. Nothing raised holds the token.
@@ -1084,7 +1122,9 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   gauge `row_store_send_s`, on the cycles, the team refresh, the reprocess job, the fill and
   the replay.
 - **Tests** reach the row store through `tests/fake_row_store.py` (`FakeRowStore.adapter()`
-  mounted by replacing `client.new_session`) and move the client's clock
+  mounted by replacing `client.new_session`; `tests/conftest.py`'s autouse fixture
+  `row_store` mounts a fresh one for every test, since the step always sends, and a test
+  that mounts its own replaces it) and move the client's clock
   (`client._monotonic`, `client._sleep`).
 
 ## GCS / Deployment

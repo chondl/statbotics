@@ -1,0 +1,329 @@
+// How the synthetic test's results are classified (the synthetic test document, "How
+// results are classified" and "Server defects"). Each line asked of two sides gets one
+// class, in this order: equal; equal under ties (interfaces 9.4, rules (a) and (b)); order
+// undefined at the server (rule (c), for a walk); server defect (a signature of the list,
+// covering the whole difference); unstable (a difference that does not repeat, with its
+// evidence; judgeAgain); Worker defect (everything else, any 5xx of the API Worker, a walk
+// of the API Worker whose pages overlap, drop a row or disagree in length, and a header
+// outside the allowed list).
+import { equalUnderTies, firstDifference, orderUndefined, parseJson, rowKey } from "../compare";
+import type { Answer } from "../types";
+import type { Classification, Observed, RequestLine } from "./index";
+
+// The headers that may differ in the HTTP part and the legacy slice, each for its reason
+// (the synthetic test document, "The allowed headers").
+export const ALLOWED_HEADERS: ReadonlySet<string> = new Set([
+  "date",
+  "server",
+  "cf-ray",
+  "alt-svc",
+  "nel",
+  "report-to",
+  "cf-cache-status",
+  "x-cloud-trace-context",
+  "x-statbotics-release",
+  "x-row-store-query-ms",
+  "x-row-store-age-ms",
+  "x-row-store-idle-ms",
+]);
+
+const HEADERS_COMPARED = new Set(["http", "http-legacy"]);
+const ABSENT = "(absent)";
+const DETAIL_CHARS = 300;
+
+export function header(o: Observed, name: string): string | undefined {
+  const values = o.headers.filter(([k]) => k.toLowerCase() === name).map(([, v]) => v);
+  return values.length === 0 ? undefined : values.join(", ");
+}
+
+const decoder = new TextDecoder();
+export const bodyText = (o: Observed): string => decoder.decode(o.body);
+
+function answerOf(o: Observed): Answer {
+  const contentType = header(o, "content-type");
+  return { status: o.status, contentType: contentType === undefined ? ABSENT : contentType, body: bodyText(o) };
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+// A 5xx, or no answer (status 0).
+const failed = (o: Observed) => o.status === 0 || o.status >= 500;
+
+export function lineUrl(line: RequestLine): URL {
+  return new URL(`https://line.invalid${line.path}${line.query === "" ? "" : `?${line.query}`}`);
+}
+
+// Every header, outside the allowed list, whose value differs between the two answers.
+function differingHeaders(a: Observed, b: Observed): string[] {
+  const names = new Set([...a.headers, ...b.headers].map(([k]) => k.toLowerCase()));
+  return [...names].filter((n) => !ALLOWED_HEADERS.has(n) && header(a, n) !== header(b, n)).sort();
+}
+
+// Headers are compared in the HTTP part and the legacy slice only (the synthetic test
+// document, class 1); elsewhere none is.
+function comparedHeadersThatDiffer(line: RequestLine, a: Observed, b: Observed): string[] {
+  if (!HEADERS_COMPARED.has(line.part)) return [];
+  return differingHeaders(a, b);
+}
+
+const cut = (v: string | undefined) => (v === undefined ? ABSENT : v.slice(0, DETAIL_CHARS));
+const defect = (detail: string, pointer?: string): Classification =>
+  pointer === undefined ? { kind: "worker_defect", detail } : { kind: "worker_defect", pointer, detail };
+
+// `redirect-origin`: both sides answer 307 to the same path and query, the server naming
+// `http://` and its own address, the API Worker `https://` and the address asked; nothing
+// else differs.
+function redirectOrigin(a: Observed, b: Observed, headersDiffer: string[]): boolean {
+  if (a.status !== 307 || b.status !== 307) return false;
+  if (headersDiffer.some((n) => n !== "location")) return false;
+  const la = header(a, "location");
+  const lb = header(b, "location");
+  if (la === undefined || lb === undefined) return false;
+  const ma = /^http:\/\/[^/]+(\/.*)$/.exec(la);
+  const mb = /^https:\/\/([^/]+)(\/.*)$/.exec(lb);
+  // The API Worker's side names the address it asked (the phase 3 review's finding 10).
+  return ma !== null && mb !== null && mb[1] === b.host && ma[1] === mb[2] && sameBytes(a.body, b.body);
+}
+
+// The failure check's path, passed through to the server (interfaces 16.5).
+const FAILURE_CHECK = "/v3/data/failures";
+// The fields of a passed-through answer that are clocks by definition: the failure check's
+// `checked` (backend/src/failures/route.py), the moment its answer was made.
+export const CLOCK_FIELDS: ReadonlySet<string> = new Set(["checked"]);
+
+function withoutClock(body: unknown): unknown {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return body;
+  return Object.fromEntries(Object.entries(body as Record<string, unknown>).filter(([k]) => !CLOCK_FIELDS.has(k)));
+}
+
+function keysOf(o: Observed): string[] | undefined {
+  const parsed = parseJson(bodyText(o));
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  return Object.keys(parsed).sort();
+}
+
+export function classify(
+  line: RequestLine,
+  a: Observed,
+  b: Observed,
+  sortValueOf?: (key: string) => unknown,
+): Classification {
+  // The failure check answers 503 when a source fails: its answer, not a fault of the side.
+  const failedHere = (o: Observed) => failed(o) && !(line.path === FAILURE_CHECK && o.status === 503);
+  if (failedHere(b)) return defect(`the API Worker answered ${b.status === 0 ? "nothing" : b.status}`);
+  if (failedHere(a)) {
+    return { kind: "server_defect", signature: "transient-5xx", detail: `the server answered ${a.status === 0 ? "nothing" : a.status}` };
+  }
+  const headersDiffer = comparedHeadersThatDiffer(line, a, b);
+  const ra = answerOf(a);
+  const rb = answerOf(b);
+
+  if (line.path === "/info") {
+    if (ra.status !== rb.status || ra.contentType !== rb.contentType) {
+      return defect(`status ${ra.status} ${ra.contentType} against ${rb.status} ${rb.contentType}`);
+    }
+    const ka = keysOf(a);
+    const kb = keysOf(b);
+    if (ka === undefined || kb === undefined || ka.join(",") !== kb.join(",")) {
+      return defect(`keys ${cut(ka?.join(","))} against ${cut(kb?.join(","))}`);
+    }
+    return headersDiffer.length === 0 ? { kind: "equal" } : defect(`headers differ: ${headersDiffer.join(", ")}`);
+  }
+
+  if (line.path === FAILURE_CHECK) {
+    // Both sides are two calls of the server (the API Worker passes the path through), and
+    // its body states the moment it was made (`checked`): a clock by definition, left out;
+    // every other field, the status and the content type compared whole (the phase 3
+    // review's finding 4; the synthetic test document, "How results are classified").
+    if (ra.status !== rb.status || ra.contentType !== rb.contentType) {
+      return defect(`status ${ra.status} ${ra.contentType} against ${rb.status} ${rb.contentType}`);
+    }
+    const pa = withoutClock(parseJson(ra.body));
+    const pb = withoutClock(parseJson(rb.body));
+    const pointer = firstDifference(pa, pb);
+    if (pointer !== undefined) return defect(`server ${cut(ra.body)} worker ${cut(rb.body)}`, pointer);
+    return headersDiffer.length === 0 ? { kind: "equal" } : headerDefect(a, b, headersDiffer);
+  }
+
+  if (redirectOrigin(a, b, headersDiffer) && ra.contentType === rb.contentType) {
+    return headersDiffer.length === 0 && header(a, "location") === header(b, "location")
+      ? { kind: "equal" }
+      : { kind: "server_defect", signature: "redirect-origin", detail: `location ${cut(header(a, "location"))} against ${cut(header(b, "location"))}` };
+  }
+
+  const bodiesEqual = ra.status === rb.status && ra.contentType === rb.contentType && sameBytes(a.body, b.body);
+  if (bodiesEqual) {
+    return headersDiffer.length === 0 ? { kind: "equal" } : headerDefect(a, b, headersDiffer);
+  }
+  const verdict = equalUnderTies(lineUrl(line), ra, rb, sortValueOf);
+  if (verdict.kind === "ties") {
+    // Bodies equal under ties may differ in length; each side's `content-length` is then
+    // held to its own body instead of to the other side's.
+    const still = headersDiffer.filter((n) => n !== "content-length" || !(measures(a) && measures(b)));
+    return still.length === 0 ? { kind: "ties" } : headerDefect(a, b, still);
+  }
+  if (verdict.kind === "equal") return { kind: "equal" };
+  return defect(`server ${cut(verdict.a)} worker ${cut(verdict.b)}`, verdict.pointer);
+}
+
+// Whether an answer's `content-length` is its body's length. A body sent encoded is
+// compared decoded, so its length on the wire is not known here: it does not measure.
+function measures(o: Observed): boolean {
+  return header(o, "content-encoding") === undefined && header(o, "content-length") === String(o.body.length);
+}
+
+function headerDefect(a: Observed, b: Observed, names: string[]): Classification {
+  const shown = names.map((n) => `${n}: ${cut(header(a, n))} against ${cut(header(b, n))}`).join("; ");
+  return defect(`headers differ: ${shown}`);
+}
+
+// One later ask of a differing line: the row store's publish number in force read before
+// it, and both sides' answers.
+export type Again = { publishBefore: number; a: Observed; b: Observed };
+
+const AGREE = new Set(["equal", "ties", "order_undefined"]);
+
+/**
+ * A differing line asked again (three times, 2 s apart): a server's first 5xx is the
+ * server defect `transient-5xx` when the later asks answer what the API Worker answered; a
+ * difference whose later asks agree is unstable, judged on its evidence: `publish` (the
+ * publish number in force changed after the first ask) or `server_varies` (the server's
+ * answers differ among themselves while the API Worker's do not); with neither it is a
+ * Worker defect. A difference that repeats keeps its first class.
+ */
+export function judgeAgain(
+  line: RequestLine,
+  first: { publishBefore: number; a: Observed; b: Observed },
+  again: Again[],
+  sortValueOf?: (key: string) => unknown,
+): Classification {
+  const firstClass = classify(line, first.a, first.b, sortValueOf);
+  if (AGREE.has(firstClass.kind)) return firstClass;
+  if (again.length === 0) throw new Error(`${line.id}: a differing line is judged again only after its later asks`);
+  const later = again.map((x) => classify(line, x.a, x.b, sortValueOf));
+  const agree = later.every((c) => AGREE.has(c.kind));
+  if (firstClass.signature === "transient-5xx") {
+    return agree ? firstClass : defect(`after the server's ${first.a.status}, the later asks still differ: ${cut(later.find((c) => !AGREE.has(c.kind))?.detail)}`);
+  }
+  if (!agree) return firstClass;
+  if (again.some((x) => x.publishBefore !== first.publishBefore)) {
+    return { kind: "unstable", evidence: "publish", detail: firstClass.detail };
+  }
+  const sides = (pick: (x: { a: Observed; b: Observed }) => Observed) => [pick(first), ...again.map(pick)];
+  const differAmong = (list: Observed[]) => list.some((o) => o.status !== list[0].status || !sameBytes(o.body, list[0].body));
+  if (differAmong(sides((x) => x.a)) && !differAmong(sides((x) => x.b))) {
+    return { kind: "unstable", evidence: "server_varies", detail: firstClass.detail };
+  }
+  return defect(`unstable with no evidence: ${cut(firstClass.detail)}`, firstClass.pointer);
+}
+
+type Row = unknown;
+
+function rowsOf(o: Observed): Row[] | undefined {
+  if (o.status !== 200) return undefined;
+  const parsed = parseJson(bodyText(o));
+  return Array.isArray(parsed) ? parsed : undefined;
+}
+
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (typeof v === "object" && v !== null) {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
+}
+
+/**
+ * One walk judged whole: its pages at both sides, in page order. The API Worker's walk must
+ * be a partition of its whole list (no row twice, every page but the last full) whose
+ * length is the server's walk's, holding every row the server gave. Where the server's
+ * pages overlap or drop rows the walk is `order_undefined` when the metric's values come in
+ * the same sequence on both sides, else the server defect `tied-pages` (a metric walk whose
+ * overlapping or dropped rows are of tied values) or `plan-pages` (a walk with no metric of
+ * a list whose order the server's plan decides). A walk whose every page is equal or equal
+ * under ties is that.
+ */
+export function judgeWalk(
+  lines: RequestLine[],
+  a: Observed[],
+  b: Observed[],
+  sortValueOf?: (key: string) => unknown,
+): Classification {
+  if (lines.length === 0 || lines.length !== a.length || lines.length !== b.length) {
+    throw new Error("judgeWalk: one answer of each side for every page");
+  }
+  const walk = lines[0].walk;
+  if (walk === undefined) throw new Error(`judgeWalk: ${lines[0].id} is no walk's page`);
+  const pages = lines.map((l, i) => classify(l, a[i], b[i], sortValueOf));
+  const firstFailed = pages.find((c) => c.kind === "worker_defect" && /answered (nothing|5\d\d)/.test(c.detail ?? ""));
+  if (firstFailed !== undefined && b.some(failed)) return firstFailed;
+
+  const bPages = b.map(rowsOf);
+  const aPages = a.map(rowsOf);
+  if (bPages.some((p) => p === undefined) || aPages.some((p) => p === undefined)) {
+    const plain = pages.find((c) => !AGREE.has(c.kind));
+    return plain === undefined ? summary(pages) : plain;
+  }
+  const path = lines[0].path;
+  const keyOf = (row: Row) => {
+    const key = rowKey(path, row);
+    return key === undefined ? canonical(row) : key;
+  };
+  const bRows = (bPages as Row[][]).flat();
+  const aRows = (aPages as Row[][]).flat();
+  const bKeys = bRows.map(keyOf);
+  const bSet = new Set(bKeys);
+  if (bSet.size !== bKeys.length) {
+    const twice = bKeys.find((k, i) => bKeys.indexOf(k) !== i);
+    return defect(`the API Worker's pages overlap: row ${cut(twice)} twice`);
+  }
+  for (let i = 0; i < bPages.length - 1; i++) {
+    const n = (bPages[i] as Row[]).length;
+    if (n !== walk.limit) return defect(`the API Worker's page ${i} holds ${n} rows of ${walk.limit} before the last`);
+  }
+  if (aRows.length !== bRows.length) {
+    return defect(`the whole list's length: the server's walk ${aRows.length} rows, the API Worker's ${bRows.length}`);
+  }
+  const aKeys = aRows.map(keyOf);
+  const aSet = new Set(aKeys);
+  const serverOverlaps = aSet.size !== aKeys.length;
+  // A page judged equal under ties can still hold a row of the server's twice where another
+  // of its run is missing (a run's rows are matched from the server's side): the walk shows
+  // it, so the walk's class is judged from its rows, not its pages.
+  if (pages.every((c) => AGREE.has(c.kind)) && !serverOverlaps) return summary(pages);
+
+  const stray = aKeys.find((k) => !bSet.has(k));
+  if (stray !== undefined) return defect(`the server's walk holds row ${cut(stray)}, which the API Worker's list does not`);
+  const url = lineUrl(lines[0]);
+  const metric = url.searchParams.getAll("metric").at(-1);
+  if (metric !== undefined) {
+    const value = (row: Row) => (sortValueOf !== undefined ? sortValueOf(keyOf(row)) : (row as Record<string, unknown>)[metric]);
+    const va = aRows.map(value);
+    const vb = bRows.map(value);
+    const sameSequence = va.every((v, i) => v === vb[i]);
+    if (serverOverlaps && sameSequence) return { kind: "order_undefined", detail: "the server's pages overlap or drop rows of tied values" };
+    if (serverOverlaps) {
+      const counts = new Map<unknown, number>();
+      for (const v of vb) counts.set(v, (counts.get(v) ?? 0) + 1);
+      const moved = bRows.filter((r) => !aSet.has(keyOf(r))).concat(aRows.filter((r, i) => aKeys.indexOf(keyOf(r)) !== i));
+      if (moved.every((r) => (counts.get(value(r)) ?? 0) > 1)) {
+        return { kind: "server_defect", signature: "tied-pages", detail: `${moved.length} rows of tied values moved between the server's pages` };
+      }
+    }
+    return defect(`the walk's metric values differ: ${cut(firstDifference(va, vb))}`);
+  }
+  if (orderUndefined(url) && serverOverlaps) {
+    return { kind: "server_defect", signature: "plan-pages", detail: "the server's pages of a list its plan orders overlap or drop rows" };
+  }
+  const plain = pages.find((c) => !AGREE.has(c.kind)) as Classification;
+  return plain;
+}
+
+function summary(pages: Classification[]): Classification {
+  return pages.every((c) => c.kind === "equal") ? { kind: "equal" } : { kind: "ties" };
+}

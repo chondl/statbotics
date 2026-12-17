@@ -1,7 +1,6 @@
 // The API Worker's log lines and errors to Sentry (interfaces, section 8): the API latency
-// lines in the server's shapes (backend/src/failures/api_lines.py), the publish probe's
-// and the idle probe's lines, one Sentry error per route family and cause a day, and the
-// test report. Everything goes to the server's Sentry project through @sentry/cloudflare,
+// lines in the server's shapes (backend/src/failures/api_lines.py), one Sentry error per
+// route family and cause a day, and the test report. Everything goes to the server's Sentry project through @sentry/cloudflare,
 // attribute `part: "api-worker"`.
 //
 // On the request path a call only counts into this isolate's figures or hands a line to
@@ -13,9 +12,16 @@
 // With `SENTRY_DSN` empty no client is made and nothing is sent, as the server does with
 // its own `SENTRY_DSN` empty (backend/src/failures/sentry.py); `make ship` always passes
 // the server project's DSN, and `make api-worker-sentry-test` reads a line back.
+//
+// From phase 3 (interfaces 16.7) the summaries are per family, size, address and
+// `synthetic`; a passed-through path is the family `server_path`; and a request answered
+// 400, 404 or 422 writes one `refused` line per route family, status and set of query keys a
+// UTC day, at most REFUSED_PER_DAY a day per isolate, so a request form clients use and the
+// API Worker refuses is seen without a line per request.
 import * as Sentry from "@sentry/cloudflare";
 import { env } from "cloudflare:workers";
-import type { StoreTiming } from "../types";
+import { SERVER_PATHS } from "../server_paths";
+import type { Address, Size, StoreTiming } from "../types";
 
 export type RequestFacts = {
   path: string;
@@ -29,31 +35,16 @@ export type RequestFacts = {
   // What the limits' queue added to the request, in milliseconds; null when the request
   // did not wait on it (logging without acting, or a path the limits do not cover).
   queueMs: number | null;
+  // Phase 3 (interfaces 16.3, 16.7), fixed at step 0 and set by index.ts from
+  // requestClass: the address the client asked, the request's size, and whether it is
+  // the synthetic test's. L1 writes the lines per these; R1 fills them.
+  address: Address;
+  size: Size;
+  synthetic: boolean;
 };
 
 // The two observers of phase 2 whose failure leaves the answer unchanged (index.ts).
 export type Observer = "copy" | "limits";
-
-export type PublishProbeFacts = {
-  store: string;
-  publish: number;
-  table: string;
-  batchRows: number;
-  writeMs: number;
-  lookupMs: number | null;
-  pageMs: number | null;
-  lookupStoreMs: number | null;
-  pageStoreMs: number | null;
-  probeFailed: "lookup" | "page" | "both" | null;
-  colo: string;
-};
-
-export type IdleProbeFacts = {
-  hourUtc: number;
-  readMs: number;
-  timing: StoreTiming;
-  colo: string;
-};
 
 // The server's interval, slow threshold, path cut and histogram (api_lines.py: API_SUMMARY_S,
 // API_SLOW_S, PATH_BYTES, BOUNDS, BUCKETS), so the readers sum both parts' buckets alike.
@@ -69,6 +60,11 @@ const STORE_BOUNDS_MS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 1
 const FLUSH_MS = 2000;
 const DAY_MS = 86_400_000;
 const PART = "api-worker";
+// The family of the passed-through paths (interfaces 16.5, 16.7).
+export const SERVER_PATH_FAMILY = "server_path";
+// The statuses a `refused` line is written for, and the most such lines a UTC day per isolate.
+const REFUSED_STATUSES = new Set([400, 404, 422]);
+export const REFUSED_PER_DAY = 500;
 
 type Post = (url: string, body: string | Uint8Array, headers: Record<string, string>) => Promise<number>;
 type Settings = { dsn: string; release: string; now: () => number; post: Post };
@@ -116,7 +112,11 @@ let client: Sentry.CloudflareClient | null | undefined;
 let isolate = "";
 let colo = "";
 let interval: number | null = null;
-let hists = new Map<string, Histogram>();
+// Keyed by `summaryKey`; each entry keeps what its summary line is written under.
+let hists = new Map<string, { key: SummaryKey; h: Histogram }>();
+let refusedDay = -1;
+let refusedSent = new Set<string>();
+let refusedSentSynthetic = new Set<string>();
 let dropped = 0;
 let observeFailures = 0;
 let errorDay = -1;
@@ -294,19 +294,50 @@ function intervalOf(ms: number): number {
   return Math.floor(ms / (API_SUMMARY_S * 1000));
 }
 
-// The closed interval's lines, one per family, then a fresh interval.
+// What one summary line counts (interfaces 16.7).
+type SummaryKey = { family: string; size: Size; address: Address; synthetic: boolean };
+
+function summaryKey(k: SummaryKey): string {
+  return `${k.family}\n${k.size}\n${k.address}\n${k.synthetic}`;
+}
+
+// The family a request is counted under: a passed-through path is `server_path` whatever
+// family its route gave (interfaces 16.7).
+function familyOf(e: RequestFacts): string {
+  const family = e.family;
+  return SERVER_PATHS.has(pathnameOf(e.path)) ? SERVER_PATH_FAMILY : family;
+}
+
+function pathnameOf(path: string): string {
+  const q = path.indexOf("?");
+  return q === -1 ? path : path.slice(0, q);
+}
+
+// The query's keys, each once, sorted and joined by commas ("" for none).
+function queryKeys(path: string): string {
+  const q = path.indexOf("?");
+  if (q === -1) return "";
+  return [...new Set(new URLSearchParams(path.slice(q + 1)).keys())].sort().join(",");
+}
+
+// The closed interval's lines, one per family, size, address and `synthetic`, then a fresh
+// interval.
 function closeInterval(): void {
   if (interval === null || hists.size === 0) return;
   const closed = interval;
   const closedHists = hists;
   hists = new Map();
-  for (const [family, h] of [...closedHists.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  for (const [, { key, h }] of [...closedHists.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    const { family, size, address, synthetic } = key;
     safely("summary", () => {
       const p50 = percentile(h.counts, BOUNDS, 0.5, h.maxS);
       const p90 = percentile(h.counts, BOUNDS, 0.9, h.maxS);
       const attrs: Record<string, string | number | boolean> = {
         event: "summary",
         family,
+        size,
+        address,
+        synthetic,
         state: "none",
         count: h.n,
         count_5xx: h.c5xx,
@@ -327,8 +358,9 @@ function closeInterval(): void {
       if (h.store.some((c) => c > 0)) {
         attrs.store_ms_p99 = percentile(h.store, STORE_BOUNDS_MS, 0.99, h.storeMaxMs);
       }
+      const counted = `${size}, ${address}${synthetic ? ", synthetic" : ""}`;
       const message =
-        `API latency: ${family}, ${h.n.toLocaleString("en-US")} request${h.n === 1 ? "" : "s"} in ${span(API_SUMMARY_S)},` +
+        `API latency: ${family} (${counted}), ${h.n.toLocaleString("en-US")} request${h.n === 1 ? "" : "s"} in ${span(API_SUMMARY_S)},` +
         ` median ${secs(p50)}, 90% ${secs(p90)}, max ${secs(h.maxS)} (API Worker)`;
       log(message, attrs);
     });
@@ -343,23 +375,34 @@ function due(now: number): void {
 
 // --- the six calls (interfaces 8) -----------------------------------------------------------
 
-/** Every answered request: counted into its family's figures; a slow one is a line. */
+/**
+ * Every answered request: counted into the figures of its family, size, address and
+ * `synthetic`; a slow one is a line; a refused one (400, 404, 422) a `refused` line once a
+ * day per family, status and set of query keys.
+ */
 export function request(e: RequestFacts): void {
   safely("request", () => {
-    const family = e.family;
-    due(conf().now());
+    const family = familyOf(e);
+    const now = conf().now();
+    due(now);
     colo = e.colo;
-    let h = hists.get(family);
-    if (h === undefined) {
-      h = new Histogram();
-      hists.set(family, h);
+    const key: SummaryKey = { family, size: e.size, address: e.address, synthetic: e.synthetic };
+    const k = summaryKey(key);
+    let entry = hists.get(k);
+    if (entry === undefined) {
+      entry = { key, h: new Histogram() };
+      hists.set(k, entry);
     }
-    h.add(e);
+    entry.h.add(e);
+    if (REFUSED_STATUSES.has(e.status)) refusedLine(e, family, now);
     const seconds = e.durationMs / 1000;
     if (seconds >= API_SLOW_S) {
       const attrs: Record<string, string | number | boolean> = {
         event: "slow",
         family,
+        size: e.size,
+        address: e.address,
+        synthetic: e.synthetic,
         path: cut(e.path, PATH_BYTES),
         status: e.status,
         duration_s: round3(seconds),
@@ -375,49 +418,31 @@ export function request(e: RequestFacts): void {
   });
 }
 
-/** One line per batch of a publish (interfaces 7.6, 8.2). */
-export function publishProbe(e: PublishProbeFacts): void {
-  safely("publish-probe", () => {
-    const attrs: Record<string, string | number | boolean> = {
-      event: "publish-probe",
-      store: e.store,
-      publish: e.publish,
-      table: e.table,
-      batch_rows: e.batchRows,
-      write_ms: e.writeMs,
-      colo: e.colo,
-    };
-    if (e.lookupMs !== null) attrs.lookup_ms = e.lookupMs;
-    if (e.pageMs !== null) attrs.page_ms = e.pageMs;
-    if (e.lookupStoreMs !== null) attrs.lookup_store_ms = e.lookupStoreMs;
-    if (e.pageStoreMs !== null) attrs.page_store_ms = e.pageStoreMs;
-    if (e.probeFailed !== null) attrs.probe_failed = e.probeFailed;
-    const lookup = e.lookupMs === null ? "lookup failed" : `lookup ${Math.round(e.lookupMs)} ms`;
-    const page = e.pageMs === null ? "page failed" : `page ${Math.round(e.pageMs)} ms`;
-    log(
-      `Publish probe: ${e.store} publish ${e.publish}, ${e.table} ${e.batchRows} rows written in ` +
-        `${Math.round(e.writeMs)} ms; ${lookup}, ${page}`,
-      attrs,
-    );
-  });
-}
-
-/** One line per hourly idle probe (interfaces 7.7, 8.3). */
-export function idleProbe(e: IdleProbeFacts): void {
-  safely("idle-probe", () => {
-    const attrs: Record<string, string | number | boolean> = {
-      event: "idle-probe",
-      hour_utc: e.hourUtc,
-      read_ms: e.readMs,
-      colo: e.colo,
-      ...timingAttrs(e.timing),
-    };
-    const hour = String(e.hourUtc).padStart(2, "0");
-    const gap =
-      e.timing.idle_ms === null
-        ? "the row store's first request since it started"
-        : `after ${span(e.timing.idle_ms / 1000)} idle`;
-    log(`Idle probe at ${hour} UTC: read in ${Math.round(e.readMs)} ms (query ${Math.round(e.timing.query_ms)} ms), ${gap}`, attrs);
+// One `refused` line per route family, status and set of query keys a UTC day per isolate,
+// at most REFUSED_PER_DAY a day (interfaces 16.7).
+function refusedLine(e: RequestFacts, family: string, now: number): void {
+  const day = Math.floor(now / DAY_MS);
+  if (day !== refusedDay) {
+    refusedDay = day;
+    refusedSent = new Set();
+    refusedSentSynthetic = new Set();
+  }
+  const keys = queryKeys(e.path);
+  // The synthetic test's forms are counted apart, with their own REFUSED_PER_DAY, so its
+  // run cannot use up the lines of the clients' own forms (settled at the phase 3 join).
+  const sent = e.synthetic ? refusedSentSynthetic : refusedSent;
+  const form = `${family}\n${e.status}\n${keys}`;
+  if (sent.has(form) || sent.size >= REFUSED_PER_DAY) return;
+  sent.add(form);
+  const named = keys === "" ? "no query keys" : `query keys ${keys}`;
+  log(`Refused API request: ${family} ${e.status}, ${named} (${e.address}${e.synthetic ? ", synthetic" : ""})`, {
+    event: "refused",
+    family,
+    status: e.status,
+    keys,
+    path: cut(e.path, PATH_BYTES),
+    address: e.address,
+    synthetic: e.synthetic,
   });
 }
 
@@ -557,4 +582,7 @@ export function _setForTests(s: Settings): void {
   observeFailures = 0;
   errorDay = -1;
   errorsSent = new Set();
+  refusedDay = -1;
+  refusedSent = new Set();
+  refusedSentSynthetic = new Set();
 }

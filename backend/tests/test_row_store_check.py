@@ -81,7 +81,6 @@ def test_an_incomplete_send_runs_no_check(store, monkeypatch, failures_seen):
     tables = {"year": {"2026": _year_row(2026)}}
     checked = []
     monkeypatch.setattr(sd, "check_season", lambda *a: checked.append(a) or [])
-    monkeypatch.setenv("ROW_STORE_SEND", "1")
     monkeypatch.setenv("ROW_STORE_URL", URL)
     monkeypatch.setenv("ROW_STORE_TOKEN", TOKEN)
     monkeypatch.setattr(sd, "_table_names", lambda teams, only: ["year"])

@@ -88,7 +88,6 @@ def _start(tmp_path, env):
 def _production():
     env = {n: f"value-of-{n}" for n in SERVICE}
     env["PROD"] = "True"
-    env["ROW_STORE_SEND"] = "0"
     return env
 
 
@@ -121,7 +120,6 @@ def test_a_reprocess_job_starts_with_only_the_job_settings_and_the_release():
     env = {n: f"value-of-{n}" for n in settings.REQUIRED_JOB}
     env.update(
         PROD="True",
-        ROW_STORE_SEND="0",
         RELEASE_COMMIT="0123456789abcdef" * 2 + "01234567",
         # Parses as a DSN; nothing is sent, so nothing reaches it.
         SENTRY_DSN="https://public@127.0.0.1:9/1",

@@ -11,6 +11,7 @@ import src.constants as constants
 from src import failures
 from src.data import avatars
 from src.data import main as data_main
+from src.data import sweep
 from src.data import trailing
 from src.data.pipeline_lock import PIPELINE_LOCK, try_hold
 from src.data.main import refresh_teams, reset_all_years, update_curr_year
@@ -187,27 +188,28 @@ def close_trailing_year_endpoint():
 
 
 # The tick's own calls say so (main.RunTrigger): their runs' lines carry
-# trigger "tick".
-TICK_STARTED = {"X-Statbotics-Trigger": "tick"}
+# trigger "tick"; and they carry the pipeline's user agent
+# (data_main.pipeline_headers).
+TICK = "tick"
 
 
 def update_curr_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/update_curr_year", headers=TICK_STARTED)
+    requests.get(f"{constants.backend_url()}/v3/data/update_curr_year", headers=data_main.pipeline_headers(TICK))
 
 
 def update_trailing_year_background(full: bool):
     requests.get(
         f"{constants.backend_url()}/v3/data/update_trailing_year?full={int(full)}",
-        headers=TICK_STARTED,
+        headers=data_main.pipeline_headers(TICK),
     )
 
 
 def close_trailing_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/close_trailing_year", headers=TICK_STARTED)
+    requests.get(f"{constants.backend_url()}/v3/data/close_trailing_year", headers=data_main.pipeline_headers(TICK))
 
 
 def reset_curr_year_background():
-    requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", headers=TICK_STARTED)
+    requests.get(f"{constants.backend_url()}/v3/data/reset_curr_year", headers=data_main.pipeline_headers(TICK))
 
 
 def chain_gate_pending() -> bool:
@@ -449,6 +451,8 @@ def _sync_live_copies() -> None:
             raise
 
 
+ROW_STORE_KINDS = frozenset({"row-store-failed", "row-store-owed", "row-store-differs"})
+
 GATE_BUSY = {"status": "skipped", "reason": "pipeline-busy", "trailing": None, "chain": False}
 
 
@@ -485,9 +489,12 @@ def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: boo
         _probe_due_again()
         raise
     # A failure recorded without a raise (an unreadable snapshot, F4.6)
-    # answers 500 with what the tick did schedule.
+    # answers 500 with what the tick did schedule. The row store's own failures (its
+    # payment refused or not answered, a debt past its bound) leave the probe as it was:
+    # probing TBA again brings the row store nothing (the phase 3 review's finding 2).
     if run.failed:
-        _probe_due_again()
+        if any(kind not in ROW_STORE_KINDS for kind, _ in run.failures):
+            _probe_due_again()
         return JSONResponse(
             status_code=500, content={**result, "status": "error"}, background=background_tasks
         )
@@ -500,6 +507,7 @@ def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
     # its dates. force=1 (make update-curr-year) always probes.
     if not force and not _probe_due_now():
         failures.gauge("idle", 1)
+        _pay_live_debts()
         return {"status": "skipped", "reason": "idle", "trailing": None, "chain": False}
     global _last_probe_mono
     _last_probe_mono = time.monotonic()
@@ -512,7 +520,63 @@ def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
     # so a current-year cycle finishes before the trailing call arrives.
     started = result.get("reason") in ("snapshot-absent", "snapshot-refused")
     result.update(_schedule_trailing_and_chain(background_tasks, curr_cycle_started=started))
+    if background_tasks.tasks:
+        # A cycle (or chain) this tick scheduled publishes first; the payment follows it,
+        # never ahead of it, and reads the tables the cycle left (the phase 3 review's
+        # finding 2). Background tasks run in order, each self-call answered when its
+        # cycle has ended.
+        background_tasks.add_task(_pay_live_debts_after_cycles)
+    else:
+        _pay_live_debts()
     return result
+
+
+def _pay_live_debts_after_cycles() -> None:
+    """The payment of a tick that scheduled a cycle, after it, in a tick run of its own
+    (the tick's run ended when it answered)."""
+    with failures.run("tick"):
+        _pay_live_debts()
+
+
+# The clock the daily jobs' minutes are read against (UTC, as Cloud Scheduler runs them:
+# deploy.sh step_scheduler's --time-zone=Etc/UTC); tests set it.
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def daily_job_minutes() -> set:
+    """(hour, minute) in UTC of each daily job's schedule in sources.json (``M H * * *``)."""
+    out = set()
+    for source in failures.SOURCES.values():
+        fields = (source.schedule or "").split()
+        if len(fields) == 5 and fields[2:] == ["*", "*", "*"] and fields[0].isdigit() and fields[1].isdigit():
+            out.add((int(fields[1]), int(fields[0])))
+    return out
+
+
+def _pay_live_debts() -> None:
+    """Every tick, after its probes (none on an idle tick), pays what the live seasons
+    and the teams table owe the row store, within one ROW_STORE_SEND_BUDGET_S, while it
+    holds the pipeline lock (interfaces 16.8): a send a publish's budget stopped, or one
+    that failed, is paid within minutes, and a live debt three ticks have not paid is
+    row-store-owed. A tick that scheduled a cycle pays after it
+    (``_pay_live_debts_after_cycles``). Another holder of the lock (a cycle, the sweep)
+    is publishing, and its own publish pays its season: the tick pays nothing and the
+    debts keep their age. In the minute a daily job starts (``daily_job_minutes``, the
+    second a tick starts too) the tick pays nothing, so the job finds the lock free and
+    does not skip its day (the phase 3 review's finding 7); the next tick pays. Without
+    Google's storage (DISABLE_GCS, local only) no publish sends, so there is no ledger."""
+    if data_main.DISABLE_GCS:
+        return
+    now = _utc_now()
+    if (now.hour, now.minute) in daily_job_minutes():
+        print(f"ROW STORE tick: a daily job starts at {now:%H:%M} UTC; nothing paid")
+        return
+    with try_hold() as held:
+        if not held:
+            print("ROW STORE tick: the pipeline lock is held; nothing paid")
+            return
+        sweep.pay_owed(store="main", live_only=True)
 
 
 def _curr_year_gate(background_tasks: BackgroundTasks) -> Dict[str, Any]:

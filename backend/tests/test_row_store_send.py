@@ -224,19 +224,6 @@ def gcs(monkeypatch):
     return bucket
 
 
-def test_with_row_store_send_0_nothing_is_sent_and_nothing_recorded(monkeypatch, gcs, failures_seen):
-    monkeypatch.setenv("ROW_STORE_SEND", "0")
-
-    def refuse():
-        raise AssertionError("a session was made")
-
-    monkeypatch.setattr(rc, "new_session", refuse)
-    with failures.run("cycle-current", long=True) as run:
-        sd.publish_rows(2026, None, None)  # type: ignore[arg-type]
-    assert [n for n, _ in gcs.writes if n.startswith("state/row_store")] == []
-    assert not run.failed and [s for s in failures_seen if s[1] != "start"] == []
-
-
 def test_the_last_sent_record_takes_every_acknowledged_row_by_generation_no_store(gcs):
     assert record.record_key("main", "events", 2026) == "state/row_store/main/2026/events.json"
     assert record.record_key("main", "teams", None) == "state/row_store/main/teams.json"
@@ -273,8 +260,9 @@ def test_the_record_keeps_input_digests_beside_the_hashes_they_were_built_with(g
 
 def test_the_ledger_of_what_is_owed_reads_empty_when_absent_and_refuses_another_shape(gcs):
     assert record.read_owed("main") == {}
-    record.write_owed("main", {"2019": {"since": 1.0, "rows": 3, "changed": 1}})
-    assert record.read_owed("main") == {"2019": {"since": 1.0, "rows": 3, "changed": 1}}
+    entry = {"since": 1.0, "rows": 3, "changed": 1, "changed_since": 2.0}
+    record.write_owed("main", {"2019": entry})
+    assert record.read_owed("main") == {"2019": entry}
     gcs.objects["state/row_store/replay/owed.json"] = json.dumps({"schema": 1, "owed": {"2019": {"rows": 3}}}).encode()
     with pytest.raises(record.RecordUnavailable):
         record.read_owed("replay")

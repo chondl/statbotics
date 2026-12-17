@@ -82,22 +82,23 @@ describe("the public routes", () => {
     }
   });
 
-  it("`/v3/data/*`, `/v3/site/update_curr_year` and unknown paths are 404", async () => {
-    for (const path of ["/v3/data/failures", "/v3/data/update_curr_year", "/v3/site/update_curr_year", "/v3/nothing", "/", "/info", "/v3//teams"]) {
+  it("`/v3/data/*` but the failure check, `/v3/site/update_curr_year` and unknown paths are 404", async () => {
+    for (const path of ["/v3/data/update_curr_year", "/v3/site/update_curr_year", "/v3/data/", "/v3/nothing", "/v3//teams"]) {
       const r = await get(path);
       expect([path, r.status, r.body]).toEqual([path, 404, '{"detail":"Not Found"}']);
     }
   });
 
-  it("every answer carries `access-control-allow-origin: *` and `x-statbotics-release`", async () => {
+  it("every answer carries `x-statbotics-release`; with an `Origin`, the server's CORS headers but on a 500", async () => {
+    const origin = { origin: "https://example.org" };
     for (const path of ["/v3/teams", "/v3/team/1", "/v3/teams?limit=0", "/v3/teams?metric=x", "/v3/nothing", "/v3/teams/", "/v3/"]) {
-      const r = await get(path);
+      const r = await get(path, { headers: origin });
       expect([path, r.response.headers.get("access-control-allow-origin")]).toEqual([path, "*"]);
       expect([path, r.response.headers.get("x-statbotics-release")]).toEqual([path, RELEASE]);
     }
-    const failing = await get("/v3/teams?country=Nowhere", { env: { ROW_STORE: unreachable() } as Partial<Env> });
+    const failing = await get("/v3/teams?country=Nowhere", { env: { ROW_STORE: unreachable() } as Partial<Env>, headers: origin });
     expect(failing.status).toBe(500);
-    expect(failing.response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(failing.response.headers.get("access-control-allow-origin")).toBeNull();
     expect(failing.response.headers.get("x-statbotics-release")).toBe(RELEASE);
   });
 

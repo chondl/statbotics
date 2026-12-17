@@ -93,6 +93,33 @@ Research questions, in order:
 3. Whether the site links to a moment in the stream's archive or cuts and hosts its own
    clips, and what each needs from Twitch and YouTube.
 
+### Week 1: move the season's score average on a timer
+
+Recorded Thu 2026-12-17, from the replay of 2026-03-07 (the
+[server-on-Cloudflare plan](plans/2026-12-17-server-on-cloudflare-plan.md), "Differences
+from the approved design", item 12). In week 1 a scored match changes about 20,000 rows
+of the row store, nearly all of them only because the season's score average moved, from
+which every team's starting rating is made; a match day replayed by the minute is about
+550 publishes. The idea: move the average about every 15 minutes, not at every publish.
+
+- **What a client sees**: in week 1, a team that did not just play can lag its exact
+  rating by up to 15 minutes; after week 1, every answer is exact as now.
+- **To prove first**: that the final values are identical to moving it at every publish
+  (the average at the end of each day is the same); how fast the average settles in week
+  1, since a threshold on its change may serve as well as a timer.
+
+### Week 1: store ratings relative to the season's average
+
+Recorded Thu 2026-12-17, from the same replay. The row store would hold each team's
+rating relative to the season's score average and apply the average when a row is read,
+so a scored match changes the rows of that match and its teams, and the one row of the
+average, instead of about 20,000 rows.
+
+- **What a client sees**: nothing; answers stay exact and on time.
+- **What it costs**: a larger change than the timer above, because the API Worker then
+  computes part of an answer instead of serving the row as stored, and the row store's
+  schema and the publish step change with it.
+
 ## Ideas to revisit
 
 ### Multi-event live cast

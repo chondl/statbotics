@@ -1,0 +1,83 @@
+{
+  "seasons": {"first": 2002, "shortened": 2020, "absent": 2021, "previous": 2026, "current": 2027, "next": 2028},
+  "teams": {
+    "famous": [254, 1678],
+    "highest": 12476,
+    "no_events": 136,
+    "offseason_only": 1690,
+    "lettered": [],
+    "israeli": 1574,
+    "norcal": 254,
+    "socal": 599
+  },
+  "events": {
+    "regional": "2026arli",
+    "district": "2026caclv",
+    "district_cmp": "2026cancmp",
+    "champs_div": "2026cmptx",
+    "einstein": "2002cmp",
+    "offseason": "2026catstd",
+    "israeli": "2026isios",
+    "no_matches": "2027casac",
+    "no_playoffs": "2026catstd",
+    "busiest": "2026cancmp"
+  },
+  "team_events": [
+    [254, "2026caclv"],
+    [254, "2026cancmp"],
+    [16, "2026arli"],
+    [599, "2026casgv"],
+    [1574, "2026isios"],
+    [114, "2026catstd"],
+    [115, "2027casac"],
+    [25, "2002cmp"],
+    [2056, "2019oncmp"]
+  ],
+  "matches": {"qm": "2026caclv_qm1", "qf": "2002nj_qf1m1", "sf": "2026cancmp_sf1m1", "f": "2026cancmp_f1m1"},
+  "filters": {
+    "country": ["USA", "Mexico"],
+    "state": ["CA", "VA"],
+    "district": ["ca", "fin"],
+    "spaced": "Chinese Taipei"
+  },
+  "districts": ["ca", "ne", "ont"],
+  "anchor": {
+    "team": "254",
+    "year": "2026",
+    "event": "2026caclv",
+    "country": "USA",
+    "state": "CA",
+    "district": "ca",
+    "type": "district",
+    "week": "4",
+    "elim": "false",
+    "active": "true"
+  },
+  "apart": {
+    "team": "2056",
+    "year": "2019",
+    "event": "2019oncmp",
+    "country": "Canada",
+    "state": "ON",
+    "district": "ont",
+    "type": "district_cmp",
+    "week": "7",
+    "elim": "true",
+    "active": "false"
+  },
+  "walk_scopes": {
+    "team_years": {"query": "year=2019", "rows": 65},
+    "events": {"query": "", "rows": 14},
+    "team_events": {"query": "year=2019", "rows": 65},
+    "matches": {"query": "event=2026caclv", "rows": 67},
+    "teams": {"query": "country=Israel", "rows": 36},
+    "year": {"query": "", "rows": 4}
+  },
+  "district_scopes": {
+    "team_events": {"query": "district=socal", "rows": 29},
+    "matches": {"query": "district=ont", "rows": 4}
+  },
+  "team_scope": {"team": 254, "rows": {"team_years": 3, "team_events": 3, "matches": 50}},
+  "bulk": {"matches": 476, "team_years": 200},
+  "table_rows": {"team_years": 575, "events": 14, "team_events": 407, "matches": 694, "teams": 305, "year": 4}
+}

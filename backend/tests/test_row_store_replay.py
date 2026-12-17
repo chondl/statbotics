@@ -33,6 +33,9 @@ from tests.fake_gcs import FakeBucket
 from tests.fake_row_store import FakeRowStore
 from tests.fake_tba import DATA, FakeTBA, load
 
+# The pipeline's real row store step, not conftest's recorder.
+pytestmark = pytest.mark.row_store_step
+
 TOKEN = "s3cret-row-store-token"
 URL = "http://row-store.test"
 SEASON = 2026

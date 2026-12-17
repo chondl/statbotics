@@ -110,6 +110,29 @@ flowchart TB
   close -.->|"chain_pending"| reset
 ```
 
+**The self-calls go to the server's own address.** Each background self-call
+(`/v3/data/update_curr_year`, `update_trailing_year`, `close_trailing_year`,
+`reset_curr_year`) is a request to `BACKEND_URL`, which every ship's roll sets
+to the service's own `run.app` address, with the user agent
+`statbotics-pipeline/<release 12>`. So the calls reach the server whichever
+Worker answers the API addresses: once the API Worker answers them (the server
+on Cloudflare, phase 3; [DEPLOY.md §3, "The cutover"](deploy/DEPLOY.md#the-cutover))
+the pipeline's paths are `404` there, and Cloud Scheduler and the rig's targets
+call the same `run.app` address.
+
+**The tick pays the row store's live debts.** After its probe, while it holds
+the pipeline lock, each tick sends the row store what the ledger of owed rows
+holds for the current season, the trailing season while its window is open and
+the teams table, within `ROW_STORE_SEND_BUDGET_S` (15 s), its read of the tables
+included, stopping at the first payment that fails; a tick that finds the lock held
+pays nothing, and the debt's age keeps counting. A tick that scheduled a cycle pays
+after the cycle, never ahead of it; a tick in the minute a daily job starts (04:30,
+05:30, 06:30, 07:30 UTC) pays nothing, so the job finds the lock free. A live season's
+or the teams table's rows whose inputs changed, owed longer than 15 minutes (three
+ticks), or any debt older than 26 h (a past season's, which the daily sweep pays, or
+rows built again only for a release), is the failure `row-store-owed` (§9;
+[DEPLOY.md §3, "The row store"](deploy/DEPLOY.md#the-row-store)).
+
 While the pipeline lock is held in the process (a trailing cycle, window
 close, the sweep or a full current-year cycle is mid-publish), the gate
 probes nothing and answers
@@ -326,7 +349,11 @@ state — see [DEPLOY.md §3](deploy/DEPLOY.md).
 ## 5. Manual / operator triggers
 
 Heavy recomputes are operator-run via the [Makefile](deploy/Makefile), never
-automatic:
+automatic. The targets that call an endpoint of `/v3/data/` or the gate read the
+server's own `run.app` address from the service and call it there, with the user
+agent `statbotics-rig (make <target>)`: the API addresses do not answer those
+paths once the API Worker answers them. `make info` and `make failure-check` read
+the API address.
 
 | Command | Endpoint | Effect |
 |---|---|---|
@@ -335,8 +362,8 @@ automatic:
 | `make update-curr-year` | `/v3/site/update_curr_year?force=1` | Same cheap gated path as the five-minute tick (manual poke), probing even when idle. The JSON response carries `trailing`. |
 | `make schedule` | `deploy.sh scheduler` | Creates or updates the five scheduled jobs from `backend/src/failures/sources.json`, each on the server's `run.app` address with a deadline of 1800 s and no retries. |
 | `make pause-cron [HOURS=6]`, `make resume-cron` | Cloud Scheduler | Pauses the five jobs and writes the pause window (§9); resumes them and deletes it. `make reprocess-year` writes a one-hour window and resumes the jobs on every exit. |
-| curl (no make target) | `/v3/data/update_trailing_year?full=1` | One trailing cycle by hand (`full=0` resumes from the snapshot). Answers `{"status": "busy"}` without waiting when the pipeline lock is held, `skipped` when the window is closed. Normally the gate does this. |
-| curl (no make target) | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
+| curl (no make target), at the server's own `run.app` address | `/v3/data/update_trailing_year?full=1` | One trailing cycle by hand (`full=0` resumes from the snapshot). Answers `{"status": "busy"}` without waiting when the pipeline lock is held, `skipped` when the window is closed. Normally the gate does this. |
+| curl (no make target), at the server's own `run.app` address | `/v3/data/close_trailing_year` | Window close by hand: `not_needed` while the window is open or once done, else `closed`. Normally the gate does this. |
 | `make verify-trailing YEAR= EVENT=` | read-only GETs | Prints `trailing_year`, `hist_epochs`, the year's non-Parquet year keys; resolves `events/Y` and `event/EVENT` through the index `manifest.bin` at the data address, as the pages do, and compares with the API. There is no second address: a path the index lacks or a file that does not answer fails. Non-zero exit then, on disagreement, a missing event, or a differing `EXPECT_TEAMS` / `EXPECT_MATCHES`. |
 | `make update-icons` | `/v3/data/update_icons?full=true` | The avatar fetch by hand for the live seasons (`full=true`: no ETags; omit to let the job decide, full once a week). To take down an avatar FIRST removed: run it with `full=true`; for a past season, `make reprocess-year YEAR=`. |
 | `make info` | `/info` | `RELEASE_COMMIT`, `TRAILING_YEAR`, `TRAILING_WINDOW_OPEN`, `TRAILING_STATUS` (`trailing/status.json`), `HIST_EPOCHS`, `HIST_EPOCH_NEXT_MIN` (the smallest global `HIST_EPOCH` a future bump may use), `MANIFEST_CONFLICTS`, `FAILURES` (the failure record's public part, §9). An unreadable manifest makes it answer 500. |

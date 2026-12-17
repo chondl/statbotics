@@ -2,7 +2,7 @@
 // the object, the object's age and the time since the request before.
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PROBE_LOOKUP } from "../../src/queries";
+import { SORT_VALUES } from "../../src/queries";
 import type { RowStore } from "../../src/row_store";
 import * as lines from "./fake_lines";
 import { FIXTURE } from "./fixture";
@@ -20,11 +20,13 @@ describe("the row store's timing", () => {
   it("every answer from the row store carries its query time, the object's age and its idle time; the first after a start says so", async () => {
     // An object just started: its first request has no idle time and says it is first.
     const fresh = env.ROW_STORE.get(env.ROW_STORE.idFromName(`started-${Date.now()}`)) as unknown as DurableObjectStub<RowStore>;
-    const first = await fresh.read({ route: PROBE_LOOKUP, params: { k: "254_2026" } });
+    // A read that needs no publish committed: the sort values of one key.
+    const read = { route: SORT_VALUES, params: { table: "team_years", metric: "epa", keys: ["254_2026"] } };
+    const first = await fresh.read(read);
     expect(first.timing).toMatchObject({ idle_ms: null, first: true });
     expect(first.timing.query_ms).toBeGreaterThanOrEqual(0);
     expect(first.timing.instance_age_ms).toBeGreaterThanOrEqual(0);
-    const second = await fresh.read({ route: PROBE_LOOKUP, params: { k: "254_2026" } });
+    const second = await fresh.read(read);
     expect(second.timing.first).toBe(false);
     expect(second.timing.idle_ms).toBeGreaterThanOrEqual(0);
     expect(second.timing.instance_age_ms).toBeGreaterThanOrEqual(first.timing.instance_age_ms);

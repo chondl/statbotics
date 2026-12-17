@@ -8,6 +8,7 @@ import smoke
 
 API = "https://api.test"
 DATA = "https://data.test"
+SERVER = "https://statbotics-api-abc123-uc.a.run.app"
 CURR = 2027
 
 
@@ -110,26 +111,37 @@ class SmokeTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("the index has no hist_epoch", out)
 
-    def test_the_update_check_passes_only_when_the_index_changes(self):
+    def test_the_update_call_goes_to_server_url_and_passes_only_when_the_index_changes(self):
         answers, manifest = world()
         fake = Fake(answers)
         changed = dict(manifest, cycle="c2")
 
         def get(url):
-            if url == f"{API}/v3/data/update_curr_year":
+            if url == f"{SERVER}/v3/data/update_curr_year":
                 answers[f"{DATA}/manifest.bin"] = (200, z(changed))
                 return 200, b"{}"
             return fake.get(url)
 
         lines = []
-        self.assertEqual(smoke.Suite(get, API, DATA, CURR, CURR, say=lines.append).run(run_update=True), 0)
+        suite = smoke.Suite(get, API, DATA, CURR, CURR, server_url=SERVER, say=lines.append)
+        self.assertEqual(suite.run(run_update=True), 0, "\n".join(lines))
         self.assertIn("index advanced to cycle c2", "\n".join(lines))
+        # The pipeline's paths are answered at the server's own address only (phase 3).
+        self.assertFalse([u for u in fake.asked if "/v3/data/" in u])
 
         answers, _ = world()
-        answers[f"{API}/v3/data/update_curr_year"] = (200, b"{}")
-        code, _, out = run(answers, run_update=True)
+        answers[f"{SERVER}/v3/data/update_curr_year"] = (200, b"{}")
+        fake = Fake(answers)
+        lines = []
+        code = smoke.Suite(fake.get, API, DATA, CURR, CURR, server_url=SERVER, say=lines.append).run(run_update=True)
         self.assertEqual(code, 1)
-        self.assertIn("the index did not change", out)
+        self.assertIn("the index did not change", "\n".join(lines))
+        self.assertIn(f"{SERVER}/v3/data/update_curr_year", fake.asked)
+
+    def test_run_update_needs_the_server_url(self):
+        with self.assertRaises(SystemExit) as e:
+            smoke.main(["--base-url", API, "--data-url", DATA, "--run-update"], get=Fake(world()[0]).get)
+        self.assertIn("--server-url", str(e.exception.code))
 
 
 if __name__ == "__main__":

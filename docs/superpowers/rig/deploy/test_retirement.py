@@ -95,6 +95,9 @@ if args[:3] == ["storage", "rm", "-I"]:
     save(); sys.exit(0)
 if args[:3] == ["run", "services", "describe"]:
     print("https://" + state["services"][args[3]]); sys.exit(0)
+# The service's creation and settings (step_backend): logged above, answered ok.
+if args[:2] == ["run", "deploy"] or args[:3] == ["run", "services", "update"]:
+    sys.exit(0)
 # The pipeline's bucket and its access (test_bucket_step.py says what this rests on).
 def flag(name):
     return [a.split("=", 1)[1] for a in args if a.startswith(name + "=")][0]

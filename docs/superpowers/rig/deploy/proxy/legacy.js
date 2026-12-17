@@ -12,6 +12,21 @@
 // in the copy can change, delay, truncate or fail the client's answer; a copy that fails
 // is an exception of waitUntil, which this account's log export sends to Sentry.
 //
+// The routing switch (the server on Cloudflare, phase 3; ship.env's API_ADDRESSES_SERVED_BY,
+// written in as SERVED_BY): with `statbotics-proxy` the legacy API address is answered as
+// above; with `statbotics-api-worker` every request to it, any method, is a forwarded
+// request: sent on to the primary API address (FORWARD_TO) with its method, path, query,
+// body and headers, `host` and every `x-statbotics-*` header the client sent left out, and
+// the copy token, the client's address and user agent and the legacy address added, so the
+// API Worker counts the client and not this proxy. Its answer is returned as it comes, and
+// nothing is copied. With no COPY_TOKEN it answers 500 naming the secret and forwards
+// nothing.
+//
+// The test forward, under either value: a request carrying `x-statbotics-forward-test:
+// <COPY_TOKEN>` and `x-statbotics-forward-target: primary` or `test` is forwarded the same
+// way to the primary API address or to the test address (`make legacy-forward-check`). One
+// with a wrong token, or no target, is answered as any request.
+//
 // deploy.sh fills each placeholder below (a capitalised name between double underscores)
 // and uploads the script with the compatibility date of api-worker/wrangler.toml, the
 // date api-worker/test/q1/proxy.test.ts runs it at. The secret COPY_TOKEN is a binding of
@@ -24,6 +39,11 @@ const MAP = {
 };
 const COPY_REQUESTS = "__COPY_REQUESTS__";
 const COPY_TO = "https://__TEST_ADDRESS__";
+const SERVED_BY = "__SERVED_BY__";
+const FORWARD_TO = "https://__API_DOMAIN__";
+if (SERVED_BY !== "statbotics-proxy" && SERVED_BY !== "statbotics-api-worker") {
+  throw new Error(`the routing switch SERVED_BY is '${SERVED_BY}', not statbotics-proxy or statbotics-api-worker`);
+}
 
 addEventListener("fetch", (event) => event.respondWith(handle(event)));
 
@@ -36,6 +56,9 @@ async function handle(event) {
   const address = url.hostname;
   const origin = MAP[address];
   if (!origin) return new Response("Not found", { status: 404 });
+  const target = await forwardTestTarget(request);
+  if (target !== null) return forward(request, url, address, target);
+  if (SERVED_BY === "statbotics-api-worker") return forward(request, url, address, FORWARD_TO);
   url.hostname = origin; url.protocol = "https:"; url.port = "";
   const started = Date.now();
   const answer = await fetch(url.toString(), request);
@@ -148,6 +171,53 @@ async function copy(request, url, address, status, hashed, serverMs) {
   const reply = await fetch(COPY_TO + url.pathname + url.search, { method: "GET", headers, redirect: "manual" });
   if (reply.body) await reply.body.cancel();
   if (reply.status === 401) throw new Error("copy: the API Worker refused the copy token (401)");
+}
+
+function holdsToken() {
+  return typeof COPY_TOKEN === "string" && COPY_TOKEN !== "";
+}
+
+// The test forward's target address, or null: the forward-test header must equal the copy
+// token (compared in constant time, over both values' SHA-256 so their lengths agree) and
+// the target must be `primary` or `test`.
+async function forwardTestTarget(request) {
+  const given = request.headers.get("x-statbotics-forward-test");
+  const target = request.headers.get("x-statbotics-forward-target");
+  if (given === null || !holdsToken()) return null;
+  const to = target === "primary" ? FORWARD_TO : target === "test" ? COPY_TO : null;
+  if (to === null) return null;
+  const encode = (text) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  const [a, b] = await Promise.all([encode(given), encode(COPY_TOKEN)]);
+  return crypto.subtle.timingSafeEqual(a, b) ? to : null;
+}
+
+// A forwarded request (or a test-forwarded one) to `to`: the client's request, its own
+// x-statbotics-* headers and host left out, with the copy token and the client's identity.
+async function forward(request, url, address, to) {
+  if (!holdsToken()) {
+    return new Response(JSON.stringify({ detail: "the legacy proxy holds no COPY_TOKEN" }), {
+      status: 500,
+      headers: { "content-type": "application/json" },
+    });
+  }
+  const ip = request.headers.get("cf-connecting-ip");
+  if (ip === null) throw new Error("forward: the request has no CF-Connecting-IP header");
+  const headers = new Headers();
+  for (const [name, value] of request.headers) {
+    if (name === "host" || name.startsWith("x-statbotics-")) continue;
+    headers.append(name, value);
+  }
+  headers.set("x-statbotics-copy-token", COPY_TOKEN);
+  headers.set("x-statbotics-client-ip", ip);
+  // A client that sends no user agent is forwarded with an empty one, as it asked.
+  headers.set("x-statbotics-client-ua", request.headers.get("user-agent") === null ? "" : request.headers.get("user-agent"));
+  headers.set("x-statbotics-address", address);
+  return fetch(to + url.pathname + url.search, {
+    method: request.method,
+    headers,
+    body: request.body,
+    redirect: "manual",
+  });
 }
 
 function hex(buffer) {

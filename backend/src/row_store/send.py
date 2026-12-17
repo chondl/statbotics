@@ -20,10 +20,13 @@ run happen again or change what the run published:
    built whose hash it now holds, whatever the outcome, so the next publish of the
    season builds and sends what is owed and nothing twice;
 4. what the publish planned and did not bring to the record is written to the ledger of
-   what is owed (``record.read_owed``), paid by the next publish of the season and by
-   the daily sweep (``pay_owed``), which pays every season it holds with no budget; a
-   publish that ends owing rows records the note ``row-store-behind``, and a debt older
-   than ``OWED_MAX_S`` is the failure ``row-store-owed``;
+   what is owed (``record.read_owed``), paid by the next publish of the season, by every
+   tick for the live seasons and the teams table (``pay_owed(live_only=True)``, within
+   the budget), and by the daily sweep (``pay_owed``), which pays every season it holds
+   with no budget; a publish that ends owing rows records the note
+   ``row-store-behind``, and a debt older than its bound (``OWED_LIVE_S`` for a live
+   season and the teams, ``OWED_MAX_S`` for a past season) is the failure
+   ``row-store-owed``;
 5. only after a complete send, ``check_season``, and the check of a sample of the rows
    not built, built now (``check_sample``): a difference records ``row-store-differs``.
 
@@ -35,9 +38,11 @@ storage client's time-outs.
 The step's outer edge, ``publish_rows``, takes every ``PublishStepFailed`` (a refusal,
 no answer within the retries or the budget, an answer of another shape, a last-sent
 record that cannot be read or written) and records it as one ``row-store-failed`` naming
-the table, without raising: in phases 1 and 2 the row store's failure costs the run
-nothing (the design's phase 1; the plan's decision 6; on the allowed-fallbacks list as
-``kept``). It is the one place: nothing inside the step catches these.
+the table, without raising: the row store's failure costs the run nothing (the design's
+phase 1; the plan's decision 6; in phase 3, when clients read the row store, by the
+owner's ruling of Thu 2026-12-17, the plan's "Differences from the approved design",
+item 11: live pages served fast outrank the API's freshness; on the allowed-fallbacks
+list as ``kept``). It is the one place: nothing inside the step catches these.
 """
 
 import hashlib
@@ -47,6 +52,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from src import constants, failures, settings
+from src.data import trailing
 from src.data.utils import objs_type
 from src.db.models import Team
 from src.row_store import boards
@@ -61,10 +67,19 @@ from src.row_store.rows import SEASONAL, Row, Tables
 TABLE_ORDER: Tuple[str, ...] = SEASONAL + ("teams",)
 # The row store the pipeline's publishes go to.
 STORE = "main"
-# A debt older than this is the failure row-store-owed: every debt is paid by the daily
-# sweep (pay_owed), so one the sweep has had a day and a run of slack to pay and has not
-# is no longer a season catching up. 26 h: the sweep's 24 h, and 2 h for a late run.
+# A past season's debt older than this is the failure row-store-owed: every debt is paid
+# by the daily sweep (pay_owed), so one the sweep has had a day and a run of slack to pay
+# and has not is no longer a season catching up. 26 h: the sweep's 24 h, and 2 h for a
+# late run.
 OWED_MAX_S = 26 * 3600
+# A live season's debt (the current season's, the trailing season's while its window is
+# open) and the teams table's, of rows whose inputs changed, owed longer than this, is the
+# failure row-store-owed: every tick pays them (pay_owed(live_only=True)), so one three
+# ticks have not paid is an API lagging the pages, not a season catching up (the plan's
+# Differences item 11, interfaces 16.8). Rows owed only because the code that builds them
+# changed (a release's rebuild) answer a client the same before and after: they keep
+# OWED_MAX_S (ruled Thu 2026-12-17 on the phase 3 review's finding 1).
+OWED_LIVE_S = 900
 # The ledger's clock (epoch seconds); tests set it.
 _now: Callable[[], float] = time.time
 
@@ -413,9 +428,18 @@ def record_owed(store: str, year: int, owed: Dict[str, Tuple[int, int]], run: "f
     for entry, (rows, changed) in by_entry.items():
         if rows == 0:
             ledger.pop(entry, None)
+            continue
+        held = ledger.get(entry)
+        since = now if held is None else held["since"]
+        # Rows whose inputs changed are judged from when the entry first owed some, which
+        # a release's rebuild owed beside them does not move.
+        if changed == 0:
+            changed_since = None
+        elif held is not None and held["changed_since"] is not None:
+            changed_since = held["changed_since"]
         else:
-            since = ledger[entry]["since"] if entry in ledger else now
-            ledger[entry] = {"since": since, "rows": rows, "changed": changed}
+            changed_since = now
+        ledger[entry] = {"since": since, "rows": rows, "changed": changed, "changed_since": changed_since}
     if ledger != before:
         record.write_owed(store, ledger)
     judge_owed(ledger, run, now)
@@ -447,40 +471,107 @@ def record_and_ledger(
     return owed
 
 
+def is_live_entry(entry: str) -> bool:
+    """A ledger entry every tick pays: the teams table's, the current season's, and the
+    trailing season's while its window is open."""
+    return entry == "teams" or trailing.is_live_year(int(entry))
+
+
+def overdue(entry: str, e: Dict[str, Any], now: float) -> Optional[Tuple[float, int]]:
+    """``(age, bound)`` when an entry's debt is the failure ``row-store-owed``, else None:
+    any debt owed longer than ``OWED_MAX_S``, and a live entry's rows whose inputs changed
+    owed longer than ``OWED_LIVE_S``."""
+    if now - e["since"] > OWED_MAX_S:
+        return now - e["since"], OWED_MAX_S
+    if is_live_entry(entry) and e["changed_since"] is not None and now - e["changed_since"] > OWED_LIVE_S:
+        return now - e["changed_since"], OWED_LIVE_S
+    return None
+
+
 def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: float) -> None:
     oldest = min((e["since"] for e in ledger.values()), default=now)
     failures.gauge("row_store_owed", sum(e["rows"] for e in ledger.values()))
     failures.gauge("row_store_owed_age_s", now - oldest)
     for entry, e in sorted(ledger.items()):
-        if now - e["since"] > OWED_MAX_S:
-            print(f"ROW STORE {entry} owes {e['rows']} rows for {(now - e['since']) / 3600:.1f} h")
+        late = overdue(entry, e, now)
+        if late is not None:
+            age, bound = late
+            print(
+                f"ROW STORE {entry} owes {e['rows']} rows ({e['changed']} changed) for {age / 3600:.2f} h "
+                f"(bound {bound / 3600:g} h)"
+            )
             run.fail("row-store-owed", f"row_store/{entry}")
 
 
-def pay_owed(store: str = STORE) -> None:
-    """Every debt in the ledger paid with no budget, each season from its pipeline
-    tables (``teams`` with the newest season's), oldest first; then the ledger judged.
-    The daily sweep runs it inside its run, holding the pipeline lock. Nothing when
-    ``ROW_STORE_SEND`` is False."""
-    if not settings.switch("ROW_STORE_SEND"):
-        return
+def _tables_for(entry: str) -> Tuple[int, Any, Optional[List[Team]], Optional[Tuple[str, ...]]]:
+    """What one ledger entry is paid from, read from the pipeline tables (Parquet, through
+    ``db_duckdb``): a season's five tables (year, events, team_years, team_events, matches)
+    built into its objects, or the newest season's teams table; as ``publish_rows``' year,
+    objects, teams and ``only``."""
+    if entry == "teams":
+        return rs.newest_season(), None, rs.teams_from_tables(), ("teams",)
+    return int(entry), rs.objs_from_tables(int(entry)), None, None
+
+
+def _pay(entry: str, budget: bool) -> bool:
+    """One ledger entry paid from its pipeline tables, the sweep's way: no budget."""
+    print(f"ROW STORE paying what is owed: {entry}")
+    year, objs, teams, only = _tables_for(entry)
+    return publish_rows(year, objs, teams, only=only, budget=budget)
+
+
+def pay_owed(store: str = STORE, live_only: bool = False) -> None:
+    """The ledger's debts paid, each from its pipeline tables, oldest first, stopping at
+    the first payment that fails; then the ledger judged (``judge_owed``).
+
+    ``live_only=False``, the daily sweep, inside its run, holding the pipeline lock: every
+    entry, with no budget. ``live_only=True``, every tick, after its probe, holding the
+    pipeline lock: only the live entries (``is_live_entry``), all of them within one
+    ``ROW_STORE_SEND_BUDGET_S`` counted from here, each payment given what is left."""
     run = failures.current()
     entries = [e for e, _ in sorted(record.read_owed(store).items(), key=lambda kv: (kv[1]["since"], kv[0]))]
+    if live_only:
+        _pay_live(entries)
     # Bounded when the row store is down or slow: one read inside the publish budget first,
     # and the first payment that fails ends the paying for this run. What is left stays on
     # the ledger, for the next publish of its season and the next sweep, and is the failure
     # row-store-owed once it is 26 h old.
-    if entries and _answers_within_budget(entries[0], run):
+    elif entries and _answers_within_budget(entries[0], run):
         for entry in entries:
-            print(f"ROW STORE paying what is owed: {entry}")
-            if entry == "teams":
-                done = publish_rows(rs.newest_season(), None, rs.teams_from_tables(), only=("teams",), budget=False)  # type: ignore[arg-type]
-            else:
-                done = publish_rows(int(entry), rs.objs_from_tables(int(entry)), None, budget=False)
-            if not done:
+            if not _pay(entry, budget=False):
                 print(f"ROW STORE paying what is owed stopped at {entry}: its payment failed")
                 break
     judge_owed(record.read_owed(store), run, _now())
+
+
+def _pay_live(entries: List[str]) -> None:
+    """The tick's payment: each live entry within what is left of one budget. A row store
+    that does not answer costs one payment's budget (its ``row-store-failed`` recorded by
+    ``publish_rows``); what is left stays on the ledger for the next tick."""
+    started = rc._monotonic()
+    budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
+    read_s = 0.0
+    try:
+        for entry in [e for e in entries if is_live_entry(e)]:
+            if budget_s - (rc._monotonic() - started) <= 0:
+                print(f"ROW STORE paying what is owed stopped before {entry}: the budget of {budget_s:g} s is spent")
+                return
+            print(f"ROW STORE paying what is owed: {entry}")
+            # The read of the entry's tables is on the budget's clock. It cannot be cut
+            # short once begun; its length is the run figure row_store_owed_read_s, and a
+            # read that spends what was left sends nothing (the debt keeps its age).
+            read_from = rc._monotonic()
+            year, objs, teams, only = _tables_for(entry)
+            read_s += rc._monotonic() - read_from
+            left = budget_s - (rc._monotonic() - started)
+            if left <= 0:
+                print(f"ROW STORE paying what is owed stopped at {entry}: its read spent the budget of {budget_s:g} s")
+                return
+            if not publish_rows(year, objs, teams, only=only, budget=True, budget_left_s=left):
+                print(f"ROW STORE paying what is owed stopped at {entry}: its payment failed")
+                return
+    finally:
+        failures.gauge("row_store_owed_read_s", read_s)
 
 
 def _answers_within_budget(entry: str, run: "failures.Run") -> bool:
@@ -578,26 +669,35 @@ def publish_rows(
     *,
     only: Optional[Tuple[str, ...]] = None,
     budget: bool = True,
+    budget_left_s: Optional[float] = None,
 ) -> bool:
-    """The step the pipeline calls after the snapshot (phases 1 and 2); nothing when
-    ``settings.switch("ROW_STORE_SEND")`` is False. ``teams``: the newest season's
+    """The step the pipeline calls after the snapshot; it always sends (``ROW_STORE_SEND``
+    left at phase 3's step 0). ``teams``: the newest season's
     teams, given only by the current season's publishes. ``only=("teams",)``: the
-    teams table alone (``refresh_teams``). ``budget=False``: no budget (``pay_owed``).
+    teams table alone (``refresh_teams``). ``budget=False``: no budget (the sweep's
+    ``pay_owed``). ``budget_left_s``: with a budget, what is left of a budget the caller
+    began (the tick's ``pay_owed``), in place of a whole ``ROW_STORE_SEND_BUDGET_S``.
     False when the step failed (its ``row-store-failed`` recorded), else True."""
-    if not settings.switch("ROW_STORE_SEND"):
-        return True
     started = rc._monotonic()
     run = failures.current()
     first = "teams" if only == ("teams",) else TABLE_ORDER[0]
+    if not budget:
+        budget_s = None
+    elif budget_left_s is not None:
+        budget_s = budget_left_s
+    else:
+        budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
     try:
-        _publish(year, objs, teams, only, run, started, budget)
+        _publish(year, objs, teams, only, run, started, budget_s)
     except PublishStepFailed as e:
-        # The step's outer edge, the one place its failures are taken in. In phases 1
-        # and 2 a row store that is down, slow, refusing or answering another shape, or
-        # a last-sent record that cannot be read or written, costs the run nothing: the
-        # run's files and snapshot are written, no run is stopped or repeated, and the
-        # failure is one row-store-failed (the design, "Phase 1: the row store, filled
-        # from Google": its failure costs nothing a client sees; the plan's decision 6).
+        # The step's outer edge, the one place its failures are taken in. A row store
+        # that is down, slow, refusing or answering another shape, or a last-sent record
+        # that cannot be read or written, costs the run nothing: the run's files and
+        # snapshot are written, no run is stopped or repeated, and the failure is one
+        # row-store-failed; what was not sent is owed, paid by the next tick (a live
+        # season) or the sweep. In phases 1 and 2 by the design's "Phase 1" and the
+        # plan's decision 6; from phase 3 by the owner's ruling, the plan's Differences
+        # item 11.
         print(f"ROW STORE {year} not updated: {e}")
         run.fail("row-store-failed", subject(e.table or first, year))
         return False
@@ -613,13 +713,13 @@ def _publish(
     only: Optional[Tuple[str, ...]],
     run: "failures.Run",
     started: float,
-    budget: bool,
+    budget_s: Optional[float],
 ) -> None:
-    """The step inside its outer edge. The budget counts from ``started``, the step's
-    start: the record's reads, the digests, building the rows, every call (the check's
-    included) and the pauses are inside it; the record's and ledger's writes come after
-    the calls and are bounded by the storage client's own time-outs."""
-    budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S")) if budget else None
+    """The step inside its outer edge. The budget (``None``: none) counts from
+    ``started``, the step's start: the record's reads, the digests, building the rows,
+    every call (the check's included) and the pauses are inside it; the record's and
+    ledger's writes come after the calls and are bounded by the storage client's own
+    time-outs."""
     client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
     names = _table_names(teams, only)
     held = {table: record.read_held(STORE, table, season_of(table, year)) for table in names}

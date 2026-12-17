@@ -8,10 +8,11 @@
   sentry_setup.py logs-arrived --mark M --expect N  (inside make sentry-test)
   sentry_setup.py runs [--hours N]                  make runs
   sentry_setup.py api-latency [--hours N|--days N]  make api-latency [HOURS=N|DAYS=N]
-  sentry_setup.py row-store-timing [--hours N] [--store S]  make row-store-timing [HOURS=N] [STORE=S]
-  sentry_setup.py idle-probes [--days N]            make idle-probes [DAYS=N]
   sentry_setup.py copy-differences [--hours N]      make copy-differences [HOURS=N]
   sentry_setup.py limits-table [--hours N]          make limits-table [HOURS=N]
+  sentry_setup.py cutover-report --at ISO [--before-hours N] [--after-hours N]
+                  [--min-requests N] [--min-sample N]   make cutover-report AT=…
+  sentry_setup.py quiet-hours [--days N] [--hours N]   make quiet-hours [DAYS=N] [HOURS=N]
   sentry_setup.py open --failure-check-url URL      make sentry-open
   sentry_setup.py archive-tests                     (inside make sentry-test)
 
@@ -66,13 +67,6 @@ API Worker's (`api-worker`) side by side; the slowest requests; the stalls; the 
 intervals with no summary line from any server instance (the API latency lines design,
 docs/superpowers/specs/2026-12-15-api-latency-lines-design.md). The stalls and the gaps are read
 from the server's lines only, so the API Worker's lines never fill a gap of the server's.
-`row-store-timing` prints the API Worker's publish-probe lines (the server on Cloudflare,
-docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md, 7.6 and 8.2): each row
-store's lookup and page percentiles during publishes, the longest publish's summed writes, the
-lines with `probe_failed`, and a verdict per store from the lookups' 99th percentile, `paced
-batches hold` at 1 s or under and `two row stores taking turns` over; with no line it exits 1.
-`idle-probes` prints the idle-probe lines (7.7, 8.3), one per probe with the row store's idle
-time before it.
 `copy-differences` prints the copy comparison of phase 2 (8.5): the copy-summary lines summed per
 API address (copies, equal, equal under ties, differ, the server's answer changed, failed), then
 the copy-difference lines grouped by route family and JSON pointer, each list index as `*`, the
@@ -81,6 +75,25 @@ largest group first with its newest line; when more lines were written than it r
 hours, one row per client nearest a limit first (the larger of its most requests in flight over
 the cap of 4 and its most in a minute over the budget of 600), with its requests and how many
 would have waited or been refused; the lines hold no address.
+`api-latency` also prints the API Worker's lines by size and address (phase 3).
+`cutover-report` (phase 3, interfaces 16.7) prints, per route family and size, three blocks:
+the server's summary lines over the `--before-hours` before `--at` (its lines carry no size, so
+its block holds every size), the API Worker's lines from copies (the two API addresses) over
+the same hours, and its lines from the API addresses after `--at`; each with requests, median,
+90th and 99th percentile, maximum, 4xx, 5xx and cache hit shares, and for the API Worker's a
+verdict: `too few` under `--min-sample` requests, else its 99th percentile against 2 s
+(ordinary) or 5 s (bulk) and its 4xx and 5xx shares against the server's over like hours (the
+copies against the server's block; the block after against the server's lines in the bake's
+hours of the day the period after covers, the row `like`), `above` only past one request in
+`--min-sample` and with the server's block at the minimum sample too. The passed-through
+paths (`server_path`) are printed apart, outside the verdicts; the synthetic test's lines,
+and every line of the hours of its runs, are left out of the bake's blocks and those hours
+named. Then each user agent of the client-limits lines with at least `--min-requests` a day
+before, its requests an hour in like hours and after, and `fell to none` only where its like
+hours made at least FELL_MIN requests expected after; then the refused request forms after
+`--at` that no refused line of the bake holds. `quiet-hours` prints the server's public API requests per Pacific hour over
+`--days`, a day on average, and as its last line the quietest window of `--hours` consecutive
+hours, `quiet-hours: HH:00 to HH:00 PT`.
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -95,7 +108,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -549,12 +562,18 @@ def recent(api: Sentry, mirror: Mirror, report: Report, minutes: int) -> int:
 LOG_FIELDS = ["timestamp", "project", "severity", "message", "source"]
 
 
-def _log_rows(api: Sentry, mirror: Mirror, minutes: int, query: str | None = None, fields=None,
-              sort: str = "-timestamp", per_page: int = 100, cursor: str | None = None):
+def _log_rows(api: Sentry, mirror: Mirror, minutes: int | None, query: str | None = None, fields=None,
+              sort: str = "-timestamp", per_page: int = 100, cursor: str | None = None,
+              period: tuple[datetime, datetime] | None = None):
+    """Log lines of the last `minutes`, or of `period` (its start and end) in their place."""
     # Without HIGHEST_ACCURACY Sentry scans only part of the lines once there are many, and
     # misses a rare one (seen Tue 12-15, when the proxy Worker's lines arrived).
-    q = {"dataset": "logs", "field": fields or LOG_FIELDS, "statsPeriod": f"{minutes}m",
+    q = {"dataset": "logs", "field": fields or LOG_FIELDS,
          "project": mirror.projects, "sort": sort, "per_page": str(per_page), "sampling": "HIGHEST_ACCURACY"}
+    if period is not None:
+        q["start"], q["end"] = (t.strftime("%Y-%m-%dT%H:%M:%SZ") for t in period)
+    else:
+        q["statsPeriod"] = f"{minutes}m"
     if query is not None:
         q["query"] = query
     if cursor is not None:
@@ -822,7 +841,7 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
     the same by state; each row once per part, the server's (`server`) and the API Worker's
     (`api-worker`) side by side; the slowest requests of both; the server's stalls and gaps."""
     minutes = hours * 60
-    fields = ["family", "part", "state", f"sum({_num('count')})", f"sum({_num('count_4xx')})",
+    fields = ["family", "part", "state", "size", "address", f"sum({_num('count')})", f"sum({_num('count_4xx')})",
               f"sum({_num('count_5xx')})", f"sum({_num('count_429')})", f"max({_num('max_s')})",
               f"sum({_num('read_after_stall')})"] + [f"sum({_num(b)})" for b in BUCKETS]
     status, body = _log_rows(api, mirror, minutes, query="event:summary", fields=fields, sort="family")
@@ -834,11 +853,15 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
         return 0
     by_family: dict[tuple[str, str], dict] = {}
     by_state: dict[tuple[str, str, str], dict] = {}
+    # The API Worker's lines by size and address (interfaces 16.7); the server's carry neither.
+    by_size: dict[tuple[str, str, str], dict] = {}
     public: dict[str, dict] = {}
     for row in body["data"]:
         part = row["part"] or "-"
         _add(by_family.setdefault((row["family"], part), _total()), row)
         _add(by_state.setdefault((row["family"], part, row["state"]), _total()), row)
+        if part == "api-worker":
+            _add(by_size.setdefault((row["family"], row["size"] or "-", row["address"] or "-"), _total()), row)
         if row["family"] in PUBLIC:
             _add(public.setdefault(part, _total()), row)
             _add(by_state.setdefault(("public API", part, row["state"]), _total()), row)
@@ -859,6 +882,14 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
         for p in parts:
             if (f, p) in by_family:
                 report.say(_latency_row(f, p, by_family[(f, p)]))
+    if by_size:
+        report.say("by size and address (the API Worker's lines):")
+        report.say(f"{'family size':<20} {'address':<10}{head[10:]}")
+        for f in order:
+            for size in SIZES + ("-",):
+                for address in ADDRESSES + ("-",):
+                    if (f, size, address) in by_size:
+                        report.say(_latency_row(f"{f} {size}", address, by_size[(f, size, address)]))
     report.say("by state (open: a pipeline run open on the instance when the request arrived):")
     report.say(f"{'family':<20} {head}")
     for f in ["public API"] + order:
@@ -916,128 +947,6 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
             run = start["pipeline_open"] or "no run"
             report.say(f"  {pacific(start['timestamp'])}  {length}  {run}  {frames}")
     return _gaps(api, mirror, minutes, now, report)
-
-
-# -- the row store's timing (interfaces 7.6, 7.7, 8.2, 8.3, 11) ---------------------------------
-# The verdict reads the lookups' 99th percentile against half their 2 s target (the design's
-# rule, "over 1 second, half the target"); the bulk page is printed beside it against its own
-# 5 s target.
-VERDICT_LOOKUP_MS = 1000
-PAGE_TARGET_MS = 5000
-PROBE_FAILED_SHOWN = 20
-QUANTILES = ("p50", "p90", "p99")
-# The period `idle-probes` reads by default (`make idle-probes [DAYS=3]`).
-IDLE_DAYS = 3
-
-
-def _ms(x) -> str:
-    return "-" if x is None else f"{int(round(float(x))):,} ms"
-
-
-def row_store_timing(api: Sentry, mirror: Mirror, report: Report, hours: int, store: str | None) -> int:
-    """The publish-probe lines of the last `hours`: each store's lookup and page percentiles
-    during publishes, the longest publish's summed writes, the lines with `probe_failed`, and
-    the verdict line of each store. Exits 1 with no line read: there is then no verdict."""
-    minutes = hours * 60
-    query = "event:publish-probe" + (f" store:{store}" if store else "")
-    timed = ["lookup_ms", "page_ms"]
-    fields = ["store", "count()"] + [f"{q}({_num(a)})" for a in timed for q in QUANTILES] + [
-        f"max({_num(a)})" for a in timed]
-    status, body = _log_rows(api, mirror, minutes, query=query, fields=fields, sort="store")
-    if status != 200:
-        report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
-        return 1
-    rows = body["data"]
-    if not rows:
-        of = f" of store {store}" if store else ""
-        report.say(f"row-store-timing: no publish-probe lines{of} in the last {hours} h, so no verdict")
-        return 1
-    report.say(f"Row store timing during publishes, last {hours} h (publish-probe lines; times from the"
-               " API Worker's call to the end of each answer):")
-    report.say(f"{'store':<8} {'lines':>6}  {'lookup p50':>10} {'p90':>9} {'p99':>9} {'max':>9}"
-               f"  {'page p50':>10} {'p90':>9} {'p99':>9} {'max':>9}")
-    for r in rows:
-        cells = [f"{_ms(r[f'{q}({_num(a)})']):>9}" for a in timed for q in QUANTILES + ("max",)]
-        report.say(f"{r['store']:<8} {int(r['count()']):>6}  {cells[0]:>10} {cells[1]} {cells[2]} {cells[3]}"
-                   f"  {cells[4]:>10} {cells[5]} {cells[6]} {cells[7]}")
-
-    write = f"sum({_num('write_ms')})"
-    for r in rows:
-        status, body = _log_rows(api, mirror, minutes, query=f"event:publish-probe store:{r['store']}",
-                                 fields=["store", "publish", write, "count()"], sort=f"-{write}", per_page=1)
-        if status != 200:
-            report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
-            return 1
-        for p in body["data"]:
-            batches = int(p["count()"])
-            report.say(f"longest publish: {p['store']} publish {p['publish']}, {_ms(p[write])} of writes in"
-                       f" {batches:,} batch{'' if batches == 1 else 'es'}")
-
-    status, body = _log_rows(api, mirror, minutes, query=query, fields=["store", "probe_failed", "count()"],
-                             sort="store")
-    if status != 200:
-        report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
-        return 1
-    failed = [f for f in body["data"] if f["probe_failed"] is not None]
-    report.say("probes failed: " + ("; ".join(f"{f['store']} {f['probe_failed']} {int(f['count()']):,}"
-                                              for f in failed) or "none"))
-    for f in failed:
-        status, body = _log_rows(api, mirror, minutes,
-                                 query=f"event:publish-probe store:{f['store']} probe_failed:{f['probe_failed']}",
-                                 fields=["timestamp", "store", "publish", "table", "probe_failed"],
-                                 per_page=PROBE_FAILED_SHOWN)
-        if status != 200:
-            report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
-            return 1
-        for line in body["data"]:
-            report.say(f"  {pacific(line['timestamp'])}  {line['store']}  publish {line['publish']}  {line['table']}"
-                       f"  {line['probe_failed']} failed")
-
-    for r in rows:
-        lookup, page = r[f"p99({_num('lookup_ms')})"], r[f"p99({_num('page_ms')})"]
-        beside = f"page p99 {_ms(page)} against its {PAGE_TARGET_MS:,} ms target"
-        if lookup is None:
-            report.say(f"verdict {r['store']}: none, no lookup was timed ({beside})")
-        elif float(lookup) <= VERDICT_LOOKUP_MS:
-            report.say(f"verdict {r['store']}: paced batches hold (lookup p99 {_ms(lookup)}, at or under"
-                       f" {VERDICT_LOOKUP_MS:,} ms; {beside})")
-        else:
-            report.say(f"verdict {r['store']}: two row stores taking turns (lookup p99 {_ms(lookup)}, over"
-                       f" {VERDICT_LOOKUP_MS:,} ms; {beside})")
-    return 0
-
-
-def _gap(idle_ms) -> str:
-    """The row store's idle time before a probe; none for its first request since it started."""
-    if idle_ms is None:
-        return "none: its first request since it started"
-    minutes = float(idle_ms) / 60000
-    return f"{int(round(minutes))} min" if minutes < 90 else f"{minutes / 60:.1f} h"
-
-
-def idle_probes(api: Sentry, mirror: Mirror, report: Report, days: int) -> int:
-    """The idle-probe lines of the last `days`, oldest first, one per probe with its gap."""
-    minutes = days * 24 * 60
-    rows: list = []
-    for page in range(GAP_PAGES):
-        status, body = _log_rows(api, mirror, minutes, query="event:idle-probe", sort="timestamp",
-                                 fields=["timestamp", _num("hour_utc"), _num("read_ms"), _num("query_ms"),
-                                         _num("instance_age_ms"), _num("idle_ms"), "first", "colo"],
-                                 cursor=f"0:{page * PAGE}:0")
-        if status != 200:
-            report.say(f"idle-probes: Sentry answered {detail(status, body)}")
-            return 1
-        rows += body["data"]
-        if len(body["data"]) < PAGE:
-            break
-    if not rows:
-        report.say(f"idle-probes: no idle-probe lines in the last {days} days")
-        return 0
-    report.say(f"Idle probes, last {days} days (the gap: the row store's time since the request before the probe):")
-    for r in rows:
-        report.say(f"  {pacific(r['timestamp'])}  {int(r[_num('hour_utc')]):02d} UTC  read {_ms(r[_num('read_ms')])}"
-                   f"  query {_ms(r[_num('query_ms')])}  gap {_gap(r[_num('idle_ms')])}  {r['colo']}")
-    return 0
 
 
 # -- the copy comparison (phase 2; interfaces 8.5) ---------------------------------------------
@@ -1178,6 +1087,404 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
     return 0
 
 
+# -- the cutover report and the quiet hours (phase 3; interfaces 16.7) ----------------------------
+# The API Worker's lines carry a size, an address and `synthetic` (api-worker/src/lines).
+SIZES = ("ordinary", "bulk")
+ADDRESSES = ("primary", "legacy", "test")
+API_ADDRESSES = ("primary", "legacy")
+# The latency targets by size: a 99th percentile of at most 2 s, 5 s for a bulk page.
+BOUND_S = {"ordinary": 2.0, "bulk": 5.0}
+SERVER_PATH = "server_path"
+# The passed-through paths: the API Worker's family, and the server's own two families.
+PASSED = (SERVER_PATH, "info", "failure_check")
+# Pages of grouped rows a read of the cutover report takes at most.
+CUTOVER_PAGES = 30
+SUMMARY_FIELDS = (["family", "part", "size", "address", "synthetic"]
+                  + [f"sum({_num(c)})" for c in ("count", "count_4xx", "count_5xx", "cache_hits")]
+                  + [f"max({_num('max_s')})"] + [f"sum({_num(b)})" for b in BUCKETS])
+
+
+def _paged(api: Sentry, mirror: Mirror, period, query: str, fields: list, sort: str, pages: int):
+    """(None, rows, every row read) or (Sentry's refusal, rows so far, False): up to `pages`
+    pages of the lines of `period`."""
+    rows: list = []
+    for page in range(pages):
+        status, body = _log_rows(api, mirror, None, query=query, fields=fields, sort=sort,
+                                 cursor=f"0:{page * PAGE}:0", period=period)
+        if status != 200:
+            return detail(status, body), rows, False
+        rows += body["data"]
+        if len(body["data"]) < PAGE:
+            return None, rows, True
+    return None, rows, False
+
+
+def _is_true(value) -> bool:
+    """A boolean attribute as Sentry gives it back (a boolean or its text, believed)."""
+    return str(value).lower() == "true"
+
+
+def _block() -> dict:
+    return {"n": 0, "c4xx": 0, "c5xx": 0, "cache": 0, "cache_known": False, "max": 0.0,
+            "counts": [0] * len(BUCKETS)}
+
+
+def _block_add(t: dict, row: dict) -> None:
+    def f(name, how="sum"):
+        return float(row[f"{how}({_num(name)})"])
+    t["n"] += int(f("count"))
+    t["c4xx"] += int(f("count_4xx"))
+    t["c5xx"] += int(f("count_5xx"))
+    t["max"] = max(t["max"], f("max_s", "max"))
+    t["counts"] = [a + int(f(b)) for a, b in zip(t["counts"], BUCKETS)]
+    # The server's lines carry no cache figure: its block shows "-".
+    if row[f"sum({_num('cache_hits')})"] is not None:
+        t["cache_known"] = True
+        t["cache"] += int(f("cache_hits"))
+
+
+CUTOVER_HEAD = (f"{'family':<14} {'size':<9} {'block':<7} {'requests':>9} {'median':>9} {'90%':>9} {'99%':>9}"
+                f" {'max':>9} {'4xx':>6} {'5xx':>6} {'cache':>6}")
+
+
+def _block_row(family: str, size: str, block: str, t: dict) -> str:
+    c = t["counts"]
+    cache = _share(t["cache"], t["n"]) if t["cache_known"] else "-"
+    return (f"{family:<14} {size:<9} {block:<7} {t['n']:>9,} {_secs(_percentile(c, 0.5, t['max'])):>9}"
+            f" {_secs(_percentile(c, 0.9, t['max'])):>9} {_secs(_percentile(c, 0.99, t['max'])):>9}"
+            f" {_secs(t['max']):>9} {_share(t['c4xx'], t['n']):>6} {_share(t['c5xx'], t['n']):>6} {cache:>6}")
+
+
+def _share_verdict(name: str, n: int, of: int, server_n: int, server_of: int, min_sample: int) -> str:
+    """A share against the server's over like hours. `above` only past what one request in
+    the minimum sample can move a share (1 / min_sample: one 5xx in 100 requests against a
+    server's none is no verdict), and only when the server's block holds the minimum sample
+    too (the phase 3 review's finding 5)."""
+    mine = _share(n, of)
+    if server_of < min_sample:
+        return f"{name} {mine}, too few to compare (the server's {server_of:,} requests, fewer than {min_sample:,})"
+    word = "above" if n / of - server_n / server_of > 1 / min_sample else "not above"
+    return f"{name} {mine}, {word} the server's {_share(server_n, server_of)}"
+
+
+def _verdict(block: str, size: str, t: dict, server: dict, min_sample: int) -> str:
+    """The block's verdict: `too few` under `min_sample` requests; else its 99th percentile
+    against its size's bound, and its 4xx and 5xx shares against the server's over the same
+    hours (``server``: its block over the bake for the copies, over the bake's hours of the
+    day the block after covers for the block after; the synthetic test's hours left out of
+    both)."""
+    if t["n"] < min_sample:
+        return f"{'':<14} verdict {block}: too few ({t['n']:,} requests, fewer than {min_sample:,})"
+    p99 = _percentile(t["counts"], 0.99, t["max"])
+    bound = BOUND_S[size]
+    timing = f"within {bound:g} s" if p99 <= bound else f"over (99% {_secs(p99)}, the bound {bound:g} s)"
+    shares = [_share_verdict(name, t[c], t["n"], server[c], server["n"], min_sample)
+              for name, c in (("4xx", "c4xx"), ("5xx", "c5xx"))]
+    return f"{'':<14} verdict {block}: {timing}; " + "; ".join(shares)
+
+
+def _hour_starts(period) -> list[int]:
+    """Epoch seconds of the start of every hour a period touches."""
+    first = int(period[0].timestamp()) // 3600 * 3600
+    return list(range(first, int(period[1].timestamp()), 3600))
+
+
+def _periods(hours: set[int], within) -> list:
+    """Runs of consecutive hours (epoch seconds of their starts) as periods, clipped to
+    `within`."""
+    out = []
+    for h in sorted(hours):
+        start = max(datetime.fromtimestamp(h, timezone.utc), within[0])
+        end = min(datetime.fromtimestamp(h + 3600, timezone.utc), within[1])
+        if end <= start:
+            continue
+        if out and out[-1][1] == start:
+            out[-1] = (out[-1][0], end)
+        else:
+            out.append((start, end))
+    return out
+
+
+def _like_hours(before, after, synthetic: set[int]) -> set[int]:
+    """The bake's hours at the hours of the day the period after covers, the synthetic test's
+    hours left out (the phase 3 review's findings 5 and 6: like windows)."""
+    of_day = {(h // 3600) % 24 for h in _hour_starts(after)}
+    return {h for h in _hour_starts(before) if (h // 3600) % 24 in of_day and h not in synthetic}
+
+
+# A user agent "fell to none" only when the hours of the day after held at least this many of
+# its requests before, by its rate then: a Poisson count expected at 10 is 0 about one time in
+# 22,000, so a client that asked in those hours and asks no more has stopped.
+FELL_MIN = 10
+
+
+def _hour_runs(hours: dict[int, int]) -> str:
+    """Consecutive hours (epoch seconds of each hour's start, with its requests) as Pacific
+    spans: `Mon 12-14 02:00 to 04:00 PT (400 requests)`."""
+    runs: list[list[int]] = []
+    for h in sorted(hours):
+        if runs and h == runs[-1][-1] + 3600:
+            runs[-1].append(h)
+        else:
+            runs.append([h])
+    spans = []
+    for r in runs:
+        start = datetime.fromtimestamp(r[0], timezone.utc).astimezone(PACIFIC)
+        end = datetime.fromtimestamp(r[-1] + 3600, timezone.utc).astimezone(PACIFIC)
+        n = sum(hours[h] for h in r)
+        spans.append(f"{start.strftime('%a %m-%d %H:%M')} to {end.strftime('%H:%M')} PT ({n:,} requests)")
+    return "; ".join(spans)
+
+
+def cutover_report(api: Sentry, mirror: Mirror, report: Report, at: datetime, before_hours: int,
+                   after_hours: int, min_requests: int, min_sample: int, now: datetime) -> int:
+    """The cutover report (interfaces 16.7): per family and size, the server's lines over the
+    hours before `at`, the API Worker's lines from copies (the API addresses) over the same
+    hours, and the API Worker's lines from the API addresses after `at`, each with its verdict;
+    the passed-through paths apart; the synthetic test's hours; the user agents of the
+    client-limits lines before and after; the refused request forms the bake did not see."""
+    before = (at - timedelta(hours=before_hours), min(at, now))
+    after_end = min(at + timedelta(hours=after_hours), now)
+    after = (at, after_end) if after_end > at else None
+    shown_after = 0 if after is None else int(round((after_end - at).total_seconds() / 3600))
+    shown_before = int(round((before[1] - before[0]).total_seconds() / 3600))
+    report.say(f"Cutover report at {pacific(at.isoformat())}: the server's lines and the API Worker's copies over"
+               f" the {shown_before} h before, the API Worker at the API addresses over the {shown_after} h after.")
+    report.say(f"Verdicts: the 99th percentile within 2 s (ordinary) or 5 s (bulk), on at least {min_sample:,}"
+               " requests; the 4xx and 5xx shares against the server's over like hours, `above` past one request in"
+               f" {min_sample:,}. The synthetic test's requests and hours are left out.")
+
+    # The synthetic test's hours inside the bake: the server's lines cannot tell its requests
+    # apart, the API Worker's can, so those hours are left out of every block of the bake.
+    refused, rows, complete = _paged(api, mirror, before, "event:summary part:api-worker",
+                                     ["interval_start", "synthetic", f"sum({_num('count')})"], "interval_start",
+                                     before_hours * 24 // PAGE + 2)
+    if refused is not None:
+        report.say(f"cutover-report: Sentry answered {refused}")
+        return 1
+    if not complete:
+        report.say("cutover-report: not every interval of the API Worker's lines was read")
+        return 1
+    synthetic: dict[int, int] = {}
+    for row in rows:
+        if _is_true(row["synthetic"]):
+            start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00"))
+            hour = int(start.timestamp()) // 3600 * 3600
+            synthetic[hour] = synthetic.get(hour, 0) + int(float(row[f"sum({_num('count')})"]))
+    bake = _periods({h for h in _hour_starts(before) if h not in synthetic}, before)
+
+    server: dict[str, dict] = {}
+    like: dict[str, dict] = {}
+    copies: dict[tuple[str, str], dict] = {}
+    later: dict[tuple[str, str], dict] = {}
+    left_out = 0
+    reads = [(p, "bake", "event:summary") for p in bake]
+    if after is not None:
+        reads.append((after, "after", "event:summary"))
+        reads += [(p, "like", "event:summary part:server")
+                  for p in _periods(_like_hours(before, after, set(synthetic)), before)]
+    for period, kind, query in reads:
+        refused, rows, complete = _paged(api, mirror, period, query, SUMMARY_FIELDS, "family", CUTOVER_PAGES)
+        if refused is not None:
+            report.say(f"cutover-report: Sentry answered {refused}")
+            return 1
+        if not complete:
+            report.say(f"cutover-report: more than {CUTOVER_PAGES * PAGE:,} groups of summary lines; the blocks"
+                       " would be short")
+            return 1
+        for row in rows:
+            if row["part"] == "server":
+                if kind != "after":
+                    _block_add((server if kind == "bake" else like).setdefault(row["family"], _block()), row)
+                continue
+            if row["part"] != "api-worker" or _is_true(row["synthetic"]):
+                continue
+            if row["address"] is None:
+                left_out += int(float(row[f"sum({_num('count')})"]))
+            elif row["address"] in API_ADDRESSES:
+                _block_add((copies if kind == "bake" else later).setdefault((row["family"], row["size"]), _block()),
+                           row)
+
+    worker_keys = set(copies) | set(later)
+    families = {f for f, _ in worker_keys} | set(server)
+    order = [f for f in FAMILIES if f in families] + sorted(f for f in families if f not in FAMILIES)
+    report.say(CUTOVER_HEAD)
+
+    def blocks(family: str, judged: bool) -> None:
+        if family in server:
+            report.say(_block_row(family, "all", "server", server[family]))
+        if family in like:
+            report.say(_block_row(family, "all", "like", like[family]))
+        sizes = {s for f, s in worker_keys if f == family}
+        for size in [s for s in SIZES if s in sizes] + sorted(s for s in sizes if s not in SIZES):
+            for block, held, base in (("copies", copies, server), ("after", later, like)):
+                t = held[(family, size)] if (family, size) in held else _block()
+                report.say(_block_row(family, size, block, t))
+                if judged:
+                    report.say(_verdict(block, size, t, base[family] if family in base else _block(), min_sample))
+
+    for family in order:
+        if family not in PASSED:
+            blocks(family, judged=True)
+    report.say(f"Passed-through paths (family {SERVER_PATH}), outside the verdicts:")
+    passed = [f for f in PASSED if f in families]
+    if not passed:
+        report.say("  none")
+    for family in passed:
+        blocks(family, judged=False)
+
+    report.say("synthetic test runs left out of the bake's blocks: " + (_hour_runs(synthetic) or "none"))
+    if left_out:
+        report.say(f"left out: {left_out:,} requests of API Worker lines with no address (written before phase 3's"
+                   " lines)")
+
+    like_periods = [] if after is None else _periods(_like_hours(before, after, set()), before)
+    if _user_agents(api, mirror, report, before, after, like_periods, min_requests):
+        return 1
+    return _new_refused(api, mirror, report, before, after)
+
+
+def _requests_by_agent(api: Sentry, mirror: Mirror, periods) -> tuple[str | None, dict[str, float]]:
+    """(refusal or None, requests by user agent) of the client-limits lines of `periods`."""
+    total = f"sum({_num('requests')})"
+    out: dict[str, float] = {}
+    for period in periods:
+        refused, rows, complete = _paged(api, mirror, period, "event:client-limits", ["user_agent", total],
+                                         f"-{total}", CUTOVER_PAGES)
+        if refused is None and not complete:
+            refused = f"more than {CUTOVER_PAGES * PAGE:,} user agents"
+        if refused is not None:
+            return refused, out
+        for row in rows:
+            ua = row["user_agent"] or ""
+            out[ua] = out.get(ua, 0.0) + float(row[total])
+    return None, out
+
+
+def _hours(periods) -> float:
+    return sum((p[1] - p[0]).total_seconds() for p in periods) / 3600
+
+
+def _user_agents(api: Sentry, mirror: Mirror, report: Report, before, after, like_periods,
+                 min_requests: int) -> int:
+    """Each user agent with at least `min_requests` a day before: its requests a day before,
+    an hour in the bake's hours of the day the period after covers (like hours), and an hour
+    after. `fell to none` only when it asked none after and its rate in like hours makes at
+    least FELL_MIN expected over the hours after (the phase 3 review's finding 6)."""
+    refused, before_n = _requests_by_agent(api, mirror, [before])
+    like_n: dict[str, float] = {}
+    after_n: dict[str, float] | None = None
+    if refused is None and after is not None:
+        refused, like_n = _requests_by_agent(api, mirror, like_periods)
+        if refused is None:
+            refused, after_n = _requests_by_agent(api, mirror, [after])
+    if refused is not None:
+        report.say(f"cutover-report: the client-limits lines: {refused}")
+        return 1
+    days = _hours([before]) / 24
+    report.say(f"User agents of the client-limits lines with at least {min_requests:,} requests a day before;"
+               f" `fell to none` when the like hours made at least {FELL_MIN} expected after:")
+    report.say(f"{'a day':>10} {'like, /h':>10} {'after, /h':>10} {'expected':>9}  user agent")
+    rates = {ua: n / days for ua, n in before_n.items()}
+    listed = sorted(((ua, r) for ua, r in rates.items() if r >= min_requests), key=lambda x: (-x[1], x[0]))
+    like_h = _hours(like_periods)
+    after_h = 0.0 if after is None else _hours([after])
+    for ua, rate in listed:
+        if after_n is None:
+            report.say(f"{rate:>10,.0f} {'-':>10} {'-':>10} {'-':>9}  {ua or '(none)'}")
+            continue
+        like_rate = (like_n[ua] if ua in like_n else 0.0) / like_h if like_h else 0.0
+        now = after_n[ua] if ua in after_n else 0.0
+        expected = like_rate * after_h
+        fell = "  fell to none" if now == 0 and expected >= FELL_MIN else ""
+        report.say(f"{rate:>10,.0f} {like_rate:>10,.1f} {now / after_h:>10,.1f} {expected:>9,.0f}  {ua or '(none)'}{fell}")
+    if not listed:
+        report.say("  none")
+    if after_n is None:
+        report.say("no hours after the cutover yet: the user agents' requests after are not read")
+    return 0
+
+
+def _new_refused(api: Sentry, mirror: Mirror, report: Report, before, after) -> int:
+    """The refused lines after the cutover whose family, status and keys no refused line of the
+    bake holds, grouped by that form, the largest group first, each with its newest line."""
+    title = "Refused request forms after the cutover that no refused line of the bake holds"
+    if after is None:
+        report.say(f"{title}: none")
+        return 0
+    status_field = _num("status")
+    # The synthetic test's refused lines are left out on both sides: in the bake they would
+    # hide a client's form, after the cutover they are no client's.
+    refused, rows, complete = _paged(api, mirror, before, "event:refused",
+                                     ["family", status_field, "keys", "synthetic", "count()"], "family", CUTOVER_PAGES)
+    if refused is None and not complete:
+        refused = f"more than {CUTOVER_PAGES * PAGE:,} refused forms in the bake"
+    if refused is not None:
+        report.say(f"cutover-report: the refused lines: {refused}")
+        return 1
+    # An empty set of keys may come back from Sentry as no value (believed, as a root pointer).
+    seen = {(r["family"], int(float(r[status_field])), r["keys"] or "") for r in rows if not _is_true(r["synthetic"])}
+    refused, rows, complete = _paged(api, mirror, after, "event:refused",
+                                     ["timestamp", "family", status_field, "keys", "path", "address", "synthetic"],
+                                     "-timestamp", CUTOVER_PAGES)
+    if refused is not None:
+        report.say(f"cutover-report: the refused lines: {refused}")
+        return 1
+    groups: dict[tuple[str, int, str], list] = {}
+    for r in rows:
+        form = (r["family"], int(float(r[status_field])), r["keys"] or "")
+        if form not in seen and not _is_true(r["synthetic"]):
+            groups.setdefault(form, []).append(r)
+    if not groups:
+        report.say(f"{title}: none")
+    else:
+        report.say(f"{title}:")
+    for (family, status, keys), members in sorted(groups.items(), key=lambda g: (-len(g[1]), g[0])):
+        newest = max(members, key=lambda r: r["timestamp"])
+        n = len(members)
+        report.say(f"  {family}  {status}  keys {keys or '(none)'}  {n:,} line{'' if n == 1 else 's'}, the newest"
+                   f" {pacific(newest['timestamp'])}  {newest['path']}  ({newest['address']})")
+    if not complete:
+        report.say(f"only the newest {len(rows):,} refused lines after the cutover were read")
+    return 0
+
+
+def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: int) -> int:
+    """The server's public API requests per Pacific hour over the last `days`, from its summary
+    lines, a day on average; then the quietest window of `hours` consecutive hours, midnight
+    crossed where it is quietest, as the last line `quiet-hours: HH:00 to HH:00 PT`."""
+    if not 1 <= hours <= 23:
+        sys.exit(f"quiet-hours: --hours {hours} is not a window of 1 to 23 hours")
+    query = "event:summary part:server family:[" + ",".join(PUBLIC) + "]"
+    total = f"sum({_num('count')})"
+    per_hour = [0] * 24
+    seen = False
+    for page in range(days * 288 // PAGE + 2):
+        status, body = _log_rows(api, mirror, days * 1440, query=query, fields=["interval_start", total],
+                                 sort="interval_start", cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"quiet-hours: Sentry answered {detail(status, body)}")
+            return 1
+        for row in body["data"]:
+            start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00")).astimezone(PACIFIC)
+            per_hour[start.hour] += int(float(row[total]))
+            seen = True
+        if len(body["data"]) < PAGE:
+            break
+    else:
+        report.say(f"quiet-hours: more intervals than {days} days hold; not every one was read")
+        return 1
+    if not seen:
+        report.say(f"quiet-hours: no summary lines of the server in the last {days} days")
+        return 1
+    report.say(f"The server's public API requests per Pacific hour, a day on average over the last {days} days:")
+    for h in range(24):
+        report.say(f"  {h:02d}:00 {per_hour[h] / days:>10,.0f}")
+    best = min(range(24), key=lambda s: (sum(per_hour[(s + i) % 24] for i in range(hours)), s))
+    report.say(f"quiet-hours: {best:02d}:00 to {(best + hours) % 24:02d}:00 PT")
+    return 0
+
+
 # -- the issue list (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md) --------
 # How far back the issue list reaches: beyond the free plan's 30 days of retention.
 ISSUE_PERIOD = "90d"
@@ -1310,24 +1617,46 @@ LOG_WAIT_S = 300
 LOG_POLL_S = 15
 
 
+def _parse_at(text: str | None) -> datetime:
+    """The cutover's time: ISO 8601 with its zone, or exit naming --at."""
+    usage_text = "an ISO 8601 time with its zone, such as 2026-12-18T08:00:00Z"
+    if not text:
+        sys.exit(f"sentry-cutover-report: --at is needed ({usage_text})")
+    try:
+        at = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        sys.exit(f"sentry-cutover-report: --at {text} is not {usage_text}")
+    if at.tzinfo is None:
+        sys.exit(f"sentry-cutover-report: --at {text} has no zone ({usage_text})")
+    return at.astimezone(timezone.utc)
+
+
 def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout,
          now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
-                                        "api-latency", "row-store-timing", "idle-probes", "copy-differences",
-                                        "limits-table",
+                                        "api-latency", "copy-differences",
+                                        "limits-table", "cutover-report", "quiet-hours",
                                         "open", "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
-    ap.add_argument("--hours", type=int, default=24)
-    ap.add_argument("--days", type=int,
-                    help="api-latency: a period of whole days, in place of --hours; idle-probes: the period"
-                         f" (default {IDLE_DAYS})")
-    ap.add_argument("--store", help="row-store-timing: one store (main or replay) instead of each")
+    ap.add_argument("--hours", type=int, help="the period in hours (24); quiet-hours: the window's length (6)")
+    ap.add_argument("--days", type=int, help="api-latency: a period of whole days, in place of --hours;"
+                                             " quiet-hours: the days read (7)")
+    ap.add_argument("--at", help="cutover-report: the cutover's time, ISO 8601 with its zone")
+    ap.add_argument("--before-hours", type=int, default=72)
+    ap.add_argument("--after-hours", type=int, default=24)
+    ap.add_argument("--min-requests", type=int, default=100)
+    ap.add_argument("--min-sample", type=int, default=100)
     ap.add_argument("--mark")
     ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
+    if args.hours is None:
+        args.hours = 6 if args.command == "quiet-hours" else 24
+    at = None
+    if args.command == "cutover-report":
+        at = _parse_at(args.at)
     if "SENTRY_AUTH_TOKEN" not in environ or not environ["SENTRY_AUTH_TOKEN"]:
         sys.exit("sentry-setup: missing environment variable SENTRY_AUTH_TOKEN")
     token = environ["SENTRY_AUTH_TOKEN"]
@@ -1360,14 +1689,15 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return runs(api, mirror, report, args.hours)
     if args.command == "api-latency":
         return api_latency(api, mirror, report, args.days * 24 if args.days else args.hours, now())
-    if args.command == "row-store-timing":
-        return row_store_timing(api, mirror, report, args.hours, args.store)
-    if args.command == "idle-probes":
-        return idle_probes(api, mirror, report, args.days if args.days else IDLE_DAYS)
     if args.command == "copy-differences":
         return copy_differences(api, mirror, report, args.hours)
     if args.command == "limits-table":
         return limits_table(api, mirror, report, args.hours)
+    if args.command == "cutover-report":
+        return cutover_report(api, mirror, report, at, args.before_hours, args.after_hours, args.min_requests,
+                              args.min_sample, now())
+    if args.command == "quiet-hours":
+        return quiet_hours(api, mirror, report, args.days or 7, args.hours)
     if args.command == "open":
         return open_issues(api, mirror, report, args.failure_check_url, now())
     if args.command == "archive-tests":

@@ -7,8 +7,8 @@ export interface Env {
   ROW_STORE: DurableObjectNamespace<RowStore>;
   RELEASE_COMMIT: string;
   SENTRY_DSN: string;
-  PUBLISH_PROBE: string;
-  IDLE_PROBE: string;
+  // Phase 3 (interfaces 16.3): the test address's host, passed by `make ship` as --var.
+  TEST_ADDRESS: string;
   ROW_STORE_TOKEN?: string;
   // Phase 2 (interfaces 8.4, 10): one queue object per client; the limits' switch, "0"
   // logging without acting and "1" acting; the server's own run.app address, which the copy
@@ -19,6 +19,11 @@ export interface Env {
   SERVER_ORIGIN: string;
   COPY_TOKEN?: string;
 }
+
+// Phase 3 (interfaces 16.3): the address a client asked, and a request's size: `bulk` for
+// a list request with `limit=1000`, `ordinary` otherwise. Derived by request_class.ts.
+export type Address = "primary" | "legacy" | "test";
+export type Size = "ordinary" | "bulk";
 
 export type StoreName = "main" | "replay";
 export const STORE_NAMES: readonly StoreName[] = ["main", "replay"];

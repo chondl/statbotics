@@ -75,6 +75,9 @@ function request(over: Partial<lines.RequestFacts> = {}): void {
     colo: "SJC",
     timing: { query_ms: 3, instance_age_ms: 61_000, idle_ms: 900, first: false },
     queueMs: null,
+    address: "test",
+    size: "ordinary",
+    synthetic: false,
     ...over,
   });
 }
@@ -144,7 +147,7 @@ describe("the API latency lines", () => {
     expect(teamYear.isolate).toBe(match.isolate);
     expect(summaries.every((l) => l.level === "info")).toBe(true);
     expect(summaries.find((l) => l.attributes.family === "match")!.body).toBe(
-      "API latency: match, 3 requests in 5 min, median 0.17 s, 90% 2.4 s, max 2.5 s (API Worker)",
+      "API latency: match (ordinary, test), 3 requests in 5 min, median 0.17 s, 90% 2.4 s, max 2.5 s (API Worker)",
     );
 
     // The request of the new interval leaves with that interval's end, even with no
@@ -184,43 +187,6 @@ describe("the API latency lines", () => {
       first: false,
     });
     expect(lines.PATH_BYTES).toBe(200);
-  });
-
-  it("publish-probe and idle-probe facts are lines of interfaces 8.2 and 8.3, probe_failed included", async () => {
-    lines.publishProbe({
-      store: "replay", publish: 41, table: "team_years", batchRows: 500, writeMs: 230,
-      lookupMs: 41, pageMs: 920, lookupStoreMs: 2, pageStoreMs: 610, probeFailed: null, colo: "IAD",
-    });
-    lines.publishProbe({
-      store: "main", publish: 42, table: "matches", batchRows: 120, writeMs: 80,
-      lookupMs: null, pageMs: 700, lookupStoreMs: null, pageStoreMs: 300, probeFailed: "lookup", colo: "IAD",
-    });
-    lines.idleProbe({
-      hourUtc: 7, readMs: 812, timing: { query_ms: 3, instance_age_ms: 0, idle_ms: null, first: true }, colo: "IAD",
-    });
-    await flush();
-    const probes = ofEvent("publish-probe");
-    expect(probes.map((l) => l.attributes)).toEqual([
-      {
-        part: "api-worker", event: "publish-probe", store: "replay", publish: 41, table: "team_years",
-        batch_rows: 500, write_ms: 230, lookup_ms: 41, page_ms: 920, lookup_store_ms: 2, page_store_ms: 610,
-        colo: "IAD", isolate: expect.any(String), ...sdk(),
-      },
-      {
-        part: "api-worker", event: "publish-probe", store: "main", publish: 42, table: "matches",
-        batch_rows: 120, write_ms: 80, page_ms: 700, page_store_ms: 300, probe_failed: "lookup",
-        colo: "IAD", isolate: expect.any(String), ...sdk(),
-      },
-    ]);
-    expect(probes[1].body).toBe("Publish probe: main publish 42, matches 120 rows written in 80 ms; lookup failed, page 700 ms");
-    const idle = ofEvent("idle-probe");
-    expect(idle.map((l) => l.attributes)).toEqual([
-      {
-        part: "api-worker", event: "idle-probe", hour_utc: 7, read_ms: 812, query_ms: 3, instance_age_ms: 0,
-        first: true, colo: "IAD", isolate: expect.any(String), ...sdk(),
-      },
-    ]);
-    expect(idle[0].body).toBe("Idle probe at 07 UTC: read in 812 ms (query 3 ms), the row store's first request since it started");
   });
 
   it("`error` sends one Sentry error per route family and cause a day, with the path and query and no header", async () => {
@@ -271,10 +237,7 @@ describe("the API latency lines", () => {
     answer = async () => {
       throw new Error("network down");
     };
-    lines.publishProbe({
-      store: "main", publish: 1, table: "teams", batchRows: 1, writeMs: 1,
-      lookupMs: 1, pageMs: 1, lookupStoreMs: 1, pageStoreMs: 1, probeFailed: null, colo: "SJC",
-    });
+    request({ durationMs: 1500 });
     await flush();
     // A line that cannot be built is counted too and throws nothing.
     const broken = {} as lines.RequestFacts;
@@ -365,13 +328,3 @@ describe("the API latency lines", () => {
     expect(bodies).toEqual([]);
   });
 });
-
-// What the SDK adds to every line's attributes.
-function sdk(): Record<string, unknown> {
-  return {
-    "sentry.release": RELEASE,
-    "sentry.sdk.name": "sentry.javascript.cloudflare",
-    "sentry.sdk.version": expect.any(String),
-    "sentry.timestamp.sequence": expect.any(Number),
-  };
-}

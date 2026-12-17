@@ -29,7 +29,10 @@ export type Param =
   | { kind: "str" }
   | { kind: "literal"; values: readonly string[]; default?: string };
 export type ParamSpec = Record<string, Param>;
-export type Value = string | number | boolean | undefined;
+// An integer past JavaScript's safe range is a bigint, so it is named exactly as Python's
+// unbounded int names it (only an unbounded path parameter can be one: every bounded
+// parameter past its bound is refused).
+export type Value = string | number | bigint | boolean | undefined;
 export type Values = Record<string, Value>;
 
 export type Parsed = { ok: true; values: Values } | { ok: false; status: number; body: string };
@@ -148,7 +151,7 @@ function readOne(
       if (le !== undefined && n > BigInt(le)) {
         return { error: item("less_than_equal", where, name, `Input should be less than or equal to ${le}`, text, { le }) };
       }
-      return { value: Number(n) };
+      return { value: Number.isSafeInteger(Number(n)) ? Number(n) : n };
     }
   }
 }
