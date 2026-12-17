@@ -9,7 +9,15 @@
 //       run's value, the rows both sides hold being equal; or
 //   (b) the request has no `metric` and is `/v3/matches` with any `district`, or
 //       `/v3/team_events` with `district` `norcal` or `socal`, and the lists hold the same
-//       rows in any order (the server's order there depends on DuckDB's plan).
+//       rows in any order (the server's order there depends on DuckDB's plan); or
+//   (c) such a request asks for a page (`limit` or `offset`), both pages have the same
+//       length, and, given both whole lists (`whole`), each page's rows are rows of the
+//       other side's whole list and the whole lists hold the same rows: the plan's order
+//       decides which rows the server's LIMIT keeps.
+// A metric's value is read through `sortValueOf` where given (the row store's value by row
+// key; the live comparison asks the API Worker, src/sort_values.ts), else from the row's
+// field of the metric's name. The server's order of rows with equal values is its plan's
+// (DuckDB sorts by the metric alone), so a run of them may come in any order.
 // Anything else differs, named by its first differing JSON pointer and the two values
 // there (JSON text; absent when that side has nothing there).
 import type { Answer, Verdict } from "../types";
@@ -34,11 +42,16 @@ export function rowKey(path: string, row: unknown): string | undefined {
   return values.join("_");
 }
 
+// Both sides' whole lists for a request whose order the server leaves to its plan: the
+// same request with no `limit` and no `offset`, every page of it.
+export type WholeLists = { a: unknown[]; b: unknown[] };
+
 export function equalUnderTies(
   req: URL,
   a: Answer,
   b: Answer,
   sortValueOf?: (key: string) => unknown,
+  whole?: WholeLists,
 ): Verdict {
   if (a.status !== b.status) return { kind: "differ", a: `status ${a.status}`, b: `status ${b.status}` };
   if (a.contentType !== b.contentType) {
@@ -63,15 +76,54 @@ export function equalUnderTies(
       const offset = Number(req.searchParams.getAll("offset").at(-1) ?? "0");
       const verdict = metricTies(req.pathname, ja, jb, value, offset > 0);
       if (verdict !== undefined) return verdict;
-    } else if (orderUndefined(req) && sameMultiset(ja, jb)) {
-      return { kind: "ties" };
+    } else if (orderUndefined(req)) {
+      if (sameMultiset(ja, jb)) return { kind: "ties" };
+      if (whole !== undefined && isPage(req) && ja.length === jb.length) {
+        return pagesOfOneList(ja, jb, whole as { a: Json[]; b: Json[] });
+      }
     }
   }
   return differ(ja, jb, a.body, b.body);
 }
 
+// A request that asks for a part of the list.
+function isPage(req: URL): boolean {
+  return req.searchParams.has("limit") || req.searchParams.has("offset");
+}
+
+// Two pages of a list whose order the server leaves to its plan: its LIMIT and OFFSET keep
+// rows of the plan's choosing, so a page is any rows of the whole list. `whole.b` is the
+// whole list of the side whose order is defined (the API Worker's, by `ord`), read page by
+// page; `whole.a`, the server's read the same way, can hold a row twice and miss another,
+// because the server's pages of such a list overlap (the live differences document), so
+// of it only its length and that each of its rows is a row of `whole.b` are judged. Equal
+// under ties when both pages' rows are rows of `whole.b`, every row of `whole.a` is too,
+// and the whole lists have the same length.
+function pagesOfOneList(a: Json[], b: Json[], whole: { a: Json[]; b: Json[] }): Verdict {
+  const wholeB = new Set(whole.b.map(canonical));
+  for (let i = 0; i < a.length; i++) {
+    if (!wholeB.has(canonical(a[i]))) return { kind: "differ", pointer: `/${i}`, a: JSON.stringify(a[i]), b: undefined };
+  }
+  for (let i = 0; i < b.length; i++) {
+    if (!wholeB.has(canonical(b[i]))) return { kind: "differ", pointer: `/${i}`, a: undefined, b: JSON.stringify(b[i]) };
+  }
+  const stray = whole.a.find((r) => !wholeB.has(canonical(r)));
+  if (stray !== undefined || whole.a.length !== whole.b.length) {
+    return {
+      kind: "differ",
+      pointer: "",
+      a: stray === undefined ? `whole list of ${whole.a.length} rows` : `whole list holds ${JSON.stringify(stray)}`,
+      b: `whole list of ${whole.b.length} rows`,
+    };
+  }
+  return { kind: "ties" };
+}
+
+// The most keys one read of the API Worker's sort values takes (src/sort_values.ts).
+export const SORT_VALUES_MAX_KEYS = 100;
+
 // The requests whose order without a metric the server leaves to DuckDB's plan.
-function orderUndefined(req: URL): boolean {
+export function orderUndefined(req: URL): boolean {
   const district = req.searchParams.getAll("district").at(-1);
   if (district === undefined) return false;
   if (req.pathname === "/v3/matches") return true;

@@ -11,6 +11,7 @@ import { familyOf, json, route, SERVER_ERROR } from "./routes";
 import type { Answered } from "./routes";
 import { percentDecode } from "./params";
 import { rowStore } from "./row_store";
+import { SORT_VALUES_PATH, sortValues } from "./sort_values";
 import type { Env } from "./types";
 
 export { RowStore } from "./row_store";
@@ -29,6 +30,10 @@ async function answered(request: Request, env: Env, ctx: ExecutionContext): Prom
     const response = await handlePublish(request, env, ctx);
     return { response, family: "row_store", cached: false, storeMs: null, timing: null };
   }
+  if (url.pathname === SORT_VALUES_PATH) {
+    const response = await sortValues(request, env);
+    return { response, family: "compare", cached: false, storeMs: null, timing: null };
+  }
   return route(request, env, ctx);
 }
 
@@ -42,7 +47,11 @@ export default {
       got = await answered(request, env, ctx);
     } catch (err) {
       // The server's route error: a 500 and one Sentry error per route family and cause.
-      const family = url.pathname.startsWith("/_row-store/") ? "row_store" : familyOf(percentDecode(url.pathname));
+      const family = url.pathname.startsWith("/_row-store/")
+        ? "row_store"
+        : url.pathname === SORT_VALUES_PATH
+          ? "compare"
+          : familyOf(percentDecode(url.pathname));
       lines.error(err, { path, family });
       got = { response: json(500, SERVER_ERROR), family, cached: false, storeMs: null, timing: null };
     }
