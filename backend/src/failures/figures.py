@@ -86,31 +86,47 @@ FIGURES: Dict[str, Figure] = {
     "icon_files_written": Figure(COUNT, "icon files written"),
     "icon_sheets_written": Figure(COUNT, "icon sheets written"),
     "icon_sheets_deleted": Figure(COUNT, "icon sheets no index names, deleted"),
+    # The publish step to the row store (src/row_store/send.py, client.py).
+    "row_store_upserts": Figure(COUNT, "rows sent to the row store as new or changed"),
+    "row_store_deletes": Figure(COUNT, "rows deleted from the row store"),
+    "row_store_rows_written": Figure(COUNT, "rows the row store reports written (its rowsWritten)"),
+    "row_store_batches": Figure(COUNT, "batches sent to the row store"),
+    "row_store_retries": Figure(COUNT, "calls to the row store answered only on a later try"),
+    "row_store_checked": Figure(COUNT, "tables the check after a publish compared with the row store"),
+    "row_store_differs": Figure(COUNT, "tables whose count or checksum differed in the row store"),
+    "row_store_send_s": Figure(GAUGE, "seconds the last send to the row store took, its check included"),
 }
+
+_ROW_STORE = (
+    "row_store_upserts", "row_store_deletes", "row_store_rows_written", "row_store_batches",
+    "row_store_retries", "row_store_checked", "row_store_differs", "row_store_send_s",
+)
 
 _CYCLE = (
     "full", "events", "matches", *_TBA, "files_built", "files_unchanged", "files_written",
     "bytes_written", "index_entries", "live_copied", "live_deleted", "health_checks",
-    "health_checks_failed", "snapshot_bytes",
+    "health_checks_failed", "snapshot_bytes", *_ROW_STORE,
 )
 
 SOURCE_FIGURES: Dict[str, Tuple[str, ...]] = {
     "tick": ("probes", "probes_changed", "scheduled", "idle", *_TBA, "live_copied", "live_deleted"),
     "cycle-current": _CYCLE,
     "cycle-trailing": _CYCLE,
+    "job-row-store-fill": _ROW_STORE,
+    "job-replay": _ROW_STORE,
     "job-blob-collection": (
         "objects_listed", "objects_referenced", "objects_in_grace", "objects_stale",
         "objects_deleted", "backlog_left", "bytes_freed", "team_parts_deleted", "evidence_deleted",
     ),
     "job-tba-sweep": ("paths_checked", "paths_changed", "paths_unanswered", "paths_gone", *_TBA),
-    "job-team-refresh": ("teams_read", "teams_changed", *_TBA, "files_written", "bytes_written"),
+    "job-team-refresh": ("teams_read", "teams_changed", *_TBA, "files_written", "bytes_written", *_ROW_STORE),
     "job-icon-update": (
         "avatars_read", "avatar_paths_failed", "icon_files_written", "icon_sheets_written",
         "icon_sheets_deleted", *_TBA,
     ),
     "job-reprocess": (
         "events", "matches", *_TBA, "files_built", "files_written", "bytes_written",
-        "health_checks", "health_checks_failed",
+        "health_checks", "health_checks_failed", *_ROW_STORE,
     ),
 }
 
