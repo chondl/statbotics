@@ -336,3 +336,26 @@ The three suites pass on the branch: `test-backend` 50 s, `test-deploy` 21 s,
   not the permissions these three need.
 - Anything at Cloudflare, Google or Sentry: no outside service was called.
 - The cost of the publish step for a whole season (finding 5).
+
+## Disposition
+
+Thu 2026-12-17, on the build branch, each fix test-first.
+
+| # | Severity | Disposition |
+|---|---|---|
+| 1 | High | Fixed. The step has one outer edge (`send.publish_rows`) that takes every `PublishStepFailed`, the check's refusals included, as one `row-store-failed` and raises nothing; the send keeps time for the commit and the check's calls (one a table), and a complete send that left no time for the check records `row-store-behind`. Tests: "a check the row store fails records row-store-failed and the run goes on"; "a slow row store whose every call is answered never stops the run and the step keeps its budget" (0.5 to 3 s a call). |
+| 2 | High | Fixed. Every answer is read through `client._int`/`_str` (and a checked `keys` list): another shape is a `RowStoreRefused` naming the call and field. Tests: one per call in `test_row_store_client.py`; "a row store answering another shape records row-store-failed and the run goes on". |
+| 3 | High | Fixed. `sweep.AFTER_THE_PUBLISH` exempts `row-store-failed` and `row-store-differs` beside `health-check-failed`. Test: "a sweep whose reprocess records a row store failure records its etags" (both kinds). |
+| 4 | Medium | Fixed, as decision 6 covering the whole step: a last-sent record that cannot be read or written raises `record.RecordUnavailable` (no longer the pipeline's `read-failed`/`write-failed`), one `row-store-failed` at the outer edge. The record is read once a publish and written from that copy. Tests for an unreadable and an unwritable record. |
+| 5 | Medium | Measured and stated. The budget now counts from the built rows and holds the record's reads, the calls and the check (test: "the budget counts from the built rows and holds the record's reads"). Building is outside it: the 2026 season read from production, 48,821 rows, 28 to 30 s of CPU, about 630 MB of objects at peak and 1.1 GB more resident memory. Written into the plan ("Differences from the approved design", item 4) as the owner's decision before `ROW_STORE_SEND=1`. |
+| 6 | Medium | Fixed in part, as ruled. The cache key holds the query as the route reads it (the last value of each parameter the route takes, `params.canonicalQuery`); test: "a parameter the route does not take is not part of the key". The open reads are stated in the plan as phase 1's known exposure ("Differences", item 5); the per-client limits come in phase 2. |
+| 7 | Medium | Fixed. `schema.json` carries a column version; each publish's opening carries it and a row store with another answers 409; the row store adds a stored column its tables lack, at its start and at each opening, and answers 409 to every opening while a table holds a column it cannot reconcile. Tests: the version test in `test_row_store_schema.py`, a new contract vector (both sides), "a row store made with an older schema takes a batch of the newer one", "a table the schema cannot reach by adding columns makes every publish a 409 naming it". |
+| 8 | Medium | Fixed. The row store's clock is `storeClock`, which the suite sets: the answer comparison runs at the recording's clock, and W2's 18 recorded Upcoming requests, most listing matches, go through the Worker's `fetch` at their recording's clock ("each vector's request through the Worker's fetch …"). |
+| 9 | Medium | Fixed. An Upcoming answer's key holds its minute and its `max-age` is 60. Test: "an Upcoming answer, which depends on the time, is kept no longer than one minute". |
+| 10 | Low | Stated in the plan's decision 6 (the 500 and the earlier probe). |
+| 11 | Low | Not done: carrying a path integer's decimal text past 2^53 touches the parameter reading and every one-row route; left for phase 2's copy comparison to weigh. |
+| 12 | Low | Fixed: "the primary API address" in `api_worker_check.py`, the Makefile, `ship.env` and the root CLAUDE.md. |
+| 13 | Low | Not done: the ship still learns of a missing `row-store-token` at `roll`, after the Worker is deployed; the order `make row-store-token`, then `make ship` stays in DEPLOY.md §9 and the plan's step 3. |
+| 14 | Low | Not done: a rotation still sets the Worker's secret before the roll; follow `ROTATE=1` with `make ship` at once, as the command prints. |
+| 15 | Low | Fixed in part: the comparison counts equal and equal-under-ties answers, prints both, and fails when ties judge a tenth of the answers or more. |
+| 16 | Low | Not done: the fixtures are remade only when a test requires it; the two noisy lines remain. |

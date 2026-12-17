@@ -979,22 +979,46 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   recorded).
 - **How it fails.** A call answered 5xx or not answered within `ROW_STORE_TIMEOUT_S` is
   tried again after `ROW_STORE_RETRY_S`, three tries in all (`client.TRIES`); a 4xx is not
-  tried again. A refusal, or a row store that does not answer, records `row-store-failed`
-  naming the table (`row_store/{table}/{year}`, `row_store/teams`) and does not raise: the
-  run's files and snapshot are already written and no run is repeated (the plan's decision
-  6; the one catch, `kept` on the allowed-fallbacks list). A check that differs records
-  `row-store-differs`; the fill repairs it once its cause is found. Nothing raised holds the
-  token.
-- **The budget.** One publish's calls, waits and pauses take at most
-  `ROW_STORE_SEND_BUDGET_S` (15 s) inside the server: each call's time-out is the smaller of
-  `ROW_STORE_TIMEOUT_S` and what is left, no call starts once it is spent, and no batch is
-  sent when less than two of the slowest call so far is left (a batch and the commit). A
-  send stopped by the budget commits what it sent and records the note `row-store-behind`;
-  the next publish sends the rest.
+  tried again. Every answer is read through `client._int`/`_str`: a 200 of another shape is
+  a refusal. The step has one outer edge, `send.publish_rows`, which takes every
+  `client.PublishStepFailed` (a refusal, no answer within the retries or the budget, an
+  answer of another shape, at any call the check's included, or a last-sent record that
+  cannot be read or written, `record.RecordUnavailable`) and records one
+  `row-store-failed` naming the table (`row_store/{table}/{year}`, `row_store/teams`)
+  without raising: the run's files and snapshot are already written, its later steps run
+  and no run is repeated (the design's phase 1; the one catch, `kept` on the
+  allowed-fallbacks list). Nothing inside the step catches these. The daily sweep records
+  a season's etags when its reprocess recorded only these kinds or `health-check-failed`
+  (`sweep.AFTER_THE_PUBLISH`). A check that differs records `row-store-differs`; the fill
+  repairs it once its cause is found. Nothing raised holds the token.
+- **The budget.** `ROW_STORE_SEND_BUDGET_S` (15 s) counts from the built rows: the
+  record's reads, every call, the waits and pauses, and the check. Each call's time-out is
+  the smaller of `ROW_STORE_TIMEOUT_S` and what is left, no call starts once it is spent,
+  and no batch is sent unless the batch, the commit and the check's calls (one a table)
+  still fit at the slowest call so far. A send stopped by the budget commits what it sent
+  and records the note `row-store-behind`, as does a complete send that left no time for
+  the check; the next publish sends the rest. Building the rows is outside the budget: a
+  whole season (2026, 48,821 rows) takes 28 to 30 s of CPU and 1.1 GB of memory (the
+  plan's "Differences from the approved design", item 4).
+- **The column version.** Each publish's opening carries `schema.json`'s `version`
+  (`schema.columns_version`, over every stored column); a row store built with another
+  answers 409. Regenerate `schema.json` (`python -m src.row_store.schema --write`) after a
+  model's columns change; the row store adds the new columns itself, and the next fill
+  writes them.
 - **The fill** (`python -m src.row_store.fill [--year YEAR] [--store main] [--check-only]`,
   source `job-row-store-fill`) brings a row store to the pipeline tables from its own keys,
   with no budget, makes each last-sent record again and prints
   `row-store-fill {year} {table} upserts=… deletes=… count=… equal=yes|no`.
+- **The replay** (`python -m src.row_store.replay --day YYYY-MM-DD --season 2026
+  [--batch-rows N] [--pause-s S]`, or `--season 2026 --list-days`; source `job-replay`,
+  the Cloud Run job of `make replay-match-day`, run limit 21,600 s) sends to the row store
+  `replay` only, with no budget, to time publishes against reads. Publish 0 brings it to
+  the season as at the day's start (every match of the day and after unplayed, the season
+  rated again) against its own keys; each later publish plays the matches of one minute of
+  the day and rates the season again as a cycle does, sending against an in-memory
+  record. It asks TBA nothing, so rankings and alliances stay as the tables hold them, and
+  writes nothing to Google's storage or the site bucket. One line per publish: `replay
+  {day} publish={i} matches={m} upserts=… deletes=… rows_written=… send_s=…`.
 - **Run figures**: `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`,
   `row_store_batches`, `row_store_retries`, `row_store_checked`, `row_store_differs` and the
   gauge `row_store_send_s`, on the cycles, the team refresh, the reprocess job, the fill and

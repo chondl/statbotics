@@ -6,7 +6,7 @@
 import { answerCached } from "./cache";
 import type { Made } from "./cache";
 import type { Param, ParamSpec } from "./params";
-import { percentDecode } from "./params";
+import { canonicalQuery, percentDecode } from "./params";
 import { rowStore } from "./row_store";
 import type { Env, StoreTiming } from "./types";
 
@@ -278,6 +278,7 @@ export async function route(request: Request, env: Env, ctx: ExecutionContext): 
   };
   // A read the row store fails, or cannot be reached for, raises: index.ts answers it 500
   // with one Sentry error (interfaces 7.1).
-  const { response, cached } = await answerCached(request, env, ctx, fromStore, family);
+  const parts = { query: canonicalQuery(def.query, url.search), timed: def.name === "upcoming" };
+  const { response, cached } = await answerCached(request, env, ctx, fromStore, family, parts);
   return { response, family, cached, storeMs, timing };
 }

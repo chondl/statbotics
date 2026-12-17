@@ -270,6 +270,31 @@ def test_a_reprocess_that_published_but_failed_a_health_check_records_its_etags(
     assert ("job-tba-sweep", "fail", "health-check-failed", "2019") in failures_seen
 
 
+@pytest.mark.parametrize("kind", ["row-store-failed", "row-store-differs"])
+def test_a_sweep_whose_reprocess_records_a_row_store_failure_records_its_etags(gcs, monkeypatch, failures_seen, kind):
+    """Phase 1 review, finding 3: the row store's failures are recorded after the
+    season's files and snapshot are published, so reprocessing the season again would
+    change nothing; its etags are recorded and the failure stands."""
+    from src import failures
+
+    _seed_year(2019)
+    tba_cache.set_sweep_cursor(2019)
+    changed_url = "event/2019aaa/matches"
+    FakeTBA(monkeypatch, {changed_url: (["fresh"], 'W/"new"')})
+
+    def publishes_and_the_row_store_fails(year):
+        failures.current().fail(kind, f"row_store/matches/{year}")
+
+    monkeypatch.setattr(data_main, "reprocess_year", publishes_and_the_row_store_fails)
+
+    result = sweep.revalidate_tba()
+
+    assert result["reprocessed"] is True
+    assert tba_cache.stored_etag(changed_url) == 'W/"new"'
+    assert "reprocess:2019" not in result.get("errors", [])
+    assert ("job-tba-sweep", "fail", kind, "row_store/matches/2019") in failures_seen
+
+
 def test_a_reprocess_that_recorded_another_failure_keeps_the_old_etags(gcs, monkeypatch):
     from src import failures
 

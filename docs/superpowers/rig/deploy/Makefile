@@ -233,8 +233,8 @@ API_WORKER_DEPS_CMD = yarn --cwd $(API_WORKER_DIR) install --frozen-lockfile --n
   --cache-folder $(SHIP_YARN_CACHE)
 DEPLOY_API_WORKER_CMD = $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --var RELEASE_COMMIT:$(RELEASE) \
   --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var PUBLISH_PROBE:$(PUBLISH_PROBE) --var IDLE_PROBE:$(IDLE_PROBE)
-# The test address answers /v3/ with the release's header, and every API address's route
-# still names API_ADDRESSES_SERVED_BY (phases 1 and 2: the server answers every client).
+# The test address answers /v3/ with the release's header, and the primary API address's
+# route still names API_ADDRESSES_SERVED_BY (phases 1 and 2: the server answers every client).
 API_WORKER_CHECK_CMD = python3 -u $(RIG_DIR)/api_worker_check.py --address https://$(TEST_ADDRESS) \
   --commit $(RELEASE) --served-by $(API_ADDRESSES_SERVED_BY) --api-host $(API_DOMAIN) --api $(CF_API)
 
@@ -269,7 +269,7 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # anything in production changes. Then `ship: live in N s`, a finding over 5
 # minutes, and `failure_check.py --init` (_started.json, only if absent).
 # Second part, each run even when an earlier one failed: api-worker-check (the
-# test address serves the commit; the API addresses still name the proxy),
+# test address serves the commit; the primary API address still names the proxy),
 # ship-check (with the commit), check-prepared, failure-check (with the ship's
 # start as `since`).
 # The last line is `ship: ok` or `ship: failed (<names>)`; the exit status is

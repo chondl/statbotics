@@ -12,12 +12,14 @@ Two checks, both run, every problem named:
    domain's first deploy waits for its certificate, so one answer of the previous release
    is not a failure; the release not served at the bound is. Each read is tried again on a
    timeout or a 429/5xx (`http_reads.Reader`), so one slow or refused read decides nothing.
-2. **Every API address still names the proxy.** In phases 1 and 2 the server answers every
-   client: the Worker route `<api-host>/*` of each `--api-host` must name the Worker
-   `--served-by`, read from the primary account's Worker scripts list
+2. **The primary API address still names the proxy.** In phases 1 and 2 the server
+   answers every client: the Worker route `<api-host>/*` of each `--api-host` must name the
+   Worker `--served-by`, read from the primary account's Worker scripts list
    (`GET /accounts/{account}/workers/scripts`, each script with its `routes`; seen in
    testdata/r2/workers-scripts.json, Mon 12-14). A route naming another Worker, or no route,
-   fails.
+   fails. The ship passes the primary API address only: the legacy address is in the other
+   Cloudflare account, whose scripts this check does not read (phase 2 gives the ship that
+   account's credentials).
 
 Reads POPCORNPENGUINS_CLOUDFLARE_API_TOKEN and POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID from the
 environment; a missing one fails naming it. The token is sent to Cloudflare only, in its
@@ -92,7 +94,7 @@ def main(argv=None, *, transport=urlopen_transport, environ=os.environ, clock=ti
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--address", required=True, help="the test address, https://…")
     ap.add_argument("--commit", required=True, help="the release just shipped (40 hex)")
-    ap.add_argument("--served-by", required=True, help="the Worker every API address's route must name")
+    ap.add_argument("--served-by", required=True, help="the Worker each --api-host's route must name")
     ap.add_argument("--api-host", action="append", required=True, help="an API address (repeatable)")
     ap.add_argument("--api", default=API, help=argparse.SUPPRESS)  # tests point it at a fake
     ap.add_argument("--release-wait", type=float, default=180.0,

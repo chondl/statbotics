@@ -48,8 +48,17 @@ async function inForce(env: Env, path: string, family: string): Promise<number> 
   }
 }
 
-export function cacheKey(inForceNumber: number, url: URL): string {
-  return `${CACHE_ORIGIN}/${inForceNumber}${url.pathname}?${url.search.slice(1)}`;
+// How long an answer that depends on the time is kept: the Upcoming list, chosen from now
+// minus five minutes (the server keeps its own for two).
+export const TIMED_KEEP_MS = 60_000;
+
+// What makes an answer's key besides the publish number: the path, the query as the route
+// reads it (params.canonicalQuery), and for an answer that depends on the time, its minute.
+export type KeyParts = { query: string; timed: boolean };
+
+export function cacheKey(inForceNumber: number, path: string, parts: KeyParts, nowMs: number): string {
+  const minute = parts.timed ? `/m${Math.floor(nowMs / TIMED_KEEP_MS)}` : "";
+  return `${CACHE_ORIGIN}/${inForceNumber}${minute}${path}?${parts.query}`;
 }
 
 // An answer made for a request: its status, its body and its headers.
@@ -64,10 +73,11 @@ export async function answerCached(
   env: Env,
   ctx: ExecutionContext,
   answer: () => Promise<Made>,
-  family = "other",
+  family: string,
+  parts: KeyParts,
 ): Promise<{ response: Response; cached: boolean }> {
   const url = new URL(request.url);
-  const key = cacheKey(await inForce(env, `${url.pathname}${url.search}`, family), url);
+  const key = cacheKey(await inForce(env, `${url.pathname}${url.search}`, family), url.pathname, parts, clock.now());
   const hit = await caches.default.match(key);
   if (hit !== undefined) {
     const headers = new Headers(hit.headers);
@@ -81,7 +91,7 @@ export async function answerCached(
     // rules, which a cache may follow, store no 400 or 422 however long its max-age.
     const stored = new Headers(made.headers);
     stored.set(STATUS_HEADER, String(made.status));
-    stored.set("cache-control", "public, max-age=86400");
+    stored.set("cache-control", `public, max-age=${parts.timed ? TIMED_KEEP_MS / 1000 : 86400}`);
     for (const name of OWN_HEADERS) stored.delete(name);
     ctx.waitUntil(caches.default.put(key, new Response(made.body, { status: 200, headers: stored })));
   }

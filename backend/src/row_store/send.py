@@ -10,12 +10,21 @@ run happen again or change what the run published:
    ``ROW_STORE_SEND_BUDGET_S``;
 2. the last-sent record takes every acknowledged row, whatever the outcome, so the
    next publish of the season sends the accumulated difference and nothing twice;
-3. a refusal, or a row store that does not answer within the budget, records
-   ``row-store-failed`` and does not raise (the plan's decision 6, on the
-   allowed-fallbacks list as ``kept``); a send stopped by the budget with rows left
-   records the note ``row-store-behind``;
+3. a send stopped by the budget with rows left records the note ``row-store-behind``;
 4. only after a complete send, ``check_season``: a difference records
    ``row-store-differs``.
+
+The budget ``ROW_STORE_SEND_BUDGET_S`` counts from when the rows are built: reading the
+last-sent record, every call (the check's included) and the pauses. The record's writes
+follow the calls, bounded by the storage client's time-outs. Building the rows is not
+bounded by it; its cost for a whole season is measured and stated in the plan.
+
+The step's outer edge, ``publish_rows``, takes every ``PublishStepFailed`` (a refusal,
+no answer within the retries or the budget, an answer of another shape, a last-sent
+record that cannot be read or written) and records it as one ``row-store-failed`` naming
+the table, without raising: in phases 1 and 2 the row store's failure costs the run
+nothing (the design's phase 1; the plan's decision 6; on the allowed-fallbacks list as
+``kept``). It is the one place: nothing inside the step catches these.
 """
 
 import hashlib
@@ -27,7 +36,8 @@ from src.data.utils import objs_type
 from src.db.models import Team
 from src.row_store import client as rc
 from src.row_store import record
-from src.row_store.client import RowStoreClient, RowStoreRefused
+from src.row_store.client import PublishStepFailed, RowStoreClient, RowStoreRefused
+from src.row_store.schema import version as schema_version
 from src.row_store.rows import SEASONAL, Row, Tables, build_rows, teams_rows, with_boards
 
 # The order a publish sends its tables in (interfaces, section 5).
@@ -68,6 +78,9 @@ def publish_meta() -> Dict[str, object]:
 
     curr = constants.CURR_YEAR
     return {
+        # The row store's column version this code builds rows for (schema.json): a row
+        # store built with another refuses the publish, 409 naming both.
+        "schema": schema_version(),
         "curr_year": curr,
         "upcoming_seasons": upcoming_seasons(),
         "breakdown_seasons": [y for y in range(2016, curr + 1) if has_breakdown(y)],
@@ -96,13 +109,15 @@ def send_season(
     """One publish of the rows whose hash differs from ``previous(table, year)`` (or is
     absent there), and deletes of the keys ``previous`` holds that are gone; batches of
     at most ``ROW_STORE_BATCH_ROWS``, table by table, a pause of ``ROW_STORE_PAUSE_S``
-    after each; then the commit. When less of the budget is left than two of the
-    slowest call so far (a batch and the commit), it sends no more batches, commits what was sent and returns
-    ``complete=False``. A refusal raises ``RowStoreRefused`` with ``result`` (the
-    acknowledged rows) and ``table`` attached."""
+    after each; then the commit. When less of the budget is left than a batch, the
+    commit and the check's calls (one a table) would take at the slowest call so far, it
+    sends no more batches, commits what was sent and returns ``complete=False``, so a
+    complete send leaves the check its time. A refusal raises ``RowStoreRefused`` with
+    ``result`` (the acknowledged rows) and ``table`` attached."""
     batch_rows = int(settings.tunable("ROW_STORE_BATCH_ROWS"))
     pause_s = float(settings.tunable("ROW_STORE_PAUSE_S"))
     order = _ordered(tables)
+    calls_after = 1 + len(order)
     result = SendResult()
     client.start_budget(budget_s)
     table = order[0] if order else None
@@ -117,7 +132,7 @@ def send_season(
             acked = result.acknowledged[table] = {}
             items: List[Tuple[str, Optional[Row]]] = [(r.k, r) for r in upserts] + [(k, None) for k in deletes]
             for start in range(0, len(items), batch_rows):
-                if client.nearly_spent():
+                if client.nearly_spent(calls_after):
                     result.stopped_at = table
                     break
                 chunk = items[start : start + batch_rows]
@@ -152,7 +167,11 @@ def _checksum(rows: Dict[str, Row]) -> str:
 def check_table(year: int, table: str, rows: Dict[str, Row], client: RowStoreClient) -> Tuple[int, bool]:
     """The row store's count of one table-season and whether it holds exactly these
     rows (count and checksum); a difference is recorded ``row-store-differs``."""
-    count, checksum = client.check(table, season_of(table, year))
+    try:
+        count, checksum = client.check(table, season_of(table, year))
+    except RowStoreRefused as e:
+        e.table = table
+        raise
     failures.count("row_store_checked")
     equal = (count, checksum) == (len(rows), _checksum(rows))
     if not equal:
@@ -176,12 +195,17 @@ def count_sent(result: SendResult) -> None:
     failures.count("row_store_batches", totals["batches"])
 
 
-def record_sent(store: str, year: int, result: SendResult) -> None:
-    """Every acknowledged row into the last-sent record."""
+def record_sent(
+    store: str, year: int, result: SendResult, held: Optional[Dict[str, Dict[str, str]]] = None
+) -> None:
+    """Every acknowledged row into the last-sent record; ``held``: each table's record as
+    the publish read it."""
     if result.publish is None:
         return
     for table, acked in result.acknowledged.items():
-        record.update_record(store, table, season_of(table, year), result.publish, acked)
+        record.update_record(
+            store, table, season_of(table, year), result.publish, acked, None if held is None else held[table]
+        )
 
 
 def _tables(year: int, objs: objs_type, teams: Optional[List[Team]], only: Optional[Tuple[str, ...]]) -> Tables:
@@ -204,34 +228,69 @@ def publish_rows(
     if not settings.switch("ROW_STORE_SEND"):
         return
     started = rc._monotonic()
-    tables = _tables(year, objs, teams, only)
-    client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
     run = failures.current()
+    first = "teams" if only == ("teams",) else TABLE_ORDER[0]
+    try:
+        _publish(year, objs, teams, only, run, started)
+    except PublishStepFailed as e:
+        # The step's outer edge, the one place its failures are taken in. In phases 1
+        # and 2 a row store that is down, slow, refusing or answering another shape, or
+        # a last-sent record that cannot be read or written, costs the run nothing: the
+        # run's files and snapshot are written, no run is stopped or repeated, and the
+        # failure is one row-store-failed (the design, "Phase 1: the row store, filled
+        # from Google": its failure costs nothing a client sees; the plan's decision 6).
+        print(f"ROW STORE {year} not updated: {e}")
+        run.fail("row-store-failed", subject(e.table or first, year))
+    finally:
+        failures.gauge("row_store_send_s", rc._monotonic() - started)
+
+
+def _publish(
+    year: int,
+    objs: objs_type,
+    teams: Optional[List[Team]],
+    only: Optional[Tuple[str, ...]],
+    run: "failures.Run",
+    started: float,
+) -> None:
+    """The step inside its outer edge. The budget counts from when the rows are built:
+    the record's reads, every call (the check's included) and the pauses are inside it;
+    the record's writes come after the calls and are bounded by the storage client's own
+    time-outs. Building the rows is outside it: a whole season (2026, 48,821 rows) takes
+    28 to 30 s of CPU and 1.1 GB of memory (the plan, "Differences from the approved
+    design")."""
     budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
+    client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
+    tables = _tables(year, objs, teams, only)
+    started = rc._monotonic()
+    held = {table: record.read_record(STORE, table, season_of(table, year)) for table in _ordered(tables)}
     try:
         result = send_season(
             year,
             tables,
-            previous=lambda table, season: record.read_record(STORE, table, season),
+            previous=lambda table, season: held[table],
             client=client,
             source=run.source,
-            budget_s=budget_s,
+            budget_s=max(0.0, budget_s - (rc._monotonic() - started)),
         )
     except RowStoreRefused as e:
-        # Decision 6: the run's files and snapshot are written; the row store's
-        # failure is recorded, not repeated, and the next publish sends what is owed.
+        # The acknowledged rows go on the record first, so the next publish of the
+        # season sends what is still owed and nothing twice.
         failed: SendResult = e.result  # type: ignore[attr-defined]
-        record_sent(STORE, year, failed)
+        record_sent(STORE, year, failed, held)
         count_sent(failed)
-        print(f"ROW STORE {year} not updated: {e}")
-        run.fail("row-store-failed", subject(e.table, year))  # type: ignore[attr-defined]
-        failures.gauge("row_store_send_s", rc._monotonic() - started)
-        return
-    record_sent(STORE, year, result)
+        raise
+    record_sent(STORE, year, result, held)
     count_sent(result)
     if result.stopped_at is not None:
         print(f"ROW STORE {year} behind: the budget of {budget_s:g} s stopped the send at {result.stopped_at}")
         run.note("row-store-behind", subject(result.stopped_at, year))
-    else:
-        check_season(year, tables, client)
-    failures.gauge("row_store_send_s", rc._monotonic() - started)
+        return
+    order = _ordered(tables)
+    if order and client.nearly_spent(len(order) - 1):
+        # Every row is sent and committed, but the check's calls no longer fit in the
+        # budget: the next complete publish of the season checks.
+        print(f"ROW STORE {year} behind: the budget of {budget_s:g} s left no time for the check")
+        run.note("row-store-behind", subject(order[0], year))
+        return
+    check_season(year, tables, client)

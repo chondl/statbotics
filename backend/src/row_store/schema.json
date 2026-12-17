@@ -1,5 +1,6 @@
 {
  "schema": 1,
+ "version": "85180d417381",
  "tables": {
   "team_years": {
    "tablename": "team_years",

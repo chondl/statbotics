@@ -48,12 +48,16 @@ class Store(BaseAdapter):
     clock; ``refuse_at`` (call index -> status) answers instead; ``hang`` makes every
     call go unanswered for its whole time-out."""
 
-    def __init__(self, fake, clock, cost=0.0, refuse_at=None, hang=False):
+    def __init__(self, fake, clock, cost=0.0, refuse_at=None, hang=False, answer_at=None, refuse_path=None):
         self.inner = fake.adapter()
         self.clock = clock
         self.cost = cost
         self.refuse_at = dict(refuse_at or {})
         self.hang = hang
+        # call index -> a 200 answer's JSON body in place of the fake's
+        self.answer_at = dict(answer_at or {})
+        # (path start, status): every call whose path starts so is answered that status
+        self.refuse_path = refuse_path
         self.calls = []
 
     def send(self, request, **kwargs):  # type: ignore[override]
@@ -62,11 +66,18 @@ class Store(BaseAdapter):
         if self.hang:
             self.clock.t += kwargs["timeout"]
             raise requests.exceptions.ConnectTimeout("no answer")
+        if self.cost > kwargs["timeout"]:
+            # Not answered within the call's time-out, as the transport would see it.
+            self.clock.t += kwargs["timeout"]
+            raise requests.exceptions.ReadTimeout("no answer in time")
         self.clock.t += self.cost
-        if i in self.refuse_at:
+        status = self.refuse_at.get(i)
+        if self.refuse_path is not None and request.path_url.split("/_row-store/main", 1)[1].startswith(self.refuse_path[0]):
+            status = self.refuse_path[1]
+        if status is not None or i in self.answer_at:
             response = requests.Response()
-            response.status_code = self.refuse_at[i]
-            response._content = b'{"detail":"refused"}'
+            response.status_code = status or 200
+            response._content = b'{"detail":"refused"}' if status else json.dumps(self.answer_at[i]).encode()
             response.request = request
             return response
         return self.inner.send(request, **kwargs)
@@ -331,14 +342,15 @@ def test_a_send_stopped_by_the_budget_records_the_note_row_store_behind(
 ):
     monkeypatch.setenv("ROW_STORE_BATCH_ROWS", "65")
     pipeline.given[PAST] = season(PAST, matches=60)
-    # 4 s a call in a budget of 15 s: the opening, one batch, then the commit.
-    transport.adapter = Store(fake, clock, cost=4.0)
+    # 1.5 s a call in a budget of 15 s: the opening, then a batch only while a batch, the
+    # commit and the check's five calls still fit (13.5 s and 12 s left, then 10.5 s).
+    transport.adapter = Store(fake, clock, cost=1.5)
     with failures.run("job-reprocess", long=True, season=PAST) as run:
         data_main.process_year(PAST, False, False, True, [], pipeline.given[PAST], {})
-    assert ("job-reprocess", "note", "row-store-behind", f"row_store/events/{PAST}") in failures_seen
+    assert ("job-reprocess", "note", "row-store-behind", f"row_store/team_years/{PAST}") in failures_seen
     assert not run.failed
     calls = [c[1].rsplit("/", 1)[-1] for c in transport.adapter.calls]
-    assert calls == ["publish", "rows", "commit"]  # no check after an incomplete send
+    assert calls == ["publish", "rows", "rows", "commit"]  # no check after an incomplete send
     assert run.figures.get("row_store_checked", 0) == 0
     assert fake.stores["main"].in_force == 1
 
@@ -356,3 +368,128 @@ def test_a_past_season_s_recompute_sends_its_season_and_no_teams(
     assert sorted(gcs.objects) == sorted(
         f"state/row_store/main/{PAST}/{t}.json" for t in ("year", "events", "team_years", "team_events", "matches")
     )
+
+
+# --- the publish step's outer edge (phase 1 review, findings 1, 2, 4 and 5) ------------
+#
+# In phases 1 and 2 a row store that is down, slow, refusing or answering in another
+# shape, or a last-sent record that cannot be read or written, costs the run nothing: the
+# run's later steps run, nothing is raised, and the step records one row-store-failed.
+
+AFTER = ["persist", "invariants"]
+
+
+def _reprocess(pipeline, season, matches=60):
+    pipeline.order.clear()
+    pipeline.given[PAST] = season(PAST, matches=matches)
+    with failures.run("job-reprocess", long=True, season=PAST) as run:
+        data_main.process_year(PAST, False, False, True, [], pipeline.given[PAST], {})
+    return run
+
+
+def _row_store_failures(failures_seen):
+    return [s for s in failures_seen if s[1] in ("fail", "note")]
+
+
+def test_a_check_the_row_store_fails_records_row_store_failed_and_the_run_goes_on(
+    pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
+):
+    transport.adapter = Store(fake, clock, refuse_path=("/check", 500))
+    run = _reprocess(pipeline, season)
+    assert pipeline.order[-2:] == AFTER
+    assert _row_store_failures(failures_seen) == [
+        ("job-reprocess", "fail", "row-store-failed", f"row_store/year/{PAST}")
+    ]
+    assert run.failed
+    # The send was complete and committed; its rows are on the last-sent record.
+    assert fake.stores["main"].in_force == 1
+    assert f"state/row_store/main/{PAST}/matches.json" in gcs.objects
+
+
+def test_a_slow_row_store_whose_every_call_is_answered_never_stops_the_run_and_the_step_keeps_its_budget(
+    pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
+):
+    monkeypatch.setenv("ROW_STORE_BATCH_ROWS", "65")
+    for cost in (0.5, 1.0, 2.0, 3.0):
+        transport.adapter = Store(fake, clock, cost=cost)
+        failures_seen.clear()
+        start = clock.t
+        _reprocess(pipeline, season)
+        assert pipeline.order[-2:] == AFTER, cost
+        assert clock.t - start <= 15.0, cost
+        kinds = [s[2] for s in _row_store_failures(failures_seen)]
+        assert kinds in ([], ["row-store-behind"]), (cost, kinds)
+
+
+def test_a_row_store_answering_another_shape_records_row_store_failed_and_the_run_goes_on(
+    pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
+):
+    transport.adapter = Store(fake, clock, answer_at={0: {"ok": True}})
+    _reprocess(pipeline, season)
+    assert pipeline.order[-2:] == AFTER
+    assert _row_store_failures(failures_seen) == [
+        ("job-reprocess", "fail", "row-store-failed", f"row_store/year/{PAST}")
+    ]
+
+
+def test_a_last_sent_record_that_cannot_be_read_records_row_store_failed_sends_nothing_and_the_run_goes_on(
+    pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
+):
+    from src.row_store import record
+
+    def unreadable(bucket, name):
+        raise RuntimeError("the store did not answer")
+
+    monkeypatch.setattr(record.state_objects, "read", unreadable)
+    _reprocess(pipeline, season)
+    assert pipeline.order[-2:] == AFTER
+    assert _row_store_failures(failures_seen) == [
+        ("job-reprocess", "fail", "row-store-failed", f"row_store/year/{PAST}")
+    ]
+    assert transport.adapter.calls == []
+
+
+def test_a_last_sent_record_that_cannot_be_written_records_row_store_failed_and_the_run_goes_on(
+    pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
+):
+    from src.row_store import record
+
+    def unwritable(bucket, name, data, content_type, **kwargs):
+        raise RuntimeError("the store refused the write")
+
+    monkeypatch.setattr(record.state_objects, "upload", unwritable)
+    _reprocess(pipeline, season)
+    assert pipeline.order[-2:] == AFTER
+    assert _row_store_failures(failures_seen) == [
+        ("job-reprocess", "fail", "row-store-failed", f"row_store/year/{PAST}")
+    ]
+
+
+def test_the_budget_counts_from_the_built_rows_and_holds_the_record_s_reads(
+    pipeline, monkeypatch, fake, transport, gcs, season, clock, failures_seen
+):
+    # Building the rows is outside the budget (measured, the plan); the record's reads,
+    # the calls and the check are inside it.
+    from src.row_store import record
+    from src.row_store import send as sd
+
+    built, read = sd._tables, record.state_objects.read
+
+    def slow_build(*a, **k):
+        clock.t += 20.0
+        return built(*a, **k)
+
+    def slow_read(bucket, name):
+        clock.t += 1.0
+        return read(bucket, name)
+
+    monkeypatch.setattr(sd, "_tables", slow_build)
+    monkeypatch.setattr(record.state_objects, "read", slow_read)
+    transport.adapter = Store(fake, clock, cost=0.5)
+    start = clock.t
+    _reprocess(pipeline, season)
+    assert pipeline.order[-2:] == AFTER
+    assert clock.t - start <= 20.0 + 15.0
+    # 5 s of reads, then 0.5 s calls: the send completes and the check runs.
+    assert _row_store_failures(failures_seen) == []
+    assert fake.stores["main"].in_force == 1

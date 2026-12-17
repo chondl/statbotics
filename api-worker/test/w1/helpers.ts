@@ -63,6 +63,7 @@ export async function reset(store: StoreName = "main", numbers: "keep" | "reset"
 }
 
 export const BEGIN = {
+  schema: SCHEMA.version,
   source: "cycle-current",
   curr_year: 2027,
   upcoming_seasons: [2027, 2026],

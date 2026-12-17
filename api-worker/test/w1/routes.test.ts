@@ -95,7 +95,7 @@ describe("the public routes", () => {
       expect([path, r.response.headers.get("access-control-allow-origin")]).toEqual([path, "*"]);
       expect([path, r.response.headers.get("x-statbotics-release")]).toEqual([path, RELEASE]);
     }
-    const failing = await get("/v3/teams?x=1", { env: { ROW_STORE: unreachable() } as Partial<Env> });
+    const failing = await get("/v3/teams?country=Nowhere", { env: { ROW_STORE: unreachable() } as Partial<Env> });
     expect(failing.status).toBe(500);
     expect(failing.response.headers.get("access-control-allow-origin")).toBe("*");
     expect(failing.response.headers.get("x-statbotics-release")).toBe(RELEASE);

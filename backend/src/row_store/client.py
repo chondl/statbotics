@@ -36,9 +36,18 @@ def new_session() -> requests.Session:
     return requests.Session()
 
 
-class RowStoreRefused(Exception):
-    """A call answered 4xx, or not answered after its retries or within the budget;
-    ``str(e)`` names the call, never the token."""
+class PublishStepFailed(Exception):
+    """What the publish step's outer edge takes in phases 1 and 2 (``send.publish_rows``):
+    the row store refused, did not answer or answered another shape, or the last-sent
+    record could not be read or written. ``table`` names the table it happened at, when
+    known."""
+
+    table: Optional[str] = None
+
+
+class RowStoreRefused(PublishStepFailed):
+    """A call answered 4xx or 200 of another shape, or not answered after its retries
+    or within the budget; ``str(e)`` names the call, never the token."""
 
 
 def rows_body(table: str, upserts: List[Row], deletes: List[str]) -> Dict[str, Any]:
@@ -76,11 +85,12 @@ class RowStoreClient:
             return None
         return max(0.0, self._deadline - _monotonic())
 
-    def nearly_spent(self) -> bool:
-        """Less is left than two of the longest call so far, one batch and the
-        commit after it (or nothing at all)."""
+    def nearly_spent(self, calls_after: int = 1) -> bool:
+        """Less is left than one batch and the ``calls_after`` calls that must follow it
+        (the commit, and the check's calls), each as long as the longest call so far
+        (or nothing at all)."""
         left = self.left()
-        return left is not None and (left <= 0.0 or left <= 2 * self.slowest_s)
+        return left is not None and (left <= 0.0 or left <= (1 + calls_after) * self.slowest_s)
 
     def pause(self, seconds: float) -> None:
         """A wait inside the budget: cut to what is left."""
@@ -144,23 +154,46 @@ class RowStoreClient:
 
     # --- the protocol ---------------------------------------------------------
 
+    # Each answer is read through ``_int`` and ``_str``: an answer of another shape (a
+    # wrong address, a Worker of another version) is a refusal naming the call and the
+    # field, as a 4xx is.
+
     def begin(self, source: str, meta: Dict[str, Any]) -> int:
-        return int(self._call("POST", "/publish", {"source": source, **meta})["publish"])
+        return _int(self._call("POST", "/publish", {"source": source, **meta}), "POST /publish", "publish")
 
     def rows(self, n: int, table: str, upserts: List[Row], deletes: List[str]) -> Dict[str, int]:
         answer = self._call("POST", f"/publish/{n}/rows", rows_body(table, upserts, deletes))
-        return {key: int(answer[key]) for key in ("upserted", "deleted", "rows_written")}
+        return {key: _int(answer, "POST /publish/{n}/rows", key) for key in ("upserted", "deleted", "rows_written")}
 
     def commit(self, n: int) -> None:
-        self._call("POST", f"/publish/{n}/commit", {})
+        _int(self._call("POST", f"/publish/{n}/commit", {}), "POST /publish/{n}/commit", "publish")
 
     def check(self, table: str, year: Optional[int]) -> Tuple[int, str]:
         answer = self._call("GET", "/check" + _query(table, year))
-        return int(answer["count"]), str(answer["checksum"])
+        return _int(answer, "GET /check", "count"), _str(answer, "GET /check", "checksum")
 
     def keys(self, table: str, year: Optional[int]) -> Dict[str, str]:
-        answer = self._call("GET", "/keys" + _query(table, year))
-        return {k: h for k, h in answer["keys"]}
+        listed = self._call("GET", "/keys" + _query(table, year)).get("keys")
+        pairs = listed if isinstance(listed, list) else None
+        if pairs is None or not all(
+            isinstance(p, list) and len(p) == 2 and all(isinstance(x, str) for x in p) for p in pairs
+        ):
+            raise RowStoreRefused("GET /keys: answered 200 without `keys` as a list of [key, hash] pairs")
+        return {k: h for k, h in pairs}
+
+
+def _int(answer: Dict[str, Any], call: str, key: str) -> int:
+    value = answer.get(key)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise RowStoreRefused(f"{call}: answered 200 without `{key}` as a whole number")
+    return value
+
+
+def _str(answer: Dict[str, Any], call: str, key: str) -> str:
+    value = answer.get(key)
+    if not isinstance(value, str):
+        raise RowStoreRefused(f"{call}: answered 200 without `{key}` as text")
+    return value
 
 
 def _query(table: str, year: Optional[int]) -> str:

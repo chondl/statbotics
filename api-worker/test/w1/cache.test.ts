@@ -67,6 +67,35 @@ describe("the cache", () => {
     expect(first.response.headers.get("x-row-store-query-ms")).not.toBeNull();
   });
 
+  it("a parameter the route does not take is not part of the key (FastAPI ignores it)", async () => {
+    // Phase 1 review, finding 6: `?x=1`, `?x=2`, … each a miss would let anyone keep the
+    // row store busy past the cache.
+    await ask("/v3/years?limit=2");
+    expect([lastLine().cached, counts.read]).toEqual([false, 1]);
+    for (const extra of ["&x=1", "&x=2", "&no_cache=1", "&limit_=9"]) {
+      const r = await ask(`/v3/years?limit=2${extra}`);
+      expect([extra, r.status, lastLine().cached, counts.read]).toEqual([extra, 200, true, 1]);
+    }
+    // A parameter given twice is read by its last value, as FastAPI reads it.
+    await ask("/v3/years?limit=5&limit=2");
+    expect([lastLine().cached, counts.read]).toEqual([true, 1]);
+    // The parameters the route takes still make the key.
+    await ask("/v3/years?limit=3");
+    expect([lastLine().cached, counts.read]).toEqual([false, 2]);
+  });
+
+  it("an Upcoming answer, which depends on the time, is kept no longer than one minute", async () => {
+    now = Math.ceil(now / 60_000) * 60_000;
+    await ask("/v3/site/upcoming_matches?limit=5");
+    expect([lastLine().cached, counts.read]).toEqual([false, 1]);
+    now += 59_999;
+    await ask("/v3/site/upcoming_matches?limit=5");
+    expect([lastLine().cached, counts.read]).toEqual([true, 1]);
+    now += 1;
+    await ask("/v3/site/upcoming_matches?limit=5");
+    expect([lastLine().cached, counts.read]).toEqual([false, 2]);
+  });
+
   it("the publish number is read at most every 5 s", async () => {
     for (let i = 0; i < 5; i++) {
       await ask(`/v3/teams?x=${i}`);
@@ -87,7 +116,7 @@ describe("the cache", () => {
       body: { table: "year", upserts: [year("2024", '{"k":"2024"}')], deletes: [] },
     });
     now += IN_FORCE_TTL_MS;
-    const during = await ask("/v3/years?during=1");
+    const during = await ask("/v3/years?offset=0");
     expect([during.status, keysOf(during.body), lastLine().cached]).toEqual([200, ["2019", "2024", "2025", "2026"], false]);
     await call("POST", `/_row-store/main/publish/${opened.publish}/rows`, {
       body: { table: "year", upserts: [year("2023", '{"k":"2023"}')], deletes: [] },
@@ -96,11 +125,11 @@ describe("the cache", () => {
     // Within 5 s of the number's reading, the cached answer stands.
     now += IN_FORCE_TTL_MS - 1;
     const reads = counts.read;
-    expect(keysOf((await ask("/v3/years?during=1")).body)).toEqual(["2019", "2024", "2025", "2026"]);
+    expect(keysOf((await ask("/v3/years?offset=0")).body)).toEqual(["2019", "2024", "2025", "2026"]);
     expect([lastLine().cached, counts.read]).toEqual([true, reads]);
     // The first request 5 s after the reading reads the row store, under the new number.
     now += 1;
-    expect(keysOf((await ask("/v3/years?during=1")).body)).toEqual(["2019", "2023", "2024", "2025", "2026"]);
+    expect(keysOf((await ask("/v3/years?offset=0")).body)).toEqual(["2019", "2023", "2024", "2025", "2026"]);
     expect([lastLine().cached, counts.read]).toEqual([false, reads + 1]);
   });
 

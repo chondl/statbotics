@@ -67,6 +67,19 @@ export function percentDecode(text: string): string {
   return new TextDecoder("utf-8").decode(new Uint8Array(bytes));
 }
 
+// The query as the route reads it: the last value of each parameter the route takes, in
+// the route's order. FastAPI ignores every other parameter and reads a repeated one by
+// its last value, so two queries with the same canonical query have the same answer.
+export function canonicalQuery(spec: ParamSpec, query: string): string {
+  const last = lastValues(query);
+  const kept: [string, string][] = [];
+  for (const name of Object.keys(spec)) {
+    const value = last.get(name);
+    if (value !== undefined) kept.push([name, value]);
+  }
+  return new URLSearchParams(kept).toString();
+}
+
 // The last value of each name in a query string (`?` included or not).
 export function lastValues(query: string): Map<string, string> {
   const out = new Map<string, string>();

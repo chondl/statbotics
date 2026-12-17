@@ -5,8 +5,12 @@
 // answers one public route's request from the tables, timed.
 import { DurableObject } from "cloudflare:workers";
 import { answerRead } from "./queries";
-import { ddl, SCHEMA, storedColumns } from "./schema";
+import { ddl, reconcile, SCHEMA, storedColumns } from "./schema";
 import type { BeginBody, Env, Meta, ReadAnswer, ReadRequest, RowsBody, StoreName } from "./types";
+
+// The row store's clock for the answers that depend on the time (the Upcoming list); the
+// suite sets it to the clock its recorded answers were made at.
+export const storeClock = { now: (): number => Date.now() };
 
 // The most upserts and deletes one batch may hold.
 export const MAX_BATCH_ROWS = 1000;
@@ -22,6 +26,7 @@ const PUBLIC_META = [
 ] as const;
 const PENDING_KEYS = ["curr_year", "upcoming_seasons", "breakdown_seasons", "probe_year"] as const;
 const BEGIN_FIELDS: [keyof BeginBody, "string" | "int" | "list"][] = [
+  ["schema", "string"],
   ["source", "string"],
   ["curr_year", "int"],
   ["upcoming_seasons", "list"],
@@ -130,6 +135,7 @@ export class RowStore extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     for (const statement of ddl()) ctx.storage.sql.exec(statement);
+    reconcile(ctx.storage.sql);
     this.startedAt = Date.now();
   }
 
@@ -166,6 +172,14 @@ export class RowStore extends DurableObject<Env> {
 
   private begin(body: BeginBody): { publish: number; in_force: number } {
     const begin = checkBegin(body);
+    // A publish is opened only by a pipeline building rows for this row store's columns,
+    // and only while every table has them (a table made with an older schema gains its
+    // missing columns here and at the object's start).
+    if (begin.schema !== SCHEMA.version) {
+      throw new Refused(409, `schema ${begin.schema} is not the row store's ${SCHEMA.version}`);
+    }
+    const problems = reconcile(this.ctx.storage.sql);
+    if (problems.length > 0) throw new Refused(409, `the row store's tables differ from its schema: ${problems.join("; ")}`);
     const opened = this.getMeta("opened");
     const n = (opened === null ? 0 : (opened as number)) + 1;
     this.ctx.storage.transactionSync(() => {
@@ -274,7 +288,7 @@ export class RowStore extends DurableObject<Env> {
   async read(req: ReadRequest): Promise<ReadAnswer> {
     const idle = this.touch();
     const started = performance.now();
-    const answer = answerRead(this.ctx.storage.sql, req, this.metaNow(), Date.now());
+    const answer = answerRead(this.ctx.storage.sql, req, this.metaNow(), storeClock.now());
     const query_ms = performance.now() - started;
     return {
       status: answer.status,

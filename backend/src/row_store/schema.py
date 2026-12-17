@@ -12,6 +12,7 @@ every column, except ``year``, whose 117 columns are ``year`` and one JSON colum
 ``extra`` holds the matches table's columns for the two page exceptions.
 """
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -65,8 +66,24 @@ def _table(name: str) -> Dict[str, Any]:
     }
 
 
+def columns_version(tables: Dict[str, Any], extra: Dict[str, List[List[str]]]) -> str:
+    """The version of the row store's columns: the first 12 hex of SHA-256 over every
+    table's stored columns and the extra ones. It changes exactly when a column is added,
+    removed, renamed or changes its kind; each publish's opening carries it, and a row
+    store holding another refuses the publish (interfaces, section 5)."""
+    stored = {name: tables[name]["stored"] + extra.get(name, []) for name in sorted(tables)}
+    text = json.dumps(stored, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
+
+
 def schema() -> Dict[str, Any]:
-    return {"schema": 1, "tables": {name: _table(name) for name in TABLES}, "extra": EXTRA}
+    tables = {name: _table(name) for name in TABLES}
+    return {"schema": 1, "version": columns_version(tables, EXTRA), "tables": tables, "extra": EXTRA}
+
+
+def version() -> str:
+    """The checked-in schema.json's column version (what the API Worker is built with)."""
+    return str(json.loads(SCHEMA_PATH.read_text())["version"])
 
 
 def schema_json() -> str:

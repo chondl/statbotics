@@ -38,6 +38,7 @@ IGNORED_KEYS = ("rows_written", "committed_at")
 MAX_BATCH_ROWS = 1000
 STORES = ("main", "replay")
 BEGIN_FIELDS = (
+    ("schema", str),
     ("source", str),
     ("curr_year", int),
     ("upcoming_seasons", list),
@@ -158,6 +159,8 @@ class FakeRowStore:
             value = body.get(name)
             if not isinstance(value, kind) or isinstance(value, bool):
                 raise _Refused(400, f"bad field: {name}")
+        if body["schema"] != self.schema["version"]:
+            raise _Refused(409, f"schema {body['schema']} is not the row store's {self.schema['version']}")
         store.opened += 1
         store.writing = store.opened
         store.pending = {k: body[k] for k in META_KEYS}

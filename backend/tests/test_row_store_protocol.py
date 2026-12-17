@@ -11,12 +11,14 @@ from pathlib import Path
 
 import pytest
 
+from src.row_store import schema
 from tests.fake_row_store import IGNORED_KEYS, FakeRowStore
 
 VECTORS = json.loads((Path(__file__).parent / "data" / "row_store_protocol.json").read_text())
 
 
 def _numbered(text: str, base: int) -> str:
+    text = text.replace("{schema}", schema.version())
     return re.sub(r"\{n(?:\+(\d+))?\}", lambda m: str(base + int(m.group(1) or 0)), text)
 
 
@@ -47,6 +49,7 @@ def test_the_fake_gives_every_contract_vector_s_status_and_answer(case):
     for step in case["steps"]:
         method, path = step["call"].split(" ", 1)
         raw = step["raw_body"] if "raw_body" in step else (json.dumps(step["body"]) if "body" in step else None)
+        raw = None if raw is None else raw.replace("{schema}", schema.version())
         status, answer = store.handle(method, _numbered(path, base or 0), _headers(step["auth"]), raw)
         if base is None and isinstance(answer, dict) and "publish" in answer and status == 200:
             base = answer["publish"]

@@ -42,9 +42,10 @@ adds".
 1. **The replayed match days are published one minute of match time at a time**, not one
    publish per match (decision 11). The design says the two days are run "match by
    match"; one partial run per scored match of a day of up to about 3,000 matches cannot
-   finish in the time phase 1 has. The replay also holds each event's rankings and
-   alliances as at the day's start, so its measured row counts leave out ranking moves (15
-   to 35 rows a match by the design's computed figures).
+   finish in the time phase 1 has. The replay keeps each event's rankings and alliances
+   as the pipeline tables hold them (TBA's final values; only the ingest writes them and
+   the replay runs none) in every publish, so its measured row counts leave out ranking
+   moves (15 to 35 rows a match by the design's computed figures).
 2. **"Equal under ties" is wider than tied rows** (decision 14): without a `metric`,
    `/v3/matches` with any `district`, and `/v3/team_events` with `norcal` or `socal`, may
    come in any order. The design allows only rows that tie in a sort; the server's order in
@@ -52,6 +53,30 @@ adds".
 3. **New identifiers** the design does not name: the publish number, a row's key, order key
    and row hash, the store names `main` and `replay`, and the client id. They are defined
    in interfaces 3, 5 and 8.4.
+4. **Building a whole season's rows costs more than the design's "seconds the sending
+   takes".** Measured Thu 2026-12-17 on an aarch64 Linux machine, from the 2026 season's
+   pipeline tables read from production (read-only): 48,821 rows (24,341 matches, 11,775
+   team events, 3,835 team years, 341 events, 1 year, 8,528 teams) took 28 to 30 s of CPU on one
+   core over two runs (`build_rows` 11 s, the matches' board columns `with_boards` 17 s), held about
+   630 MB of Python objects at its peak (`tracemalloc`) and grew the process's resident
+   memory by 1.1 GB; the stored answers alone are 155 MB. The step builds every row of the
+   season at each publish, whatever changed, in the serving process, holding the
+   interpreter while it runs. The budget does not bound it (it counts from the built rows),
+   so in phases 1 and 2 a publish of the current season, once it holds a full season's
+   matches, lengthens its run by about half a minute and stalls the server's event loop for
+   that long. A trailing-season publish holds 2026 whole now. Before `ROW_STORE_SEND=1`
+   (coordinator step 6) the owner decides between building only the rows a cycle changed
+   (and the boards' columns only for the seasons whose completed matches changed), building
+   in the fill job alone until phase 4 moves the pipeline out of the server, or accepting
+   the half-minute; the figures are the backing.
+5. **The test address is open to reads in phase 1.** Publishing needs the token; reading
+   does not, and every read that the cache does not hold reaches the one row store. The
+   cache key holds only the parameters a route takes (FastAPI ignores the rest), so a
+   varying unknown parameter no longer defeats the cache, but distinct real queries still
+   reach the row store. The per-client limits arrive, logging only, in phase 2 as the design
+   plans; until then a client that sends many distinct reads can keep the row store busy and
+   delay the pipeline's batches (a delay the budget bounds, recorded `row-store-behind` or
+   `row-store-failed`). This is phase 1's known exposure.
 
 ## Global constraints
 
@@ -803,14 +828,24 @@ of the suite or runs on a schedule.
 6. **In phases 1 and 2 the send runs after the snapshot, within a budget, and a failure is
    recorded, not repeated.** The send diffs against the last-sent record, not the snapshot,
    so the next publish of the season makes good whatever a failed one did not send; a
-   rerun would buy only freshness of a row store no client reads. A refusal or a row store
-   that does not answer records `row-store-failed` (a failure, so the failure record and
-   Sentry show it) and does not raise; a send stopped by the 15-second budget records the
-   note `row-store-behind`. That catch is the one designed degradation the plan adds,
-   `kept` on the allowed-fallbacks list with this decision as its deciding section. The
-   budget is three times the largest publish the design foresees (week 1, about 5 s of
-   paced writes) and a third of a slow partial run. In phase 3 the send moves before the
-   snapshot and `ROW_STORE_SEND` is removed.
+   rerun would buy only freshness of a row store no client reads. The step has one outer
+   edge (`send.publish_rows`): a row store that refuses, does not answer within its retries
+   or the budget, or answers another shape, at any call the check's included, and a
+   last-sent record that cannot be read or written, are each one `row-store-failed` naming
+   the table (a failure, so the failure record and Sentry show it), and nothing is raised:
+   no run is stopped or repeated, and the daily sweep does not reprocess a season for it
+   (it records the season's etags, as for `health-check-failed`). A send stopped by the
+   15-second budget records the note `row-store-behind`, as does a complete send that left
+   no time for the check. That edge is the one designed degradation the plan adds, `kept`
+   on the allowed-fallbacks list with the design's phase 1 ("its failure costs nothing a
+   client sees") as its deciding section. The budget counts from when the rows are built
+   (record reads, calls, pauses, the check); the send stops sending batches while the
+   commit and the check's calls, one a table, still fit. It is three times the largest
+   publish the design foresees (week 1, about 5 s of paced writes) and a third of a slow
+   partial run. Two effects of a recorded `row-store-failed` remain: the cycle's route
+   answers 500, and the gate probes TBA at the next five-minute tick instead of waiting for
+   the hourly probe; the probe finds the snapshot current and starts no cycle. In phase 3
+   the send moves before the snapshot and `ROW_STORE_SEND` is removed.
 7. **The last-sent record** is per table and season in the pipeline's store, by generation,
    and takes every acknowledged row whatever the outcome; the fill reconciles from the row
    store's own keys and rewrites it; the replay keeps its own in memory.

@@ -37,6 +37,26 @@ def test_year_stores_its_year_and_one_json_column_and_every_other_table_its_colu
         assert tables[name]["stored"] == tables[name]["columns"]
 
 
+def test_the_version_changes_exactly_when_a_stored_column_changes():
+    # Phase 1 review, finding 7: each publish's opening carries the version, and a row
+    # store built with another refuses it.
+    doc = schema.schema()
+    tables, extra = doc["tables"], doc["extra"]
+    v = schema.columns_version(tables, extra)
+    assert v == doc["version"] and len(v) == 12
+    added = json.loads(json.dumps(tables))
+    added["teams"]["stored"].append(["new_column", "str"])
+    retyped = json.loads(json.dumps(tables))
+    retyped["teams"]["stored"][0][1] = "str"
+    assert schema.columns_version(added, extra) != v
+    assert schema.columns_version(retyped, extra) != v
+    assert schema.columns_version(tables, {"matches": extra["matches"][:-1]}) != v
+    # The names a metric may take are not stored columns of the year table: no change.
+    described = json.loads(json.dumps(tables))
+    described["year"]["columns"].append(["described", "float"])
+    assert schema.columns_version(described, extra) == v
+
+
 def test_every_table_has_at_most_100_columns():
     doc = schema.schema()
     for name, table in doc["tables"].items():

@@ -174,7 +174,7 @@ def test_the_fixture_rows_are_the_publish_body_then_every_table_s_rows_in_the_pr
     # The script decides the trailing window by the code's rule at its `--now` (open on
     # Sat 2026-03-07), whatever the suite pins.
     assert lines[0] == {
-        "source": "fixture", "curr_year": 2027, "upcoming_seasons": [2027, 2026],
+        "source": "fixture", "schema": schema()["version"], "curr_year": 2027, "upcoming_seasons": [2027, 2026],
         "breakdown_seasons": lines[0]["breakdown_seasons"], "probe_year": 2026,
     }
     assert 2019 in lines[0]["breakdown_seasons"] and 2027 not in lines[0]["breakdown_seasons"]

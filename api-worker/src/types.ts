@@ -25,6 +25,8 @@ export type Meta = {
 };
 
 export type BeginBody = {
+  // The column version the pipeline built its rows for (schema.json's `version`).
+  schema: string;
   source: string;
   curr_year: number;
   upcoming_seasons: number[];

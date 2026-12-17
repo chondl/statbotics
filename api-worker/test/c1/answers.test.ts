@@ -9,7 +9,11 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { equalUnderTies } from "../../src/compare";
+import { storeClock } from "../../src/row_store";
 import type { Answer, UpsertRow } from "../../src/types";
+
+// The clock the server's answers were recorded at (test_api_answers_recorded.py).
+const RECORDED_AT_MS = Date.UTC(2026, 2, 7, 18, 0, 0);
 
 const FIXTURE = "../../../backend/tests/data/api_fixture/";
 // The recorded answers are kept gzipped as base64 text (about 22 MB as plain text, more
@@ -85,7 +89,12 @@ describe("the answer comparison", () => {
     await call(`/publish/${publish}/commit`, {});
 
     const differences: string[] = [];
+    const verdicts = { equal: 0, ties: 0 };
     const answers = readAnswers(await answersFile());
+    // The row store answers at the clock the server's answers were recorded at, so the
+    // comparison does not depend on the day it runs.
+    storeClock.now = () => RECORDED_AT_MS;
+    try {
     for (const { request, answer } of answers) {
       const url = new URL(ORIGIN + request);
       const r = await SELF.fetch(url);
@@ -102,9 +111,18 @@ describe("the answer comparison", () => {
       const verdict = equalUnderTies(url, answer, got, sortValueOf);
       if (verdict.kind === "differ") {
         differences.push(`${request}: ${verdict.pointer ?? ""} server ${verdict.a} worker ${verdict.b}`.slice(0, 400));
+      } else {
+        verdicts[verdict.kind] += 1;
       }
     }
-    expect(differences.length, `${differences.length} of ${answers.length} differ:\n${differences.slice(0, 20).join("\n")}`).toBe(0);
+    } finally {
+      storeClock.now = () => Date.now();
+    }
+    const counted = `${answers.length} answers: ${verdicts.equal} equal, ${verdicts.ties} equal under ties`;
+    expect(differences.length, `${counted}, ${differences.length} differ:\n${differences.slice(0, 20).join("\n")}`).toBe(0);
+    // Most answers are equal byte for byte; ties judge only the few whose order the
+    // server leaves undefined (the phase 1 review, finding 15).
+    expect(verdicts.ties, counted).toBeLessThan(answers.length / 10);
   }, 600_000);
 });
 

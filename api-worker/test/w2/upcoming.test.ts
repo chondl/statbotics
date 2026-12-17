@@ -1,7 +1,9 @@
 // The filtered Upcoming list of the Matches page, answered from the row store
 // (interfaces, section 7.5): the server's answer, byte for byte.
 import { describe, expect, it } from "vitest";
+import { storeClock } from "../../src/row_store";
 import { answerUpcoming, type UpcomingParams } from "../../src/site";
+import { BEGIN, get, load } from "../w1/helpers";
 import { byteLength, sha256, VECTORS, withVectors } from "./vectors";
 
 const DEFAULTS: UpcomingParams = { minutes: -1, limit: 100, metric: "predicted_time" };
@@ -53,6 +55,38 @@ describe("the filtered Upcoming list", () => {
       }
     }
     expect(exact).toBeGreaterThan(VECTORS.upcoming.length - 5);
+  });
+
+  it("each vector's request through the Worker's fetch, at the recording's clock, is answered as the server answered it", async () => {
+    // Phase 1 review, finding 8: the path through fetch (routing, parameter parsing, the
+    // defaults, the cache) compared on answers that list matches, with the row store's
+    // clock at the moment the server's answers were recorded.
+    const begin = {
+      ...BEGIN,
+      source: "cycle-current",
+      curr_year: VECTORS.meta.curr_year as number,
+      upcoming_seasons: VECTORS.meta.upcoming_seasons as number[],
+      breakdown_seasons: VECTORS.meta.breakdown_seasons as number[],
+      probe_year: VECTORS.meta.probe_year as number,
+    };
+    const asRow = (r: (typeof VECTORS.rows.events)[number]) => ({ k: r.k, ord: r.ord, cols: r.cols, h: "0".repeat(16), body: r.body });
+    await load({ events: VECTORS.rows.events.map(asRow), matches: VECTORS.rows.matches.map(asRow) }, "main", begin);
+    storeClock.now = () => VECTORS.now_ms;
+    try {
+      let listing = 0;
+      for (const v of VECTORS.upcoming) {
+        const got = await get(v.request);
+        expect(got.status, v.request).toBe(v.status);
+        if (got.body !== v.body) {
+          expect(equalUnderTies((v.params as UpcomingParams).metric, got.body, v.body as string), v.request).toBe(true);
+        }
+        if (keysOf(got.body).length > 0) listing += 1;
+      }
+      // Most vectors list matches: the comparison is not of empty lists.
+      expect(listing).toBeGreaterThan(VECTORS.upcoming.length / 2);
+    } finally {
+      storeClock.now = () => Date.now();
+    }
   });
 
   it("upcoming reads only meta.upcoming_seasons", async () => {

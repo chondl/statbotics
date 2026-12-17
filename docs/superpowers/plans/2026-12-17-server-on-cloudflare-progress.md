@@ -24,7 +24,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | Phase | State | Date | PR | Evidence |
 |---|---|---|---|---|
 | Design | approved | Thu 2026-12-17 | | the design document as approved |
-| 1 The row store, filled from Google | in progress | Thu 2026-12-17 | | six of seven units built and joined on the build branch; P2 not started |
+| 1 The row store, filled from Google | in progress | Thu 2026-12-17 | | all seven units built and joined on the build branch; the review's High and Medium findings fixed; nothing shipped |
 | 2 Real requests compared | not started | | | |
 | 3 The API answered by the API Worker | not started | | | |
 | 4 The pipeline moves to Cloudflare | not started | | | |
@@ -40,7 +40,7 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 | W2 The page exceptions | built and joined | Thu 2026-12-17 | | `soc/w2` at `394258fc` merged; vectors remade with `answer_json`, unchanged bytes |
 | W3 The Worker's lines and their readers | built and joined | Thu 2026-12-17 | | `soc/w3` at `d955793a` merged |
 | P1 The publish step | built and joined | Thu 2026-12-17 | | `soc/p1` at `04af184d` merged; the five failures it reported fixed at the join |
-| P2 The replay of two match days (starts when P1 and W2 have merged) | built | Thu 2026-12-17 | | `soc/p2`: `src/row_store/replay.py`, `tests/test_row_store_replay.py` `6 passed` in 7 s; `make test-backend` `1637 passed` in 52 s. The replay's run limit settled: each job source's limit is its Cloud Run task timeout (`run_lines.JOB_LIMIT_S`, `job-replay` 21,600 s), held to the Makefile by `test_run_lines.py` |
+| P2 The replay of two match days (starts when P1 and W2 have merged) | built and joined | Thu 2026-12-17 | | `soc/p2` at `3d8a5bb3` merged into the build branch. `soc/p2`: `src/row_store/replay.py`, `tests/test_row_store_replay.py` `6 passed` in 7 s; `make test-backend` `1637 passed` in 52 s. The replay's run limit settled: each job source's limit is its Cloud Run task timeout (`run_lines.JOB_LIMIT_S`, `job-replay` 21,600 s), held to the Makefile by `test_run_lines.py` |
 | C1 The answer comparison | built and joined | Thu 2026-12-17 | | `soc/c1` at `0930037b` merged; `answers.test.ts` runs (no longer skipped) and passes over 2,451 recorded answers |
 | D1 Deploy, rig and documents | built and joined | Thu 2026-12-17 | | `soc/d1` at `9aba53c2` merged |
 | T1 Two row stores taking turns (only if the rule calls for it) | not started | | | |
@@ -49,8 +49,8 @@ States: `not started`, `in progress`, `built`, `shipped`, `verified in productio
 
 | Step | State | Date | Evidence |
 |---|---|---|---|
-| 1 Join (fixture rows and board vectors made again; P2 started and merged) and suites' times | in progress: six units joined, P2 not started | Thu 2026-12-17 | `make test-backend` `1631 passed` in 79 s; `make test-deploy` `Ran 378 tests … OK` (+5, +3) in 29 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 10 s; `make test-api-worker` `82 passed (82)` in 26 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python kept 27, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run at this join |
-| 2 Review of the whole | not started | | |
+| 1 Join (fixture rows and board vectors made again; P2 started and merged) and suites' times | done | Thu 2026-12-17 | After P2's merge and the review's fixes: `make test-backend` `1657 passed` in 61 s; `make test-deploy` `Ran 378 tests … OK` (+5, +3) in 22 s; `make test-frontend` 514 node tests pass, `tsc` and lint clean, 7 s; `make test-api-worker` `88 passed (88)` in 21 s; `tsc --noEmit` in `api-worker` 4 s, exit 0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`; pins unchanged. At the six units' join, before: `make test-backend` `1631 passed` in 79 s; `make test-deploy` `Ran 378 tests … OK` (+5, +3) in 29 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 10 s; `make test-api-worker` `82 passed (82)` in 26 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` `9 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python kept 27, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run at this join |
+| 2 Review of the whole | done; Highs and Mediums fixed | Thu 2026-12-17 | [the review](2026-12-17-server-on-cloudflare-phase-1-review.md): 3 High, 6 Medium, 7 Low; its "Disposition" table: every High and Medium fixed (finding 5 measured and stated, finding 6 in part as ruled), Lows 10, 12 and 15 done, 11, 13, 14 and 16 left |
 | 3 Token created and granted at Google; first ship, sending off | not started | | |
 | 4 Token in the Worker; calibration run | not started | | |
 | 5 Fill (scheduled jobs paused) | not started | | |
@@ -98,6 +98,11 @@ Units are listed here when each phase is detailed in the plan.
   (`src/failures/run_lines.py` `JOB_LIMIT_S`: reprocess and fill 3,600 s, replay
   21,600 s), and `test_run_lines.py` "each job's limit is its Cloud Run task timeout"
   holds them to the Makefile.
+- Thu 2026-12-17, the review's finding 5: building a whole season's rows (2026, 48,821
+  rows, read from production read-only) takes 28 to 30 s of CPU and 1.1 GB of memory in the
+  serving process at each publish, outside the budget. The owner decides before
+  `ROW_STORE_SEND=1` (coordinator step 6): the plan's "Differences from the approved
+  design", item 4, with the options.
 - Left for the owner: the Worker's slow-request lines have no daily cap (the server's are capped at
   `API_LINES_PER_DAY`); `make api-worker-sentry-test` matches its line by the text
   `sentry-test`, so an earlier line can count; the Mermaid diagram D1 changed in

@@ -185,13 +185,20 @@ row store. Base: `{ROW_STORE_URL}/_row-store/{store}`.
 
 | Call | Body | Answer |
 |---|---|---|
-| `POST /publish` | `{"source": "<source name>", "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2016, …], "probe_year": 2026}` | `200 {"publish": n, "in_force": m}`: `n` = the largest number ever opened + 1; `writing` = `n`; the four values go to `pending`. A publish left open by a failed one is replaced. |
+| `POST /publish` | `{"schema": "<schema.json's version>", "source": "<source name>", "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2016, …], "probe_year": 2026}` | `200 {"publish": n, "in_force": m}`: `n` = the largest number ever opened + 1; `writing` = `n`; the four values go to `pending`. A publish left open by a failed one is replaced. |
 | `POST /publish/{n}/rows` | `{"table": "matches", "upserts": [{"k": "…", "ord": "…", "cols": {…}, "h": "…", "body": "…"}], "deletes": ["k", …]}`, at most `ROW_STORE_BATCH_ROWS` upserts and deletes together | `200 {"upserted": u, "deleted": d, "rows_written": w}` (`w` from the cursor's `rowsWritten`); the batch is one `transactionSync`. `409 {"detail":"publish n is not open"}` when `writing` is not `n`, nothing written. |
 | `POST /publish/{n}/commit` | `{}` | `200 {"publish": n}`: `in_force` = max(`in_force`, `n`), `pending` applied, `writing` = `null`, `committed_at` set. A second commit of `n` answers the same and changes nothing. `409` when `n` was never opened. |
 | `GET /check?table=T&year=Y` (no `year` for `teams`) | | `200 {"table": T, "year": Y, "count": c, "checksum": "<64 hex>"}`: `checksum` = SHA-256 hex of the concatenation of `k + "\t" + h + "\n"` over the table-season's rows in ascending `k` (byte order) |
 | `GET /keys?table=T&year=Y` | | `200 {"keys": [["k", "h"], …]}` in ascending `k` |
 | `GET /meta` | | `200` the seven values of section 3's `meta` before `pending` (`in_force`, `writing`, `curr_year`, `upcoming_seasons`, `breakdown_seasons`, `probe_year`, `committed_at`) as one JSON object |
 
+- **The column version**: `schema.json`'s `version`, the first 12 hex of SHA-256 over every
+  table's stored and extra columns (`schema.columns_version`). A `POST /publish` whose
+  `schema` is not the row store's is `409 {"detail":"schema <given> is not the row store's
+  <its own>"}`, nothing opened. At its start and at each opening the row store adds to its
+  tables every stored column they lack (empty until the next publish or fill writes it); a
+  column the schema does not hold, or one of another type, cannot be applied that way, and
+  every opening is then `409` naming it.
 - **Idempotence**: an upsert sets the row whole (`INSERT … ON CONFLICT(k) DO UPDATE`); a
   delete of an absent key is no error. A batch sent twice leaves the same rows.
 - **Pacing**: the pipeline sends one batch at a time and waits `ROW_STORE_PAUSE_S` after
@@ -291,12 +298,16 @@ published. Inside it:
    last-sent record and `budget_s` = `ROW_STORE_SEND_BUDGET_S`.
 2. The last-sent record is updated with every acknowledged row, whatever the outcome, so
    the next publish of the season sends the accumulated difference and nothing twice.
-3. A refusal, or a row store that does not answer within the budget, records
-   `row-store-failed` with the table's subject and does not raise: the run ends with that
-   failure on record (the failure record, `/info`, Sentry) and its snapshot already
-   written. A send stopped by the budget with rows left records the note
-   `row-store-behind`. This catch is on the allowed-fallbacks list as `kept`, deciding
-   section the plan's decision 6.
+3. The step's one outer edge (`publish_rows`) takes every `PublishStepFailed`: a refusal,
+   no answer within the retries or the budget, an answer of another shape (any call, the
+   check's included), or a last-sent record that cannot be read or written
+   (`record.RecordUnavailable`, never the pipeline's own `read-failed`/`write-failed`).
+   Each is one `row-store-failed` with the table's subject, and nothing is raised: the run
+   ends with that failure on record (the failure record, `/info`, Sentry) and its snapshot
+   already written. A send stopped by the budget with rows left, or a complete send that
+   left no time for the check, records the note `row-store-behind`. The budget counts from
+   the built rows: the record's reads, the calls, the pauses and the check. This edge is
+   on the allowed-fallbacks list as `kept`, deciding section the design's phase 1.
 4. Only after a complete send, `check_season`: a difference records `row-store-differs`; it
    is repaired by the fill once its cause is found.
 
@@ -408,9 +419,12 @@ in `row_store.ts`, which passes `{ locationHint: "enam" }`; a test holds it.
 - Each isolate keeps `in_force` and the time it read it; it calls `inForce()` again when
   that time is 5 seconds old or more (a clock the tests move).
 - An answer to a public route is looked up in `caches.default` under
-  `https://cache.statbotics.invalid/{in_force}{path}?{query as sent}`; a miss is answered
-  from the row store and put there with `cache-control: public, max-age=86400`, in the
-  background. Only answers with status 200, 404, 400 and 422 are kept. Paths under
+  `https://cache.statbotics.invalid/{in_force}{path}?{query as the route reads it}`: the
+  last value of each parameter the route takes, in the route's order (FastAPI ignores
+  every other parameter); a miss is answered from the row store and put there with
+  `cache-control: public, max-age=86400`, in the background. The Upcoming list depends on
+  the time: its key also holds the minute (`/{in_force}/m{minute}{path}`) and its
+  `max-age` is 60, so it is kept no longer than a minute. Only answers with status 200, 404, 400 and 422 are kept. Paths under
   `/_row-store/` are never cached.
 
 ### 7.4 Bindings and configuration (`api-worker/wrangler.toml`)
@@ -847,7 +861,8 @@ the sections above now agree with each line.
   `row-store-differs`; the two sources in `test_failures.py`; the three kinds in the
   kinds table of
   [the no-fallbacks details](../specs/2026-12-11-no-fallbacks-design-details.md#kinds);
-  `job-row-store-fill` and `job-replay` have the reprocess job's limit, 3,600 s.
+  each job source's run limit is its own Cloud Run task timeout (`run_lines.JOB_LIMIT_S`):
+  `job-row-store-fill` 3,600 s as the reprocess job, `job-replay` 21,600 s.
 - **The roll** (1, 11): `ROW_STORE_BATCH_ROWS` and `ROW_STORE_PAUSE_S` are in
   `ROLL_TUNABLES`, so every roll sets them from `ship.env` (the plan's decision 19).
 - **The token's step** (11): the secret's creation, rotation and grant are the step

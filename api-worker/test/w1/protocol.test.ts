@@ -6,6 +6,7 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import vectors from "../../../backend/tests/data/row_store_protocol.json";
 import { RowStore, rowStore } from "../../src/row_store";
+import { SCHEMA } from "../../src/schema";
 import type { Env } from "../../src/types";
 import { BEGIN, call, load, reset, row } from "./helpers";
 
@@ -14,7 +15,12 @@ vi.mock("../../src/lines", () => import("./fake_lines"));
 const IGNORED = new Set(["rows_written", "committed_at"]);
 
 const numbered = (text: string, base: number) =>
-  text.replace(/\{n(?:\+(\d+))?\}/g, (_m, k: string | undefined) => String(base + Number(k === undefined ? 0 : k)));
+  text
+    .replaceAll("{schema}", SCHEMA.version)
+    .replace(/\{n(?:\+(\d+))?\}/g, (_m, k: string | undefined) => String(base + Number(k === undefined ? 0 : k)));
+// A body with {schema} in its texts given the schema's column version.
+const withSchema = (body: unknown): unknown =>
+  body === undefined ? undefined : JSON.parse(JSON.stringify(body).replaceAll("{schema}", SCHEMA.version));
 
 function expected(value: unknown, base: number): unknown {
   if (typeof value === "object" && value !== null && !Array.isArray(value)) {
@@ -47,7 +53,7 @@ describe("the publish protocol", () => {
         const [method, path] = step.call.split(" ");
         const r = await call(method, numbered(path, base === null ? 0 : base), {
           auth: step.auth,
-          body: step.body,
+          body: withSchema(step.body),
           raw: step.raw_body,
         });
         const answer = (await r.json()) as Record<string, unknown>;
@@ -100,6 +106,31 @@ describe("the publish protocol", () => {
       sql.exec = exec;
       expect(exec("SELECT count(*) AS n FROM year").one().n).toBe(0);
     });
+  });
+
+  it("a row store made with an older schema takes a batch of the newer one", async () => {
+    // Phase 1 review, finding 7: a table made before a column was added gains it.
+    await runInDurableObject(rowStore(env, "main"), (_i, state) => {
+      state.storage.sql.exec('ALTER TABLE "teams" DROP COLUMN "name"');
+    });
+    await load({ teams: [row("teams", "254", "254", { team: 254, name: "The Cheesy Poofs" }, "{}")] });
+    const stored = await runInDurableObject(rowStore(env, "main"), (_i, state) =>
+      state.storage.sql.exec('SELECT name FROM "teams" WHERE k = ?', "254").one(),
+    );
+    expect(stored).toEqual({ name: "The Cheesy Poofs" });
+  });
+
+  it("a table the schema cannot reach by adding columns makes every publish a 409 naming it", async () => {
+    await runInDurableObject(rowStore(env, "main"), (_i, state) => {
+      state.storage.sql.exec('ALTER TABLE "teams" ADD COLUMN "gone" TEXT');
+    });
+    const r = await call("POST", "/_row-store/main/publish", { body: BEGIN });
+    expect(r.status).toBe(409);
+    expect(((await r.json()) as { detail: string }).detail).toContain("teams.gone is not in the schema");
+    await runInDurableObject(rowStore(env, "main"), (_i, state) => {
+      state.storage.sql.exec('ALTER TABLE "teams" DROP COLUMN "gone"');
+    });
+    expect((await call("POST", "/_row-store/main/publish", { body: BEGIN })).status).toBe(200);
   });
 
   it("every stub is got through `rowStore`, which passes `locationHint: enam`", async () => {

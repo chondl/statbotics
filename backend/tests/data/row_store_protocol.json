@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "about": "The publish protocol's contract vectors (docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md, section 5). Each case runs against a fresh row store. `auth` is `token` (the right bearer token), `wrong` or `none`. In `call` paths and `detail` texts, {n} is the publish number of the case's first POST /publish answer and {n+K} that number plus K; in answers {\"rel\": K} stands for the same. `raw_body` is sent as is. The keys `rows_written` and `committed_at` of an answer are not compared.",
+ "about": "The publish protocol's contract vectors (docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md, section 5). Each case runs against a fresh row store. `auth` is `token` (the right bearer token), `wrong` or `none`. In `call` paths and `detail` texts, {n} is the publish number of the case's first POST /publish answer and {n+K} that number plus K; in answers {\"rel\": K} stands for the same. In bodies and `detail` texts, {schema} is schema.json's column version. `raw_body` is sent as is. The keys `rows_written` and `committed_at` of an answer are not compared.",
  "token": "contract-token",
  "cases": [
   {
@@ -9,7 +9,7 @@
     {"call": "GET /_row-store/main/meta", "auth": "token", "status": 200,
      "answer": {"in_force": 0, "writing": null, "curr_year": null, "upcoming_seasons": null, "breakdown_seasons": null, "probe_year": null, "committed_at": null}},
     {"call": "POST /_row-store/main/publish", "auth": "token",
-     "body": {"source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2016, 2017, 2018, 2019, 2020, 2022, 2023, 2024, 2025, 2026], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027, 2026], "breakdown_seasons": [2016, 2017, 2018, 2019, 2020, 2022, 2023, 2024, 2025, 2026], "probe_year": 2026},
      "status": 200, "answer": {"publish": {"rel": 0}, "in_force": {"rel": -1}}},
     {"call": "POST /_row-store/main/publish/{n}/rows", "auth": "token",
      "body": {"table": "year", "upserts": [
@@ -33,7 +33,7 @@
    "name": "a batch sent twice leaves the same rows; an update replaces the row whole",
    "steps": [
     {"call": "POST /_row-store/main/publish", "auth": "token",
-     "body": {"source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 200, "answer": {"publish": {"rel": 0}, "in_force": {"rel": -1}}},
     {"call": "POST /_row-store/main/publish/{n}/rows", "auth": "token",
      "body": {"table": "year", "upserts": [{"k": "2026", "ord": "2026\t2026", "cols": {"year": 2026, "cols": "{}"}, "h": "a026000000000001", "body": "{\"year\":2026}"}], "deletes": []},
@@ -56,7 +56,7 @@
    "name": "a delete of an absent key deletes nothing and is no error",
    "steps": [
     {"call": "POST /_row-store/main/publish", "auth": "token",
-     "body": {"source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 200, "answer": {"publish": {"rel": 0}, "in_force": {"rel": -1}}},
     {"call": "POST /_row-store/main/publish/{n}/rows", "auth": "token",
      "body": {"table": "year", "upserts": [{"k": "2026", "ord": "2026\t2026", "cols": {"year": 2026, "cols": "{}"}, "h": "a026000000000001", "body": "{\"year\":2026}"}], "deletes": ["1999"]},
@@ -72,7 +72,7 @@
    "name": "rows for a publish that is not open, and a commit of one never opened, are 409 and write nothing",
    "steps": [
     {"call": "POST /_row-store/main/publish", "auth": "token",
-     "body": {"source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 200, "answer": {"publish": {"rel": 0}, "in_force": {"rel": -1}}},
     {"call": "POST /_row-store/main/publish/{n+1}/rows", "auth": "token",
      "body": {"table": "year", "upserts": [{"k": "2026", "ord": "2026\t2026", "cols": {"year": 2026, "cols": "{}"}, "h": "a026000000000001", "body": "{\"year\":2026}"}], "deletes": []},
@@ -80,7 +80,7 @@
     {"call": "POST /_row-store/main/publish/{n+5}/commit", "auth": "token", "body": {}, "status": 409,
      "answer": {"detail": "publish {n+5} was never opened"}},
     {"call": "POST /_row-store/main/publish", "auth": "token",
-     "body": {"source": "job-row-store-fill", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "job-row-store-fill", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 200, "answer": {"publish": {"rel": 1}, "in_force": {"rel": -1}}},
     {"call": "POST /_row-store/main/publish/{n}/rows", "auth": "token",
      "body": {"table": "year", "upserts": [{"k": "2026", "ord": "2026\t2026", "cols": {"year": 2026, "cols": "{}"}, "h": "a026000000000001", "body": "{\"year\":2026}"}], "deletes": []},
@@ -93,7 +93,7 @@
    "name": "a call with no token or a wrong one is 401 and reads and writes nothing",
    "steps": [
     {"call": "POST /_row-store/main/publish", "auth": "none",
-     "body": {"source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 401, "answer": {"detail": "Not authenticated"}},
     {"call": "GET /_row-store/main/meta", "auth": "wrong", "status": 401, "answer": {"detail": "Not authenticated"}},
     {"call": "GET /_row-store/other/meta", "auth": "none", "status": 401, "answer": {"detail": "Not authenticated"}},
@@ -108,14 +108,27 @@
    ]
   },
   {
+   "name": "a publish opened with another column version is 409 naming both, and opens nothing",
+   "steps": [
+    {"call": "POST /_row-store/main/publish", "auth": "token",
+     "body": {"schema": "000000000000", "source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "status": 409, "answer": {"detail": "schema 000000000000 is not the row store's {schema}"}},
+    {"call": "POST /_row-store/main/publish", "auth": "token",
+     "body": {"source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "status": 400, "answer": {"detail": "bad field: schema"}},
+    {"call": "GET /_row-store/main/meta", "auth": "token", "status": 200,
+     "answer": {"in_force": 0, "writing": null, "curr_year": null, "upcoming_seasons": null, "breakdown_seasons": null, "probe_year": null, "committed_at": null}}
+   ]
+  },
+  {
    "name": "a body asked wrongly is 400 and a batch with one bad row writes none",
    "steps": [
     {"call": "POST /_row-store/main/publish", "auth": "token", "raw_body": "{", "status": 400, "answer": {"detail": "body is not JSON"}},
     {"call": "POST /_row-store/main/publish", "auth": "token",
-     "body": {"source": "cycle-current", "curr_year": "2027", "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "cycle-current", "curr_year": "2027", "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 400, "answer": {"detail": "bad field: curr_year"}},
     {"call": "POST /_row-store/main/publish", "auth": "token",
-     "body": {"source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "cycle-current", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 200, "answer": {"publish": {"rel": 0}, "in_force": {"rel": -1}}},
     {"call": "POST /_row-store/main/publish/{n}/rows", "auth": "token",
      "body": {"table": "nope", "upserts": [], "deletes": []},
@@ -144,7 +157,7 @@
    "name": "a boolean column takes 0 or 1 and never true; teams are checked without a season",
    "steps": [
     {"call": "POST /_row-store/main/publish", "auth": "token",
-     "body": {"source": "job-team-refresh", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "job-team-refresh", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 200, "answer": {"publish": {"rel": 0}, "in_force": {"rel": -1}}},
     {"call": "POST /_row-store/main/publish/{n}/rows", "auth": "token",
      "body": {"table": "teams", "upserts": [
@@ -172,7 +185,7 @@
    "name": "the replay row store is its own store",
    "steps": [
     {"call": "POST /_row-store/replay/publish", "auth": "token",
-     "body": {"source": "job-replay", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
+     "body": {"schema": "{schema}", "source": "job-replay", "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [], "probe_year": 2026},
      "status": 200, "answer": {"publish": {"rel": 0}, "in_force": {"rel": -1}}},
     {"call": "POST /_row-store/replay/publish/{n}/rows", "auth": "token",
      "body": {"table": "year", "upserts": [{"k": "2026", "ord": "2026\t2026", "cols": {"year": 2026, "cols": "{}"}, "h": "a026000000000001", "body": "{\"year\":2026}"}], "deletes": []},

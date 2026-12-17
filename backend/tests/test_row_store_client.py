@@ -10,12 +10,13 @@ from requests.adapters import BaseAdapter
 
 from src import failures
 from src.row_store import client as rc
+from src.row_store import schema
 from src.row_store.rows import Row
 from tests.fake_row_store import FakeRowStore
 
 TOKEN = "s3cret-row-store-token"
 URL = "http://row-store.test"
-META = {"curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [2026], "probe_year": 2026}
+META = {"schema": schema.version(), "curr_year": 2027, "upcoming_seasons": [2027], "breakdown_seasons": [2026], "probe_year": 2026}
 
 
 class Clock:
@@ -203,6 +204,46 @@ def test_an_answer_that_is_not_json_is_a_refusal(monkeypatch, clock):
     c = _client(monkeypatch, NotJson())
     with pytest.raises(rc.RowStoreRefused, match="not JSON"):
         c.commit(1)
+
+
+class Answers(BaseAdapter):
+    """Every call answered 200 with the given JSON body."""
+
+    def __init__(self, body):
+        self.body = body
+
+    def send(self, request, **kwargs):  # type: ignore[override]
+        response = requests.Response()
+        response.status_code = 200
+        response._content = json.dumps(self.body).encode()
+        response.request = request
+        return response
+
+    def close(self):
+        return None
+
+
+@pytest.mark.parametrize(
+    "call, body, field",
+    [
+        (lambda c: c.begin("cycle-current", META), {"ok": True}, "publish"),
+        (lambda c: c.begin("cycle-current", META), {"publish": "one"}, "publish"),
+        (lambda c: c.rows(1, "year", [], []), {"upserted": 0, "deleted": 0}, "rows_written"),
+        (lambda c: c.rows(1, "year", [], []), {"upserted": 0, "deleted": 0, "rows_written": None}, "rows_written"),
+        (lambda c: c.commit(1), {"done": True}, "publish"),
+        (lambda c: c.check("year", 2026), {"count": 1}, "checksum"),
+        (lambda c: c.check("year", 2026), {"count": "1", "checksum": "ab"}, "count"),
+        (lambda c: c.keys("year", 2026), {"keys": {"2026": "h"}}, "keys"),
+        (lambda c: c.keys("year", 2026), {"keys": [["2026"]]}, "keys"),
+        (lambda c: c.keys("year", 2026), {"keys": [[2026, "h"]]}, "keys"),
+    ],
+)
+def test_an_answer_of_another_shape_is_a_refusal_naming_the_call_and_the_field(monkeypatch, clock, call, body, field):
+    # Phase 1 review, finding 2: a 200 of the wrong shape is a refusal, never a KeyError
+    # or a TypeError that would leave the publish step.
+    c = _client(monkeypatch, Answers(body))
+    with pytest.raises(rc.RowStoreRefused, match=field):
+        call(c)
 
 
 def test_the_store_name_is_in_the_address(monkeypatch, clock):

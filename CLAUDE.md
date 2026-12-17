@@ -36,8 +36,8 @@ api-test-statbotics.popcornpenguins.com only, from the row store: a SQLite Durab
 Object (`main`, and `replay` for replayed match days) that the pipeline fills after each
 publish with the rows that changed, switched by `ROW_STORE_SEND` in `ship.env`. No client
 and no page is sent there yet; the server answers every request as before. `make ship`
-deploys the API Worker with everything else and checks that the API addresses still name
-the proxy (`api-worker-check`); the row store's token is made by `make row-store-token`;
+deploys the API Worker with everything else and checks that the primary API
+address still names the proxy (`api-worker-check`); the row store's token is made by `make row-store-token`;
 how to fill, replay, time and compare the row store is in DEPLOY.md §3, "The row store".
 **You are on `cph-staging` — the fork branch that runs production** (the mirror),
 and **all work happens on this branch by default. This is the primary checkout at
