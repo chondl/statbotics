@@ -35,8 +35,8 @@ type Step = { call: string; auth: "token" | "wrong" | "none"; body?: unknown; ra
 
 describe("the publish protocol", () => {
   beforeEach(async () => {
-    await reset("main");
-    await reset("replay");
+    await reset("main", "reset");
+    await reset("replay", "reset");
   });
 
   it.each(vectors.cases.map((c) => [c.name, c.steps as Step[]] as const))(

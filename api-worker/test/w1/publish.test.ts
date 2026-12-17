@@ -23,8 +23,8 @@ const year = (k: string) => row("year", k, `${k}\t${k}`, { year: Number(k), cols
 
 describe("the publish protocol's refusals", () => {
   beforeEach(async () => {
-    await reset("main");
-    await reset("replay");
+    await reset("main", "reset");
+    await reset("replay", "reset");
     lines.clearLines();
   });
 

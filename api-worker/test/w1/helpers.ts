@@ -44,12 +44,15 @@ export async function get(path: string, options: CallOptions = {}): Promise<{ st
 }
 
 // Every row and meta entry of a row store removed, and the isolate's publish number
-// forgotten, so a case starts from an empty row store.
-export async function reset(store: StoreName = "main"): Promise<void> {
+// forgotten, so a case starts from an empty row store. The publish numbers are kept
+// unless `numbers` is "reset", so an answer cached by an earlier case (under its publish
+// number) is never taken for a later case's.
+export async function reset(store: StoreName = "main", numbers: "keep" | "reset" = "keep"): Promise<void> {
   forget();
   await runInDurableObject(rowStore(env, store), (_instance, state) => {
     for (const t of TABLE_NAMES) state.storage.sql.exec(`DELETE FROM "${t}"`);
-    state.storage.sql.exec("DELETE FROM meta");
+    if (numbers === "reset") state.storage.sql.exec("DELETE FROM meta");
+    else state.storage.sql.exec("DELETE FROM meta WHERE name NOT IN ('opened', 'in_force')");
   });
 }
 
@@ -64,7 +67,9 @@ export const BEGIN = {
 // A row of `table` with every stored column null except those given.
 export function row(table: string, k: string, ord: string, cols: Record<string, string | number | null>, body: string): UpsertRow {
   const full: Record<string, string | number | null> = {};
-  for (const [c] of storedColumns(table)) full[c] = c in cols ? cols[c] : null;
+  const stored = storedColumns(table).map(([c]) => c);
+  for (const c of Object.keys(cols)) if (!stored.includes(c)) throw new Error(`no column ${table}.${c}`);
+  for (const c of stored) full[c] = c in cols ? cols[c] : null;
   return { k, ord, cols: full, h: "0".repeat(16), body };
 }
 
