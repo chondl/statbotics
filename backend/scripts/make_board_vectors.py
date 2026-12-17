@@ -15,7 +15,9 @@ page exceptions' answers over them, with the clock fixed. The file holds:
 - ``meta``: the row store's ``meta`` values the answers depend on;
 - ``upcoming`` and ``noteworthy``: each request's parsed parameters (as the API Worker
   hands them to ``answerUpcoming`` and ``answerNoteworthy``), the server's status, the
-  SHA-256 and length of its bytes, and the match keys it lists, in order.
+  SHA-256 and length of its bytes, and the match keys it lists, in order; an Upcoming
+  answer (a few rows) also its bytes, since the server's order among matches of equal
+  sort value is DuckDB's and not specified, so the suite compares those runs as sets.
 
 The test ``tests/test_row_store_boards.py`` runs the same recorded season through
 ``recorded_season``.
@@ -239,16 +241,19 @@ def server_answers(objs: objs_type, base: str) -> Tuple[List[Dict[str, Any]], Li
     (folder / "events.parquet").write_bytes(serialize_table(list(objs[2].values()), EventORM))
     (folder / "matches.parquet").write_bytes(serialize_table(list(objs[4].values()), MatchORM))
 
-    def ask(client: Any, path: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    def ask(client: Any, path: str, params: Dict[str, Any], whole: bool) -> Dict[str, Any]:
         url = f"{path}?{urlencode(params)}" if params else path
         res = client.get(url)
-        return {
+        out = {
             "request": url,
             "status": res.status_code,
             "sha256": hashlib.sha256(res.content).hexdigest(),
             "length": len(res.content),
             "keys": _listed_keys(path, res.json()) if res.status_code == 200 else None,
         }
+        if whole:
+            out["body"] = res.content.decode("utf-8")
+        return out
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(constants, "CURR_YEAR", YEAR + 1)
@@ -258,11 +263,11 @@ def server_answers(objs: objs_type, base: str) -> Tuple[List[Dict[str, Any]], Li
         mp.setattr(noteworthy, "upcoming_seasons", lambda: [YEAR])
         client = TestClient(main.app)
         upcoming = [
-            {"params": {**UPCOMING_DEFAULTS, **p}, **ask(client, "/v3/site/upcoming_matches", p)}
+            {"params": {**UPCOMING_DEFAULTS, **p}, **ask(client, "/v3/site/upcoming_matches", p, True)}
             for p in UPCOMING
         ]
         noteworthy_answers = [
-            {"year": YEAR, "params": p, **ask(client, f"/v3/site/noteworthy_matches/{YEAR}", p)}
+            {"year": YEAR, "params": p, **ask(client, f"/v3/site/noteworthy_matches/{YEAR}", p, False)}
             for p in NOTEWORTHY
         ]
     return upcoming, noteworthy_answers
