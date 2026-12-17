@@ -3,6 +3,7 @@ calibration answers in testdata/sentry/ (interfaces 10, 10.1)."""
 import copy
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -171,6 +172,13 @@ class FakeSentry:
         "sort=-tags[duration_s,number] orders the rows by that attribute, largest first;"
         " sort=family and sort=interval_start order by those fields",
         "cursor=0:100:0 reads the second page of 100 rows (cursor=0:N:0 skips N)",
+        # make row-store-timing and make idle-probes (the API Worker's lines); not yet tried.
+        "field=p50(tags[lookup_ms,number]), p90(...) and p99(...) give that quantile of the"
+        " attribute over each group's lines, leaving out lines without it; the method (nearest"
+        " rank here) is not known",
+        "sort=-sum(tags[write_ms,number]) orders grouped rows by that aggregate, largest first",
+        "query=event:summary part:server keeps the server's lines: the API Worker's carry"
+        " part api-worker (interfaces 8)",
     ]
 
     def __init__(self):
@@ -522,15 +530,24 @@ class FakeSentry:
         for values, members in groups.items():
             result = dict(zip(keys, values))
             for f in fields:
-                m = re.fullmatch(r"(sum|max|count)\((.*)\)", f)
+                m = re.fullmatch(r"(sum|max|count|p50|p90|p99)\((.*)\)", f)
                 if not m:
                     continue
                 if m.group(1) == "count":
                     result[f] = len(members)
+                    continue
+                # Lines without the attribute are left out; null when none has it (believed).
+                numbers = sorted(n for n in (self._value(r, m.group(2)) for r in members) if n is not None)
+                if not numbers:
+                    result[f] = None
+                elif m.group(1) == "sum":
+                    result[f] = sum(numbers)
+                elif m.group(1) == "max":
+                    result[f] = numbers[-1]
                 else:
-                    # Lines without the attribute are left out; null when none has it (believed).
-                    numbers = [n for n in (self._value(r, m.group(2)) for r in members) if n is not None]
-                    result[f] = (sum(numbers) if m.group(1) == "sum" else max(numbers)) if numbers else None
+                    # The nearest rank (believed: Sentry's exact quantile method is not known).
+                    p = int(m.group(1)[1:]) / 100
+                    result[f] = numbers[max(0, math.ceil(p * len(numbers)) - 1)]
             out.append(result)
         return out
 
@@ -917,7 +934,7 @@ class LogTests(Base):
         code, out = self.run_logs("api-latency", "--hours", "1")
         self.assertEqual(code, 0, out)
         match = next(line.split() for line in out.splitlines() if line.startswith("match "))
-        self.assertEqual(match[1], "6")
+        self.assertEqual(match[1:3], ["server", "6"])
         self.assertNotIn("99.0", out)
         code, out = self.run_logs("logs-arrived", "--mark", "st-9", "--expect", "1")
         self.assertEqual(code, 1, out)
@@ -971,14 +988,156 @@ class LogTests(Base):
 
     def summary(self, start, family, state, buckets, max_s, c5xx=0, c429=0, after=0, stalled_s=0.0, stalls=0,
                 old=False, c4xx=0):
-        """A summary line; ``old``, one sent before the server counted stalls."""
+        """A summary line of the server; ``old``, one sent before the server counted stalls."""
         attrs = {b: 0 for b in ss.BUCKETS} | buckets
         if not old:
             attrs |= {"read_after_stall": after, "stalled_s": stalled_s, "stalls": stalls}
         self.fake.add_log_line(f"API latency: {family}", severity="info", event="summary", family=family,
                                state=state, interval_start=start, interval_s=300, instance="00c61b117cab",
                                count=sum(buckets.values()), count_4xx=c4xx, count_5xx=c5xx, count_429=c429,
-                               max_s=max_s, **attrs)
+                               max_s=max_s, part="server", **attrs)
+
+    def worker_summary(self, start, family, buckets, max_s, c5xx=0, c4xx=0, c429=0):
+        """A summary line of the API Worker (interfaces 8.1): state "none", an isolate and a colo
+        in place of the instance, no stall figures."""
+        attrs = {b: 0 for b in ss.BUCKETS} | buckets
+        self.fake.add_log_line(f"API latency: {family}", severity="info", event="summary", family=family,
+                               state="none", interval_start=start, interval_s=300, isolate="5f0c2a9e13b4",
+                               colo="SJC", cache_hits=1, store_ms_p99=40.0, lines_dropped=0,
+                               count=sum(buckets.values()), count_4xx=c4xx, count_5xx=c5xx, count_429=c429,
+                               max_s=max_s, part="api-worker", **attrs)
+
+    def test_api_latency_prints_the_server_s_and_the_api_worker_s_lines_side_by_side_by_part(self):
+        self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6, "b_0_25": 4}, 0.2)
+        self.worker_summary("2026-12-15T19:00:00Z", "match", {"b_0_05": 9, "b_1": 1}, 0.8, c4xx=2)
+        self.worker_summary("2026-12-15T19:05:00Z", "match", {"b_0_05": 5}, 0.04)
+        self.worker_summary("2026-12-15T19:05:00Z", "team_year", {"b_0_1": 3}, 0.09)
+        self.fake.add_log_line("Slow API answer: /v3/matches?year=2026 took 1.4 s (API Worker, 200)", event="slow",
+                               part="api-worker", family="match", duration_s=1.4, status=200,
+                               path="/v3/matches?year=2026", store_ms=1300, cached=False, colo="SJC",
+                               timestamp="2026-12-15T19:31:00+00:00")
+        self.fake.add_log_line("Slow API answer: GET /v3/team/{team} took 3.8 s (1 in flight)", event="slow",
+                               part="server", duration_s=3.8, status=200, path="/v3/team/254", pipeline_open="",
+                               in_flight=1, first_request=False, waited_s=0.0)
+        code, out = self.run_logs("api-latency", "--hours", "1")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        rows = [line.split() for line in lines]
+        header = next(r for r in rows if r[:2] == ["family", "part"])
+        self.assertEqual(header[2], "requests")
+        match = [r for r in rows if r[:1] == ["match"]][:2]
+        # The server's row, then the API Worker's, each from its own part's buckets.
+        self.assertEqual([r[1:3] for r in match], [["server", "10"], ["api-worker", "15"]])
+        # 4xx, 5xx, 429; "-": the API Worker reads no request after a stall.
+        self.assertEqual(match[1][-4:], ["13.3%", "0.0%", "0.0%", "-"])
+        public = [r for r in rows if r[:2] == ["public", "API"]][:2]
+        self.assertEqual([r[2:4] for r in public], [["server", "10"], ["api-worker", "18"]])
+        self.assertIn(["team_year", "api-worker", "3"], [r[:3] for r in rows])
+        self.assertNotIn(["team_year", "server"], [r[:2] for r in rows])
+        slow = [line for line in lines if "/v3/" in line]
+        self.assertIn("  3.8 s  200  /v3/team/254  1 in flight", slow[0])
+        self.assertIn("server", slow[0])
+        # The API Worker's slow line has no instance figures: none are printed for it.
+        self.assertIn("api-worker", slow[1])
+        self.assertTrue(slow[1].rstrip().endswith("1.4 s  200  /v3/matches?year=2026"), slow[1])
+        self.assertIn("part", self.fake.stats_queries[0]["field"])
+
+    def test_api_latency_reads_stalls_and_gaps_from_the_server_s_lines_only(self):
+        # The server answered nothing at 19:20 and 19:25; the API Worker's lines there do not
+        # fill the gap, and its lines carry no stall figure.
+        for minute in (0, 5, 10, 15, 30, 35, 40, 45, 50):
+            self.summary(f"2026-12-15T19:{minute:02d}:00Z", "failure_check", "none", {"b_2": 1}, 1.2,
+                         stalled_s=2.0 if minute == 10 else 0.0, stalls=1 if minute == 10 else 0)
+        for minute in (20, 25):
+            self.worker_summary(f"2026-12-15T19:{minute:02d}:00Z", "team", {"b_0_1": 1}, 0.07)
+        code, out = self.run_logs("api-latency", "--hours", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("loop stalled: 2.0 s in 1 stall (the heartbeat late by 0.1 s or more)", out)
+        self.assertEqual(out.splitlines()[-2:], ["gaps (no summary line from any server instance):",
+                                                 "  Tue 12-15 11:20 PT, 2 intervals (10 min)"])
+        stall_and_gap_queries = [q for q in self.fake.stats_queries if q.get("cursor")]
+        self.assertTrue(stall_and_gap_queries)
+        self.assertTrue(all(q["query"] == ["event:summary part:server"] for q in stall_and_gap_queries))
+
+    def probe(self, store, publish, table, write_ms, lookup_ms, page_ms, probe_failed=None,
+              timestamp="2026-12-15T19:41:07+00:00"):
+        """A publish-probe line (interfaces 8.2); a failed read's figure is absent."""
+        attrs = {"store": store, "publish": publish, "table": table, "batch_rows": 500, "write_ms": write_ms,
+                 "colo": "IAD", "part": "api-worker"}
+        if lookup_ms is not None:
+            attrs |= {"lookup_ms": lookup_ms, "lookup_store_ms": 2}
+        if page_ms is not None:
+            attrs |= {"page_ms": page_ms, "page_store_ms": page_ms - 100}
+        if probe_failed is not None:
+            attrs["probe_failed"] = probe_failed
+        self.fake.add_log_line(f"Publish probe: {store} publish {publish}", severity="info", event="publish-probe",
+                               timestamp=timestamp, **attrs)
+
+    def test_row_store_timing_prints_percentiles_the_longest_publish_the_failed_probes_and_the_verdict(self):
+        # main: lookups at most 900 ms; replay: one lookup of 4 s among few.
+        for i in range(10):
+            self.probe("main", 41, "matches", 100 + i, 40 + 10 * i, 800 + 10 * i)
+        self.probe("main", 42, "team_years", 2000, 900, 1500)
+        self.probe("main", 42, "team_years", 1500, None, 1400, probe_failed="lookup",
+                   timestamp="2026-12-15T19:45:00+00:00")
+        self.probe("replay", 7, "matches", 300, 50, 900)
+        self.probe("replay", 7, "matches", 300, 4000, 6000)
+        self.probe("replay", 8, "events", 50, None, None, probe_failed="both")
+        code, out = self.run_logs("row-store-timing", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        rows = {r[0]: r for r in (line.split() for line in lines) if r and r[0] in ("main", "replay")}
+        self.assertEqual(rows["main"][1], "12")  # lines read
+        self.assertIn("longest publish: main publish 42, 3,500 ms of writes in 2 batches", out)
+        self.assertIn("longest publish: replay publish 7, 600 ms of writes in 2 batches", out)
+        self.assertIn("probes failed: main lookup 1; replay both 1", out)
+        self.assertIn("  Tue 12-15 11:45 PT  main  publish 42  team_years  lookup failed", out)
+        self.assertIn("verdict main: paced batches hold (lookup p99 900 ms, at or under 1,000 ms;"
+                      " page p99 1,500 ms against its 5,000 ms target)", out)
+        self.assertIn("verdict replay: two row stores taking turns (lookup p99 4,000 ms, over 1,000 ms;"
+                      " page p99 6,000 ms against its 5,000 ms target)", out)
+        q = self.fake.stats_queries
+        self.assertEqual(q[0]["query"], ["event:publish-probe"])
+        self.assertIn("p99(tags[lookup_ms,number])", q[0]["field"])
+        self.assertIn("p99(tags[page_ms,number])", q[0]["field"])
+
+    def test_row_store_timing_of_one_store_and_with_no_lines(self):
+        self.probe("main", 41, "matches", 100, 40, 800)
+        self.probe("replay", 7, "matches", 300, 4000, 6000)
+        code, out = self.run_logs("row-store-timing", "--hours", "24", "--store", "main")
+        self.assertEqual(code, 0, out)
+        self.assertIn("verdict main: paced batches hold", out)
+        self.assertNotIn("replay", out)
+        self.assertEqual(self.fake.stats_queries[0]["query"], ["event:publish-probe store:main"])
+        code, out = self.run_logs("row-store-timing", "--hours", "1", "--store", "nothing")
+        self.assertEqual((code, out), (1, "row-store-timing: no publish-probe lines of store nothing in the last 1 h,"
+                                          " so no verdict\n"))
+
+    def test_idle_probes_prints_one_line_per_probe_with_its_gap(self):
+        for ts, hour, read_ms, idle_ms, first in (("2026-12-15T07:00:02+00:00", 7, 812, 14_400_000, False),
+                                                  ("2026-12-15T00:00:01+00:00", 0, 95, None, True),
+                                                  ("2026-12-15T01:00:01+00:00", 1, 140, 3_590_000, False)):
+            attrs = {"hour_utc": hour, "read_ms": read_ms, "query_ms": 3, "instance_age_ms": 1000, "first": first,
+                     "colo": "IAD", "part": "api-worker"}
+            if idle_ms is not None:
+                attrs["idle_ms"] = idle_ms
+            self.fake.add_log_line(f"Idle probe at {hour:02d} UTC", severity="info", event="idle-probe",
+                                   timestamp=ts, **attrs)
+        code, out = self.run_logs("idle-probes", "--days", "3")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines(), [
+            "Idle probes, last 3 days (the gap: the row store's time since the request before the probe):",
+            "  Mon 12-14 16:00 PT  00 UTC  read 95 ms  query 3 ms  gap none: its first request since it started"
+            "  IAD",
+            "  Mon 12-14 17:00 PT  01 UTC  read 140 ms  query 3 ms  gap 60 min  IAD",
+            "  Mon 12-14 23:00 PT  07 UTC  read 812 ms  query 3 ms  gap 4.0 h  IAD",
+        ])
+        q = self.fake.stats_queries[0]
+        self.assertEqual((q["query"], q["statsPeriod"], q["sort"]), (["event:idle-probe"], ["4320m"], ["timestamp"]))
+
+    def test_idle_probes_with_none_says_so(self):
+        code, out = self.run_logs("idle-probes")
+        self.assertEqual((code, out), (0, "idle-probes: no idle-probe lines in the last 3 days\n"))
 
     def test_api_latency_reads_percentiles_from_the_summed_buckets_and_lists_slowest_stalls_and_gaps(self):
         # One stall of 14 s in the 19:00 interval: both of its lines carry it, counted once.
@@ -1015,15 +1174,15 @@ class LogTests(Base):
             parts = line.split()
             if parts and parts[0] in ("public", "match", "team_year", "failure_check") and "in" not in parts[:1]:
                 rows.setdefault(" ".join(parts[:2]) if parts[0] == "public" else parts[0], parts)
-        self.assertEqual(rows["public API"][2], "22")
-        self.assertEqual(rows["match"][1:5], ["12", "0.10", "s", "16.0"])
+        self.assertEqual(rows["public API"][2:4], ["server", "22"])
+        self.assertEqual(rows["match"][1:6], ["server", "12", "0.10", "s", "16.0"])
         # Client errors (4xx) and server errors (5xx) apart; "-": sent before stalls were counted.
         self.assertEqual(rows["team_year"][-4:], ["30.0%", "10.0%", "0.0%", "-"])
         self.assertIn(" 4xx    5xx    429", out)
         self.assertEqual(rows["match"][-1], "2")
         self.assertIn("match open", out)
         self.assertIn("public API none", out)
-        self.assertEqual(out.splitlines()[1:3], list(ss.LATENCY_MEANING))
+        self.assertEqual(out.splitlines()[1:1 + len(ss.LATENCY_MEANING)], list(ss.LATENCY_MEANING))
         self.assertIn("Cloud Run's request log remains the measure of what the client saw", out)
         self.assertIn("loop stalled: 14.0 s in 1 stall (the heartbeat late by 0.1 s or more)", out)
         slow = [line for line in out.splitlines() if "/v3/" in line]
@@ -1034,7 +1193,7 @@ class LogTests(Base):
         self.assertIn("  Tue 12-15 11:20 PT  14 min  job-blob-collection  src/google/storage.py:120 list_blobs"
                       " | [Filtered] | main.py:1 run", out)
         self.assertIn("  Tue 12-15 11:45 PT  no end line (worker killed, or still stalled)  no run  a.py:1 f", out)
-        self.assertEqual(out.splitlines()[-2:], ["gaps (no summary line from any instance):",
+        self.assertEqual(out.splitlines()[-2:], ["gaps (no summary line from any server instance):",
                                                  "  Tue 12-15 11:20 PT, 2 intervals (10 min)"])
         q = self.fake.stats_queries
         self.assertEqual(q[0]["query"], ["event:summary"])
