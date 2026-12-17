@@ -1,10 +1,11 @@
 # The mirror's server on Cloudflare
 
-Written Wed 2026-12-16 (Pacific). This is the design at the level needed to approve it and
-to make the seven choices it leaves open. Every figure is either measured for this design
-or taken from an earlier report; the measurements, their method and their raw results are
-in [the research folder](../research/2026-12-16-server-on-cloudflare/README.md). A longer
-document for the build is written once the choices are made.
+Written Wed 2026-12-16 (Pacific), with the owner's decisions of that day folded in. This is
+the design at the level needed to approve it: what is built, what it is expected to do,
+what it costs, and the six phases it ships in. Every figure is either measured for this
+design or taken from an earlier report; the measurements, their method and their raw
+results are in [the research folder](../research/2026-12-16-server-on-cloudflare/README.md).
+A longer document for the build is written after approval.
 
 ## Summary
 
@@ -17,55 +18,70 @@ replace it:
   thread answering one request at a time, the pipeline sharing the process, the pipeline
   tables reloaded inside a request, and a new instance loading them on its first request.
 - **The pipeline runs in a container that is awake only when there is work.** It keeps its
-  Python code. On the 237 days of a year with no event it runs for minutes a day.
+  Python code and its tables. On the 237 days of a year with no match it runs for minutes
+  a day.
 - **Pages keep reading static files**, as the static-files rule says. The prepared files
   of a live event are replaced at Cloudflare's edge the moment the pipeline publishes,
   where as of Wed 12-16 they wait out a 60-second lifetime.
 
-What the measurements say this buys:
+It ships in [six phases](#how-it-is-built-and-rolled-out), each verified in production
+before the next, and the first two change nothing a client or reader sees.
+
+What the measurements say it buys:
 
 | | As of Wed 12-16 | Designed |
 |---|---|---|
 | API, lookups and one-season lists, 99th percentile | 3.8 to 30.7 s by route family, bulk pages among them | 83 to 230 ms in a test without load; target 2 s |
-| API, 33 bulk pages from one client at once | last answer after 39 s, every client waiting behind them | last answer after 1.9 to 3.1 s; under the proposed cap another client waits at most about 0.3 s behind them |
+| API, 33 bulk pages from one client at once | last answer after 39 s, every client waiting behind them | last answer after about 3 s; once the limits are enforced, another client waits at most about 0.3 s behind them |
 | API during a deploy or a full run | stalls of 16 to 20 s at a deploy, up to 503 s during a full run | a deploy has no effect; in one test run of five a publish slowed a lookup to 1.4 s and a bulk page to 4.0 s |
-| A new score, from TBA to a reader of a live event's page | about 3.5 min typical, 8 min worst, 12 min behind a full run, and only on reload | about 1.25 min typical, 3 min worst, 7.5 min behind a full run, shown on the open page |
-| A prepared file of a live event, time to first byte on an open connection | 70 to 86 ms when the edge holds it, about 50 to 75 ms more when it does not | the edge holds it except for the first read after each publish |
-| Cost a month | $25.60, flat: $20.60 at Google and the $5 Workers Paid plan | $5 to $15 with no events; $63 to $211 and $50 to $113 in the two competition months; $21 to $53 averaged over a year, $37 at the middle of every range |
+| A new score, from TBA to a reader who reloads a live event's page | about 3.5 min typical, 8 min worst, 12 min behind a full run of 261 s | about 1 min typical, 4 min worst, 8 min behind a full run of 261 s |
+| A change of an event's teams | not asked about; arrives only with a schedule or a full run | within 2 hours |
+| A prepared file of a live event, time to first byte on an open connection | 70 to 86 ms when the edge holds it, about 50 to 75 ms more when it does not | the edge is expected to hold it except for the first read after each publish; phase 1 tests that |
+| Cost a month | $25.60 in an offseason month: $20.60 at Google and the $5 Workers Paid plan. A competition month as built also pays for the prepared file writes | $5 to $15 with no events; $50 to $160 and $44 to $101 in the two competition months; $19 to $48 averaged over a year, $33 at the middle of every range |
 
 **The budget this is held to** is the owner's, stated Wed 12-16: $50 a month is
 acceptable, less is better, the yearly average is the figure to keep low, and spending
 more in the competition months is accepted if the rest of the year is cheap. As a yearly
-average the design is under $50 through nearly all of its range and $3 over at the very
-top; the two competition months are over $50 at every point of the range.
+average the design is under $50 across its whole range; the two competition months are
+over $50 through most of theirs.
 [Cost through the year](#cost-through-the-year) shows what drives each figure.
 
 ## What you need to do
 
-1. **Make the seven choices**, each in its own section with its backing:
-   [where the data of live events is served from](#choice-1-where-the-data-of-live-events-is-served-from),
-   [how an open page learns of a new score](#choice-2-how-an-open-page-learns-of-a-new-score),
-   [how an open page shows it](#choice-3-how-an-open-page-shows-a-new-score),
-   [whether a publish is seen whole](#choice-4-whether-a-publish-is-seen-whole),
-   [the format of the pipeline tables](#choice-5-the-format-of-the-pipeline-tables),
-   [the limits for heavy clients](#choice-6-the-limits-for-heavy-clients) and
-   [where the container image is built](#choice-7-where-the-container-image-is-built).
-2. **Approve the design** with those choices.
-3. **Later, as they arise: say yes or no to a client that asks for an API key.**
+1. **Approve the design**, or change it.
+2. **Add two permissions to the deploy token**: purging the zone's cache, and editing its
+   cache rules. Read on Wed 12-16, the token already reads the zone's analytics and
+   security settings and refuses both of these. Phase 1's test of the edge waits for them,
+   and phase 5 needs them.
+3. **Create one token that can only purge the zone's cache**, for the pipeline container,
+   before phase 5.
+4. **Read the limits' log** when phase 3 has run on real traffic, and say when the limits
+   are to be enforced.
+5. **Keep the second Cloudflare account's token available to the build from phase 2 on.**
+   The legacy API address's Worker lives in that account and changes in phases 2 and 3.
+   As of Wed 12-16 the token is in the build's environment; when it is replaced, the new
+   one is needed.
+6. **Say yes before phase 6 deletes the Google project**, which cannot be undone.
 
 Nothing else. No new account or paid plan is involved: the account is already on the
-Workers Paid plan, which containers need. The agent that runs the build does the move, the
-checks and the removal of everything at Google.
+Workers Paid plan, which containers need. The agent that runs the build ships each phase,
+runs its checks and reports them, asking only before phase 6.
+
+**The owner's target**, stated Wed 12-16: everything shipped before kickoff in January
+2027, most of it in the week of Mon 12-14.
 
 ## Terms
 
+- The **server** is the one Python process on Google Cloud Run that, as of Wed 12-16,
+  answers the API and runs the pipeline. It is what this design replaces.
 - The **API Worker** is the Cloudflare Worker that answers the public API.
 - The **row store** is the SQLite database the API Worker reads. It lives in a Durable
   Object, Cloudflare's unit of code with its own storage, which runs in one Cloudflare
-  location.
+  location and answers one request at a time.
 - The **pipeline** is the Python code that reads The Blue Alliance (TBA), computes EPA and
   writes results. The **pipeline container** is the Cloudflare Container it runs in. The
-  **pipeline tables** are the pipeline's own copy of every season's rows.
+  **pipeline tables** are the pipeline's own copy of every season's rows, Parquet files
+  read with DuckDB.
 - A **run** is one execution of the pipeline. A **partial run** recomputes the current
   season after a change at TBA (10 to 51 s as of Wed 12-16). A **full run** rebuilds a
   season from TBA's data: 87 s at the median, 261 s for the slowest in the run lines and
@@ -73,7 +89,8 @@ checks and the removal of everything at Google.
 - A **publish** is the end of a run: the writing of changed rows to the row store and of
   changed prepared files to R2.
 - The **watcher** is the Worker that decides when the pipeline runs.
-- A **prepared file** is a data file in R2 that pages read. An **edge copy** is
+- A **prepared file** is a data file in R2 that pages read. A **superseded file** is a
+  prepared file that a newer publish has replaced under a new address. An **edge copy** is
   Cloudflare's cached copy of a file at one of its locations.
 - A **season** is one year's data. The **competition season** is the weeks of official
   events, March to early May. Its **week 1** is its first week of events (2,401 of 2026's
@@ -85,11 +102,13 @@ checks and the removal of everything at Google.
   page. A **bulk page** is a list request for 1,000 rows, the API's maximum.
 - The **static-files rule** is the tenet in the root `CLAUDE.md`: a page reads only static
   files served by Cloudflare, and no Worker runs on a request a page makes.
+- The **backlog** is the list of things this design leaves for later, under
+  [Backlog](#backlog).
 
 ## What is wrong as of Wed 12-16
 
-One Python process on Google Cloud Run answers the API and runs the pipeline. Four causes
-make it stall, and none is cured by more CPU or memory
+The server answers the API and runs the pipeline in one process. Four causes make it
+stall, and none is cured by more CPU or memory
 ([the API latency report](../research/2026-12-15-api-latency/api-latency.md)):
 
 | Cause | Evidence |
@@ -109,6 +128,19 @@ Two user agents make 90% of them (331,606 and 251,865 requests), one client send
 pages all at once every 35 seconds, and another asks about the same event every 15
 seconds. The API has no way to tell clients apart or to hold one back.
 
+Two more faults are in what the pipeline watches:
+
+- **A change of an event's teams is not asked about.** The tick asks TBA about the
+  season's list of events and, for each event within its dates, about its matches,
+  rankings and alliances: every five minutes while an event is within its dates, hourly
+  otherwise. It asks about an event's teams only for offseason events its own filters had
+  dropped, and a partial run keeps the stored teams while the event's matches are
+  unchanged. A team added to an event, or moved between events, appears only when the
+  event's schedule is posted or a full run happens.
+- **A correction to a settled event is not asked about** in the current season. It
+  arrives only if some other partial run happens more than 24 hours later, so its lateness
+  has no bound. Past seasons are rechecked one a day, so each about once a month.
+
 ## The design
 
 ```mermaid
@@ -126,7 +158,7 @@ flowchart TB
 ### The API Worker and the row store
 
 - **Every API route keeps its address, its parameters and its answers**, with one
-  exception: where several rows tie in a sort, the order among them is the row store's.
+  exception: where several rows tie in a sort, they may come in any order.
   Compatibility with upstream Statbotics is a requirement: no client changes its code.
   Both API addresses (`api-statbotics.popcornpenguins.com` and the legacy
   `api-statbotics.iterativerefinement.com`) reach the API Worker.
@@ -135,78 +167,171 @@ flowchart TB
   rows and joins their stored answers. That is why bulk pages are fast: a bulk page of
   matches is 5.8 MB of JSON, which takes about 75 ms inside the row store. A Python
   process in a container on Cloudflare, tested the same way, spent so long encoding such
-  pages that 33 at once needed 15.7 s; the server as built needed 39 s.
-- **The row store is in one Cloudflare location**, in the western United States, and
-  answers one request at a time. The API Worker and the cache run at every location and
-  in as many copies as the requests need, so the row store is what a burst queues at. When the row store cannot be reached, a
-  request the cache holds is still answered and any other request fails with a 5xx, which
-  is a Sentry issue.
+  pages that 33 at once needed 15.7 s; the server needed 39 s.
+- **The row store is in eastern North America**, the nearer side to the clients in Europe
+  and Israel, at the price of about 100 ms more for a client on the west coast when the
+  cache does not answer. Cloudflare takes a hint of a region and picks the location within
+  it: for the eastern hint, by one outside tracker, Atlanta, Miami, Dulles, Newark or
+  Chicago. An object never moves once created, and Cloudflare has no copies of such a
+  store in other locations.
+- **The API Worker and the cache run at every Cloudflare location** and in as many copies
+  as the requests need, so the row store is what a burst queues at. When the row store
+  cannot be reached, a request the cache holds is still answered and any other request
+  fails with a 5xx, which is a Sentry issue.
 - **The API Worker is TypeScript.** Workers run it with no start-up delay; Python in a
   Worker starts in about a second, half the latency target. The handlers are thin: the 12
   routes parse their parameters and issue one of 12 query shapes.
-- **An identical request is answered from Cloudflare's cache.** A cached answer is used
-  until the next publish and never after it, so the cache adds no lateness. Each publish
-  has a number, which advances when the publish's writes end; an answer is cached under
-  the number in force when it was made.
+- **An identical request is answered from Cloudflare's cache.** Each publish has a number,
+  which advances when the publish's writes end, and an answer is cached under the number
+  in force when it was made. The API Worker at each location reads the number at most
+  every 5 seconds, so a cached answer can outlast a publish by up to 5 seconds and no
+  longer.
 - **The two page exceptions of the static-files rule** (the filtered Records boards and the
   filtered Upcoming list) are answered by the API Worker too, as are `/info`, the failure
-  check and the API's documentation page.
+  check and the API's documentation page, which is a static page with the content of the
+  server's interactive one. The failure check reads the failure record where it is kept as
+  built, in the private R2 bucket.
 
 ### Heavy clients
 
-A client is identified by its API key when it sends one, and otherwise by its IP address
-together with its user agent. Three measures apply, in this order:
+A client is identified by its IP address together with its user agent. Three measures
+apply, in this order:
 
 1. **Caching**, for everyone. A repeated request does not reach the row store.
-2. **A cap on one client's requests in flight.** Requests beyond the cap wait in that
-   client's own queue, for up to 30 seconds. No other client's request waits in it.
-3. **A budget of requests per minute**, far above any pattern seen. Past it the client is
-   answered 429 with the time to wait.
+2. **A cap of 4 on one client's requests in flight.** Requests beyond the cap wait in that
+   client's own queue, for up to 30 seconds, and are then answered 429. No other client's
+   request waits in that queue.
+3. **A budget of 600 requests a minute.** Past it the client is answered 429 with the time
+   to wait.
 
-API keys are optional. A client sends its key in a request header and gets a higher cap
-and budget. The owner decides who gets a key; an agent creates it. The figures are
-[choice 6](#choice-6-the-limits-for-heavy-clients).
+| | As of Wed 12-16 | Designed |
+|---|---|---|
+| The client that sends 24 to 33 bulk pages at once, about 50 requests a minute | all taken at once; the last answered after 39 s | answered 4 at a time, the last after about 3 s |
+| The two heaviest user agents, 7.7 and 5.8 requests a minute on average | no limit | no change: far inside both limits |
+| Another client during the burst | waits behind all of it, up to 39 s | waits behind at most 4 bulk pages, about 0.3 s |
 
-A venue's network often shares one public address, so an arena full of people can look
-like one client. A page's requests for prepared files pass none of these measures. For the
-API, the cap queues before it refuses, and a key lifts a venue's scouting app out of the
-shared identity.
+- The budget is twelve times the heaviest pattern seen, so a 429 answers only what no
+  client does as of Wed 12-16.
+- Cloudflare's own rate-limit rules do not fit: on the Free zone plan they count by IP
+  address only and block everything from the address for 10 seconds. The limits are the
+  API Worker's own. Its per-minute count is approximate, kept separately at each
+  Cloudflare location; the cap on requests in flight is exact.
+- **The limits log before they act.** For each client and each five minutes the API
+  Worker writes a line: its requests, its most requests in flight, its most requests in a
+  minute, and how many would have waited or been refused. A rig command reads the lines
+  as a table of clients by how near each came to a limit. The limits are enforced only
+  after the owner has read that table on real traffic, and the same lines are how the
+  figures are kept right afterwards.
+- **A venue's network often shares one public address**, so the API clients in one arena
+  share one cap of 4 when their user agents match. Their requests queue; they are not
+  refused short of the budget. A page's requests for prepared files pass none of these
+  measures. API keys, which would lift a venue's scouting app out of the shared identity,
+  are in the backlog.
 
 ### The pipeline container and the watcher
 
-- **The pipeline computes what it computes as of Wed 12-16.** It runs in a container of
-  8 GiB, the size a full run needs (it ran out of memory at 2 and at 4 GiB).
-- **The watcher decides when the pipeline runs**, by the calendar. On a schedule it asks
-  TBA whether anything changed, with requests that return nothing when nothing did, and
-  starts a run when something has. This costs nothing beyond the plan. If TBA's score
-  notices prove usable, they replace the every-minute asking and shorten it. Matches count
-  as being played between the first and last match times of an event's schedule for the
-  day, and from 08:00 to 20:00 at the event on a match day whose schedule TBA has not yet
-  posted.
+- **The pipeline computes what it computes as of Wed 12-16**, in a container of 8 GiB, the
+  size a full run needs (it ran out of memory at 2 and at 4 GiB). Its tables stay Parquet
+  files read with DuckDB.
+- **The watcher decides when the pipeline runs.** On a schedule it asks TBA whether
+  anything changed, with requests that return nothing when nothing did, and starts a run
+  when something has. This costs nothing beyond the plan.
 
-| When | The watcher asks TBA | A new score reaches a reader's open page |
+| When | The watcher asks TBA | A change reaches a reader who reloads |
 |---|---|---|
-| Matches are being played at a live event | every minute | in about 1.25 min, 3 min at worst, 7.5 min behind a full run |
-| An event is live but no match is being played | every 15 minutes | within about 16 min |
-| No event is live | a few times a day, for new schedules and late corrections | within hours |
+| Matches are being played at a live event | every minute | in about 1 min, 4 min at worst, 8 min behind a full run of 261 s |
+| An event is live but no match is being played | every 5 minutes | within about 8 min |
+| No event is live | every 2 hours | within about 2 hours |
 
+- **What counts as a change** is any of: a match scored or corrected; an event's match
+  schedule posted or changed, which is the teams of each match; playoff alliances chosen
+  or changed; rankings; an event's list of teams, so that a team added to an event or
+  moved between events is seen; and an event's dates or details. The two-hour asking
+  covers every event of the season, settled ones too, so that a late correction upstream
+  is seen. The partial run reads an event's teams when the watcher reports them changed.
+- **Matches count as being played** between the first and last match times of an event's
+  schedule for the day, and from 08:00 to 20:00 at the event on a match day whose schedule
+  TBA has not yet posted.
 - **Offseason events get the same treatment as competition events**: the same watching,
   the same lateness, the same page and API latency.
+- **The three daily jobs that remain** (the recheck of a past season, the refresh of team
+  details, the icons) are started by the watcher at their times as of Wed 12-16. The
+  fourth, the nightly listing for superseded files, ends: see below.
 - **A publish writes only what changed.** A run still recomputes a whole season, then
   compares each row and each prepared file with what was last published. Writes are exact:
-  nothing is rounded or skipped. Rows are written in small batches with a pause between,
-  so that requests are answered between them; writing 40,000 rows took about 5 s, which
-  makes about 0.4 s for the 4,000 rows of a publish that holds six matches.
+  nothing is rounded or skipped. The pipeline keeps its own record of what it last sent to
+  the row store, so that a run repeated after a failure sends what the failed one did not.
+- **Rows change in place**, in small batches with a pause between, so that requests are
+  answered between them. Writing 40,000 rows took about 5 s, which makes about 0.4 s for
+  the 4,000 rows of a publish that holds six matches. For those moments one answer may
+  hold rows of two publishes: in the test one bulk page held 200 old rows and 800 new. As
+  built a client can already cross a publish between two pages of a list.
 - **At a publish the pipeline purges the edge copies of the prepared files of live events
   that it replaced**, about 16 addresses, so a reader's next request gets the new file.
+  The pipeline container holds a token that can purge the zone's cache and do nothing
+  else.
   Those are the files with a fixed address. The other 930 or so files a match changes are
   written under new addresses that the index names, as built, and need no purge.
-  Cloudflare's Free zone plan, which the zone is believed to be on, allows 800 purged
+  Cloudflare's Free zone plan, which the zone is on, allows 800 purged
   addresses a second; its documentation states no price for a purge.
 - **The pipeline's state** (season snapshots, the TBA cache, the pipeline tables) moves
   from Google's storage to a private R2 bucket.
 - **After each publish a check compares the row store with the pipeline tables**, by row
   count and checksum of each table it changed, and records a failure when they differ.
+
+### Writes against reads in the row store
+
+While a write runs inside the row store, every other request to it waits; Cloudflare
+documents this. The test of paced batches showed reads unaffected in 4 runs of 5. In the
+fifth a lookup took 1.4 s and a bulk page 4.0 s, and reads outside that write were slow
+too, so the write may not have been the cause.
+
+Phase 1 settles it: for its whole length the row store receives every real publish while
+no client reads it, and test reads are timed against those publishes. Two answers are
+prepared, by what the timing shows:
+
+| | Smaller batches, longer pauses | Two row stores taking turns |
+|---|---|---|
+| How | the same single row store; batch size and pause set from the timing | each publish is written to the row store that is not being read; the API Worker then reads that one, and the other is brought up to date |
+| A request during a write | waits at most one batch | never meets a write |
+| One answer holding rows of two publishes | possible for the length of the row writes | never |
+| Row writes | once | twice: $36 to $152 a competition season against $18 to $76 |
+| Stored | 1.75 GB | 3.5 GB, still inside the plan's 5 GB |
+| What it adds | nothing | a pointer the API Worker reads at each request, and a rule for requests that arrive while it changes |
+
+The design is the single row store with paced batches. Two row stores taking turns is
+built in phase 1 by this rule, applied by the build and recorded with its figures: with
+the largest batch that keeps a publish's row writes under 10 seconds, the 99th percentile
+of test reads during publishes is over 1 second, half the target. After the plan's
+included rows it would add up to about $64 a competition season to the cost below.
+
+### Superseded files are removed
+
+A prepared file whose content changes is written under a new address, so every publish
+leaves superseded files behind: about 930 after one scored match. As built a nightly job
+lists Google's store and part of R2's to find them, and deletes a file 8 hours after the
+index stops naming it. It took 13 minutes at the 90th percentile and an hour at the
+longest, and failed on six nights from Wed 12-09 once it had 143,368 objects to list. It
+also never removes some kinds: an R2 file whose copy at Google is already gone, and older
+versions of past seasons' files.
+
+An R2 lifecycle rule cannot do this. R2's rules match an address prefix and an age and
+nothing else. The files of live events and of settled events share their prefixes, a
+team's file holds every season, and a settled event's file is written once and read for
+years, so a rule by age would delete files in use.
+
+- **Superseded files are removed twice a year**: in May, a week after the championship
+  ends, when the competition season's files are all at least 7 days superseded, and in
+  December. They are also removed once at the move. No nightly job runs and no list is
+  kept between.
+- **The removal lists the store once and deletes every file that neither the index in
+  force names nor the index as it stood 7 days before.** The 7 days are the owner's
+  margin; as built the margin is 8 hours.
+- **It runs in the pipeline container**, where it holds up no request.
+- A listing of 27 million files costs about $0.12 and the deletes nothing.
+- Kept until removed, a competition season's superseded files are about 130 GB: about
+  $2.22 a month at the season's end. The month figures under
+  [Cost through the year](#cost-through-the-year) leave this out.
 
 ### Deploys
 
@@ -214,60 +339,74 @@ shared identity.
   requests.
 - **A deploy of the pipeline container stops a run in progress**, and the watcher starts
   it again. Nothing is lost, since a run writes only at its publish.
+- **The container's image is built by a GitHub workflow.** Cloudflare runs amd64 images
+  and `make ship` may run on a machine that cannot build one. `make ship` starts the
+  workflow and waits for it; a failed workflow fails the ship and reports to Sentry like
+  every workflow.
 - `make ship` remains the only way to deploy, and every deploy is identical.
+
+### Pages
+
+- **A page of a live event shows a new score when the reader reloads**, as built. The page
+  design's rule that no numbers change after a page appears stays as written. Showing a
+  new score on an open page is in the backlog.
+- **The static-files rule is unchanged.** No Worker runs on a request a page makes.
 
 ### What leaves Google
 
 Everything: the Cloud Run service, the five scheduled jobs (their work moves to the
 watcher), the image build, the three secrets, the storage buckets and the billing export.
-The Google project is deleted at the end of [the move](#the-move).
+The Google project is deleted in the last phase.
 
 ### Errors, latency lines and tests
 
 - Sentry stays the one error system. The API Worker writes the API latency lines, the
-  pipeline its run lines, and `make api-latency` and `make runs` read them as before.
+  pipeline its run lines, and `make api-latency` and `make runs` read them as before. The
+  uptime monitor, which as of Wed 12-16 calls the server's own address, calls the
+  API Worker's failure check.
 - The API Worker's tests run on Cloudflare's local runtime inside the test container, with
   a SQLite file, and reach nothing outside.
-- **Compatibility is proved by the answer comparison.** Before the move, a recorded set of
-  real requests is answered by the Python server and the answers are kept. The suite sends
-  the same requests to the API Worker and compares the JSON. In the measurement 17 of 20
-  real requests matched byte for byte; one difference was a fault in the test, and two
-  were orders of tied rows, which DuckDB leaves undefined.
+- **Compatibility is proved by the answer comparison.** A recorded set of real requests is
+  answered by the server and the answers are kept. The suite sends the same
+  requests to the API Worker and compares the JSON. In the measurement 17 of 20 real
+  requests matched byte for byte; one difference was a fault in the test, and two were
+  orders of tied rows, which DuckDB leaves undefined.
+- The pipeline records when it first saw each score. TBA records when the result was
+  posted at the field, so the difference is the lateness from the field to the mirror,
+  which no figure in this design covers.
 
 ## Expected latency: the API
 
 Measured against the real tables in a row store on Cloudflare, from a home cable
-connection in California, with Cloudflare answering from Los Angeles and San Jose. Time at
-the client, 50 samples a row, with no other load on the row store. A 99th percentile of 50
-samples is close to the slowest sample; the figures as built are from production under
-its real load.
+connection in California, with Cloudflare answering from Los Angeles and San Jose and the
+row store in Los Angeles. Time at the client, 50 samples a row, with no other load on the
+row store. A 99th percentile of 50 samples is close to the slowest sample; the figures as
+built are from production under its real load.
 
 | Request | Target (99th percentile) | Measured in the test | As of Wed 12-16 |
 |---|---|---|---|
 | One row by key; a team's rows; a sort within one season | 2 s | 83 to 230 ms | 3.8 to 30.7 s by route family, bulk pages among them |
 | Bulk page of matches (5.8 MB) | 5 s | 556 ms | about 0.75 s alone, up to 39 s in the burst of Wed 12-16 |
 | Sort of every season's matches at a deep offset | 5 s | 1.6 s | not measured as built; 3.1 s for a Python container on Cloudflare |
-| 33 bulk pages from one client at once, last answer | queued | 1.9 to 3.1 s | 39 s |
+| 33 bulk pages from one client at once, last answer | queued | 1.9 to 3.1 s at the client, with no cap | 39 s |
 | An identical request repeated | 2 s | from the cache; not measured | reaches the server each time |
 
 Limits of these figures:
 
 - **The burst was measured with no cap and no second client.** The row store answers one
-  request at a time, about 75 ms for a bulk page of matches, and took 1.2 to 2.1 s for a
-  burst of 33 that held some smaller pages. With the proposed cap of 4 in flight, another client's request waits behind at most
-  4 bulk pages, about 0.3 s. That is computed, not measured.
-- **They are from one region.** A client in Europe or Israel adds the network distance to
-  the western United States to any request the cache does not answer. That distance was
-  not measured.
+  request at a time, about 75 ms for a bulk page of matches. Inside Cloudflare the burst
+  of 33, which held some smaller pages, took 1.2 to 2.1 s; the rest of the 1.9 to 3.1 s
+  at the client is the download. With the cap of 4 in flight, another client's
+  request waits behind at most 4 bulk pages, about 0.3 s. That is computed, not measured.
+- **They are from one region, next to the test's row store.** With the row store in the
+  east, a client on the west coast adds the network distance to it, about 100 ms by one
+  outside tracker's figures, to any request the cache does not answer, and a client in the
+  east about 35 ms. The distance from Europe or Israel was not measured.
 - **Two of 23 first requests after an idle period were slow**: 6.8 s after 3.5 idle
   minutes that followed a 40,000-row write, and 8.2 s after 4.7 idle hours. The other 21
   took under 1 s. The cause is not known. Under the design the cache can keep every
   request from the row store for hours on a day without a publish, so the build finds the
-  cause before the move; a request sent only to keep the row store busy would hide it.
-- **During a publish**: while 40,000 rows were written in paced batches, reads looked
-  normal in 4 of 5 runs (lookups at most 509 ms, bulk pages at most 1.7 s). In the fifth a
-  lookup took 1.4 s and a bulk page 4.0 s; reads outside that write were slow too, so the
-  write may not be the cause. Written without pauses, lookups waited a median of 442 ms.
+  cause in phase 1; a request sent only to keep the row store busy would hide it.
 
 ### SQLite against DuckDB for these requests
 
@@ -322,7 +461,7 @@ event's file).
   request at a location fetches the new file from R2 once, and requests arriving meanwhile
   wait for that one fetch, about 50 to 75 ms; R2 sees about one request per location per
   publish.
-- **Lateness**, from a score at TBA to a reader of a live event's page:
+- **Lateness**, from a score at TBA to a reader who reloads a live event's page:
 
 | Link | As of Wed 12-16, typical | As of Wed 12-16, worst | Designed, typical | Designed, worst |
 |---|---|---|---|---|
@@ -332,22 +471,27 @@ event's file).
 | The partial run | 30 s | 51 s | 30 s | 51 s |
 | The publish's writes and purge | within the run | within the run | 5 s, estimated | 10 s, estimated |
 | The edge copy | 0 to 30 s | 60 s | 0 | 0 |
-| The page | on reload only; 0 for a new visit | 60 s reuse of its own copy | 8 s | 15 s, under [choice 2](#choice-2-how-an-open-page-learns-of-a-new-score) |
-| **Total** | **about 3.5 min** | **about 8 min; 12 min behind a full run** | **about 1.25 min** | **about 3 min; 7.5 min behind a full run** |
+| The page's reuse of its own copy on a reload | 0 for a new visit | 60 s | 0 for a new visit | 60 s |
+| **Total** | **about 3.5 min** | **about 8 min; 12 min behind a full run** | **about 1 min** | **about 4 min; 8 min behind a full run** |
+
+The full run in the table is the slowest in the run lines, 261 s. Behind the longest seen
+in the 30 days to Tue 12-15, 503 s, the two worst cases are about 16 and 12 minutes.
 
 As built, a tick that finds a run under way is skipped, so the worst case as of Wed 12-16
 has no partial run to wait behind. A deploy that stops a run adds one partial run, up to
-51 s, to either design's worst case.
+51 s, to either worst case.
 
 Faster than about a minute is limited by the pipeline, not by serving: a partial run
 recomputes the season in 10 to 51 seconds. Updates within seconds need the computation
-itself to work on the change alone, which is a separate design.
+itself to work on the change alone, which is in the backlog.
 
 **One risk needs a test before a championship.** Cloudflare's bot and attack protections
 can challenge an address that makes thousands of requests, and a venue is one address. A
-challenge breaks a page's request for a prepared file. Cloudflare publishes no guidance
-for venue traffic. The build reviews those settings for the address that serves prepared
-files and tests a crowd from one address.
+challenge breaks a page's request for a prepared file: the page shows its status line and
+the failure reaches Sentry. Cloudflare publishes no guidance for venue traffic. Read on
+Wed 12-16, the zone's bot fight mode is off, its security level is medium and
+Cloudflare's managed rules against attacks are on. Phase 5 reviews those settings for the
+address that serves prepared files and tests a crowd from one address.
 
 ## Cost through the year
 
@@ -357,11 +501,11 @@ files and tests a crowd from one address.
 |---|---|---|---|
 | Competition season, Tue 03-03 to Sat 05-02 | 48 | 212 | 38 events |
 | Offseason events, Fri 05-15 to Sat 12-19 | 80 | 129 | 16 events, median 2 |
-| No event | 237 | 0 | |
+| No match | 237 | 0 | |
 
 As a year of months: 2 competition months of about 24 match days each, 7 months with
 about 11 offseason match days each, 3 months with no event. An event stays live for 84
-hours after its last match day; on those days the watcher asks TBA every 15 minutes and
+hours after its last match day; on those days the watcher asks TBA every 5 minutes and
 the container wakes only when something changed.
 
 List prices, Cloudflare's pages read between Mon 12-07 and Wed 12-16:
@@ -369,29 +513,29 @@ List prices, Cloudflare's pages read between Mon 12-07 and Wed 12-16:
 | Piece | When it costs | Figure |
 |---|---|---|
 | Workers Paid plan | always, and already paid | $5 a month; includes 10 million requests, where the API gets about 0.65 million a month |
+| The watcher's asking | always | nothing: a scheduled Worker and requests to TBA |
 | Row store, stored | always | nothing: 1.75 GB is inside the plan's 5 GB, and reads are inside the plan |
 | Durable Object time, for the row store and clients' queues | always | $0 to $8 a month, estimated: one object busy all month is inside the plan, several are not |
 | Pipeline container, 8 GiB, on a match day | while awake | $1.06 to $2.07 for 14 awake hours, by how busy its CPU is |
 | Pipeline container on any other day | minutes a day | up to $2 a month, estimated |
-| Row store writes | per publish | $18 to $76 a competition season at $1 per million rows |
+| Row store writes | per publish | $18 to $76 a competition season at $1 per million rows; $0 to $13 after the 50 million rows a month the plan includes |
 | Prepared file writes | per publish | $35 to $122 a competition season at $4.50 per million files |
 | Writes for offseason events | per publish | under $1 a year: an offseason match changes its own event's rows and files only |
-| R2 storage, purges, Sentry | always | cents; Cloudflare states no price for a purge |
+| R2 storage, purges, Sentry | always | cents, and up to $2.22 a month for superseded files awaiting removal; Cloudflare states no price for a purge |
 
 - **Fourteen awake hours** is matches from 08:00 Eastern to 19:00 Pacific. A match day
   with events elsewhere (Israel, Türkiye, Australia, east Asia) adds their hours, each at
-  the hourly figure. The container
-  costs $0.076 an hour awake and idle and $0.148 with one of its two CPUs busy, which is
-  all a run uses: $3.55 for 24 hours busy.
+  the hourly figure. The container costs $0.076 an hour awake and idle and $0.148 with one
+  of its two CPUs busy, which is all a run uses: $3.55 for 24 hours busy.
 - **A scored match in weeks 2 to 8 changes 1,140 rows at the median and 1,310 on
   average**, of all tables together, 820 of them rows of the season's 3,835 teams, and
-  about 960 prepared files. **In week 1 it changes about 20,000 rows and about 4,000
-  files**: the rows of every team, every team's events, every event and every match played
-  so far, because the season's score average is still forming and moves every team's
-  starting rating.
+  about 960 prepared files, of which about 930 are the files of the teams whose ranks
+  moved. **In week 1 it changes about 20,000 rows and about 4,000 files**: the rows of
+  every team, every team's events, every event and every match played so far, because the
+  season's score average is still forming and moves every team's starting rating.
 - **The write ranges, from their parts:**
 
-| | Low end: one publish for every six scored matches | High end: every scored match its own publish |
+| | Low end: a publish every five minutes of match play, about six matches each | High end: every scored match its own publish |
 |---|---|---|
 | Rows, weeks 2 to 8 | 2,500 publishes of about 4,000 rows: 10 million | 17,400 publishes of 1,310 rows: 22.8 million |
 | Rows, week 1 | 360 publishes of 20,000 rows: 7.2 million | 2,600 publishes of 20,000 rows: 52 million |
@@ -403,13 +547,17 @@ List prices, Cloudflare's pages read between Mon 12-07 and Wed 12-16:
 
 - The publish counts are the measurement's round figures for a competition season of
   about 20,000 scored matches. 2026 had 18,164, which lowers each high end by about a
-  tenth.
+  tenth. The counts are of matches played, not of minutes: no match is played at night,
+  and an offseason match changes about ten files.
 - The design starts a run within a minute of a score, so on a quiet day each match is its
   own publish and on a busy day a publish holds several: its writes are expected in the
   upper half of each range.
+- The prepared files are written to R2 as built; their cost is not new with this design.
 - Week 1 falls in the first competition month, which is why that month is the dearer.
-- The plan includes 50 million written rows a month, which covers most of the row store's
-  writes; the figures above do not subtract it.
+- **The plan includes 50 million written rows a month.** At the low end no month reaches
+  it. At the high end the first competition month writes about 63 million (week 1's 52
+  million and half of the rest), so 13 million are charged: $13. The second writes about
+  12 million and is charged nothing. The month figures below use the charged amounts.
 
 By month, each range the sum of its parts' low ends and high ends:
 
@@ -417,25 +565,156 @@ By month, each range the sum of its parts' low ends and high ends:
 |---|---|---|---|
 | no events | 3 | $5 to $15 | the plan and Durable Object time ($5 to $13); the container on other days ($0 to $2) |
 | offseason events | 7 | $17 to $38 | the same; 11 match days ($12 to $23) |
-| the first competition month | 1 | $63 to $211 | $5 to $13; 24 match days ($25 to $50); writes with week 1 ($33 to $148) |
-| the second competition month | 1 | $50 to $113 | $5 to $13; 24 match days ($25 to $50); writes ($20 to $50) |
-| **The year** | | **$247 to $635** | |
-| **Average a month** | | **$21 to $53; $37 at the middle of every range** | |
+| the first competition month | 1 | $50 to $160 | $5 to $13; 24 match days ($25 to $50); files with week 1 ($20 to $84) and charged rows ($0 to $13) |
+| the second competition month | 1 | $44 to $101 | $5 to $13; 24 match days ($25 to $50); files ($14 to $38) |
+| **The year** | | **$228 to $572** | |
+| **Average a month** | | **$19 to $48; $33 at the middle of every range** | |
 
 As of Wed 12-16 the mirror costs $25.60 a month: $20.60 at Google (the 30 days to Wed
-12-16, before credits: Cloud Run $16.71, storage $2.78, image registry and build $1.02,
-scheduler $0.09) and the $5 Workers Paid plan.
+12-16, an offseason month, before credits: Cloud Run $16.71, storage $2.78, image registry
+and build $1.02, scheduler $0.09) and the $5 Workers Paid plan. A competition month as
+built also pays the prepared file writes, $14 to $84 by the figures above; what the design
+adds to such a month is the container and the charged rows.
 
-Two changes would lower the designed cost. Neither is part of this design; each is a
-later, separate change:
+## How it is built and rolled out
 
-- **The pipeline's memory.** The container is billed at 8 GiB for every awake hour because
-  a full run needs it. Halving the pipeline's memory halves the container's line.
-- **Ranks and the normalised rating worked out when read.** A quarter of the teams' rows
-  change at every match only because each row carries its ranks, its percentiles and a
-  rating normalised over the season. With those worked out when an answer is read, a match
-  changes about 30 to 100 rows, not 1,140. The answers must still carry them, so this
-  changes how the row store holds an answer.
+Six phases. Each ships to production by `make ship`, is verified there by the checks named
+for it, and has a way back that is one deploy until phase 6. The build may span several
+sessions, so its progress is kept in one file in the repository: each phase, what
+shipped, the evidence of each check, and what is next. The order puts the two
+largest risks to the design first: that the API Worker's answers match the server's
+exactly, and that the row store behaves under real publishes. Both are settled in phases 1
+and 2 while every client is still answered by the server.
+
+**No match is played between Sat 12-19 and the competition season**, so no phase before
+kickoff can be checked against a real match day. Phase 1 therefore replays one: a
+competition day of 2026 is run through the pipeline from its stored TBA data, match by
+match, publishing to the row store. What only a real match day shows (the lateness from
+the field, a crowd) is read at the first event of 2027, whichever phase is then in force,
+and no phase waits for it.
+
+**The pipeline's own calls** are the requests by which the server starts each run on
+itself. As of Wed 12-16 they go through the public API address.
+
+```mermaid
+flowchart TB
+  P1["1 Row store filled<br/>from Google"] --> P2["2 Real requests<br/>compared"]
+  P2 --> P3["3 API answered by<br/>the API Worker"]
+  P3 --> P4["4 Pipeline moves<br/>to Cloudflare"]
+  P4 --> P5["5 Watcher calendar,<br/>purge, clean-up"]
+  P5 --> P6["6 Google removed"]
+```
+
+### Phase 1: the row store, filled from Google
+
+- **What ships.** The row store and the API Worker, at a test address only. The row store
+  is first filled with every season from the pipeline tables. The pipeline, still inside
+  the server, gains the step that sends each publish's changed rows to the row store. That
+  step is the code the pipeline keeps when it moves, so nothing here is thrown away. It
+  runs at the end of a run and lengthens it by the seconds the sending takes, during
+  which the server stalls as it does for any step of a run.
+- **What a client or reader sees.** Nothing.
+- **How it is verified.**
+  - The check after each publish finds the row store equal to the pipeline tables, over
+    every real publish of the phase.
+  - The answer comparison passes in the suite, and so does the edge-case set: requests
+    written to exercise every filter alone and combined, every sortable column in both
+    directions, limits and offsets at and past their bounds, values that are invalid or
+    absent, and rows that do not exist. Both sets are also sent to the test address and
+    to the server and compared.
+  - Test reads are timed against the real publishes and against the replayed competition
+    day. This decides between paced batches and two row stores taking turns.
+  - On a test file, an edge copy is shown to last until it is purged and a purge is
+    timed, once the deploy token may purge.
+  - The rows each real publish changes are counted, and a test in the suite runs the
+    pipeline through one match and through the next and compares the results. These
+    replace the computed write figures with measured ones.
+  - The cause of the slow first requests after an idle period is found.
+- **The way back.** The sending step is switched off; the server is otherwise untouched.
+- **What makes it risky.** It carries the design's two feasibility risks. Its failure
+  costs nothing a client sees.
+
+### Phase 2: real requests compared
+
+- **What ships.** The Workers in front of the two API addresses send a copy of each API
+  request to the API Worker in the background and compare its answer with the server's.
+  The client gets the server's answer and is not delayed. The pipeline's own calls are
+  not copied. The limits run without acting: they log
+  what they would have queued or refused.
+- **What a client or reader sees.** Nothing.
+- **How it is verified.** Every difference between the two answers is a log line in
+  Sentry. The phase ends after 3 days of real traffic with no difference left unexplained
+  and with the edge-case set passing against both. It does not wait for a live event. The
+  latency lines of both sides are read side by side.
+- **The way back.** The copying is switched off.
+- **What makes it risky.** Little: it adds a background request to each API request, and a
+  fault in it must not reach the client's answer.
+
+### Phase 3: the API answered by the API Worker
+
+- **What ships.** Both API addresses are answered by the API Worker: the cache, the
+  limits still logging without acting, the two page exceptions, `/info`, the failure
+  check, the documentation page. The pipeline's own calls go to the server's own address,
+  by a setting, since the pipeline still runs there. The uptime monitor calls the API Worker.
+- **What a client or reader sees.** Faster answers; the order of tied rows may differ.
+- **How it is verified.** The latency lines against the targets, the 5xx share, the same
+  user agents asking as before, and every check inside `make ship`. The limits' table is
+  given to the owner, and the limits are enforced by a later ship when the owner says.
+  That ship is verified by the limits' log (requests waiting, and no 429 for any client
+  seen before) and its way back is the limits logging without acting again.
+- **The way back.** The two addresses are answered by the server again, which is still
+  running and still current.
+- **What makes it risky.** It is the first change clients meet. Phase 2 has by then run
+  every real request against it.
+
+### Phase 4: the pipeline moves to Cloudflare
+
+- **What ships, first.** The pipeline container runs beside the one at Google, on the same
+  inputs, writing to a scratch place that nothing reads. Its results are compared with
+  Google's, table by table, and its memory and run times are recorded. This part touches
+  nothing live and can start while phases 1 to 3 run.
+- **What ships, then.** On a day on which no event is live, the scheduled jobs at Google
+  are paused, the pipeline's state is copied to R2, and the watcher starts the pipeline
+  container on the schedule as built: the five-minute tick and the daily jobs at their
+  times. The image is built by the GitHub workflow.
+- **What a client or reader sees.** Nothing; an interruption of the pipeline of up to four
+  hours is allowed for the copy.
+- **How it is verified.** The scratch results equal Google's. After the switch: the run
+  lines, the check after each publish, the failure check, and the same lateness as before.
+- **The way back.** For seven days the server stays intact and its scheduled jobs can be
+  resumed, with the state copied back.
+- **What makes it risky.** A full run needs 8 GiB and the state changes its store. The
+  first part measures both before anything depends on them.
+
+### Phase 5: the watcher's calendar, the purge and the clean-up
+
+- **What ships.** The behaviour that is new: the pipeline records when it first saw each
+  score; the watcher asks every minute, every 5 minutes or every 2 hours by the calendar; a change of an event's teams, and a correction
+  to a settled event, start a run; the edge copies of live events' files last until
+  purged at a publish; the nightly listing ends and superseded files are removed once,
+  as they then are twice a year.
+- **What a client or reader sees.** New scores about 2.5 minutes sooner; team changes
+  within 2 hours.
+- **How it is verified.** A change made in a test copy of TBA's data reaches the edge
+  within the designed lateness. The lateness from the field is read from the pipeline's
+  own record at the first event of 2027. The removal's
+  count of deleted files is recorded. The protections are reviewed and a crowd from one
+  address is tested.
+- **The way back.** The schedule as built and the 60-second edge lifetime, by one deploy.
+- **What makes it risky.** The purge and the protections rest on Cloudflare's behaviour
+  on the zone's plan, which the documentation states and no measurement here has shown.
+
+### Phase 6: Google removed
+
+- **What ships.** After the seven days of phase 4 and the owner's yes: the Google project
+  is deleted, and the code that served it goes with it (the Python API routes, the DuckDB
+  reads for the API, the storage clients for Google, the Google steps of the deploy guide
+  and its `Makefile`). The billing commands read Cloudflare's figures.
+- **What a client or reader sees.** Nothing.
+- **How it is verified.** The suites, a ship, and every regular check, with nothing left
+  that names Google.
+- **The way back.** None: the deletion cannot be undone.
+- **What makes it risky.** It ends the way back of phase 4. It needs the owner's yes.
 
 ## Maintenance over time
 
@@ -446,6 +725,8 @@ later, separate change:
   where they now produce each row's stored answer.
 - **One API implementation.** The 12 query shapes are written once, over SQLite. The same
   code runs against a SQLite file in tests and against the row store in production.
+- **Two table formats.** Parquet for the pipeline, SQLite for the API. Moving the pipeline
+  tables to SQLite is in the backlog.
 - **The fork moves further from upstream.** The API's code is no longer upstream's. A
   change to upstream's API is ported by hand, and the answer comparison is how a port is
   checked.
@@ -460,243 +741,63 @@ later, separate change:
   the prepared files are. The check after each publish is what keeps a difference from
   going unseen.
 
-## Choice 1: where the data of live events is served from
+## Backlog
 
-**What it is.** On match days data changes every few seconds across up to 38 events. Under
-**edge serving**, the design above, every change is written to the row store and to R2 and
-served from there. Under a **serving container**, the pipeline container holds the data
-of live events in memory and answers requests for it itself, behind a Worker and
-Cloudflare's cache; settled data is served as under edge serving.
+Left for later by the owner's decisions of Wed 12-16, each with what it would bring.
 
-**As of Wed 12-16.** The pipeline writes prepared files to R2 and its tables to Google's
-storage; one server process reads the tables and answers the API. A reader sees a new
-score about 3.5 minutes after TBA, on reload.
-
-| | Edge serving | A serving container |
+| Item | What it would bring | What is known |
 |---|---|---|
-| API answers for live events come from | the row store | the container's memory |
-| Page data for live events comes from | prepared files in R2 | the container, through a Worker |
-| Writes in a competition season | $53 to $198 | a snapshot every few minutes: cents |
-| Days the container is needed in a year like 2026 | 128 match days | 243 days on which an event is live |
-| The container | awake 14 hours on match days: $1.06 to $2.07 a day, $136 to $265 a year | awake 24 hours on every day an event is live, since a page may be read at any hour: $1.82 to $3.55 a day, $442 to $863 a year |
-| Writes and container together, a year | $189 to $463 | $442 to $863 |
-| A crowd of 20,000 open pages asking every 15 s for 10 hours (48 million requests) | no charge: prepared files | about $14.40 for that day, at $0.30 per million requests through a Worker |
-| Deploy | no gap | needs the new container warmed before the old one stops; measured to work (0 errors in about 480 requests, 1.4 s longest wait) on a container setting Cloudflare labels public beta |
-| When the container is down or restarting | readers and clients get the last publish | pages and API answers for live events fail, or wait 5 to 9 s for a start |
-| The static-files rule | kept | changed: pages of live events read the container |
-| Serving code | one path | two paths: settled and live |
-| Time from the run's result to a reader | the publish: about 5 s | none |
-
-**Recommendation: edge serving.** The page target is met only from an edge copy either
-way, so a serving container adds nothing to page latency. It saves the write cost,
-estimated at up to $198 a competition season, and spends more than that keeping a
-container awake on every day an event is live. It also brings a second serving path, a
-dependence on the container at the busiest moments and a relaxed rule. Edge serving does
-not prevent adding a serving container later.
-
-**Not known.** The competition season's real write volume; whether Cloudflare bills
-traffic from a container to a Worker.
-
-## Choice 2: how an open page learns of a new score
-
-**What it is.** As of Wed 12-16 an open event, match or team page never asks again: a
-reader watching an event sees a new score only by reloading, and a reload within a minute
-reuses the page's own copy. Only the home page asks again, every 60 seconds.
-
-| | Reload only | The page asks again on a timer | The publish is announced |
-|---|---|---|---|
-| A reader sees a new score | on reload; up to a minute later still, by the page's reuse of its copy | within the timer's interval after the publish | within a second or two of the publish |
-| Total lateness, typical and worst | when the reader reloads; about 4 min worst | about 1.25 and 3 min | about 1.1 and 2.8 min |
-| How | as built | while the event is live and the tab is visible, a request that returns nothing when the file is unchanged | one connection per open page to a Durable Object, which announces each publish; the page then reads the file |
-| Cost for 20,000 open pages on one day | none | none: prepared files, and R2 sees about one request per publish | cents |
-| The static-files rule | kept | kept | the first load keeps it; the announcing connection is a new exception |
-| Risk | readers reload by hand, many at once | 20,000 pages at one venue asking every 15 s is about 1,300 requests a second from one address, which Cloudflare's protections may challenge; tested before a championship | a restart drops every connection, and 20,000 pages take about 20 s to reconnect |
-
-**Recommendation: the page asks again every 15 seconds**, for pages of a live event only,
-and the page's one-minute reuse of its own copy does not apply to a live event. Announcing
-can be added later without undoing it.
-
-**If Cloudflare challenges a page's request**, the request fails, the page shows its
-status line and the failure reaches Sentry, as for any prepared file that cannot be read.
-If the test before a championship shows challenges at this rate, the interval is
-lengthened or the choice comes back to you with the test's figures.
-
-**Not known.** How many readers keep an event page open, since the mirror has no figures
-from a competition season; how Cloudflare's protections treat that rate from one address.
-
-## Choice 3: how an open page shows a new score
-
-**What it is.** The page design holds a decided rule: no numbers change after a page
-appears. If [choice 2](#choice-2-how-an-open-page-learns-of-a-new-score) is anything but
-reload only, an open page of a live event holds newer data than it shows, and the rule
-needs a decision for those pages. As of Wed 12-16 nothing changes on an open page.
-
-| | In place | By a notice | Both, by what moves | The rule kept |
-|---|---|---|---|---|
-| What a reader sees | values change as they arrive | a line says new results are in; the reader chooses when to show them | values that fill an empty cell arrive; anything that would reorder waits behind the line | nothing until reload |
-| A scheduled match gets its score | the empty cell fills in; nothing moves | after the reader's tap | the empty cell fills in; nothing moves | on reload |
-| The rankings change | rows reorder under the reader's eyes | after the reader's tap | after the reader's tap | on reload |
-| Cost | page code only | page code only | page code only, the most of the three | none |
-
-**Recommendation: both, by what moves.** The rule stays as written for every page that is
-not of a live event.
-
-**Not known.** Which of the two readers at an event prefer; no reader has seen either.
-
-## Choice 4: whether a publish is seen whole
-
-**What it is.** A publish changes about 1,140 rows after one scored match, and about
-20,000 in the competition season's first week. A client can meet those rows in two ways.
-
-| | Rows change in place | The publish is staged, then switched |
-|---|---|---|
-| What a client can see | one answer may hold rows of two publishes: in the test, one bulk page held 200 old rows and 800 new | every answer holds one publish; a client paging through a list can still cross a publish unless its pages name the version |
-| Rows written | 1 per changed row | about 6 per changed row over a competition season; 9.7 in the test |
-| Row store writes, a competition season | $18 to $76 | $110 to $450 |
-| Requests during the write | normal in 4 of 5 paced runs; a bulk page took 4.0 s in the fifth | stalled up to 9.9 s in the test |
-| How long the mix can last | the publish's row writes: about 0.4 s for 4,000 rows, 5 s for 40,000 | none within an answer |
-
-**As of Wed 12-16** a client can already cross a publish: the server picks up new tables
-between two pages of one paging run.
-
-**Recommendation: in place.** The mix lasts the seconds a publish's row writes take, the
-staged form costs six times as much and stalled requests, and the ratings of two
-publishes a minute apart differ in their decimals. An answer cached during those seconds
-is dropped when the publish's number advances.
-
-**Not known.** Whether any client depends on a list being of one publish.
-
-## Choice 5: the format of the pipeline tables
-
-**What it is.** The pipeline tables are Parquet files, read with DuckDB. The row store is
-SQLite. The question is whether the pipeline tables move to SQLite too, so that the mirror
-has one table format.
-
-| | Keep Parquet and DuckDB in the pipeline | Move the pipeline tables to SQLite |
-|---|---|---|
-| Formats to know | two: Parquet for the pipeline, SQLite for the API | one |
-| Size of all seasons | 407 MB | about 1.5 GB |
-| The pipeline's reads | as built | Python's built-in SQLite; DuckDB and the Parquet library leave the image |
-| What is touched | nothing | every read and write of a table in the pipeline; 25 seasons converted once |
-| The publish | the pipeline compares its Parquet rows with the last publish | the same comparison, in one format |
-| Speed of the pipeline's own reads and writes | as measured in production | not measured |
-| What a reader or client sees | no difference | no difference |
-| Cost | none | none in money |
-
-The engines' speeds on API requests are under
-[SQLite against DuckDB](#sqlite-against-duckdb-for-these-requests); they bear on the row
-store, not on this choice.
-
-**Recommendation: keep Parquet and DuckDB in the pipeline for the move, and decide the
-consolidation after.** The move already changes where the pipeline runs and where it
-stores; changing its table format in the same step adds a risk that buys nothing a reader
-or client sees. The consolidation is a self-contained later change.
-
-**Not known.** The pipeline's speed on SQLite.
-
-## Choice 6: the limits for heavy clients
-
-**As of Wed 12-16** there is no limit. Over the 30 days to Tue 12-15 the two heaviest
-user agents averaged 7.7 and 5.8 requests a minute
-([the request counts](../research/2026-12-15-api-latency/analysis-output.txt)); the worst
-pattern is 24 to 33 bulk pages at once every 35 seconds, about 50 requests a minute.
-
-| | Caching only | Cap and budget (proposed) | Keys required |
-|---|---|---|---|
-| Requests in flight per client | no limit | 4 without a key, 16 with one; the rest wait up to 30 s, then 429 | as proposed, for holders of a key |
-| Requests a minute per client | no limit | 600 without a key, 6,000 with one, then 429 with the time to wait | as proposed |
-| The client that sends 33 bulk pages at once | all answered at once, last after 1.9 to 3.1 s | answered 4 at a time, last after about 3 s | refused until it has a key |
-| The client that asks every 15 s | no change | no change: far inside both limits | refused until it has a key |
-| Another client during the burst | waits behind up to 33 bulk pages, 1.2 to 2.1 s | waits behind at most 4, about 0.3 s | as proposed |
-| A venue behind one address | unaffected | its API clients share one cap of 4 unless they hold keys | every client needs a key |
-| Compatibility with upstream | kept | kept: 429 only past twelve times the heaviest pattern seen | broken: upstream needs no key |
-| Cost | none | the queues' Durable Object time, part of the $0 to $8 a month under [cost](#cost-through-the-year) | the same |
-
-Cloudflare's own rate-limit rules do not fit: on the Free zone plan they count by IP
-address only and block everything from the address for 10 seconds. The limits are the API
-Worker's own. Its per-minute count is approximate, kept separately at each Cloudflare
-location; the cap on requests in flight is exact.
-
-**Recommendation: cap and budget, with the figures above.**
-
-**Not known.** Whether a venue's shared address meets the cap in the competition season;
-its first weekend shows it in the latency lines.
-
-## Choice 7: where the container image is built
-
-**What it is.** Cloudflare runs amd64 images. `make ship` runs on a machine that may be
-ARM and may have no Docker service. As of Wed 12-16 `make ship` has Google's build service
-build the image, which leaves with Google.
-
-| | A GitHub workflow builds it | `make ship` assembles it without Docker |
-|---|---|---|
-| How | `make ship` starts the workflow and waits; the workflow builds from the Dockerfile and pushes | amd64 packages are unpacked into a layer over the base image and pushed |
-| Proved | standard practice; not yet run for this image | used for the measurements |
-| A ship depends on | GitHub being up | nothing outside Cloudflare |
-| Fragility | none particular | breaks for any package that must be compiled |
-| Cost | none: the repository is public | none |
-| What a reader or client sees | nothing | nothing |
-
-**Recommendation: the GitHub workflow.** A failed workflow fails the ship and reports to
-Sentry like every workflow.
-
-**Not known.** How long either adds to a ship.
-
-## The move
-
-An interruption of up to four hours is allowed. The move does not need it for the API,
-which is switched from one working server to the other; the window covers the pipeline,
-which is stopped at Google before its state is copied.
-
-1. The row store is loaded and the answer comparison passes against the API Worker while
-   Google still serves.
-2. The pipeline is stopped at Google and its state copied to R2.
-3. Both API addresses are switched to the API Worker. The legacy address's forwarding
-   Worker is in a second Cloudflare account, which the deploy tooling already reaches.
-4. The watcher starts and the first run on Cloudflare publishes.
-5. Google's services stay stopped and intact for seven days, as the way back. Then the
-   project is deleted, which also completes the decommissioning that
-   [the deploy guide](../rig/deploy/DEPLOY.md) leaves open.
-
-The move is planned for a day on which no event is live.
+| An open page asks again on a timer | a new score on the open page within the timer's interval, with no Worker on a page's request | at every 15 s, 20,000 open pages at one venue make about 1,300 requests a second from one address, which Cloudflare's protections may challenge |
+| A publish is announced to open pages | a new score within a second or two of the publish | one connection per open page to a Durable Object; cents a day; a restart drops every connection and 20,000 pages take about 20 s to reconnect; the announcing connection is a new exception to the static-files rule |
+| How an open page shows a new score | needed by either item above: the page design's rule that no numbers change after a page appears must be decided for pages of live events | fill in place where an empty cell gets its value; a notice for anything that would reorder what the reader is looking at |
+| The pipeline tables in SQLite | one table format | all seasons grow from 407 MB to about 1.5 GB; every read and write of a table in the pipeline is touched and 25 seasons converted once; the pipeline's speed on SQLite is not measured |
+| API keys | a higher cap and budget for a client that holds one; a venue's scouting app out of the shared identity | Cloudflare has no product that issues keys with limits on this plan; issuing and managing them is the mirror's own work |
+| A serving container for live events | no writes of live data to the row store or R2 | it saves up to $135 of charged writes a competition season and must stay awake on the 243 days on which an event is live: $442 to $863 a year, against $171 to $400 for writes and container together as designed |
+| The computation works on the change alone | a new score within seconds | the partial run's 10 to 51 s is half of the designed lateness |
+| TBA's score notices | the watcher hears within seconds, not within a minute | whether they are enabled, and how fast they arrive, is not known |
+| A team's file without the current season's ranks | a scored match changes about 30 prepared files, not 960: the prepared file writes fall from $35 to $122 a competition season to a few dollars, and almost nothing is left to remove | about 930 of the 960 are files of teams whose rank moved; the team page already reads those ranks from the season's own file; what else reads them from the team's file is not checked |
+| Ranks and the normalised rating worked out when read | a match changes about 30 to 100 rows, not 1,140 | the answers must still carry them, so this changes how the row store holds an answer |
+| The pipeline's memory | the container's cost falls with it | it is billed at 8 GiB for every awake hour because a full run needs it |
 
 ## What is not known
 
 - **Load in a competition season.** Every traffic figure here is from the offseason.
 - **The competition season's real write volume.** Rows changed per match are computed
-  from 2026's tables with the pipeline's own rules, not produced by the pipeline. A test
-  in the suite that runs the pipeline through one match and through the next, and compares
-  the two results, settles it.
+  from 2026's tables with the pipeline's own rules, not produced by the pipeline. Phase 1
+  measures it.
 - **How long a publish's writes and purge take together.** The row writes were measured
   (about 5 s for 40,000 rows); the file writes and the purge were not.
 - **Whether the zone's plan keeps an edge copy until a purge** and how fast a purge takes
-  effect. The documentation says both hold; a short test in the build confirms them.
+  effect. The documentation says both hold; phase 5 times them.
 - **How Cloudflare's protections treat a venue's shared address.**
-- **The cause of the two slow first requests after hours without a request.**
-- **Latency for clients far from the western United States.**
-- **Whether TBA's score notices are enabled and how fast they arrive.** The design needs
-  only the every-minute asking.
+- **Whether writes hold up reads in the row store** under real publishes. Phase 1 times it.
+- **Whether a full run completes in 8 GiB on Cloudflare**, as it does at Google. Phase 4's
+  first part shows it.
+- **The cause of the two slow first requests after an idle period.**
+- **Latency for clients on the west coast and abroad** with the row store in the east.
 - **How long a score takes from the field to TBA.** Every lateness figure here starts when
-  TBA has the score. TBA records when a match's result was posted at the field; the
-  pipeline records when it first saw each score, and the difference is that delay plus
-  the mirror's own.
+  TBA has the score. The pipeline's record of when it first saw each score measures it.
 - **Durable Object time** for the row store and the clients' queues over a month.
+- **How long the image workflow adds to a ship.**
 
 ## Differences from the code as built
 
 What changes elsewhere when this design is approved:
 
-- The root `CLAUDE.md`: the description of the mirror's server; the static-files rule's
-  sentence that the public API "stays on the mirror's server"; the two page exceptions'
-  destination; and, under choice 3, the page rule on changing numbers.
+- The root `CLAUDE.md`: its description of the server; the static-files rule's sentence
+  that the public API "stays on the mirror's server"; the two page exceptions'
+  destination.
 - [The deploy guide](../rig/deploy/DEPLOY.md) and its `Makefile`: every Google step, the
-  billing commands, the decommissioning section; under choice 7, the image workflow.
+  billing commands, the decommissioning section, the image workflow.
 - [The data refresh guide](../rig/DATA-REFRESH.md): the five-minute tick and the daily
-  jobs become the watcher's calendar.
-- `backend/`: the API routes, the DuckDB read layer, the server's start-up and its
-  Dockerfile's server command; the storage clients for Google.
-- `frontend/`: under choices 2 and 3, the asking again on a timer for pages of a live
-  event and the notice.
+  jobs become the watcher's calendar; what counts as a change gains an event's teams and
+  corrections to settled events.
+- `backend/`: the API routes, the DuckDB reads for the API, the server's start-up and its
+  Dockerfile's server command; the storage clients for Google; the partial run's reading
+  of an event's teams; the nightly listing job, which ends.
+- The Workers in front of the two API addresses, which as of Wed 12-16 only pass a request
+  on, and the pipeline's own calls, which as of Wed 12-16 go through them.
+- The uptime monitor's address.
 - The API latency lines and run lines designs: the lines keep their content and change
   their writer.
 - The allowed-fallbacks list and its two guards: their scope gains the two new Workers.
@@ -710,3 +811,5 @@ What changes elsewhere when this design is approved:
 - **The `/v3/year` routes answered 5xx to 28.5% of their 165 requests** in the latency
   lines' first day. The cause is found and fixed before the answers for the answer
   comparison are recorded, so the fault is not carried over.
+- **The fallback guard's pinned counts name 14 unclassified sites**, where the root
+  `CLAUDE.md` says none is left.
