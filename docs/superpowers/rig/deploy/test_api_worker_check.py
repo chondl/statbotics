@@ -41,12 +41,19 @@ class Clock:
         self.t += s
 
 
+PRIMARY = "https://api-statbotics.popcornpenguins.com"
+LEGACY = "https://api-statbotics.iterativerefinement.com"
+
+
 class Transport:
     """Answers the scripts list, and the test address from `v3` (a list of answers, the last
-    repeating); an answer is (status, release header) or an exception to raise."""
+    repeating); an answer is (status, release header) or an exception to raise. The two API
+    addresses answer from `api` (one list per address, the server's answer with no release
+    header unless given)."""
 
-    def __init__(self, clock, v3, scripts=None):
+    def __init__(self, clock, v3, scripts=None, api=None):
         self.clock, self.v3, self.scripts = clock, list(v3), scripts or scripts_body()
+        self.api = {PRIMARY: [(200, None)], LEGACY: [(200, None)], **(api or {})}
         self.seen = []
 
     def __call__(self, url, method, timeout_s, headers):
@@ -54,8 +61,10 @@ class Transport:
         self.clock.t += 0.1
         if url == SCRIPTS:
             return 200, {"content-type": "application/json"}, self.scripts
-        assert url == ADDRESS + "/v3/", url
-        answer = self.v3.pop(0) if len(self.v3) > 1 else self.v3[0]
+        base = url[: -len("/v3/")]
+        assert url.endswith("/v3/") and base in (ADDRESS, PRIMARY, LEGACY), url
+        answers = self.v3 if base == ADDRESS else self.api[base]
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
         if isinstance(answer, Exception):
             raise answer
         status, release = answer
@@ -65,11 +74,11 @@ class Transport:
         return status, headers, b'{"name":"V3 Router"}'
 
 
-def run(transport, clock, *extra, environ=ENV):
+def run(transport, clock, *extra, environ=ENV, served_by="statbotics-proxy"):
     out = io.StringIO()
-    argv = ["--address", ADDRESS, "--commit", COMMIT, "--served-by", "statbotics-proxy",
-            "--api-host", "api-statbotics.popcornpenguins.com", "--api", "https://cf.test/client/v4",
-            "--release-wait", "30", "--poll", "5", *extra]
+    argv = ["--address", ADDRESS, "--commit", COMMIT, "--served-by", served_by,
+            "--api-host", "api-statbotics.popcornpenguins.com", "--legacy-host", "api-statbotics.iterativerefinement.com",
+            "--api", "https://cf.test/client/v4", "--release-wait", "30", "--poll", "5", *extra]
     with redirect_stdout(out):
         try:
             rc = check.main(argv, transport=transport, environ=environ, clock=clock, sleep=clock.sleep)
@@ -114,9 +123,52 @@ class ApiWorkerCheck(unittest.TestCase):
 
     def test_an_api_address_with_no_route_fails(self):
         clock = Clock()
-        rc, out = run(Transport(clock, [(200, COMMIT)]), clock, "--api-host", "api-statbotics.example.com")
+        body = json.loads(scripts_body())
+        for s in body["result"]:
+            s["routes"] = [r for r in s.get("routes") or [] if r["pattern"] != "api-statbotics.popcornpenguins.com/*"]
+        rc, out = run(Transport(clock, [(200, COMMIT)], scripts=json.dumps(body).encode()), clock)
         self.assertEqual(rc, 1)
-        self.assertIn("api-statbotics.example.com/*: no Worker route", out)
+        self.assertIn("api-statbotics.popcornpenguins.com/*: no Worker route", out)
+
+    def test_with_the_api_worker_the_primary_route_names_it_and_each_api_address_serves_the_release_within_the_bound(self):
+        clock = Clock()
+        t = Transport(clock, [(200, COMMIT)], scripts=scripts_body("statbotics-api-worker"),
+                      api={PRIMARY: [(200, OTHER), (200, COMMIT)], LEGACY: [(503, None), (200, None), (200, COMMIT)]})
+        rc, out = run(t, clock, served_by="statbotics-api-worker")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("api-statbotics.popcornpenguins.com/* names statbotics-api-worker", out)
+        for base in (ADDRESS, PRIMARY, LEGACY):
+            self.assertIn(f"{base}/v3/ serves release {COMMIT[:12]}", out)
+        self.assertLessEqual(sum(clock.waits), 3 * 30 + 30)
+        # The legacy address is judged by its answer: no route of the other account is read.
+        self.assertEqual([u for _, u, _ in t.seen if "cf.test" in u], [SCRIPTS])
+
+    def test_with_the_api_worker_an_api_address_not_serving_the_release_fails_naming_it(self):
+        for base in (PRIMARY, LEGACY):
+            clock = Clock()
+            api = {PRIMARY: [(200, COMMIT)], LEGACY: [(200, COMMIT)]}
+            api[base] = [(200, None)]
+            t = Transport(clock, [(200, COMMIT)], scripts=scripts_body("statbotics-api-worker"), api=api)
+            rc, out = run(t, clock, served_by="statbotics-api-worker")
+            self.assertEqual(rc, 1, base)
+            self.assertIn(f"{base}/v3/ did not serve release {COMMIT[:12]} within 30 s", out)
+            self.assertIn("last answer: 200, release (no header)", out)
+
+    def test_with_the_proxy_the_api_addresses_v3_carries_no_release_header(self):
+        clock = Clock()
+        rc, out = run(Transport(clock, [(200, COMMIT)]), clock)
+        self.assertEqual(rc, 0, out)
+        for base in (PRIMARY, LEGACY):
+            self.assertIn(f"{base}/v3/ is answered by the server (no x-statbotics-release)", out)
+        for base in (PRIMARY, LEGACY):
+            clock = Clock()
+            t = Transport(clock, [(200, COMMIT)], api={base: [(200, COMMIT)]})
+            rc, out = run(t, clock)
+            self.assertEqual(rc, 1, base)
+            self.assertIn(f"{base}/v3/ carries x-statbotics-release {COMMIT[:12]}: the API Worker answers it, "
+                          "not the server", out)
+            # One read decides it: there is nothing to wait for.
+            self.assertEqual(len([u for _, u, _ in t.seen if u == f"{base}/v3/"]), 1)
 
     def test_a_slow_or_refused_read_is_tried_again_within_the_bound(self):
         clock = Clock()
