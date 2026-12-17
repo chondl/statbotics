@@ -5,7 +5,10 @@
 # Sets up the server's side of the stack: GCS bucket + backend Cloud Run
 # service + seed Cloud Run job + Cloud Scheduler + Cloudflare records and the
 # API's proxy Worker. The site itself is a static export that `make ship`
-# uploads to the assets-only Worker `statbotics-site` (DEPLOY.md §10).
+# uploads to the assets-only Worker `statbotics-site` (DEPLOY.md §10). The API
+# Worker `statbotics-api-worker` and its custom domain are made by `make ship`
+# too (wrangler deploy from api-worker/), and the row store's token by
+# `make row-store-token` (DEPLOY.md §9); no step here touches either.
 # Idempotent-ish: safe to re-run; most `create` steps are guarded and fall back
 # to `update`, and the Cloudflare steps create only what is absent.
 #

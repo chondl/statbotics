@@ -45,6 +45,13 @@ class DeployDocument(unittest.TestCase):
         self.assertIn("ship", named)
         self.assertEqual(sorted(named - known), [])
 
+    def test_deploy_md_documents_the_api_worker_s_targets_and_steps(self):
+        for name in ("row-store-fill", "replay-match-day", "row-store-timing", "idle-probes", "row-store-token",
+                     "api-worker-sentry-test", "edge-copy-check", "compare-live"):
+            self.assertIn(f"make {name}", self.deploy, name)
+        for step in ("api-worker-deps", "deploy-api-worker", "api-worker-check"):
+            self.assertIn(f"`{step}`", section(self.deploy, 1), step)
+
     def test_deploy_md_reads_no_service_mirror_setting(self):
         self.assertFalse("R2_MIRROR" in self.deploy, "DEPLOY.md names R2_MIRROR")
 
