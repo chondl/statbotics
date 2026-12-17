@@ -11,6 +11,7 @@
   sentry_setup.py row-store-timing [--hours N] [--store S]  make row-store-timing [HOURS=N] [STORE=S]
   sentry_setup.py idle-probes [--days N]            make idle-probes [DAYS=N]
   sentry_setup.py copy-differences [--hours N]      make copy-differences [HOURS=N]
+  sentry_setup.py limits-table [--hours N]          make limits-table [HOURS=N]
   sentry_setup.py open --failure-check-url URL      make sentry-open
   sentry_setup.py archive-tests                     (inside make sentry-test)
 
@@ -76,6 +77,10 @@ time before it.
 API address (copies, equal, equal under ties, differ, the server's answer changed, failed), then
 the copy-difference lines grouped by route family and JSON pointer, each list index as `*`, the
 largest group first with its newest line; when more lines were written than it reads, it says so.
+`limits-table` prints the API Worker's client-limits lines (8.4) of the last N
+hours, one row per client nearest a limit first (the larger of its most requests in flight over
+the cap of 4 and its most in a minute over the budget of 600), with its requests and how many
+would have waited or been refused; the lines hold no address.
 
 Sentry's interface is `SENTRY_HOST`/api/0/, organisation `SENTRY_ORG`, both from the rig
 settings file. The token is `SENTRY_AUTH_TOKEN` from the environment; it is never printed
@@ -1109,6 +1114,62 @@ def copy_differences(api: Sentry, mirror: Mirror, report: Report, hours: int) ->
     return 0
 
 
+# -- the limits' table (the design's "Heavy clients"; interfaces 8.4, 11) -----------------------
+# The cap on one client's requests in flight and its budget a minute (api-worker/src/limits).
+CAP_IN_FLIGHT = 4
+BUDGET_PER_MINUTE = 600
+LIMITS_SUMS = ("requests", "would_wait", "would_refuse_queue", "would_refuse_budget")
+LIMITS_MAXES = ("max_in_flight", "max_per_minute")
+
+
+def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
+    """The clients of the client-limits lines of the last `hours`, nearest a limit first: the
+    larger of the most requests in flight over the cap and the most in a minute over the budget.
+    The clients nearest a limit are among the first PAGE by either figure, so two reads, one
+    sorted by each, hold every client shown."""
+    minutes = hours * 60
+    fields = ["client", "user_agent"] + [f"sum({_num(a)})" for a in LIMITS_SUMS] + [
+        f"max({_num(a)})" for a in LIMITS_MAXES]
+    clients: dict = {}
+    more = False
+    for by in LIMITS_MAXES:
+        status, body = _log_rows(api, mirror, minutes, query="event:client-limits", fields=fields,
+                                 sort=f"-max({_num(by)})", per_page=PAGE)
+        if status != 200:
+            report.say(f"limits-table: Sentry answered {detail(status, body)}")
+            return 1
+        more = more or len(body["data"]) == PAGE
+        for r in body["data"]:
+            clients[(r["client"], r["user_agent"])] = r
+
+    if not clients:
+        report.say(f"limits-table: no client-limits lines in the last {hours} h")
+        return 0
+
+    def figure(r: dict, f: str, name: str) -> int:
+        return int(r[f"{f}({_num(name)})"])
+
+    def nearness(r: dict) -> float:
+        return max(figure(r, "max", "max_in_flight") / CAP_IN_FLIGHT,
+                   figure(r, "max", "max_per_minute") / BUDGET_PER_MINUTE)
+
+    rows = sorted(clients.values(), key=lambda r: (-nearness(r), r["client"]))[:PAGE]
+    report.say(f"Clients by nearness to a limit, last {hours} h (client-limits lines; nearness is the larger of"
+               f" the most in flight over {CAP_IN_FLIGHT} and the most in a minute over {BUDGET_PER_MINUTE}):")
+    report.say(f"{'nearness':>8} {'in_flight':>9} {'a_minute':>8} {'requests':>10} {'would_wait':>10}"
+               f" {'refuse_queue':>12} {'refuse_budget':>13}  {'client':<16}  user_agent")
+    for r in rows:
+        report.say(f"{nearness(r):>8.2f} {figure(r, 'max', 'max_in_flight'):>9,} {figure(r, 'max', 'max_per_minute'):>8,}"
+                   f" {figure(r, 'sum', 'requests'):>10,} {figure(r, 'sum', 'would_wait'):>10,}"
+                   f" {figure(r, 'sum', 'would_refuse_queue'):>12,} {figure(r, 'sum', 'would_refuse_budget'):>13,}"
+                   f"  {r['client']:<16}  {r['user_agent']}")
+    if more:
+        report.say(f"more than {PAGE} clients in the last {hours} h; the {len(rows)} nearest a limit shown")
+    else:
+        report.say(f"{len(rows)} client{'' if len(rows) == 1 else 's'} in the last {hours} h, all shown")
+    return 0
+
+
 # -- the issue list (docs/superpowers/specs/2026-12-16-sentry-issue-hygiene-design.md) --------
 # How far back the issue list reaches: beyond the free plan's 30 days of retention.
 ISSUE_PERIOD = "90d"
@@ -1246,6 +1307,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
                                         "api-latency", "row-store-timing", "idle-probes", "copy-differences",
+                                        "limits-table",
                                         "open", "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
@@ -1296,6 +1358,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return idle_probes(api, mirror, report, args.days if args.days else IDLE_DAYS)
     if args.command == "copy-differences":
         return copy_differences(api, mirror, report, args.hours)
+    if args.command == "limits-table":
+        return limits_table(api, mirror, report, args.hours)
     if args.command == "open":
         return open_issues(api, mirror, report, args.failure_check_url, now())
     if args.command == "archive-tests":

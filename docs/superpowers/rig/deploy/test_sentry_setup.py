@@ -1137,6 +1137,43 @@ class LogTests(Base):
         q = self.fake.stats_queries[0]
         self.assertEqual((q["query"], q["statsPeriod"], q["sort"]), (["event:idle-probe"], ["4320m"], ["timestamp"]))
 
+    def limits_line(self, client, ua, requests, max_in_flight, max_per_minute, would_wait=0, refuse_queue=0,
+                    refuse_budget=0, start="2026-12-15T19:40:00Z"):
+        """A client-limits line (interfaces 8.4)."""
+        self.fake.add_log_line(f"Client limits: {client}", severity="info", event="client-limits",
+                               client=client, user_agent=ua, country="US", as_org="Example", interval_start=start,
+                               requests=requests, max_in_flight=max_in_flight, max_per_minute=max_per_minute,
+                               would_wait=would_wait, would_refuse_queue=refuse_queue,
+                               would_refuse_budget=refuse_budget, acting=0, part="api-worker")
+
+    def test_limits_table_orders_clients_by_nearness_to_a_limit(self):
+        # a: at most 2 in flight (0.5 of 4) and 50 a minute; b: 540 a minute (0.9 of 600) in its
+        # second interval; c: 6 in flight (1.5 of 4), 3 would have waited and 1 been refused.
+        self.limits_line("a" * 16, "scouting-app/2.1", 40, 2, 50)
+        self.limits_line("b" * 16, "python-requests/2.32", 300, 1, 120)
+        self.limits_line("b" * 16, "python-requests/2.32", 900, 1, 540, start="2026-12-15T19:45:00Z")
+        self.limits_line("c" * 16, "bulk-reader", 33, 6, 33, would_wait=3, refuse_queue=1)
+        code, out = self.run_logs("limits-table", "--hours", "72")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Clients by nearness to a limit, last 72 h (client-limits lines; nearness is the"
+                                   " larger of the most in flight over 4 and the most in a minute over 600):")
+        self.assertEqual(lines[1].split(), ["nearness", "in_flight", "a_minute", "requests", "would_wait",
+                                            "refuse_queue", "refuse_budget", "client", "user_agent"])
+        rows = [line.split() for line in lines[2:5]]
+        self.assertEqual(rows, [["1.50", "6", "33", "33", "3", "1", "0", "c" * 16, "bulk-reader"],
+                                ["0.90", "1", "540", "1,200", "0", "0", "0", "b" * 16, "python-requests/2.32"],
+                                ["0.50", "2", "50", "40", "0", "0", "0", "a" * 16, "scouting-app/2.1"]])
+        self.assertEqual(lines[5:], ["3 clients in the last 72 h, all shown"])
+        q = self.fake.stats_queries
+        self.assertTrue(all(x["query"] == ["event:client-limits"] and x["statsPeriod"] == ["4320m"] for x in q))
+        self.assertEqual({x["sort"][0] for x in q},
+                         {"-max(tags[max_in_flight,number])", "-max(tags[max_per_minute,number])"})
+
+    def test_limits_table_with_none_says_so(self):
+        code, out = self.run_logs("limits-table")
+        self.assertEqual((code, out), (0, "limits-table: no client-limits lines in the last 24 h\n"))
+
     def test_idle_probes_with_none_says_so(self):
         code, out = self.run_logs("idle-probes")
         self.assertEqual((code, out), (0, "idle-probes: no idle-probe lines in the last 3 days\n"))

@@ -1,0 +1,498 @@
+// The limits on heavy clients (the design's "Heavy clients"; interfaces 8.4 and 10).
+//
+// A client is its IP address and user agent, named by its client id. Two limits:
+// - a cap of 4 requests in flight, exact: each client has one `ClientQueue` object, and
+//   each of its requests enters it before it is answered and leaves it after; a request
+//   beyond the cap waits in that queue for up to 30 s and is then answered 429;
+// - a budget of 600 requests a minute, approximate: counted in each isolate separately;
+//   past it the request is answered 429 with the time to wait.
+// With `LIMITS_ACT` 0 (phase 2) nothing waits and nothing is refused: the queue counts what
+// would have waited or been refused, as if the cap held, and writes one `client-limits` line
+// per client per five-minute interval in which it made a request. With `LIMITS_ACT` 1 the
+// same counts are what waited and what was refused.
+//
+// A copy from a proxy (interfaces 10) is the proxy's client's request: only a request with
+// a valid copy token, compared in constant time, is identified by its
+// `x-statbotics-client-*` headers; any other by its own address and user agent.
+import { DurableObject } from "cloudflare:workers";
+import { writeLine } from "./sink";
+
+export const CAP_IN_FLIGHT = 4;
+export const QUEUE_WAIT_MS = 30_000;
+export const BUDGET_PER_MINUTE = 600;
+export const INTERVAL_MS = 5 * 60_000;
+export const USER_AGENT_BYTES = 120;
+const MINUTE_MS = 60_000;
+const TOO_MANY = JSON.stringify({ detail: "Too Many Requests" });
+
+/** Time as the limits read it: the tests move it, with the timers. */
+export interface Clock {
+  now(): number;
+  /** Calls `fn` after `ms`; the function returned cancels it. */
+  after(ms: number, fn: () => void): () => void;
+}
+
+export const realClock: Clock = {
+  now: () => Date.now(),
+  after: (ms, fn) => {
+    const handle = setTimeout(fn, ms);
+    return () => clearTimeout(handle);
+  },
+};
+
+/** The bindings and settings the limits read (Env gains them at the phase 2 join). */
+export interface LimitsEnv {
+  CLIENT_QUEUE: DurableObjectNamespace<ClientQueue>;
+  LIMITS_ACT: string;
+  COPY_TOKEN?: string;
+}
+
+export type EnterFacts = {
+  client: string;
+  /** This isolate's count of the client's requests in the current minute, this one included. */
+  perMinute: number;
+  acting: boolean;
+  userAgent: string;
+  country: string;
+  asOrg: string;
+};
+
+export type Entered = {
+  /** The request's place in the queue, to leave by; null when refused. */
+  ticket: number | null;
+  outcome: "go" | "refused-queue" | "refused-budget";
+};
+
+export type ClientLimitsLine = { message: string; attributes: Record<string, string | number | boolean> };
+
+export type Identity = { ip: string; userAgent: string; copy: boolean };
+
+export type Admission = {
+  client: string;
+  /** A 429 to answer instead of the request (only with `LIMITS_ACT` 1), or null. */
+  response: Response | null;
+  /** What the queue added to the request, in milliseconds: the figure for the request's line. */
+  queueMs: number;
+  /** Leaves the queue, in the background; call it once the answer is made. */
+  done: () => Promise<void>;
+};
+
+// --- who a client is ----------------------------------------------------------------------
+
+async function sha256(text: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+}
+
+/** The first 16 hex of SHA-256 of `ip + "\n" + user_agent`. */
+export async function clientId(ip: string, userAgent: string): Promise<string> {
+  const bytes = new Uint8Array(await sha256(`${ip}\n${userAgent}`));
+  return [...bytes.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function validCopy(request: Request, held: string | undefined): Promise<boolean> {
+  if (held === undefined || held === "") return false;
+  const given = request.headers.get("x-statbotics-copy-token");
+  if (given === null) return false;
+  const [a, b] = await Promise.all([sha256(given), sha256(held)]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+function header(request: Request, name: string): string {
+  const value = request.headers.get(name);
+  if (value === null) throw new Error(`limits: the request has no ${name} header`);
+  return value;
+}
+
+/**
+ * The request's client. A client that sends no user agent is its address and an empty
+ * agent; a request without its address (which Cloudflare always sets, and the proxy always
+ * copies) is an error, never a client of its own.
+ */
+export async function identify(request: Request, copyToken: string | undefined): Promise<Identity> {
+  if (await validCopy(request, copyToken)) {
+    return {
+      ip: header(request, "x-statbotics-client-ip"),
+      userAgent: request.headers.get("x-statbotics-client-ua") ?? "",
+      copy: true,
+    };
+  }
+  return { ip: header(request, "cf-connecting-ip"), userAgent: request.headers.get("user-agent") ?? "", copy: false };
+}
+
+function cfText(request: Request, field: "country" | "asOrganization"): string {
+  const cf = request.cf as Record<string, unknown> | undefined;
+  const value = cf?.[field];
+  return typeof value === "string" ? value : "none";
+}
+
+// --- the budget, counted in this isolate ----------------------------------------------------
+
+let minute = -1;
+let perMinute = new Map<string, number>();
+
+function countInMinute(client: string, now: number): number {
+  const m = Math.floor(now / MINUTE_MS);
+  if (m !== minute) {
+    minute = m;
+    perMinute = new Map();
+  }
+  const n = (perMinute.get(client) ?? 0) + 1;
+  perMinute.set(client, n);
+  return n;
+}
+
+/** Tests: a fresh isolate. */
+export function _resetForTests(): void {
+  minute = -1;
+  perMinute = new Map();
+}
+
+function switchOn(value: string, name: string): boolean {
+  if (value === "1") return true;
+  if (value === "0") return false;
+  throw new Error(`the setting ${name} is neither 0 nor 1`);
+}
+
+function tooMany(retryAfterS: number | null): Response {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (retryAfterS !== null) headers["retry-after"] = String(retryAfterS);
+  return new Response(TOO_MANY, { status: 429, headers });
+}
+
+/**
+ * Passes a request through its client's queue before it is answered. With `LIMITS_ACT` 0
+ * the answer is never held or refused; with 1 it waits its turn, and a 429 is returned
+ * when it waited 30 s or the isolate's budget for the client is spent.
+ */
+export async function admit(request: Request, env: LimitsEnv, ctx: ExecutionContext, clock: Clock = realClock): Promise<Admission> {
+  const started = clock.now();
+  const acting = switchOn(env.LIMITS_ACT, "LIMITS_ACT");
+  const who = await identify(request, env.COPY_TOKEN);
+  const client = await clientId(who.ip, who.userAgent);
+  const count = countInMinute(client, started);
+  const stub = env.CLIENT_QUEUE.get(env.CLIENT_QUEUE.idFromName(client));
+  const entered = await stub.enter({
+    client,
+    perMinute: count,
+    acting,
+    userAgent: who.userAgent,
+    country: cfText(request, "country"),
+    asOrg: cfText(request, "asOrganization"),
+  });
+  const queueMs = clock.now() - started;
+  const ticket = entered.ticket;
+  const done = (): Promise<void> => {
+    if (ticket === null) return Promise.resolve();
+    const left = stub.leave(ticket);
+    ctx.waitUntil(left);
+    return left;
+  };
+  let response: Response | null = null;
+  if (entered.outcome === "refused-budget") {
+    response = tooMany(Math.ceil((MINUTE_MS - (started % MINUTE_MS)) / 1000));
+  } else if (entered.outcome === "refused-queue") {
+    response = tooMany(null);
+  }
+  return { client, response, queueMs, done };
+}
+
+// --- one client's queue and its figures -------------------------------------------------------
+
+/** One interval's figures, as kept between the queue object's starts. */
+export type Figures = {
+  client: string;
+  start: number;
+  requests: number;
+  maxInFlight: number;
+  maxPerMinute: number;
+  wouldWait: number;
+  wouldRefuseQueue: number;
+  wouldRefuseBudget: number;
+  acting: boolean;
+  userAgent: string;
+  country: string;
+  asOrg: string;
+};
+
+type Ticket = {
+  arrived: number;
+  state: "admitted" | "waiting" | "past-wait";
+  cancel: (() => void) | null;
+  resolve: ((e: Entered) => void) | null;
+};
+
+function cut(text: string, limit: number): string {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length <= limit) return text;
+  // Never inside a character: a partial last character is left out.
+  return new TextDecoder().decode(bytes.slice(0, limit)).replace(/\uFFFD+$/, "");
+}
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+/** The `client-limits` line of one client's interval (interfaces 8.4). It holds no address. */
+export function lineOf(f: Figures): ClientLimitsLine {
+  const attributes = {
+    event: "client-limits",
+    client: f.client,
+    user_agent: cut(f.userAgent, USER_AGENT_BYTES),
+    country: f.country,
+    as_org: f.asOrg,
+    interval_start: iso(f.start),
+    requests: f.requests,
+    max_in_flight: f.maxInFlight,
+    max_per_minute: f.maxPerMinute,
+    would_wait: f.wouldWait,
+    would_refuse_queue: f.wouldRefuseQueue,
+    would_refuse_budget: f.wouldRefuseBudget,
+    acting: f.acting ? 1 : 0,
+  };
+  const message =
+    `Client limits: ${f.client}, ${f.requests} request${f.requests === 1 ? "" : "s"} in 5 min,` +
+    ` at most ${f.maxInFlight} in flight (cap ${CAP_IN_FLIGHT}) and ${f.maxPerMinute} in a minute` +
+    ` (budget ${BUDGET_PER_MINUTE}); ${f.wouldWait} ${f.acting ? "waited" : "would have waited"},` +
+    ` ${f.wouldRefuseQueue + f.wouldRefuseBudget} ${f.acting ? "refused" : "would have been refused"}`;
+  return { message, attributes };
+}
+
+/**
+ * One client's queue: its requests in flight, those waiting, and the current interval's
+ * figures. Without acting, a request beyond the cap is answered at once but stays in the
+ * queue's order as if it waited, so a later end of an earlier request is when it would have
+ * started; one still in that order 30 s after it arrived would have been refused.
+ */
+export class ClientLimits {
+  private tickets = new Map<number, Ticket>();
+  private order: number[] = [];
+  private admitted = 0;
+  private next = 1;
+  private figures: Figures | null;
+
+  constructor(
+    private clock: Clock,
+    private write: (line: ClientLimitsLine) => void,
+    saved: Figures | null = null,
+    private changed: (f: Figures | null) => void = () => undefined,
+  ) {
+    this.figures = saved;
+  }
+
+  /** The requests waiting their turn (or, without acting, in its order). */
+  waiting(): number {
+    return this.order.length;
+  }
+
+  /** When the current interval ends, or null with none open. */
+  intervalEnd(): number | null {
+    return this.figures === null ? null : this.figures.start + INTERVAL_MS;
+  }
+
+  /** Writes the interval's line once it has ended. */
+  close(): void {
+    const f = this.figures;
+    if (f === null || this.clock.now() < f.start + INTERVAL_MS) return;
+    this.figures = null;
+    this.changed(null);
+    if (f.requests > 0 || f.wouldRefuseQueue > 0) this.write(lineOf(f));
+  }
+
+  private current(client: string, now: number): Figures {
+    this.close();
+    if (this.figures === null) {
+      this.figures = {
+        client,
+        start: Math.floor(now / INTERVAL_MS) * INTERVAL_MS,
+        requests: 0,
+        // Requests still in flight from the interval before count in this one.
+        maxInFlight: this.tickets.size,
+        maxPerMinute: 0,
+        wouldWait: 0,
+        wouldRefuseQueue: 0,
+        wouldRefuseBudget: 0,
+        acting: false,
+        userAgent: "",
+        country: "none",
+        asOrg: "none",
+      };
+    }
+    return this.figures;
+  }
+
+  enter(e: EnterFacts): Promise<Entered> {
+    const now = this.clock.now();
+    const f = this.current(e.client, now);
+    f.requests += 1;
+    f.acting = e.acting;
+    f.userAgent = e.userAgent;
+    f.country = e.country;
+    f.asOrg = e.asOrg;
+    f.maxPerMinute = Math.max(f.maxPerMinute, e.perMinute);
+    if (e.perMinute > BUDGET_PER_MINUTE) {
+      f.wouldRefuseBudget += 1;
+      if (e.acting) {
+        this.changed(f);
+        return Promise.resolve({ ticket: null, outcome: "refused-budget" });
+      }
+    }
+    const id = this.next++;
+    const t: Ticket = { arrived: now, state: "admitted", cancel: null, resolve: null };
+    this.tickets.set(id, t);
+    f.maxInFlight = Math.max(f.maxInFlight, this.tickets.size);
+    if (this.admitted < CAP_IN_FLIGHT && this.order.length === 0) {
+      this.admitted += 1;
+      this.changed(f);
+      return Promise.resolve({ ticket: id, outcome: "go" });
+    }
+    f.wouldWait += 1;
+    t.state = "waiting";
+    this.order.push(id);
+    t.cancel = this.clock.after(QUEUE_WAIT_MS, () => this.pastWait(e.client, id));
+    this.changed(f);
+    if (!e.acting) return Promise.resolve({ ticket: id, outcome: "go" });
+    return new Promise((resolve) => {
+      t.resolve = resolve;
+    });
+  }
+
+  private pastWait(client: string, id: number): void {
+    const t = this.tickets.get(id);
+    if (t === undefined || t.state !== "waiting") return;
+    this.order = this.order.filter((x) => x !== id);
+    t.cancel = null;
+    const f = this.current(client, this.clock.now());
+    f.wouldRefuseQueue += 1;
+    this.changed(f);
+    if (t.resolve !== null) {
+      // Acting: refused, and no longer in flight.
+      this.tickets.delete(id);
+      t.resolve({ ticket: null, outcome: "refused-queue" });
+    } else {
+      // Not acting: it is being answered; it leaves when its answer is made.
+      t.state = "past-wait";
+    }
+  }
+
+  leave(id: number): void {
+    const t = this.tickets.get(id);
+    if (t === undefined) return;
+    this.tickets.delete(id);
+    if (t.cancel !== null) t.cancel();
+    if (t.state === "waiting") this.order = this.order.filter((x) => x !== id);
+    if (t.state === "admitted") {
+      this.admitted -= 1;
+      this.promote();
+    }
+  }
+
+  private promote(): void {
+    while (this.admitted < CAP_IN_FLIGHT && this.order.length > 0) {
+      const id = this.order.shift() as number;
+      const t = this.tickets.get(id) as Ticket;
+      if (t.cancel !== null) t.cancel();
+      t.cancel = null;
+      t.state = "admitted";
+      this.admitted += 1;
+      if (t.resolve !== null) t.resolve({ ticket: id, outcome: "go" });
+    }
+  }
+}
+
+/** The part of a Durable Object's state the queue uses. */
+export interface QueueState {
+  storage: {
+    get<T>(key: string): Promise<T | undefined>;
+    put<T>(key: string, value: T): Promise<void>;
+    delete(key: string): Promise<boolean>;
+    setAlarm(at: number): Promise<void>;
+  };
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+/**
+ * One client's queue with its interval's figures kept in the object's storage, so its line
+ * is written by the alarm at the interval's end even when the object was started again
+ * meanwhile. Requests in flight are not kept: the object is not evicted while one is.
+ */
+export class KeptLimits {
+  private core: ClientLimits;
+  private alarmAt: number | null = null;
+  readonly ready: Promise<void>;
+
+  constructor(
+    private state: QueueState,
+    private clock: Clock,
+    private writer: (line: ClientLimitsLine) => void,
+  ) {
+    this.core = this.made(null);
+    this.ready = (async () => {
+      const saved = await state.storage.get<Figures>("interval");
+      this.core = this.made(saved === undefined ? null : saved);
+      this.alarmAt = this.core.intervalEnd();
+    })();
+  }
+
+  private made(saved: Figures | null): ClientLimits {
+    return new ClientLimits(this.clock, this.writer, saved, (f) => this.keep(f));
+  }
+
+  private keep(f: Figures | null): void {
+    const storage = this.state.storage;
+    if (f === null) {
+      this.state.waitUntil(storage.delete("interval"));
+      return;
+    }
+    this.state.waitUntil(storage.put("interval", f));
+    const end = f.start + INTERVAL_MS;
+    if (this.alarmAt !== end) {
+      this.alarmAt = end;
+      this.state.waitUntil(storage.setAlarm(end));
+    }
+  }
+
+  async enter(e: EnterFacts): Promise<Entered> {
+    await this.ready;
+    return this.core.enter(e);
+  }
+
+  async leave(ticket: number): Promise<void> {
+    await this.ready;
+    this.core.leave(ticket);
+  }
+
+  async alarm(): Promise<void> {
+    await this.ready;
+    this.alarmAt = null;
+    this.core.close();
+    // An alarm that ran before its interval's end is set again for that end.
+    const end = this.core.intervalEnd();
+    if (end !== null) {
+      this.alarmAt = end;
+      await this.state.storage.setAlarm(end);
+    }
+  }
+}
+
+/** The `ClientQueue` Durable Object (binding `CLIENT_QUEUE`), one per client id. */
+export class ClientQueue extends DurableObject {
+  private kept: KeptLimits;
+
+  constructor(ctx: DurableObjectState, env: unknown) {
+    super(ctx, env as never);
+    this.kept = new KeptLimits(ctx, realClock, writeLine);
+    void ctx.blockConcurrencyWhile(() => this.kept.ready);
+  }
+
+  enter(e: EnterFacts): Promise<Entered> {
+    return this.kept.enter(e);
+  }
+
+  leave(ticket: number): Promise<void> {
+    return this.kept.leave(ticket);
+  }
+
+  alarm(): Promise<void> {
+    return this.kept.alarm();
+  }
+}
