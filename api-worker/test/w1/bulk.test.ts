@@ -7,6 +7,9 @@ vi.mock("../../src/lines", () => import("./fake_lines"));
 
 const ROWS = 1000;
 const BODY_BYTES = 6000;
+// About 200 MB of answers pass through one thread: no bound on its time, so a busy
+// machine slows the test and never fails it.
+const NO_TIME_BOUND = 600_000;
 
 describe("bulk pages", () => {
   beforeAll(async () => {
@@ -17,7 +20,7 @@ describe("bulk pages", () => {
       return row("matches", k, `2026\t${k}`, { key: k, year: 2026, event: "2026bulk" }, JSON.stringify({ k, pad }));
     });
     await load({ matches });
-  });
+  }, NO_TIME_BOUND);
 
   it("33 bulk pages of 1,000 rows of 6 KB answered at once are each whole and none fails", async () => {
     const pages = await Promise.all(Array.from({ length: 33 }, (_, i) => get(`/v3/matches?year=2026&limit=1000&page=${i}`)));
@@ -27,5 +30,5 @@ describe("bulk pages", () => {
       expect([i, rows.length, rows[0].k, rows[ROWS - 1].k]).toEqual([i, ROWS, "2026bulk_qm0000", "2026bulk_qm0999"]);
       expect(page.body.length).toBeGreaterThan(ROWS * (BODY_BYTES - 100));
     }
-  });
+  }, NO_TIME_BOUND);
 });

@@ -111,8 +111,11 @@ async function rows(
   const batch = stub.publishRows(n, body as never).finally(() => {
     writeMs = performance.now() - started;
   });
+  // The lookup reads the batch's first team year, or the row 254 of `probe_year`.
   const key = firstTeamYearKey(body);
-  const lookup = probeRead(stub, { route: PROBE_LOOKUP, params: key === null ? {} : { k: key } });
+  const lookupParams: Record<string, string> = {};
+  if (key !== null) lookupParams.k = key;
+  const lookup = probeRead(stub, { route: PROBE_LOOKUP, params: lookupParams });
   const page = probeRead(stub, { route: PROBE_PAGE, params: {} });
   const cf = request.cf as { colo?: unknown } | undefined;
   const colo = typeof cf?.colo === "string" ? cf.colo : "none";
