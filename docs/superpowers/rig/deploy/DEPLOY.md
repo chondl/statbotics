@@ -492,7 +492,11 @@ changes only the mirror's two projects (`SENTRY_PROJECT_SERVER`, `SENTRY_PROJECT
 of both projects (count, first and last seen, release, title), after archiving test reports
 and resolving alerts of the failure check whose source it no longer names; each issue it
 lists is something wrong now, fixed or resolved with a reason
-([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)). A
+([the issue hygiene design](../../specs/2026-12-16-sentry-issue-hygiene-design.md)). An
+issue whose cause was outside the mirror and is over (The Blue Alliance not answering a
+read within its time-out, say) is resolved by a person in Sentry's own interface with a
+comment saying whose the fault was and how that was shown; the rig has no command that
+resolves or comments on an issue. A
 step of `make ship` that passes resolves its own `Deploy failed at <step>` issue. `make
 sentry-recent MIN=…` lists the issues seen lately, `make sentry-recent-logs MIN=…` the log
 lines, and `make proxy-logs-export` turns on, or corrects, the export of the proxy Worker's exceptions
