@@ -139,6 +139,15 @@ def test_cold_year_skips_without_tba_traffic(gcs, no_tba, reprocess_calls):
     assert reprocess_calls == []
 
 
+def test_the_sweep_pays_what_the_row_store_is_owed_inside_its_run(gcs, no_tba, reprocess_calls, monkeypatch):
+    from src import failures
+
+    paid = []
+    monkeypatch.setattr(sweep, "pay_owed", lambda: paid.append(failures.current().source))
+    sweep.revalidate_tba()
+    assert paid == ["job-tba-sweep"]
+
+
 def test_cursor_persists_across_processes(gcs, no_tba):
     sweep.revalidate_tba()  # 2002 -> cursor 2003, persisted to GCS
     assert "global" in gcs

@@ -87,8 +87,9 @@ def test_an_incomplete_send_runs_no_check(store, monkeypatch, failures_seen):
     monkeypatch.setattr(sd, "_table_names", lambda teams, only: ["year"])
     monkeypatch.setattr(sd, "plan_publish", lambda year, objs, teams, names, held: sd.prebuilt(tables))
     monkeypatch.setattr(
-        sd.record, "read_held", lambda store_name, table, year, version: sd.record.Held({}, sd.record.Inputs(version, {}))
+        sd.record, "read_held", lambda store_name, table, year: sd.record.Held({}, {})
     )
+    monkeypatch.setattr(sd, "record_owed", lambda *a: None)
     monkeypatch.setattr(sd.record, "update_record", lambda *a: None)
 
     def stopped(*a, **k):

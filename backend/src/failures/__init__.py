@@ -59,6 +59,9 @@ KINDS_FAILURE = (
     # publish found a table's count or checksum different.
     "row-store-failed",
     "row-store-differs",
+    # Rows of a season (or the teams) a publish planned and the row store has not
+    # had for over send.OWED_MAX_S (26 h): the daily sweep did not pay the debt.
+    "row-store-owed",
 )
 KINDS_NOTE = (
     "snapshot-absent",
@@ -67,8 +70,9 @@ KINDS_NOTE = (
     "tba-limited",
     "evidence-refused",
     "health-check-noted",
-    # A send stopped at ROW_STORE_SEND_BUDGET_S with rows still to send; the next
-    # publish of the season sends them.
+    # A publish stopped at ROW_STORE_SEND_BUDGET_S with rows still to build or send,
+    # owed on the ledger (its log line gives the count) and paid by the next publish of
+    # the season or the daily sweep; or a complete send that left no time for its check.
     "row-store-behind",
 ) + run_lines.TRENDS + API_TRENDS
 REASONS = ("late", "failed", "not-finished", "record-unreadable")
@@ -109,6 +113,11 @@ TITLES = {
         "Row store differs",
         "{} is not as the tables hold it",
         "a table is not as the tables hold it",
+    ),
+    "row-store-owed": (
+        "Row store behind for over 26 h",
+        "{} has rows the row store has not had",
+        "rows the row store has not had",
     ),
 }
 # The first thing to do, where it is known: the report's second line.

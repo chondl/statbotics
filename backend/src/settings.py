@@ -97,6 +97,9 @@ TUNABLE_DEFAULTS: Dict[str, str] = {
     "ROW_STORE_RETRY_S": "1",
     "ROW_STORE_TIMEOUT_S": "10",
     "ROW_STORE_SEND_BUDGET_S": "15",
+    # Rows a publish did not build, built after its check and compared with the record
+    # (send.check_sample): about 50 ms of building on the 2026 season.
+    "ROW_STORE_CHECK_SAMPLE": "50",
 }
 # The tunables the roll sets from ship.env (`--list roll`), so changing one is
 # a one-line change to ship.env and a ship.

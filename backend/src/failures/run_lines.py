@@ -181,6 +181,7 @@ _PHRASES = {
     "tba-gone": "TBA no longer has {s}",
     "row-store-failed": "the row store did not take {s}",
     "row-store-differs": "the row store differs for {s}",
+    "row-store-owed": "the row store has been owed {s} for over 26 h",
     "run-failed": "run failed{for_s}",
 }
 

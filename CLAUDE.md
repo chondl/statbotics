@@ -130,6 +130,10 @@ When asked whether the system is running smoothly, read these, all from
 - the leading-indicator notes `run-slow`, `memory-high`, `store-retrying` and
   `collection-backlog` (in `/info`'s failure record and in the run lines) and
   `api-slow` (in `/info`'s failure record, source `api`);
+- the row store's note `row-store-behind` (rows a publish's budget left owed, its log
+  line giving the count; expected for a publish or two after a ship) and the run lines'
+  `row_store_owed` and `row_store_owed_age_s`: a debt the daily sweep has not paid in
+  26 h is the failure `row-store-owed`;
 - the pages' notes `store-silent` (a page read past a visitor's browser store that
   did not answer) and `stale-index-recovered` (a page read through an index older
   than its files, recovered), log lines of the pages project, never issues (in

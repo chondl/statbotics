@@ -16,7 +16,9 @@ rating agree over a season: a score moves ranks and percentiles across the seaso
 a fake season could not show that each moved row is rebuilt."""
 
 import copy
+import enum
 import json
+import pickle
 
 import pytest
 import requests
@@ -26,6 +28,7 @@ import src.google.storage as storage
 from src import failures
 from src.row_store import boards
 from src.row_store import client as rc
+from src.row_store import record
 from src.row_store import replay
 from src.row_store import rows as rs
 from src.row_store import send as sd
@@ -97,6 +100,8 @@ def stores(monkeypatch, clock):
     monkeypatch.setenv("ROW_STORE_PAUSE_S", "0")
     monkeypatch.setenv("ROW_STORE_BATCH_ROWS", "40")
     monkeypatch.setenv("ROW_STORE_SEND_BUDGET_S", "15")
+    # The check's sample builds rows too; its own tests set it.
+    monkeypatch.setenv("ROW_STORE_CHECK_SAMPLE", "0")
     fakes = {CHANGED: FakeRowStore(TOKEN), WHOLE: FakeRowStore(TOKEN)}
     adapters = {url: Recording(fake) for url, fake in fakes.items()}
 
@@ -185,6 +190,17 @@ def _upserted(calls):
     return out
 
 
+def _content(calls):
+    """table -> what the batches upsert (k -> the upsert's JSON) and delete."""
+    out = {}
+    for _, body in calls:
+        b = json.loads(body)
+        t = out.setdefault(b["table"], {"upserts": {}, "deletes": set()})
+        t["upserts"].update({u["k"]: json.dumps(u, sort_keys=True) for u in b["upserts"]})
+        t["deletes"].update(b["deletes"])
+    return out
+
+
 def _built(built):
     return {t: set(keys) for t, keys in built["rows"].items()}
 
@@ -266,11 +282,12 @@ def test_after_each_partial_run_the_publish_sends_exactly_what_a_whole_season_bu
     assert changed == reference and len(changed) > 4
     assert not run.failed
 
-    # The code that builds the rows changed: every row is built again, and only the
-    # rows whose hash moved are sent.
+    # The code that builds the rows changed: every row is built again, the rows whose
+    # inputs changed first, and only the rows whose hash moved are sent: the same rows,
+    # the batches in another order.
     monkeypatch.setattr(rs, "inputs_version", lambda: "another release")
     changed, reference, tables, run = run_with(event[27:])
-    assert changed == reference and len(changed) > 0
+    assert _content(changed) == _content(reference) and len(changed) > 0
     assert sum(len(v) for v in built["rows"].values()) == total
     changed, reference, tables, run = run_with([])
     assert changed == reference == [] and built["rows"] == {}
@@ -312,6 +329,187 @@ def test_a_build_the_budget_cannot_hold_sends_what_was_built_notes_row_store_beh
         assert publishes < 20
     assert publishes > 1
     assert stores.fakes[CHANGED].stores["main"].rows == expected
+
+
+def _write_tables(tmp_path, monkeypatch, objs):
+    """The season's pipeline tables, as a run writes them, read from ``tmp_path``."""
+    from src.db_duckdb import main as duck
+    from src.google.parquet import build_parquet_uploads
+
+    for logical, data in build_parquet_uploads(SEASON, objs, []).items():
+        path = tmp_path / logical
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    monkeypatch.setattr(duck, "_sync", lambda: str(tmp_path))
+    monkeypatch.setattr(duck, "_con", None)
+
+
+def test_after_a_release_the_rows_whose_inputs_changed_go_first_and_the_sweep_pays_what_the_budget_left(
+    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, capsys  # noqa: F811
+):
+    objs = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    assert record.read_owed("main") == {}
+
+    # A release, and one real change: the last match by key, which the matches table
+    # builds last of all. Building costs 0.05 s of the clock a row, so the publish
+    # cannot build the season again inside its budget.
+    monkeypatch.setattr(rs, "inputs_version", lambda: "another release")
+    last = max(objs[4])
+    objs[4][last].video = "dQw4w9WgXcQ"
+    _write_tables(tmp_path, monkeypatch, objs)
+    real = rs.build_some
+
+    def slow(year, table, objects, objs_, order):
+        clock.t += 0.05 * len(objects)
+        return real(year, table, objects, objs_, order)
+
+    monkeypatch.setattr(rs, "build_some", slow)
+    start = len(stores.adapters[CHANGED].calls)
+    capsys.readouterr()
+    with failures.run("cycle-trailing", long=True) as run:
+        sd.publish_rows(SEASON, objs, None)
+    calls = _rows_calls(stores.adapters[CHANGED], start)
+    assert [json.loads(b)["table"] for _, b in calls][0] == "matches"
+    assert _upserted(calls[:1])["matches"] == {last}
+    behind = [s for s in failures_seen if s[2] == "row-store-behind"]
+    assert behind and not run.failed
+    ledger = record.read_owed("main")
+    assert set(ledger) == {str(SEASON)} and ledger[str(SEASON)]["rows"] > 0 and ledger[str(SEASON)]["changed"] == 0
+    line = next(ln for ln in capsys.readouterr().out.splitlines() if " behind: " in ln)
+    assert f"{ledger[str(SEASON)]['rows']} rows owed, 0 of them changed" in line
+    assert run.figures["row_store_owed"] == ledger[str(SEASON)]["rows"]
+
+    # The daily sweep pays it with no budget, from the season's tables.
+    whole = Whole()
+    whole.publish(objs)
+    failures_seen.clear()
+    with failures.run("job-tba-sweep", long=True) as run:
+        sd.pay_owed()
+    assert record.read_owed("main") == {}
+    assert stores.fakes[CHANGED].stores["main"].rows == stores.fakes[WHOLE].stores["main"].rows
+    assert not run.failed and run.figures["row_store_owed"] == 0
+
+
+def test_a_debt_older_than_26_hours_is_the_failure_row_store_owed(stores, gcs, monkeypatch, failures_seen):
+    from src.db.models import Team
+
+    now = 2_000_000_000.0
+    monkeypatch.setattr(sd, "_now", lambda: now)
+    record.write_owed("main", {
+        "2019": {"since": now - 27 * 3600, "rows": 12, "changed": 3},
+        "2020": {"since": now - 25 * 3600, "rows": 5, "changed": 5},
+    })
+    with failures.run("job-team-refresh", long=True) as run:
+        sd.publish_rows(SEASON, None, [Team(team=254, name="x")], only=("teams",))  # type: ignore[arg-type]
+    fails = [s for s in failures_seen if s[1] == "fail"]
+    assert fails == [("job-team-refresh", "fail", "row-store-owed", "row_store/2019")]
+    assert run.figures["row_store_owed"] == 17
+    assert run.figures["row_store_owed_age_s"] == 27 * 3600
+
+
+def test_the_check_s_sample_finds_a_row_a_wrong_digest_skipped(
+    season, stores, gcs, monkeypatch, failures_seen  # noqa: F811
+):
+    # A digest that misses an input the row reads (a match's video).
+    real = rs._fields
+
+    def fields(cls):
+        get = real(cls)
+        if cls.__name__ != "Match":
+            return get
+        at = [a.name for a in rs.attr.fields(cls)].index("video")
+        return lambda m: get(m)[:at] + get(m)[at + 1:]
+
+    monkeypatch.setattr(rs, "_fields", fields)
+    objs = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    objs[4][max(objs[4])].video = "dQw4w9WgXcQ"
+
+    # Without the sample the check agrees with the record, and the stale row stays.
+    with failures.run("cycle-trailing", long=True) as run:
+        sd.publish_rows(SEASON, objs, None)
+    assert not run.failed
+    # The sample builds rows the publish did not, and finds it.
+    monkeypatch.setenv("ROW_STORE_CHECK_SAMPLE", "100000")
+    with failures.run("cycle-trailing", long=True) as run:
+        sd.publish_rows(SEASON, objs, None)
+    assert ("cycle-trailing", "fail", "row-store-differs", f"row_store/matches/{SEASON}") in failures_seen
+    assert run.figures["row_store_sampled"] > 0
+
+
+def test_the_input_digest_depends_on_the_values_alone_not_on_which_objects_share_them(season):  # noqa: F811
+    objs = _played(season, set())
+    names = list(rs.SEASONAL)
+    assert sd.season_inputs(SEASON, pickle.loads(pickle.dumps(objs)), None, names)[1] == sd.season_inputs(
+        SEASON, objs, None, names
+    )[1]
+
+
+def _other(value):
+    """Another value of the same kind, or None when there is none to make."""
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, enum.Enum):
+        others = [v for v in type(value) if v != value]
+        return others[0] if others else None
+    if isinstance(value, int):
+        return value + 1
+    if isinstance(value, float):
+        return None if value != value else value + 1.5
+    if isinstance(value, str):
+        return value + "x"
+    return None
+
+
+def test_every_field_a_row_reads_moves_its_input_digest(season):  # noqa: F811
+    """Each field of an object of every table changed in turn, the small season built
+    whole: no row's hash moves while its input digest stays. A builder that comes to
+    read another object's field fails here until the digest covers it."""
+    full = _played(season, set())
+    played = sorted((m for m in full[4].values() if m.event == EVENT and m.status.value == "Completed"),
+                    key=lambda m: m.key)[:2]
+    m = played[0]
+    team = m.red_1
+    small = (
+        full[0],
+        {k: ty for k, ty in full[1].items() if ty.team == team},
+        {EVENT: full[2][EVENT]},
+        {k: te for k, te in full[3].items() if te.team == team and te.event == EVENT},
+        {p.key: p for p in played},
+        {},
+    )
+    names = list(rs.SEASONAL)
+
+    def state(objs):
+        return sd.hashes(rs.with_boards(SEASON, objs, rs.build_rows(SEASON, objs, None))), sd.season_inputs(
+            SEASON, objs, None, names
+        )[1]
+
+    base_rows, base_inputs = state(small)
+    targets = [(0, None), (1, next(iter(small[1]))), (2, EVENT), (3, next(iter(small[3]))), (4, m.key)]
+    checked = 0
+    for i, key in targets:
+        obj = small[i] if key is None else small[i][key]
+        for a in rs.attr.fields(type(obj)):
+            new = _other(getattr(obj, a.name))
+            if new is None:
+                continue
+            changed = copy.deepcopy(small)
+            target = changed[i] if key is None else changed[i][key]
+            setattr(target, a.name, new)
+            try:
+                rows, inputs = state(changed)
+            except Exception:  # a value the builders refuse
+                continue
+            checked += 1
+            for table in names:
+                for k in rows[table]:
+                    if rows[table][k] != base_rows[table].get(k):
+                        assert inputs[table][k] != base_inputs[table].get(k), (type(obj).__name__, a.name, table, k)
+    assert checked > 200
 
 
 def test_values_held_in_other_types_than_the_tables_hold_build_their_rows_again_and_send_nothing(

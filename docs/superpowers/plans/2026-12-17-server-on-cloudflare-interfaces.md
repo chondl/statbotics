@@ -55,11 +55,11 @@ This page adds:
 | The Worker's plain settings (`[vars]`, set by `make ship` with `--var`) | `RELEASE_COMMIT` (40 hex), `SENTRY_DSN` (the server project's, `SENTRY_DSN_SERVER` of `ship.env`), `PUBLISH_PROBE` (`1` or `0`), `IDLE_PROBE` (`1` or `0`), `LIMITS_ACT` (`0` or `1`, phase 2), `SERVER_ORIGIN` (the server's own `run.app` address, phase 2) |
 | The pipeline's settings (`backend/src/settings.py`, written at step 0) | `ROW_STORE_URL` (`https://api-test-statbotics.popcornpenguins.com`), `ROW_STORE_SEND` (`1` or `0`), `ROW_STORE_TOKEN`: required in production, in `REQUIRED_SERVICE` and `REQUIRED_JOB`. `ROW_STORE_URL` and `ROW_STORE_SEND` are in `SET_BY_ROLL` (the roll's `--update-env-vars`); `ROW_STORE_TOKEN` is in a new list `SET_BY_ROLL_SECRETS` (the roll's `--update-secrets`, `ROW_STORE_TOKEN=row-store-token:latest`). `--list service` leaves out both lists; `--list roll-secrets` prints the second. `switch("ROW_STORE_SEND")` answers `True` for `"1"`, `False` for `"0"`, and raises `BadSetting` naming it for any other value, so `--check server` refuses a mistyped value. `ROW_STORE_SEND` exists in phases 1 and 2 only: phase 3's first ship removes it and the step always sends. Tunables: `ROW_STORE_BATCH_ROWS` default `"500"`, `ROW_STORE_PAUSE_S` default `"0.05"`, `ROW_STORE_RETRY_S` default `"1"`, `ROW_STORE_TIMEOUT_S` default `"10"`, `ROW_STORE_SEND_BUDGET_S` default `"15"` (section 6.3). `LOCAL_DEFAULTS`: `ROW_STORE_URL="http://localhost:8787"`, `ROW_STORE_SEND="0"`, `ROW_STORE_TOKEN=""` |
 | `ship.env` lines added | `ROW_STORE_URL=https://api-test-statbotics.popcornpenguins.com`, `ROW_STORE_SEND=0` (first ship; `1` from the second, section 11), `ROW_STORE_BATCH_ROWS=500`, `ROW_STORE_PAUSE_S=0.05`, `TEST_ADDRESS=api-test-statbotics.popcornpenguins.com`, `API_WORKER=statbotics-api-worker`, `PUBLISH_PROBE=1`, `IDLE_PROBE=1`, `API_ADDRESSES_SERVED_BY=statbotics-proxy`; phase 2 adds `COPY_REQUESTS=1`, `LIMITS_ACT=0` |
-| Failure kinds added (`KINDS_FAILURE`) | `row-store-failed` (a send or commit the row store refused or did not answer, after its retries), `row-store-differs` (the check after a publish found a table's count or checksum different) |
-| Note kind added (`KINDS_NOTE`) | `row-store-behind` (a send stopped at `ROW_STORE_SEND_BUDGET_S` with rows still to send; the next publish sends them) |
+| Failure kinds added (`KINDS_FAILURE`) | `row-store-failed` (a send or commit the row store refused or did not answer, after its retries), `row-store-differs` (the check after a publish found a table's count or checksum different, or a row not built different when built for the check's sample), `row-store-owed` (a debt on the ledger of what is owed older than 26 h; subject `row_store/{year}` or `row_store/teams`) |
+| Note kind added (`KINDS_NOTE`) | `row-store-behind` (a publish stopped at `ROW_STORE_SEND_BUDGET_S` with rows still to build or send, owed on the ledger, its log line giving the count; or a complete send that left no time for its check) |
 | Their subjects | `row_store/{table}/{year}`, and `row_store/teams` for the teams table (both match `SUBJECT_PATTERNS`' third pattern as it stands) |
 | Sources added (`sources.json`) | `job-row-store-fill` and `job-replay`, each `{"job": null, "late": {"rule": "never"}, "visible": {"counted": false}}` |
-| Run figures added (`FIGURES`) | counts `row_store_built` (rows built), `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`, `row_store_batches`, `row_store_retries` (calls answered only on a later try), `row_store_checked`, `row_store_differs`; gauge `row_store_send_s`; all in `SOURCE_FIGURES` of `cycle-current`, `cycle-trailing`, `job-team-refresh`, `job-reprocess`, `job-row-store-fill`, `job-replay` |
+| Run figures added (`FIGURES`) | counts `row_store_built` (rows built), `row_store_sampled` (rows the check's sample built), gauges `row_store_owed` and `row_store_owed_age_s` (the ledger of what is owed: its rows, and its oldest debt's age), `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`, `row_store_batches`, `row_store_retries` (calls answered only on a later try), `row_store_checked`, `row_store_differs`; gauge `row_store_send_s`; all in `SOURCE_FIGURES` of `cycle-current`, `cycle-trailing`, `job-team-refresh`, `job-reprocess`, `job-row-store-fill`, `job-replay` |
 
 ## 2. Directory layout
 
@@ -225,9 +225,10 @@ row store. Base: `{ROW_STORE_URL}/_row-store/{store}`.
   (2,522 rows built, the season's digests 1.4 s of it) and one after a run that changed
   nothing about 3 s (the plan, "Differences from the approved design", item 4).
   A publish with more to build than fits (a new release builds every row again; a large
-  partial run) builds and sends what fits, records `row-store-behind`, and the next
-  publishes build the rest. The fill and the replay are jobs outside the server and run
-  with no budget.
+  partial run) builds the rows whose inputs changed first, sends what fits, records
+  `row-store-behind` and writes what is left to the ledger of what is owed (section 6.4),
+  which the next publish of the season and the daily sweep pay; the sweep pays with no
+  budget. The fill and the replay are jobs outside the server and run with no budget.
 - **The publish number advances only at commit**; the API Worker reads `in_force` for its
   cache key (section 7.3).
 - **Contract vectors**: `backend/tests/data/row_store_protocol.json`, a list of
@@ -294,31 +295,39 @@ class SendResult:
     tables: Dict[str, Dict[str, int]]   # per table {"upserts", "deletes", "rows_written", "batches"}
     acknowledged: Dict[str, Dict[str, Optional[str]]]  # per table, k -> h sent (None: deleted)
     built: Dict[str, Dict[str, str]]    # per table, k -> h of every row built
-    settled: Dict[str, Dict[str, str]]  # per table, k -> input digest of each row built whose h the record now holds
-    complete: bool                      # every changed row built and sent, and the publish committed
+    settled: Dict[str, Dict[str, str]]  # per table, k -> "d:v" of each row built whose h the record now holds
+    complete: bool                      # every planned row built and sent, and the publish committed
 
 @dataclass
 class TablePlan:
     keys: Set[str]                      # every key the table holds after the publish
-    candidates: List[str]               # the keys whose rows are built, in key order
+    candidates: List[str]               # the keys whose inputs changed, in key order
     build: Callable[[List[str]], Dict[str, Row]]
-    inputs: Dict[str, str]              # k -> input digest (empty: none kept)
+    inputs: Dict[str, str]              # k -> "d:v", input digest and code version (empty: none kept)
+    rebuild: List[str]                  # the keys built again only because the code changed, in key order
 
 def send_plan(year: int, plan: Dict[str, TablePlan], *, previous: Callable[[str, Optional[int]], Dict[str, str]],
               client: RowStoreClient, source: str, budget_s: Optional[float]) -> SendResult
-    # one publish: for each table, the candidates are built a batch's worth at a time in
-    # key order; upserts = rows built whose h differs from previous(table, year) or is
-    # absent there (a key that is no candidate has previous's h); deletes = previous keys
-    # not in keys; batches paced; then commit. So the batches are those of the whole table
-    # built and diffed. When the budget is spent it builds and sends no more, commits what
-    # was sent and returns complete=False. A refusal raises RowStoreRefused after the
-    # acknowledged batches are in the result's `acknowledged` (attached to the exception).
+    # one publish, two passes over the tables in order: the candidates with the
+    # deletes, then the rebuild rows; each built a batch's worth at a time in key order;
+    # upserts = rows built whose h differs from previous(table, year) or is absent there
+    # (a key in neither list has previous's h); deletes = previous keys not in keys;
+    # batches paced; then commit. With no rows to build again the batches are those of
+    # the whole table built and diffed. When the budget is spent it builds and sends no
+    # more, commits what was sent and returns complete=False. A refusal raises
+    # RowStoreRefused after the acknowledged batches are in the result's `acknowledged`
+    # (attached to the exception).
 def send_season(year: int, tables: Tables, *, previous, client, source, budget_s) -> SendResult
     # send_plan of rows built already, every row a candidate (the fill, the replay)
 def check_season(year: int, expected: Dict[str, Dict[str, str]], client: RowStoreClient) -> List[str]
     # the tables whose count or checksum differ from expected (table -> k -> h), each
     # recorded row-store-differs
-def publish_rows(year: int, objs: objs_type, teams: Optional[List[Team]]) -> None
+def check_sample(year, plan, held, result, client) -> List[str]
+    # ROW_STORE_CHECK_SAMPLE rows the publish did not build, drawn by its number, built
+    # and compared with the record; a table where one differs is row-store-differs
+def pay_owed(store: str = "main") -> None
+    # every debt of the ledger paid with no budget, from the pipeline tables (the sweep)
+def publish_rows(year: int, objs: objs_type, teams: Optional[List[Team]], *, only=None, budget=True) -> None
     # the step the pipeline calls; nothing when switch("ROW_STORE_SEND") is False
 ```
 
@@ -332,13 +341,17 @@ published. Inside it:
 
 1. The last-sent record of each table with its input digests (section 6.4), then the
    input digest of every object of the season (`input_digests`); the candidates are the
-   keys whose digest differs from the record's (or is absent there): a row whose inputs
-   are the record's has the record's hash, so a whole-season build diffed against the
-   record would not send it. Then `send_plan` with `previous` the record's hashes and
-   `budget_s` what is left of `ROW_STORE_SEND_BUDGET_S` from the step's start.
-2. The last-sent record is updated with every acknowledged row, and the input digest of
-   every row built whose hash it now holds, whatever the outcome, so the next publish of
-   the season builds and sends the accumulated difference and nothing twice.
+   keys whose digest differs from the record's (or is absent there), the rebuild rows
+   those whose digest is the record's under another code version: a row whose inputs and
+   code are the record's has the record's hash, so a whole-season build diffed against
+   the record would not send it. Then `send_plan` with `previous` the record's hashes and
+   `budget_s` what is left of `ROW_STORE_SEND_BUDGET_S` from the step's start (none when
+   the sweep pays what is owed).
+2. The last-sent record is updated with every acknowledged row, and the `"d:v"` of every
+   row built whose hash it now holds, whatever the outcome; what the plan did not bring
+   to the record goes to the ledger of what is owed (section 6.4), paid by the next
+   publish of the season and by the daily sweep (`pay_owed`). A debt older than 26 h (the
+   sweep's day and 2 h of slack) is the failure `row-store-owed`.
 3. The step's one outer edge (`publish_rows`) takes every `PublishStepFailed`: a refusal,
    no answer within the retries or the budget, an answer of another shape (any call, the
    check's included), or a last-sent record that cannot be read or written
@@ -350,8 +363,11 @@ published. Inside it:
    the step's start: the record's reads, the digests, building the rows, the calls, the
    pauses and the check. This edge is
    on the allowed-fallbacks list as `kept`, deciding section the design's phase 1.
-4. Only after a complete send, `check_season`: a difference records `row-store-differs`; it
-   is repaired by the fill once its cause is found.
+4. Only after a complete send, `check_season`, then `check_sample`: a difference records
+   `row-store-differs`; it is repaired by the fill once its cause is found. The table
+   check shows the row store holds the record plus what was built; the sample shows a row
+   the publish did not build is still what a whole-season build makes; the fill's check
+   compares every row.
 
 In phase 3, when clients read the row store, the send moves before the snapshot and its
 detail is fixed then.
@@ -360,14 +376,22 @@ detail is fixed then.
 
 One object per table and season in the pipeline's store (Google's storage until phase 4):
 `state/row_store/{store}/{year}/{table}.json` (`state/row_store/{store}/teams.json` for
-`teams`), `{"schema": 1, "publish": n, "rows": {k: h}, "inputs": {"version": v, "rows":
-{k: d}}}`, read and written through `state_objects` (by generation, `no-store`). `inputs`
-holds each row's input digest under `inputs_version`; a digest stands only beside the hash
-it was kept with (a row acknowledged again drops it unless the publish settles a new one).
-An absent record reads as empty, so the first publish of a season builds and sends every
-row; a record without `inputs`, or with another version, holds no digest, so its next
-publishes build every row again, a budget's worth each. The replay keeps its record in
+`teams`), `{"schema": 1, "publish": n, "rows": {k: h}, "inputs": {k: "d:v"}}`, read and
+written through `state_objects` (by generation, `no-store`). `inputs` holds each row's
+input digest `d` and the code version `v` (`inputs_version`, 12 hex) it was built under;
+a digest stands only beside the hash it was kept with (a row acknowledged again drops it
+unless the publish settles a new one). An absent record reads as empty, so the first
+publish of a season builds and sends every row; a record without `inputs` holds no
+digest, so its next publishes build every row again. The replay keeps its record in
 memory and writes none.
+
+Beside the records, the ledger of what is owed, `state/row_store/{store}/owed.json`,
+`{"schema": 1, "owed": {key: {"since": s, "rows": n, "changed": c}}}`, a key per season
+(`"2019"`) and `"teams"`: the rows a publish planned and did not bring to the record (not
+built, built and not acknowledged, deletes not sent), `c` of them because their inputs
+changed, owed since `s` (epoch seconds). Every publish writes its tables' entries at its
+end (an entry keeps its `since` until paid); the daily sweep pays every entry with no
+budget, from the season's pipeline tables; the fill removes its seasons' entries.
 
 ### 6.5 The fill
 

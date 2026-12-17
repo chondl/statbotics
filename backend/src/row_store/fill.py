@@ -60,7 +60,6 @@ def fill_season(year: int, newest: int, client: RowStoreClient, store: str, chec
         sd.count_sent(result)
         if result.publish is None or not result.complete:
             raise RuntimeError(f"the fill of {year} sent with no budget and did not complete")
-        version = rs.inputs_version()
         for table, acked in result.acknowledged.items():
             now = dict(held[table])
             for k, h in acked.items():
@@ -69,8 +68,14 @@ def fill_season(year: int, newest: int, client: RowStoreClient, store: str, chec
                 else:
                     now[k] = h
             # A complete send: the row store holds every row built, each from its inputs.
-            inputs = record.Inputs(version, {k: digests[table][k] for k in now})
-            record.replace_record(store, table, sd.season_of(table, year), result.publish, now, inputs)
+            record.replace_record(
+                store, table, sd.season_of(table, year), result.publish, now, {k: digests[table][k] for k in now}
+            )
+        # Nothing of the season (and the teams, with the newest) is owed any more.
+        ledger = record.read_owed(store)
+        paid = {sd.owed_entry(t, year) for t in tables}
+        if paid & set(ledger):
+            record.write_owed(store, {k: v for k, v in ledger.items() if k not in paid})
     all_equal = True
     expected = sd.hashes(tables)
     for table in sd.TABLE_ORDER:

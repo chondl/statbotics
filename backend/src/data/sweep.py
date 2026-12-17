@@ -42,6 +42,7 @@ from src import failures
 from src.constants import CURR_YEAR
 from src.data import trailing
 from src.data.pipeline_lock import try_hold
+from src.row_store.send import pay_owed
 from src.tba import cache as tba_cache
 from src.tba.utils import dump_cache
 
@@ -50,7 +51,7 @@ SKIP_YEARS = {2021}  # season cancelled; reset_all_years skips it too (§4)
 # Failures a reprocess records after its season's files and snapshot are
 # published: the season stays failing, but reprocessing it again changes nothing,
 # so its etags are recorded.
-AFTER_THE_PUBLISH = ("health-check-failed", "row-store-failed", "row-store-differs")
+AFTER_THE_PUBLISH = ("health-check-failed", "row-store-failed", "row-store-differs", "row-store-owed")
 
 
 def normalize_cursor(year: Optional[int]) -> int:
@@ -92,6 +93,9 @@ def revalidate_tba() -> Dict[str, Any]:
                 raise
         with failures.run("job-tba-sweep", long=True, season=year) as run:
             result = _revalidate_tba_held(year, run)
+            # What any publish left owed to the row store, every season's, paid with
+            # no budget, so no season stays behind waiting for its next publish.
+            pay_owed()
         if run.failed:
             result["failed"] = True
         return result

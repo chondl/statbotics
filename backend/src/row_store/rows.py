@@ -13,6 +13,7 @@ A float that is not a number cannot be sent as JSON: it raises ``ValueError``.
 """
 
 import hashlib
+import io
 import json
 import pickle
 import sys
@@ -191,11 +192,13 @@ def _boarded(matches: Dict[str, Row], extra: Dict[str, Dict[str, Any]]) -> Dict[
 # A row is a function of its object's fields, the season, and the code that builds it;
 # a matches row also of ``boards.board_inputs``. So the last-sent record keeps, beside
 # each row's hash, the digest of those inputs as the row was built (``input_digests``),
-# under ``inputs_version``, and a publish builds only the rows whose digest differs
-# from the record's: a row whose inputs are the record's has the record's hash. The
-# digest is over the pickled field values, so equal digests mean equal values (pickle
-# is read back to the values it was made from); values equal but pickled otherwise
-# only build a row again.
+# with ``inputs_version``, and a publish builds only the rows whose digest or version
+# differs from the record's: a row whose inputs and code are the record's has the
+# record's hash. The digest is over the field values pickled without pickle's memo
+# (``_canonical``), so it depends on the values alone, not on which objects share them,
+# and equal digests mean equal values (pickle is read back to the values it was made
+# from); values equal but pickled otherwise (an int where a float was) only build a
+# row again.
 
 
 @lru_cache(maxsize=1)
@@ -209,15 +212,15 @@ def _code_digest() -> str:
     h.update(sys.version.encode("utf-8"))
     for dist in ("fastapi", "starlette", "pydantic", "pydantic_core", "numpy"):
         h.update(f"\0{dist}={metadata.version(dist)}".encode("utf-8"))
-    return h.hexdigest()[:16]
+    return h.hexdigest()
 
 
 def inputs_version() -> str:
-    """The version the record's input digests are kept under: the code (read once a
-    process) and the current season, which ``TeamYear.to_dict`` reads."""
+    """The version an input digest is kept with: the code (read once a process) and
+    the current season, which ``TeamYear.to_dict`` reads; 12 hex."""
     from src import constants
 
-    return f"{_code_digest()}:{constants.CURR_YEAR}"
+    return hashlib.sha256(f"{_code_digest()}:{constants.CURR_YEAR}".encode("utf-8")).hexdigest()[:12]
 
 
 @lru_cache(maxsize=None)
@@ -226,8 +229,18 @@ def _fields(cls: type) -> Callable[[Any], Any]:
     return attrgetter(*names)
 
 
+def _canonical(parts: Any) -> bytes:
+    """The values pickled with no memo: an object met twice is written twice, so the
+    bytes do not depend on which objects share a value."""
+    out = io.BytesIO()
+    pickler = pickle.Pickler(out, protocol=5)
+    pickler.fast = True
+    pickler.dump(parts)
+    return out.getvalue()
+
+
 def _digest(*parts: Any) -> str:
-    return hashlib.blake2b(pickle.dumps(parts, protocol=5), digest_size=8).hexdigest()
+    return hashlib.blake2b(_canonical(parts), digest_size=8).hexdigest()
 
 
 def season_index(objs: objs_type, table: str) -> Dict[str, Model]:

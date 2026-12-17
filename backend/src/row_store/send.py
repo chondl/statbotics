@@ -7,25 +7,30 @@ run happen again or change what the run published:
 
 1. the last-sent record of each table, with the input digests kept beside its hashes
    (``record.read_held``), then each object's input digest (``rows.input_digests``);
-   the rows to build are those whose digest differs from the record's (the plan,
-   "Differences from the approved design", item 4): a row whose inputs are the
-   record's has the record's hash, so a whole-season build would not send it;
-2. ``send_plan`` builds those rows (``rows.build_some``, the board columns of their
-   matches alone) a batch at a time, in key order, and sends those whose hash differs
-   from the record's, with deletes of the keys gone, so it sends exactly what a
-   whole-season build diffed against the record sends;
-3. the last-sent record takes every acknowledged row, and the digest of every row
-   built whose hash the record now holds, whatever the outcome, so the next publish of
-   the season builds and sends what is owed and nothing twice;
-4. a send stopped by the budget with rows left (to build or to send) records the note
-   ``row-store-behind``;
-5. only after a complete send, ``check_season``: a difference records
-   ``row-store-differs``.
+   the rows to build are those whose digest or code version differs from the record's
+   (the plan, "Differences from the approved design", item 4): a row whose inputs and
+   code are the record's has the record's hash, so a whole-season build would not send
+   it;
+2. ``send_plan`` builds first the rows whose inputs changed, table by table in key
+   order, with the deletes, then the rows built again only because the code changed
+   (``rows.build_some``, the board columns of their matches alone), a batch at a time,
+   and sends those whose hash differs from the record's: complete, it sends exactly
+   what a whole-season build diffed against the record sends;
+3. the last-sent record takes every acknowledged row, and the input digest of every row
+   built whose hash it now holds, whatever the outcome, so the next publish of the
+   season builds and sends what is owed and nothing twice;
+4. what the publish planned and did not bring to the record is written to the ledger of
+   what is owed (``record.read_owed``), paid by the next publish of the season and by
+   the daily sweep (``pay_owed``), which pays every season it holds with no budget; a
+   publish that ends owing rows records the note ``row-store-behind``, and a debt older
+   than ``OWED_MAX_S`` is the failure ``row-store-owed``;
+5. only after a complete send, ``check_season``, and the check of a sample of the rows
+   not built, built now (``check_sample``): a difference records ``row-store-differs``.
 
 The budget ``ROW_STORE_SEND_BUDGET_S`` counts from the step's start: reading the
 last-sent record, the digests, building the rows, every call (the check's included) and
-the pauses. The record's writes follow the calls, bounded by the storage client's
-time-outs.
+the pauses. The record's and the ledger's writes follow the calls, bounded by the
+storage client's time-outs.
 
 The step's outer edge, ``publish_rows``, takes every ``PublishStepFailed`` (a refusal,
 no answer within the retries or the budget, an answer of another shape, a last-sent
@@ -36,6 +41,8 @@ nothing (the design's phase 1; the plan's decision 6; on the allowed-fallbacks l
 """
 
 import hashlib
+import random
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
@@ -54,18 +61,26 @@ from src.row_store.rows import SEASONAL, Row, Tables
 TABLE_ORDER: Tuple[str, ...] = SEASONAL + ("teams",)
 # The row store the pipeline's publishes go to.
 STORE = "main"
+# A debt older than this is the failure row-store-owed: every debt is paid by the daily
+# sweep (pay_owed), so one the sweep has had a day and a run of slack to pay and has not
+# is no longer a season catching up. 26 h: the sweep's 24 h, and 2 h for a late run.
+OWED_MAX_S = 26 * 3600
+# The ledger's clock (epoch seconds); tests set it.
+_now: Callable[[], float] = time.time
 
 
 @dataclass
 class TablePlan:
     """One table of a publish: every key the table holds after it (``keys``), the keys
-    whose rows are built, in key order (``candidates``), how they are built
-    (``build``), and each key's input digest (``inputs``; empty when none is kept)."""
+    whose inputs changed, in key order (``candidates``), the keys built again only
+    because the code changed, in key order (``rebuild``), how rows are built
+    (``build``), and each key's ``"d:v"`` (``inputs``; empty when none is kept)."""
 
     keys: Set[str]
     candidates: List[str]
     build: Callable[[List[str]], Dict[str, Row]]
     inputs: Dict[str, str]
+    rebuild: List[str] = field(default_factory=list)
 
 
 # table name -> its plan
@@ -80,8 +95,8 @@ class SendResult:
     acknowledged: Dict[str, Dict[str, Optional[str]]] = field(default_factory=dict)
     # per table, k -> h of every row built
     built: Dict[str, Dict[str, str]] = field(default_factory=dict)
-    # per table, k -> the input digest of each row built whose hash the record holds
-    # after this publish (sent and acknowledged, or the record's already)
+    # per table, k -> the "d:v" of each row built whose hash the record holds after
+    # this publish (sent and acknowledged, or the record's already)
     settled: Dict[str, Dict[str, str]] = field(default_factory=dict)
     # every changed row built and sent, and the publish committed
     complete: bool = False
@@ -99,6 +114,11 @@ def season_of(table: str, year: int) -> Optional[int]:
 def subject(table: str, year: int) -> str:
     """A table's subject in the failure record (interfaces, section 1)."""
     return "row_store/teams" if table == "teams" else f"row_store/{table}/{year}"
+
+
+def owed_entry(table: str, year: int) -> str:
+    """A table's key in the ledger of what is owed: its season, or ``teams``."""
+    return "teams" if table == "teams" else str(year)
 
 
 def publish_meta() -> Dict[str, object]:
@@ -130,7 +150,7 @@ def _ordered(tables: Dict[str, Any]) -> List[str]:
 
 def prebuilt(tables: Tables, inputs: Optional[Dict[str, Dict[str, str]]] = None) -> Plan:
     """A plan whose every row is built already (the fill, the replay): every row is a
-    candidate. ``inputs``: each table's input digests, when they are to be kept."""
+    candidate. ``inputs``: each table's ``"d:v"``, when they are to be kept."""
     return {
         t: TablePlan(
             keys=set(rows),
@@ -166,24 +186,27 @@ def send_plan(
 ) -> SendResult:
     """One publish of the rows whose hash differs from ``previous(table, year)`` (or is
     absent there), and deletes of the keys ``previous`` holds that are not in the
-    table's ``keys``; batches of at most ``ROW_STORE_BATCH_ROWS``, table by table, a
-    pause of ``ROW_STORE_PAUSE_S`` after each; then the commit. Only the ``candidates``
-    are built, a batch's worth at a time in key order, and a key that is no candidate
-    must have the hash ``previous`` holds: so the batches are those of the whole table
-    built and diffed. When less of the budget is left than building the next rows (at
-    the slowest build so far), a batch, the commit and the check's calls (one a table)
-    would take at the slowest call so far, it builds and sends no more, commits what was
-    sent and returns ``complete=False``, so a complete send leaves the check its time. A
-    refusal raises ``RowStoreRefused`` with ``result`` (the acknowledged rows) and
-    ``table`` attached."""
+    table's ``keys``; batches of at most ``ROW_STORE_BATCH_ROWS``, a pause of
+    ``ROW_STORE_PAUSE_S`` after each; then the commit. Two passes over the tables in
+    the interfaces' order: first the ``candidates`` (rows whose inputs changed) with the
+    deletes, then the ``rebuild`` rows (built again only because the code changed). In
+    each, the rows are built a batch's worth at a time in key order, and a key that is
+    in neither list must have the hash ``previous`` holds: so with no rows to build
+    again the batches are those of the whole table built and diffed. When less of the
+    budget is left than building the next rows (at the slowest build so far), a batch,
+    the commit and the check's calls (one a table) would take at the slowest call so
+    far, it builds and sends no more, commits what was sent and returns
+    ``complete=False``. A refusal raises ``RowStoreRefused`` with ``result`` (the
+    acknowledged rows) and ``table`` attached."""
     batch_rows = int(settings.tunable("ROW_STORE_BATCH_ROWS"))
     pause_s = float(settings.tunable("ROW_STORE_PAUSE_S"))
     order = _ordered(plan)
     calls_after = 1 + len(order)
     result = SendResult()
     client.start_budget(budget_s)
-    table = order[0] if order else None
-    slowest_build_s = 0.0
+    slowest_build_s = [0.0]
+    befores: Dict[str, Dict[str, str]] = {}
+    where: List[Optional[str]] = [order[0] if order else None]
 
     def send(n: int, table: str, chunk: List[Tuple[str, Optional[Row]]]) -> bool:
         """One batch; False when the budget stopped it."""
@@ -207,58 +230,86 @@ def send_plan(
         client.pause(pause_s)
         return True
 
-    try:
-        result.publish = n = client.begin(source, publish_meta())
+    def build_and_send(n: int, table: str, keys: List[str], deletes: List[str]) -> bool:
+        """These rows built and the changed ones sent, then the deletes; False when the
+        budget stopped it."""
+        tp, before, built = plan[table], befores[table], result.built[table]
+        pending: List[Tuple[str, Optional[Row]]] = []
+        for start in range(0, len(keys), batch_rows):
+            if client.nearly_spent(calls_after, slowest_build_s[0]):
+                return False
+            chunk = keys[start : start + batch_rows]
+            began = rc._monotonic()
+            rows = tp.build(chunk)
+            slowest_build_s[0] = max(slowest_build_s[0], rc._monotonic() - began)
+            for k in chunk:
+                r = rows[k]
+                built[k] = r.h
+                if before.get(k) != r.h:
+                    pending.append((k, r))
+                elif k in tp.inputs:
+                    result.settled[table][k] = tp.inputs[k]
+            while len(pending) >= batch_rows:
+                if not send(n, table, pending[:batch_rows]):
+                    return False
+                pending = pending[batch_rows:]
+        items = pending + [(k, None) for k in deletes]
+        for start in range(0, len(items), batch_rows):
+            if not send(n, table, items[start : start + batch_rows]):
+                return False
+        return True
+
+    def passes(n: int) -> Optional[str]:
+        """Both passes; the table the budget stopped them at, if it did."""
         for table in order:
-            before = previous(table, season_of(table, year))
-            tp = plan[table]
+            where[0] = table
+            befores[table] = before = previous(table, season_of(table, year))
             result.tables[table] = {"upserts": 0, "deletes": 0, "rows_written": 0, "batches": 0}
             result.acknowledged[table] = {}
             result.settled[table] = {}
-            built = result.built[table] = {}
-            pending: List[Tuple[str, Optional[Row]]] = []
-            for start in range(0, len(tp.candidates), batch_rows):
-                if client.nearly_spent(calls_after, slowest_build_s):
-                    result.stopped_at = table
-                    break
-                keys = tp.candidates[start : start + batch_rows]
-                began = rc._monotonic()
-                rows = tp.build(keys)
-                slowest_build_s = max(slowest_build_s, rc._monotonic() - began)
-                for k in keys:
-                    r = rows[k]
-                    built[k] = r.h
-                    if before.get(k) != r.h:
-                        pending.append((k, r))
-                    elif k in tp.inputs:
-                        result.settled[table][k] = tp.inputs[k]
-                while len(pending) >= batch_rows:
-                    if not send(n, table, pending[:batch_rows]):
-                        result.stopped_at = table
-                        break
-                    pending = pending[batch_rows:]
-                if result.stopped_at is not None:
-                    break
-            if result.stopped_at is None:
-                items = pending + [(k, None) for k in sorted(k for k in before if k not in tp.keys)]
-                for start in range(0, len(items), batch_rows):
-                    if not send(n, table, items[start : start + batch_rows]):
-                        result.stopped_at = table
-                        break
-            if result.stopped_at is not None:
-                break
-        table = order[-1] if result.stopped_at is None and order else result.stopped_at
+            result.built[table] = {}
+            deletes = sorted(k for k in before if k not in plan[table].keys)
+            if not build_and_send(n, table, plan[table].candidates, deletes):
+                return table
+        for table in order:
+            where[0] = table
+            if not build_and_send(n, table, plan[table].rebuild, []):
+                return table
+        return None
+
+    try:
+        result.publish = n = client.begin(source, publish_meta())
+        result.stopped_at = passes(n)
+        where[0] = order[-1] if result.stopped_at is None and order else result.stopped_at
         client.commit(n)
     except RowStoreRefused as e:
         e.result = result  # type: ignore[attr-defined]
-        e.table = table  # type: ignore[attr-defined]
+        e.table = where[0]  # type: ignore[attr-defined]
         raise
     result.complete = result.stopped_at is None
     return result
 
 
+def owed_by(plan: Plan, result: SendResult, held: Dict[str, Dict[str, str]]) -> Dict[str, Tuple[int, int]]:
+    """Per table, (rows owed, rows owed whose inputs changed): the planned rows the
+    record does not hold as built after this publish, and the deletes not sent."""
+    out: Dict[str, Tuple[int, int]] = {}
+    for table, tp in plan.items():
+        settled = result.settled.get(table, {})
+        acked = result.acknowledged.get(table, {})
+        deletes = [k for k in held[table] if k not in tp.keys and k not in acked]
+        changed = sum(1 for k in tp.candidates if k not in settled) + len(deletes)
+        out[table] = (changed + sum(1 for k in tp.rebuild if k not in settled), changed)
+    return out
+
+
 def _checksum(hashes: Dict[str, str]) -> str:
     return hashlib.sha256("".join(f"{k}\t{hashes[k]}\n" for k in sorted(hashes)).encode("utf-8")).hexdigest()
+
+
+def _differs(table: str, year: int) -> None:
+    failures.count("row_store_differs")
+    failures.current().fail("row-store-differs", subject(table, year))
 
 
 def check_table(year: int, table: str, hashes: Dict[str, str], client: RowStoreClient) -> Tuple[int, bool]:
@@ -273,8 +324,7 @@ def check_table(year: int, table: str, hashes: Dict[str, str], client: RowStoreC
     equal = (count, checksum) == (len(hashes), _checksum(hashes))
     if not equal:
         print(f"ROW STORE {table} {year} differs: count={count} expected={len(hashes)}")
-        failures.count("row_store_differs")
-        failures.current().fail("row-store-differs", subject(table, year))
+        _differs(table, year)
     return count, equal
 
 
@@ -282,6 +332,35 @@ def check_season(year: int, expected: Dict[str, Dict[str, str]], client: RowStor
     """The tables whose count or checksum differ from ``expected`` (table -> k -> h),
     each recorded ``row-store-differs``."""
     return [table for table in _ordered(expected) if not check_table(year, table, expected[table], client)[1]]
+
+
+def check_sample(
+    year: int, plan: Plan, held: Dict[str, Dict[str, str]], result: SendResult, client: RowStoreClient
+) -> List[str]:
+    """Rows the publish did not build, built now and compared with the record's hash,
+    which the check found the row store holds: a row a wrong digest skipped is not as a
+    whole-season build makes it. ``ROW_STORE_CHECK_SAMPLE`` rows a publish, drawn by the
+    publish's number so the publishes go round the season; only while building them
+    still fits in the budget (at the slowest call so far). The tables where one
+    differs, each recorded ``row-store-differs``."""
+    size = int(settings.tunable("ROW_STORE_CHECK_SAMPLE"))
+    pool = sorted((t, k) for t, tp in plan.items() for k in tp.keys if k not in result.built[t])
+    if not pool or size <= 0 or client.nearly_spent(0):
+        return []
+    sample = random.Random(result.publish).sample(pool, min(size, len(pool)))
+    differs: List[str] = []
+    for table in _ordered(plan):
+        keys = sorted(k for t, k in sample if t == table)
+        if not keys:
+            continue
+        rows = plan[table].build(keys)
+        failures.count("row_store_sampled", len(keys))
+        wrong = [k for k in keys if rows[k].h != held[table][k]]
+        if wrong:
+            print(f"ROW STORE {table} {year} differs: {len(wrong)} of {len(keys)} rows not built, {wrong[0]} among them")
+            _differs(table, year)
+            differs.append(table)
+    return differs
 
 
 def hashes(tables: Tables) -> Dict[str, Dict[str, str]]:
@@ -316,6 +395,59 @@ def record_sent(store: str, year: int, result: SendResult, held: Optional[Dict[s
         )
 
 
+# --- what is owed -------------------------------------------------------------------
+
+
+def record_owed(store: str, year: int, owed: Dict[str, Tuple[int, int]], run: "failures.Run") -> None:
+    """This publish's tables' debts into the ledger (an entry keeps the time its debt
+    began until the debt is paid), then the figures, and ``row-store-owed`` for every
+    debt in the ledger older than ``OWED_MAX_S``."""
+    now = _now()
+    ledger = record.read_owed(store)
+    before = {k: dict(v) for k, v in ledger.items()}
+    by_entry: Dict[str, Tuple[int, int]] = {}
+    for table, (rows, changed) in owed.items():
+        entry = owed_entry(table, year)
+        r, c = by_entry.get(entry, (0, 0))
+        by_entry[entry] = (r + rows, c + changed)
+    for entry, (rows, changed) in by_entry.items():
+        if rows == 0:
+            ledger.pop(entry, None)
+        else:
+            since = ledger[entry]["since"] if entry in ledger else now
+            ledger[entry] = {"since": since, "rows": rows, "changed": changed}
+    if ledger != before:
+        record.write_owed(store, ledger)
+    judge_owed(ledger, run, now)
+
+
+def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: float) -> None:
+    oldest = min((e["since"] for e in ledger.values()), default=now)
+    failures.gauge("row_store_owed", sum(e["rows"] for e in ledger.values()))
+    failures.gauge("row_store_owed_age_s", now - oldest)
+    for entry, e in sorted(ledger.items()):
+        if now - e["since"] > OWED_MAX_S:
+            print(f"ROW STORE {entry} owes {e['rows']} rows for {(now - e['since']) / 3600:.1f} h")
+            run.fail("row-store-owed", f"row_store/{entry}")
+
+
+def pay_owed(store: str = STORE) -> None:
+    """Every debt in the ledger paid with no budget, each season from its pipeline
+    tables (``teams`` with the newest season's), oldest first; then the ledger judged.
+    The daily sweep runs it inside its run, holding the pipeline lock. Nothing when
+    ``ROW_STORE_SEND`` is False."""
+    if not settings.switch("ROW_STORE_SEND"):
+        return
+    run = failures.current()
+    for entry, _ in sorted(record.read_owed(store).items(), key=lambda kv: (kv[1]["since"], kv[0])):
+        print(f"ROW STORE paying what is owed: {entry}")
+        if entry == "teams":
+            publish_rows(rs.newest_season(), None, rs.teams_from_tables(), only=("teams",), budget=False)  # type: ignore[arg-type]
+        else:
+            publish_rows(int(entry), rs.objs_from_tables(int(entry)), None, budget=False)
+    judge_owed(record.read_owed(store), run, _now())
+
+
 # --- the plan of a publish ----------------------------------------------------------
 
 
@@ -332,9 +464,10 @@ def _table_names(teams: Optional[List[Team]], only: Optional[Tuple[str, ...]]) -
 def season_inputs(
     year: int, objs: objs_type, teams: Optional[List[Team]], names: List[str]
 ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, str]], Optional[Dict[str, Any]]]:
-    """Each table's objects by key, their input digests, and the season's order (when
-    the matches table is among ``names``)."""
+    """Each table's objects by key, their ``"d:v"`` (input digest and code version),
+    and the season's order (when the matches table is among ``names``)."""
     order = boards.season_order(year, objs) if "matches" in names else None
+    version = rs.inputs_version()
     index: Dict[str, Dict[str, Any]] = {}
     for table in names:
         if table == "teams":
@@ -343,36 +476,43 @@ def season_inputs(
             index[table] = {t.pk(): t for t in teams}
         else:
             index[table] = rs.season_index(objs, table)
-    digests = {t: rs.input_digests(year, t, index[t], objs, order) for t in names}
-    return index, digests, order
+    tags = {
+        t: {k: f"{d}:{version}" for k, d in rs.input_digests(year, t, index[t], objs, order).items()} for t in names
+    }
+    return index, tags, order
 
 
 def plan_publish(
     year: int, objs: objs_type, teams: Optional[List[Team]], names: List[str], held: Dict[str, record.Held]
 ) -> Plan:
     """The publish of these tables against their records: the rows to build are those
-    whose input digest differs from the record's."""
-    index, digests, order = season_inputs(year, objs, teams, names)
+    whose input digest differs from the record's (first), and those whose digest is the
+    record's under another code version (after)."""
+    index, tags, order = season_inputs(year, objs, teams, names)
     plan: Plan = {}
     for table in names:
-        kept = held[table].inputs.rows
+        kept = held[table].inputs
         objects = index[table]
 
         def build(keys: List[str], table: str = table, objects: Dict[str, Any] = objects) -> Dict[str, Row]:
             return rs.build_some(year, table, [objects[k] for k in keys], objs, order)
 
+        candidates, rebuild = [], []
+        for k in sorted(tags[table]):
+            tag = tags[table][k]
+            if k not in kept or kept[k].split(":")[0] != tag.split(":")[0]:
+                candidates.append(k)
+            elif kept[k] != tag:
+                rebuild.append(k)
         plan[table] = TablePlan(
-            keys=set(objects),
-            candidates=sorted(k for k, d in digests[table].items() if kept.get(k) != d),
-            build=build,
-            inputs=digests[table],
+            keys=set(objects), candidates=candidates, build=build, inputs=tags[table], rebuild=rebuild
         )
     return plan
 
 
 def expected_hashes(plan: Plan, held: Dict[str, record.Held], result: SendResult) -> Dict[str, Dict[str, str]]:
     """After a complete send, what each table holds: the rows built, and the record's
-    hash of every row not built (its inputs are the record's)."""
+    hash of every row not built (its inputs and code are the record's)."""
     return {
         table: {k: result.built[table][k] if k in result.built[table] else held[table].rows[k] for k in tp.keys}
         for table, tp in plan.items()
@@ -380,19 +520,24 @@ def expected_hashes(plan: Plan, held: Dict[str, record.Held], result: SendResult
 
 
 def publish_rows(
-    year: int, objs: objs_type, teams: Optional[List[Team]], *, only: Optional[Tuple[str, ...]] = None
+    year: int,
+    objs: objs_type,
+    teams: Optional[List[Team]],
+    *,
+    only: Optional[Tuple[str, ...]] = None,
+    budget: bool = True,
 ) -> None:
     """The step the pipeline calls after the snapshot (phases 1 and 2); nothing when
     ``settings.switch("ROW_STORE_SEND")`` is False. ``teams``: the newest season's
     teams, given only by the current season's publishes. ``only=("teams",)``: the
-    teams table alone (``refresh_teams``)."""
+    teams table alone (``refresh_teams``). ``budget=False``: no budget (``pay_owed``)."""
     if not settings.switch("ROW_STORE_SEND"):
         return
     started = rc._monotonic()
     run = failures.current()
     first = "teams" if only == ("teams",) else TABLE_ORDER[0]
     try:
-        _publish(year, objs, teams, only, run, started)
+        _publish(year, objs, teams, only, run, started, budget)
     except PublishStepFailed as e:
         # The step's outer edge, the one place its failures are taken in. In phases 1
         # and 2 a row store that is down, slow, refusing or answering another shape, or
@@ -413,17 +558,18 @@ def _publish(
     only: Optional[Tuple[str, ...]],
     run: "failures.Run",
     started: float,
+    budget: bool,
 ) -> None:
     """The step inside its outer edge. The budget counts from ``started``, the step's
     start: the record's reads, the digests, building the rows, every call (the check's
-    included) and the pauses are inside it; the record's writes come after the calls and
-    are bounded by the storage client's own time-outs."""
-    budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
+    included) and the pauses are inside it; the record's and ledger's writes come after
+    the calls and are bounded by the storage client's own time-outs."""
+    budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S")) if budget else None
     client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
     names = _table_names(teams, only)
-    version = rs.inputs_version()
-    held = {table: record.read_held(STORE, table, season_of(table, year), version) for table in names}
+    held = {table: record.read_held(STORE, table, season_of(table, year)) for table in names}
     plan = plan_publish(year, objs, teams, names, held)
+    hashes_held = {t: h.rows for t, h in held.items()}
     try:
         result = send_plan(
             year,
@@ -431,26 +577,36 @@ def _publish(
             previous=lambda table, season: held[table].rows,
             client=client,
             source=run.source,
-            budget_s=max(0.0, budget_s - (rc._monotonic() - started)),
+            budget_s=None if budget_s is None else max(0.0, budget_s - (rc._monotonic() - started)),
         )
     except RowStoreRefused as e:
-        # The acknowledged rows go on the record first, so the next publish of the
-        # season sends what is still owed and nothing twice.
+        # The acknowledged rows go on the record first, and what is still owed on the
+        # ledger, so a later publish sends what is owed and nothing twice.
         failed: SendResult = e.result  # type: ignore[attr-defined]
         record_sent(STORE, year, failed, held)
         count_sent(failed)
+        record_owed(STORE, year, owed_by(plan, failed, hashes_held), run)
         raise
     record_sent(STORE, year, result, held)
     count_sent(result)
+    owed = owed_by(plan, result, hashes_held)
+    record_owed(STORE, year, owed, run)
+    left = sum(rows for rows, _ in owed.values())
     if result.stopped_at is not None:
-        print(f"ROW STORE {year} behind: the budget of {budget_s:g} s stopped the send at {result.stopped_at}")
+        changed = sum(c for _, c in owed.values())
+        print(
+            f"ROW STORE {year} behind: the budget of {budget_s:g} s stopped the publish at {result.stopped_at}; "
+            f"{left} rows owed, {changed} of them changed"
+        )
         run.note("row-store-behind", subject(result.stopped_at, year))
         return
     order = _ordered(plan)
     if order and client.nearly_spent(len(order) - 1):
         # Every row is sent and committed, but the check's calls no longer fit in the
         # budget: the next complete publish of the season checks.
-        print(f"ROW STORE {year} behind: the budget of {budget_s:g} s left no time for the check")
+        print(f"ROW STORE {year} behind: the budget of {budget_s:g} s left no time for the check; 0 rows owed")
         run.note("row-store-behind", subject(order[0], year))
         return
-    check_season(year, expected_hashes(plan, held, result), client)
+    if check_season(year, expected_hashes(plan, held, result), client):
+        return
+    check_sample(year, plan, hashes_held, result, client)

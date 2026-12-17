@@ -90,11 +90,34 @@ adds".
    The part that does not shrink with the change is the digests of the whole season, 1.3
    to 2.7 s of CPU at every publish (pickling every object's fields; the season's order
    0.2 s of it); building is under 1 ms a row. So the step still holds the interpreter
-   for about 3 to 4 s at a publish of a full season, inside its budget of 15 s. A new
-   release changes the version and builds every row again (about 20 s of CPU, two
-   publishes of the budget, each noting `row-store-behind`); so does the first publish
-   after the fill for the rows whose values a run holds in other types than its tables
-   (an int in a float column, JSON read back), which are built and not sent.
+   for about 3 to 4 s at a publish of a full season, inside its budget of 15 s.
+
+   **What a stopped publish owes** (decided Thu 2026-12-17, after the review of this
+   change, [the changed-rows review](2026-12-17-server-on-cloudflare-changed-rows-review.md)).
+   A new release changes the code version and builds every row again (about 20 s of CPU
+   for 2026). Three rules keep a publish the budget stops from leaving a real change
+   unsent with nothing to bring it: (a) a publish builds the rows whose inputs changed
+   first, with the deletes, and the rows built again only because the code changed
+   after them, so a real change never waits behind a rebuild; (b) what a publish planned
+   and did not bring to the record is kept per season in the ledger of what is owed
+   (interfaces, section 6.4), paid by the next publish of the season and by the daily
+   sweep, which pays every season the ledger holds with no budget, from its pipeline
+   tables; a past season, which publishes only at its reprocess, so ends caught up within
+   a day without anyone acting; (c) the ship does not run the fill after a release:
+   every release changes the code version, so the ship would run the fill at every ship,
+   pausing the scheduled jobs for the fill's length each time, while a rebuild of the
+   live seasons fits in their next few publishes and the sweep pays the rest the same
+   day. The note `row-store-behind` gives the rows owed in its log line and is expected
+   for a publish or two after a ship; the run figures `row_store_owed` and
+   `row_store_owed_age_s` carry the ledger's size and its oldest debt's age; a debt older
+   than 26 h (the sweep's day and 2 h of slack) is the failure `row-store-owed`. The check
+   after a publish also builds a sample of 50 rows the publish did not build and
+   compares them with the record, so a row a wrong digest skipped is `row-store-differs`.
+   The first publish after the fill builds again, and does not send, the rows whose
+   values a run holds in other types than its tables (an int in a float column, JSON
+   read back). A step that fails before its plan (a last-sent record that cannot be
+   read) writes no ledger entry; it is the failure `row-store-failed`, and for a past
+   season the fill repairs it.
 5. **The test address is open to reads in phase 1.** Publishing needs the token; reading
    does not, and every read that the cache does not hold reaches the one row store. The
    cache key holds only the parameters a route takes (FastAPI ignores the rest), so a
