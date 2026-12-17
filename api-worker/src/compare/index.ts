@@ -177,7 +177,8 @@ export function firstDifference(a: unknown, b: unknown, indexBase = 0): string |
 // The JSON text at a pointer (as firstDifference wrote it), undefined where nothing is.
 function textAt(root: Json, pointer: string): string | undefined {
   let node: Json | undefined = root;
-  const tokens = pointer === "" ? [] : pointer.slice(1).split("/");
+  // The root ("") has no tokens; "/a/b" has "a" and "b".
+  const tokens = pointer.split("/").slice(1);
   tokens.forEach((raw) => {
     const token = raw.replaceAll("~1", "/").replaceAll("~0", "~");
     if (node === undefined || node === null || typeof node !== "object") {
