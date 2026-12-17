@@ -1,0 +1,266 @@
+// The copy comparison, the API Worker's side of phase 2 (interfaces, sections 8.5 and 10).
+//
+// Each proxy in front of an API address sends a copy of a client's request here in the
+// background, carrying the copy token and the server's status and SHA-256 of its answer.
+// A request with a valid copy token is answered as any request (cache included); then, in
+// the background, its answer is compared with the server's:
+//
+//   * the same status and SHA-256: `equal`;
+//   * else the same request is fetched again from `SERVER_ORIGIN`. When that answer is not
+//     the one the proxy saw (its status or SHA-256 changed: a publish between the two), the
+//     copy is `server_changed`, not a difference; else the two answers are judged by
+//     equalUnderTies: `equal_under_ties`, or `differ` with one `copy-difference` line
+//     naming the first differing JSON pointer (at most COPY_LINES_PER_DAY a UTC day per
+//     isolate; every difference is counted on the summary line).
+//
+// One `copy-summary` line per address and isolate for each interval with copies, written
+// when a later copy finds the interval ended. A comparison that fails (the server's answer
+// could not be fetched again) is counted `copy_failed` and its error is raised again, so it
+// stays an error of the invocation's background work.
+//
+// A request carrying an invalid copy token (or any, while the Worker's own `COPY_TOKEN` is
+// unset or empty) is 401 and compared with nothing. A request with no copy token is
+// answered as it is. The token is compared in constant time, digest against digest, and
+// appears on no line.
+import { percentDecode } from "../params";
+import { familyOf } from "../routes";
+import { rowStore } from "../row_store";
+import { equalUnderTies } from "../compare";
+import type { Answer, Env } from "../types";
+
+export const COPY_LINES_PER_DAY = 1000;
+// The interval of the summary lines: the API latency lines' (lines.API_SUMMARY_S).
+export const COPY_SUMMARY_S = 300;
+// A line's path and each value on it are cut to this many bytes (interfaces 8.5).
+export const VALUE_BYTES = 200;
+const DAY_MS = 86_400_000;
+
+export const TOKEN_HEADER = "x-statbotics-copy-token";
+const ADDRESS_HEADER = "x-statbotics-address";
+const STATUS_HEADER = "x-statbotics-server-status";
+const SHA_HEADER = "x-statbotics-server-sha256";
+
+const NOT_AUTHENTICATED = JSON.stringify({ detail: "Not authenticated" });
+
+// The settings the copy reads (interfaces 1: `COPY_TOKEN`, a secret, and `SERVER_ORIGIN`,
+// the server's own run.app address), beside the row store for the publish number.
+export type CopyEnv = Pick<Env, "ROW_STORE"> & { COPY_TOKEN?: string; SERVER_ORIGIN?: string };
+
+// Where the lines go: the lines module's copy line and its flush.
+export type CopySink = {
+  line(message: string, attributes: Record<string, string | number | boolean>): void;
+  flush(ctx: ExecutionContext): void;
+};
+
+// The isolate's clock and the server, which the tests stand in for.
+export const clock = { now: (): number => Date.now() };
+export const server = { fetch: (url: string): Promise<Response> => fetch(url) };
+
+type Counts = {
+  copies: number;
+  equal: number;
+  equal_under_ties: number;
+  differ: number;
+  server_changed: number;
+  copy_failed: number;
+};
+
+// The isolate's state: the open interval's counts per address, and the day's lines.
+let interval: number | null = null;
+let counts = new Map<string, Counts>();
+let day = -1;
+let linesToday = 0;
+
+export function _resetForTests(): void {
+  interval = null;
+  counts = new Map();
+  day = -1;
+  linesToday = 0;
+}
+
+type Copy = { address: string; serverStatus: number; serverSha256: string };
+
+async function digest(text: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  return [...new Uint8Array(await digest(text))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function tokenValid(given: string, env: CopyEnv): Promise<boolean> {
+  const own = env.COPY_TOKEN;
+  if (own === undefined || own === "") return false;
+  const [a, b] = await Promise.all([digest(given), digest(own)]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+function header(request: Request, name: string): string {
+  const value = request.headers.get(name);
+  if (value === null || value === "") throw new Error(`a copy without the header ${name}`);
+  return value;
+}
+
+function copyOf(request: Request): Copy {
+  const status = header(request, STATUS_HEADER);
+  if (!/^[1-5][0-9][0-9]$/.test(status)) throw new Error(`a copy whose header ${STATUS_HEADER} is not a status`);
+  const sha = header(request, SHA_HEADER).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error(`a copy whose header ${SHA_HEADER} is not a SHA-256 in hex`);
+  return { address: header(request, ADDRESS_HEADER), serverStatus: Number(status), serverSha256: sha };
+}
+
+// An answer's content type as compared: an answer without the header is named so on both
+// sides alike, and so differs from any answer that has one.
+function contentTypeOf(r: Response): string {
+  const value = r.headers.get("content-type");
+  return value === null ? "no content-type" : value;
+}
+
+function cut(text: string, limit: number = VALUE_BYTES): string {
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.length <= limit) return text;
+  // Never inside a character: a partial last character is left out.
+  return new TextDecoder().decode(bytes.slice(0, limit)).replace(/\uFFFD+$/, "");
+}
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+// The summary lines of the interval that has ended, one per address, then a fresh one.
+function due(sink: CopySink, nowMs: number): void {
+  const idx = Math.floor(nowMs / (COPY_SUMMARY_S * 1000));
+  if (interval !== null && idx !== interval) {
+    const start = iso(interval * COPY_SUMMARY_S * 1000);
+    for (const [address, c] of counts) {
+      sink.line(
+        `Copy comparison: ${address}, ${c.copies} cop${c.copies === 1 ? "y" : "ies"} in ${COPY_SUMMARY_S / 60} min,` +
+          ` ${c.equal} equal, ${c.equal_under_ties} equal under ties, ${c.differ} differ,` +
+          ` ${c.server_changed} server changed, ${c.copy_failed} failed`,
+        { event: "copy-summary", address, interval_start: start, interval_s: COPY_SUMMARY_S, ...c },
+      );
+    }
+    counts = new Map();
+  }
+  interval = idx;
+}
+
+function countsOf(address: string): Counts {
+  let c = counts.get(address);
+  if (c === undefined) {
+    c = { copies: 0, equal: 0, equal_under_ties: 0, differ: 0, server_changed: 0, copy_failed: 0 };
+    counts.set(address, c);
+  }
+  return c;
+}
+
+/**
+ * The answer to a request, as `answer` makes it; for a copy, its comparison with the
+ * server's scheduled in the background. Throws for a copy that names no server status,
+ * SHA-256 or address, or while `SERVER_ORIGIN` is unset: a fault of the deploy, which the
+ * caller answers as any request that raises.
+ */
+export async function answerWithCopy(
+  request: Request,
+  env: CopyEnv,
+  ctx: ExecutionContext,
+  answer: () => Promise<Response>,
+  sink: CopySink,
+): Promise<Response> {
+  const given = request.headers.get(TOKEN_HEADER);
+  if (given === null) return answer();
+  if (!(await tokenValid(given, env))) {
+    return new Response(NOT_AUTHENTICATED, { status: 401, headers: { "content-type": "application/json" } });
+  }
+  const origin = env.SERVER_ORIGIN;
+  if (origin === undefined || origin === "") throw new Error("the setting SERVER_ORIGIN is not set");
+  const facts = copyOf(request);
+  const response = await answer();
+  const body = await response.text();
+  const worker: Answer = {
+    status: response.status,
+    contentType: contentTypeOf(response),
+    body,
+  };
+  ctx.waitUntil(compare(request.url, origin, facts, worker, env, ctx, sink));
+  return new Response(body, response);
+}
+
+async function compare(
+  requestUrl: string,
+  origin: string,
+  facts: Copy,
+  worker: Answer,
+  env: CopyEnv,
+  ctx: ExecutionContext,
+  sink: CopySink,
+): Promise<void> {
+  due(sink, clock.now());
+  const c = countsOf(facts.address);
+  c.copies += 1;
+  try {
+    if (worker.status === facts.serverStatus && (await sha256Hex(worker.body)) === facts.serverSha256) {
+      c.equal += 1;
+      return;
+    }
+    const url = new URL(requestUrl);
+    const again = await server.fetch(`${origin}${url.pathname}${url.search}`);
+    const serverAnswer: Answer = {
+      status: again.status,
+      contentType: contentTypeOf(again),
+      body: await again.text(),
+    };
+    if (serverAnswer.status !== facts.serverStatus || (await sha256Hex(serverAnswer.body)) !== facts.serverSha256) {
+      c.server_changed += 1;
+      return;
+    }
+    const verdict = equalUnderTies(url, serverAnswer, worker);
+    if (verdict.kind === "equal") c.equal += 1;
+    else if (verdict.kind === "ties") c.equal_under_ties += 1;
+    else {
+      c.differ += 1;
+      await differenceLine(url, facts, serverAnswer, worker, verdict, env, sink);
+    }
+  } catch (e) {
+    c.copy_failed += 1;
+    throw e;
+  } finally {
+    sink.flush(ctx);
+  }
+}
+
+async function differenceLine(
+  url: URL,
+  facts: Copy,
+  serverAnswer: Answer,
+  worker: Answer,
+  verdict: { pointer?: string; a?: string; b?: string },
+  env: CopyEnv,
+  sink: CopySink,
+): Promise<void> {
+  const today = Math.floor(clock.now() / DAY_MS);
+  if (today !== day) {
+    day = today;
+    linesToday = 0;
+  }
+  if (linesToday >= COPY_LINES_PER_DAY) return;
+  linesToday += 1;
+  const inForce = await rowStore(env as Env, "main").inForce();
+  const path = cut(`${url.pathname}${url.search}`);
+  const pointer = verdict.pointer === undefined ? "" : verdict.pointer;
+  const attrs: Record<string, string | number | boolean> = {
+    event: "copy-difference",
+    address: facts.address,
+    family: familyOf(percentDecode(url.pathname)),
+    path,
+    server_status: serverAnswer.status,
+    worker_status: worker.status,
+    pointer,
+    in_force: inForce,
+  };
+  // A side with nothing at the pointer has no value on the line.
+  if (verdict.a !== undefined) attrs.server_value = cut(verdict.a);
+  if (verdict.b !== undefined) attrs.worker_value = cut(verdict.b);
+  const at = pointer === "" ? "the whole answer" : pointer;
+  sink.line(`Copy differs: ${path} at ${at} (server ${attrs.server_value}, API Worker ${attrs.worker_value})`, attrs);
+}

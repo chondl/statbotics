@@ -1141,6 +1141,70 @@ class LogTests(Base):
         code, out = self.run_logs("idle-probes")
         self.assertEqual((code, out), (0, "idle-probes: no idle-probe lines in the last 3 days\n"))
 
+    def copy_summary(self, address, copies, equal, ties, differ, changed=0, failed=0):
+        """A copy-summary line (interfaces 8.5)."""
+        self.fake.add_log_line(f"Copy comparison: {address}", severity="info", event="copy-summary",
+                               address=address, copies=copies, equal=equal, equal_under_ties=ties,
+                               differ=differ, server_changed=changed, copy_failed=failed, part="api-worker")
+
+    def copy_difference(self, family, path, pointer, server_value, worker_value, timestamp="2026-12-15T19:41:07+00:00",
+                        server_status=200, worker_status=200):
+        """A copy-difference line (interfaces 8.5)."""
+        self.fake.add_log_line(f"Copy differs: {path} at {pointer}", severity="info", event="copy-difference",
+                               timestamp=timestamp, address="api-statbotics.popcornpenguins.com", family=family,
+                               path=path, pointer=pointer, server_value=server_value, worker_value=worker_value,
+                               server_status=server_status, worker_status=worker_status, in_force=41,
+                               part="api-worker")
+
+    def test_copy_differences_groups_lines_by_route_family_and_pointer(self):
+        self.copy_summary("api-statbotics.popcornpenguins.com", 900, 880, 10, 8, changed=2)
+        self.copy_summary("api-statbotics.popcornpenguins.com", 100, 98, 0, 2)
+        self.copy_summary("api-statbotics.iterativerefinement.com", 50, 50, 0, 0, failed=1)
+        # Three differences at the epa of some row of /v3/team_years, one at a team's name.
+        self.copy_difference("team_year", "/v3/team_years?year=2026", "/3/epa", "30.25", "30.5",
+                             timestamp="2026-12-15T19:00:00+00:00")
+        self.copy_difference("team_year", "/v3/team_years?year=2026&offset=100", "/17/epa", "1.0", "1",
+                             timestamp="2026-12-15T19:30:00+00:00")
+        self.copy_difference("team_year", "/v3/team_years?team=254", "/0/epa", "2", "2.5",
+                             timestamp="2026-12-15T19:10:00+00:00")
+        self.copy_difference("team", "/v3/team/254", "/name", '"The Cheesy Poofs"', '"Cheesy Poofs"')
+        self.copy_difference("team", "/v3/team/99999", "", '{"detail":"Team not found"}', None,
+                             server_status=404, worker_status=500)
+        code, out = self.run_logs("copy-differences", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "Copies compared, last 24 h (copy-summary lines):")
+        rows = {r[0]: r[1:] for r in (line.split() for line in lines[1:5]) if r and r[0].startswith("api-")}
+        # copies, equal, equal under ties, differ, server changed, failed
+        self.assertEqual(rows["api-statbotics.popcornpenguins.com"], ["1,000", "978", "10", "10", "2", "0"])
+        self.assertEqual(rows["api-statbotics.iterativerefinement.com"], ["50", "50", "0", "0", "0", "1"])
+        at = lines.index("Differences by route family and pointer, last 24 h (5 copy-difference lines):")
+        self.assertEqual(lines[at + 1:], [
+            "  3  team_year  /*/epa",
+            "     Tue 12-15 11:30 PT  /v3/team_years?year=2026&offset=100  /17/epa  server 1.0  API Worker 1",
+            "  1  team  (the whole answer)",
+            "     Tue 12-15 11:41 PT  /v3/team/99999  status 404 and 500  server {\"detail\":\"Team not found\"}"
+            "  API Worker -",
+            "  1  team  /name",
+            "     Tue 12-15 11:41 PT  /v3/team/254  /name  server \"The Cheesy Poofs\"  API Worker \"Cheesy Poofs\"",
+        ])
+        queries = [q["query"] for q in self.fake.stats_queries]
+        self.assertEqual(queries, [["event:copy-summary"], ["event:copy-difference"]])
+        self.assert_mirror_only(self.fake.stats_queries)
+
+    def test_copy_differences_with_no_lines_says_so(self):
+        code, out = self.run_logs("copy-differences", "--hours", "72")
+        self.assertEqual((code, out), (0, "copy-differences: no copy-summary lines in the last 72 h\n"
+                                          "copy-differences: no copy-difference lines in the last 72 h\n"))
+
+    def test_copy_differences_says_when_more_lines_were_written_than_read(self):
+        for i in range(ss.COPY_PAGES * ss.PAGE + 1):
+            self.copy_difference("team", f"/v3/team/{i}", "/name", '"a"', '"b"')
+        code, out = self.run_logs("copy-differences")
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"  {ss.COPY_PAGES * ss.PAGE:,}  team  /name", out)
+        self.assertIn(f"only the newest {ss.COPY_PAGES * ss.PAGE:,} copy-difference lines were read", out)
+
     def test_api_latency_reads_percentiles_from_the_summed_buckets_and_lists_slowest_stalls_and_gaps(self):
         # One stall of 14 s in the 19:00 interval: both of its lines carry it, counted once.
         self.summary("2026-12-15T19:00:00Z", "match", "none", {"b_0_1": 6, "b_0_25": 4}, 0.2,
