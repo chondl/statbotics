@@ -156,6 +156,12 @@ describe("the synthetic test's classes", () => {
       const a = obs(200, { team: 254 }, [JSON_TYPE, ["date", "Mon"], ["server", "Google Frontend"], ["vary", "Origin"]]);
       const allowed = obs(200, { team: 254 }, [JSON_TYPE, ["date", "Tue"], ["server", "cloudflare"], ["vary", "Origin"], ["x-statbotics-release", "a".repeat(40)]]);
       expect(classify(l, a, allowed).kind).toBe("equal");
+      // Cloudflare's per-request durations, different at every request (met at the
+      // preparatory ship of Thu 2026-12-17 on every answer read over HTTP/1.1).
+      const timed = (dur: number) =>
+        obs(200, { team: 254 }, [JSON_TYPE, ["date", "Mon"], ["server", "cloudflare"], ["vary", "Origin"],
+          ["server-timing", `cfEdge;dur=${dur},cfOrigin;dur=0,cfWorker;dur=${dur * 3}`]]);
+      expect(classify(l, timed(12), timed(57)).kind).toBe("equal");
       const notAllowed = obs(200, { team: 254 }, [JSON_TYPE, ["date", "Mon"], ["server", "Google Frontend"]]);
       expect(classify(l, a, notAllowed)).toMatchObject({ kind: "worker_defect" });
       expect(classify(l, a, notAllowed).detail).toContain("vary");

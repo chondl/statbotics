@@ -50,7 +50,15 @@ ORIGIN = "https://example.org"
 # The synthetic test's allowed headers (its document, "How results are classified"): each may
 # differ between two addresses for a reason that is no fault.
 ALLOWED = {"date", "server", "cf-ray", "alt-svc", "nel", "report-to", "cf-cache-status", "x-cloud-trace-context",
-           "x-statbotics-release", "x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms"}
+           "x-statbotics-release", "x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms",
+           "server-timing"}
+# The release's wait: the check runs seconds after the API Worker's upload, and a new version
+# of a Worker takes time to reach every location, the previous one answering meanwhile
+# (Cloudflare's "Version skew"; met by this check at the preparatory ship of Thu 2026-12-17).
+# An answer naming another release is asked again every RELEASE_POLL_S for at most
+# RELEASE_WAIT_S, the bound api-worker-check gives the same roll-out (DEPLOY.md §1).
+RELEASE_WAIT_S = 180
+RELEASE_POLL_S = 5
 # The set (interfaces 16.4): method, path and query, extra headers.
 SET = [("GET", "/v3/team/254", {}), ("GET", "/v3/matches?year=2026&limit=1000", {}), ("GET", "/v3/team/99999", {}),
        ("GET", "/v3/teams?limit=abc", {}), ("HEAD", "/v3/team/254", {}),
@@ -102,6 +110,24 @@ def differences(a, b):
     if a[2] != b[2]:
         found.append(f"body ({len(a[2])} bytes != {len(b[2])} bytes)")
     return found
+
+
+def ask_this_release(read, release, first, second, clock, sleep, say, shown, started):
+    """Both answers of a pair, asked until each that names a release (an API Worker's) names
+    `release`: (pair, None), or (pair, the other release) when one still names another
+    RELEASE_WAIT_S after `started`, the check's start (one roll-out for the whole set). An
+    answer naming no release (the server's) is taken as it comes."""
+    while True:
+        pair = (read(*first), read(*second))
+        other = next((r for r in (h.get("x-statbotics-release") for _, h, _ in pair)
+                      if r is not None and r != release), None)
+        if other is None:
+            return pair, None
+        if clock() - started + RELEASE_POLL_S > RELEASE_WAIT_S:
+            return pair, other
+        say(f"legacy-forward-check: {shown}: answered by release {other[:12]}, not {release[:12]}; "
+            f"asked again in {RELEASE_POLL_S} s")
+        sleep(RELEASE_POLL_S)
 
 
 def sentry_lines(environ):
@@ -161,6 +187,7 @@ def main(argv=None, *, transport=no_redirect_transport, run=subprocess.run, line
     ap.add_argument("--test", required=True, help="the test address, https://…")
     ap.add_argument("--project", required=True)
     ap.add_argument("--secret", required=True, help="the copy token's name in Google's secret store")
+    ap.add_argument("--release", required=True, help="the commit the ship deploys; only its answers are compared")
     a = ap.parse_args(argv)
     if a.served_by not in SERVED_BY:
         sys.exit(f"legacy-forward-check: --served-by must be one of {', '.join(SERVED_BY)}, not '{a.served_by}'")
@@ -188,13 +215,17 @@ def main(argv=None, *, transport=no_redirect_transport, run=subprocess.run, line
             if target is not None:
                 forwarded.update({"x-statbotics-forward-test": token, "x-statbotics-forward-target": target})
             found = []
+            shown = f"{method} {path} {'forwarded to ' + target if target else 'at the legacy address'} vs {other}"
             for _ in range(2):
-                via = read(legacy + path, method, forwarded)
-                direct = read(other + path, method, headers)
+                (via, direct), stale = ask_this_release(read, a.release, (legacy + path, method, forwarded),
+                                                        (other + path, method, headers), clock, sleep, say, shown,
+                                                        since)
+                if stale is not None:
+                    found = [f"still answered by release {stale[:12]} after {RELEASE_WAIT_S} s"]
+                    break
                 found = differences(via, direct)
                 if not found:
                     break
-            shown = f"{method} {path} {'forwarded to ' + target if target else 'at the legacy address'} vs {other}"
             if found:
                 failed = True
                 say(f"legacy-forward-check: {shown}: {via[0]} differs: {'; '.join(found)}")

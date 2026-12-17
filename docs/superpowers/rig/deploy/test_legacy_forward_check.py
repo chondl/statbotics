@@ -58,12 +58,39 @@ def answer_of(host, method, path, headers):
     return 200, {**common, "content-length": str(len(body)), **extra}, b"" if method == "HEAD" else body
 
 
+RELEASE = "a" * 40
+OLD_RELEASE = "b" * 40
+
+
+def worker_answer(answer, release, server_timing):
+    """An answer as the API Worker gives it, through Cloudflare: the release's header and
+    Cloudflare's per-request `server-timing` (seen at the preparatory ship of Thu 2026-12-17
+    on every answer read over HTTP/1.1, its durations different at each request)."""
+    status, h, body = answer
+    return status, {**h, "x-statbotics-release": release, "server-timing": server_timing}, body
+
+
 class Addresses:
     """The three addresses. `served_by` is the deployed legacy proxy's switch; `break_forward`
     makes the forwarded answers differ (a header the API Worker should not add)."""
 
-    def __init__(self, served_by, break_forward=False):
+    def __init__(self, served_by, break_forward=False, stale_direct=0):
         self.served_by, self.break_forward, self.seen = served_by, break_forward, []
+        # The first `stale_direct` answers of the test address asked directly come from the
+        # API Worker's previous version, still answering at that location after the upload
+        # (Cloudflare's version skew): the previous release's header and its headers
+        # (`access-control-allow-origin: *` on every answer, the cache's `age`), as the
+        # preparatory ship of Thu 2026-12-17 met them.
+        self.stale_direct = stale_direct
+        self.timings = 0
+
+    def worker(self, answer, stale=False):
+        self.timings += 1
+        timing = f"cfEdge;dur={self.timings},cfOrigin;dur=0,cfWorker;dur={self.timings * 7}"
+        if stale:
+            status, h, body = worker_answer(answer, OLD_RELEASE, timing)
+            return status, {**h, "access-control-allow-origin": "*", "age": "14207"}, body
+        return worker_answer(answer, RELEASE, timing)
 
     def __call__(self, url, method, timeout_s, headers):
         self.seen.append((method, url, dict(headers)))
@@ -82,8 +109,16 @@ class Addresses:
             status, h, body = answer_of(target, method, path, headers)
             if self.break_forward:
                 h = {**h, "x-extra": "1"}
+            if target in ("test-forwarded", "primary-forwarded"):
+                return self.worker((status, h, body))
             return status, h, body
-        return answer_of("test-direct" if host == "test" else host, method, path, headers)
+        if host == "test":
+            stale = self.stale_direct > 0
+            self.stale_direct -= 1 if stale else 0
+            return self.worker(answer_of("test-direct", method, path, headers), stale)
+        if host == "primary" and self.served_by == "statbotics-api-worker":
+            return self.worker(answer_of(host, method, path, headers))
+        return answer_of(host, method, path, headers)
 
 
 class Lines:
@@ -121,7 +156,7 @@ def run(served_by, addresses=None, gcloud=None, lines=None, environ=None):
     gcloud = gcloud or Gcloud()
     lines = lines or Lines(ONE_CLIENT)
     argv = ["--served-by", served_by, "--legacy", LEGACY, "--primary", PRIMARY, "--test", TEST,
-            "--project", "statbotics-staging", "--secret", "copy-token"]
+            "--project", "statbotics-staging", "--secret", "copy-token", "--release", RELEASE]
     with redirect_stdout(out):
         try:
             rc = check.main(argv, transport=addresses, run=gcloud, lines=lines, clock=clock, sleep=clock.sleep,
@@ -193,6 +228,34 @@ class LegacyForwardCheck(unittest.TestCase):
             # Each differing request was asked of both sides twice.
             asked = [u for m, u, _ in a.seen if m == "GET" and u == f"{LEGACY}/v3/team/254"]
             self.assertEqual(len(asked), 2)
+
+    def test_cloudflare_s_server_timing_header_differing_at_each_request_is_no_difference(self):
+        # Every API Worker answer above carries a server-timing different from the last.
+        for served in ("statbotics-proxy", "statbotics-api-worker"):
+            rc, out, a, _, _ = run(served)
+            self.assertEqual(rc, 0, out)
+            self.assertNotIn("server-timing", out)
+        self.assertIn("server-timing", check.ALLOWED)
+
+    def test_an_answer_of_the_previous_release_is_asked_again_until_this_release_answers(self):
+        # The preparatory ship of Thu 2026-12-17: the check ran seconds after the API Worker's
+        # upload, and the test address asked directly was answered by the previous version
+        # (its `access-control-allow-origin: *` and the cache's `age`) while the forwarded
+        # request met the new one. Only this release's answers are compared.
+        rc, out, a, _, clock = run("statbotics-proxy", addresses=Addresses("statbotics-proxy", stale_direct=3))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.splitlines()[-1], "legacy-forward-check: ok")
+        self.assertIn(f"answered by release {'b' * 12}, not {'a' * 12}", out)
+        self.assertNotIn("access-control-allow-origin", out)
+        self.assertEqual(clock.waits[:3], [check.RELEASE_POLL_S] * 3)
+
+    def test_the_previous_release_answering_past_the_bound_fails_naming_it(self):
+        rc, out, a, _, clock = run("statbotics-proxy", addresses=Addresses("statbotics-proxy", stale_direct=10_000))
+        self.assertEqual(rc, 1)
+        self.assertIn(f"still answered by release {'b' * 12} after {check.RELEASE_WAIT_S} s", out)
+        self.assertEqual(out.splitlines()[-1], "legacy-forward-check: failed")
+        release_waits = [w for w in clock.waits if w == check.RELEASE_POLL_S]
+        self.assertLessEqual(sum(release_waits), check.RELEASE_WAIT_S)
 
     def test_the_forward_not_reaching_the_named_address_fails(self):
         # A legacy proxy without the test forward answers from the server: not the test address's answer.
