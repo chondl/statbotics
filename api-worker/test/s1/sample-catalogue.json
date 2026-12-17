@@ -1,0 +1,91 @@
+{
+  "seasons": {"first": 2002, "shortened": 2020, "absent": 2021, "previous": 2026, "current": 2027, "next": 2028},
+  "teams": {
+    "famous": [254, 1678],
+    "highest": 12476,
+    "no_events": 136,
+    "offseason_only": 66140,
+    "lettered": [66140, 60410],
+    "israeli": 1574,
+    "norcal": 254,
+    "socal": 599
+  },
+  "events": {
+    "regional": "2026arli",
+    "district": "2026caclv",
+    "district_cmp": "2026cancmp",
+    "champs_div": "2026cur",
+    "einstein": "2026cmptx",
+    "offseason": "2026catstd",
+    "israeli": "2026isios",
+    "no_matches": "2027casac",
+    "no_playoffs": "2026catstd",
+    "busiest": "2026cur"
+  },
+  "team_events": [
+    [254, "2026caclv"],
+    [254, "2026cancmp"],
+    [16, "2026arli"],
+    [599, "2026casgv"],
+    [1574, "2026isios"],
+    [114, "2026catstd"],
+    [115, "2027casac"],
+    [254, "2026cur"],
+    [254, "2026cmptx"]
+  ],
+  "matches": {
+    "qm": "2026caclv_qm1",
+    "ef": "2015cmp_ef1m1",
+    "qf": "2019casj_qf1m1",
+    "sf": "2026cancmp_sf1m1",
+    "f": "2026cancmp_f1m1",
+    "replayed": "2026casj_qm12",
+    "unplayed": "2027casac_qm1"
+  },
+  "filters": {
+    "country": ["USA", "Bosnia-Herzegovina"],
+    "state": ["CA", "WY"],
+    "district": ["fim", "fsc"],
+    "spaced": "Chinese Taipei"
+  },
+  "districts": ["ca", "chs", "fim", "fin", "fit", "fma", "fnc", "fsc", "isr", "ne", "ont", "pch", "pnw"],
+  "anchor": {
+    "team": "254",
+    "year": "2026",
+    "event": "2026caclv",
+    "country": "USA",
+    "state": "CA",
+    "district": "ca",
+    "type": "district",
+    "week": "4",
+    "elim": "false",
+    "active": "true"
+  },
+  "apart": {
+    "team": "2056",
+    "year": "2019",
+    "event": "2019oncmp",
+    "country": "Canada",
+    "state": "ON",
+    "district": "ont",
+    "type": "district_cmp",
+    "week": "7",
+    "elim": "true",
+    "active": "false"
+  },
+  "walk_scopes": {
+    "team_years": {"query": "year=2026&state=TX", "rows": 310},
+    "events": {"query": "year=2026", "rows": 290},
+    "team_events": {"query": "year=2026&state=MI", "rows": 380},
+    "matches": {"query": "year=2026&week=1&elim=true", "rows": 260},
+    "teams": {"query": "state=TX", "rows": 330},
+    "year": {"query": "", "rows": 25}
+  },
+  "district_scopes": {
+    "team_events": {"query": "district=norcal", "rows": 330},
+    "matches": {"query": "district=pch&year=2026", "rows": 350}
+  },
+  "team_scope": {"team": 254, "rows": {"team_years": 28, "team_events": 120, "matches": 1450}},
+  "bulk": {"matches": 17400, "team_years": 3800},
+  "table_rows": {"team_years": 68000, "events": 3100, "team_events": 152000, "matches": 260000, "teams": 12000, "year": 25}
+}
