@@ -14,8 +14,10 @@ export const KEPT_STATUSES: ReadonlySet<number> = new Set([200, 400, 404, 422]);
 // Headers of one answer only: the row store's timing of the read that made it.
 const OWN_HEADERS = ["x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms"];
 const STATUS_HEADER = "x-statbotics-cached-status";
-// Headers a cache may add to what it gives back, which no answer of the server's carries.
-const CACHE_HEADERS = ["age", "last-modified", "accept-ranges", "etag", "expires"];
+// Headers a cache may add to what it gives back, which no answer of the server's carries,
+// and the moment the answer was stored (the answer's own `date` is the moment it is given).
+// `cf-cache-status` is left as Cloudflare sets it (interfaces 16.3).
+const CACHE_HEADERS = ["age", "last-modified", "accept-ranges", "etag", "expires", "date"];
 
 // The isolate's clock, which the tests move.
 export const clock = { now: (): number => Date.now() };
