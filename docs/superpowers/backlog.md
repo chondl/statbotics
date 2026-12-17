@@ -56,6 +56,26 @@ the original Statbotics.
 
 Open: where that list lives (the home page, its own page, or a menu).
 
+### More rows in long tables
+
+Recorded Wed 2026-12-16.
+
+A long table, the Teams page's above all, can be read without paging through it 50 or
+100 rows at a time. Today a paged table offers 10, 25, 50 or 100 rows a page; the Teams
+page opens at 50.
+
+One of two forms:
+
+- a choice of 250 rows a page, added to the present choices;
+- infinite scroll: more rows appear as the reader reaches the end of the table.
+
+The Teams page's default view opens from a file that holds only the season's top 100
+teams. Rows past 100 need the season's whole file, so either form reads that file once
+the reader goes past row 100.
+
+Open: which form; which tables get it besides the Teams page's; and whether the page
+still opens from the top-100 file.
+
 ## Needs research first
 
 ### Match videos cut from the live stream
