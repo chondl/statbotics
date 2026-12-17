@@ -20,10 +20,14 @@
 //
 // A request carrying an invalid copy token (or any, while the Worker's own `COPY_TOKEN` is
 // unset or empty) is 401 and compared with nothing. A request with no copy token is
-// answered as it is. The token is compared in constant time, digest against digest, and
+// answered as it is. A request with a valid token and no `x-statbotics-server-*` header is
+// a forwarded request (interfaces 16.4), and a copy of a passed-through or pipeline path is
+// not compared (16.5): both are answered as any request. A copy of the synthetic test's
+// request is compared and counted and writes no `copy-difference` line (16.5). The token is compared in constant time, digest against digest, and
 // appears on no line.
 import { percentDecode } from "../params";
-import { familyOf } from "../routes";
+import { SYNTHETIC_AGENT_PREFIX } from "../request_class";
+import { familyOf, uncompared } from "../routes";
 import { rowStore } from "../row_store";
 import { equalUnderTies, orderUndefined, parseJson, rowKey } from "../compare";
 import { isListRoute, sortValuesOf } from "../sort_values";
@@ -46,6 +50,9 @@ export const TOKEN_HEADER = "x-statbotics-copy-token";
 const ADDRESS_HEADER = "x-statbotics-address";
 const STATUS_HEADER = "x-statbotics-server-status";
 const SHA_HEADER = "x-statbotics-server-sha256";
+// Every header of the server's answer a copy carries starts so; a forwarded request has none.
+const SERVER_HEADER_PREFIX = "x-statbotics-server-";
+const CLIENT_UA_HEADER = "x-statbotics-client-ua";
 
 const NOT_AUTHENTICATED = JSON.stringify({ detail: "Not authenticated" });
 
@@ -98,7 +105,9 @@ export function _resetForTests(): void {
   refetchesInInterval = 0;
 }
 
-type Copy = { address: string; serverStatus: number; serverSha256: string };
+// `synthetic`: a copy of the synthetic test's request, compared and counted but written on
+// no `copy-difference` line, since the synthetic test classifies its own (interfaces 16.5).
+type Copy = { address: string; serverStatus: number; serverSha256: string; synthetic: boolean };
 
 async function digest(text: string): Promise<ArrayBuffer> {
   return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -127,7 +136,13 @@ function copyOf(request: Request): Copy {
   // Written by the proxies as 64 lowercase hex characters (interfaces 10).
   const sha = header(request, SHA_HEADER);
   if (!/^[0-9a-f]{64}$/.test(sha)) throw new Error(`a copy whose header ${SHA_HEADER} is not a SHA-256 in lowercase hex`);
-  return { address: header(request, ADDRESS_HEADER), serverStatus: Number(status), serverSha256: sha };
+  const agent = request.headers.get(CLIENT_UA_HEADER);
+  return {
+    address: header(request, ADDRESS_HEADER),
+    serverStatus: Number(status),
+    serverSha256: sha,
+    synthetic: agent !== null && agent.startsWith(SYNTHETIC_AGENT_PREFIX),
+  };
 }
 
 // An answer's content type as compared: an answer without the header is named so on both
@@ -210,6 +225,12 @@ export async function answerWithCopy(
   if (!(await tokenValid(given, env))) {
     return new Response(NOT_AUTHENTICATED, { status: 401, headers: { "content-type": "application/json" } });
   }
+  // A forwarded request (interfaces 16.4): the legacy proxy's client's own request, sent
+  // with the token and no server's answer to compare with. Answered, never compared.
+  if (![...request.headers.keys()].some((name) => name.startsWith(SERVER_HEADER_PREFIX))) return answer();
+  // A passed-through path's body moves with every run, and a pipeline path is never asked
+  // of the server from here (interfaces 16.5; the plan's decision 24).
+  if (uncompared(percentDecode(new URL(request.url).pathname))) return answer();
   const origin = env.SERVER_ORIGIN;
   if (origin === undefined || origin === "") throw new Error("the setting SERVER_ORIGIN is not set");
   const facts = copyOf(request);
@@ -278,7 +299,7 @@ async function compare(
     else if (verdict.kind === "ties") c.equal_under_ties += 1;
     else {
       c.differ += 1;
-      await differenceLine(url, facts, serverAnswer, worker, verdict, env, sink);
+      if (!facts.synthetic) await differenceLine(url, facts, serverAnswer, worker, verdict, env, sink);
     }
   } catch (e) {
     c.copy_failed += 1;

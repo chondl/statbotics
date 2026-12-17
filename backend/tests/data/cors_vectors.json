@@ -1,0 +1,550 @@
+[
+ {
+  "method": "GET",
+  "path": "/",
+  "headers": {},
+  "status": 200,
+  "response_headers": [
+   [
+    "content-length",
+    "17"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ]
+  ],
+  "body": "{\"Hello\":\"World\"}"
+ },
+ {
+  "method": "GET",
+  "path": "/",
+  "headers": {
+   "origin": "https://example.org"
+  },
+  "status": 200,
+  "response_headers": [
+   [
+    "content-length",
+    "17"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "access-control-allow-origin",
+    "*"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ]
+  ],
+  "body": "{\"Hello\":\"World\"}"
+ },
+ {
+  "method": "GET",
+  "path": "/",
+  "headers": {
+   "origin": "https://example.org",
+   "cookie": "a=1"
+  },
+  "status": 200,
+  "response_headers": [
+   [
+    "content-length",
+    "17"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "access-control-allow-origin",
+    "https://example.org"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ],
+   [
+    "vary",
+    "Origin"
+   ]
+  ],
+  "body": "{\"Hello\":\"World\"}"
+ },
+ {
+  "method": "GET",
+  "path": "/v3/",
+  "headers": {
+   "origin": "null"
+  },
+  "status": 200,
+  "response_headers": [
+   [
+    "content-length",
+    "25"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "access-control-allow-origin",
+    "*"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ]
+  ],
+  "body": "{\"name\":\"Year V3 Router\"}"
+ },
+ {
+  "method": "GET",
+  "path": "/nothing",
+  "headers": {},
+  "status": 404,
+  "response_headers": [
+   [
+    "content-length",
+    "22"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ]
+  ],
+  "body": "{\"detail\":\"Not Found\"}"
+ },
+ {
+  "method": "GET",
+  "path": "/nothing",
+  "headers": {
+   "origin": "https://example.org"
+  },
+  "status": 404,
+  "response_headers": [
+   [
+    "content-length",
+    "22"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "access-control-allow-origin",
+    "*"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ]
+  ],
+  "body": "{\"detail\":\"Not Found\"}"
+ },
+ {
+  "method": "POST",
+  "path": "/",
+  "headers": {
+   "origin": "https://example.org"
+  },
+  "status": 405,
+  "response_headers": [
+   [
+    "allow",
+    "GET"
+   ],
+   [
+    "content-length",
+    "31"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "access-control-allow-origin",
+    "*"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ]
+  ],
+  "body": "{\"detail\":\"Method Not Allowed\"}"
+ },
+ {
+  "method": "HEAD",
+  "path": "/v3/",
+  "headers": {},
+  "status": 405,
+  "response_headers": [
+   [
+    "allow",
+    "GET"
+   ],
+   [
+    "content-length",
+    "31"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "method": "HEAD",
+  "path": "/v3/",
+  "headers": {
+   "origin": "https://example.org"
+  },
+  "status": 405,
+  "response_headers": [
+   [
+    "allow",
+    "GET"
+   ],
+   [
+    "content-length",
+    "31"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "access-control-allow-origin",
+    "*"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/v3/years",
+  "headers": {
+   "origin": "https://example.org"
+  },
+  "status": 405,
+  "response_headers": [
+   [
+    "allow",
+    "GET"
+   ],
+   [
+    "content-length",
+    "31"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ],
+   [
+    "access-control-allow-origin",
+    "*"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ]
+  ],
+  "body": "{\"detail\":\"Method Not Allowed\"}"
+ },
+ {
+  "method": "GET",
+  "path": "/v3/years/?limit=1",
+  "headers": {},
+  "status": 307,
+  "response_headers": [
+   [
+    "content-length",
+    "0"
+   ],
+   [
+    "location",
+    "http://testserver/v3/years?limit=1"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "method": "GET",
+  "path": "/v3/years/?limit=1",
+  "headers": {
+   "origin": "https://example.org"
+  },
+  "status": 307,
+  "response_headers": [
+   [
+    "content-length",
+    "0"
+   ],
+   [
+    "location",
+    "http://testserver/v3/years?limit=1"
+   ],
+   [
+    "access-control-allow-origin",
+    "*"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ]
+  ],
+  "body": ""
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/v3/years",
+  "headers": {
+   "origin": "https://example.org",
+   "access-control-request-method": "GET"
+  },
+  "status": 200,
+  "response_headers": [
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "access-control-allow-methods",
+    "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+   ],
+   [
+    "access-control-max-age",
+    "600"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ],
+   [
+    "access-control-allow-origin",
+    "https://example.org"
+   ],
+   [
+    "content-length",
+    "2"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "OK"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/v3/years",
+  "headers": {
+   "origin": "https://example.org",
+   "access-control-request-method": "GET",
+   "access-control-request-headers": "x-custom, content-type"
+  },
+  "status": 200,
+  "response_headers": [
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "access-control-allow-methods",
+    "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+   ],
+   [
+    "access-control-max-age",
+    "600"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ],
+   [
+    "access-control-allow-origin",
+    "https://example.org"
+   ],
+   [
+    "access-control-allow-headers",
+    "x-custom, content-type"
+   ],
+   [
+    "content-length",
+    "2"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "OK"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/nothing",
+  "headers": {
+   "origin": "https://example.org",
+   "access-control-request-method": "GET"
+  },
+  "status": 200,
+  "response_headers": [
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "access-control-allow-methods",
+    "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+   ],
+   [
+    "access-control-max-age",
+    "600"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ],
+   [
+    "access-control-allow-origin",
+    "https://example.org"
+   ],
+   [
+    "content-length",
+    "2"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "OK"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/v3/years",
+  "headers": {
+   "origin": "https://example.org",
+   "access-control-request-method": "PROPFIND"
+  },
+  "status": 400,
+  "response_headers": [
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "access-control-allow-methods",
+    "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+   ],
+   [
+    "access-control-max-age",
+    "600"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ],
+   [
+    "access-control-allow-origin",
+    "https://example.org"
+   ],
+   [
+    "content-length",
+    "22"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "Disallowed CORS method"
+ },
+ {
+  "method": "OPTIONS",
+  "path": "/v3/years",
+  "headers": {
+   "origin": "https://example.org",
+   "access-control-request-method": "get"
+  },
+  "status": 400,
+  "response_headers": [
+   [
+    "vary",
+    "Origin"
+   ],
+   [
+    "access-control-allow-methods",
+    "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+   ],
+   [
+    "access-control-max-age",
+    "600"
+   ],
+   [
+    "access-control-allow-credentials",
+    "true"
+   ],
+   [
+    "access-control-allow-origin",
+    "https://example.org"
+   ],
+   [
+    "content-length",
+    "22"
+   ],
+   [
+    "content-type",
+    "text/plain; charset=utf-8"
+   ]
+  ],
+  "body": "Disallowed CORS method"
+ },
+ {
+  "method": "GET",
+  "path": "/v3/team/254",
+  "headers": {},
+  "server_error": true,
+  "status": 500,
+  "response_headers": [
+   [
+    "content-length",
+    "34"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ]
+  ],
+  "body": "{\"detail\":\"Internal Server Error\"}"
+ },
+ {
+  "method": "GET",
+  "path": "/v3/team/254",
+  "headers": {
+   "origin": "https://example.org"
+  },
+  "server_error": true,
+  "status": 500,
+  "response_headers": [
+   [
+    "content-length",
+    "34"
+   ],
+   [
+    "content-type",
+    "application/json"
+   ]
+  ],
+  "body": "{\"detail\":\"Internal Server Error\"}"
+ }
+]

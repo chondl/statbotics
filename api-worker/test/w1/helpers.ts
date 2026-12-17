@@ -12,7 +12,10 @@ import { SCHEMA, TABLE_NAMES, storedColumns } from "../../src/schema";
 import type { Env, StoreName, UpsertRow } from "../../src/types";
 
 export const TOKEN = "contract-token";
-export const ORIGIN = "https://api-test.statbotics.invalid";
+// The test address, where the publish protocol is answered (interfaces 16.3).
+export const ORIGIN = `https://${env.TEST_ADDRESS}`;
+// The primary API address, where it is not.
+export const API_ORIGIN = "https://api-statbotics.popcornpenguins.com";
 
 export type CallOptions = {
   auth?: "token" | "wrong" | "none";
@@ -20,6 +23,8 @@ export type CallOptions = {
   raw?: string;
   headers?: Record<string, string>;
   env?: Partial<Env>;
+  // The origin asked (the test address unless given).
+  origin?: string;
 };
 
 export async function call(method: string, path: string, options: CallOptions = {}): Promise<Response> {
@@ -35,7 +40,7 @@ async function send(method: string, path: string, options: CallOptions): Promise
   let body: string | undefined = options.raw;
   if (options.body !== undefined) body = JSON.stringify(options.body);
   if (body !== undefined) headers["content-type"] = "application/json";
-  const request = new Request(`${ORIGIN}${path}`, { method, headers, body });
+  const request = new Request(`${options.origin ?? ORIGIN}${path}`, { method, headers, body });
   const ctx = createExecutionContext();
   const response = await worker.fetch(request, { ...env, ...options.env } as Env, ctx);
   const text = await response.text();
