@@ -147,7 +147,7 @@ describe("the API latency lines", () => {
     expect(teamYear.isolate).toBe(match.isolate);
     expect(summaries.every((l) => l.level === "info")).toBe(true);
     expect(summaries.find((l) => l.attributes.family === "match")!.body).toBe(
-      "API latency: match, 3 requests in 5 min, median 0.17 s, 90% 2.4 s, max 2.5 s (API Worker)",
+      "API latency: match (ordinary, test), 3 requests in 5 min, median 0.17 s, 90% 2.4 s, max 2.5 s (API Worker)",
     );
 
     // The request of the new interval leaves with that interval's end, even with no
