@@ -10,7 +10,7 @@ import requests
 
 import src.constants as constants
 import src.tba.main as tba_main
-from src import failures
+from src import failures, settings
 from src.constants import DISABLE_GCS
 from src.failures import sentry
 from src.data import trailing
@@ -722,6 +722,17 @@ def _secs(start: float) -> int:
     return int(round(time.monotonic() - start))
 
 
+def pipeline_headers(trigger: str) -> Dict[str, str]:
+    """The headers of the server's own calls through BACKEND_URL: what started the run
+    (``X-Statbotics-Trigger``, read by ``failures.RunTrigger``) and the pipeline's user
+    agent, ``statbotics-pipeline/<release, 12>`` (interfaces 16.8), so a request for a
+    pipeline path with any other user agent is an outside caller."""
+    return {
+        "X-Statbotics-Trigger": trigger,
+        "User-Agent": f"statbotics-pipeline/{settings.required('RELEASE_COMMIT')[:12]}",
+    }
+
+
 def _schedule_reset_curr_year() -> None:
     """Chain a full current-year re-render plus refresh_teams as its OWN
     request (GET /v3/data/reset_curr_year), from a daemon thread started
@@ -736,7 +747,7 @@ def _schedule_reset_curr_year() -> None:
             requests.get(
                 f"{constants.backend_url()}/v3/data/reset_curr_year",
                 timeout=(5, 5),
-                headers={"X-Statbotics-Trigger": "chain"},
+                headers=pipeline_headers("chain"),
             )
         except requests.exceptions.ReadTimeout:
             pass
