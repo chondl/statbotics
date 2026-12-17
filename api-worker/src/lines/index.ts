@@ -1,7 +1,6 @@
 // The API Worker's log lines and errors to Sentry (interfaces, section 8): the API latency
-// lines in the server's shapes (backend/src/failures/api_lines.py), the publish probe's
-// and the idle probe's lines, one Sentry error per route family and cause a day, and the
-// test report. Everything goes to the server's Sentry project through @sentry/cloudflare,
+// lines in the server's shapes (backend/src/failures/api_lines.py), one Sentry error per
+// route family and cause a day, and the test report. Everything goes to the server's Sentry project through @sentry/cloudflare,
 // attribute `part: "api-worker"`.
 //
 // On the request path a call only counts into this isolate's figures or hands a line to
@@ -15,7 +14,7 @@
 // the server project's DSN, and `make api-worker-sentry-test` reads a line back.
 import * as Sentry from "@sentry/cloudflare";
 import { env } from "cloudflare:workers";
-import type { StoreTiming } from "../types";
+import type { Address, Size, StoreTiming } from "../types";
 
 export type RequestFacts = {
   path: string;
@@ -29,31 +28,16 @@ export type RequestFacts = {
   // What the limits' queue added to the request, in milliseconds; null when the request
   // did not wait on it (logging without acting, or a path the limits do not cover).
   queueMs: number | null;
+  // Phase 3 (interfaces 16.3, 16.7), fixed at step 0 and set by index.ts from
+  // requestClass: the address the client asked, the request's size, and whether it is
+  // the synthetic test's. L1 writes the lines per these; R1 fills them.
+  address: Address;
+  size: Size;
+  synthetic: boolean;
 };
 
 // The two observers of phase 2 whose failure leaves the answer unchanged (index.ts).
 export type Observer = "copy" | "limits";
-
-export type PublishProbeFacts = {
-  store: string;
-  publish: number;
-  table: string;
-  batchRows: number;
-  writeMs: number;
-  lookupMs: number | null;
-  pageMs: number | null;
-  lookupStoreMs: number | null;
-  pageStoreMs: number | null;
-  probeFailed: "lookup" | "page" | "both" | null;
-  colo: string;
-};
-
-export type IdleProbeFacts = {
-  hourUtc: number;
-  readMs: number;
-  timing: StoreTiming;
-  colo: string;
-};
 
 // The server's interval, slow threshold, path cut and histogram (api_lines.py: API_SUMMARY_S,
 // API_SLOW_S, PATH_BYTES, BOUNDS, BUCKETS), so the readers sum both parts' buckets alike.
@@ -372,52 +356,6 @@ export function request(e: RequestFacts): void {
       const store = e.storeMs === null ? "" : `, the row store ${Math.round(e.storeMs)} ms`;
       log(`Slow API answer: ${attrs.path} took ${secs(seconds)} (API Worker, ${e.status}${store})`, attrs);
     }
-  });
-}
-
-/** One line per batch of a publish (interfaces 7.6, 8.2). */
-export function publishProbe(e: PublishProbeFacts): void {
-  safely("publish-probe", () => {
-    const attrs: Record<string, string | number | boolean> = {
-      event: "publish-probe",
-      store: e.store,
-      publish: e.publish,
-      table: e.table,
-      batch_rows: e.batchRows,
-      write_ms: e.writeMs,
-      colo: e.colo,
-    };
-    if (e.lookupMs !== null) attrs.lookup_ms = e.lookupMs;
-    if (e.pageMs !== null) attrs.page_ms = e.pageMs;
-    if (e.lookupStoreMs !== null) attrs.lookup_store_ms = e.lookupStoreMs;
-    if (e.pageStoreMs !== null) attrs.page_store_ms = e.pageStoreMs;
-    if (e.probeFailed !== null) attrs.probe_failed = e.probeFailed;
-    const lookup = e.lookupMs === null ? "lookup failed" : `lookup ${Math.round(e.lookupMs)} ms`;
-    const page = e.pageMs === null ? "page failed" : `page ${Math.round(e.pageMs)} ms`;
-    log(
-      `Publish probe: ${e.store} publish ${e.publish}, ${e.table} ${e.batchRows} rows written in ` +
-        `${Math.round(e.writeMs)} ms; ${lookup}, ${page}`,
-      attrs,
-    );
-  });
-}
-
-/** One line per hourly idle probe (interfaces 7.7, 8.3). */
-export function idleProbe(e: IdleProbeFacts): void {
-  safely("idle-probe", () => {
-    const attrs: Record<string, string | number | boolean> = {
-      event: "idle-probe",
-      hour_utc: e.hourUtc,
-      read_ms: e.readMs,
-      colo: e.colo,
-      ...timingAttrs(e.timing),
-    };
-    const hour = String(e.hourUtc).padStart(2, "0");
-    const gap =
-      e.timing.idle_ms === null
-        ? "the row store's first request since it started"
-        : `after ${span(e.timing.idle_ms / 1000)} idle`;
-    log(`Idle probe at ${hour} UTC: read in ${Math.round(e.readMs)} ms (query ${Math.round(e.timing.query_ms)} ms), ${gap}`, attrs);
   });
 }
 

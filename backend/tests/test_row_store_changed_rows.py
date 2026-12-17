@@ -36,6 +36,9 @@ from tests.fake_gcs import FakeBucket
 from tests.fake_row_store import FakeRowStore
 from tests.test_row_store_replay import SEASON, season  # noqa: F401  (the fixture)
 
+# The pipeline's real row store step, not conftest's recorder.
+pytestmark = pytest.mark.row_store_step
+
 TOKEN = "s3cret-row-store-token"
 CHANGED = "http://changed.test"
 WHOLE = "http://whole.test"
@@ -94,7 +97,6 @@ def clock(monkeypatch):
 def stores(monkeypatch, clock):
     """Two row stores: the publish step's (``CHANGED``) and the whole-season build's
     (``WHOLE``), each its own fake behind its own recording transport."""
-    monkeypatch.setenv("ROW_STORE_SEND", "1")
     monkeypatch.setenv("ROW_STORE_URL", CHANGED)
     monkeypatch.setenv("ROW_STORE_TOKEN", TOKEN)
     monkeypatch.setenv("ROW_STORE_PAUSE_S", "0")

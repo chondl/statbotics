@@ -131,7 +131,7 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 
 | Unit | State | Date | PR | Evidence |
 |---|---|---|---|---|
-| Step 0 (coordinator) | not started | | | |
+| Step 0 (coordinator) | built | Thu 2026-12-17 | | on `soc/phase3-plan`: the probes and `ROW_STORE_SEND` removed; `BACKEND_URL` set by the roll from the service; `TEST_ADDRESS` passed to the API Worker; `Address`, `Size`, `RequestFacts`' three fields and `request_class.ts` with `test/step0/request_class.test.ts`; the skeletons; the backend suite's row store fake and recorder (interfaces, "Settled at phase 3's step 0"). Suites through the Makefile: `make test-backend` `1665 passed` in 151 s; `make test-deploy` `Ran 419 tests … OK` (+5, +3) in 76 s; `make test-frontend` node tests (both guards), `tsc` and lint clean, 56 s; `make test-api-worker` `185 passed (185)` in 23 files and `test-http/` in 76 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py` `Ran 5 tests … OK`. Pins: Python kept 28, baseline 14, unfixed 0; TypeScript kept 41 (the publish probe's `probeRead` gone), baseline 5, unfixed 3; `"round"` 2. The machine was loaded by other work (a first API Worker run took 216 s) |
 | R1 The API Worker at the API addresses | not started | | | |
 | L1 The lines and their readers | not started | | | |
 | O1 The documentation pages | not started | | | |

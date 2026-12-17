@@ -1114,9 +1114,9 @@ As interfaces 16.10. Its output is one commit on the phase 3 build branch, cut f
 - [ ] Remove `ROW_STORE_SEND` (interfaces 1 said phase 3's first ship removes it):
       `settings.py`, `test_settings.py`, the roll's `ROLL_ENV`, `ship.env`, the switch's one
       call in `send.py`, and every test that sets it. B and D pass.
-- [ ] `BACKEND_URL` joins `SET_BY_ROLL`; the `Makefile` reads `SERVER_URL` once per ship (the
-      service's `status.url`, as `DEPLOY_API_WORKER_CMD` reads it) and the roll sets
-      `BACKEND_URL=$(SERVER_URL)`; `test_settings.py` and `test_ship_target.py` cases ("the
+- [ ] `BACKEND_URL` joins `SET_BY_ROLL`; the roll reads the service's `status.url` into
+      `server_url` (`SERVER_URL_READ`, as `DEPLOY_API_WORKER_CMD` reads its `origin`) and sets
+      `BACKEND_URL=$server_url`; `test_settings.py` and `test_ship_target.py` cases ("the
       roll sets `BACKEND_URL` to the server's own address"; "`--list roll` names
       `BACKEND_URL`").
 - [ ] `TEST_ADDRESS` passed to the API Worker as `--var TEST_ADDRESS:…`; `types.ts`'s `Env`

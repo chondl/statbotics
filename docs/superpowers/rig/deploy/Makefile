@@ -190,11 +190,17 @@ EXPORT_CMD = cd $(FRONTEND_DIR) && yarn install --frozen-lockfile --non-interact
 # (SET_BY_ROLL, then ROLL_TUNABLES: the API latency lines' settings, the run
 # lines' progress ceiling and the row store's batch and pause, from ship.env) and keeps
 # every other setting the service holds.
-ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),ROW_STORE_SEND=$(ROW_STORE_SEND),API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
+ROLL_ENV = RELEASE_COMMIT=$(RELEASE),SENTRY_DSN=$(SENTRY_DSN_SERVER),R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET),ROW_STORE_URL=$(ROW_STORE_URL),BACKEND_URL=$$server_url,API_SLOW_S=$(API_SLOW_S),API_SUMMARY_S=$(API_SUMMARY_S),API_STALL_S=$(API_STALL_S),API_LINES_PER_DAY=$(API_LINES_PER_DAY),API_STALLS_PER_DAY=$(API_STALLS_PER_DAY),RUN_PROGRESS_LINES_PER_DAY=$(RUN_PROGRESS_LINES_PER_DAY),ROW_STORE_BATCH_ROWS=$(ROW_STORE_BATCH_ROWS),ROW_STORE_PAUSE_S=$(ROW_STORE_PAUSE_S)
 # The secrets the roll attaches (`--list roll-secrets`; a test compares them):
 # the row store's token, from Google's secret store.
 ROLL_SECRETS = ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
-ROLL_CMD = $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
+# The server's own run.app address (interfaces 16.9), read from the service where a command
+# needs it; empty is a failure naming the service. The roll sets BACKEND_URL to it, so the
+# pipeline's own calls reach the server whichever Worker answers the API addresses.
+SERVER_URL_READ = $(GC) run services describe $(API_SERVICE) --region $(REGION) --format="value(status.url)"
+SERVER_URL_REQUIRE = { test -n "$$server_url" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; exit 1; }; }
+ROLL_CMD = server_url=$$($(SERVER_URL_READ)) && $(SERVER_URL_REQUIRE) \
+  && $(GC) run services update $(API_SERVICE) --region $(REGION) --image $(IMAGE_API) \
   --update-env-vars "$(ROLL_ENV)" --update-secrets "$(ROLL_SECRETS)"
 ARCHIVE_ARGS = --archive $(SITE_ARCHIVE) --write-also "$(SITE_ARCHIVE_ALSO)"
 ARCHIVE_CHECK_CMD = $(SITE_STATIC) check $(ARCHIVE_ARGS)
@@ -227,7 +233,7 @@ SHIP_LOG_DIR ?= $(RIG_DIR)/ship-logs
 
 # The API Worker (api-worker/, DEPLOY.md §6): its packages installed from its lockfile,
 # then `wrangler deploy` with the wrangler its lockfile pins, the release, the server
-# project's reporting address and the two probe switches as --var. Every wrangler call
+# project's reporting address and the test address as --var. Every wrangler call
 # on the primary account sets the unprefixed names from the primary account's on its
 # own command: in this repository the unprefixed names are the legacy account's.
 API_WORKER_DIR = $(DEPLOY_DIR)/api-worker
@@ -243,8 +249,8 @@ DEPLOY_API_WORKER_CMD = origin=$$($(GC) run services describe $(API_SERVICE) --r
   --format="value(status.url)") && { test -n "$$origin" || { echo "ERROR: no run.app address read for $(API_SERVICE)" >&2; \
   exit 1; }; } && $(PRIMARY_CF) $(API_WORKER_WRANGLER) deploy --compatibility-date $(WORKER_COMPATIBILITY_DATE) \
   --var RELEASE_COMMIT:$(RELEASE) \
-  --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var PUBLISH_PROBE:$(PUBLISH_PROBE) --var IDLE_PROBE:$(IDLE_PROBE) \
-  --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin
+  --var SENTRY_DSN:$(SENTRY_DSN_SERVER) --var LIMITS_ACT:$(LIMITS_ACT) --var SERVER_ORIGIN:$$origin \
+  --var TEST_ADDRESS:$(TEST_ADDRESS)
 # Before anything of production changes: each account's token may write the proxies' log
 # destination (Workers Observability write), the one permission upload-proxies needs that a
 # script upload does not prove. Written with the values it holds, so no Worker changes.
@@ -329,7 +335,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first api-worker-deps $(API_WORKER_DEPS_CMD); \
 	  first deploy-api-worker bash -c '$(DEPLOY_API_WORKER_CMD)'; \
 	  first upload-proxies $(UPLOAD_PROXIES_CMD); \
-	  first roll $(ROLL_CMD); \
+	  first roll bash -c '$(ROLL_CMD)'; \
 	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
 	  first files-check $(FILES_CHECK_CMD); \
 	  first upload-pages bash -c '$(UPLOAD_PAGES_CMD)'; \
@@ -418,7 +424,7 @@ REPROCESS_DRIVER = import src.db.models, src.data.main as dm; dm.reprocess_year(
 # (a test compares them), plain values in JOB_ENV and secrets in JOB_SECRETS.
 # A job of `:latest` also gets RELEASE_COMMIT=$(RELEASE), the release
 # `sentry.init` stamps on its events (the reprocess job and `sentry-test`).
-JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)|ROW_STORE_SEND=$(ROW_STORE_SEND)
+JOB_ENV = PROD=True|GCS_BUCKET=$(BUCKET_NAME)|R2_ACCOUNT_ID=$(R2_ACCOUNT_ID)|R2_BUCKET=$(R2_BUCKET)|R2_PRIVATE_BUCKET=$(R2_PRIVATE_BUCKET)|SENTRY_DSN=$(SENTRY_DSN_SERVER)|ROW_STORE_URL=$(ROW_STORE_URL)
 JOB_SECRETS = TBA_AUTH_KEY=tba-auth-key:latest,R2_ACCESS_KEY_ID=$(R2_KEY_ID_SECRET):latest,R2_SECRET_ACCESS_KEY=$(R2_SECRET_SECRET):latest,ROW_STORE_TOKEN=$(ROW_STORE_TOKEN_SECRET):latest
 REQUIRE_JOB_SETTINGS = test -n "$(R2_ACCOUNT_ID)" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID (R2_ACCOUNT_ID) is not set" >&2; exit 1; }; \
   test -n "$(SENTRY_DSN_SERVER)" || { echo "ERROR: SENTRY_DSN_SERVER is empty in ship.env (make sentry-setup writes it)" >&2; exit 1; }
@@ -556,7 +562,7 @@ make_row_store_job = if $(GC) run jobs describe $(1) --region $(REGION) >/dev/nu
 	  --cpu 2 --memory $(API_MEMORY) --task-timeout $(3) --max-retries 0; \
 	$(GC) run jobs execute $(1) --region $(REGION) --wait
 
-.PHONY: row-store-fill replay-match-day row-store-timing idle-probes
+.PHONY: row-store-fill replay-match-day
 row-store-fill: ## Bring the row store to the pipeline tables, season by season, then check it (scheduled jobs paused meanwhile). Usage: make row-store-fill [YEAR=2019] [STORE=main] [CHECK_ONLY=1]
 	@set -e; \
 	$(REQUIRE_JOB_SETTINGS); \
@@ -573,12 +579,6 @@ replay-match-day: ## Replay one match day into the replay row store, one publish
 	$(REQUIRE_JOB_SETTINGS); \
 	echo "Replaying $(DAY) of $(REPLAY_SEASON) as a Cloud Run job..."; \
 	$(call make_row_store_job,$(REPLAY_JOB),$(REPLAY_ARGS),21600)
-
-row-store-timing: ## The publish probe's figures of the last HOURS (default 24) for STORE (default main), and the verdict line from the lookup's 99th percentile
-	$(SENTRY_SETUP) row-store-timing --hours $(or $(HOURS),24) --store $(or $(STORE),main)
-
-idle-probes: ## The idle probe's lines of the last DAYS (default 3), one per probe with its gap
-	$(SENTRY_SETUP) idle-probes --days $(or $(DAYS),3)
 
 # Phase 2's readers (interfaces 8.4 and 8.5): the API Worker's `client-limits` lines, clients
 # ordered by how near each came to a limit, and its `copy-difference` lines, grouped by route

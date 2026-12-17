@@ -11,10 +11,6 @@ Standard library only: the image's start command runs
   its ``LOCAL_DEFAULTS`` entry (``""`` when it has none).
 - ``tunable(name)``: a setting with a default that holds everywhere. The
   roll sets ``ROLL_TUNABLES`` from the rig's ship.env (``--list roll``).
-- ``switch(name)``: a required setting that is exactly ``"1"`` (True) or
-  ``"0"`` (False); any other value raises ``BadSetting(name)``, and
-  ``--check`` refuses it. ``ROW_STORE_SEND`` is the one switch; it exists in
-  phases 1 and 2 of the server-on-Cloudflare build and goes in phase 3.
 - ``SET_BY_ROLL`` are set by the roll's ``--update-env-vars`` and
   ``SET_BY_ROLL_SECRETS`` by its ``--update-secrets``; ``--list service``,
   what the live service must hold before a roll, leaves out both.
@@ -27,10 +23,6 @@ from typing import Dict, Literal, Tuple
 
 class MissingSetting(Exception):
     """A required setting is unset; ``str(e)`` names it."""
-
-
-class BadSetting(Exception):
-    """A setting holds a value it may not take; ``str(e)`` names it."""
 
 
 REQUIRED_SERVICE: Tuple[str, ...] = (
@@ -46,10 +38,9 @@ REQUIRED_SERVICE: Tuple[str, ...] = (
     "BACKEND_URL",
     "RELEASE_COMMIT",
     # The row store (docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md,
-    # section 1): where the pipeline sends a publish's changed rows, whether it sends
-    # (phases 1 and 2 only), and the bearer token the API Worker checks.
+    # sections 1 and 16): where the pipeline sends a publish's changed rows, and the bearer
+    # token the API Worker checks. The step always sends from phase 3 on.
     "ROW_STORE_URL",
-    "ROW_STORE_SEND",
     "ROW_STORE_TOKEN",
 )
 REQUIRED_JOB: Tuple[str, ...] = tuple(
@@ -60,11 +51,12 @@ SET_BY_ROLL: Tuple[str, ...] = (
     "SENTRY_DSN",
     "R2_PRIVATE_BUCKET",
     "ROW_STORE_URL",
-    "ROW_STORE_SEND",
+    # The server's own address (interfaces 16.9): the pipeline's own calls go there, never
+    # through an API address, whichever Worker answers the API addresses.
+    "BACKEND_URL",
 )
 # Attached by the roll's --update-secrets from Google's secret store.
 SET_BY_ROLL_SECRETS: Tuple[str, ...] = ("ROW_STORE_TOKEN",)
-SWITCHES: Tuple[str, ...] = ("ROW_STORE_SEND",)
 
 TUNABLE_DEFAULTS: Dict[str, str] = {
     "DUCKDB_SYNC_TTL": "30",
@@ -124,7 +116,6 @@ LOCAL_DEFAULTS: Dict[str, str] = {
     "RELEASE_COMMIT": "0" * 40,
     "TBA_AUTH_KEY": "",
     "ROW_STORE_URL": "http://localhost:8787",
-    "ROW_STORE_SEND": "0",
     "ROW_STORE_TOKEN": "",
 }
 
@@ -153,22 +144,6 @@ def tunable(name: str) -> str:
     return TUNABLE_DEFAULTS[name] if value is None else value
 
 
-def switch(name: str) -> bool:
-    value = required(name)
-    if value == "1":
-        return True
-    if value == "0":
-        return False
-    raise BadSetting(name)
-
-
-def _bad(names: Tuple[str, ...]) -> Tuple[str, ...]:
-    """The switches among ``names`` set to anything but 0 or 1."""
-    return tuple(
-        n for n in names if n in SWITCHES and os.environ.get(n) and os.environ[n] not in ("0", "1")
-    )
-
-
 def _missing(names: Tuple[str, ...]) -> Tuple[str, ...]:
     """What ``required`` would refuse: ``PROD`` when it is not exactly True or
     False; in production also every other name unset or empty."""
@@ -184,12 +159,9 @@ def main(argv: Tuple[str, ...]) -> int:
     if len(argv) == 2 and argv[0] == "--check" and argv[1] in ("server", "job"):
         names = REQUIRED_SERVICE if argv[1] == "server" else REQUIRED_JOB
         missing = _missing(names)
-        bad = _bad(names)
         for name in missing:
             print(f"missing setting: {name}")
-        for name in bad:
-            print(f"bad setting: {name} (0 or 1)")
-        return 1 if missing or bad else 0
+        return 1 if missing else 0
     lists = ("service", "job", "roll", "roll-secrets")
     if len(argv) == 2 and argv[0] == "--list" and argv[1] in lists:
         if argv[1] == "service":

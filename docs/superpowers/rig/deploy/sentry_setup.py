@@ -8,8 +8,6 @@
   sentry_setup.py logs-arrived --mark M --expect N  (inside make sentry-test)
   sentry_setup.py runs [--hours N]                  make runs
   sentry_setup.py api-latency [--hours N|--days N]  make api-latency [HOURS=N|DAYS=N]
-  sentry_setup.py row-store-timing [--hours N] [--store S]  make row-store-timing [HOURS=N] [STORE=S]
-  sentry_setup.py idle-probes [--days N]            make idle-probes [DAYS=N]
   sentry_setup.py copy-differences [--hours N]      make copy-differences [HOURS=N]
   sentry_setup.py limits-table [--hours N]          make limits-table [HOURS=N]
   sentry_setup.py open --failure-check-url URL      make sentry-open
@@ -66,13 +64,6 @@ API Worker's (`api-worker`) side by side; the slowest requests; the stalls; the 
 intervals with no summary line from any server instance (the API latency lines design,
 docs/superpowers/specs/2026-12-15-api-latency-lines-design.md). The stalls and the gaps are read
 from the server's lines only, so the API Worker's lines never fill a gap of the server's.
-`row-store-timing` prints the API Worker's publish-probe lines (the server on Cloudflare,
-docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md, 7.6 and 8.2): each row
-store's lookup and page percentiles during publishes, the longest publish's summed writes, the
-lines with `probe_failed`, and a verdict per store from the lookups' 99th percentile, `paced
-batches hold` at 1 s or under and `two row stores taking turns` over; with no line it exits 1.
-`idle-probes` prints the idle-probe lines (7.7, 8.3), one per probe with the row store's idle
-time before it.
 `copy-differences` prints the copy comparison of phase 2 (8.5): the copy-summary lines summed per
 API address (copies, equal, equal under ties, differ, the server's answer changed, failed), then
 the copy-difference lines grouped by route family and JSON pointer, each list index as `*`, the
@@ -918,128 +909,6 @@ def api_latency(api: Sentry, mirror: Mirror, report: Report, hours: int, now: da
     return _gaps(api, mirror, minutes, now, report)
 
 
-# -- the row store's timing (interfaces 7.6, 7.7, 8.2, 8.3, 11) ---------------------------------
-# The verdict reads the lookups' 99th percentile against half their 2 s target (the design's
-# rule, "over 1 second, half the target"); the bulk page is printed beside it against its own
-# 5 s target.
-VERDICT_LOOKUP_MS = 1000
-PAGE_TARGET_MS = 5000
-PROBE_FAILED_SHOWN = 20
-QUANTILES = ("p50", "p90", "p99")
-# The period `idle-probes` reads by default (`make idle-probes [DAYS=3]`).
-IDLE_DAYS = 3
-
-
-def _ms(x) -> str:
-    return "-" if x is None else f"{int(round(float(x))):,} ms"
-
-
-def row_store_timing(api: Sentry, mirror: Mirror, report: Report, hours: int, store: str | None) -> int:
-    """The publish-probe lines of the last `hours`: each store's lookup and page percentiles
-    during publishes, the longest publish's summed writes, the lines with `probe_failed`, and
-    the verdict line of each store. Exits 1 with no line read: there is then no verdict."""
-    minutes = hours * 60
-    query = "event:publish-probe" + (f" store:{store}" if store else "")
-    timed = ["lookup_ms", "page_ms"]
-    fields = ["store", "count()"] + [f"{q}({_num(a)})" for a in timed for q in QUANTILES] + [
-        f"max({_num(a)})" for a in timed]
-    status, body = _log_rows(api, mirror, minutes, query=query, fields=fields, sort="store")
-    if status != 200:
-        report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
-        return 1
-    rows = body["data"]
-    if not rows:
-        of = f" of store {store}" if store else ""
-        report.say(f"row-store-timing: no publish-probe lines{of} in the last {hours} h, so no verdict")
-        return 1
-    report.say(f"Row store timing during publishes, last {hours} h (publish-probe lines; times from the"
-               " API Worker's call to the end of each answer):")
-    report.say(f"{'store':<8} {'lines':>6}  {'lookup p50':>10} {'p90':>9} {'p99':>9} {'max':>9}"
-               f"  {'page p50':>10} {'p90':>9} {'p99':>9} {'max':>9}")
-    for r in rows:
-        cells = [f"{_ms(r[f'{q}({_num(a)})']):>9}" for a in timed for q in QUANTILES + ("max",)]
-        report.say(f"{r['store']:<8} {int(r['count()']):>6}  {cells[0]:>10} {cells[1]} {cells[2]} {cells[3]}"
-                   f"  {cells[4]:>10} {cells[5]} {cells[6]} {cells[7]}")
-
-    write = f"sum({_num('write_ms')})"
-    for r in rows:
-        status, body = _log_rows(api, mirror, minutes, query=f"event:publish-probe store:{r['store']}",
-                                 fields=["store", "publish", write, "count()"], sort=f"-{write}", per_page=1)
-        if status != 200:
-            report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
-            return 1
-        for p in body["data"]:
-            batches = int(p["count()"])
-            report.say(f"longest publish: {p['store']} publish {p['publish']}, {_ms(p[write])} of writes in"
-                       f" {batches:,} batch{'' if batches == 1 else 'es'}")
-
-    status, body = _log_rows(api, mirror, minutes, query=query, fields=["store", "probe_failed", "count()"],
-                             sort="store")
-    if status != 200:
-        report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
-        return 1
-    failed = [f for f in body["data"] if f["probe_failed"] is not None]
-    report.say("probes failed: " + ("; ".join(f"{f['store']} {f['probe_failed']} {int(f['count()']):,}"
-                                              for f in failed) or "none"))
-    for f in failed:
-        status, body = _log_rows(api, mirror, minutes,
-                                 query=f"event:publish-probe store:{f['store']} probe_failed:{f['probe_failed']}",
-                                 fields=["timestamp", "store", "publish", "table", "probe_failed"],
-                                 per_page=PROBE_FAILED_SHOWN)
-        if status != 200:
-            report.say(f"row-store-timing: Sentry answered {detail(status, body)}")
-            return 1
-        for line in body["data"]:
-            report.say(f"  {pacific(line['timestamp'])}  {line['store']}  publish {line['publish']}  {line['table']}"
-                       f"  {line['probe_failed']} failed")
-
-    for r in rows:
-        lookup, page = r[f"p99({_num('lookup_ms')})"], r[f"p99({_num('page_ms')})"]
-        beside = f"page p99 {_ms(page)} against its {PAGE_TARGET_MS:,} ms target"
-        if lookup is None:
-            report.say(f"verdict {r['store']}: none, no lookup was timed ({beside})")
-        elif float(lookup) <= VERDICT_LOOKUP_MS:
-            report.say(f"verdict {r['store']}: paced batches hold (lookup p99 {_ms(lookup)}, at or under"
-                       f" {VERDICT_LOOKUP_MS:,} ms; {beside})")
-        else:
-            report.say(f"verdict {r['store']}: two row stores taking turns (lookup p99 {_ms(lookup)}, over"
-                       f" {VERDICT_LOOKUP_MS:,} ms; {beside})")
-    return 0
-
-
-def _gap(idle_ms) -> str:
-    """The row store's idle time before a probe; none for its first request since it started."""
-    if idle_ms is None:
-        return "none: its first request since it started"
-    minutes = float(idle_ms) / 60000
-    return f"{int(round(minutes))} min" if minutes < 90 else f"{minutes / 60:.1f} h"
-
-
-def idle_probes(api: Sentry, mirror: Mirror, report: Report, days: int) -> int:
-    """The idle-probe lines of the last `days`, oldest first, one per probe with its gap."""
-    minutes = days * 24 * 60
-    rows: list = []
-    for page in range(GAP_PAGES):
-        status, body = _log_rows(api, mirror, minutes, query="event:idle-probe", sort="timestamp",
-                                 fields=["timestamp", _num("hour_utc"), _num("read_ms"), _num("query_ms"),
-                                         _num("instance_age_ms"), _num("idle_ms"), "first", "colo"],
-                                 cursor=f"0:{page * PAGE}:0")
-        if status != 200:
-            report.say(f"idle-probes: Sentry answered {detail(status, body)}")
-            return 1
-        rows += body["data"]
-        if len(body["data"]) < PAGE:
-            break
-    if not rows:
-        report.say(f"idle-probes: no idle-probe lines in the last {days} days")
-        return 0
-    report.say(f"Idle probes, last {days} days (the gap: the row store's time since the request before the probe):")
-    for r in rows:
-        report.say(f"  {pacific(r['timestamp'])}  {int(r[_num('hour_utc')]):02d} UTC  read {_ms(r[_num('read_ms')])}"
-                   f"  query {_ms(r[_num('query_ms')])}  gap {_gap(r[_num('idle_ms')])}  {r['colo']}")
-    return 0
-
-
 # -- the copy comparison (phase 2; interfaces 8.5) ---------------------------------------------
 COPY_COUNTS = ("copies", "equal", "equal_under_ties", "differ", "server_changed", "copy_failed", "order_undefined",
                "not_compared")
@@ -1314,16 +1183,13 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
          now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
-                                        "api-latency", "row-store-timing", "idle-probes", "copy-differences",
+                                        "api-latency", "copy-differences",
                                         "limits-table",
                                         "open", "archive-tests"))
     ap.add_argument("--failure-check-url", help="the failure check at the server's run.app address")
     ap.add_argument("--minutes", type=int, default=60)
     ap.add_argument("--hours", type=int, default=24)
-    ap.add_argument("--days", type=int,
-                    help="api-latency: a period of whole days, in place of --hours; idle-probes: the period"
-                         f" (default {IDLE_DAYS})")
-    ap.add_argument("--store", help="row-store-timing: one store (main or replay) instead of each")
+    ap.add_argument("--days", type=int, help="api-latency: a period of whole days, in place of --hours")
     ap.add_argument("--mark")
     ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
@@ -1360,10 +1226,6 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return runs(api, mirror, report, args.hours)
     if args.command == "api-latency":
         return api_latency(api, mirror, report, args.days * 24 if args.days else args.hours, now())
-    if args.command == "row-store-timing":
-        return row_store_timing(api, mirror, report, args.hours, args.store)
-    if args.command == "idle-probes":
-        return idle_probes(api, mirror, report, args.days if args.days else IDLE_DAYS)
     if args.command == "copy-differences":
         return copy_differences(api, mirror, report, args.hours)
     if args.command == "limits-table":

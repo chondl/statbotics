@@ -460,10 +460,7 @@ def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: floa
 def pay_owed(store: str = STORE) -> None:
     """Every debt in the ledger paid with no budget, each season from its pipeline
     tables (``teams`` with the newest season's), oldest first; then the ledger judged.
-    The daily sweep runs it inside its run, holding the pipeline lock. Nothing when
-    ``ROW_STORE_SEND`` is False."""
-    if not settings.switch("ROW_STORE_SEND"):
-        return
+    The daily sweep runs it inside its run, holding the pipeline lock."""
     run = failures.current()
     entries = [e for e, _ in sorted(record.read_owed(store).items(), key=lambda kv: (kv[1]["since"], kv[0]))]
     # Bounded when the row store is down or slow: one read inside the publish budget first,
@@ -579,13 +576,11 @@ def publish_rows(
     only: Optional[Tuple[str, ...]] = None,
     budget: bool = True,
 ) -> bool:
-    """The step the pipeline calls after the snapshot (phases 1 and 2); nothing when
-    ``settings.switch("ROW_STORE_SEND")`` is False. ``teams``: the newest season's
+    """The step the pipeline calls after the snapshot; it always sends (``ROW_STORE_SEND``
+    left at phase 3's step 0). ``teams``: the newest season's
     teams, given only by the current season's publishes. ``only=("teams",)``: the
     teams table alone (``refresh_teams``). ``budget=False``: no budget (``pay_owed``).
     False when the step failed (its ``row-store-failed`` recorded), else True."""
-    if not settings.switch("ROW_STORE_SEND"):
-        return True
     started = rc._monotonic()
     run = failures.current()
     first = "teams" if only == ("teams",) else TABLE_ORDER[0]

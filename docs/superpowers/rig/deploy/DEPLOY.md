@@ -91,10 +91,9 @@ first step that fails:
    lockfile pins, which uploads the API Worker `statbotics-api-worker` to its test
    address (`TEST_ADDRESS` of [ship.env](ship.env), §6) with `--var` for the release
    (`RELEASE_COMMIT`), the server project's reporting address (`SENTRY_DSN`, from
-   `SENTRY_DSN_SERVER`), the two probe switches (`PUBLISH_PROBE`, `IDLE_PROBE` of
-   ship.env), the limits' switch (`LIMITS_ACT` of ship.env) and the server's own
+   `SENTRY_DSN_SERVER`), the limits' switch (`LIMITS_ACT` of ship.env), the server's own
    `run.app` address (`SERVER_ORIGIN`, read from the service; the step fails when none
-   is read). The command sets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from
+   is read) and the test address (`TEST_ADDRESS` of ship.env). The command sets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from
    the two `POPCORNPENGUINS_CLOUDFLARE_*` variables, because in this repository the
    unprefixed names are the legacy account's (§9). A Worker deploy has no gap:
    Cloudflare switches its code between requests.
@@ -138,7 +137,8 @@ first step that fails:
    API's own paths and parameters hold no `//` or malformed escapes.
 9. `roll`: `gcloud run services update statbotics-api --image …
    --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN`,
-   `R2_PRIVATE_BUCKET`, the row store's `ROW_STORE_URL` and `ROW_STORE_SEND`, the
+   `R2_PRIVATE_BUCKET`, the row store's `ROW_STORE_URL`, `BACKEND_URL` (the server's own
+   `run.app` address, read from the service; the step fails when none is read), the
    five API latency settings and the run lines' progress ceiling from
    [ship.env](ship.env) (`API_SLOW_S`, `API_SUMMARY_S`, `API_STALL_S`,
    `API_LINES_PER_DAY`, `API_STALLS_PER_DAY`, `RUN_PROGRESS_LINES_PER_DAY`;
@@ -647,8 +647,7 @@ the row store (§6); every client is still answered by the server.
 refresh), the pipeline sends the season's rows whose hash changed since its last-sent
 record to the row store, in batches of `ROW_STORE_BATCH_ROWS` (500) rows with a pause of
 `ROW_STORE_PAUSE_S` (0.05 s) between them, commits, and checks the row store against the
-pipeline tables. `ROW_STORE_SEND` in [ship.env](ship.env) switches it: `1` since the
-fill; every roll sets it, so `ROW_STORE_SEND=0` and one ship switch the step off.
+pipeline tables. The step always sends (its switch was removed at phase 3's step 0).
 The send holds the server's process for at most `ROW_STORE_SEND_BUDGET_S` (15 s) a
 publish and never makes a run happen again: a refusal, or a row store that does not
 answer, records the failure `row-store-failed`. What a publish planned and did not
@@ -690,12 +689,6 @@ a publish. `BATCH_ROWS=` and `PAUSE_S=` replace ship.env's batch and pause.
 `make replay-match-day DAY=list SEASON=<season>` prints the season's match days with their
 scored matches and week. It writes nothing but the replay row store and its source's
 failure record, so it pauses nothing. It runs as the source `job-replay`.
-
-**Reading the timings.** `make row-store-timing [HOURS=24] [STORE=main]` prints the
-publish probe's figures (the lookup's and the bulk page's percentiles during publishes,
-the longest publish's write time) and the verdict line, read from the lookup's 99th
-percentile; `make idle-probes [DAYS=3]` prints the idle probe's lines, one per probe with
-its gap.
 
 **Comparing the answers.** `make compare-live` sends both request sets
 (`backend/tests/data/api_fixture/requests_real.txt` and `requests_edge.txt`; `REQUESTS=`
@@ -983,7 +976,7 @@ and API after each cycle.
 | Private bucket | **Cloudflare R2** bucket `statbotics-private`, no public address, no custom domain | The failure record (`failures/{source}.json`, `failures/_started.json`, `failures/pause.json`, `failures/_alerted.json`), TBA's answers kept as evidence (`evidence/tba/…`) and, from the seeing ship, the build archive (`site-builds/`, §10). Created by `make private-bucket` (prints `exists` or `created`). The server reaches it with its R2 key and the setting `R2_PRIVATE_BUCKET`, which the roll sets; `make private-bucket-check` puts, reads and deletes `failures/_probe.json` with that key. The rig reaches it with the Cloudflare token (`r2_api.py`). |
 | Scheduler | **Cloud Scheduler** `statbotics-update`, `statbotics-gc`, `statbotics-tba-sweep`, `statbotics-refresh-teams`, `statbotics-update-icons` | The sources table (`backend/src/failures/sources.json`) defines all five. `statbotics-update`: `*/5 * * * *` → `/v3/site/update_curr_year`. Daily (UTC): `statbotics-gc` 04:30 → `/v3/data/gc_blobs`, `statbotics-tba-sweep` 05:30 → `/v3/data/revalidate_tba`, `statbotics-refresh-teams` 06:30 → `/v3/data/refresh_teams`, `statbotics-update-icons` 07:30 → `/v3/data/update_icons`. Each calls the server's `run.app` address (never a Cloudflare address, which cuts a long run off at the edge), GET, deadline 1800 s, no retries. `make schedule` creates each absent job and updates each present one to match the table; `make pause-cron` / `resume-cron` cover all five and the pause window (§3); `make run-job SOURCE=…` runs one now. |
 | CDN/DNS/TLS | **Cloudflare**, in **two accounts** — PRIMARY zone `popcornpenguins.com` (`deploy.sh dns-pp`) and legacy zone `iterativerefinement.com` (`deploy.sh dns-legacy`) | PRIMARY routes: `statbotics.popcornpenguins.com/*` → `statbotics-site`; `api-statbotics.popcornpenguins.com/*` → `statbotics-proxy`, which rewrites Host to the `*.run.app` origin and whose map names only the API's address. `preview-statbotics…` is the custom domain of `statbotics-site`; `data-statbotics…` is the custom domain of the R2 bucket. Edge TLS throughout. Legacy worker 301s the site's legacy hostname to the primary (path+query preserved; `REDIRECT_STATUS=302` env overrides for a staged cutover) and still proxies the legacy api hostname. Each `deploy.sh` step checks every answer of Cloudflare's interface and creates records and routes only when absent. Every `make ship` uploads both accounts' `statbotics-proxy` scripts (`deploy.sh upload-proxies`, §1), which copy API requests to the API Worker when `COPY_REQUESTS` is `1` (§3, "The copy and the limits"); their secret `COPY_TOKEN` is set by `make copy-token`. The blob addresses (`blobs-statbotics.*`, Workers `statbotics-blob-proxy` over Google's storage) stay until the decommissioning deletes them (§11); no step creates them. run.app hosts are stable across revisions, so redeploys need no DNS change. |
-| API Worker | **Cloudflare** Worker `statbotics-api-worker` (`api-worker/wrangler.toml`), custom domain `api-test-statbotics.popcornpenguins.com`, Durable Object class `RowStore` (SQLite) with the objects `main` and `replay`, created with the location hint `enam`; class `ClientQueue` (SQLite, migration `v2`), one object per client with requests in flight | Uploaded by `make ship` (`deploy-api-worker`, §1) with `RELEASE_COMMIT`, `SENTRY_DSN`, `PUBLISH_PROBE`, `IDLE_PROBE`, `LIMITS_ACT` and `SERVER_ORIGIN` as `--var`; `wrangler.toml` holds no `[vars]`, so a deploy has only what the ship passes. Its secrets: `ROW_STORE_TOKEN`, set by `make row-store-token`, and `COPY_TOKEN`, set by `make copy-token`. Hourly cron for the idle probe. Its log lines and errors go to Sentry's server project. Checked by `api-worker-check` inside every ship. |
+| API Worker | **Cloudflare** Worker `statbotics-api-worker` (`api-worker/wrangler.toml`), custom domain `api-test-statbotics.popcornpenguins.com`, Durable Object class `RowStore` (SQLite) with the objects `main` and `replay`, created with the location hint `enam`; class `ClientQueue` (SQLite, migration `v2`), one object per client with requests in flight | Uploaded by `make ship` (`deploy-api-worker`, §1) with `RELEASE_COMMIT`, `SENTRY_DSN`, `LIMITS_ACT`, `SERVER_ORIGIN` and `TEST_ADDRESS` as `--var`; `wrangler.toml` holds no `[vars]`, so a deploy has only what the ship passes. Its secrets: `ROW_STORE_TOKEN`, set by `make row-store-token`, and `COPY_TOKEN`, set by `make copy-token`. No schedule (`crons = []`). Its log lines and errors go to Sentry's server project. Checked by `api-worker-check` inside every ship. |
 | Secrets | **Secret Manager** `tba-auth-key`, `r2-access-key-id`, `r2-secret-access-key`, `row-store-token`, `copy-token` | compute SA granted `secretAccessor` on each but `copy-token`, which only the rig reads, into the Workers (`make copy-token`, §9). The R2 pair comes from `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` in the operator's environment (`./deploy.sh secrets`). `row-store-token` is made, granted and copied into the API Worker by `make row-store-token` (§9). `db-password` was deleted with Cloud SQL on 2026-07-27. |
 | Images | **Artifact Registry** repo `statbotics` | built by Cloud Build |
 
@@ -992,8 +985,8 @@ every name of `REQUIRED_SERVICE` (`python3 -m src.settings --check server` in
 the image's start command refuses otherwise); a reprocess job those of
 `REQUIRED_JOB` (the same without `BACKEND_URL` and `RELEASE_COMMIT`). The roll
 sets `RELEASE_COMMIT`, `SENTRY_DSN`, `R2_PRIVATE_BUCKET`, the row store's
-`ROW_STORE_URL` and `ROW_STORE_SEND` (from [ship.env](ship.env); `ROW_STORE_SEND`
-takes only `0` or `1`, and `--check server` refuses anything else naming it), and the
+`ROW_STORE_URL` (from [ship.env](ship.env)), `BACKEND_URL` (the server's own `run.app`
+address, read from the service, so the pipeline's own calls never pass an API address), and the
 six tunables below from ship.env (`--list roll`); it attaches the row store's token
 `ROW_STORE_TOKEN` from the secret `row-store-token:latest` (`--list roll-secrets`);
 the others the service keeps from before (`--list service`, read by the ship's

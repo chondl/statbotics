@@ -1146,13 +1146,18 @@ token.
 loses `PUBLISH_PROBE` and `IDLE_PROBE`. `api-worker/src/request_class.ts` (step 0, then R1):
 
 ```ts
-export function requestClass(request: Request, env: Env): { address: Address; size: Size; synthetic: boolean };
+export function carriesCopyToken(request: Request, env: Pick<Env, "COPY_TOKEN">): Promise<boolean>;
+export function requestClass(request: Request, env: Env, trusted: boolean): { address: Address; size: Size; synthetic: boolean };
+export const LEGACY_API_HOST: string;          // "api-statbotics.iterativerefinement.com"
+export const SYNTHETIC_AGENT_PREFIX: string;   // "statbotics-synthetic-test/"
 ```
 
-`address` is `test` when the request's host is `env.TEST_ADDRESS` and it is no forwarded
-request, `legacy` for a forwarded request or a test-forwarded one, or a copy whose
-`x-statbotics-address` is the legacy API address, else `primary` (a copy from the primary
-proxy included); `size` is `bulk` for a list request with `limit=1000`; `synthetic` is true
+`trusted` is `carriesCopyToken`'s answer (the copy token compared in constant time); only a
+trusted request's `x-statbotics-*` headers are read (built at step 0, Thu 2026-12-17, with
+`api-worker/test/step0/request_class.test.ts`). `address` is `test` when the request's host
+is `env.TEST_ADDRESS` and it is not trusted, `legacy` for a trusted request with no `x-statbotics-server-status` (a forwarded request or
+a test-forwarded one) or a copy whose `x-statbotics-address` is the legacy API address, else
+`primary` (a copy from the primary proxy included); `size` is `bulk` for a list request with `limit=1000`; `synthetic` is true
 when the client's user agent (the request's own, or a copy's or forwarded request's
 `x-statbotics-client-ua`) starts `statbotics-synthetic-test/`. The table below names an
 API address where `address` is `primary` or `legacy`.
@@ -1323,14 +1328,14 @@ Swagger UI and ReDoc from the address FastAPI's pages name, as the server's do.
 | ship step and `make legacy-forward-check` | 16.2, 16.4 | D3 |
 | `make route-flip-check` | `python3 deploy/route_flip_check.py`: with the route-test address's route naming `statbotics-proxy`, 10 requests a second to it while the route is written to `statbotics-api-worker` and back; fails on any answer that is not a Worker's (a Cloudflare 5xx or 52x, or none); the route left naming the proxy | D3 |
 | `make quiet-hours` | 16.7 | `Makefile` line D3, reader L1 |
-| `make smoke` | adds `--server-url $(SERVER_URL)`, which `smoke.py --run-update` asks `/v3/data/update_curr_year` at | D3 |
-| `SERVER_URL` (a `Makefile` variable) | the service's `status.url`, read once per ship and per target that needs it; empty is a failure naming the service | step 0 |
-| the roll | adds `BACKEND_URL=$(SERVER_URL)` (`SET_BY_ROLL`); drops `ROW_STORE_SEND` | step 0 |
+| `make smoke` | adds `--server-url` with the server's own address (`SERVER_URL_READ`), which `smoke.py --run-update` asks `/v3/data/update_curr_year` at | D3 |
+| `SERVER_URL_READ`, `SERVER_URL_REQUIRE` (`Makefile` macros) | the service's `status.url` read into the shell variable `server_url` by the command that needs it (as `DEPLOY_API_WORKER_CMD` reads `origin`); empty is a failure naming the service. Read at the command, never at the Makefile's parse, so no `make` run but the one that needs it calls `gcloud` | step 0 |
+| the roll | runs as `bash -c` in the ship; adds `BACKEND_URL=$server_url` (`SET_BY_ROLL`); drops `ROW_STORE_SEND` | step 0 |
 | `deploy-api-worker` | adds `--var TEST_ADDRESS:$(TEST_ADDRESS)`; drops `PUBLISH_PROBE` and `IDLE_PROBE` | step 0 |
-| `reprocess-curr-year`, `update-curr-year`, `tba-sweep`, `refresh-teams`, `update-icons` | the same paths at `$(SERVER_URL)` | D3 |
+| `reprocess-curr-year`, `update-curr-year`, `tba-sweep`, `refresh-teams`, `update-icons` | the same paths at the server's own address (`SERVER_URL_READ`) | D3 |
 | `sentry-setup` | `--failure-check-url https://$(API_DOMAIN)/v3/data/failures` | D3 |
 | `api-worker-check` | `--address https://$(TEST_ADDRESS) --commit … --served-by $(API_ADDRESSES_SERVED_BY) --api-host $(API_DOMAIN) --legacy-host $(LEGACY_API_DOMAIN)` | D3 |
-| `make synthetic-test [PART=…] [RESUME=<run file>]` | `make quiet-hours`' window, then `node --import tsx api-worker/scripts/synthetic-test.ts --server $(SERVER_URL) --public https://$(API_DOMAIN) --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue api-worker/scripts/synthetic/catalogue.json --window <HH-HH> [--part …] [--resume …]` | `Makefile` line D3, script S1 |
+| `make synthetic-test [PART=…] [RESUME=<run file>]` | `make quiet-hours`' window, then `node --import tsx api-worker/scripts/synthetic-test.ts --server <the server's own address, SERVER_URL_READ> --public https://$(API_DOMAIN) --legacy https://$(LEGACY_API_DOMAIN) --worker https://$(TEST_ADDRESS) --catalogue api-worker/scripts/synthetic/catalogue.json --window <HH-HH> [--part …] [--resume …]` | `Makefile` line D3, script S1 |
 | `make synthetic-catalogue` | the same script with `--make-catalogue`, reading the server's own address, read-only | `Makefile` line D3, script S1 |
 | `make cutover-report` | 16.7 | `Makefile` line D3, reader L1 |
 | `make outside-callers SINCE=<ISO>` | `python3 deploy/outside_callers.py --since …`: `gcloud logging read` of the service's request logs, read-only, for `/v3/data/` and `/v3/site/update_curr_year` since `SINCE`; one line per remote network (Cloudflare's addresses, Google's, other) and user agent with its count, the pipeline's, Cloud Scheduler's and the rig's user agents marked; every request from Cloudflare's addresses named an outside caller | D3 |
@@ -1363,7 +1368,7 @@ switch set back restores the copying.
 
 | Unit | Owns |
 |---|---|
-| step 0, then the coordinator | `backend/src/settings.py`, `backend/tests/test_settings.py`; `api-worker/src/types.ts`; the probe removals wherever they are; the skeletons' first versions (then the units below) |
+| step 0, then the coordinator | `backend/src/settings.py`, `backend/tests/test_settings.py`; `backend/tests/conftest.py`'s `row_store` and `row_store_steps` fixtures and `backend/pytest.ini`'s marker; `api-worker/src/types.ts`, `api-worker/vitest.config.ts`'s bindings, `api-worker/test/step0/`; the probe removals wherever they are; the skeletons' first versions, `request_class.ts` and `RequestFacts`' three fields included (then the units below) |
 | R1 | `api-worker/src/index.ts`, `routes.ts`, `request_class.ts` (after step 0), `server_paths.ts`, `cache.ts`, `publish.ts`, `sort_values.ts`, `params.ts`, `queries.ts`, `row_store.ts`, `copy/`, `limits/`; `api-worker/scripts/compare-live.ts`; `api-worker/test/r1/`, and in phase 3 `test/w1/`, `test/q2/`, `test/q3/`, `test/c1/`, `test/join/`; `backend/scripts/make_cors_vectors.py`, `backend/tests/data/cors_vectors.json`, `backend/tests/test_cors_vectors.py`, `backend/scripts/make_api_routes.py`, `backend/tests/data/api_routes.json`, `backend/tests/test_api_routes_file.py` |
 | L1 | `api-worker/src/lines/`, `api-worker/test/w3/`, `api-worker/test/l1/`; `docs/superpowers/rig/deploy/sentry_setup.py`, `test_sentry_setup.py` |
 | O1 | `api-worker/src/docs/`, `api-worker/test/o1/`; `backend/scripts/make_api_docs.py`, `backend/tests/test_api_docs_copy.py` |
@@ -1386,3 +1391,34 @@ preparatory ship and before the cutover ship, and the cutover ship sees it again
 | The server's own address answers the passed-through paths to the API Worker | the test address's `/info` and `/v3/data/failures` read after the preparatory ship | the uptime monitor at the primary API address |
 | The service's request logs show path, user agent and remote address for the pipeline's paths | the first `make outside-callers`, its lines kept in the progress file | — (a rig read only) |
 | The server's CORS, redirect and error headers as clients receive them | the synthetic test's HTTP part against the primary API address | the synthetic test's `http-legacy` part at 1 hour |
+
+### Settled at phase 3's step 0
+
+Built Thu 2026-12-17 on `soc/phase3-plan`. The code and the sections above agree with each
+line.
+
+- **`requestClass`** (16.3) takes `trusted`, the answer of `carriesCopyToken(request, env)`,
+  which `index.ts` computes for every request; `LEGACY_API_HOST` and
+  `SYNTHETIC_AGENT_PREFIX` are constants of `request_class.ts`. `index.ts` spreads the three
+  values into every `lines.request` call; `RequestFacts` requires them.
+- **The publish probe and the idle probe are gone**: `publish.ts` sends a batch straight to
+  the row store (`handlePublish(request, env)`, no `ctx`); `index.ts` has no `scheduled`
+  handler; `wrangler.toml` holds `[triggers] crons = []`, which removes the hourly trigger the
+  earlier releases set (an absent `[triggers]` would leave it); the `probeRead` entry of the
+  allowed-fallbacks list is removed and the TypeScript guard's `PINNED` is `kept: 41`.
+  `probe_year` stays in the publish protocol and `meta`, read by nothing, so the contract
+  vectors are unchanged.
+- **`ROW_STORE_SEND` is gone** with `settings.switch` and `BadSetting`, which only it used;
+  `--check` reports missing settings only.
+- **The roll** runs as `bash -c` in the ship and reads the server's own address into
+  `server_url` (`SERVER_URL_READ`, `SERVER_URL_REQUIRE`); `ROLL_ENV` names
+  `BACKEND_URL=$server_url`.
+- **The backend suite and the row store**: `tests/conftest.py` mounts a fresh
+  `FakeRowStore` at the local row store address for every test (`row_store`), and records
+  the pipeline's two calls into the row store, `src.data.main.publish_rows` and
+  `src.data.sweep.pay_owed`, without running them (`row_store_steps`), for every test not
+  marked `row_store_step`; `test_row_store_publish.py`, `test_row_store_changed_rows.py` and
+  `test_row_store_replay.py` carry the marker. Before step 0 the switch's local default `0`
+  kept the step out of the other tests; the step's last-sent record lives in the pipeline's
+  store, which most tests do not fake, and building every season's rows in every pipeline
+  test would slow the suite.

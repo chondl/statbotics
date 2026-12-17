@@ -103,6 +103,65 @@ def mirror(monkeypatch):
     return site_store.reset_fake()
 
 
+ROW_STORE_TEST_TOKEN = "row-store-token-for-tests"
+
+
+@pytest.fixture(autouse=True)
+def row_store(monkeypatch):
+    """A fresh in-memory row store for every test, mounted at the local row store address:
+    the publish step always sends (``ROW_STORE_SEND`` left at phase 3's step 0), so every
+    publish of the suite reaches this fake and nothing outside the container. Its batches
+    are not paced and its retries do not wait. A test that mounts its own fake (replacing
+    ``client.new_session``) takes its place."""
+    import requests
+
+    from src import settings
+    from src.row_store import client as rc
+    from tests.fake_row_store import FakeRowStore
+
+    fake = FakeRowStore(ROW_STORE_TEST_TOKEN)
+    url = settings.LOCAL_DEFAULTS["ROW_STORE_URL"]
+    monkeypatch.delenv("ROW_STORE_URL", raising=False)
+    monkeypatch.setenv("ROW_STORE_TOKEN", ROW_STORE_TEST_TOKEN)
+    monkeypatch.setenv("ROW_STORE_PAUSE_S", "0")
+    monkeypatch.setattr(rc, "_sleep", lambda s: None)
+
+    def session():
+        s = requests.Session()
+        s.mount(url, fake.adapter())
+        return s
+
+    monkeypatch.setattr(rc, "new_session", session)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def row_store_steps(request, monkeypatch):
+    """The pipeline's two calls into the row store, as the pipeline names them
+    (``src.data.main.publish_rows`` after each publish, ``src.data.sweep.pay_owed`` in the
+    daily sweep), recorded and not run, for every test but those marked ``row_store_step``.
+    The step always sends since phase 3's step 0, and its last-sent record lives in the
+    pipeline's store, which most tests do not fake; the tests of the step itself
+    (``tests/test_row_store_*.py``) run it whole against the fake above. Returns the calls,
+    ``(name, args, kwargs)``."""
+    calls: list = []
+    if request.node.get_closest_marker("row_store_step"):
+        return calls
+    import src.data.main as data_main
+    import src.data.sweep as sweep
+
+    def recorded(name):
+        def call(*args, **kwargs):
+            calls.append((name, args, kwargs))
+            return True
+
+        return call
+
+    monkeypatch.setattr(data_main, "publish_rows", recorded("publish_rows"))
+    monkeypatch.setattr(sweep, "pay_owed", recorded("pay_owed"))
+    return calls
+
+
 @pytest.fixture(autouse=True)
 def _trailing_window_closed(monkeypatch):
     """Pin the trailing window closed so tests do not depend on the date."""

@@ -274,7 +274,11 @@ class Ship(MakeCase):
         with open(os.path.join(HERE, "ship.env")) as f:
             env = dict(line.strip().split("=", 1) for line in f if "=" in line and not line.startswith("#"))
         for name in settings_list("roll")[3:]:
-            self.assertIn(f"{name}={env[name]}", value.split(","))
+            if name != "BACKEND_URL":
+                self.assertIn(f"{name}={env[name]}", value.split(","))
+        # BACKEND_URL is the server's own address, read from the service at the roll (phase
+        # 3's step 0, interfaces 16.9), never an API address.
+        self.assertIn(f"BACKEND_URL={RUN_APP}", value.split(","))
         for flag in ("--set-env-vars", "--clear-env-vars", "--remove-env-vars", "--set-secrets", "--env-vars-file"):
             self.assertNotIn(flag, args)
         self.assertNotIn("deploy", args)
@@ -412,7 +416,7 @@ class Ship(MakeCase):
         self.assertIn("== api-worker-deps", out)
         self.assertIn("== deploy-api-worker", out)
 
-    def test_deploy_api_worker_sets_the_primary_account_s_credentials_and_passes_the_release_dsn_and_probes(self):
+    def test_deploy_api_worker_sets_the_primary_account_s_credentials_and_passes_the_release_dsn_and_test_address(self):
         # The unprefixed names are the legacy account's in this repository: the deploy
         # must replace them with the primary account's on its own command.
         rc, out, err = self.make("ship", fake_env="CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID",
@@ -427,8 +431,10 @@ class Ship(MakeCase):
         given = [args[i + 1] for i, a in enumerate(args) if a == "--var"]
         # Phase 2: the limits' switch from ship.env, and the server's own address, read from
         # the service at the ship, which the copy comparison asks again on a difference.
+        # Phase 3's step 0: the probes' switches gone, the test address passed.
         self.assertEqual(given, [f"RELEASE_COMMIT:{COMMIT}", f"SENTRY_DSN:{self.services.dsn('1')}",
-                                 "PUBLISH_PROBE:1", "IDLE_PROBE:1", "LIMITS_ACT:0", f"SERVER_ORIGIN:{RUN_APP}"])
+                                 "LIMITS_ACT:0", f"SERVER_ORIGIN:{RUN_APP}",
+                                 "TEST_ADDRESS:api-test-statbotics.popcornpenguins.com"])
         self.assertNotIn(CF_TOKEN, json.dumps(args))
 
     def test_deploy_api_worker_fails_when_the_server_s_own_address_cannot_be_read(self):
@@ -817,15 +823,14 @@ class RowStoreTargets(MakeCase):
             self.assertRegex(out + err, "SEASON|DAY")
         self.assertFalse([c for c in self.calls("gcloud") if c["args"][:2] == ["run", "jobs"]])
 
-    def test_row_store_timing_and_idle_probes_call_sentry_setup(self):
-        for target, extra in (("row-store-timing", ()), ("row-store-timing", ("HOURS=3", "STORE=replay")),
-                              ("idle-probes", ()), ("idle-probes", ("DAYS=1",))):
-            rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup", *extra)
-            self.assertEqual(rc, 0, out + err)
-        self.assertEqual([c["args"] for c in self.calls("sentry_setup")], [
-            ["row-store-timing", "--hours", "24", "--store", "main"],
-            ["row-store-timing", "--hours", "3", "--store", "replay"],
-            ["idle-probes", "--days", "3"], ["idle-probes", "--days", "1"]])
+    def test_the_probes_targets_and_settings_are_gone(self):
+        """Phase 3's step 0 removes the publish probe and the idle probe (the plan's decision 33)."""
+        for target in ("row-store-timing", "idle-probes"):
+            rc, out, err = self.make(target, "SENTRY_SETUP=sentry_setup")
+            self.assertNotEqual(rc, 0, target)
+        with open(os.path.join(HERE, "ship.env")) as f:
+            names = {line.split("=", 1)[0] for line in f if "=" in line and not line.startswith("#")}
+        self.assertFalse(names & {"PUBLISH_PROBE", "IDLE_PROBE", "ROW_STORE_SEND"})
 
     def test_limits_table_and_copy_differences_call_sentry_setup(self):
         for target, extra in (("limits-table", ()), ("limits-table", ("HOURS=72",)),

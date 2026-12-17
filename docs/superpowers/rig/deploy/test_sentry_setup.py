@@ -172,7 +172,8 @@ class FakeSentry:
         "sort=-tags[duration_s,number] orders the rows by that attribute, largest first;"
         " sort=family and sort=interval_start order by those fields",
         "cursor=0:100:0 reads the second page of 100 rows (cursor=0:N:0 skips N)",
-        # make row-store-timing and make idle-probes (the API Worker's lines); not yet tried.
+        # Quantiles and aggregate sorts (once read by the publish probe's reader, removed at
+        # phase 3's step 0; kept for phase 3's cutover report); not yet tried.
         "field=p50(tags[lookup_ms,number]), p90(...) and p99(...) give that quantile of the"
         " attribute over each group's lines, leaving out lines without it; the method (nearest"
         " rank here) is not known",
@@ -1061,82 +1062,6 @@ class LogTests(Base):
         self.assertTrue(stall_and_gap_queries)
         self.assertTrue(all(q["query"] == ["event:summary part:server"] for q in stall_and_gap_queries))
 
-    def probe(self, store, publish, table, write_ms, lookup_ms, page_ms, probe_failed=None,
-              timestamp="2026-12-15T19:41:07+00:00"):
-        """A publish-probe line (interfaces 8.2); a failed read's figure is absent."""
-        attrs = {"store": store, "publish": publish, "table": table, "batch_rows": 500, "write_ms": write_ms,
-                 "colo": "IAD", "part": "api-worker"}
-        if lookup_ms is not None:
-            attrs |= {"lookup_ms": lookup_ms, "lookup_store_ms": 2}
-        if page_ms is not None:
-            attrs |= {"page_ms": page_ms, "page_store_ms": page_ms - 100}
-        if probe_failed is not None:
-            attrs["probe_failed"] = probe_failed
-        self.fake.add_log_line(f"Publish probe: {store} publish {publish}", severity="info", event="publish-probe",
-                               timestamp=timestamp, **attrs)
-
-    def test_row_store_timing_prints_percentiles_the_longest_publish_the_failed_probes_and_the_verdict(self):
-        # main: lookups at most 900 ms; replay: one lookup of 4 s among few.
-        for i in range(10):
-            self.probe("main", 41, "matches", 100 + i, 40 + 10 * i, 800 + 10 * i)
-        self.probe("main", 42, "team_years", 2000, 900, 1500)
-        self.probe("main", 42, "team_years", 1500, None, 1400, probe_failed="lookup",
-                   timestamp="2026-12-15T19:45:00+00:00")
-        self.probe("replay", 7, "matches", 300, 50, 900)
-        self.probe("replay", 7, "matches", 300, 4000, 6000)
-        self.probe("replay", 8, "events", 50, None, None, probe_failed="both")
-        code, out = self.run_logs("row-store-timing", "--hours", "24")
-        self.assertEqual(code, 0, out)
-        lines = out.splitlines()
-        rows = {r[0]: r for r in (line.split() for line in lines) if r and r[0] in ("main", "replay")}
-        self.assertEqual(rows["main"][1], "12")  # lines read
-        self.assertIn("longest publish: main publish 42, 3,500 ms of writes in 2 batches", out)
-        self.assertIn("longest publish: replay publish 7, 600 ms of writes in 2 batches", out)
-        self.assertIn("probes failed: main lookup 1; replay both 1", out)
-        self.assertIn("  Tue 12-15 11:45 PT  main  publish 42  team_years  lookup failed", out)
-        self.assertIn("verdict main: paced batches hold (lookup p99 900 ms, at or under 1,000 ms;"
-                      " page p99 1,500 ms against its 5,000 ms target)", out)
-        self.assertIn("verdict replay: two row stores taking turns (lookup p99 4,000 ms, over 1,000 ms;"
-                      " page p99 6,000 ms against its 5,000 ms target)", out)
-        q = self.fake.stats_queries
-        self.assertEqual(q[0]["query"], ["event:publish-probe"])
-        self.assertIn("p99(tags[lookup_ms,number])", q[0]["field"])
-        self.assertIn("p99(tags[page_ms,number])", q[0]["field"])
-
-    def test_row_store_timing_of_one_store_and_with_no_lines(self):
-        self.probe("main", 41, "matches", 100, 40, 800)
-        self.probe("replay", 7, "matches", 300, 4000, 6000)
-        code, out = self.run_logs("row-store-timing", "--hours", "24", "--store", "main")
-        self.assertEqual(code, 0, out)
-        self.assertIn("verdict main: paced batches hold", out)
-        self.assertNotIn("replay", out)
-        self.assertEqual(self.fake.stats_queries[0]["query"], ["event:publish-probe store:main"])
-        code, out = self.run_logs("row-store-timing", "--hours", "1", "--store", "nothing")
-        self.assertEqual((code, out), (1, "row-store-timing: no publish-probe lines of store nothing in the last 1 h,"
-                                          " so no verdict\n"))
-
-    def test_idle_probes_prints_one_line_per_probe_with_its_gap(self):
-        for ts, hour, read_ms, idle_ms, first in (("2026-12-15T07:00:02+00:00", 7, 812, 14_400_000, False),
-                                                  ("2026-12-15T00:00:01+00:00", 0, 95, None, True),
-                                                  ("2026-12-15T01:00:01+00:00", 1, 140, 3_590_000, False)):
-            attrs = {"hour_utc": hour, "read_ms": read_ms, "query_ms": 3, "instance_age_ms": 1000, "first": first,
-                     "colo": "IAD", "part": "api-worker"}
-            if idle_ms is not None:
-                attrs["idle_ms"] = idle_ms
-            self.fake.add_log_line(f"Idle probe at {hour:02d} UTC", severity="info", event="idle-probe",
-                                   timestamp=ts, **attrs)
-        code, out = self.run_logs("idle-probes", "--days", "3")
-        self.assertEqual(code, 0, out)
-        self.assertEqual(out.splitlines(), [
-            "Idle probes, last 3 days (the gap: the row store's time since the request before the probe):",
-            "  Mon 12-14 16:00 PT  00 UTC  read 95 ms  query 3 ms  gap none: its first request since it started"
-            "  IAD",
-            "  Mon 12-14 17:00 PT  01 UTC  read 140 ms  query 3 ms  gap 60 min  IAD",
-            "  Mon 12-14 23:00 PT  07 UTC  read 812 ms  query 3 ms  gap 4.0 h  IAD",
-        ])
-        q = self.fake.stats_queries[0]
-        self.assertEqual((q["query"], q["statsPeriod"], q["sort"]), (["event:idle-probe"], ["4320m"], ["timestamp"]))
-
     def limits_line(self, client, ua, requests, max_in_flight, max_per_minute, would_wait=0, refuse_queue=0,
                     refuse_budget=0, start="2026-12-15T19:40:00Z", wait_ms_max=0):
         """A client-limits line (interfaces 8.4)."""
@@ -1178,10 +1103,6 @@ class LogTests(Base):
     def test_limits_table_with_none_says_so(self):
         code, out = self.run_logs("limits-table")
         self.assertEqual((code, out), (0, "limits-table: no client-limits lines in the last 24 h\n"))
-
-    def test_idle_probes_with_none_says_so(self):
-        code, out = self.run_logs("idle-probes")
-        self.assertEqual((code, out), (0, "idle-probes: no idle-probe lines in the last 3 days\n"))
 
     def copy_summary(self, address, copies, equal, ties, differ, changed=0, failed=0, unordered=0, uncompared=0):
         """A copy-summary line (interfaces 8.5)."""

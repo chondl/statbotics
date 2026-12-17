@@ -144,7 +144,6 @@ def test_the_fill_keeps_each_row_s_input_digest_so_a_publish_of_the_same_season_
     tables_dir, store, gcs, monkeypatch, failures_seen
 ):
     assert fill.main(["--year", "2019"]) == 0
-    monkeypatch.setenv("ROW_STORE_SEND", "1")
     monkeypatch.setenv("ROW_STORE_SEND_BUDGET_S", "15")
     # The fixture's board columns stand in for W2's; the check's sample builds real ones.
     monkeypatch.setenv("ROW_STORE_CHECK_SAMPLE", "0")

@@ -1,5 +1,5 @@
 // The query shapes over the row store's schema (interfaces, section 7.1): one per reader
-// of the server's src/db_duckdb/main.py the routes use, and the two probe reads.
+// of the server's src/db_duckdb/main.py the routes use, and the sort values read.
 //
 // A list is chosen by `rid` first and its stored answers read after: the page's rows are
 // picked from the filter and sort columns alone (through the indexes where one serves),
@@ -20,10 +20,6 @@ export type Answer = { status: number; body: string };
 // The request a public route's read carries: its path parameters as matched and its
 // query string as sent.
 export type RouteParams = { path: string[]; query: string };
-// The probe reads (interfaces 7.6 and 7.7): one team year by key (the row 254 of
-// `probe_year` when no key is given), and the bulk page of `probe_year`'s matches.
-export const PROBE_LOOKUP = "probe_lookup";
-export const PROBE_PAGE = "probe_page";
 // The sort values of a list's rows (src/sort_values.ts).
 export const SORT_VALUES = "sort_values";
 export type SortValuesParams = { table: string; metric: string; keys: string[] };
@@ -214,21 +210,8 @@ function sortValues(sql: SqlStorage, table: string, metric: string, keys: string
   return { status: 200, body: JSON.stringify({ values }) };
 }
 
-function probeYear(meta: Meta): number {
-  if (meta.probe_year === null) throw new Error("the row store holds no probe_year: no publish has been committed");
-  return meta.probe_year;
-}
-
-// One read of the row store: a public route's request, or a probe read.
+// One read of the row store: a public route's request, or the sort values read.
 export function answerRead(sql: SqlStorage, req: ReadRequest, meta: Meta, nowMs: number): Answer {
-  if (req.route === PROBE_LOOKUP) {
-    const k = typeof req.params.k === "string" ? req.params.k : `254_${probeYear(meta)}`;
-    const body = byKey(sql, "team_years", k);
-    return body === null ? { status: 404, body: detail(`Team year ${k} not found`) } : { status: 200, body };
-  }
-  if (req.route === PROBE_PAGE) {
-    return list(sql, ROUTES_BY_NAME.matches, { year: probeYear(meta), limit: 1000 });
-  }
   if (req.route === SORT_VALUES) {
     const { table, metric, keys } = req.params as SortValuesParams;
     return sortValues(sql, table, metric, keys);

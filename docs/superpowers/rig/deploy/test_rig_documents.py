@@ -5,7 +5,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", "..", "..", ".."))
-REMOVED_TARGETS = ("mirror-env", "mirror-copy", "job-mirror-check")
+REMOVED_TARGETS = ("mirror-env", "mirror-copy", "job-mirror-check", "row-store-timing", "idle-probes")
 
 
 def read(*parts):
@@ -46,7 +46,7 @@ class DeployDocument(unittest.TestCase):
         self.assertEqual(sorted(named - known), [])
 
     def test_deploy_md_documents_the_api_worker_s_targets_and_steps(self):
-        for name in ("row-store-fill", "replay-match-day", "row-store-timing", "idle-probes", "row-store-token",
+        for name in ("row-store-fill", "replay-match-day", "row-store-token",
                      "api-worker-sentry-test", "edge-copy-check", "compare-live"):
             self.assertIn(f"make {name}", self.deploy, name)
         for step in ("api-worker-deps", "deploy-api-worker", "api-worker-check"):

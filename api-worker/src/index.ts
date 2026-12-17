@@ -1,4 +1,4 @@
-// The API Worker's entry: the fetch and scheduled handlers (interfaces, section 7).
+// The API Worker's entry: the fetch handler (interfaces, section 7).
 //
 // A path under /_row-store/ is the publish protocol (publish.ts); any other is a public
 // route (routes.ts), passed through phase 2's two observers: the limits (limits/, which
@@ -11,19 +11,15 @@ import { admit } from "./limits";
 import * as lines from "./lines";
 import type { Observer } from "./lines";
 import { handlePublish, switchOn } from "./publish";
-import { PROBE_LOOKUP } from "./queries";
 import { familyOf, json, route, SERVER_ERROR } from "./routes";
 import type { Answered } from "./routes";
 import { percentDecode } from "./params";
-import { rowStore } from "./row_store";
+import { carriesCopyToken, requestClass } from "./request_class";
 import { SORT_VALUES_PATH, sortValues } from "./sort_values";
 import type { Env } from "./types";
 
 export { RowStore } from "./row_store";
 export { ClientQueue } from "./limits";
-
-// The hours (UTC) of the idle probe: gaps of 1, 2, 4, 8 and 9 hours between them.
-export const IDLE_PROBE_HOURS: ReadonlySet<number> = new Set([0, 1, 3, 7, 15]);
 
 // An answer with what the limits' queue added to it (null when it did not wait on it).
 type Made = Answered & { queueMs: number | null };
@@ -47,7 +43,7 @@ function familyFor(url: URL): string {
 async function answered(request: Request, env: Env, ctx: ExecutionContext): Promise<Answered> {
   const url = new URL(request.url);
   if (url.pathname.startsWith("/_row-store/")) {
-    const response = await handlePublish(request, env, ctx);
+    const response = await handlePublish(request, env);
     return { response, family: "row_store", cached: false, storeMs: null, timing: null };
   }
   if (url.pathname === SORT_VALUES_PATH) {
@@ -164,6 +160,8 @@ export default {
     const started = performance.now();
     const url = new URL(request.url);
     const path = `${url.pathname}${url.search}`;
+    // What the request's lines are counted under (interfaces 16.3, 16.7).
+    const counted = requestClass(request, env, await carriesCopyToken(request, env));
     const got = await orServerError(url, path, async () =>
       url.pathname.startsWith("/_row-store/")
         ? { ...(await answered(request, env, ctx)), queueMs: null }
@@ -184,18 +182,9 @@ export default {
       colo: coloOf(request),
       timing: got.timing,
       queueMs: got.queueMs,
+      ...counted,
     });
     lines.flush(ctx);
     return response;
-  },
-
-  async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    if (!switchOn(env.IDLE_PROBE, "IDLE_PROBE")) return;
-    const hourUtc = new Date(controller.scheduledTime).getUTCHours();
-    if (!IDLE_PROBE_HOURS.has(hourUtc)) return;
-    const started = performance.now();
-    const got = await rowStore(env, "main").read({ route: PROBE_LOOKUP, params: {} });
-    lines.idleProbe({ hourUtc, readMs: performance.now() - started, timing: got.timing, colo: "none" });
-    lines.flush(ctx);
   },
 } satisfies ExportedHandler<Env>;

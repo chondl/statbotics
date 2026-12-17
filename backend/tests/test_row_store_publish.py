@@ -26,6 +26,9 @@ from src.row_store.schema import schema
 from tests.fake_gcs import FakeBucket
 from tests.fake_row_store import FakeRowStore
 
+# The pipeline's real row store step, not conftest's recorder.
+pytestmark = pytest.mark.row_store_step
+
 TOKEN = "s3cret-row-store-token"
 URL = "http://row-store.test"
 FIXTURE = Path(__file__).parent / "data" / "api_fixture"
@@ -103,7 +106,6 @@ def fake():
 def transport(monkeypatch, fake, clock):
     """Settings on, the fake mounted; returns a holder whose ``adapter`` a test may
     replace."""
-    monkeypatch.setenv("ROW_STORE_SEND", "1")
     monkeypatch.setenv("ROW_STORE_URL", URL)
     monkeypatch.setenv("ROW_STORE_TOKEN", TOKEN)
     monkeypatch.setenv("ROW_STORE_PAUSE_S", "0")
@@ -321,11 +323,12 @@ def test_a_row_store_that_does_not_answer_holds_the_run_for_no_longer_than_the_b
         data_main.process_year(curr, True, True, False, list(teams), pipeline.given[curr], {})
         return list(pipeline.order)
 
-    monkeypatch.setenv("ROW_STORE_SEND", "0")
-    with failures.run("cycle-current", long=True):
-        without = cycle()
+    # Without the step: the pipeline's own name for it does nothing.
+    with monkeypatch.context() as m:
+        m.setattr(data_main, "publish_rows", lambda *a, **k: True)
+        with failures.run("cycle-current", long=True):
+            without = cycle()
 
-    monkeypatch.setenv("ROW_STORE_SEND", "1")
     transport.adapter = Store(fake, clock, hang=True)
     start = clock.t
     with failures.run("cycle-current", long=True) as run:

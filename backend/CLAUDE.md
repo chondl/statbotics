@@ -1016,8 +1016,8 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   current-season cycle, `publish_curr_year`, the trailing publish, a past season's
   recompute (after its record and Events order files) and `refresh_teams` (the teams table
   alone). Only the current season's publishes send the teams: the API reads the newest
-  season's teams file only. `ROW_STORE_SEND=0` switches the step off (nothing sent, nothing
-  recorded).
+  season's teams file only. The step always sends: its switch `ROW_STORE_SEND` was removed
+  at phase 3's step 0.
 - **How it fails.** A call answered 5xx or not answered within `ROW_STORE_TIMEOUT_S` is
   tried again after `ROW_STORE_RETRY_S`, three tries in all (`client.TRIES`); a 4xx is not
   tried again. Every answer is read through `client._int`/`_str`: a 200 of another shape is
@@ -1070,7 +1070,9 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   gauge `row_store_send_s`, on the cycles, the team refresh, the reprocess job, the fill and
   the replay.
 - **Tests** reach the row store through `tests/fake_row_store.py` (`FakeRowStore.adapter()`
-  mounted by replacing `client.new_session`) and move the client's clock
+  mounted by replacing `client.new_session`; `tests/conftest.py`'s autouse fixture
+  `row_store` mounts a fresh one for every test, since the step always sends, and a test
+  that mounts its own replaces it) and move the client's clock
   (`client._monotonic`, `client._sleep`).
 
 ## GCS / Deployment

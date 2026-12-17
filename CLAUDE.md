@@ -34,7 +34,7 @@ phases 1 and 2 the API Worker `statbotics-api-worker` (`api-worker/`) answers th
 API and the two page exceptions at the test address
 api-test-statbotics.popcornpenguins.com only, from the row store: a SQLite Durable
 Object (`main`, and `replay` for replayed match days) that the pipeline fills after each
-publish with the rows that changed, switched by `ROW_STORE_SEND` in `ship.env`. No client
+publish with the rows that changed. No client
 and no page is sent there yet; the server answers every request as before. `make ship`
 deploys the API Worker with everything else and checks that the primary API
 address still names the proxy (`api-worker-check`); the row store's token is made by `make row-store-token`;
