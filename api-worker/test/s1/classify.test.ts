@@ -7,9 +7,9 @@ import { classify, judgeAgain, judgeWalk, type Observed, type RequestLine } from
 const encoder = new TextEncoder();
 const JSON_TYPE: [string, string] = ["content-type", "application/json"];
 
-function obs(status: number, body: unknown, headers: [string, string][] = [JSON_TYPE]): Observed {
+function obs(status: number, body: unknown, headers: [string, string][] = [JSON_TYPE], host = "api-test.example"): Observed {
   const text = typeof body === "string" ? body : JSON.stringify(body);
-  return { status, headers, body: encoder.encode(text), headersMs: 10, endMs: 20 };
+  return { status, headers, body: encoder.encode(text), headersMs: 10, endMs: 20, host };
 }
 
 function line(path: string, query = "", part: RequestLine["part"] = "parameters", walk?: RequestLine["walk"]): RequestLine {
@@ -69,6 +69,10 @@ describe("the synthetic test's classes", () => {
       const a = obs(307, "", [["location", "http://server.run.app/v3/years?limit=1"], ["content-length", "0"]]);
       const b = obs(307, "", [["location", "https://api-test.example/v3/years?limit=1"], ["content-length", "0"]]);
       expect(classify(l, a, b)).toMatchObject({ kind: "server_defect", signature: "redirect-origin" });
+      // The phase 3 review's finding 10: the API Worker's location must name the address
+      // its side asked; another one is the Worker's defect, not the server's.
+      const elsewhere = obs(307, "", [["location", "https://api-other.example/v3/years?limit=1"], ["content-length", "0"]]);
+      expect(classify(l, a, elsewhere).kind).toBe("worker_defect");
     });
 
     it("tied-pages: a metric walk whose server pages move rows of tied values", () => {
@@ -201,5 +205,26 @@ describe("the synthetic test's classes", () => {
     expect(classify(l, obs(200, { release: "a", runs: 1 }), obs(200, { runs: 2, release: "b" })).kind).toBe("equal");
     expect(classify(l, obs(200, { release: "a", runs: 1 }), obs(200, { release: "a" })).kind).toBe("worker_defect");
     expect(classify(l, obs(200, { release: "a" }), obs(200, { release: "a" }, [["content-type", "text/plain"]])).kind).toBe("worker_defect");
+  });
+
+  // The phase 3 review's finding 4: both sides of the failure check are two calls of the
+  // server, and its body carries the moment it was made.
+  it("/v3/data/failures is compared whole but its `checked`, the moment the server made it", () => {
+    const failing = (checked: string, extra: Record<string, unknown> = {}) =>
+      obs(503, { ok: false, checked, failing: [{ source: "job-team-refresh", reason: "failed" }], ...extra });
+    for (const query of ["", "since=2026-12-01T00:00:00Z"]) {
+      const l = line("/v3/data/failures", query, "http");
+      expect(classify(l, failing("2026-12-17T19:11:40Z"), failing("2026-12-17T19:11:41Z")).kind).toBe("equal");
+      // A real difference is still a Worker defect: another source failing, another status,
+      // a field more or less.
+      const other = obs(503, { ok: false, checked: "2026-12-17T19:11:41Z", failing: [{ source: "tick", reason: "late" }] });
+      expect(classify(l, failing("2026-12-17T19:11:40Z"), other)).toMatchObject({ kind: "worker_defect", pointer: "/failing/0/source" });
+      expect(classify(l, failing("2026-12-17T19:11:40Z"), obs(200, { ok: true, checked: "2026-12-17T19:11:41Z" })).kind).toBe("worker_defect");
+      expect(classify(l, failing("2026-12-17T19:11:40Z"), failing("2026-12-17T19:11:41Z", { more: 1 })).kind).toBe("worker_defect");
+    }
+    // Headers stay compared in the HTTP part.
+    const l = line("/v3/data/failures", "", "http");
+    const b = obs(503, { ok: false, checked: "x", failing: [] }, [["content-type", "application/json"], ["x-other", "1"]]);
+    expect(classify(l, obs(503, { ok: false, checked: "y", failing: [] }), b).kind).toBe("worker_defect");
   });
 });

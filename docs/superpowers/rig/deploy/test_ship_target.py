@@ -122,12 +122,15 @@ class MakeCase(unittest.TestCase):
             json.dump(self.answers, f)
         # A suite run by `make test-deploy` must not hand its make's flags (such as -w,
         # which prints "Entering directory") to the make under test.
-        # Nor Sentry's token: with it a passed step would ask the real Sentry for its issue.
+        # Nor Sentry's real token: the ship checks a token's presence at its start, so it
+        # gets a placeholder, and sentry_report.py runs without it (with one, a passed step
+        # would ask the real Sentry for its issue).
         inherited = {k: v for k, v in os.environ.items()
                      if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES", "SENTRY_AUTH_TOKEN")}
         env = dict(inherited, PATH=self.bin + os.pathsep + os.environ["PATH"], FAKE_LOG=self.log,
                    FAKE_ANSWERS=os.path.join(self.tmp, "answers.json"), FAKE_ENV=fake_env,
                    TBA_AUTH_KEY=TBA_KEY, POPCORNPENGUINS_CLOUDFLARE_API_TOKEN=CF_TOKEN,
+                   SENTRY_AUTH_TOKEN="placeholder-no-step-uses",
                    POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID="ACCOUNT_ID", **dict(LEGACY_CF, **(env_extra or {})))
         for name in drop:
             env.pop(name, None)
@@ -139,7 +142,8 @@ class MakeCase(unittest.TestCase):
                 "API_WORKER_CHECK_CMD=api_worker_check", "PRIVATE_PROBE=probe",
                 "UPLOAD_PROXIES_CMD=upload_proxies", "PROXY_PERMISSIONS_CMD=proxy_permissions",
                 "API_ROUTES_CMD=api_routes", "PROXY_SECRETS_CMD=proxy_secrets",
-                "LEGACY_FORWARD_CHECK_CMD=legacy_forward_check", *overrides]
+                "LEGACY_FORWARD_CHECK_CMD=legacy_forward_check",
+                f"SENTRY_REPORT=env -u SENTRY_AUTH_TOKEN python3 {HERE}/sentry_report.py", *overrides]
         p = subprocess.run(args, env=env, capture_output=True, text=True, timeout=120)
         return p.returncode, p.stdout, p.stderr
 
@@ -481,14 +485,26 @@ class Ship(MakeCase):
         self.assertLess(out.index("== roll"), out.index("== api-routes"))
         self.assertLess(out.index("== api-routes"), out.index("== upload-files"))
 
-    def test_the_first_part_runs_legacy_forward_check_directly_after_api_routes(self):
+    def test_the_first_part_runs_legacy_forward_check_directly_after_the_proxies_upload_before_the_roll(self):
+        # The phase 3 review's finding 3: its subject (both proxies and the API Worker) is
+        # live from upload-proxies on, so a failure stops the ship before the server is
+        # rolled or the pages change.
         rc, out, err = self.passing_ship()
         self.assertEqual(rc, 0, out + err)
         steps = re.findall(r"(?m)^== (\S+)$", out)
-        self.assertEqual(steps[steps.index("api-routes") + 1], "legacy-forward-check")
+        self.assertEqual(steps[steps.index("upload-proxies") + 1], "legacy-forward-check")
         self.assertEqual(len(self.calls("legacy_forward_check")), 1)
-        self.assertLess(self.index("api_routes"), self.index("legacy_forward_check"))
-        self.assertLess(self.index("legacy_forward_check"), self.index("site_static", "stage"))
+        self.assertLess(self.index("upload_proxies"), self.index("legacy_forward_check"))
+        self.assertLess(self.index("legacy_forward_check"), self.index("gcloud", "services", "update"))
+        self.assertLess(self.index("legacy_forward_check"), self.index("api_routes"))
+
+    def test_a_missing_sentry_auth_token_fails_the_ship_before_anything_is_built_naming_it(self):
+        # legacy-forward-check reads Sentry; its token's presence is checked by name at the
+        # ship's start (presence only).
+        rc, out, err = self.make("ship", drop=("SENTRY_AUTH_TOKEN",))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("SENTRY_AUTH_TOKEN is not set", out + err)
+        self.assertFalse(self.calls("gcloud") or self.calls("yarn") or self.calls("upload_proxies"))
 
     def test_the_first_part_runs_proxy_secrets_after_proxy_permissions_before_anything_is_built_or_uploaded(self):
         rc, out, err = self.passing_ship()
@@ -1301,6 +1317,26 @@ class ReadOnlyChecks(MakeCase):
         self.assertEqual(call["args"][-2:], ["python", "scripts/check_health.py"])
         want = {"PROD": "False", "GCS_BUCKET": "statbotics-staging-site"}
         self.assertEqual(call["env"], {k: hashlib.sha256(v.encode()).hexdigest() for k, v in want.items()})
+
+
+class CreateService(FakeCommands):
+    """deploy.sh backend, the service's first-time creation (the phase 3 review's finding
+    8): the pipeline's own calls must reach the server's own address from the first
+    revision, since the API addresses answer the pipeline's paths 404 after the cutover."""
+
+    def test_the_service_is_created_with_backend_url_its_own_run_app_address(self):
+        self.write_state({"services": {"statbotics-api": API_HOST}})
+        res = self.run_cmd(["bash", str(DEPLOY_SH), "backend"], extra_env={"R2_ACCOUNT_ID": "acct"})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        calls = [c["args"] for c in self.calls("gcloud")]
+        deploy = next(a for a in calls if a[:2] == ["run", "deploy"])
+        env = next(a for a in deploy if a.startswith("--set-env-vars="))
+        self.assertNotIn("BACKEND_URL", env)
+        self.assertNotIn("api-statbotics", " ".join(deploy))
+        update = calls[calls.index(deploy) + 2]
+        self.assertEqual(calls[calls.index(deploy) + 1][:3], ["run", "services", "describe"])
+        self.assertEqual(update[:4], ["run", "services", "update", "statbotics-api"])
+        self.assertIn(f"--update-env-vars=BACKEND_URL=https://{API_HOST}", update)
 
 
 class UploadProxies(FakeCommands):

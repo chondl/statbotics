@@ -220,7 +220,6 @@ class Runner {
     reaskLine: null,
     seen: [],
   };
-  pipelineToServer = 0;
   sortReads = 0;
 
   constructor(
@@ -261,24 +260,26 @@ class Runner {
     headers.set("user-agent", USER_AGENT);
     for (const [k, v] of [...line.headers, ...extra]) headers.set(k, v);
     const url = `${origin.replace(/\/$/, "")}${line.path}${line.query === "" ? "" : `?${line.query}`}`;
+    const host = new URL(origin).host;
     const started = this.io.now();
     let response: Response;
     try {
       response = await this.io.fetch(url, { method: line.method, headers, redirect: "manual", signal: AbortSignal.timeout(NO_ANSWER_MS) });
     } catch (e) {
       const ms = this.io.now() - started;
-      return { status: 0, headers: [["x-synthetic-no-answer", String(e).slice(0, 200)]], body: new Uint8Array(), headersMs: ms, endMs: ms };
+      return { status: 0, headers: [["x-synthetic-no-answer", String(e).slice(0, 200)]], body: new Uint8Array(), headersMs: ms, endMs: ms, host };
     }
     const headersMs = this.io.now() - started;
     const body = new Uint8Array(await response.arrayBuffer());
     const endMs = this.io.now() - started;
-    return { status: response.status, headers: [...response.headers], body, headersMs, endMs };
+    return { status: response.status, headers: [...response.headers], body, headersMs, endMs, host };
   }
 
   // The server is asked only here: never a pipeline path, and each answer paced.
   async askServer(origin: string, line: RequestLine): Promise<Observed> {
+    // The one guard of the pass condition's item 6: a pipeline path is refused here, before
+    // any request, so none can reach the server.
     if (isPipelinePath(line.path)) {
-      this.pipelineToServer += 0;
       throw new Error(`synthetic-test: ${line.id} ${line.path} is a pipeline path; it is never sent to the server`);
     }
     const o = await this.ask(origin, line);
@@ -583,7 +584,6 @@ export function summarise(
   records: readonly (RunLine | StopLine)[],
   lines: readonly RequestLine[],
   parts: readonly PartName[],
-  pipelineToServer: number,
 ): { line: string; pass: boolean; failures: string[] } {
   const runLines = records.filter(isRunLine);
   // The last record of an id holds (a resumed walk writes its pages again).
@@ -632,7 +632,6 @@ export function summarise(
       failures.push("a publish's answer not a 200 within its line, or its later read not a fresh one");
     }
   }
-  if (pipelineToServer > 0) failures.push(`${pipelineToServer} pipeline paths sent to the server`);
   const unfinished = lines.filter((l) => parts.includes(l.part) && l.part !== "publish" && !byId.has(l.id));
   if (unfinished.length > 0) failures.push(`${unfinished.length} lines not asked, from ${unfinished[0].id}`);
 
@@ -738,8 +737,8 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
     await runner.write({ stop: "synthetic-test", at: e.at, reason: e.reason, time: new Date(io.now()).toISOString() });
     io.print(`synthetic-test: stopped at ${e.at}: ${e.reason}; go on with --resume ${runFile}`);
   }
-  const s = summarise(runner.all, lines, parts, runner.pipelineToServer);
-  io.print(`synthetic-test: pipeline paths sent to the server: ${runner.pipelineToServer}; sort value reads: ${runner.sortReads}; run file ${runFile}`);
+  const s = summarise(runner.all, lines, parts);
+  io.print(`synthetic-test: sort value reads: ${runner.sortReads}; run file ${runFile}`);
   for (const f of s.failures) io.print(`synthetic-test: not passed: ${f}`);
   io.print(s.line);
   return s.pass ? 0 : 1;

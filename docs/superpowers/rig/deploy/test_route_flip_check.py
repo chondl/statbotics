@@ -94,6 +94,10 @@ class RouteFlipCheck(unittest.TestCase):
         self.assertEqual(len(cf.asked), 10 * (2 + 3 + 3))
         self.assertEqual({w for w in clock.waits}, {0.1})
         self.assertTrue(all(ua == check.USER_AGENT for _, ua in cf.asked))
+        # The phase 3 review's finding 12: the API Worker counts these as the synthetic
+        # test's (request_class.ts SYNTHETIC_AGENT_PREFIX), out of the cutover report's
+        # latency blocks, not as a client of the primary API address.
+        self.assertTrue(check.USER_AGENT.startswith("statbotics-synthetic-test/"))
         self.assertEqual(cf.script, "statbotics-proxy")
         self.assertRegex(out, r"route-flip-check: 80 requests, \d+ answered by statbotics-proxy, [1-9]\d* by "
                               r"statbotics-api-worker, 0 not a Worker's")

@@ -1130,8 +1130,9 @@ nothing and prints `proxy-secrets: COPY_TOKEN in statbotics-api-worker, statboti
 legacy statbotics-proxy`.
 
 **The ship step `legacy-forward-check`** (`python3 -u deploy/legacy_forward_check.py`),
-in the first part directly after `api-routes`: 16.4's check, so a ship whose forward
-fails stops before the pages are uploaded. `make legacy-forward-check` runs it alone.
+in the first part directly after `upload-proxies` and before the roll (settled after the
+phase 3 review): 16.4's check, so a ship whose forward fails stops before the server or the
+pages change. `make legacy-forward-check` runs it alone.
 
 **The window.** The legacy proxy takes the routing switch at `upload-proxies`, the primary
 route at `api-routes`; in between (minutes; longer if a ship fails between the two) a
@@ -1302,15 +1303,28 @@ Swagger UI and ReDoc from the address FastAPI's pages name, as the server's do.
   nothing, what is not sent owed on the ledger (section 6.4), `row-store-behind` when the
   budget stops it. Its `kept` entry on the allowed-fallbacks list stays, its deciding
   section now the plan's Differences item 11.
-- **The tick pays live debts**: `send.pay_owed(store="main", live_only=True)`, called by the
-  tick's run after its probe while it holds the pipeline lock, pays the ledger's entries of
-  the current season, of the trailing season while its window is open, and of `teams`,
-  within `ROW_STORE_SEND_BUDGET_S`, stopping at the first payment that fails (as the sweep's
-  payment does). A tick that does not hold the lock pays nothing.
-- **Two bounds** (constants of `send.py`, beside the existing one): `OWED_LIVE_S` (900:
-  three ticks) for a live season's and the teams table's debts, `OWED_MAX_S` (93,600:
-  26 h, as built) for a past season's, which the daily sweep pays as before. A debt older than its
-  bound is `row-store-owed`, at every publish, tick and sweep while it stands.
+- **The tick pays live debts**: `send.pay_owed(store="main", live_only=True)` pays the
+  ledger's entries of the current season, of the trailing season while its window is open,
+  and of `teams`, oldest first, within one `ROW_STORE_SEND_BUDGET_S` whose clock starts
+  before the first read, stopping at the first payment that fails (as the sweep's payment
+  does). **What it reads**, per entry, from the pipeline tables (Parquet through
+  `db_duckdb`): a season's five tables (year, events, team_years, team_events, matches),
+  built into its objects (`rows.objs_from_tables`), or the newest season's teams table. The
+  read is on the budget's clock and cannot be cut short once begun; its length is the run
+  figure `row_store_owed_read_s` on the tick's line, and a read that spends what was left
+  sends nothing (the debt keeps its age). **When**: an idle tick and a tick that scheduled
+  nothing pay in their own run, after the probes; a tick that scheduled a cycle (or a
+  chain) pays after it, as the last background task, in a tick run of its own, never ahead
+  of the cycle that publishes to the pages. A tick in the minute a daily job starts (each
+  `M H * * *` schedule of `sources.json`, UTC) pays nothing, so the job finds the lock free;
+  a tick that does not hold the lock pays nothing. A payment's own failure
+  (`row-store-failed`) answers the tick 500 but leaves the hourly probe as it was.
+- **Two bounds** (constants of `send.py`): `OWED_MAX_S` (93,600: 26 h) for every debt,
+  and `OWED_LIVE_S` (900: three ticks) for a live entry's rows whose inputs changed,
+  counted from the ledger's `changed_since` (when the entry first owed such rows). Rows owed
+  only because the code that builds them changed (a release's rebuild) answer a client the
+  same before and after, so they keep the long bound (ruled after the phase 3 review). A
+  debt past its bound is `row-store-owed`, at every publish, tick and sweep while it stands.
 - **What a client of the API sees when the row store is behind**: answers from the rows last
   sent; after a stopped or failed send they can lag the prepared files, by at most about
   15 minutes for a live season before the lag is a recorded failure (a row store that keeps
@@ -1384,7 +1398,7 @@ preparatory ship and before the cutover ship, and the cutover ship sees it again
 
 | What is believed | Exercised before the cutover | Seen again at the cutover |
 |---|---|---|
-| A Worker's request to a host of another account's zone runs that zone's Worker, for a route as for a custom domain, with the client's headers passed | `make legacy-forward-check` after the preparatory ship: a test-forwarded request aimed at `primary` answered by the primary zone's route, the set aimed at `test` answered by the API Worker as a forwarded request; the synthetic test's legacy slice | the cutover ship's `legacy-forward-check` step (plain requests) directly after `api-routes`, and `api-worker-check` |
+| A Worker's request to a host of another account's zone runs that zone's Worker, for a route as for a custom domain, with the client's headers passed | `make legacy-forward-check` after the preparatory ship: a test-forwarded request aimed at `primary` answered by the primary zone's route, the set aimed at `test` answered by the API Worker as a forwarded request; the synthetic test's legacy slice | the cutover ship's `legacy-forward-check` step (plain requests) directly after `upload-proxies`, and `api-worker-check` after `api-routes` |
 | The API Worker counts a forwarded request's client, not the proxy | `make legacy-forward-check`'s read of its own `client-limits` line | `make limits-table` after the cutover |
 | A route takes a new Worker by one write, with no request finding no Worker | `make route-flip-check` on the route-test address | the cutover ship's `api-routes` line, and no 5xx at the primary API address in the minute around it (`make cutover-report`) |
 | A proxy's `COPY_TOKEN` survives each upload | `proxy-secrets` in the preparatory ship (and phase 2's observation) | `proxy-secrets` in the cutover ship, before anything changes |
@@ -1510,3 +1524,27 @@ section, the line holds.
   runner" is vitest's own bound on a runner's start, a fixed 90 s (`WORKER_START_TIMEOUT` in
   vitest 5.1.2, no setting changes it), outlasted when one runtime per CPU less one starts
   at once on a busy machine; `vitest.config.ts` sets `maxWorkers` to half the CPUs.
+
+### Settled after the phase 3 review
+
+Thu 2026-12-17; each line with its test in
+[the review's "Disposition"](2026-12-17-server-on-cloudflare-phase-3-review.md#disposition).
+16.2's `legacy-forward-check` step and 16.8's tick payment and two bounds are rewritten
+above. Besides them:
+
+- **The ledger** (6.4) gains `changed_since` per entry: when it first owed rows whose
+  inputs changed, `null` while it owes none.
+- **The run figure** `row_store_owed_read_s` (the tick's line): the tick's read of the
+  pipeline tables for its payment.
+- **`make ship`** checks `SENTRY_AUTH_TOKEN`'s presence by name at its start.
+- **The synthetic test**: `Observed` gains `host`, the address its side asked, which
+  `redirect-origin` requires the API Worker's location to name; `/v3/data/failures` is
+  compared whole but `checked` (`CLOCK_FIELDS`); the runner's count of pipeline paths sent
+  to the server is gone (its refusal is the guard); `route-flip-check`'s user agent is
+  `statbotics-synthetic-test/route-flip-check/1`.
+- **The cutover report** (16.7): the bake's blocks leave out the synthetic test's hours; the
+  block after is judged against the row `like` (the server's lines in the bake's same hours
+  of the day); `above` only past one request in `MIN_SAMPLE` with both blocks at the
+  minimum sample; user agents printed per like hour and after, `fell to none` only with at
+  least `FELL_MIN` (10) expected.
+- **The copy token** is compared in one place, `request_class.ts`'s `carriesCopyToken`.

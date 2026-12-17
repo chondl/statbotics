@@ -1017,11 +1017,17 @@ it, while the server keeps the pipeline and this step.
   its reprocess, ends caught up without anyone acting; the fill clears its seasons'
   entries. A publish the budget stopped notes `row-store-behind`, its log line giving the
   rows owed; the run figures `row_store_owed` and `row_store_owed_age_s` give the
-  ledger's rows and its oldest debt's age. **Two bounds** (`send.owed_bound_s`): a debt of
-  a live season or of the teams table older than `send.OWED_LIVE_S` (900 s, three ticks),
-  and a past season's older than `send.OWED_MAX_S` (26 h: the sweep's day and 2 h of
-  slack), is the failure `row-store-owed`, subject `row_store/{year}` or
-  `row_store/teams`, at every publish, tick and sweep while it stands.
+  ledger's rows and its oldest debt's age. **Two bounds** (`send.overdue`): rows whose
+  inputs changed, of a live season or of the teams table, owed longer than
+  `send.OWED_LIVE_S` (900 s, three ticks, counted from the entry's `changed_since`), and any
+  debt older than `send.OWED_MAX_S` (26 h: the sweep's day and 2 h of slack), are the
+  failure `row-store-owed`, subject `row_store/{year}` or `row_store/teams`, at every
+  publish, tick and sweep while it stands. Rows owed only because the code that builds them
+  changed (a release's rebuild, about 40,000 rows a live season) answer a client the same
+  before and after, so they keep the long bound; the ticks pay them within two
+  (`test_row_store_changed_rows.py`). The tick's read of a season's tables is inside its
+  budget, its length the figure `row_store_owed_read_s`; a tick that scheduled a cycle pays
+  after it, in a tick run of its own; a tick in a daily job's minute pays nothing.
 - **What a client of the API sees when the row store is behind** (from phase 3; the
   plan's "Differences from the approved design", item 11, the owner's ruling of Thu
   2026-12-17: live pages served fast outrank the API's freshness). The send stays after

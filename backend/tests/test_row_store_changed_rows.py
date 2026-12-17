@@ -394,6 +394,64 @@ def test_after_a_release_the_rows_whose_inputs_changed_go_first_and_the_sweep_pa
     assert not run.failed and run.figures["row_store_owed"] == 0
 
 
+def test_a_release_s_rebuild_of_a_whole_live_season_is_paid_within_two_ticks_and_records_no_failure(
+    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open  # noqa: F811
+):
+    # The phase 3 review's finding 1, ruled Thu 2026-12-17. The volume, at the measured
+    # rates (the plan's Differences item 4, 2026 on an aarch64 Linux machine): a whole
+    # season's build 21.8 s of CPU, here spread over this season's rows so that building
+    # all of them costs 21.8 s of the clock, and the digests of the whole season 3 s at
+    # every publish. A budget of 15 s then builds about 55% of the season a publish: the
+    # cycle's publish after the release pays about half, and the next two ticks the rest:
+    # a tick reads the season from its tables, whose values some rows hold in other types
+    # than the run did (an int in a float column), so their digests differ from the
+    # record's and they are built again as changed rows (sending nothing new); the tick
+    # after pays those. Two ticks, ten minutes, inside OWED_LIVE_S.
+    import src.constants as constants
+
+    assert SEASON == constants.CURR_YEAR - 1  # the trailing season, live while its window is open
+    now = {"t": 2_000_000_000.0}
+    monkeypatch.setattr(sd, "_now", lambda: now["t"])
+    objs = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    rows = sum(len(keys) for keys in built["rows"].values())
+    assert record.read_owed("main") == {}
+
+    monkeypatch.setattr(rs, "inputs_version", lambda: "another release")
+    _write_tables(tmp_path, monkeypatch, objs)
+    real_build, real_digests = rs.build_some, rs.input_digests
+
+    def build_at_the_measured_rate(year, table, objects, objs_, order):
+        clock.t += 21.8 * len(objects) / rows
+        return real_build(year, table, objects, objs_, order)
+
+    def digests_at_the_measured_rate(year, table, index, objs_, order):
+        clock.t += 3.0 / len(rs.SEASONAL)
+        return real_digests(year, table, index, objs_, order)
+
+    monkeypatch.setattr(rs, "build_some", build_at_the_measured_rate)
+    monkeypatch.setattr(rs, "input_digests", digests_at_the_measured_rate)
+    failures_seen.clear()
+    with failures.run("cycle-trailing", long=True) as run:
+        sd.publish_rows(SEASON, objs, None)
+    owed = record.read_owed("main")[str(SEASON)]
+    assert 0 < owed["rows"] < rows and owed["changed"] == 0 and owed["changed_since"] is None
+
+    ticks = 0
+    while record.read_owed("main"):
+        now["t"] += 300
+        ticks += 1
+        assert ticks <= 2, "a release's rebuild was not paid by the next two ticks"
+        with failures.run("tick") as run:
+            sd.pay_owed(store="main", live_only=True)
+        assert not run.failed
+    assert not [s for s in failures_seen if s[2] in ("row-store-owed", "row-store-failed")]
+    whole = Whole()
+    whole.publish(objs)
+    assert stores.fakes[CHANGED].stores["main"].rows == stores.fakes[WHOLE].stores["main"].rows
+
+
 def test_a_debt_older_than_26_hours_is_the_failure_row_store_owed(stores, gcs, monkeypatch, failures_seen):
     from src.db.models import Team
 

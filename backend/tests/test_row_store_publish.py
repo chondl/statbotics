@@ -352,7 +352,10 @@ def test_the_sweep_s_payment_of_what_is_owed_ends_at_a_row_store_that_does_not_a
     now = 2_000_000_000.0
     monkeypatch.setattr(sd, "_now", lambda: now)
     # Owed for an hour: not yet the failure row-store-owed.
-    owed = {str(y): {"since": now - 3600 + y, "rows": 10, "changed": 1} for y in (2019, 2024, 2025)}
+    owed = {
+        str(y): {"since": now - 3600 + y, "rows": 10, "changed": 1, "changed_since": now - 3600 + y}
+        for y in (2019, 2024, 2025)
+    }
     record.write_owed("main", owed)
     built = []
     monkeypatch.setattr(rs, "objs_from_tables", lambda year: built.append(year))

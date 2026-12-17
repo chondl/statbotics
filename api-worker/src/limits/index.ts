@@ -20,6 +20,8 @@
 // `x-statbotics-client-*` headers; any other by its own address and user agent.
 import { DurableObject } from "cloudflare:workers";
 import { writeLine } from "./sink";
+// The copy token's one comparison, constant time (the phase 3 review's finding 13).
+import { carriesCopyToken } from "../request_class";
 
 export const CAP_IN_FLIGHT = 4;
 export const QUEUE_WAIT_MS = 30_000;
@@ -92,10 +94,6 @@ export type Admission = {
 
 // --- who a client is ----------------------------------------------------------------------
 
-async function sha256(text: string): Promise<ArrayBuffer> {
-  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-}
-
 async function hmac(key: ArrayBuffer | Uint8Array, text: string): Promise<ArrayBuffer> {
   const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return crypto.subtle.sign("HMAC", k, new TextEncoder().encode(text));
@@ -120,14 +118,6 @@ export async function clientId(ip: string, userAgent: string, secret: string | u
   return [...bytes.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function validCopy(request: Request, held: string | undefined): Promise<boolean> {
-  if (held === undefined || held === "") return false;
-  const given = request.headers.get("x-statbotics-copy-token");
-  if (given === null) return false;
-  const [a, b] = await Promise.all([sha256(given), sha256(held)]);
-  return crypto.subtle.timingSafeEqual(a, b);
-}
-
 function header(request: Request, name: string): string {
   const value = request.headers.get(name);
   if (value === null) throw new Error(`limits: the request has no ${name} header`);
@@ -140,7 +130,7 @@ function header(request: Request, name: string): string {
  * copies) is an error, never a client of its own.
  */
 export async function identify(request: Request, copyToken: string | undefined): Promise<Identity> {
-  if (await validCopy(request, copyToken)) {
+  if (await carriesCopyToken(request, { COPY_TOKEN: copyToken })) {
     return {
       ip: header(request, "x-statbotics-client-ip"),
       userAgent: request.headers.get("x-statbotics-client-ua") ?? "",

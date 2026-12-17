@@ -23,10 +23,10 @@ phase 3's join until the owner says to go on**; nothing below starts before that
   stays at `statbotics-proxy`.
 - **What remains before the cutover ship, in order** (the plan's phase 3, "The coordinator,
   through phase 3" and "Before the cutover ship"):
-  1. One review of the whole joined phase 3 code by a fresh reviewer with the review lens;
-     findings fixed. Open points for it: the tick's payment reads a season's tables with no
-     time limit of its own; the tick's payment builds rows under the interpreter lock (the
-     team refresh's 8.2 s row-store step held the server's loop 7.8 s, below).
+  1. Done Thu 2026-12-17: [the phase 3 review](2026-12-17-server-on-cloudflare-phase-3-review.md)
+     (0 High, 7 Medium, 7 Low), every finding fixed or written into the plan, its
+     "Disposition" table naming each fix and test. Left: one full run of every suite (they
+     were run file by file while a production ship ran).
   2. The preparatory ship: pull request, merge, `make ship`. Then `make sentry-setup` (the
      uptime monitor moves to `https://api-statbotics.popcornpenguins.com/v3/data/failures`),
      `make legacy-forward-check`, `make route-flip-check`, the test address's `/info`,
@@ -45,7 +45,15 @@ phase 3's join until the owner says to go on**; nothing below starts before that
      SINCE=<the preparatory ship's start>` over at least 24 hours names no outside caller;
      (8) the preparatory ship's log ends `ship: ok` with `proxy-secrets` and
      `api-worker-check` as stated, and `make runs` shows the pipeline's calls at its own
-     address; (9) `make legacy-forward-check` passed; (10) `make route-flip-check` passed.
+     address; (9) `make legacy-forward-check` passed; (10) `make route-flip-check` passed;
+     (11) `content-length` through the legacy forward, by `make legacy-forward-check` and
+     `make synthetic-test PART=http-legacy`; (12) no 5xx for a read in flight while the
+     preparatory ship uploaded the API Worker, by `make sentry-open` and `make api-latency
+     DAYS=1` over the minutes of its `deploy-api-worker` step; (13) Cloudflare's analytics
+     script in the HTML documentation pages, the test address beside the primary API
+     address, by `make synthetic-test PART=http`. After the preparatory ship, also read the
+     tick lines' `row_store_owed_read_s` (`make runs`): the tick's read of a season's tables,
+     not measurable without production's tables.
   5. The cutover ship: a pull request setting `API_ADDRESSES_SERVED_BY=statbotics-api-worker`
      alone, merge, `make ship`; then "Observing the cutover" at 1, 24 and 72 hours.
 - **Still open from phase 1**: the replay of two match days (step 8: the replay's pace to
@@ -198,7 +206,7 @@ is what the next ship's `proxy-permissions` would create; it was left as it is.
 | Step | State | Date | Evidence |
 |---|---|---|---|
 | 1 Step 0, units, join and suites' times | done but the page suite | Thu 2026-12-17 | `origin/cph-staging` (`5ab62b93`) merged first (conflicts in this file and DEPLOY.md's legacy plan paragraph, both sides kept), then D3, L1, P3, R1, O1, S1 without conflict; the cross-unit work in [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md#settled-at-the-phase-3-join). Suites through the Makefile, one at a time on a quiet machine (load 1 to 2 on 8 CPUs): `make test-backend` `1689 passed` in 79 s; `make test-deploy` `Ran 478 tests … OK` (+6, +3) in 39 s; `make test-frontend` 514 node tests pass (the fallback guard `10 pass`), `tsc` and lint clean, 7 s; `make test-api-worker` `283 passed (283)` in 36 files and `test-http/` in 31 s; `tsc --noEmit` in `api-worker` exit 0; `test_documents.py` with `test_allowed_fallbacks.py` `21 passed`; `test_rig_documents.py` `Ran 7 tests … OK`. Pins unchanged: Python kept 28, baseline 14, unfixed 0; TypeScript kept 41, baseline 5, unfixed 3; `"round"` 2. `make test-pages` not run (the owner asked for low CPU use) |
-| 2 Review of the whole | not started | | |
+| 2 Review of the whole | done; every finding fixed | Thu 2026-12-17 | [the phase 3 review](2026-12-17-server-on-cloudflare-phase-3-review.md): 0 High, 7 Medium, 7 Low; its "Disposition" table names each fix and test. Test files run one at a time (a production ship ran on the machine); one full run of every suite still to do |
 | 3 The preparatory ship (routing switch `statbotics-proxy`); `make sentry-setup`; `make legacy-forward-check`; `make route-flip-check` | not started | | |
 | 4 The catalogue; `make synthetic-test` passed | not started | | |
 | 5 Before the cutover ship, lines 2 to 7 (the bake or the owner's shortened period; differences classified; timing verdict; 5xx share; outside callers) | not started | | |

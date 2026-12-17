@@ -123,11 +123,14 @@ call the same `run.app` address.
 **The tick pays the row store's live debts.** After its probe, while it holds
 the pipeline lock, each tick sends the row store what the ledger of owed rows
 holds for the current season, the trailing season while its window is open and
-the teams table, within `ROW_STORE_SEND_BUDGET_S` (15 s), stopping at the first
-payment that fails; a tick that finds the lock held pays nothing, and the debt's
-age keeps counting. A live season's or the teams table's debt older than 15
-minutes (three ticks), or a past season's older than 26 h (the daily sweep pays
-those), is the failure `row-store-owed` (§9;
+the teams table, within `ROW_STORE_SEND_BUDGET_S` (15 s), its read of the tables
+included, stopping at the first payment that fails; a tick that finds the lock held
+pays nothing, and the debt's age keeps counting. A tick that scheduled a cycle pays
+after the cycle, never ahead of it; a tick in the minute a daily job starts (04:30,
+05:30, 06:30, 07:30 UTC) pays nothing, so the job finds the lock free. A live season's
+or the teams table's rows whose inputs changed, owed longer than 15 minutes (three
+ticks), or any debt older than 26 h (a past season's, which the daily sweep pays, or
+rows built again only for a release), is the failure `row-store-owed` (§9;
 [DEPLOY.md §3, "The row store"](deploy/DEPLOY.md#the-row-store)).
 
 While the pipeline lock is held in the process (a trailing cycle, window

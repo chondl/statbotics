@@ -1294,18 +1294,25 @@ class LogTests(Base):
         # The server over the bake, and one line before it that is left out.
         self.line("2026-12-14T10:00:00+00:00", "match", "server", {"b_0_5": 90, "b_5": 10}, 4.0, c4xx=5, c5xx=2)
         self.line("2026-12-11T00:00:00+00:00", "match", "server", {"b_inf": 1000}, 900.0)
+        # At 03:00 UTC, an hour of the day the 12 h after (08:00 to 20:00 UTC) does not cover:
+        # in the server's block over the bake, not in its like hours.
+        self.line("2026-12-13T03:00:00+00:00", "match", "server", {"b_0_5": 100}, 0.4)
+        # In the synthetic test's hours (Sun 12-13 10:00 to 12:00 UTC): left out of every block.
+        self.line("2026-12-13T10:00:00+00:00", "match", "server", {"b_30": 400}, 29.0, c4xx=300)
         # The API Worker's copies over the bake, at both API addresses.
         self.worker("2026-12-14T10:00:00+00:00", "match", {"b_0_1": 150}, 0.09, c4xx=3, cache_hits=60)
         self.worker("2026-12-14T11:00:00+00:00", "match", {"b_0_1": 50}, 0.08, address="legacy")
         self.worker("2026-12-14T10:00:00+00:00", "match", {"b_2": 20}, 1.5, size="bulk")
         # Left out of the blocks: the test address, the synthetic test's, a line with no address.
         self.worker("2026-12-14T10:00:00+00:00", "match", {"b_10": 500}, 9.0, address="test")
-        self.worker("2026-12-14T10:00:00+00:00", "match", {"b_30": 300}, 29.0, synthetic=True)
-        self.worker("2026-12-14T11:05:00+00:00", "match", {"b_0_1": 100}, 0.09, address="test", synthetic=True)
+        self.worker("2026-12-13T10:00:00+00:00", "match", {"b_30": 300}, 29.0, synthetic=True)
+        self.worker("2026-12-13T11:05:00+00:00", "match", {"b_0_1": 100}, 0.09, address="test", synthetic=True)
+        # A copy in the synthetic test's hours, not itself synthetic: left out with them.
+        self.worker("2026-12-13T10:30:00+00:00", "match", {"b_0_1": 1000}, 0.05)
         self.fake.add_log_line("API latency: match", severity="info", event="summary", family="match", state="none",
-                               interval_start="2026-12-13T10:00:00Z", interval_s=300, part="api-worker",
+                               interval_start="2026-12-13T13:00:00Z", interval_s=300, part="api-worker",
                                count=7, count_4xx=0, count_5xx=0, count_429=0, max_s=0.09, cache_hits=0,
-                               timestamp="2026-12-13T10:05:00+00:00", **({b: 0 for b in ss.BUCKETS} | {"b_0_1": 7}))
+                               timestamp="2026-12-13T13:05:00+00:00", **({b: 0 for b in ss.BUCKETS} | {"b_0_1": 7}))
         # The API Worker at the API addresses after the cutover.
         self.worker("2026-12-15T09:00:00+00:00", "match", {"b_0_25": 80, "b_5": 40}, 4.5, c5xx=6, address="legacy")
         self.worker("2026-12-15T09:00:00+00:00", "server_path", {"b_0_5": 200}, 0.4, c5xx=50)
@@ -1324,19 +1331,24 @@ class LogTests(Base):
                                    "5xx", "cache"])
         match = [r for r in rows if r[:1] == ["match"]]
         # The server's block holds every size (its lines carry none); the API Worker's per size.
-        self.assertEqual([r[:4] for r in match], [["match", "all", "server", "100"],
+        # The synthetic test's hours are left out of the server's block and the copies (the
+        # phase 3 review's finding 5); the block after is judged against the server's like
+        # hours, the bake's 08:00 to 20:00 UTC.
+        self.assertEqual([r[:4] for r in match], [["match", "all", "server", "200"],
+                                                  ["match", "all", "like", "100"],
                                                   ["match", "ordinary", "copies", "200"],
                                                   ["match", "ordinary", "after", "120"],
                                                   ["match", "bulk", "copies", "20"],
                                                   ["match", "bulk", "after", "0"]])
         # requests, p50, p90, p99, max, 4xx, 5xx, cache hits
-        self.assertEqual(match[0][-3:], ["5.0%", "2.0%", "-"])
-        self.assertEqual(match[1][-3:], ["1.5%", "0.0%", "30.0%"])
-        self.assertEqual(match[2][8:10], ["4.4", "s"])
+        self.assertEqual(match[0][-3:], ["2.5%", "1.0%", "-"])
+        self.assertEqual(match[1][-3:], ["5.0%", "2.0%", "-"])
+        self.assertEqual(match[2][-3:], ["1.5%", "0.0%", "30.0%"])
+        self.assertEqual(match[3][8:10], ["4.4", "s"])
         verdicts = [line.strip() for line in lines if line.strip().startswith("verdict")]
         self.assertEqual(verdicts, [
-            "verdict copies: within 2 s; 4xx 1.5%, at most the server's 5.0%; 5xx 0.0%, at most the server's 2.0%",
-            "verdict after: over (99% 4.4 s, the bound 2 s); 4xx 0.0%, at most the server's 5.0%;"
+            "verdict copies: within 2 s; 4xx 1.5%, not above the server's 2.5%; 5xx 0.0%, not above the server's 1.0%",
+            "verdict after: over (99% 4.4 s, the bound 2 s); 4xx 0.0%, not above the server's 5.0%;"
             " 5xx 5.0%, above the server's 2.0%",
             "verdict copies: too few (20 requests, fewer than 100)",
             "verdict after: too few (0 requests, fewer than 100)",
@@ -1346,7 +1358,7 @@ class LogTests(Base):
         self.assertEqual([r[:4] for r in rows[at + 1:at + 3]], [["server_path", "ordinary", "copies", "0"],
                                                                 ["server_path", "ordinary", "after", "200"]])
         self.assertEqual(rows[at + 2][-3:-1], ["0.0%", "25.0%"])
-        self.assertIn("synthetic test runs inside the server's block: Mon 12-14 02:00 to 04:00 PT (400 requests)",
+        self.assertIn("synthetic test runs left out of the bake's blocks: Sun 12-13 02:00 to 04:00 PT (400 requests)",
                       lines)
         self.assertIn("left out: 7 requests of API Worker lines with no address (written before phase 3's lines)",
                       lines)
@@ -1354,16 +1366,34 @@ class LogTests(Base):
         self.assertEqual(self.fake.writes(), [])
         for q in self.fake.stats_queries:
             self.assertNotIn("statsPeriod", q)
+        # The bake around the synthetic test's hours, the 12 h after, and the like hours.
         self.assertEqual({(q["start"][0], q["end"][0]) for q in self.fake.stats_queries
                           if q["query"] == ["event:summary"]},
-                         {("2026-12-12T08:00:00Z", "2026-12-15T08:00:00Z"),
+                         {("2026-12-12T08:00:00Z", "2026-12-13T10:00:00Z"),
+                          ("2026-12-13T12:00:00Z", "2026-12-15T08:00:00Z"),
                           ("2026-12-15T08:00:00Z", "2026-12-15T20:00:00Z")})
+        self.assertEqual({(q["start"][0], q["end"][0]) for q in self.fake.stats_queries
+                          if q["query"] == ["event:summary part:server"]},
+                         {("2026-12-12T08:00:00Z", "2026-12-12T20:00:00Z"),
+                          ("2026-12-13T08:00:00Z", "2026-12-13T10:00:00Z"),
+                          ("2026-12-13T12:00:00Z", "2026-12-13T20:00:00Z"),
+                          ("2026-12-14T08:00:00Z", "2026-12-14T20:00:00Z")})
+
+    def test_a_share_is_above_the_server_s_only_past_one_request_in_the_minimum_sample(self):
+        # The phase 3 review's finding 5: one 5xx in 100 against a server's none is no verdict.
+        self.assertEqual(ss._share_verdict("5xx", 1, 100, 0, 1000, 100), "5xx 1.0%, not above the server's 0.0%")
+        self.assertEqual(ss._share_verdict("5xx", 2, 100, 0, 1000, 100), "5xx 2.0%, above the server's 0.0%")
+        self.assertEqual(ss._share_verdict("5xx", 2, 100, 0, 99, 100),
+                         "5xx 2.0%, too few to compare (the server's 99 requests, fewer than 100)")
 
     def test_cutover_report_prints_the_user_agents_and_the_new_refused_forms(self):
-        for ua, before, after in (("scouting-app/2.1", 3000, 5), ("python-requests/2.32", 600, None),
-                                  ("tiny/1", 150, 40), ("statbotics-synthetic-test/1", 900, 900)):
-            self.limits_line("a" * 16, ua, before, 1, 10, start="2026-12-14T00:00:00Z")
-            self.fake.log_lines[-1][1]["timestamp"] = "2026-12-14T00:05:00+00:00"
+        # Each user agent's requests before at 10:00 UTC, inside the hours of the day the 12 h
+        # after covers (08:00 to 20:00 UTC), but the evening client's, at 00:00 UTC.
+        for ua, before, after, hour in (("scouting-app/2.1", 3000, 5, "10"), ("python-requests/2.32", 600, None, "10"),
+                                        ("tiny/1", 150, 40, "10"), ("statbotics-synthetic-test/1", 900, 900, "10"),
+                                        ("evening-client/1", 600, None, "00")):
+            self.limits_line("a" * 16, ua, before, 1, 10, start=f"2026-12-14T{hour}:00:00Z")
+            self.fake.log_lines[-1][1]["timestamp"] = f"2026-12-14T{hour}:05:00+00:00"
             if after is not None:
                 self.limits_line("b" * 16, ua, after, 1, 10, start="2026-12-15T10:00:00Z")
                 self.fake.log_lines[-1][1]["timestamp"] = "2026-12-15T10:05:00+00:00"
@@ -1384,13 +1414,16 @@ class LogTests(Base):
                                   "--min-requests", "100", "--min-sample", "100")
         self.assertEqual(code, 0, out)
         lines = out.splitlines()
-        at = lines.index("User agents of the client-limits lines with at least 100 requests a day before"
-                         " (requests a day):")
-        self.assertEqual([line.split() for line in lines[at + 1:at + 5]], [
-            ["before", "after", "user", "agent"],
-            ["1,000", "10", "scouting-app/2.1"],
-            ["300", "1,800", "statbotics-synthetic-test/1"],
-            ["200", "0", "python-requests/2.32", "fell", "to", "none"],
+        at = lines.index("User agents of the client-limits lines with at least 100 requests a day before;"
+                         " `fell to none` when the like hours made at least 10 expected after:")
+        # Like hours: the bake's 08:00 to 20:00 UTC, 36 h. The evening client asked none in
+        # them, so its silence after is no verdict (the phase 3 review's finding 6).
+        self.assertEqual([line.split() for line in lines[at + 1:at + 6]], [
+            ["a", "day", "like,", "/h", "after,", "/h", "expected", "user", "agent"],
+            ["1,000", "83.3", "0.4", "1,000", "scouting-app/2.1"],
+            ["300", "25.0", "75.0", "300", "statbotics-synthetic-test/1"],
+            ["200", "0.0", "0.0", "0", "evening-client/1"],
+            ["200", "16.7", "0.0", "200", "python-requests/2.32", "fell", "to", "none"],
         ])
         at = lines.index("Refused request forms after the cutover that no refused line of the bake holds:")
         self.assertEqual(lines[at + 1:], [
@@ -1411,7 +1444,7 @@ class LogTests(Base):
         rows = [line.split() for line in lines]
         self.assertIn(["team", "ordinary", "after", "0"], [r[:4] for r in rows])
         self.assertIn("verdict after: too few (0 requests, fewer than 100)", [line.strip() for line in lines])
-        self.assertIn(["3,000", "-", "scouting-app/2.1"], rows)
+        self.assertIn(["3,000", "-", "-", "-", "scouting-app/2.1"], rows)
         self.assertIn("no hours after the cutover yet: the user agents' requests after are not read", lines)
         self.assertIn("Refused request forms after the cutover that no refused line of the bake holds: none", lines)
 

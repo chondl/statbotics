@@ -140,9 +140,11 @@ When asked whether the system is running smoothly, read these, all from
   `api-slow` (in `/info`'s failure record, source `api`);
 - the row store's note `row-store-behind` (rows a publish's budget left owed, its log
   line giving the count; expected for a publish or two after a ship) and the run lines'
-  `row_store_owed` and `row_store_owed_age_s`: a live season's debt (or the teams
-  table's), which every tick pays, is the failure `row-store-owed` after 15 minutes, a
-  past season's, which the daily sweep pays, after 26 h;
+  `row_store_owed` and `row_store_owed_age_s`: a live season's (or the teams table's)
+  rows whose inputs changed, which every tick pays, are the failure `row-store-owed`
+  after 15 minutes; any other debt (a past season's, or rows rebuilt only for a release), which
+  the ticks and the daily sweep pay, after 26 h; the tick's line gives
+  `row_store_owed_read_s`, its read of the tables;
 - the pages' notes `store-silent` (a page read past a visitor's browser store that
   did not answer) and `stale-index-recovered` (a page read through an index older
   than its files, recovered), log lines of the pages project, never issues (in

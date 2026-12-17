@@ -218,6 +218,15 @@ class LegacyForwardCheck(unittest.TestCase):
         self.assertIn("2 clients", out)
         self.assertIn("the proxy's", out)
 
+    def test_its_wait_is_one_limits_interval_sentry_s_minute_and_half_a_minute(self):
+        # The phase 3 review's finding 3: the API Worker writes a client's client-limits line
+        # at the end of the five-minute interval its requests fell in (limits/index.ts
+        # INTERVAL_MS, intervals on the clock's five minutes), so at most 300 s after the
+        # check's first request; Sentry makes a line readable about a minute after it is
+        # accepted (DEPLOY.md §7); 30 s for a late read. It was 600 s.
+        self.assertEqual(check.LINES_WAIT_S, 300 + 60 + 30)
+        self.assertEqual(check.LINES_SETTLE_S, 30)
+
     def test_no_line_read_back_within_the_bound_fails(self):
         rc, out, _, _, clock = run("statbotics-api-worker", lines=Lines(ONE_CLIENT, after=10_000))
         self.assertEqual(rc, 1)

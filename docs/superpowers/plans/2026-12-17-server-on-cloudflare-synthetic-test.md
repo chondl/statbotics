@@ -220,7 +220,13 @@ Each line asked of both sides gets one class, in this order:
 
 1. **Equal**: the same status, content type and body bytes; for the HTTP part also the same
    headers, but those of the allowed list below. `/info` is compared by status, content type
-   and its keys only: its figures move with every run.
+   and its keys only: its figures move with every run. `/v3/data/failures` is compared whole
+   (status, content type, every field, headers in the HTTP part) but for the fields that are
+   clocks by definition, listed in `classify.ts`'s `CLOCK_FIELDS`: `checked`, the moment the
+   server made the answer (`backend/src/failures/route.py`). Both sides are two calls of the
+   server, a second or more apart, so `checked` differs whatever the API Worker does; any
+   other difference is a Worker defect. Its 503 (a source failing) is its answer, not a 5xx
+   of the side.
 2. **Equal under ties**: [the interfaces](2026-12-17-server-on-cloudflare-interfaces.md),
    section 9.4, rules (a) and (b), with each row's sort value read from the test address's
    `GET /_compare/sort-values`.
@@ -301,7 +307,8 @@ A run passes when all of these hold:
    `PART=publish` alone on the same release), with every answer during it a 200 within its
    line, and the request asked again 6 s after the commit answered as a fresh read does
    (equal to side A, or equal under ties).
-6. No line of the pipeline's paths was sent to side A (the runner's own count, printed).
+6. No line of the pipeline's paths was sent to side A: the runner refuses one before any
+   request (`askServer`), and the run stops there.
 7. The run finished every part, across stops and resumes, and no stop was left unexplained
    in the progress file.
 

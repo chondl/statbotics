@@ -451,6 +451,8 @@ def _sync_live_copies() -> None:
             raise
 
 
+ROW_STORE_KINDS = frozenset({"row-store-failed", "row-store-owed", "row-store-differs"})
+
 GATE_BUSY = {"status": "skipped", "reason": "pipeline-busy", "trailing": None, "chain": False}
 
 
@@ -487,9 +489,12 @@ def update_curr_year_site_endpoint(background_tasks: BackgroundTasks, force: boo
         _probe_due_again()
         raise
     # A failure recorded without a raise (an unreadable snapshot, F4.6)
-    # answers 500 with what the tick did schedule.
+    # answers 500 with what the tick did schedule. The row store's own failures (its
+    # payment refused or not answered, a debt past its bound) leave the probe as it was:
+    # probing TBA again brings the row store nothing (the phase 3 review's finding 2).
     if run.failed:
-        _probe_due_again()
+        if any(kind not in ROW_STORE_KINDS for kind, _ in run.failures):
+            _probe_due_again()
         return JSONResponse(
             status_code=500, content={**result, "status": "error"}, background=background_tasks
         )
@@ -515,8 +520,38 @@ def _gate(background_tasks: BackgroundTasks, force: bool) -> Dict[str, Any]:
     # so a current-year cycle finishes before the trailing call arrives.
     started = result.get("reason") in ("snapshot-absent", "snapshot-refused")
     result.update(_schedule_trailing_and_chain(background_tasks, curr_cycle_started=started))
-    _pay_live_debts()
+    if background_tasks.tasks:
+        # A cycle (or chain) this tick scheduled publishes first; the payment follows it,
+        # never ahead of it, and reads the tables the cycle left (the phase 3 review's
+        # finding 2). Background tasks run in order, each self-call answered when its
+        # cycle has ended.
+        background_tasks.add_task(_pay_live_debts_after_cycles)
+    else:
+        _pay_live_debts()
     return result
+
+
+def _pay_live_debts_after_cycles() -> None:
+    """The payment of a tick that scheduled a cycle, after it, in a tick run of its own
+    (the tick's run ended when it answered)."""
+    with failures.run("tick"):
+        _pay_live_debts()
+
+
+# The clock the daily jobs' minutes are read against (UTC, as Cloud Scheduler runs them:
+# deploy.sh step_scheduler's --time-zone=Etc/UTC); tests set it.
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def daily_job_minutes() -> set:
+    """(hour, minute) in UTC of each daily job's schedule in sources.json (``M H * * *``)."""
+    out = set()
+    for source in failures.SOURCES.values():
+        fields = (source.schedule or "").split()
+        if len(fields) == 5 and fields[2:] == ["*", "*", "*"] and fields[0].isdigit() and fields[1].isdigit():
+            out.add((int(fields[1]), int(fields[0])))
+    return out
 
 
 def _pay_live_debts() -> None:
@@ -524,12 +559,18 @@ def _pay_live_debts() -> None:
     and the teams table owe the row store, within one ROW_STORE_SEND_BUDGET_S, while it
     holds the pipeline lock (interfaces 16.8): a send a publish's budget stopped, or one
     that failed, is paid within minutes, and a live debt three ticks have not paid is
-    row-store-owed. The cycles a probe scheduled start after the tick answers, so they
-    meet the lock free. Another holder of the lock (a cycle, the sweep) is publishing,
-    and its own publish pays its season: the tick pays nothing and the debts keep their
-    age. Without Google's storage (DISABLE_GCS, local only) no publish sends, so there
-    is no ledger."""
+    row-store-owed. A tick that scheduled a cycle pays after it
+    (``_pay_live_debts_after_cycles``). Another holder of the lock (a cycle, the sweep)
+    is publishing, and its own publish pays its season: the tick pays nothing and the
+    debts keep their age. In the minute a daily job starts (``daily_job_minutes``, the
+    second a tick starts too) the tick pays nothing, so the job finds the lock free and
+    does not skip its day (the phase 3 review's finding 7); the next tick pays. Without
+    Google's storage (DISABLE_GCS, local only) no publish sends, so there is no ledger."""
     if data_main.DISABLE_GCS:
+        return
+    now = _utc_now()
+    if (now.hour, now.minute) in daily_job_minutes():
+        print(f"ROW STORE tick: a daily job starts at {now:%H:%M} UTC; nothing paid")
         return
     with try_hold() as held:
         if not held:

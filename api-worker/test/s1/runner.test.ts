@@ -195,7 +195,9 @@ describe("the synthetic test's runner", () => {
       "worker /v3/data/update_curr_year",
       "worker /v3/site/update_curr_year",
     ]);
-    expect(http.out.join("\n")).toContain("pipeline paths sent to the server: 0");
+    // The phase 3 review's finding 11: the guard is askServer's refusal, not a count that
+    // could only be 0; the summary prints no such count.
+    expect(http.out.join("\n")).not.toContain("pipeline paths sent to the server");
 
     const bursts = standIns();
     expect(await run([...ARGS, "--part", "bursts"], bursts.io)).toBe(0);

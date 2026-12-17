@@ -77,6 +77,11 @@ def tick(monkeypatch):
     records the probes and the payments in turn."""
     order = []
     monkeypatch.setattr(router, "_sync_live_copies", lambda: None)
+    # A minute no daily job starts at, so no tick here yields to one (the tests that need
+    # one set it).
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(router, "_utc_now", lambda: datetime(2026, 12, 18, 12, 10, 0, tzinfo=timezone.utc))
 
     def curr_probe(background_tasks):
         order.append("probe")
@@ -222,6 +227,152 @@ def test_a_debt_of_a_past_season_is_paid_by_the_daily_sweep_and_is_row_store_owe
     with failures.run("job-tba-sweep", long=True):
         sd.pay_owed()
     assert paid.calls == [(str(PAST), False, None), ("2018", False, None)]
+
+
+def test_rows_owed_only_because_the_code_changed_are_judged_by_owed_max_s_and_a_real_change_by_owed_live_s(
+    gcs, failures_seen
+):
+    # The review of phase 3, finding 1 (ruled Thu 2026-12-17): a row whose inputs did not
+    # change answers a client the same before and after its rebuild, so a release's
+    # rebuild owed is not an API lagging the pages; a row whose inputs changed is.
+    curr = constants.CURR_YEAR
+    record.write_owed("main", {
+        str(curr): {"since": NOW - sd.OWED_LIVE_S - 600, "rows": 40000, "changed": 0, "changed_since": None},
+        "teams": {"since": NOW - sd.OWED_LIVE_S - 600, "rows": 8000, "changed": 0, "changed_since": None},
+    })
+    with failures.run("tick") as run:
+        sd.judge_owed(record.read_owed("main"), run, NOW)
+    assert _owed_failures(failures_seen) == []
+
+    # The same rebuild owed for 26 h is a failure all the same: the sweep pays it daily.
+    with failures.run("tick") as run:
+        sd.judge_owed(record.read_owed("main"), run, NOW + sd.OWED_MAX_S)
+    assert [s[3] for s in _owed_failures(failures_seen)] == [f"row_store/{curr}", "row_store/teams"]
+
+
+def test_a_real_change_owed_beside_a_release_s_rebuild_is_judged_from_when_it_was_first_owed(
+    gcs, failures_seen, monkeypatch
+):
+    curr = constants.CURR_YEAR
+    with failures.run("tick") as run:
+        # A release's rebuild owed since NOW, then, ten minutes on, a real change too.
+        sd.record_owed("main", curr, {"matches": (40000, 0)}, run)
+    later = NOW + 600
+    monkeypatch.setattr(sd, "_now", lambda: later)
+    with failures.run("tick") as run:
+        sd.record_owed("main", curr, {"matches": (30000, 5)}, run)
+    entry = record.read_owed("main")[str(curr)]
+    assert (entry["since"], entry["changed"], entry["changed_since"]) == (NOW, 5, later)
+    # Fifteen minutes after the change was first owed, not after the rebuild began.
+    with failures.run("tick") as run:
+        sd.judge_owed(record.read_owed("main"), run, later + sd.OWED_LIVE_S)
+    assert _owed_failures(failures_seen) == []
+    with failures.run("tick") as run:
+        sd.judge_owed(record.read_owed("main"), run, later + sd.OWED_LIVE_S + 1)
+    assert _owed_failures(failures_seen) == [("tick", "fail", "row-store-owed", f"row_store/{curr}")]
+
+
+def test_a_ledger_written_before_changed_since_was_kept_judges_its_changed_rows_from_since(gcs, failures_seen):
+    # The ledger of the release before the phase 3 join holds no changed_since: its
+    # changed rows can be no older than the debt itself, so since is their bound.
+    curr = constants.CURR_YEAR
+    record.write_owed("main", {str(curr): {"since": NOW - sd.OWED_LIVE_S - 1, "rows": 10, "changed": 2}})
+    assert record.read_owed("main")[str(curr)]["changed_since"] == NOW - sd.OWED_LIVE_S - 1
+    with failures.run("tick") as run:
+        sd.judge_owed(record.read_owed("main"), run, NOW)
+    assert _owed_failures(failures_seen) == [("tick", "fail", "row-store-owed", f"row_store/{curr}")]
+
+
+def test_the_tick_s_read_of_the_tables_is_inside_its_budget_and_is_a_run_figure(gcs, paid, tick, clock, monkeypatch):
+    # The review of phase 3, finding 2: the season's read from the tables counts against
+    # the one budget, and its length is the run figure row_store_owed_read_s.
+    curr = constants.CURR_YEAR
+    record.write_owed("main", _ledger(**{f"y{curr}": 300}))
+
+    def read(year):
+        clock.t += 10.0
+        return {}
+
+    monkeypatch.setattr(rs, "objs_from_tables", read)
+    with failures.run("tick") as run:
+        sd.pay_owed(store="main", live_only=True)
+    assert paid.calls == [(str(curr), True, 5.0)]
+    assert run.figures["row_store_owed_read_s"] == 10.0
+
+    # A read that spends the whole budget sends nothing; the debt stays, its age counting.
+    paid.calls.clear()
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year: (setattr(clock, "t", clock.t + 16.0), {})[1])
+    with failures.run("tick") as run:
+        sd.pay_owed(store="main", live_only=True)
+    assert paid.calls == []
+    assert run.figures["row_store_owed_read_s"] == 16.0
+    assert str(curr) in record.read_owed("main")
+
+
+def test_a_tick_that_schedules_a_cycle_pays_after_the_cycle_never_ahead_of_it(gcs, paid, tick, clock, monkeypatch):
+    # The review of phase 3, finding 2: the cycle publishing new scores to the pages goes
+    # first; the payment follows it, in a run of the tick's own, and reads the tables the
+    # cycle left.
+    curr = constants.CURR_YEAR
+    record.write_owed("main", _ledger(**{f"y{curr}": 300}))
+
+    def scheduling_probe(background_tasks):
+        tick.order.append("probe")
+        router._start(background_tasks, lambda: tick.order.append("cycle"))
+        return {"status": "backgrounded"}
+
+    monkeypatch.setattr(router, "_curr_year_gate", scheduling_probe)
+    tasks = BackgroundTasks()
+    router.update_curr_year_site_endpoint(tasks, force=True)
+    assert tick.order == ["probe", "trailing-probe"]
+    assert paid.calls == []
+    for task in tasks.tasks:
+        task.func(*task.args, **task.kwargs)
+    assert tick.order == ["probe", "trailing-probe", "cycle", "pay"]
+    assert [c[0] for c in paid.calls] == [str(curr)]
+
+
+@pytest.mark.parametrize("minute", ["04:30", "05:30", "06:30", "07:30"])
+def test_a_tick_at_a_daily_job_s_minute_pays_nothing_so_the_job_finds_the_lock_free(
+    gcs, paid, tick, clock, monkeypatch, minute
+):
+    # The review of phase 3, finding 7: each daily job starts at the second of a tick and
+    # skips its day when it finds the pipeline lock held; at its minute the tick yields.
+    curr = constants.CURR_YEAR
+    record.write_owed("main", _ledger(**{f"y{curr}": 300}))
+    hour, mins = (int(x) for x in minute.split(":"))
+    from datetime import datetime, timezone
+
+    monkeypatch.setattr(router, "_utc_now", lambda: datetime(2026, 12, 18, hour, mins, 2, tzinfo=timezone.utc))
+    router.update_curr_year_site_endpoint(BackgroundTasks(), force=True)
+    assert paid.calls == []
+    # The next tick, five minutes on, pays.
+    monkeypatch.setattr(router, "_utc_now", lambda: datetime(2026, 12, 18, hour, mins + 5, 2, tzinfo=timezone.utc))
+    router.update_curr_year_site_endpoint(BackgroundTasks(), force=True)
+    assert [c[0] for c in paid.calls] == [str(curr)]
+
+
+def test_a_tick_whose_payment_fails_answers_500_and_leaves_the_hourly_probe_as_it_was(
+    gcs, paid, tick, clock, monkeypatch
+):
+    # The phase 3 review's finding 2, "Also": a row store that is down is the row store's
+    # failure, recorded; it is no reason to probe TBA at every tick.
+    record.write_owed("main", _ledger(**{f"y{constants.CURR_YEAR}": 300}))
+    paid.ok = False
+
+    def failing(year, objs, teams, *, only=None, budget=True, budget_left_s=None):
+        failures.current().fail("row-store-failed", f"row_store/year/{year}")
+        return False
+
+    monkeypatch.setattr(sd, "publish_rows", failing)
+    monkeypatch.setattr(router, "_last_probe_mono", 123.0)
+    result = router.update_curr_year_site_endpoint(BackgroundTasks(), force=True)
+    assert result.status_code == 500
+    assert router._last_probe_mono != float("-inf")
+
+
+def test_the_daily_jobs_minutes_are_read_from_their_schedules():
+    assert router.daily_job_minutes() == {(4, 30), (5, 30), (6, 30), (7, 30)}
 
 
 def test_a_tick_that_finds_the_pipeline_lock_held_pays_nothing_and_the_debt_s_age_keeps_counting(

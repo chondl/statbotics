@@ -93,7 +93,7 @@ describe("the synthetic test's fixture run", () => {
       const body = r.body ?? bodies.get(r.same_as as string);
       if (body === undefined) throw new Error(`synthetic_answers.jsonl: ${r.id} names no earlier body`);
       bodies.set(r.id, body);
-      recorded.set(r.id, { status: r.status, headers: r.headers, body: encoder.encode(body), headersMs: 0, endMs: 0 });
+      recorded.set(r.id, { status: r.status, headers: r.headers, body: encoder.encode(body), headersMs: 0, endMs: 0, host: "testserver" });
     }
     expect(recorded.size).toBe(lines.length);
 
@@ -125,7 +125,7 @@ describe("the synthetic test's fixture run", () => {
           redirect: "manual",
         });
         const body = new Uint8Array(await r.arrayBuffer());
-        const b: Observed = { status: r.status, headers: asSent(line.method, r.headers, body), body, headersMs: 0, endMs: 0 };
+        const b: Observed = { status: r.status, headers: asSent(line.method, r.headers, body), body, headersMs: 0, endMs: 0, host: new URL(ORIGIN).host };
         const a = recorded.get(line.id) as Observed;
         if (line.walk !== undefined) {
           const w = walks.get(line.walk.key) ?? { lines: [], a: [], b: [] };

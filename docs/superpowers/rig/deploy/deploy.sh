@@ -445,9 +445,14 @@ require_r2_account() {
 # First-time creation of the service. `make ship` then rolls it with
 # `services update`, which keeps these settings and sets the release's own
 # (RELEASE_COMMIT, SENTRY_DSN, R2_PRIVATE_BUCKET).
+#
+# BACKEND_URL is the service's own run.app address, known only once the service exists:
+# it is read after the create and set at once (every roll sets it again), so the
+# pipeline's own calls never go to an API address, which answers them 404 once the API
+# Worker serves it (the plan's decision 24). The setting is read at a call, not at start.
 step_backend() {
   require_r2_account
-  local env="PROD=True|GCS_BUCKET=$BUCKET_NAME|API_BACKEND=$API_BACKEND|BACKEND_URL=https://$API_DOMAIN|$R2_ENV_VARS"
+  local env="PROD=True|GCS_BUCKET=$BUCKET_NAME|API_BACKEND=$API_BACKEND|$R2_ENV_VARS"
   local secrets="TBA_AUTH_KEY=tba-auth-key:latest,$R2_SECRET_VARS"
   gc run deploy "$API_SERVICE" \
     --image="$IMAGE_API" --region="$REGION" --platform=managed \
@@ -456,6 +461,13 @@ step_backend() {
     --set-secrets="$secrets" \
     --min-instances=0 --max-instances="$MAX_INSTANCES" \
     --cpu="$API_CPU" --memory="$API_MEMORY" --timeout=3600
+  local url
+  url="$(gc run services describe "$API_SERVICE" --region="$REGION" --format='value(status.url)')"
+  if [ -z "$url" ]; then
+    echo "ERROR: no run.app address read for $API_SERVICE after its creation" >&2
+    return 1
+  fi
+  gc run services update "$API_SERVICE" --region="$REGION" --update-env-vars="BACKEND_URL=$url"
 }
 
 step_seed() {

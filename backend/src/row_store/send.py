@@ -73,9 +73,12 @@ STORE = "main"
 # late run.
 OWED_MAX_S = 26 * 3600
 # A live season's debt (the current season's, the trailing season's while its window is
-# open) and the teams table's, older than this, is the failure row-store-owed: every tick
-# pays them (pay_owed(live_only=True)), so one three ticks have not paid is an API lagging
-# the pages, not a season catching up (the plan's Differences item 11, interfaces 16.8).
+# open) and the teams table's, of rows whose inputs changed, owed longer than this, is the
+# failure row-store-owed: every tick pays them (pay_owed(live_only=True)), so one three
+# ticks have not paid is an API lagging the pages, not a season catching up (the plan's
+# Differences item 11, interfaces 16.8). Rows owed only because the code that builds them
+# changed (a release's rebuild) answer a client the same before and after: they keep
+# OWED_MAX_S (ruled Thu 2026-12-17 on the phase 3 review's finding 1).
 OWED_LIVE_S = 900
 # The ledger's clock (epoch seconds); tests set it.
 _now: Callable[[], float] = time.time
@@ -425,9 +428,18 @@ def record_owed(store: str, year: int, owed: Dict[str, Tuple[int, int]], run: "f
     for entry, (rows, changed) in by_entry.items():
         if rows == 0:
             ledger.pop(entry, None)
+            continue
+        held = ledger.get(entry)
+        since = now if held is None else held["since"]
+        # Rows whose inputs changed are judged from when the entry first owed some, which
+        # a release's rebuild owed beside them does not move.
+        if changed == 0:
+            changed_since = None
+        elif held is not None and held["changed_since"] is not None:
+            changed_since = held["changed_since"]
         else:
-            since = ledger[entry]["since"] if entry in ledger else now
-            ledger[entry] = {"since": since, "rows": rows, "changed": changed}
+            changed_since = now
+        ledger[entry] = {"since": since, "rows": rows, "changed": changed, "changed_since": changed_since}
     if ledger != before:
         record.write_owed(store, ledger)
     judge_owed(ledger, run, now)
@@ -465,9 +477,15 @@ def is_live_entry(entry: str) -> bool:
     return entry == "teams" or trailing.is_live_year(int(entry))
 
 
-def owed_bound_s(entry: str) -> int:
-    """How old an entry's debt may be before it is the failure ``row-store-owed``."""
-    return OWED_LIVE_S if is_live_entry(entry) else OWED_MAX_S
+def overdue(entry: str, e: Dict[str, Any], now: float) -> Optional[Tuple[float, int]]:
+    """``(age, bound)`` when an entry's debt is the failure ``row-store-owed``, else None:
+    any debt owed longer than ``OWED_MAX_S``, and a live entry's rows whose inputs changed
+    owed longer than ``OWED_LIVE_S``."""
+    if now - e["since"] > OWED_MAX_S:
+        return now - e["since"], OWED_MAX_S
+    if is_live_entry(entry) and e["changed_since"] is not None and now - e["changed_since"] > OWED_LIVE_S:
+        return now - e["changed_since"], OWED_LIVE_S
+    return None
 
 
 def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: float) -> None:
@@ -475,24 +493,31 @@ def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: floa
     failures.gauge("row_store_owed", sum(e["rows"] for e in ledger.values()))
     failures.gauge("row_store_owed_age_s", now - oldest)
     for entry, e in sorted(ledger.items()):
-        bound = owed_bound_s(entry)
-        if now - e["since"] > bound:
+        late = overdue(entry, e, now)
+        if late is not None:
+            age, bound = late
             print(
-                f"ROW STORE {entry} owes {e['rows']} rows for {(now - e['since']) / 3600:.1f} h "
+                f"ROW STORE {entry} owes {e['rows']} rows ({e['changed']} changed) for {age / 3600:.2f} h "
                 f"(bound {bound / 3600:g} h)"
             )
             run.fail("row-store-owed", f"row_store/{entry}")
 
 
-def _pay(entry: str, budget: bool, budget_left_s: Optional[float] = None) -> bool:
-    """One ledger entry paid from its pipeline tables (``teams`` with the newest season's)."""
-    print(f"ROW STORE paying what is owed: {entry}")
-    left: Dict[str, Any] = {} if budget_left_s is None else {"budget_left_s": budget_left_s}
+def _tables_for(entry: str) -> Tuple[int, Any, Optional[List[Team]], Optional[Tuple[str, ...]]]:
+    """What one ledger entry is paid from, read from the pipeline tables (Parquet, through
+    ``db_duckdb``): a season's five tables (year, events, team_years, team_events, matches)
+    built into its objects, or the newest season's teams table; as ``publish_rows``' year,
+    objects, teams and ``only``."""
     if entry == "teams":
-        return publish_rows(
-            rs.newest_season(), None, rs.teams_from_tables(), only=("teams",), budget=budget, **left  # type: ignore[arg-type]
-        )
-    return publish_rows(int(entry), rs.objs_from_tables(int(entry)), None, budget=budget, **left)
+        return rs.newest_season(), None, rs.teams_from_tables(), ("teams",)
+    return int(entry), rs.objs_from_tables(int(entry)), None, None
+
+
+def _pay(entry: str, budget: bool) -> bool:
+    """One ledger entry paid from its pipeline tables, the sweep's way: no budget."""
+    print(f"ROW STORE paying what is owed: {entry}")
+    year, objs, teams, only = _tables_for(entry)
+    return publish_rows(year, objs, teams, only=only, budget=budget)
 
 
 def pay_owed(store: str = STORE, live_only: bool = False) -> None:
@@ -525,14 +550,28 @@ def _pay_live(entries: List[str]) -> None:
     ``publish_rows``); what is left stays on the ledger for the next tick."""
     started = rc._monotonic()
     budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
-    for entry in [e for e in entries if is_live_entry(e)]:
-        left = budget_s - (rc._monotonic() - started)
-        if left <= 0:
-            print(f"ROW STORE paying what is owed stopped before {entry}: the budget of {budget_s:g} s is spent")
-            return
-        if not _pay(entry, budget=True, budget_left_s=left):
-            print(f"ROW STORE paying what is owed stopped at {entry}: its payment failed")
-            return
+    read_s = 0.0
+    try:
+        for entry in [e for e in entries if is_live_entry(e)]:
+            if budget_s - (rc._monotonic() - started) <= 0:
+                print(f"ROW STORE paying what is owed stopped before {entry}: the budget of {budget_s:g} s is spent")
+                return
+            print(f"ROW STORE paying what is owed: {entry}")
+            # The read of the entry's tables is on the budget's clock. It cannot be cut
+            # short once begun; its length is the run figure row_store_owed_read_s, and a
+            # read that spends what was left sends nothing (the debt keeps its age).
+            read_from = rc._monotonic()
+            year, objs, teams, only = _tables_for(entry)
+            read_s += rc._monotonic() - read_from
+            left = budget_s - (rc._monotonic() - started)
+            if left <= 0:
+                print(f"ROW STORE paying what is owed stopped at {entry}: its read spent the budget of {budget_s:g} s")
+                return
+            if not publish_rows(year, objs, teams, only=only, budget=True, budget_left_s=left):
+                print(f"ROW STORE paying what is owed stopped at {entry}: its payment failed")
+                return
+    finally:
+        failures.gauge("row_store_owed_read_s", read_s)
 
 
 def _answers_within_budget(entry: str, run: "failures.Run") -> bool:

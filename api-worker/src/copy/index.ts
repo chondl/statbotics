@@ -26,7 +26,8 @@
 // request is compared and counted and writes no `copy-difference` line (16.5). The token is compared in constant time, digest against digest, and
 // appears on no line.
 import { percentDecode } from "../params";
-import { SYNTHETIC_AGENT_PREFIX } from "../request_class";
+// The copy token's one comparison, constant time (the phase 3 review's finding 13).
+import { carriesCopyToken, SYNTHETIC_AGENT_PREFIX } from "../request_class";
 import { familyOf, uncompared } from "../routes";
 import { rowStore } from "../row_store";
 import { equalUnderTies, orderUndefined, parseJson, rowKey } from "../compare";
@@ -115,13 +116,6 @@ async function digest(text: string): Promise<ArrayBuffer> {
 
 async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(await digest(text))].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function tokenValid(given: string, env: CopyEnv): Promise<boolean> {
-  const own = env.COPY_TOKEN;
-  if (own === undefined || own === "") return false;
-  const [a, b] = await Promise.all([digest(given), digest(own)]);
-  return crypto.subtle.timingSafeEqual(a, b);
 }
 
 function header(request: Request, name: string): string {
@@ -222,7 +216,7 @@ export async function answerWithCopy(
 ): Promise<Response> {
   const given = request.headers.get(TOKEN_HEADER);
   if (given === null) return answer();
-  if (!(await tokenValid(given, env))) {
+  if (!(await carriesCopyToken(request, env))) {
     return new Response(NOT_AUTHENTICATED, { status: 401, headers: { "content-type": "application/json" } });
   }
   // A forwarded request (interfaces 16.4): the legacy proxy's client's own request, sent

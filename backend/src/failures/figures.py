@@ -99,6 +99,9 @@ FIGURES: Dict[str, Figure] = {
     "row_store_checked": Figure(COUNT, "tables the check after a publish compared with the row store"),
     "row_store_differs": Figure(COUNT, "tables whose count or checksum differed in the row store"),
     "row_store_send_s": Figure(GAUGE, "seconds the last send to the row store took, its check included"),
+    "row_store_owed_read_s": Figure(
+        GAUGE, "seconds the tick's payment of live debts spent reading the pipeline tables, inside its budget"
+    ),
 }
 
 _ROW_STORE = (
@@ -113,7 +116,9 @@ _CYCLE = (
 )
 
 SOURCE_FIGURES: Dict[str, Tuple[str, ...]] = {
-    "tick": ("probes", "probes_changed", "scheduled", "idle", *_TBA, "live_copied", "live_deleted"),
+    "tick": (
+        "probes", "probes_changed", "scheduled", "idle", *_TBA, "live_copied", "live_deleted", "row_store_owed_read_s",
+    ),
     "cycle-current": _CYCLE,
     "cycle-trailing": _CYCLE,
     "job-row-store-fill": _ROW_STORE,

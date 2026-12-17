@@ -176,10 +176,12 @@ ships; each is explained under "Decisions this plan adds".
     about 20,000 rows is 40 batches, each allowed 10 s, under the pipeline lock). What a
     client of the API sees instead: answers from the rows last sent, which after a stopped
     or failed send can lag the pages; each tick (every 5 minutes) pays a live season's debt,
-    and a debt of a live season older than 15 minutes is the failure `row-store-owed`, so
+    and a live season's debt of rows whose inputs changed, owed longer than 15 minutes, is
+    the failure `row-store-owed` (rows rebuilt only for a release keep 26 h), so
     the API lags the pages by at most about 15 minutes before the lag is a recorded failure,
     unless the row store keeps refusing, which is `row-store-failed` at every publish. The
-    phase 2 bound of 26 h stays for past seasons only, which the daily sweep pays. Writes
+    phase 2 bound of 26 h stays for past seasons and for rows rebuilt only for a release.
+    Writes
     stay exact: nothing is rounded or skipped, only delayed.
 
 ## Choices made for the owner to confirm
@@ -1045,11 +1047,20 @@ publish, and going forward again is the same switch and one ship.
   minutes to `ship: ok`; the routing changes at `api-routes`, after the roll.
 - **What is lost**: nothing stored. The limits' figures for direct clients stop being
   written until the next cutover.
-- **When the coordinator goes back without asking** (decision 27): a verdict of "Observing
-  the cutover" fails (a Worker defect giving a wrong answer; the 5xx or 4xx share over its
-  bound with at least the minimum sample; a user agent of the bake that stops asking with
-  errors at the API Worker; the latency verdict `over` with at least the minimum sample), or
-  the legacy API address answers anything but the API Worker's answers. A verdict of `too
+- **When the coordinator goes back without asking** (decision 27), each read from `make
+  cutover-report` with `MIN_SAMPLE=100` (the rule in numbers, set after the phase 3
+  review): (1) a Worker defect giving a wrong answer (`make compare-live` `D` > 0 on a line
+  that is not equal under ties, or a client's report); (2) a family and size whose block
+  after holds at least 100 requests with a 99th percentile over 2 s (ordinary) or 5 s
+  (bulk), the verdict `over`; (3) a 5xx or 4xx share `above` the server's: the block after
+  and the server's lines in the same hours of the day over the bake (the row `like`, the
+  synthetic test's hours left out) each hold at least 100 requests, and the API Worker's
+  share exceeds the server's by more than 1 percentage point (one request in 100); (4) a
+  user agent marked `fell to none`: at least 100 requests a day before, none after, and its
+  rate in the same hours of the day before made at least 10 requests expected over the
+  hours after (a Poisson count expected at 10 is 0 about one time in 22,000), with errors
+  of its requests at the API Worker; (5) the legacy API address answering anything but
+  the API Worker's answers (`make synthetic-test PART=http-legacy`, a line not equal). A verdict of `too
   few` acts on nothing, and the passed-through paths' own row is not a reason to go back
   (going back does not change them). The fix then follows as its own pull request and the
   cutover is repeated.
@@ -1099,6 +1110,34 @@ its evidence:
 10. **A route flipped under requests**: `make route-flip-check` passed (no request to the
     rig's route-test address answered by anything but a Worker while its route changed
     Worker twice).
+11. **`content-length` through the legacy forward**: a Worker's request to another zone asks
+    for compression, so an answer passed back to a client that asked for none may lose its
+    `content-length`. Observed by `make legacy-forward-check` after the preparatory ship
+    (it compares that header for each request of its set) and by `make synthetic-test
+    PART=http-legacy` (every `Accept-Encoding` form of the HTTP part through the forward);
+    a difference is fixed in the legacy proxy, or listed with its evidence, before the
+    cutover.
+12. **A read in flight while a ship uploads the API Worker**: every ship uploads it, which
+    starts the row store's object again, and the Worker has no second try, so a read in
+    flight then would be a 500. Observed at the preparatory ship: `make sentry-open` (an API
+    Worker 5xx is a Sentry error) and `make api-latency DAYS=1` (the API Worker's 5xx at the
+    test address and in the copies) over the minutes of the ship log's `deploy-api-worker`
+    step, against the copies the bake sends through every minute. None is the evidence; any
+    is a defect found and fixed before the cutover.
+13. **Cloudflare's analytics script in the Worker's HTML documentation pages**: the primary
+    zone writes its Web Analytics beacon into HTML it serves (seen in the server's `/docs`,
+    `/redoc` and `/docs/oauth2-redirect` through the proxy Worker: 1,310, 1,270 and 3,379
+    bytes against the copies' 943, 903 and 3,012). Cloudflare's documentation (Web
+    Analytics, "Get started" and "Rules", read Thu 2026-12-17) states the automatic setup
+    injects the beacon on every page of a proxied zone by default, scoped by Web Analytics
+    rules per hostname and path, and not at all for an answer sent with `Cache-Control:
+    no-transform`; it does not say whether Worker answers are excluded, and the proxy's
+    answers show they are not. So the API Worker's pages at the API addresses are expected
+    to carry the same script as the server's do now. Observed by `make synthetic-test
+    PART=http` (it compares the three pages at the primary API address with the test
+    address, headers and bytes): equal bytes, or a difference recorded with its evidence in
+    the progress file and added to the synthetic test's allowed differences or server
+    defects, before the cutover.
 
 ### Step 0 (coordinator)
 
@@ -1267,7 +1306,7 @@ interfaces 16.2, 16.4 (the proxy's side), 16.9.
       `legacy-forward-check` and `route-flip-check` call their scripts with the addresses
       they name"; "the first part runs `proxy-secrets` after `proxy-permissions`, before
       anything is built or uploaded"; "the first part runs `legacy-forward-check` directly
-      after `api-routes`". `test_proxy_secrets.py`: "it reads the bindings of
+      after `upload-proxies`, before the roll" (moved there after the phase 3 review). `test_proxy_secrets.py`: "it reads the bindings of
       `statbotics-api-worker` and of `statbotics-proxy` in both accounts and fails, naming
       the Worker, when one holds no `COPY_TOKEN`"; "it writes nothing". D1: fail. Implement
       in the `Makefile`, `ship.env`, `proxy_secrets.py` and the `deploy.sh` step
@@ -1423,8 +1462,9 @@ Two ships by `make ship`, every deploy identical: the preparatory ship (all of p
 code, the routing switch at `statbotics-proxy`), then the cutover ship (only the routing
 switch changed); one more per fix. The preparatory ship changes three things for the
 server while it still answers clients: its own calls go to its own address with their user
-agent, each tick pays the live seasons' debts within the 15 s budget, and a live season's
-debt is a failure after 15 minutes. The publish itself is as in phase 2.
+agent, each tick pays the live seasons' debts within the 15 s budget (after the cycle it
+scheduled, never in a daily job's minute), and a live season's rows whose inputs changed,
+owed longer than 15 minutes, are a failure. The publish itself is as in phase 2.
 
 **What the cutover leaves unused, and when it goes.** The primary proxy, both proxies' copy
 code, the copy comparison in the API Worker, `make copy-differences`, the test forward and
@@ -1782,8 +1822,10 @@ schedule.
     the target in `x-statbotics-forward-target`, `primary` or `test`) from the preparatory
     ship on, and answers every other request as before; `make legacy-forward-check` reads
     the legacy API address through it, and runs as a first-part step of every ship directly
-    after `api-routes`, so a cutover ship whose forward fails stops before the pages are
-    uploaded. `make route-flip-check` changes the Worker of a rig-only route-test address's
+    after `upload-proxies` and before the roll, the first moment its subject is live, so a
+    ship whose forward fails stops before the server or the pages change (at the cutover ship
+    the primary route still names the proxy then; `api-worker-check` sees both API
+    addresses on the API Worker after `api-routes`). `make route-flip-check` changes the Worker of a rig-only route-test address's
     route twice under requests. Both are listed in interfaces 16.12.
 35. **The ship proves each proxy holds its copy token** (`proxy-secrets`, first part, before
     anything is built): the 500 of a legacy proxy without it stays as the visible failure,

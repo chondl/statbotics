@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """The legacy API address's forward, checked (server-on-Cloudflare interfaces, sections
-16.2 and 16.4): the ship's step `legacy-forward-check`, directly after `api-routes`, and
-`make legacy-forward-check`. Standard library only.
+16.2 and 16.4): the ship's step `legacy-forward-check`, directly after `upload-proxies` and
+before the roll (its subject, both proxies and the API Worker, is live from then; a failure
+stops the ship before the server or the pages change), and `make legacy-forward-check`.
+Standard library only.
 
   legacy_forward_check.py --served-by <API_ADDRESSES_SERVED_BY> --legacy https://<legacy API address> \\
       --primary https://<primary API address> --test https://<test address> --project P --secret copy-token
@@ -23,7 +25,7 @@ and its forwarded ones come from one address with one user agent, so the API Wor
 one client when it took a forwarded request's client from its headers, and two when it
 counted the legacy proxy. A line is written at the end of each five-minute interval and is
 readable in Sentry about a minute later, so the read waits up to LINES_WAIT_S for the first
-line, then LINES_SETTLE_S more for any other.
+line, then LINES_SETTLE_S more for any other (each bound explained where it is set).
 
 The copy token is read from Google's secret store into this process (only when the switch
 is at the proxy, the one case it is sent) and sent in the forward-test header only; it is
@@ -53,9 +55,14 @@ ALLOWED = {"date", "server", "cf-ray", "alt-svc", "nel", "report-to", "cf-cache-
 SET = [("GET", "/v3/team/254", {}), ("GET", "/v3/matches?year=2026&limit=1000", {}), ("GET", "/v3/team/99999", {}),
        ("GET", "/v3/teams?limit=abc", {}), ("HEAD", "/v3/team/254", {}),
        ("OPTIONS", "/v3/team/254", {"Origin": ORIGIN, "Access-Control-Request-Method": "GET"})]
-LINES_WAIT_S = 600
+# The read-back's wait: the API Worker writes a client's client-limits line at the end of the
+# five-minute interval (on the clock's five minutes) its requests fell in, so at most 300 s
+# after the check's first request; Sentry makes a line readable about a minute after it
+# accepts it; 30 s for a late read. A second client's line (the proxy's, the fault looked
+# for) is written by the same interval's end, so 30 s after the first line settles it.
+LINES_WAIT_S = 300 + 60 + 30
 LINES_POLL_S = 15
-LINES_SETTLE_S = 60
+LINES_SETTLE_S = 30
 TIMEOUT_S = 60.0
 
 

@@ -265,7 +265,9 @@ UPLOAD_PROXIES_CMD = env COPY_REQUESTS=$(COPY_REQUESTS) API_ADDRESSES_SERVED_BY=
 # Phase 3 (interfaces 16.2). proxy-secrets, before anything is built or uploaded: both proxies
 # and the API Worker hold the copy token; it writes nothing. api-routes, after the roll: the
 # primary API address's route names the routing switch API_ADDRESSES_SERVED_BY.
-# legacy-forward-check, directly after it: the legacy API address's forward, checked.
+# legacy-forward-check, directly after upload-proxies and before the roll: the legacy API
+# address's forward, checked as soon as its subject is live, so a failure changes neither the
+# server nor the pages.
 PROXY_SECRETS_CMD = python3 -u $(RIG_DIR)/proxy_secrets.py --api-worker $(API_WORKER) --proxy $(PROXY_WORKER) \
   --api $(CF_API)
 API_ROUTES_CMD = env API_ADDRESSES_SERVED_BY=$(API_ADDRESSES_SERVED_BY) API_DOMAIN=$(API_DOMAIN) CF_API=$(CF_API) \
@@ -306,9 +308,9 @@ deploy-api: require-ship ## (partial, ALLOW_PARTIAL=1 only — use `make ship`) 
 # before anything is built or written), build-api, export-site,
 # upload-tool (fetches wrangler), api-worker-deps and deploy-api-worker (the API
 # Worker), upload-proxies (both accounts' proxy Workers with COPY_REQUESTS and the
-# routing switch, then the primary's log export), roll, api-routes (the primary API
-# address's route names API_ADDRESSES_SERVED_BY), legacy-forward-check (the legacy API
-# address's forward), then the two-step upload: upload-files
+# routing switch, then the primary's log export), legacy-forward-check (the legacy API
+# address's forward), roll, api-routes (the primary API address's route names
+# API_ADDRESSES_SERVED_BY), then the two-step upload: upload-files
 # (step one: the live build's pages with every build's files), files-check (the
 # new build's files asked at the site until served, bounded) and upload-pages
 # (step two: the new pages, then `shipped`). Both halves are built before
@@ -332,6 +334,7 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	test -n "$$POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: POPCORNPENGUINS_CLOUDFLARE_ACCOUNT_ID is not set"; exit 1; }; \
 	test -n "$$CLOUDFLARE_API_TOKEN" || { echo "ERROR: CLOUDFLARE_API_TOKEN is not set (the legacy account's, for its proxy's upload)"; exit 1; }; \
 	test -n "$$CLOUDFLARE_ACCOUNT_ID" || { echo "ERROR: CLOUDFLARE_ACCOUNT_ID is not set (the legacy account's, for its proxy's upload)"; exit 1; }; \
+	test -n "$$SENTRY_AUTH_TOKEN" || { echo "ERROR: SENTRY_AUTH_TOKEN is not set (legacy-forward-check reads the API Worker's lines in Sentry)"; exit 1; }; \
 	test -n "$(WORKER_COMPATIBILITY_DATE)" || { echo "ERROR: no compatibility_date read from $(DEPLOY_DIR)/api-worker/wrangler.toml"; exit 1; }; \
 	case "$(COPY_REQUESTS)" in 0|1) ;; *) echo "ERROR: COPY_REQUESTS must be 0 or 1 in ship.env, not '$(COPY_REQUESTS)'"; exit 1;; esac; \
 	case "$(LIMITS_ACT)" in 0|1) ;; *) echo "ERROR: LIMITS_ACT must be 0 or 1 in ship.env, not '$(LIMITS_ACT)'"; exit 1;; esac; \
@@ -354,9 +357,9 @@ ship: check-deploy-src ## ⭐ THE ONLY WAY TO DEPLOY: build both halves, roll th
 	  first api-worker-deps $(API_WORKER_DEPS_CMD); \
 	  first deploy-api-worker bash -c '$(DEPLOY_API_WORKER_CMD)'; \
 	  first upload-proxies $(UPLOAD_PROXIES_CMD); \
+	  first legacy-forward-check $(LEGACY_FORWARD_CHECK_CMD); \
 	  first roll bash -c '$(ROLL_CMD)'; \
 	  first api-routes $(API_ROUTES_CMD); \
-	  first legacy-forward-check $(LEGACY_FORWARD_CHECK_CMD); \
 	  first upload-files bash -c '$(UPLOAD_FILES_CMD)'; \
 	  first files-check $(FILES_CHECK_CMD); \
 	  first upload-pages bash -c '$(UPLOAD_PAGES_CMD)'; \

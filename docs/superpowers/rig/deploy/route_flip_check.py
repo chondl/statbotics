@@ -31,7 +31,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 API = "https://api.cloudflare.com/client/v4"
 TOKEN_VAR = "POPCORNPENGUINS_CLOUDFLARE_API_TOKEN"
-USER_AGENT = "statbotics-route-flip-check/1"
+# The synthetic test's prefix (api-worker/src/request_class.ts SYNTHETIC_AGENT_PREFIX): the
+# API Worker counts these requests as the rig's, `synthetic`, left out of the cutover
+# report's latency blocks, though the route-test address is no address it names.
+USER_AGENT = "statbotics-synthetic-test/route-flip-check/1"
 PROXY, API_WORKER = "statbotics-proxy", "statbotics-api-worker"
 RATE = 10
 LEAD_S = 5

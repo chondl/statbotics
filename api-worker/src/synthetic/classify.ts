@@ -84,8 +84,20 @@ function redirectOrigin(a: Observed, b: Observed, headersDiffer: string[]): bool
   const lb = header(b, "location");
   if (la === undefined || lb === undefined) return false;
   const ma = /^http:\/\/[^/]+(\/.*)$/.exec(la);
-  const mb = /^https:\/\/[^/]+(\/.*)$/.exec(lb);
-  return ma !== null && mb !== null && ma[1] === mb[1] && sameBytes(a.body, b.body);
+  const mb = /^https:\/\/([^/]+)(\/.*)$/.exec(lb);
+  // The API Worker's side names the address it asked (the phase 3 review's finding 10).
+  return ma !== null && mb !== null && mb[1] === b.host && ma[1] === mb[2] && sameBytes(a.body, b.body);
+}
+
+// The failure check's path, passed through to the server (interfaces 16.5).
+const FAILURE_CHECK = "/v3/data/failures";
+// The fields of a passed-through answer that are clocks by definition: the failure check's
+// `checked` (backend/src/failures/route.py), the moment its answer was made.
+export const CLOCK_FIELDS: ReadonlySet<string> = new Set(["checked"]);
+
+function withoutClock(body: unknown): unknown {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) return body;
+  return Object.fromEntries(Object.entries(body as Record<string, unknown>).filter(([k]) => !CLOCK_FIELDS.has(k)));
 }
 
 function keysOf(o: Observed): string[] | undefined {
@@ -100,8 +112,10 @@ export function classify(
   b: Observed,
   sortValueOf?: (key: string) => unknown,
 ): Classification {
-  if (failed(b)) return defect(`the API Worker answered ${b.status === 0 ? "nothing" : b.status}`);
-  if (failed(a)) {
+  // The failure check answers 503 when a source fails: its answer, not a fault of the side.
+  const failedHere = (o: Observed) => failed(o) && !(line.path === FAILURE_CHECK && o.status === 503);
+  if (failedHere(b)) return defect(`the API Worker answered ${b.status === 0 ? "nothing" : b.status}`);
+  if (failedHere(a)) {
     return { kind: "server_defect", signature: "transient-5xx", detail: `the server answered ${a.status === 0 ? "nothing" : a.status}` };
   }
   const headersDiffer = comparedHeadersThatDiffer(line, a, b);
@@ -118,6 +132,21 @@ export function classify(
       return defect(`keys ${cut(ka?.join(","))} against ${cut(kb?.join(","))}`);
     }
     return headersDiffer.length === 0 ? { kind: "equal" } : defect(`headers differ: ${headersDiffer.join(", ")}`);
+  }
+
+  if (line.path === FAILURE_CHECK) {
+    // Both sides are two calls of the server (the API Worker passes the path through), and
+    // its body states the moment it was made (`checked`): a clock by definition, left out;
+    // every other field, the status and the content type compared whole (the phase 3
+    // review's finding 4; the synthetic test document, "How results are classified").
+    if (ra.status !== rb.status || ra.contentType !== rb.contentType) {
+      return defect(`status ${ra.status} ${ra.contentType} against ${rb.status} ${rb.contentType}`);
+    }
+    const pa = withoutClock(parseJson(ra.body));
+    const pb = withoutClock(parseJson(rb.body));
+    const pointer = firstDifference(pa, pb);
+    if (pointer !== undefined) return defect(`server ${cut(ra.body)} worker ${cut(rb.body)}`, pointer);
+    return headersDiffer.length === 0 ? { kind: "equal" } : headerDefect(a, b, headersDiffer);
   }
 
   if (redirectOrigin(a, b, headersDiffer) && ra.contentType === rb.contentType) {

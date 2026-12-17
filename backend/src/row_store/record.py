@@ -12,10 +12,11 @@ every row.
 
 Beside the records, one ledger per row store of what is owed,
 ``state/row_store/{store}/owed.json``, ``{"schema": 1, "owed": {key: {"since": s,
-"rows": n, "changed": c}}}``, a key per season (``"2019"``) and ``"teams"``: rows a
-publish planned and did not bring to the record (built and not acknowledged, not built,
-or deletes not sent), ``changed`` of them because their inputs changed (the rest built
-again only because the code changed), owed since ``since`` (epoch seconds). The publish
+"rows": n, "changed": c, "changed_since": t}}}``, a key per season (``"2019"``) and
+``"teams"``: rows a publish planned and did not bring to the record (built and not
+acknowledged, not built, or deletes not sent), ``changed`` of them because their inputs
+changed (the rest built again only because the code changed), owed since ``since``
+(epoch seconds), the changed ones since ``changed_since`` (``null`` while none is owed). The publish
 step writes it at its end; the daily sweep pays every entry (``send.pay_owed``).
 
 Read and written through ``state_objects`` (by generation, ``no-store``). An absent
@@ -176,7 +177,12 @@ def replace_record(
 
 
 def read_owed(store: str) -> Dict[str, Dict[str, Any]]:
-    """key -> {"since", "rows", "changed"}; an absent ledger owes nothing."""
+    """key -> {"since", "rows", "changed", "changed_since"}; an absent ledger owes nothing.
+
+    ``changed_since``: when rows whose inputs changed were first owed in the entry's
+    current debt (``None`` while it owes none). A ledger written by the release before
+    the phase 3 join holds no ``changed_since``; its changed rows can be no older than the
+    debt itself, so ``since`` stands for it (the stricter of the two readings)."""
     key = owed_key(store)
     obj = _read_json(key, "owed")
     if obj is None:
@@ -186,6 +192,9 @@ def read_owed(store: str) -> Dict[str, Dict[str, Any]]:
         isinstance(e, dict) and {"since", "rows", "changed"} <= set(e) for e in owed.values()
     ):
         raise RecordUnavailable(f"{key}: not a ledger of schema {SCHEMA}", "owed")
+    for e in owed.values():
+        if "changed_since" not in e:
+            e["changed_since"] = e["since"] if e["changed"] > 0 else None
     return owed
 
 

@@ -115,6 +115,8 @@ export type Observed = {
   body: Uint8Array;
   headersMs: number;
   endMs: number;
+  // The address the side asked (its host), which a slash redirect of the API Worker names.
+  host: string;
 };
 
 export type Classification = {

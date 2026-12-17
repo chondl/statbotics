@@ -145,7 +145,21 @@ first step that fails:
    `transformstream_enable_standard_constructor`, `fixup-transform-stream-backpressure`)
    are what the copying path needs. None changes a well-formed `GET` of the API; the
    API's own paths and parameters hold no `//` or malformed escapes.
-9. `roll`: `gcloud run services update statbotics-api --image …
+   The new primary proxy drops every `x-statbotics-*` header before asking the server, so
+   in the minutes between this step and the roll the previous revision's own calls, still
+   sent through the API address, reach the server without their `X-Statbotics-Trigger`,
+   and a cycle started then carries no trigger on its run lines (only at the preparatory
+   ship: from it on the server's own calls go to its own address).
+9. `legacy-forward-check`: `legacy_forward_check.py` (§3, "The cutover") checks the
+   legacy API address's forward against the address it reaches. It runs directly after
+   `upload-proxies`, the first moment its subject (both proxies and the API Worker) is live,
+   so a failure stops the ship before the server is rolled or the pages change. It needs
+   `SENTRY_AUTH_TOKEN` (it reads back the API Worker's `client-limits` lines; the ship checks
+   the token's presence at its start) and reads the copy token from Google's secret store.
+   Its read-back waits at most 390 s: a client's `client-limits` line is written at the end
+   of the five-minute interval its requests fell in (300 s at most), readable in Sentry
+   about a minute later, and 30 s for a late read.
+10. `roll`: `gcloud run services update statbotics-api --image …
    --update-env-vars` with exactly `RELEASE_COMMIT`, `SENTRY_DSN`,
    `R2_PRIVATE_BUCKET`, the row store's `ROW_STORE_URL`, `BACKEND_URL` (the server's own
    `run.app` address, read from the service; the step fails when none is read), the
@@ -156,17 +170,12 @@ first step that fails:
    ROW_STORE_TOKEN=row-store-token:latest` (`--list roll-secrets`); every other
    setting the service holds is kept. With `BACKEND_URL` at its own address, the server's
    own calls reach it whichever Worker answers the API addresses.
-10. `api-routes`: `deploy.sh api-routes` reads the primary zone's Worker routes, finds
+11. `api-routes`: `deploy.sh api-routes` reads the primary zone's Worker routes, finds
    `api-statbotics.popcornpenguins.com/*` (none is a failure naming it) and, when it names
    another Worker than the routing switch, writes the switch to it, one write. It prints
    `api-routes: api-statbotics.popcornpenguins.com/* names <Worker> (changed|unchanged)`. It
    comes after the roll, so `BACKEND_URL` is the server's own address before any route
    changes.
-11. `legacy-forward-check`: `legacy_forward_check.py` (§3, "The cutover") checks the
-   legacy API address's forward against the address it reaches; a failure stops the ship
-   before the pages are uploaded. It needs `SENTRY_AUTH_TOKEN` (it reads back the API
-   Worker's `client-limits` lines) and reads the copy token from Google's secret store; it
-   waits up to 10 minutes for its line in Sentry, so every ship is that much longer.
 12. `upload-files`: `site_static.py stage`, then `site_static.py step-one`, which
    writes step one of the two-step upload into `frontend/out-step-one` (the live
    build's pages with every file under `_next/static/`: the new build's and
@@ -253,7 +262,7 @@ measurements:
 | `settings-check` | nothing of a passing kind: one read of the service's settings by `gcloud` | refuses the roll naming each missing setting | none |
 | `proxy-secrets` | one slow or refused read of a Worker's bindings | each read tried again on a timeout or 429/5xx, 4 tries, 2, 5 and 10 s apart; a Worker without the secret, or a refusal, fails at once | 17 s of waits a read |
 | `api-routes` | nothing of a passing kind: two reads and at most one write of Cloudflare's interface | every answer is checked; a refused call stops the ship before the pages are uploaded | none |
-| `legacy-forward-check` | a publish between the forwarded and the direct ask of a request; the API Worker's `client-limits` line not yet readable in Sentry (written at the end of its five-minute interval, readable about a minute later) | a request that differs is asked of both once more and differs only when the second asks do too; each read tried again on a timeout or 429/5xx (3 tries, 2 and 5 s apart); Sentry read every 15 s for up to 600 s until its line arrives, then 60 s more for any other client's line | 600 s, two intervals and their minute of lag twice over; not yet measured, so the preparatory ship's lines are its evidence |
+| `legacy-forward-check` | a publish between the forwarded and the direct ask of a request; the API Worker's `client-limits` line not yet readable in Sentry (written at the end of its five-minute interval, readable about a minute later) | a request that differs is asked of both once more and differs only when the second asks do too; each read tried again on a timeout or 429/5xx (3 tries, 2 and 5 s apart); Sentry read every 15 s for up to 390 s until its line arrives, then 30 s more for any other client's line (written by the same interval's end) | 390 s: one five-minute interval (the line is written at its end, on the clock's five minutes), Sentry's minute of lag and 30 s for a late read; not yet measured, so the preparatory ship's lines are its evidence |
 | `archive-check` | one failed read of `builds.json` in R2 | `r2_api.py` tries a call that gets no answer, a 429 or a 5xx again, 3 requests in all, 2 and 5 s apart; an absent list or a refusal still stops the ship | 7 s of waits |
 | `failure-init` | one failed R2 call | the same retry of `r2_api.py` | 7 s of waits |
 | `api-worker-check` | the new Worker version not yet at the location asked (Cloudflare's "Version skew"), or the test address's certificate not yet issued at the Worker's first deploy | asks the test address's `/v3/` every 5 s until it names the release, each read tried again on a timeout or 429/5xx (4 tries, 2, 5 and 10 s apart), for at most 180 s (`--release-wait`, `--poll`); reads the Worker scripts list once, with the same retries; a route naming another Worker, or none, fails at once | 180 s, the commit rule's bound; not yet measured for the API Worker, so the first ships' lines (`serves release … after N s`) are its evidence |
@@ -340,9 +349,8 @@ upload, the API Worker's deploy and check, the primary proxy's upload, the build
 archive and the private bucket, and the legacy account's `CLOUDFLARE_API_TOKEN` and
 `CLOUDFLARE_ACCOUNT_ID` for the legacy proxy's upload and `proxy-secrets`, and
 `SENTRY_AUTH_TOKEN` for `legacy-forward-check`; the ship check inside
-`make ship` also needs `playwright-cli`. The ship checks `SENTRY_AUTH_TOKEN` only at
-`legacy-forward-check`, after the roll and `api-routes`: a ship started without it fails
-there, before the pages are uploaded.
+`make ship` also needs `playwright-cli`. The ship checks the presence of every one of these
+variables by name at its start, before anything is built.
 
 The ship's export step installs the site's packages itself: it runs
 `yarn install --frozen-lockfile` in `frontend/` before `yarn export`, which
@@ -695,10 +703,14 @@ budget, not every entry's tries. A publish the budget stopped records the note `
 `row_store_owed` and `row_store_owed_age_s` give the ledger's rows and the age of its
 oldest debt). Every five-minute tick also pays the debts of the live seasons (the current
 season, and the trailing season while its window is open) and of the teams table, within
-the same budget, under the pipeline lock it holds; a tick that finds the lock held pays
-nothing. A debt has two bounds, after which it is the failure `row-store-owed` at every
-publish, tick and sweep while it stands: 15 minutes (three ticks) for a live season's or
-the teams table's, and 26 h, which the sweep has had its day to pay, for a past season's.
+the same budget (its read of the tables included, the tick's figure
+`row_store_owed_read_s`), under the pipeline lock it holds; a tick that finds the lock held
+pays nothing, a tick that scheduled a cycle pays after it, and a tick in a daily job's
+minute pays nothing. A debt has two bounds, after which it is the failure `row-store-owed`
+at every publish, tick and sweep while it stands: 15 minutes (three ticks) for a live
+season's or the teams table's rows whose inputs changed, and 26 h, which the sweep has had
+its day to pay, for every other debt (a past season's, or rows built again only because a
+release changed the code, which answer a client the same).
 A client of the API meanwhile gets the rows last sent. A release builds every row again,
 the rows whose inputs changed first, so the note is expected for a publish or two after a
 ship, and a `row-store-owed` is not. A check that finds a table different, or a row the publish did
