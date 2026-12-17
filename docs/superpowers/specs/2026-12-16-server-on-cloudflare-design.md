@@ -136,8 +136,9 @@ flowchart TB
   matches is 5.8 MB of JSON, which takes about 75 ms inside the row store. A Python
   process in a container on Cloudflare, tested the same way, spent so long encoding such
   pages that 33 at once needed 15.7 s; the server as built needed 39 s.
-- **The row store is in one Cloudflare location**, in the western United States. The API
-  Worker and the cache run at every location. When the row store cannot be reached, a
+- **The row store is in one Cloudflare location**, in the western United States, and
+  answers one request at a time. The API Worker and the cache run at every location and
+  in as many copies as the requests need, so the row store is what a burst queues at. When the row store cannot be reached, a
   request the cache holds is still answered and any other request fails with a 5xx, which
   is a Sentry issue.
 - **The API Worker is TypeScript.** Workers run it with no start-up delay; Python in a
@@ -675,6 +676,10 @@ The move is planned for a day on which no event is live.
 - **Latency for clients far from the western United States.**
 - **Whether TBA's score notices are enabled and how fast they arrive.** The design needs
   only the every-minute asking.
+- **How long a score takes from the field to TBA.** Every lateness figure here starts when
+  TBA has the score. TBA records when a match's result was posted at the field; the
+  pipeline records when it first saw each score, and the difference is that delay plus
+  the mirror's own.
 - **Durable Object time** for the row store and the clients' queues over a month.
 
 ## Differences from the code as built
