@@ -960,17 +960,56 @@ database in a Durable Object holding each row's filter columns and its finished 
 shapes in [the interfaces](../docs/superpowers/plans/2026-12-17-server-on-cloudflare-interfaces.md),
 sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every request.
 
-- **What the step does.** `send.publish_rows(year, objs, teams)` builds the season's rows
-  (`rows.build_rows` through `rows.with_boards`; a row's `body` is `answer.answer_json`,
-  the route's own bytes, which `tests/test_row_store_answer.py` holds to the server's app)
-  and sends the rows whose hash differs from the last-sent record
+- **What the step does.** `send.publish_rows(year, objs, teams)` builds only the rows
+  that changed and sends those whose hash differs from the last-sent record
   (`state/row_store/main/{year}/{table}.json`, `state/row_store/main/teams.json`, by
   generation, `no-store`), with deletes of the keys gone, in batches of
   `ROW_STORE_BATCH_ROWS` with a pause of `ROW_STORE_PAUSE_S` after each, table by table
-  (`year`, `events`, `team_years`, `team_events`, `matches`, `teams`), then commits. The
-  record takes every acknowledged row whatever the outcome, so the next publish of the
-  season sends what is owed and nothing twice. After a complete send, the check compares
-  each table's count and checksum with the row store's.
+  (`year`, `events`, `team_years`, `team_events`, `matches`, `teams`), then commits. A
+  row's `body` is `answer.answer_json`, the route's own bytes, which
+  `tests/test_row_store_answer.py` holds to the server's app.
+- **Only the rows that changed are built.** The record keeps beside each row's hash
+  `"d:v"`: the digest `d` of what the row was built from (`rows.input_digests`: the
+  object's field values, pickled with no memo so the bytes depend on the values alone;
+  for a match also its event's name and week and its place in the season's order,
+  `boards.board_inputs`) and the version `v` of the code that built it
+  (`rows.inputs_version`: a digest of `src`, the schema, Python and the packages that
+  make a row's bytes, and `CURR_YEAR`). Each publish digests every object of the season
+  and builds (`rows.build_some`, the board columns through `boards.board_columns` for
+  those matches alone) first the rows whose digest differs from the record's, with the
+  deletes, then the rows whose digest is the record's under another version (a release
+  builds every row again): a row whose inputs and code are the record's has the record's
+  hash. So it sends exactly what a whole-season build (`rows.build_rows` through
+  `rows.with_boards`, which the fill and the replay still use) diffed against the record
+  sends; `tests/test_row_store_changed_rows.py` proves it batch for batch over partial
+  runs of the recorded events and through a refused send, the same rows after a change
+  of code, and field by field that every field a row reads moves its digest. Ranks and
+  percentiles that move across the season move their rows' digests. The record takes
+  every acknowledged row, and the digest of every row built whose hash it now holds,
+  whatever the outcome. A record the fill made from the tables builds again, and does
+  not send, the rows whose values the run holds in other types (an int in a float
+  column, JSON read back).
+- **What is owed.** What a publish planned and did not bring to the record (rows not
+  built, built and not acknowledged, deletes not sent) is kept per season and for the
+  teams in the ledger `state/row_store/main/owed.json` (`record.read_owed`: since when,
+  rows, rows whose inputs changed). The next publish of the season pays it, and the daily
+  sweep (`send.pay_owed`, at the end of `revalidate_tba`'s run) pays every entry with no
+  budget, each season from its pipeline tables, so a past season, which publishes only at
+  its reprocess, ends caught up without anyone acting; the fill clears its seasons'
+  entries. A publish the budget stopped notes `row-store-behind`, its log line giving the
+  rows owed; the run figures `row_store_owed` and `row_store_owed_age_s` give the
+  ledger's rows and its oldest debt's age; a debt older than `send.OWED_MAX_S` (26 h: the
+  sweep's day and 2 h of slack) is the failure `row-store-owed`, subject
+  `row_store/{year}` or `row_store/teams`, at every publish and sweep while it stands.
+  A step that fails before its plan (a last-sent record that cannot be read) writes no
+  ledger entry: it is the failure `row-store-failed`, and for a past season the fill
+  (`make row-store-fill YEAR=…`) is what repairs it.
+- **The check.** After a complete send the check compares each table's count and
+  checksum with the row store's: it shows that the row store holds the record plus what
+  was built. Then `send.check_sample` builds `ROW_STORE_CHECK_SAMPLE` (50) rows the
+  publish did not build, drawn by the publish's number so publishes go round the season,
+  and compares them with the record: a row a wrong digest skipped is `row-store-differs`.
+  The fill's check compares every row built from the tables.
 - **Where it runs.** After the snapshot, at five places in `src/data/main.py`: the partial
   current-season cycle, `publish_curr_year`, the trailing publish, a past season's
   recompute (after its record and Events order files) and `refresh_teams` (the teams table
@@ -991,15 +1030,19 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   a season's etags when its reprocess recorded only these kinds or `health-check-failed`
   (`sweep.AFTER_THE_PUBLISH`). A check that differs records `row-store-differs`; the fill
   repairs it once its cause is found. Nothing raised holds the token.
-- **The budget.** `ROW_STORE_SEND_BUDGET_S` (15 s) counts from the built rows: the
-  record's reads, every call, the waits and pauses, and the check. Each call's time-out is
-  the smaller of `ROW_STORE_TIMEOUT_S` and what is left, no call starts once it is spent,
-  and no batch is sent unless the batch, the commit and the check's calls (one a table)
-  still fit at the slowest call so far. A send stopped by the budget commits what it sent
-  and records the note `row-store-behind`, as does a complete send that left no time for
-  the check; the next publish sends the rest. Building the rows is outside the budget: a
-  whole season (2026, 48,821 rows) takes 28 to 30 s of CPU and 1.1 GB of memory (the
-  plan's "Differences from the approved design", item 4).
+- **The budget.** `ROW_STORE_SEND_BUDGET_S` (15 s) counts from the step's start: the
+  record's reads, the digests, building the rows, every call, the waits and pauses, and
+  the check. Each call's time-out is the smaller of `ROW_STORE_TIMEOUT_S` and what is left,
+  no call starts once it is spent, and no rows are built and no batch is sent unless
+  building them (at the slowest build so far), the batch, the commit and the check's calls
+  (one a table) still fit at the slowest call so far. A send stopped by the budget commits
+  what it sent and records the note `row-store-behind`, as does a complete send that left
+  no time for the check; what is left is owed (above). Measured on the 2026
+  season (the plan's "Differences from the approved design", item 4): a publish after one
+  scored match builds the 2,522 rows it changed in 4.3 s of CPU, one after a run that
+  changed nothing builds none in about 3 s; the digests of the whole season cost 1.3 to
+  2.7 s of that at every publish, building under 1 ms a row. A whole-season build took
+  21.8 s.
 - **The column version.** Each publish's opening carries `schema.json`'s `version`
   (`schema.columns_version`, over every stored column); a row store built with another
   answers 409. Regenerate `schema.json` (`python -m src.row_store.schema --write`) after a
@@ -1007,7 +1050,7 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   writes them.
 - **The fill** (`python -m src.row_store.fill [--year YEAR] [--store main] [--check-only]`,
   source `job-row-store-fill`) brings a row store to the pipeline tables from its own keys,
-  with no budget, makes each last-sent record again and prints
+  with no budget, makes each last-sent record again (with each row's input digest) and prints
   `row-store-fill {year} {table} upserts=… deletes=… count=… equal=yes|no`.
 - **The replay** (`python -m src.row_store.replay --day YYYY-MM-DD --season 2026
   [--batch-rows N] [--pause-s S]`, or `--season 2026 --list-days`; source `job-replay`,
@@ -1019,7 +1062,8 @@ sections 3 to 6). In phases 1 and 2 no client reads it; the server answers every
   record. It asks TBA nothing, so rankings and alliances stay as the tables hold them, and
   writes nothing to Google's storage or the site bucket. One line per publish: `replay
   {day} publish={i} matches={m} upserts=… deletes=… rows_written=… send_s=…`.
-- **Run figures**: `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`,
+- **Run figures**: `row_store_built` (rows built), `row_store_sampled` (rows the check's
+  sample built), the gauges `row_store_owed` and `row_store_owed_age_s`, `row_store_upserts`, `row_store_deletes`, `row_store_rows_written`,
   `row_store_batches`, `row_store_retries`, `row_store_checked`, `row_store_differs` and the
   gauge `row_store_send_s`, on the cycles, the team refresh, the reprocess job, the fill and
   the replay.

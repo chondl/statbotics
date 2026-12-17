@@ -39,6 +39,7 @@ ROW_STORE_TUNABLES = {
     "ROW_STORE_RETRY_S": "1",
     "ROW_STORE_TIMEOUT_S": "10",
     "ROW_STORE_SEND_BUDGET_S": "15",
+    "ROW_STORE_CHECK_SAMPLE": "50",
 }
 # Tunables the roll sets from ship.env (the API latency lines design, and the run
 # lines' progress ceiling): not required, each with a default.

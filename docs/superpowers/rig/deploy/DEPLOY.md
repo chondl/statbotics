@@ -601,10 +601,19 @@ pipeline tables. `ROW_STORE_SEND` in [ship.env](ship.env) switches it: `0` until
 fill, then `1`; every roll sets it, so `ROW_STORE_SEND=0` and one ship switch the step off.
 The send holds the server's process for at most `ROW_STORE_SEND_BUDGET_S` (15 s) a
 publish and never makes a run happen again: a refusal, or a row store that does not
-answer, records the failure `row-store-failed`; a send stopped by the budget records the
-note `row-store-behind`, and the next publish of the season sends what is still owed; a
-check that finds a table different records `row-store-differs`, repaired by the fill
-once its cause is found. ship.env's batch and pause are given to the fill job and are the
+answer, records the failure `row-store-failed`. What a publish planned and did not
+bring to the row store (a publish the budget stopped, a refused send) is written to the
+ledger of what is owed (`state/row_store/main/owed.json`), paid by the next publish of
+the season and by the daily sweep, which pays every season the ledger holds with no
+budget. A publish the budget stopped records the note `row-store-behind`, its log line
+`ROW STORE {year} behind: … {n} rows owed, {c} of them changed` (the run line's
+`row_store_owed` and `row_store_owed_age_s` give the ledger's rows and the age of its
+oldest debt); a debt older than 26 h, which the sweep has had its day to pay, is the
+failure `row-store-owed`. A release builds every row again, the rows whose inputs
+changed first, so the note is expected for a publish or two after a ship, and a
+`row-store-owed` is not. A check that finds a table different, or a row the publish did
+not build different when built for the check's sample, records `row-store-differs`,
+repaired by the fill once its cause is found; the fill's own check compares every row. ship.env's batch and pause are given to the fill job and are the
 replay's first settings; the service runs with the defaults of `backend/src/settings.py`,
 the same values.
 
