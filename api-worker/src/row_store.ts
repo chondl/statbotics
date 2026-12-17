@@ -1,48 +1,286 @@
 // The row store: a SQLite-backed Durable Object (interfaces, sections 3, 5 and 7.2).
-// Step 0 makes its tables; unit W1 builds its methods.
+//
+// It holds the six tables of schema.json, each row with its columns and its stored
+// answer, and the table `meta`. The publish methods apply the publish protocol; `read`
+// answers one public route's request from the tables, timed.
 import { DurableObject } from "cloudflare:workers";
-import { ddl } from "./schema";
+import { answerRead } from "./queries";
+import { ddl, SCHEMA, storedColumns } from "./schema";
 import type { BeginBody, Env, Meta, ReadAnswer, ReadRequest, RowsBody, StoreName } from "./types";
 
+// The most upserts and deletes one batch may hold.
+export const MAX_BATCH_ROWS = 1000;
+
+const PUBLIC_META = [
+  "in_force",
+  "writing",
+  "curr_year",
+  "upcoming_seasons",
+  "breakdown_seasons",
+  "probe_year",
+  "committed_at",
+] as const;
+const PENDING_KEYS = ["curr_year", "upcoming_seasons", "breakdown_seasons", "probe_year"] as const;
+const BEGIN_FIELDS: [keyof BeginBody, "string" | "int" | "list"][] = [
+  ["source", "string"],
+  ["curr_year", "int"],
+  ["upcoming_seasons", "list"],
+  ["breakdown_seasons", "list"],
+  ["probe_year", "int"],
+];
+
+// A call of the publish protocol refused: its status and the `detail` it answers.
+export class Refused extends Error {
+  constructor(
+    readonly status: number,
+    readonly detail: string,
+  ) {
+    super(`refused ${status}: ${detail}`);
+  }
+}
+
+// A refusal as a row store method answers it. The methods answer a refusal rather than
+// throw it: a refused call is the caller's error, not a fault of the row store, and an
+// exception thrown across the object's boundary is logged as one.
+export type Refusal = { refused: number; detail: string };
+
+export function isRefusal(value: unknown): value is Refusal {
+  return typeof value === "object" && value !== null && "refused" in value;
+}
+
+function refusable<T>(f: () => T): T | Refusal {
+  try {
+    return f();
+  } catch (err) {
+    if (err instanceof Refused) return { refused: err.status, detail: err.detail };
+    throw err;
+  }
+}
+
+const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function kindOk(kind: string, value: unknown): boolean {
+  if (value === null) return true;
+  if (kind === "bool") return value === 0 || value === 1;
+  if (kind === "int") return typeof value === "number" && Number.isInteger(value);
+  if (kind === "float") return typeof value === "number";
+  return typeof value === "string"; // str, enum, json (JSON text)
+}
+
+export function checkTable(table: unknown): string {
+  if (typeof table !== "string" || !(table in SCHEMA.tables)) throw new Refused(400, `unknown table: ${String(table)}`);
+  return table;
+}
+
+// A batch as the protocol allows it, or the refusal naming its first fault.
+export function checkRows(body: unknown): RowsBody {
+  if (!isObject(body)) throw new Refused(400, "body is not JSON");
+  const table = checkTable(body.table);
+  const { upserts, deletes } = body;
+  if (!Array.isArray(upserts)) throw new Refused(400, "bad row: upserts");
+  if (!Array.isArray(deletes) || !deletes.every((k) => typeof k === "string")) throw new Refused(400, "bad row: deletes");
+  if (upserts.length + deletes.length > MAX_BATCH_ROWS) throw new Refused(400, `batch over ${MAX_BATCH_ROWS} rows`);
+  const stored = storedColumns(table);
+  const names = new Set(stored.map(([c]) => c));
+  for (const row of upserts) {
+    if (!isObject(row)) throw new Refused(400, "bad row: upserts");
+    for (const field of ["k", "ord", "cols", "h", "body"]) {
+      const ok = field === "cols" ? isObject(row[field]) : typeof row[field] === "string";
+      if (!ok) throw new Refused(400, `bad row: ${field}`);
+    }
+    const cols = row.cols as Record<string, unknown>;
+    for (const name of Object.keys(cols)) {
+      if (!names.has(name)) throw new Refused(400, `unknown column: ${table}.${name}`);
+    }
+    for (const [name] of stored) {
+      if (!(name in cols)) throw new Refused(400, `missing column: ${table}.${name}`);
+    }
+    for (const [name, kind] of stored) {
+      if (!kindOk(kind, cols[name])) throw new Refused(400, `bad value: ${table}.${name}`);
+    }
+  }
+  return body as unknown as RowsBody;
+}
+
+export function checkBegin(body: unknown): BeginBody {
+  if (!isObject(body)) throw new Refused(400, "body is not JSON");
+  for (const [name, kind] of BEGIN_FIELDS) {
+    const v = body[name];
+    const ok =
+      kind === "string"
+        ? typeof v === "string"
+        : kind === "int"
+          ? typeof v === "number" && Number.isInteger(v)
+          : Array.isArray(v);
+    if (!ok) throw new Refused(400, `bad field: ${name}`);
+  }
+  return body as unknown as BeginBody;
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export class RowStore extends DurableObject<Env> {
+  private readonly startedAt: number;
+  private lastRequestAt: number | null = null;
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     for (const statement of ddl()) ctx.storage.sql.exec(statement);
+    this.startedAt = Date.now();
   }
 
-  async publishBegin(body: BeginBody): Promise<{ publish: number; in_force: number }> {
-    throw new Error("not built");
+  // When this request came, for the next one's idle time; null for the first since start.
+  private touch(): number | null {
+    const now = Date.now();
+    const idle = this.lastRequestAt === null ? null : now - this.lastRequestAt;
+    this.lastRequestAt = now;
+    return idle;
+  }
+
+  private getMeta(name: string): unknown {
+    const rows = this.ctx.storage.sql.exec<{ value: string }>("SELECT value FROM meta WHERE name = ?", name).toArray();
+    return rows.length === 0 ? null : JSON.parse(rows[0].value);
+  }
+
+  private setMeta(name: string, value: unknown): void {
+    this.ctx.storage.sql.exec(
+      "INSERT INTO meta (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value",
+      name,
+      JSON.stringify(value),
+    );
+  }
+
+  private inForceNow(): number {
+    const n = this.getMeta("in_force");
+    return n === null ? 0 : (n as number);
+  }
+
+  async publishBegin(body: BeginBody): Promise<{ publish: number; in_force: number } | Refusal> {
+    this.touch();
+    return refusable(() => this.begin(body));
+  }
+
+  private begin(body: BeginBody): { publish: number; in_force: number } {
+    const begin = checkBegin(body);
+    const opened = this.getMeta("opened");
+    const n = (opened === null ? 0 : (opened as number)) + 1;
+    this.ctx.storage.transactionSync(() => {
+      this.setMeta("opened", n);
+      this.setMeta("writing", n);
+      this.setMeta("pending", Object.fromEntries(PENDING_KEYS.map((k) => [k, begin[k]])));
+    });
+    return { publish: n, in_force: this.inForceNow() };
   }
 
   async publishRows(
     n: number,
     body: RowsBody,
-  ): Promise<{ upserted: number; deleted: number; rows_written: number }> {
-    throw new Error("not built");
+  ): Promise<{ upserted: number; deleted: number; rows_written: number } | Refusal> {
+    this.touch();
+    return refusable(() => this.rows(n, body));
   }
 
-  async publishCommit(n: number): Promise<{ publish: number }> {
-    throw new Error("not built");
+  private rows(n: number, body: RowsBody): { upserted: number; deleted: number; rows_written: number } {
+    const batch = checkRows(body);
+    if (this.getMeta("writing") !== n) throw new Refused(409, `publish ${n} is not open`);
+    const table = quote(batch.table);
+    const cols = storedColumns(batch.table).map(([c]) => c);
+    const names = ["k", "ord", ...cols, "h", "body"];
+    const upsert =
+      `INSERT INTO ${table} (${names.map(quote).join(", ")}) VALUES (${names.map(() => "?").join(", ")}) ` +
+      `ON CONFLICT(k) DO UPDATE SET ${names
+        .slice(1)
+        .map((c) => `${quote(c)} = excluded.${quote(c)}`)
+        .join(", ")}`;
+    const sql = this.ctx.storage.sql;
+    let written = 0;
+    let deleted = 0;
+    this.ctx.storage.transactionSync(() => {
+      for (const row of batch.upserts) {
+        const values = [row.k, row.ord, ...cols.map((c) => row.cols[c]), row.h, row.body];
+        written += sql.exec(upsert, ...values).rowsWritten;
+      }
+      for (const k of batch.deletes) {
+        const cursor = sql.exec(`DELETE FROM ${table} WHERE k = ? RETURNING rid`, k);
+        deleted += cursor.toArray().length;
+        written += cursor.rowsWritten;
+      }
+    });
+    return { upserted: batch.upserts.length, deleted, rows_written: written };
   }
 
-  async check(table: string, year: number | null): Promise<{ count: number; checksum: string }> {
-    throw new Error("not built");
+  async publishCommit(n: number): Promise<{ publish: number } | Refusal> {
+    this.touch();
+    return refusable(() => this.commit(n));
   }
 
-  async keys(table: string, year: number | null): Promise<[string, string][]> {
-    throw new Error("not built");
+  private commit(n: number): { publish: number } {
+    const opened = this.getMeta("opened");
+    if (opened === null || n < 1 || n > (opened as number)) throw new Refused(409, `publish ${n} was never opened`);
+    if (this.getMeta("writing") === n) {
+      const pending = this.getMeta("pending") as Record<string, unknown>;
+      this.ctx.storage.transactionSync(() => {
+        this.setMeta("in_force", Math.max(this.inForceNow(), n));
+        for (const k of PENDING_KEYS) this.setMeta(k, pending[k]);
+        this.setMeta("writing", null);
+        this.setMeta("committed_at", new Date().toISOString());
+      });
+    }
+    return { publish: n };
+  }
+
+  private season(table: string, year: number | null): [string, string][] {
+    const t = checkTable(table);
+    const sql = this.ctx.storage.sql;
+    const rows = SCHEMA.tables[t].seasonal
+      ? sql.exec<{ k: string; h: string }>(`SELECT k, h FROM ${quote(t)} WHERE year = ? ORDER BY k`, year).toArray()
+      : sql.exec<{ k: string; h: string }>(`SELECT k, h FROM ${quote(t)} ORDER BY k`).toArray();
+    return rows.map((r) => [r.k, r.h]);
+  }
+
+  async check(table: string, year: number | null): Promise<{ count: number; checksum: string } | Refusal> {
+    this.touch();
+    const pairs = refusable(() => this.season(table, year));
+    if (isRefusal(pairs)) return pairs;
+    return { count: pairs.length, checksum: await sha256Hex(pairs.map(([k, h]) => `${k}\t${h}\n`).join("")) };
+  }
+
+  async keys(table: string, year: number | null): Promise<[string, string][] | Refusal> {
+    this.touch();
+    return refusable(() => this.season(table, year));
+  }
+
+  private metaNow(): Meta {
+    const out: Record<string, unknown> = {};
+    for (const name of PUBLIC_META) out[name] = this.getMeta(name);
+    out.in_force = this.inForceNow();
+    return out as Meta;
   }
 
   async meta(): Promise<Meta> {
-    throw new Error("not built");
+    this.touch();
+    return this.metaNow();
   }
 
   async inForce(): Promise<number> {
-    throw new Error("not built");
+    this.touch();
+    return this.inForceNow();
   }
 
   async read(req: ReadRequest): Promise<ReadAnswer> {
-    throw new Error("not built");
+    const idle = this.touch();
+    const started = performance.now();
+    const answer = answerRead(this.ctx.storage.sql, req, this.metaNow(), Date.now());
+    const query_ms = performance.now() - started;
+    return {
+      status: answer.status,
+      body: answer.body,
+      timing: { query_ms, instance_age_ms: Date.now() - this.startedAt, idle_ms: idle, first: idle === null },
+    };
   }
 }
 
