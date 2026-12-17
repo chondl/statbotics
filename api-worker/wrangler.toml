@@ -8,6 +8,10 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 workers_dev = false
 
+# Only the test address is declared here. The primary API address's zone route is pointed at
+# this Worker or at the proxy by the ship's step `api-routes` (the routing switch,
+# API_ADDRESSES_SERVED_BY of ship.env); a deploy with no zone route listed here leaves that
+# route as it is.
 routes = [
   { pattern = "api-test-statbotics.popcornpenguins.com", custom_domain = true },
 ]

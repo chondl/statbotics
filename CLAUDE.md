@@ -20,8 +20,9 @@ This fork is deployed as a live mirror at **statbotics.popcornpenguins.com**
 a static export of `frontend/`, hosted by Cloudflare as the assets-only Worker
 `statbotics-site`; its pages read the prepared files from the R2 bucket
 `statbotics-site` at data-statbotics.popcornpenguins.com. The mirror's server
-is one backend Cloud Run service (`statbotics-api`), behind
-api-statbotics.popcornpenguins.com, which serves the API and runs the rebuild.
+is one backend Cloud Run service (`statbotics-api`), which runs the rebuild and
+serves the API behind api-statbotics.popcornpenguins.com until the routing switch
+(below) names the API Worker.
 The former domain statbotics.iterativerefinement.com 301s there since
 2026-08-29; api-statbotics.iterativerefinement.com stays up as a legacy alias
 of the same backend for API clients that may not follow redirects. The old
@@ -34,11 +35,18 @@ phases 1 and 2 the API Worker `statbotics-api-worker` (`api-worker/`) answers th
 API and the two page exceptions at the test address
 api-test-statbotics.popcornpenguins.com only, from the row store: a SQLite Durable
 Object (`main`, and `replay` for replayed match days) that the pipeline fills after each
-publish with the rows that changed. No client
-and no page is sent there yet; the server answers every request as before. `make ship`
-deploys the API Worker with everything else and checks that the primary API
-address still names the proxy (`api-worker-check`); the row store's token is made by `make row-store-token`;
-how to fill, replay, time and compare the row store is in DEPLOY.md §3, "The row store".
+publish with the rows that changed. In phase 3 the
+routing switch `API_ADDRESSES_SERVED_BY` in `ship.env` says which Worker answers both API
+addresses: `statbotics-proxy` (the server answers every request, as before) or
+`statbotics-api-worker` (the API Worker answers the public API and the two page exceptions
+from the row store, passes `/info` and the failure check through to the server, and
+answers the pipeline's paths 404; the legacy proxy forwards to the primary API address).
+The server's own calls, Cloud Scheduler and the rig call the server's own `run.app`
+address. `make ship` deploys the API Worker with everything else, points the primary API
+address's route at the switch (`api-routes`) and checks both API addresses against it
+(`legacy-forward-check`, `api-worker-check`); the row store's token is made by `make row-store-token`;
+how to fill, replay, time and compare the row store is in DEPLOY.md §3, "The row store",
+and the switch and its checks in DEPLOY.md §3, "The cutover".
 **You are on `cph-staging` — the fork branch that runs production** (the mirror),
 and **all work happens on this branch by default. This is the primary checkout at
 the repository root.** The only exception is preparing a minimal PR back to the
@@ -132,8 +140,9 @@ When asked whether the system is running smoothly, read these, all from
   `api-slow` (in `/info`'s failure record, source `api`);
 - the row store's note `row-store-behind` (rows a publish's budget left owed, its log
   line giving the count; expected for a publish or two after a ship) and the run lines'
-  `row_store_owed` and `row_store_owed_age_s`: a debt the daily sweep has not paid in
-  26 h is the failure `row-store-owed`;
+  `row_store_owed` and `row_store_owed_age_s`: a live season's debt (or the teams
+  table's), which every tick pays, is the failure `row-store-owed` after 15 minutes, a
+  past season's, which the daily sweep pays, after 26 h;
 - the pages' notes `store-silent` (a page read past a visitor's browser store that
   did not answer) and `stale-index-recovered` (a page read through an index older
   than its files, recovered), log lines of the pages project, never issues (in
@@ -165,12 +174,14 @@ starts from it.
   test or the ship check fails.
 - **No Cloudflare Worker runs on a request a page makes.**
 - **The only exceptions are the filtered match boards of the Records page and
-  the filtered Upcoming list of the Matches page**, which call the mirror's
-  server as before. They are a
+  the filtered Upcoming list of the Matches page**, which call the primary API
+  address: the mirror's server, or the API Worker when the routing switch names
+  it. They are a
   list of two in `frontend/src/api/serverExceptions.ts`, and a frontend test
   (`frontend/tests/guards.test.mjs`) keeps the list from growing.
-- The public API is not a page and is outside the rule; it stays on the
-  mirror's server, which also runs the rebuild.
+- The public API is not a page and is outside the rule; it is answered by the
+  mirror's server, which also runs the rebuild, or by the API Worker when the
+  routing switch names it.
 
 Outside the mirror, a page reaches only Sentry, The Blue Alliance (with the image host it
 names), on the match page YouTube's player, on the event page Cheesy Arena's match

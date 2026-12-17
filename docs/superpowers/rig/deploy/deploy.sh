@@ -85,10 +85,18 @@
 #                                   #   compute account; ROTATE=1 adds a new value
 #     ./deploy.sh copy-secret       # the copy token made once at Google, granted to no one (only
 #                                   #   the rig reads it, into the Workers); ROTATE=1 adds a new value
-#   Run by `make ship` (its step upload-proxies), never in `all`:
+#   Run by `make ship` (its steps upload-proxies and api-routes), never in `all`:
 #     ./deploy.sh upload-proxies    # both accounts' proxy Workers uploaded, the legacy account's
 #                                   #   first, then the primary's and its log export; needs
-#                                   #   COPY_REQUESTS (0 or 1, from ship.env)
+#                                   #   COPY_REQUESTS (0 or 1) and API_ADDRESSES_SERVED_BY (ship.env's)
+#     ./deploy.sh api-routes        # the primary API address's route pointed at the routing switch
+#                                   #   API_ADDRESSES_SERVED_BY (statbotics-proxy or statbotics-api-worker)
+#   Every step that uploads the legacy proxy (dns-legacy, proxy-legacy, upload-proxies) needs
+#   API_ADDRESSES_SERVED_BY too: with statbotics-api-worker the legacy proxy forwards every
+#   request to the primary API address.
+#   Run once by hand before the first `make route-flip-check`, never in `all`:
+#     ./deploy.sh route-test-address # the route-test address's placeholder record and its route
+#                                    #   naming statbotics-proxy, each created only when absent
 #
 set -euo pipefail
 # A failed call inside $(…) stops the step too (cf_call is used that way).

@@ -1,5 +1,6 @@
 .DS_store
 docs/superpowers/rig/deploy/ship-logs/
+docs/superpowers/rig/deploy/synthetic-runs/
 # Core dumps (a crashed tool in an agent container) and Python's bytecode. Not a
 # bare `core`, which would hide frontend/src/api/core/.
 core.[0-9]*
