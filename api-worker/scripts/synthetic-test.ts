@@ -27,7 +27,7 @@
 // (for its publish number) and the copy token (for the legacy slice's forward-test headers)
 // are read from Google's secret store into the process and sent in headers only.
 import schemaJson from "../../backend/src/row_store/schema.json";
-import { rowKey, SORT_VALUES_MAX_KEYS } from "../src/compare";
+import { orderUndefined, rowKey, SORT_VALUES_MAX_KEYS, type WholeLists } from "../src/compare";
 import {
   classify,
   generate,
@@ -79,6 +79,8 @@ const PAUSE_FACTOR = 2;
 const STOP_WINDOW = 20;
 const STOP_SLOWER = 3;
 const STOP_FAILED = 3;
+// A whole list is read this many rows a page (the routes' largest limit).
+const WHOLE_PAGE = 1000;
 // The stop rule's size bands: every answer under SMALL_BYTES in one band (its size does not
 // change its time), then bands doubling in size.
 const SMALL_BYTES = 4096;
@@ -280,17 +282,25 @@ class Runner {
     const url = `${origin.replace(/\/$/, "")}${line.path}${line.query === "" ? "" : `?${line.query}`}`;
     const host = new URL(origin).host;
     const started = this.io.mono();
-    let response: Response;
+    // One timer a request, cleared once its answer is read: a timer left to run out holds
+    // for 60 s, and thousands of them pile up (Cloudflare's runtime refuses past 10,000).
+    const abort = new AbortController();
+    const timer = setTimeout(() => abort.abort(new Error(`no answer within ${NO_ANSWER_MS} ms`)), NO_ANSWER_MS);
     try {
-      response = await this.io.fetch(url, { method: line.method, headers, redirect: "manual", signal: AbortSignal.timeout(NO_ANSWER_MS) });
-    } catch (e) {
-      const ms = this.io.mono() - started;
-      return { status: 0, headers: [["x-synthetic-no-answer", String(e).slice(0, 200)]], body: new Uint8Array(), headersMs: ms, endMs: ms, host };
+      let response: Response;
+      try {
+        response = await this.io.fetch(url, { method: line.method, headers, redirect: "manual", signal: abort.signal });
+      } catch (e) {
+        const ms = this.io.mono() - started;
+        return { status: 0, headers: [["x-synthetic-no-answer", String(e).slice(0, 200)]], body: new Uint8Array(), headersMs: ms, endMs: ms, host };
+      }
+      const headersMs = this.io.mono() - started;
+      const body = new Uint8Array(await response.arrayBuffer());
+      const endMs = this.io.mono() - started;
+      return { status: response.status, headers: [...response.headers], body, headersMs, endMs, host };
+    } finally {
+      clearTimeout(timer);
     }
-    const headersMs = this.io.mono() - started;
-    const body = new Uint8Array(await response.arrayBuffer());
-    const endMs = this.io.mono() - started;
-    return { status: response.status, headers: [...response.headers], body, headersMs, endMs, host };
   }
 
   // The server is asked only here: never a pipeline path, and each answer paced.
@@ -482,6 +492,35 @@ class Runner {
     return { c: classify(line, a, b, sortValueOf), sortValueOf };
   }
 
+  // A differing page of a list whose order the server leaves to its plan (`/v3/matches` with
+  // a district, `/v3/team_events` with a half, no metric) is judged again against both
+  // sides' whole lists (interfaces 9.4, rule (c); the live differences, cause B), read as
+  // `compare-live` reads them: the request without its limit and offset, 1,000 rows a page.
+  // The server's pages are asked through its pacing and counted by the stop rule.
+  async withWholeLists(line: RequestLine, a: Observed, b: Observed, c: Classification, sortValueOf?: (k: string) => unknown): Promise<Classification> {
+    const url = lineUrl(line);
+    if (c.kind !== "worker_defect" || a.status !== 200 || b.status !== 200 || url.searchParams.has("metric") || !orderUndefined(url)) return c;
+    const whole: WholeLists = { a: [], b: [] };
+    const query = new URLSearchParams(url.search);
+    query.delete("limit");
+    query.delete("offset");
+    for (const side of ["a", "b"] as const) {
+      for (let offset = 0, page = 0; ; offset += WHOLE_PAGE, page += 1) {
+        const q = new URLSearchParams(query);
+        q.set("limit", String(WHOLE_PAGE));
+        q.set("offset", String(offset));
+        const pageLine: RequestLine = { ...line, id: `${line.id}#whole-${page}`, query: q.toString() };
+        delete pageLine.walk;
+        const o = side === "a" ? await this.askServer(this.args.server as string, pageLine) : await this.ask(this.args.worker as string, pageLine);
+        if (o.status !== 200) throw new Error(`synthetic-test: the whole list of ${line.id} from side ${side.toUpperCase()} answered ${o.status}`);
+        const rows = JSON.parse(bodyText(o)) as unknown[];
+        whole[side].push(...rows);
+        if (rows.length < WHOLE_PAGE) break;
+      }
+    }
+    return classify(line, a, b, sortValueOf, whole);
+  }
+
   // A line asked of both sides: classified, and asked again when it differs.
   async bothSides(line: RequestLine): Promise<void> {
     this.checkWindow(line.id);
@@ -489,7 +528,7 @@ class Runner {
     const from = this.aTimes.get(line.part)?.failed.length ?? 0;
     const { a, b } = await this.askBoth(line);
     const first = await this.withSortValues(line, a, b, classify(line, a, b));
-    let c = first.c;
+    let c = await this.withWholeLists(line, a, b, first.c, first.sortValueOf);
     let again = 0;
     if (c.kind === "worker_defect" || c.signature === "transient-5xx") {
       const asks: Again[] = [];

@@ -6,7 +6,7 @@
 // evidence; judgeAgain); Worker defect (everything else, any 5xx of the API Worker, a walk
 // of the API Worker whose pages overlap, drop a row or disagree in length, and a header
 // outside the allowed list).
-import { equalUnderTies, firstDifference, orderUndefined, parseJson, rowKey } from "../compare";
+import { equalUnderTies, firstDifference, orderUndefined, parseJson, rowKey, type WholeLists } from "../compare";
 import type { Answer } from "../types";
 import type { Classification, Observed, RequestLine } from "./index";
 
@@ -147,6 +147,7 @@ export function classify(
   a: Observed,
   b: Observed,
   sortValueOf?: (key: string) => unknown,
+  whole?: WholeLists,
 ): Classification {
   // The failure check answers 503 when a source fails: its answer, not a fault of the side.
   const failedHere = (o: Observed) => failed(o) && !(line.path === FAILURE_CHECK && o.status === 503);
@@ -198,7 +199,7 @@ export function classify(
   if (bodiesEqual) {
     return headersDiffer.length === 0 ? { kind: "equal" } : headerDefect(a, b, headersDiffer);
   }
-  const verdict = equalUnderTies(lineUrl(line), ra, rb, sortValueOf);
+  const verdict = equalUnderTies(lineUrl(line), ra, rb, sortValueOf, whole);
   if (verdict.kind === "ties") {
     // Bodies equal under ties may differ in length; each side's `content-length` is then
     // held to its own body instead of to the other side's.

@@ -182,6 +182,28 @@ describe("the synthetic test's runner", () => {
     expect(resumed.out.at(-1)).toContain("stops 1; verdict pass");
   });
 
+  it("a page of a list whose order is the server's plan's is judged against both sides' whole lists", async () => {
+    // /v3/matches?district=…: the server's page holds other rows of the whole list than the
+    // Worker's; both whole lists, read 1,000 a page, hold every row.
+    const rows = ["m1", "m2", "m3"].map((key) => ({ key }));
+    const handler: Handler = (side, path, query) => {
+      if (path !== "/v3/matches" || !/(^|&)district=/.test(query) || /metric=/.test(query)) return undefined;
+      if (/limit=1000&offset=0$/.test(query)) return { body: JSON.stringify(side === "server" ? rows : [...rows].reverse()) };
+      if (/limit=1000&offset=/.test(query)) return { body: "[]" };
+      if (/(^|&)(limit|offset)=/.test(query)) return undefined;
+      return { body: JSON.stringify(side === "server" ? [rows[0], rows[1]] : [rows[2], rows[1]]) };
+    };
+    const s = standIns({ handler });
+    await run([...ARGS, "--part", "parameters"], s.io);
+    const records = recordsOf(s.files[runFileOf(s.files)]).filter((r) => r.path === "/v3/matches" && /^district=[a-z]+$/.test(r.query));
+    expect(records.length).toBeGreaterThan(0);
+    for (const r of records) expect(r.class, r.query).toBe("ties");
+    // The server's whole list was asked through its pacing, one request at a time.
+    const whole = s.calls.filter((c) => c.side === "server" && /limit=1000&offset=0$/.test(c.query) && /district=/.test(c.query));
+    expect(whole.length).toBeGreaterThan(0);
+    expect(s.maxInFlight()).toBe(1);
+  });
+
   it("the slowness rule compares answers of one size band: large answers slower than small ones do not stop the run", async () => {
     // seasons: the first 40 answers small at 100 ms, then large ones (a 600 KB body) at 1,500 ms.
     let asked = 0;

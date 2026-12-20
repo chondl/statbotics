@@ -103,12 +103,15 @@ distinct and are every row the server returned, with the same bodies. Paging thr
 list at the server misses rows; this is a defect of the server, recorded and not imitated.
 
 **The fix.** `equalUnderTies` takes, beside `sortValueOf`, both sides' whole lists
-(`whole`). For such a request with `limit` or `offset`, two pages of one length are equal
+(`whole`). For such a request, two pages of one length are equal
 under ties when both pages' rows are rows of the API Worker's whole list, every row of the
 server's whole list is too, and the two whole lists have the same length. The server's
 whole list is not required to hold every row, because its pages overlap. `compare-live`
-reads both whole lists (the request without its own `limit` and `offset`, 1,000 rows a
-page) only for such a page that still differs.
+and the synthetic test's runner read both whole lists (the request without its own `limit`
+and `offset`, 1,000 rows a page) only for such a page that still differs. A request with no
+`limit` is a page too: the route's default limit keeps the plan's choice of rows
+(`/v3/matches?district=ont` answers its first 1,000 of 7,030; the synthetic test's run of
+Sun 2026-12-20, lines `parameters/687` to `696`).
 
 **Tests.** `api-worker/test/c1/compare.test.ts`: "a page of such a list holding other rows
 of the whole list is equal under ties, given both whole lists", "the server's whole list
