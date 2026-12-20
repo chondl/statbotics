@@ -62,8 +62,11 @@ export async function reset(store: StoreName = "main", numbers: "keep" | "reset"
   forget();
   await runInDurableObject(rowStore(env, store), (_instance, state) => {
     for (const t of TABLE_NAMES) state.storage.sql.exec(`DELETE FROM "${t}"`);
+    // The side index goes with its rows; its fill state (in meta) stays, so an emptied row
+    // store is served by it as a new one is once its fill has run.
+    state.storage.sql.exec("DELETE FROM side_index");
     if (numbers === "reset") state.storage.sql.exec("DELETE FROM meta");
-    else state.storage.sql.exec("DELETE FROM meta WHERE name NOT IN ('opened', 'in_force')");
+    else state.storage.sql.exec("DELETE FROM meta WHERE name NOT IN ('opened', 'in_force', 'side_index')");
   });
 }
 

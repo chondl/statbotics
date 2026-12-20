@@ -1572,6 +1572,20 @@ design", item 13, lists what this changes in the design.
   given) lets every call already queued behind it in the row store go first (one
   `setTimeout(0)` before the read); the read itself still runs whole. Test:
   `yield.test.ts`.
+- **The side index** (`schema.ts` `SIDE_FILTERS`, `side_index.ts`): the row store's own
+  table `side_index (tbl, col, val, yr, rid)` of a filter's value → the rows holding it,
+  for `matches?team` (any of the six team columns) and the `country`, `state`, `district`
+  and (team events) `type` filters of `team_years`, `team_events` and `teams`. A list page
+  with such a filter and no `team` or `event` filter an index of the schema serves reads its
+  rows through it. The row store keeps the entries on each upsert and delete, writing only
+  the entries that change, and fills those of rows it held before in steps of at most
+  `FILL_STEP_ROWS` (2,000) rows, one an alarm, from its first start; a table is served once
+  its fill is done (meta `side_index`: `{done, after}`). The pipeline sends nothing for it;
+  schema.json is unchanged. Tests: `filters.test.ts`.
+- **An upsert of a row the table holds** reads it first; when no column an index of the
+  schema holds changes, it updates only the other columns, so it writes one row and no index
+  entry. A new row is an INSERT; a delete reads the row's side index entries first. Test:
+  `filters.test.ts`.
 - **`StoreTiming.rows_read`** replaces `query_ms` (7.2), and the header
   `x-row-store-rows-read` replaces `x-row-store-query-ms`.
 - **`Answered.inForceMs`** and **`RequestFacts.inForceMs`, `RequestFacts.client`** (8): the

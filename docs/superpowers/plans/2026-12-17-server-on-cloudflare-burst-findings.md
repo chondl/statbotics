@@ -104,11 +104,69 @@ team's matches. That fits the 0.10 to 0.15 s a read inferred from the production
 it is far from the design's 1 to 5 ms for a warm lookup. A bulk page of matches costs about
 0.2 to 0.3 s of run (the 23:26:46 run: 12 pages and 15 lookups in about 3.9 s). The row
 store's account of each read now says how many rows it read (`rows_read`), which shows this
-directly.
+directly. Fixed: "The row store's filters", below.
 
 In the 23:24:36 run, 7 s after the object woke, the first page held the row store for about
 1 s (the next call's idle time was 1,051 ms); later pages took about 0.2 to 0.3 s. A cold page cache after waking may add to a burst's first run;
 one sample does not settle it.
+
+## The row store's filters
+
+Every filter of the public routes, with how SQLite finds its page (`EXPLAIN QUERY PLAN` in
+the local runtime). A filter "scans" when SQLite reads every row of a season or more to find
+the few that match.
+
+| Route | Filters | Before | Now |
+|---|---|---|---|
+| `matches` | `team` (with or without `year`) | scans the season, or every season | the side index |
+| `matches` | `event`; `year`; `district` (through the events) | an index | unchanged |
+| `matches` | `week`, `elim` | a season, or every season in order of `ord`; neither selective (about 1 in 9, 1 in 6) | unchanged |
+| `team_years` | `team`, `year` | an index | unchanged |
+| `team_years` | `country`, `state`, `district` | every season | the side index |
+| `team_events` | `team`, `event`, `year` | an index | unchanged |
+| `team_events` | `country`, `state`, `district`, `type` | every season | the side index (`district` of a half of California stays through the events, by `year`'s index) |
+| `team_events` | `week` | every season; not selective | unchanged |
+| `teams` | `country`, `state`, `district` | the whole table | the side index |
+| `teams` | `active` | the whole table; not selective | unchanged |
+| `events` | `year` | an index | unchanged |
+| `events` | `country`, `state`, `district`, `type`, `week` | the whole table, about 3,500 rows in all seasons | unchanged: smaller than one season of matches |
+| `years` | none | 25 rows | unchanged |
+| `site/upcoming_matches` | the upcoming window, `country`, `state`, `district`, `elim` | the season's matches (`year`'s index) | unchanged: the window is `predicted_time`, which every usual publish changes, so an index on it would be rewritten at every upsert; the answer is cached for a minute |
+| `site/noteworthy_matches` | `year`, `week`, scope | the season's boards, by design | unchanged |
+
+**The side index** is a table of the row store's own, `side_index (tbl, col, val, yr, rid)`,
+one entry for each value of a filter a row holds (a match: one for each of its teams). A
+list page with such a filter reads the entries of that value (and season) and then only
+those rows. The row store keeps the entries on every row it writes, writing only those that
+change; the pipeline sends nothing for it.
+
+**Rows written per upsert**, counted with the local runtime's `rowsWritten`:
+
+| A match upsert | Before | Six indexes on the team columns | The side index (chosen) |
+|---|---|---|---|
+| Teams and indexed columns unchanged (the usual publish) | 4 | 10 before the upsert change below, 1 after it (by the same rule, not counted) | 1 |
+| A new match | 5 | 11 | 11 |
+| One team changed | 4 | 10 | 3 |
+
+The store's upsert was `INSERT … ON CONFLICT(k) DO UPDATE SET` every column. SQLite rewrites
+each index whose column an UPDATE sets, whether or not its value changed, so every usual
+upsert wrote the row and its three schema indexes: 4 rows for each 1 that changed. It now
+reads the row first and, when no indexed column changes, updates only the others: 1 row. In
+week 1, about 20,000 rows a publish, that is about 60,000 fewer rows written each publish
+(about 6 cents at $1 a million). A team_years or team_events upsert, also with three schema
+indexes besides its key, falls the same way. The side index beat six indexes on the team columns on a team change (3 against
+10) and on its migration (below), and equalled it otherwise.
+
+**Reaching production.** No fill and no pipeline change: the schema's columns and version are
+unchanged. At its first start after the ship the row store makes `side_index` (one
+`CREATE TABLE IF NOT EXISTS`) and sets an alarm; each alarm fills the entries of at most
+2,000 rows, then sets the next. Locally a step of 2,000 matches took 23 to 35 ms. The tables
+it serves hold about 430,000 of the 433,226 rows: about 215 steps, about 5 to 8 s of work in
+all, each step one call among the row store's others, so a reader waits at most one step.
+Until a table is done its filters read the table as before, with the same answers. The fill
+writes at most six entries a row, at most about 2.6 million rows once (at most about $2.60).
+Six `CREATE INDEX` statements could not be split this way: each reads the whole table in one
+call.
 
 ## What was changed
 
@@ -129,7 +187,10 @@ All in the API Worker; none of it deployed by this work.
    to the row store's queue once before it runs, so a one-row lookup queued behind it is
    answered before it. The page still runs whole, so its answer is one moment's rows. Its
    effect in production is not measured (below).
-5. **The lines answer the owner's question.** The `slow` line carries `client`,
+5. **No selective filter reads a season or more**: the side index serves a team's matches
+   and the location and type filters (above), and an upsert rewrites a row's indexes only
+   when one of their columns changes.
+6. **The lines answer the owner's question.** The `slow` line carries `client`,
    `in_force_ms` and `store_wait_ms`; each `client-limits` line carries its client's latency
    (buckets, median, 99th percentile, maximum, answers of 1 s or more) and its waits on the
    row store, written by the client's queue object, which no isolate's end loses.
@@ -140,12 +201,16 @@ All in the API Worker; none of it deployed by this work.
 
 Each change has a contained test under `api-worker/test/burst/`: a cached answer given while
 the in-force read is held; four requests and one in-force read; three identical requests and
-one store read; a lookup behind six list pages answered first; the slow line's fields; the
-`client-limits` line's latency figures.
+one store read; a lookup behind six list pages answered first; every filter's query plan,
+answers unchanged by the side index, the rows written per upsert, and the fill in bounded
+steps; the slow line's fields; the `client-limits` line's latency figures.
 
 ## What the limits would do once acting
 
-The cap of 4 in flight per client changes who waits where, not the row store's work. With
+The figures below are for team-match reads as they were, scans of about 0.1 s each; with the
+side index each costs about a lookup, so every run shortens by that much (to be measured
+after the ship). The cap of 4 in flight per client changes who waits where, not the row
+store's work. With
 the changes above, another client's cached answer no longer waits at all. Another client's
 store read still joins a run of the row store:
 
@@ -192,16 +257,10 @@ Each is a trade-off this work does not decide.
    most 4 reads of a single bursting id, about 0.4 s; behind several ids of one app, 4 per
    id. The bursting client's last answer comes about as late as now, its requests waiting
    in its own queue. Every request pays one more Durable Object call, at an unmeasured cost.
-2. **Index the team columns of `matches`** (six indexes, or one table of a team's matches).
-   A team's matches in a season become a lookup of tens of rows instead of a scan of the
-   season: the commonest burst request would cost about as much as a lookup by key, and
-   every run would shorten by the same factor. It is a change of the schema both sides
-   read: more storage, more rows written at every publish of a match (each index entry is a
-   written row), and a fill of every season.
-3. **Cap by user agent as well as by client id**, or cap total reads in flight at the row
+2. **Cap by user agent as well as by client id**, or cap total reads in flight at the row
    store with turns across clients. A burst from several ids of one app gets 4 in flight
    together. Clients of one app at one venue, or unrelated users of a popular app, then
    share one cap; a shared cap needs one coordinating object, one more call per request.
-4. **A second row store holding the same rows**, or rows split by table or season. Reads
+3. **A second row store holding the same rows**, or rows split by table or season. Reads
    stop queueing behind each other across objects. It costs a second copy of every row
    written at each publish, more storage and more publish work. The design has none.
