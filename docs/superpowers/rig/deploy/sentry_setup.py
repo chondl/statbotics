@@ -640,33 +640,47 @@ def _seconds(message: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def runs(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
+# Pages of run lines read per source and period: 3,000 lines, ten days of the five-minute
+# tick. The table counts every line of the period up to it, and says so when it stopped.
+RUN_PAGES = 30
+
+
+def runs(api: Sentry, mirror: Mirror, report: Report, hours: int, now: datetime) -> int:
     """The run lines of the last `hours` (the run lines design): per source, the finish
-    lines read (the newest 100 at most, `100+` when there are more), how many ended ok,
-    failed and stopped, the slowest, and the last; then the skip lines."""
-    minutes = hours * 60
+    lines of the whole period (paged, up to RUN_PAGES pages), how many ended ok, failed
+    and stopped, the slowest, and the last; then the skip lines. A source with more lines
+    than that is shown as `N+`, and a line under the table says that the older lines were
+    not read and not counted."""
+    period = (now - timedelta(hours=hours), now)
     report.say(f"{'source':<20} {'runs':>5} {'ok':>4} {'failed':>6} {'stopped':>7} {'slowest':>8}  last finish")
+    unread: list[str] = []
     for source in _sources():
-        status, body = _log_rows(api, mirror, minutes, query=f"event:finish source:{source}", fields=RUN_FIELDS)
-        if status != 200:
-            report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
+        refused, rows, complete = _paged(api, mirror, period, f"event:finish source:{source}", RUN_FIELDS,
+                                         "-timestamp", RUN_PAGES)
+        if refused is not None:
+            report.say(f"sentry-runs: Sentry answered {refused}")
             return 1
-        rows = body["data"]
-        n = f"{len(rows)}+" if len(rows) >= PAGE else str(len(rows))
+        n = str(len(rows)) if complete else f"{len(rows)}+"
+        if not complete:
+            unread.append(source)
         count = {o: sum(1 for r in rows if r["outcome"] == o) for o in ("ok", "failed", "stopped")}
         secs = [s for s in (_seconds(r["message"]) for r in rows) if s is not None]
         slowest = f"{max(secs)} s" if secs else "-"
         last = pacific(rows[0]["timestamp"]) if rows else "none"
         report.say(f"{source:<20} {n:>5} {count['ok']:>4} {count['failed']:>6} {count['stopped']:>7}"
                    f" {slowest:>8}  {last}")
-    status, body = _log_rows(api, mirror, minutes, query="event:skipped", fields=RUN_FIELDS)
-    if status != 200:
-        report.say(f"sentry-runs: Sentry answered {detail(status, body)}")
+    for source in unread:
+        report.say(f"{source}: more than {RUN_PAGES * PAGE:,} finish lines in the last {hours} h; only the newest"
+                   f" {RUN_PAGES * PAGE:,} were read and counted, the older ones were not")
+    refused, rows, complete = _paged(api, mirror, period, "event:skipped", RUN_FIELDS, "-timestamp", RUN_PAGES)
+    if refused is not None:
+        report.say(f"sentry-runs: Sentry answered {refused}")
         return 1
     skipped: dict[str, int] = {}
-    for r in body["data"]:
+    for r in rows:
         skipped[r["source"]] = skipped.get(r["source"], 0) + 1
-    report.say("skipped as busy: " + (", ".join(f"{s} {n}" for s, n in sorted(skipped.items())) or "none"))
+    report.say("skipped as busy: " + (", ".join(f"{s} {n}" for s, n in sorted(skipped.items())) or "none")
+               + ("" if complete else f" (the newest {RUN_PAGES * PAGE:,} skip lines; older ones not read)"))
     return 0
 
 
@@ -1686,7 +1700,7 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     if args.command == "recent-logs":
         return recent_logs(api, mirror, report, args.minutes)
     if args.command == "runs":
-        return runs(api, mirror, report, args.hours)
+        return runs(api, mirror, report, args.hours, now())
     if args.command == "api-latency":
         return api_latency(api, mirror, report, args.days * 24 if args.days else args.hours, now())
     if args.command == "copy-differences":

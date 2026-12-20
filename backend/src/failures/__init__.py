@@ -59,8 +59,10 @@ KINDS_FAILURE = (
     # publish found a table's count or checksum different.
     "row-store-failed",
     "row-store-differs",
-    # Rows of a season (or the teams) a publish planned and the row store has not
-    # had for over send.OWED_MAX_S (26 h): the daily sweep did not pay the debt.
+    # Rows of a season (or the teams) a publish planned and the row store has not had
+    # for over send.OWED_MAX_S (26 h; subject row_store/{entry}): the daily sweep did not
+    # pay the debt; or a live entry's rows whose inputs changed not had for over
+    # send.OWED_LIVE_S (15 min; subject row_store/{entry}/changed): the ticks did not.
     "row-store-owed",
 )
 KINDS_NOTE = (
@@ -115,7 +117,8 @@ TITLES = {
         "a table is not as the tables hold it",
     ),
     "row-store-owed": (
-        "Row store behind for over 26 h",
+        # {bound}: run_lines.owed_bound, by the subject.
+        "Row store behind for over {bound}",
         "{} has rows the row store has not had",
         "rows the row store has not had",
     ),
@@ -139,7 +142,7 @@ def title(source: str, kind: str, subject: Optional[str]) -> str:
     manifest.json (cycle-current)``."""
     head, with_subject, without = TITLES[kind]
     what = without if subject is None else with_subject.format(_in_words(subject))
-    return f"{head}: {what} ({source})"
+    return f"{head.format(bound=run_lines.owed_bound(subject))}: {what} ({source})"
 
 
 # A leading indicator's note title (run_lines.TRENDS), by the same rule; its log

@@ -11,22 +11,25 @@ run happen again or change what the run published:
    (the plan, "Differences from the approved design", item 4): a row whose inputs and
    code are the record's has the record's hash, so a whole-season build would not send
    it;
-2. ``send_plan`` builds first the rows whose inputs changed, table by table in key
+2. ``send_plan`` builds first the rows whose digest differs, table by table in key
    order, with the deletes, then the rows built again only because the code changed
    (``rows.build_some``, the board columns of their matches alone), a batch at a time,
    and sends those whose hash differs from the record's: complete, it sends exactly
-   what a whole-season build diffed against the record sends;
+   what a whole-season build diffed against the record sends. A row whose digest
+   differs is known to have changed inputs only when the record keeps its digest under
+   the current code version (``TablePlan.released``);
 3. the last-sent record takes every acknowledged row, and the input digest of every row
-   built whose hash it now holds, whatever the outcome, so the next publish of the
-   season builds and sends what is owed and nothing twice;
+   built whose hash it now holds, whatever the outcome (when the budget ends, the rows
+   built and not yet sent go in one last batch), so the next publish of the season
+   builds and sends what is owed and nothing twice;
 4. what the publish planned and did not bring to the record is written to the ledger of
    what is owed (``record.read_owed``), paid by the next publish of the season, by every
-   tick for the live seasons and the teams table (``pay_owed(live_only=True)``, within
-   the budget), and by the daily sweep (``pay_owed``), which pays every season it holds
-   with no budget; a publish that ends owing rows records the note
+   tick for the rows whose inputs changed of the live seasons and the teams table
+   (``pay_owed(live_only=True)``, ``changed_only``, within the budget), and by the daily
+   sweep (``pay_owed``), which pays every season it holds with no budget; a publish that
+   ends owing rows, or whose budget was spent before it could open, records the note
    ``row-store-behind``, and a debt older than its bound (``OWED_LIVE_S`` for a live
-   season and the teams, ``OWED_MAX_S`` for a past season) is the failure
-   ``row-store-owed``;
+   entry's changed rows, ``OWED_MAX_S`` for any debt) is the failure ``row-store-owed``;
 5. only after a complete send, ``check_season``, and the check of a sample of the rows
    not built, built now (``check_sample``): a difference records ``row-store-differs``.
 
@@ -67,19 +70,23 @@ from src.row_store.rows import SEASONAL, Row, Tables
 TABLE_ORDER: Tuple[str, ...] = SEASONAL + ("teams",)
 # The row store the pipeline's publishes go to.
 STORE = "main"
-# A past season's debt older than this is the failure row-store-owed: every debt is paid
-# by the daily sweep (pay_owed), so one the sweep has had a day and a run of slack to pay
-# and has not is no longer a season catching up. 26 h: the sweep's 24 h, and 2 h for a
-# late run.
+# Any debt older than this is the failure row-store-owed, subject row_store/{entry}: every
+# debt is paid by the daily sweep (pay_owed), so one the sweep has had a day and a run of
+# slack to pay and has not is no longer a season catching up. 26 h: the sweep's 24 h, and
+# 2 h for a late run. failures.run_lines.OWED_BOUNDS names it in the failure's text.
 OWED_MAX_S = 26 * 3600
 # A live season's debt (the current season's, the trailing season's while its window is
 # open) and the teams table's, of rows whose inputs changed, owed longer than this, is the
-# failure row-store-owed: every tick pays them (pay_owed(live_only=True)), so one three
-# ticks have not paid is an API lagging the pages, not a season catching up (the plan's
-# Differences item 11, interfaces 16.8). Rows owed only because the code that builds them
-# changed (a release's rebuild) answer a client the same before and after: they keep
-# OWED_MAX_S (ruled Thu 2026-12-17 on the phase 3 review's finding 1).
+# failure row-store-owed, subject row_store/{entry}/changed: every tick pays them
+# (pay_owed(live_only=True)), so one three ticks have not paid is an API lagging the
+# pages, not a season catching up (the plan's Differences item 11, interfaces 16.8). Rows
+# owed only because the code that builds them changed (a release's rebuild) answer a
+# client the same before and after: they keep OWED_MAX_S (ruled Thu 2026-12-17 on the
+# phase 3 review's finding 1), and no tick pays them (interfaces, "Settled after the
+# preparatory ship").
 OWED_LIVE_S = 900
+# The subject's last part of a live entry's changed rows owed past OWED_LIVE_S.
+CHANGED_PART = "changed"
 # The ledger's clock (epoch seconds); tests set it.
 _now: Callable[[], float] = time.time
 
@@ -87,15 +94,28 @@ _now: Callable[[], float] = time.time
 @dataclass
 class TablePlan:
     """One table of a publish: every key the table holds after it (``keys``), the keys
-    whose inputs changed, in key order (``candidates``), the keys built again only
-    because the code changed, in key order (``rebuild``), how rows are built
-    (``build``), and each key's ``"d:v"`` (``inputs``; empty when none is kept)."""
+    whose digest differs from the record's, in key order (``candidates``), the keys
+    built again only because the code changed, in key order (``rebuild``), how rows are
+    built (``build``), each key's ``"d:v"`` (``inputs``; empty when none is kept), and
+    the candidates the record keeps under another code version (``released``).
+
+    A digest is made by the code it is kept with: a release that changes how digests
+    are made (their typing, a model's fields) changes every digest of a table while no
+    input changed. So only a candidate whose record holds the current code version, or
+    no digest at all, is known to have changed inputs; a ``released`` candidate is owed
+    for the release, as a ``rebuild`` key is. Candidates are still built first: after a
+    release that leaves digests alone they are the rows whose inputs changed."""
 
     keys: Set[str]
     candidates: List[str]
     build: Callable[[List[str]], Dict[str, Row]]
     inputs: Dict[str, str]
     rebuild: List[str] = field(default_factory=list)
+    released: Set[str] = field(default_factory=set)
+
+    def changed(self) -> List[str]:
+        """The candidates known to have changed inputs, in key order."""
+        return [k for k in self.candidates if k not in self.released]
 
 
 # table name -> its plan
@@ -252,6 +272,10 @@ def send_plan(
         pending: List[Tuple[str, Optional[Row]]] = []
         for start in range(0, len(keys), batch_rows):
             if client.nearly_spent(calls_after, slowest_build_s[0]):
+                # No time to build more; the rows built and not yet sent go while one
+                # batch still fits, so what this publish built is not built again.
+                if pending:
+                    send(n, table, pending)
                 return False
             chunk = keys[start : start + batch_rows]
             began = rc._monotonic()
@@ -292,6 +316,12 @@ def send_plan(
                 return table
         return None
 
+    if order and client.nearly_spent(calls_after):
+        # The budget was spent before the publish could open (reading the records and
+        # digesting the season took it): the row store was not asked, so nothing failed
+        # there; the publish is behind, and everything it planned is owed.
+        result.stopped_at = order[0]
+        return result
     try:
         result.publish = n = client.begin(source, publish_meta())
         result.stopped_at = passes(n)
@@ -307,14 +337,16 @@ def send_plan(
 
 def owed_by(plan: Plan, result: SendResult, held: Dict[str, Dict[str, str]]) -> Dict[str, Tuple[int, int]]:
     """Per table, (rows owed, rows owed whose inputs changed): the planned rows the
-    record does not hold as built after this publish, and the deletes not sent."""
+    record does not hold as built after this publish, and the deletes not sent; a
+    ``released`` candidate is owed for the release, not as changed."""
     out: Dict[str, Tuple[int, int]] = {}
     for table, tp in plan.items():
         settled = result.settled.get(table, {})
         acked = result.acknowledged.get(table, {})
         deletes = [k for k in held[table] if k not in tp.keys and k not in acked]
-        changed = sum(1 for k in tp.candidates if k not in settled) + len(deletes)
-        out[table] = (changed + sum(1 for k in tp.rebuild if k not in settled), changed)
+        changed = sum(1 for k in tp.changed() if k not in settled) + len(deletes)
+        released = sum(1 for k in tp.released if k not in settled)
+        out[table] = (changed + released + sum(1 for k in tp.rebuild if k not in settled), changed)
     return out
 
 
@@ -359,7 +391,13 @@ def check_sample(
     still fits in the budget (at the slowest call so far). The tables where one
     differs, each recorded ``row-store-differs``."""
     size = int(settings.tunable("ROW_STORE_CHECK_SAMPLE"))
-    pool = sorted((t, k) for t, tp in plan.items() for k in tp.keys if k not in result.built[t])
+    # Rows still owed (a tick builds no row owed only for a release) are not the record's
+    # as this code builds them, so they are no sample of a wrong digest.
+    pool = []
+    for t, tp in plan.items():
+        owed = tp.released | set(tp.rebuild)
+        pool += [(t, k) for k in tp.keys if k not in result.built[t] and k not in owed]
+    pool.sort()
     if not pool or size <= 0 or client.nearly_spent(0):
         return []
     sample = random.Random(result.publish).sample(pool, min(size, len(pool)))
@@ -477,15 +515,18 @@ def is_live_entry(entry: str) -> bool:
     return entry == "teams" or trailing.is_live_year(int(entry))
 
 
-def overdue(entry: str, e: Dict[str, Any], now: float) -> Optional[Tuple[float, int]]:
-    """``(age, bound)`` when an entry's debt is the failure ``row-store-owed``, else None:
-    any debt owed longer than ``OWED_MAX_S``, and a live entry's rows whose inputs changed
-    owed longer than ``OWED_LIVE_S``."""
+def overdue(entry: str, e: Dict[str, Any], now: float) -> List[Tuple[str, float, int]]:
+    """``(subject, age, bound)`` of each failure ``row-store-owed`` an entry's debt is:
+    the debt owed longer than ``OWED_MAX_S`` (``row_store/{entry}``), and a live entry's
+    rows whose inputs changed owed longer than ``OWED_LIVE_S``
+    (``row_store/{entry}/changed``). Two facts, each its own failure, so either clears
+    when its own rows are paid."""
+    out: List[Tuple[str, float, int]] = []
     if now - e["since"] > OWED_MAX_S:
-        return now - e["since"], OWED_MAX_S
+        out.append((f"row_store/{entry}", now - e["since"], OWED_MAX_S))
     if is_live_entry(entry) and e["changed_since"] is not None and now - e["changed_since"] > OWED_LIVE_S:
-        return now - e["changed_since"], OWED_LIVE_S
-    return None
+        out.append((f"row_store/{entry}/{CHANGED_PART}", now - e["changed_since"], OWED_LIVE_S))
+    return out
 
 
 def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: float) -> None:
@@ -493,14 +534,12 @@ def judge_owed(ledger: Dict[str, Dict[str, Any]], run: "failures.Run", now: floa
     failures.gauge("row_store_owed", sum(e["rows"] for e in ledger.values()))
     failures.gauge("row_store_owed_age_s", now - oldest)
     for entry, e in sorted(ledger.items()):
-        late = overdue(entry, e, now)
-        if late is not None:
-            age, bound = late
+        for subject_, age, bound in overdue(entry, e, now):
             print(
                 f"ROW STORE {entry} owes {e['rows']} rows ({e['changed']} changed) for {age / 3600:.2f} h "
-                f"(bound {bound / 3600:g} h)"
+                f"(bound {bound / 3600:g} h): {subject_}"
             )
-            run.fail("row-store-owed", f"row_store/{entry}")
+            run.fail("row-store-owed", subject_)
 
 
 def _tables_for(entry: str) -> Tuple[int, Any, Optional[List[Team]], Optional[Tuple[str, ...]]]:
@@ -526,12 +565,16 @@ def pay_owed(store: str = STORE, live_only: bool = False) -> None:
 
     ``live_only=False``, the daily sweep, inside its run, holding the pipeline lock: every
     entry, with no budget. ``live_only=True``, every tick, after its probe, holding the
-    pipeline lock: only the live entries (``is_live_entry``), all of them within one
-    ``ROW_STORE_SEND_BUDGET_S`` counted from here, each payment given what is left."""
+    pipeline lock: only the live entries (``is_live_entry``) that owe rows whose inputs
+    changed, and of them only those rows (``changed_only``), all within one
+    ``ROW_STORE_SEND_BUDGET_S`` counted from here, each payment given what is left. Rows
+    owed only for a release are the season's next publish's and the sweep's: a tick spends
+    nothing on them (interfaces, "Settled after the preparatory ship")."""
     run = failures.current()
-    entries = [e for e, _ in sorted(record.read_owed(store).items(), key=lambda kv: (kv[1]["since"], kv[0]))]
+    ledger = record.read_owed(store)
+    entries = [e for e, _ in sorted(ledger.items(), key=lambda kv: (kv[1]["since"], kv[0]))]
     if live_only:
-        _pay_live(entries)
+        _pay_live([e for e in entries if is_live_entry(e) and ledger[e]["changed"] > 0])
     # Bounded when the row store is down or slow: one read inside the publish budget first,
     # and the first payment that fails ends the paying for this run. What is left stays on
     # the ledger, for the next publish of its season and the next sweep, and is the failure
@@ -545,14 +588,15 @@ def pay_owed(store: str = STORE, live_only: bool = False) -> None:
 
 
 def _pay_live(entries: List[str]) -> None:
-    """The tick's payment: each live entry within what is left of one budget. A row store
-    that does not answer costs one payment's budget (its ``row-store-failed`` recorded by
-    ``publish_rows``); what is left stays on the ledger for the next tick."""
+    """The tick's payment: the changed rows of each of these entries within what is left
+    of one budget. A row store that does not answer costs one payment's budget (its
+    ``row-store-failed`` recorded by ``publish_rows``); what is left stays on the ledger
+    for the next tick."""
     started = rc._monotonic()
     budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
     read_s = 0.0
     try:
-        for entry in [e for e in entries if is_live_entry(e)]:
+        for entry in entries:
             if budget_s - (rc._monotonic() - started) <= 0:
                 print(f"ROW STORE paying what is owed stopped before {entry}: the budget of {budget_s:g} s is spent")
                 return
@@ -567,7 +611,7 @@ def _pay_live(entries: List[str]) -> None:
             if left <= 0:
                 print(f"ROW STORE paying what is owed stopped at {entry}: its read spent the budget of {budget_s:g} s")
                 return
-            if not publish_rows(year, objs, teams, only=only, budget=True, budget_left_s=left):
+            if not publish_rows(year, objs, teams, only=only, budget=True, budget_left_s=left, changed_only=True):
                 print(f"ROW STORE paying what is owed stopped at {entry}: its payment failed")
                 return
     finally:
@@ -640,17 +684,36 @@ def plan_publish(
         def build(keys: List[str], table: str = table, objects: Dict[str, Any] = objects) -> Dict[str, Row]:
             return rs.build_some(year, table, [objects[k] for k in keys], objs, order)
 
-        candidates, rebuild = [], []
+        candidates, rebuild, released = [], [], set()
         for k in sorted(tags[table]):
             tag = tags[table][k]
-            if k not in kept or kept[k].split(":")[0] != tag.split(":")[0]:
+            digest, version = tag.split(":")
+            if k not in kept or kept[k].split(":")[0] != digest:
                 candidates.append(k)
+                if k in kept and kept[k].split(":")[1] != version:
+                    # A digest made by other code: it cannot tell an input change from
+                    # the release's (TablePlan).
+                    released.add(k)
             elif kept[k] != tag:
                 rebuild.append(k)
         plan[table] = TablePlan(
-            keys=set(objects), candidates=candidates, build=build, inputs=tags[table], rebuild=rebuild
+            keys=set(objects),
+            candidates=candidates,
+            build=build,
+            inputs=tags[table],
+            rebuild=rebuild,
+            released=released,
         )
     return plan
+
+
+def changed_only(plan: Plan) -> Plan:
+    """The publish of a tick: only the rows known to have changed inputs (with the
+    deletes), none owed only for a release (``TablePlan``)."""
+    return {
+        table: TablePlan(keys=tp.keys, candidates=tp.changed(), build=tp.build, inputs=tp.inputs)
+        for table, tp in plan.items()
+    }
 
 
 def expected_hashes(plan: Plan, held: Dict[str, record.Held], result: SendResult) -> Dict[str, Dict[str, str]]:
@@ -670,6 +733,7 @@ def publish_rows(
     only: Optional[Tuple[str, ...]] = None,
     budget: bool = True,
     budget_left_s: Optional[float] = None,
+    changed_only: bool = False,
 ) -> bool:
     """The step the pipeline calls after the snapshot; it always sends (``ROW_STORE_SEND``
     left at phase 3's step 0). ``teams``: the newest season's
@@ -677,6 +741,8 @@ def publish_rows(
     teams table alone (``refresh_teams``). ``budget=False``: no budget (the sweep's
     ``pay_owed``). ``budget_left_s``: with a budget, what is left of a budget the caller
     began (the tick's ``pay_owed``), in place of a whole ``ROW_STORE_SEND_BUDGET_S``.
+    ``changed_only``: build and send only the rows known to have changed inputs (the
+    tick's payment, ``changed_only``); what else is owed stays owed.
     False when the step failed (its ``row-store-failed`` recorded), else True."""
     started = rc._monotonic()
     run = failures.current()
@@ -688,7 +754,7 @@ def publish_rows(
     else:
         budget_s = float(settings.tunable("ROW_STORE_SEND_BUDGET_S"))
     try:
-        _publish(year, objs, teams, only, run, started, budget_s)
+        _publish(year, objs, teams, only, run, started, budget_s, changed_only)
     except PublishStepFailed as e:
         # The step's outer edge, the one place its failures are taken in. A row store
         # that is down, slow, refusing or answering another shape, or a last-sent record
@@ -714,21 +780,26 @@ def _publish(
     run: "failures.Run",
     started: float,
     budget_s: Optional[float],
+    only_changed: bool = False,
 ) -> None:
     """The step inside its outer edge. The budget (``None``: none) counts from
     ``started``, the step's start: the record's reads, the digests, building the rows,
     every call (the check's included) and the pauses are inside it; the record's and
     ledger's writes come after the calls and are bounded by the storage client's own
-    time-outs."""
+    time-outs. With ``only_changed`` it sends ``changed_only(plan)``; what is owed is
+    always judged against the whole plan."""
     client = RowStoreClient(settings.required("ROW_STORE_URL"), settings.required("ROW_STORE_TOKEN"), STORE)
     names = _table_names(teams, only)
     held = {table: record.read_held(STORE, table, season_of(table, year)) for table in names}
     plan = plan_publish(year, objs, teams, names, held)
+    # The step's fixed cost before its first call: the records' reads and the season's
+    # digests, which every publish pays whatever it builds.
+    failures.gauge("row_store_plan_s", rc._monotonic() - started)
     hashes_held = {t: h.rows for t, h in held.items()}
     try:
         result = send_plan(
             year,
-            plan,
+            changed_only(plan) if only_changed else plan,
             previous=lambda table, season: held[table].rows,
             client=client,
             source=run.source,
@@ -756,7 +827,7 @@ def _publish(
     if order and client.nearly_spent(len(order) - 1):
         # Every row is sent and committed, but the check's calls no longer fit in the
         # budget: the next complete publish of the season checks.
-        print(f"ROW STORE {year} behind: the budget of {budget_s:g} s left no time for the check; 0 rows owed")
+        print(f"ROW STORE {year} behind: the budget of {budget_s:g} s left no time for the check; {left} rows owed")
         run.note("row-store-behind", subject(order[0], year))
         return
     if check_season(year, expected_hashes(plan, held, result), client):

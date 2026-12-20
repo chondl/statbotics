@@ -555,11 +555,13 @@ def daily_job_minutes() -> set:
 
 
 def _pay_live_debts() -> None:
-    """Every tick, after its probes (none on an idle tick), pays what the live seasons
-    and the teams table owe the row store, within one ROW_STORE_SEND_BUDGET_S, while it
-    holds the pipeline lock (interfaces 16.8): a send a publish's budget stopped, or one
-    that failed, is paid within minutes, and a live debt three ticks have not paid is
-    row-store-owed. A tick that scheduled a cycle pays after it
+    """Every tick, after its probes (none on an idle tick), pays the rows whose inputs
+    changed that the live seasons and the teams table owe the row store, within one
+    ROW_STORE_SEND_BUDGET_S, while it holds the pipeline lock (interfaces 16.8 and
+    "Settled after the preparatory ship"): a changed row a publish's budget stopped, or
+    one whose send failed, is paid within minutes, and one three ticks have not paid is
+    row-store-owed; rows owed only for a release are the season's next publish's and the
+    sweep's. A tick that scheduled a cycle pays after it
     (``_pay_live_debts_after_cycles``). Another holder of the lock (a cycle, the sweep)
     is publishing, and its own publish pays its season: the tick pays nothing and the
     debts keep their age. In the minute a daily job starts (``daily_job_minutes``, the

@@ -1548,3 +1548,71 @@ above. Besides them:
   minimum sample; user agents printed per like hour and after, `fell to none` only with at
   least `FELL_MIN` (10) expected.
 - **The copy token** is compared in one place, `request_class.ts`'s `carriesCopyToken`.
+
+### Settled after the preparatory ship
+
+Sun 2026-12-20, from production after the release of Thu 2026-12-17 13:10 PT, which changed
+how digests are typed (`rows._one_typing`), so every row of 2026 was built again: the run
+lines of the ticks of Thu 16:15 to 21:25 PT and the server's log lines. Where a line
+differs from 6.3, 6.4 or 16.8, the line holds. Tests in `test_row_store_changed_rows.py`,
+`test_row_store_owed.py` and `test_sentry_setup.py`.
+
+- **What a tick pays**: only the rows whose inputs changed (`send.changed_only`, with the
+  deletes), of the live entries whose ledger `changed` is above 0; an entry that owes only a
+  release's rebuild is neither read nor paid. A release's rebuild is paid by the season's
+  next publishes, each keeping what its budget built, and by the daily sweep, with no
+  budget. Why: it answers a client the same before and after, so it holds the 26 h bound,
+  which the daily sweep meets; and a whole season's rebuild is 21.8 s of building beside
+  the tick's fixed costs, so a tick cannot pay it and each one that tries spends its 15 s
+  of the serving process's CPU under the pipeline lock. On Thu 62 ticks paid 842 of the
+  40,293 rows; the sweep paid the rest in about 67 s. At the measured rates (21.8 s, the
+  digests 3 s, the budget 15 s) the season's publishes pay a release's rebuild in 2.
+- **Which rows count as changed**: a digest is made by the code it is kept with. A row
+  whose digest differs is known to have changed inputs only when the record keeps its
+  digest under the current code version, or keeps none; a row the record keeps under
+  another version (`TablePlan.released`) is owed for the release, as the rows whose digest
+  is the record's are. They are still built first. On Thu every digest differed, the first
+  publish counted all 40,293 rows as changed, and the 15-minute bound failed at 16:30 PT.
+  The earlier test changed only `inputs_version`, never how digests are made, so its
+  digests stayed equal and its rows were never counted as changed.
+- **Two failures, each naming its bound**: a live entry's changed rows past `OWED_LIVE_S`
+  are `row-store-owed` with subject `row_store/{entry}/changed`, any debt past
+  `OWED_MAX_S` is `row-store-owed` with subject `row_store/{entry}`; both may stand at once
+  and each clears when its own rows are paid. The title and the run line name the bound
+  by the subject (`run_lines.owed_bound`): "Row store behind for over 15 min", "… 26 h". On
+  Thu the text said "over 26 h" while the bound applied was 0.25 h: the text was written
+  before the live bound existed.
+- **A budget spent before the publish opens** is the note `row-store-behind`, everything
+  planned owed, and no call is made. On Thu the cycle's publish and every tick refused
+  their own opening ("POST /publish: the send's budget is spent"), recorded as
+  `row-store-failed` naming `row_store/year/2026`, though the row store was never asked.
+- **A stopped publish keeps what it built**: when the budget ends, the rows built and not
+  yet sent go in one last batch.
+- **The run figure `row_store_plan_s`**: the step's time from its start to its first call,
+  the records' reads and the season's digests.
+- **`make runs`** reads every finish line of its period, a page of 100 at a time, up to
+  `RUN_PAGES` (30) pages a source; past that it prints the count with `+` and a line
+  saying the older lines were not read. Reading only the newest 100 lines hid Thu's 62
+  failed ticks.
+
+#### Open: the publish step's fixed cost against its budget
+
+Every publish, and every tick that pays, reads the season's last-sent records and digests
+the whole season before its first call. The plan measured the digests at 1.3 to 2.7 s.
+On Thu, for 2026 (40,293 rows), the step's time before its opening was about 15 s at the
+cycle (`send_s` 17.9 s with the budget spent before the opening) and 7 to 9 s at the
+ticks, after the tick's read of the tables, 5 to 9 s (`row_store_owed_read_s`). Which part,
+the records' reads or the digests, holds the time is not known; `row_store_plan_s` will
+show it from the next ship. At those figures a tick cannot pay even a few changed rows of
+2026 within 15 s, so such a debt becomes `row-store-owed` after 15 minutes instead of
+being paid, and a cycle's publish of 2026 sends nothing (now `row-store-behind`, until
+the sweep).
+
+- **A: make the fixed cost smaller** (find which part holds it, then cut that part: the
+  digests over the season, or the records' reads). Costs a build; nothing changes for a
+  client once it fits.
+- **B: a larger budget** for the tick's payment. Costs the serving process's CPU beside
+  API requests while the pipeline lock is held.
+- **C: keep both** and let the 15-minute failure report the lag.
+
+Recommendation: ship this change, read `row_store_plan_s` for a day, then A.
