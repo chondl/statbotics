@@ -260,7 +260,7 @@ Each line asked of both sides gets one class, in this order:
 | `cf-cache-status` | Cloudflare's: `DYNAMIC` for the proxied server, `HIT` for an answer the API Worker took from its cache (the plan's decision 28) |
 | `x-cloud-trace-context` | the server's only: Google's trace of the request, which no client needs |
 | `x-statbotics-release` | the API Worker's only, added on purpose: the ship's checks read it |
-| `x-row-store-query-ms`, `x-row-store-age-ms`, `x-row-store-idle-ms` | the test address's only (interfaces 16.3): timing of one read |
+| `x-row-store-rows-read`, `x-row-store-age-ms`, `x-row-store-idle-ms` | the test address's only (interfaces 16.3): the row store's account of one read |
 
 Every other header, the CORS headers, `content-type`, `content-encoding`, `content-length`,
 `vary`, `location`, `allow`, `age`, `last-modified` and `accept-ranges` included, must be

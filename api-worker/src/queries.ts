@@ -211,6 +211,17 @@ function sortValues(sql: SqlStorage, table: string, metric: string, keys: string
   return { status: 200, body: JSON.stringify({ values }) };
 }
 
+// The most rows a read's answer may hold: a list page's limit (1,000 when none is given),
+// 0 for any other read and for a request the route refuses.
+export function pageRows(req: ReadRequest, meta: Meta): number {
+  const def = ROUTES_BY_NAME[req.route];
+  if (def === undefined || def.kind !== "list" || meta.curr_year === null) return 0;
+  const { path, query } = req.params as RouteParams;
+  const parsed = parseRequest(def.path, path, def.query, query, meta.curr_year);
+  if (!parsed.ok) return 0;
+  return parsed.values.limit === undefined ? 1000 : (parsed.values.limit as number);
+}
+
 // One read of the row store: a public route's request, or the sort values read.
 export function answerRead(sql: SqlStorage, req: ReadRequest, meta: Meta, nowMs: number): Answer {
   if (req.route === SORT_VALUES) {

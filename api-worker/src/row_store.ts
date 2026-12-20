@@ -4,13 +4,17 @@
 // answer, and the table `meta`. The publish methods apply the publish protocol; `read`
 // answers one public route's request from the tables, timed.
 import { DurableObject } from "cloudflare:workers";
-import { answerRead } from "./queries";
+import { answerRead, pageRows } from "./queries";
 import { ddl, reconcile, SCHEMA, storedColumns } from "./schema";
 import type { BeginBody, Env, Meta, ReadAnswer, ReadRequest, RowsBody, StoreName } from "./types";
 
 // The row store's clock for the answers that depend on the time (the Upcoming list); the
 // suite sets it to the clock its recorded answers were made at.
 export const storeClock = { now: (): number => Date.now() };
+
+// The longest list page that runs as soon as its turn comes; a longer one first lets the
+// calls queued behind it go (`read`).
+export const LOOKUP_ROWS = 100;
 
 // The most upserts and deletes one batch may hold.
 export const MAX_BATCH_ROWS = 1000;
@@ -285,15 +289,29 @@ export class RowStore extends DurableObject<Env> {
     return this.inForceNow();
   }
 
+  // A read of a list page of more than LOOKUP_ROWS rows first lets every call already queued
+  // behind it run (the burst findings, fault C): the object runs one call at a time, and a
+  // page of 1,000 rows takes far longer than a one-row lookup. The read itself still runs
+  // whole, so its answer is one moment's rows.
   async read(req: ReadRequest): Promise<ReadAnswer> {
     const idle = this.touch();
-    const started = performance.now();
-    const answer = answerRead(this.ctx.storage.sql, req, this.metaNow(), storeClock.now());
-    const query_ms = performance.now() - started;
+    const age = Date.now() - this.startedAt;
+    if (pageRows(req, this.metaNow()) > LOOKUP_ROWS) await new Promise((resolve) => setTimeout(resolve, 0));
+    const cursors: SqlStorageCursor<Record<string, SqlStorageValue>>[] = [];
+    const sql = this.ctx.storage.sql;
+    const counted = {
+      exec: (query: string, ...bindings: unknown[]) => {
+        const cursor = sql.exec(query, ...bindings);
+        cursors.push(cursor);
+        return cursor;
+      },
+    } as unknown as SqlStorage;
+    const answer = answerRead(counted, req, this.metaNow(), storeClock.now());
+    const rows_read = cursors.reduce((n, c) => n + c.rowsRead, 0);
     return {
       status: answer.status,
       body: answer.body,
-      timing: { query_ms, instance_age_ms: Date.now() - this.startedAt, idle_ms: idle, first: idle === null },
+      timing: { rows_read, instance_age_ms: age, idle_ms: idle, first: idle === null },
     };
   }
 }

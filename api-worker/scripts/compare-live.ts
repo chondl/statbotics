@@ -23,7 +23,7 @@ export type Io = {
 // Headers the API Worker adds on purpose (interfaces 7.1).
 const ADDED_ON_PURPOSE = new Set([
   "x-statbotics-release",
-  "x-row-store-query-ms",
+  "x-row-store-rows-read",
   "x-row-store-age-ms",
   "x-row-store-idle-ms",
 ]);

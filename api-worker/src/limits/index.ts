@@ -19,6 +19,7 @@
 // a valid copy token, compared in constant time, is identified by its
 // `x-statbotics-client-*` headers; any other by its own address and user agent.
 import { DurableObject } from "cloudflare:workers";
+import { API_SLOW_S, BOUNDS, BUCKETS, bucketOf, percentile } from "../latency";
 import { writeLine } from "./sink";
 // The copy token's one comparison, constant time (the phase 3 review's finding 13).
 import { carriesCopyToken } from "../request_class";
@@ -82,14 +83,17 @@ export type ClientLimitsLine = { message: string; attributes: Record<string, str
 
 export type Identity = { ip: string; userAgent: string; copy: boolean };
 
+/** An answered request's latency at the Worker and its time waiting on the row store. */
+export type Latency = { durationMs: number; storeWaitMs: number };
+
 export type Admission = {
   client: string;
   /** A 429 to answer instead of the request (only with `LIMITS_ACT` 1), or null. */
   response: Response | null;
   /** What the queue added to the request, in milliseconds: the figure for the request's line. */
   queueMs: number;
-  /** Leaves the queue, in the background; call it once the answer is made. */
-  done: () => Promise<void>;
+  /** Leaves the queue with the answer's latency, in the background; call it once the answer is made. */
+  done: (latency: Latency) => Promise<void>;
 };
 
 // --- who a client is ----------------------------------------------------------------------
@@ -116,6 +120,14 @@ export async function clientId(ip: string, userAgent: string, secret: string | u
   }
   const bytes = new Uint8Array(await hmac(derived.key, `${ip}\n${userAgent}`));
   return [...bytes.slice(0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export type Named = { who: Identity; client: string };
+
+/** The request's client and its id, made once per request (index.ts's line and `admit` share it). */
+export async function clientOf(request: Request, env: Pick<LimitsEnv, "COPY_TOKEN" | "ROW_STORE_TOKEN">): Promise<Named> {
+  const who = await identify(request, env.COPY_TOKEN);
+  return { who, client: await clientId(who.ip, who.userAgent, env.ROW_STORE_TOKEN) };
 }
 
 function header(request: Request, name: string): string {
@@ -186,11 +198,16 @@ function tooMany(retryAfterS: number | null): Response {
  * the answer is never held or refused; with 1 it waits its turn, and a 429 is returned
  * when it waited 30 s or the isolate's budget for the client is spent.
  */
-export async function admit(request: Request, env: LimitsEnv, ctx: ExecutionContext, clock: Clock = realClock): Promise<Admission> {
+export async function admit(
+  request: Request,
+  env: LimitsEnv,
+  ctx: ExecutionContext,
+  clock: Clock = realClock,
+  named: Promise<Named> = clientOf(request, env),
+): Promise<Admission> {
   const started = clock.now();
   const acting = switchOn(env.LIMITS_ACT, "LIMITS_ACT");
-  const who = await identify(request, env.COPY_TOKEN);
-  const client = await clientId(who.ip, who.userAgent, env.ROW_STORE_TOKEN);
+  const { who, client } = await named;
   const count = countInMinute(client, started);
   const stub = env.CLIENT_QUEUE.get(env.CLIENT_QUEUE.idFromName(client));
   const entered = await stub.enter({
@@ -203,9 +220,9 @@ export async function admit(request: Request, env: LimitsEnv, ctx: ExecutionCont
   });
   const queueMs = clock.now() - started;
   const ticket = entered.ticket;
-  const done = (): Promise<void> => {
+  const done = (latency: Latency): Promise<void> => {
     if (ticket === null) return Promise.resolve();
-    const left = stub.leave(ticket);
+    const left = stub.leave(ticket, latency);
     ctx.waitUntil(left);
     return left;
   };
@@ -238,7 +255,39 @@ export type Figures = {
   userAgent: string;
   country: string;
   asOrg: string;
+  // The interval's answered requests: their latency at the Worker in the latency lines'
+  // buckets (lines.BOUNDS) and its maximum, and their time waiting on the row store.
+  answered: number;
+  latency: number[];
+  latencyMaxMs: number;
+  // Those of 1 s or more (lines.API_SLOW_S), each of which has a slow line.
+  slow: number;
+  storeWaitMsMax: number;
+  storeWaitMsTotal: number;
 };
+
+// The latency buckets' names on the line: the API latency lines' (lines.BUCKETS), prefixed
+// `lat_`, over the same bounds (lines.BOUNDS).
+const LAT_BUCKETS = BUCKETS.map((b) => `lat_${b}`);
+
+function noLatency(): Pick<Figures, "answered" | "latency" | "latencyMaxMs" | "slow" | "storeWaitMsMax" | "storeWaitMsTotal"> {
+  return { answered: 0, latency: new Array<number>(LAT_BUCKETS.length).fill(0), latencyMaxMs: 0, slow: 0, storeWaitMsMax: 0, storeWaitMsTotal: 0 };
+}
+
+/**
+ * Figures kept by the release before latency was counted carry none: their interval goes
+ * on with no latency counted for the requests answered before the deploy, which is what
+ * that release measured. Any other shape is an error.
+ */
+export function keptFigures(saved: Figures | Omit<Figures, keyof ReturnType<typeof noLatency>>): Figures {
+  if ("latency" in saved) return saved;
+  return { ...saved, ...noLatency() };
+}
+
+function latencyPercentile(f: Figures, p: number): number {
+  return percentile(f.latency, BOUNDS, p, f.latencyMaxMs / 1000);
+}
+
 
 type Ticket = {
   arrived: number;
@@ -277,13 +326,22 @@ export function lineOf(f: Figures): ClientLimitsLine {
     would_refuse_budget: f.wouldRefuseBudget,
     tickets_dropped: f.ticketsDropped,
     acting: f.acting ? 1 : 0,
+    answered: f.answered,
+    lat_p50_s: latencyPercentile(f, 0.5),
+    lat_p99_s: latencyPercentile(f, 0.99),
+    lat_max_s: Math.round(f.latencyMaxMs) / 1000,
+    lat_slow: f.slow,
+    store_wait_ms_max: Math.round(f.storeWaitMsMax),
+    store_wait_ms_total: Math.round(f.storeWaitMsTotal),
+    ...Object.fromEntries(LAT_BUCKETS.map((b, i) => [b, f.latency[i]])),
   };
   const message =
     `Client limits: ${f.client}, ${f.requests} request${f.requests === 1 ? "" : "s"} in 5 min,` +
     ` at most ${f.maxInFlight} in flight (cap ${CAP_IN_FLIGHT}) and ${f.maxPerMinute} in a minute` +
     ` (budget ${BUDGET_PER_MINUTE}); ${f.wouldWait} ${f.acting ? "waited" : "would have waited"}` +
     ` (at most ${Math.round(f.wouldWaitMsMax / 1000)} s),` +
-    ` ${f.wouldRefuseQueue + f.wouldRefuseBudget} ${f.acting ? "refused" : "would have been refused"}`;
+    ` ${f.wouldRefuseQueue + f.wouldRefuseBudget} ${f.acting ? "refused" : "would have been refused"};` +
+    ` p99 ${latencyPercentile(f, 0.99)} s, max ${Math.round(f.latencyMaxMs) / 1000} s`;
   return { message, attributes };
 }
 
@@ -302,6 +360,8 @@ export class ClientLimits {
   // The client's requests in the current minute, every isolate's (the line's figure).
   private minute = -1;
   private inMinute = 0;
+  // The client this object queues, known from its kept interval or its first enter.
+  private client: string | null;
 
   constructor(
     private clock: Clock,
@@ -310,6 +370,7 @@ export class ClientLimits {
     private changed: (f: Figures | null) => void = () => undefined,
   ) {
     this.figures = saved;
+    this.client = saved === null ? null : saved.client;
   }
 
   /** The requests waiting their turn (or, without acting, in its order). */
@@ -329,7 +390,7 @@ export class ClientLimits {
     if (f === null || this.clock.now() < f.start + INTERVAL_MS) return;
     this.figures = null;
     this.changed(null);
-    if (f.requests > 0 || f.wouldRefuseQueue > 0 || f.ticketsDropped > 0) this.write(lineOf(f));
+    if (f.requests > 0 || f.answered > 0 || f.wouldRefuseQueue > 0 || f.ticketsDropped > 0) this.write(lineOf(f));
   }
 
   private current(client: string, now: number): Figures {
@@ -352,9 +413,26 @@ export class ClientLimits {
         userAgent: "",
         country: "none",
         asOrg: "none",
+        ...noLatency(),
       };
     }
     return this.figures;
+  }
+
+  // An answered request's latency, counted in the interval in which it is answered. A leave
+  // that reaches an object started again since its enter, which has seen no request of the
+  // client yet, is not counted: the object does not know whose line it would be.
+  private answered(latency: Latency): void {
+    if (this.client === null) return;
+    const f = this.current(this.client, this.clock.now());
+    const seconds = Math.max(0, latency.durationMs) / 1000;
+    f.answered += 1;
+    f.latency[bucketOf(BOUNDS, seconds)] += 1;
+    f.latencyMaxMs = Math.max(f.latencyMaxMs, latency.durationMs);
+    if (seconds >= API_SLOW_S) f.slow += 1;
+    f.storeWaitMsMax = Math.max(f.storeWaitMsMax, latency.storeWaitMs);
+    f.storeWaitMsTotal += latency.storeWaitMs;
+    this.changed(f);
   }
 
   private waited(f: Figures, ms: number): void {
@@ -383,6 +461,7 @@ export class ClientLimits {
 
   enter(e: EnterFacts): Promise<Entered> {
     const now = this.clock.now();
+    this.client = e.client;
     const f = this.current(e.client, now);
     f.requests += 1;
     f.acting = e.acting;
@@ -446,12 +525,13 @@ export class ClientLimits {
     }
   }
 
-  /** A request's answer is made: it leaves the queue. A ticket this object never gave, or
-   * already dropped, removes nothing. */
-  leave(id: string): void {
+  /** A request's answer is made: it leaves the queue, and its latency is counted. A ticket
+   * this object never gave, or already dropped, removes nothing. */
+  leave(id: string, latency: Latency): void {
     // What passed its 30 s before now is judged first, so no request is promoted late.
     this.expire();
     this.remove(id);
+    this.answered(latency);
   }
 
   private remove(id: string): void {
@@ -511,7 +591,7 @@ export class KeptLimits {
     this.core = this.made(null);
     this.ready = (async () => {
       const saved = await state.storage.get<Figures>("interval");
-      this.core = this.made(saved === undefined ? null : saved);
+      this.core = this.made(saved === undefined ? null : keptFigures(saved));
       this.alarmAt = this.core.intervalEnd();
     })();
   }
@@ -539,9 +619,9 @@ export class KeptLimits {
     return this.core.enter(e);
   }
 
-  async leave(ticket: string): Promise<void> {
+  async leave(ticket: string, latency: Latency): Promise<void> {
     await this.ready;
-    this.core.leave(ticket);
+    this.core.leave(ticket, latency);
   }
 
   async alarm(): Promise<void> {
@@ -571,8 +651,8 @@ export class ClientQueue extends DurableObject {
     return this.kept.enter(e);
   }
 
-  leave(ticket: string): Promise<void> {
-    return this.kept.leave(ticket);
+  leave(ticket: string, latency: Latency): Promise<void> {
+    return this.kept.leave(ticket, latency);
   }
 
   alarm(): Promise<void> {

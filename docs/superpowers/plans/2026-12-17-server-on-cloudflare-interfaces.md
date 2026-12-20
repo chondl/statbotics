@@ -479,13 +479,16 @@ class RowStore extends DurableObject {
   read(req: ReadRequest): Promise<ReadAnswer>;
 }
 type ReadAnswer = { status: number; body: string; timing: StoreTiming };
-type StoreTiming = { query_ms: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
+type StoreTiming = { rows_read: number; instance_age_ms: number; idle_ms: number | null; first: boolean };
 ```
 
-`StoreTiming`: `query_ms` measured inside the object; `instance_age_ms` since its
-constructor ran; `idle_ms` since the request before this one, `null` when this is the
-object's first since it started (`first: true`). The Worker sets them on the answer as
-`x-row-store-query-ms`, `x-row-store-age-ms`, `x-row-store-idle-ms` and passes them to
+`StoreTiming`: `rows_read`, the rows SQLite read for the query (the object's clock does not
+move during a query, so its time cannot be measured inside the object: "Settled after the
+preparatory ship: bursts"); `instance_age_ms` since its constructor ran; `idle_ms` since
+the request before this one, `null` when this is the object's first since it started
+(`first: true`), both as the object's clock reads them when the read starts. The Worker
+sets them on the answer as `x-row-store-rows-read`, `x-row-store-age-ms`,
+`x-row-store-idle-ms` and passes them to
 the lines. Every stub of a row store is got through one function, `rowStore(env, name)`
 in `row_store.ts`, which passes `{ locationHint: "enam" }`; a test holds it.
 
@@ -1548,3 +1551,50 @@ above. Besides them:
   minimum sample; user agents printed per like hour and after, `fell to none` only with at
   least `FELL_MIN` (10) expected.
 - **The copy token** is compared in one place, `request_class.ts`'s `carriesCopyToken`.
+
+### Settled after the preparatory ship: bursts
+
+Sun 2026-12-20, from [the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md);
+each with its test under `api-worker/test/burst/`. The plan's "Differences from the approved
+design", item 13, lists what this changes in the design.
+
+- **The publish number** (7.3, `cache.ts`). A number under 5 s old (`IN_FORCE_TTL_MS`) is
+  used as it is; one 5 to 30 s old (`IN_FORCE_MAX_AGE_MS`) is used and read again in the
+  background (`waitUntil`); one 30 s old or more, or none, is waited for. An isolate has at
+  most one in-force read in flight, which every request needing it shares. A cached answer
+  outlasts a publish's commit by at most 30 s. When the row store cannot be reached the
+  number held is used, as before (each failed read a Sentry error through `lines.error`).
+  Tests: `isolation.test.ts`.
+- **Identical requests in flight** (same cache key) in one isolate share one read of the
+  row store; each gets its own answer from the one body. A read that fails fails each of
+  them (a 500 apiece, as before). Test: `isolation.test.ts`.
+- **A list page of more than `LOOKUP_ROWS` (100) rows** (its `limit`, 1,000 when none is
+  given) lets every call already queued behind it in the row store go first (one
+  `setTimeout(0)` before the read); the read itself still runs whole. Test:
+  `yield.test.ts`.
+- **`StoreTiming.rows_read`** replaces `query_ms` (7.2), and the header
+  `x-row-store-rows-read` replaces `x-row-store-query-ms`.
+- **`Answered.inForceMs`** and **`RequestFacts.inForceMs`, `RequestFacts.client`** (8): the
+  `slow` line gains `client` (the limits' keyed id; absent when the limits could not name
+  the client, which they report themselves), `in_force_ms` (the wait for the publish
+  number, 0 when the number held served) and `store_wait_ms` (`in_force_ms` plus
+  `store_ms`), and `rows_read` in place of `query_ms`. `store_ms` of a request that shared
+  an identical one's read is its wait for that read. Tests: `lines.test.ts`,
+  `wiring.test.ts`.
+- **`Admission.done(latency)` and `ClientQueue.leave(ticket, latency)`** (8.4): the
+  request leaves its queue with `{durationMs, storeWaitMs}`. The `client-limits` line gains
+  `answered`, `lat_b_0_05` … `lat_b_inf` (the latency lines' buckets), `lat_p50_s`,
+  `lat_p99_s`, `lat_max_s`, `lat_slow` (answers of 1 s or more), `store_wait_ms_max` and
+  `store_wait_ms_total`. The queue object keeps them in its interval in storage and writes
+  the line by its alarm, so no isolate's end loses them. An interval kept by the release
+  before carries on with none counted for the answers before the deploy. Test:
+  `lines.test.ts`.
+- **What the summary lines can lose.** An isolate writes an interval's summary lines at its
+  first request after the interval ends; one that ends before then loses that interval's
+  figures, at most five minutes of its own requests. `make limits-table` counts the loss:
+  the public requests the `client-limits` lines count against those the summary lines
+  count (families `row_store` and `compare` left out). It also prints other clients'
+  latency in the intervals in which a client had more than 4 in flight, against every
+  other interval.
+- **`make burst-measure`** (11): one measured burst at the test address, at most 33 in
+  flight (`api-worker/scripts/burst-measure.ts`; test `measure.test.ts`).

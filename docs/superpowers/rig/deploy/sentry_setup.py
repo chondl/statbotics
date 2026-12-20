@@ -1084,6 +1084,102 @@ def limits_table(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int
         report.say(f"more than {PAGE} clients in the last {hours} h; the {len(rows)} nearest a limit shown")
     else:
         report.say(f"{len(rows)} client{'' if len(rows) == 1 else 's'} in the last {hours} h, all shown")
+    return burst_neighbours(api, mirror, report, hours)
+
+
+# -- other clients during a burst (the burst findings, fault D) ---------------------------------
+# A burst: a five-minute interval in which a client had more than CAP_IN_FLIGHT requests in
+# flight. Each client-limits line carries its client's latency at the API Worker in the
+# latency lines' buckets, prefixed `lat_` (api-worker/src/limits).
+LAT_BUCKETS = tuple(f"lat_{b}" for b in BUCKETS)
+NEIGHBOUR_PAGES = 30
+NEIGHBOUR_FIELDS = (["interval_start", "client", f"max({_num('max_in_flight')})", f"sum({_num('requests')})",
+                     f"sum({_num('answered')})", f"sum({_num('lat_slow')})", f"max({_num('lat_max_s')})",
+                     f"max({_num('store_wait_ms_max')})"] + [f"sum({_num(b)})" for b in LAT_BUCKETS])
+# The summary lines' families that are no public request, which the limits do not see.
+UNLIMITED_FAMILIES = ("row_store", "compare")
+
+
+def _figure(r: dict, f: str, name: str):
+    return r[f"{f}({_num(name)})"]
+
+
+def burst_neighbours(api: Sentry, mirror: Mirror, report: Report, hours: int) -> int:
+    """Other clients' latency in the intervals of a burst against every other interval, from
+    the client-limits lines (which each client's queue object writes by an alarm, so no
+    isolate's end loses one); then the requests the summary lines lost, counted against them."""
+    minutes = hours * 60
+    rows: list = []
+    complete = False
+    for page in range(NEIGHBOUR_PAGES):
+        status, body = _log_rows(api, mirror, minutes, query="event:client-limits", fields=NEIGHBOUR_FIELDS,
+                                 sort="interval_start", per_page=PAGE, cursor=f"0:{page * PAGE}:0")
+        if status != 200:
+            report.say(f"limits-table: Sentry answered {detail(status, body)}")
+            return 1
+        rows += body["data"]
+        if len(body["data"]) < PAGE:
+            complete = True
+            break
+    # Lines written before the release that counts latency carry none.
+    measured = [r for r in rows if _figure(r, "sum", "answered") is not None]
+    unmeasured = len(rows) - len(measured)
+    bursting: dict = {}
+    for r in measured:
+        if _figure(r, "max", "max_in_flight") > CAP_IN_FLIGHT:
+            bursting.setdefault(r["interval_start"], set()).add(r["client"])
+
+    def merged(members: list) -> tuple:
+        counts = [sum(int(_figure(r, "sum", b)) for r in members) for b in LAT_BUCKETS]
+        max_s = max((float(_figure(r, "max", "lat_max_s")) for r in members), default=0.0)
+        slow = sum(int(_figure(r, "sum", "lat_slow")) for r in members)
+        wait = max((float(_figure(r, "max", "store_wait_ms_max")) for r in members), default=0.0)
+        return counts, max_s, slow, wait
+
+    def say(label: str, members: list) -> None:
+        counts, max_s, slow, wait = merged(members)
+        n = sum(counts)
+        if n == 0:
+            report.say(f"  {label}: no answered request")
+            return
+        report.say(f"  {label}: {n:,} answered, median {_secs(_percentile(counts, 0.5, max_s))},"
+                   f" 99% {_secs(_percentile(counts, 0.99, max_s))}, max {_secs(max_s)}, {slow:,} of 1 s or more,"
+                   f" longest wait on the row store {int(round(wait)):,} ms")
+
+    report.say(f"Other clients during a burst (an interval in which a client had more than {CAP_IN_FLIGHT} in flight),"
+               f" last {hours} h (client-limits lines):")
+    if unmeasured:
+        report.say(f"  {unmeasured:,} client interval{'' if unmeasured == 1 else 's'} without latency figures"
+                   " (written before the release that counts them) left out")
+    during = [r for r in measured if r["interval_start"] in bursting and r["client"] not in bursting[r["interval_start"]]]
+    outside = [r for r in measured if r["interval_start"] not in bursting]
+    say(f"during {len(bursting)} burst interval{'' if len(bursting) == 1 else 's'}", during)
+    say("outside them", outside)
+    for start in sorted(bursting):
+        others = [r for r in during if r["interval_start"] == start]
+        counts, max_s, slow, _ = merged(others)
+        report.say(f"  {pacific(start)}: bursting {', '.join(sorted(bursting[start]))};"
+                   f" others {sum(counts):,} answered, max {_secs(max_s)}, {slow:,} of 1 s or more")
+    if not complete:
+        report.say(f"  more than {NEIGHBOUR_PAGES * PAGE:,} client intervals; the earliest {len(rows):,} read")
+    return summaries_lost(api, mirror, report, hours, sum(int(_figure(r, "sum", "requests")) for r in rows))
+
+
+def summaries_lost(api: Sentry, mirror: Mirror, report: Report, hours: int, limited: int) -> int:
+    """The public requests the summary lines count against those the client-limits lines
+    count: an isolate that ends loses the figures of its open interval, at most five minutes
+    of its own requests."""
+    fields = ["family", f"sum({_num('count')})"]
+    status, body = _log_rows(api, mirror, hours * 60, query="event:summary part:api-worker", fields=fields,
+                             sort="family", per_page=PAGE)
+    if status != 200:
+        report.say(f"limits-table: Sentry answered {detail(status, body)}")
+        return 1
+    summarised = sum(int(r[f"sum({_num('count')})"]) for r in body["data"] if r["family"] not in UNLIMITED_FAMILIES)
+    lost = limited - summarised
+    report.say(f"Requests counted, last {hours} h: {limited:,} by the client-limits lines, {summarised:,} by the"
+               f" summary lines; the summaries lost {lost:,} ({lost / limited:.0%})" if limited else
+               f"Requests counted, last {hours} h: none by the client-limits lines, {summarised:,} by the summary lines")
     return 0
 
 

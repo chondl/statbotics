@@ -232,6 +232,8 @@ export type Answered = {
   cached: boolean;
   storeMs: number | null;
   timing: StoreTiming | null;
+  // The time the request waited for the publish number; null for a path that needs none.
+  inForceMs: number | null;
 };
 
 export function json(status: number, body: string, extra: Record<string, string> = {}): Response {
@@ -304,7 +306,7 @@ export async function route(request: Request, env: Env, ctx: ExecutionContext, h
   const url = new URL(request.url);
   const path = percentDecode(url.pathname);
   const family = familyOf(path);
-  const plain = (response: Response): Answered => ({ response, family, cached: false, storeMs: null, timing: null });
+  const plain = (response: Response): Answered => ({ response, family, cached: false, storeMs: null, timing: null, inForceMs: null });
 
   if (isPreflight(request)) return plain(preflight(request));
   if (path === "/") return plain(request.method === "GET" ? json(200, HELLO) : notAllowed(request.method));
@@ -327,19 +329,15 @@ export async function route(request: Request, env: Env, ctx: ExecutionContext, h
   if ("root" in found) return plain(json(200, found.root));
 
   const { def, pathValues } = found;
-  let storeMs: number | null = null;
-  let timing: StoreTiming | null = null;
   const fromStore = async (): Promise<Made> => {
-    const started = performance.now();
     const answer = await rowStore(env, "main").read({ route: def.name, params: { path: pathValues, query: url.search } });
-    storeMs = performance.now() - started;
-    timing = answer.timing;
     return {
       status: answer.status,
       body: answer.body,
+      timing: answer.timing,
       headers: {
         "content-type": JSON_TYPE,
-        "x-row-store-query-ms": String(answer.timing.query_ms),
+        "x-row-store-rows-read": String(answer.timing.rows_read),
         "x-row-store-age-ms": String(answer.timing.instance_age_ms),
         "x-row-store-idle-ms": answer.timing.idle_ms === null ? "first" : String(answer.timing.idle_ms),
       },
@@ -348,6 +346,6 @@ export async function route(request: Request, env: Env, ctx: ExecutionContext, h
   // A read the row store fails, or cannot be reached for, raises: index.ts answers it 500
   // with one Sentry error (interfaces 7.1).
   const parts = { query: canonicalQuery(def.query, url.search), timed: def.name === "upcoming" };
-  const { response, cached } = await answerCached(request, env, ctx, fromStore, family, parts);
-  return { response, family, cached, storeMs, timing };
+  const got = await answerCached(request, env, ctx, fromStore, family, parts);
+  return { response: got.response, family, cached: got.cached, storeMs: got.storeMs, timing: got.timing, inForceMs: got.inForceMs };
 }

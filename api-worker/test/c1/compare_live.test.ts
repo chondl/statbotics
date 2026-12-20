@@ -90,7 +90,7 @@ describe("the live comparison", () => {
         vary: "origin",
         "access-control-allow-origin": "*",
         "x-statbotics-release": "0".repeat(40),
-        "x-row-store-query-ms": "1",
+        "x-row-store-rows-read": "1",
         "x-row-store-age-ms": "2",
         "x-row-store-idle-ms": "3",
       },

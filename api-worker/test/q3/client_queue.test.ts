@@ -18,6 +18,7 @@ import {
   type ClientLimitsLine,
   type Entered,
   type EnterFacts,
+  type Latency,
   type LimitsEnv,
   type QueueState,
   TICKET_STALE_MS,
@@ -31,6 +32,8 @@ const SECRET = "row-store-token-for-tests";
 const T0 = Date.UTC(2026, 11, 17, 18, 0, 0);
 const IP = "203.0.113.7";
 const UA = "scouting-app/2.1";
+// An answered request's latency, as the Worker gives it when the request leaves its queue.
+const ANSWERED: Latency = { durationMs: 40, storeWaitMs: 10 };
 
 type World = { clock: FakeClock; lines: ClientLimitsLine[]; cores: Map<string, ClientLimits>; env: LimitsEnv };
 
@@ -50,7 +53,7 @@ function world(acting: "0" | "1", copyToken: string | undefined = COPY): World {
     idFromName: (name: string) => ({ name }),
     get: (id: { name: string }) => ({
       enter: (f: EnterFacts): Promise<Entered> => core(id.name).enter(f),
-      leave: async (ticket: string): Promise<void> => core(id.name).leave(ticket),
+      leave: async (ticket: string, latency: Latency): Promise<void> => core(id.name).leave(ticket, latency),
     }),
   };
   const env = {
@@ -171,7 +174,7 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     for (let i = 0; i < 5; i++) held.push(await admitted(w, own()));
     expect(held.map((a) => a.response)).toEqual([null, null, null, null, null]);
     expect(held.map((a) => a.queueMs)).toEqual([0, 0, 0, 0, 0]);
-    for (const a of held) await a.done();
+    for (const a of held) await a.done(ANSWERED);
     endInterval(w);
     expect(only(w)).toMatchObject({ requests: 5, max_in_flight: 5, would_wait: 1, would_refuse_queue: 0, acting: 0 });
   });
@@ -184,10 +187,10 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     const sixth = await admitted(w, own());
     // At 29 s one of the four ends: the fifth would have started then, inside its 30 s.
     w.clock.advance(29_000);
-    await first[0].done();
+    await first[0].done(ANSWERED);
     // The sixth is still behind the other three at 30 s.
     w.clock.advance(1_500);
-    for (const a of [...first.slice(1), fifth, sixth]) await a.done();
+    for (const a of [...first.slice(1), fifth, sixth]) await a.done(ANSWERED);
     endInterval(w);
     // The fifth would have waited 29 s; the sixth its whole 30 s, then been refused.
     expect(only(w)).toMatchObject({
@@ -211,7 +214,7 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     // Its 30 s are judged at the queue's next call: the alarm at the interval's end.
     endInterval(w);
     expect(only(w)).toMatchObject({ would_wait: 2, would_refuse_queue: 2 });
-    for (const a of held) await a.done();
+    for (const a of held) await a.done(ANSWERED);
   });
 
   it("the most requests in a minute is the queue's own count, every isolate's", async () => {
@@ -222,12 +225,12 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       _resetForTests();
       const a = await admitted(w, own());
       expect(a.response).toBeNull();
-      await a.done();
+      await a.done(ANSWERED);
       w.clock.advance(50);
     }
     // The next minute starts again.
     w.clock.advance(60_000 - 30_050);
-    for (let i = 0; i < 10; i++) await (await admitted(w, own())).done();
+    for (let i = 0; i < 10; i++) await (await admitted(w, own())).done(ANSWERED);
     endInterval(w);
     expect(only(w)).toMatchObject({ requests: 611, max_per_minute: 601, would_refuse_budget: 1, would_wait: 0 });
   });
@@ -239,7 +242,7 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     w.clock.advance(TICKET_STALE_MS);
     const four: Admission[] = [];
     for (let i = 0; i < 4; i++) four.push(await admitted(w, own()));
-    for (const a of four) await a.done();
+    for (const a of four) await a.done(ANSWERED);
     endInterval(w);
     const last = w.lines.at(-1)!.attributes;
     expect(last).toMatchObject({ requests: 4, would_wait: 0, max_in_flight: 4 });
@@ -257,7 +260,7 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
     const mine = await fresh.enter(facts);
     expect(mine.ticket).not.toBe(old.ticket);
     expect(after.waiting()).toBe(0);
-    fresh.leave(old.ticket as string);
+    fresh.leave(old.ticket as string, ANSWERED);
     // The new object's request is still in flight: a fifth would still have to wait behind it.
     for (let i = 0; i < 3; i++) await fresh.enter(facts);
     await fresh.enter(facts);
@@ -267,9 +270,9 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
   it("one `client-limits` line per client per interval, holding no IP address", async () => {
     const w = world("0");
     const long = "agent/".repeat(40);
-    await (await admitted(w, own())).done();
-    await (await admitted(w, own())).done();
-    await (await admitted(w, copied("192.0.2.50", long))).done();
+    await (await admitted(w, own())).done(ANSWERED);
+    await (await admitted(w, own())).done(ANSWERED);
+    await (await admitted(w, copied("192.0.2.50", long))).done(ANSWERED);
     endInterval(w);
     expect(w.lines).toHaveLength(2);
     const byClient = new Map(w.lines.map((l) => [l.attributes.client, l.attributes]));
@@ -292,6 +295,26 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
       would_refuse_budget: 0,
       tickets_dropped: 0,
       acting: 0,
+      // Each answered request's latency at the Worker (ANSWERED: 40 ms, 10 ms on the row store).
+      answered: 2,
+      lat_p50_s: 0.02,
+      lat_p99_s: 0.04,
+      lat_max_s: 0.04,
+      lat_slow: 0,
+      store_wait_ms_max: 10,
+      store_wait_ms_total: 20,
+      lat_b_0_05: 2,
+      lat_b_0_1: 0,
+      lat_b_0_25: 0,
+      lat_b_0_5: 0,
+      lat_b_1: 0,
+      lat_b_2: 0,
+      lat_b_5: 0,
+      lat_b_10: 0,
+      lat_b_30: 0,
+      lat_b_60: 0,
+      lat_b_300: 0,
+      lat_b_inf: 0,
     });
     expect(new TextEncoder().encode(String(b?.user_agent)).length).toBe(120);
     for (const line of w.lines) {
@@ -307,11 +330,11 @@ describe("with `LIMITS_ACT` 0 (logging without acting)", () => {
   it("a request of a later interval first closes the earlier one, and requests still in flight count in the next", async () => {
     const w = world("0");
     const long = await admitted(w, own());
-    await (await admitted(w, own())).done();
+    await (await admitted(w, own())).done(ANSWERED);
     w.clock.advance(5 * 60_000 + 1_000);
-    await (await admitted(w, own())).done();
+    await (await admitted(w, own())).done(ANSWERED);
     expect(w.lines.map((l) => [l.attributes.interval_start, l.attributes.requests])).toEqual([["2026-12-17T18:00:00Z", 2]]);
-    await long.done();
+    await long.done(ANSWERED);
     endInterval(w);
     expect(w.lines[1].attributes).toMatchObject({ interval_start: "2026-12-17T18:05:00Z", requests: 1, max_in_flight: 2 });
   });
@@ -328,7 +351,7 @@ describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's 
     w.clock.advance(2_000);
     await turn();
     expect(fifth).toBeNull();
-    await first[0].done();
+    await first[0].done(ANSWERED);
     await pending;
     expect(fifth).toMatchObject({ response: null, queueMs: 2_000 });
 
@@ -340,8 +363,8 @@ describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's 
     expect(refused.response?.status).toBe(429);
     expect(await refused.response?.json()).toEqual({ detail: "Too Many Requests" });
     expect(refused.queueMs).toBe(30_000);
-    for (const a of [...first.slice(1), fifth as unknown as Admission]) await a.done();
-    await refused.done();
+    for (const a of [...first.slice(1), fifth as unknown as Admission]) await a.done(ANSWERED);
+    await refused.done(ANSWERED);
     endInterval(w);
     expect(only(w)).toMatchObject({ requests: 6, would_wait: 2, would_refuse_queue: 1, acting: 1 });
   });
@@ -349,11 +372,11 @@ describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's 
   it("past 600 a minute is answered 429 with the time to wait, and waits in no queue", async () => {
     const w = world("1");
     w.clock.advance(15_000);
-    for (let i = 0; i < 600; i++) await (await admitted(w, own())).done();
+    for (let i = 0; i < 600; i++) await (await admitted(w, own())).done(ANSWERED);
     const over = await admitted(w, own());
     expect(over.response?.status).toBe(429);
     expect(over.response?.headers.get("retry-after")).toBe("45");
-    await over.done();
+    await over.done(ANSWERED);
     endInterval(w);
     expect(only(w)).toMatchObject({ requests: 601, would_refuse_budget: 1, would_wait: 0, max_in_flight: 1 });
   });
@@ -362,7 +385,7 @@ describe("with `LIMITS_ACT` 1 (built now, switched on in phase 3 by the owner's 
     const w = world("1");
     const a = await admitted(w, own());
     expect(a.queueMs).toBe(0);
-    await a.done();
+    await a.done(ANSWERED);
   });
 });
 
@@ -395,7 +418,7 @@ describe("the setting and the queue's object", () => {
     const facts: EnterFacts = { client: "c1", perMinute: 1, acting: false, userAgent: UA, country: "US", asOrg: "Example" };
     let q = await start();
     const e = await q.enter(facts);
-    await q.leave(e.ticket as string);
+    await q.leave(e.ticket as string, ANSWERED);
     expect(alarms).toEqual([T0 + 5 * 60_000]);
     // The object is evicted and started again before its alarm.
     q = await start();

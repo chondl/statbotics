@@ -882,8 +882,20 @@ limits or the copy comparison leaves the answer as it would be without them: it 
 Sentry error per cause a day ("The limits failed, the answer unchanged", "The copy
 comparison failed, the answer unchanged") and `observe_failed` on the API Worker's summary
 lines (`make api-latency`). `make limits-table [HOURS=24]` prints the clients by how
-near each came to a limit. The limits act (`LIMITS_ACT=1`) only once the owner has read that
-table on real traffic, in phase 3.
+near each came to a limit; then the latency of other clients in the five-minute intervals
+in which a client had more than 4 in flight, against every other interval (each
+`client-limits` line carries its client's latency and its longest wait on the row store);
+then the public requests the summary lines counted against those the `client-limits` lines
+counted, the difference being what ended isolates lost. The limits act (`LIMITS_ACT=1`) only
+once the owner has read that table on real traffic, in phase 3.
+
+**A measured burst.** `make burst-measure [BULK=8] [LOOKUPS=21] [CACHED=4] [CACHED_AT=5500]`
+sends one burst to the test address, at most 33 requests in flight: pages of 1,000 matches
+and small lookups from one client, chosen at random so the cache holds none, and requests
+whose answers the cache holds from another client, sent `CACHED_AT` ms into the burst. It
+prints each answer's time with the row store's headers, each kind's median, 90% and max, and
+the burst's start and end; `make limits-table HOURS=1` afterwards shows both clients' lines
+([the burst findings](../../plans/2026-12-17-server-on-cloudflare-burst-findings.md)).
 
 ### The cutover
 

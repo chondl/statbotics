@@ -62,9 +62,9 @@ describe("the cache", () => {
     await ask("/v3/years?limit=02");
     expect([lastLine().cached, counts.read]).toEqual([false, 2]);
     // A cached answer carries no timing of a read it did not make, and no cache header.
-    expect(second.response.headers.get("x-row-store-query-ms")).toBeNull();
+    expect(second.response.headers.get("x-row-store-rows-read")).toBeNull();
     expect(second.response.headers.get("cache-control")).toBeNull();
-    expect(first.response.headers.get("x-row-store-query-ms")).not.toBeNull();
+    expect(first.response.headers.get("x-row-store-rows-read")).not.toBeNull();
   });
 
   it("a parameter the route does not take is not part of the key (FastAPI ignores it)", async () => {
@@ -107,7 +107,7 @@ describe("the cache", () => {
     expect(counts.inForce).toBe(2);
   });
 
-  it("an answer made during a publish is cached under the old number and the first request 5 s after the commit reads the row store", async () => {
+  it("an answer made during a publish is cached under the old number; 5 s after the reading the number is read again and the next request reads the row store", async () => {
     expect(keysOf((await ask("/v3/years")).body)).toEqual(["2019", "2025", "2026"]);
     // A publish opens and writes; a request meanwhile reads its rows (rows of two
     // publishes in one answer are accepted) and is cached under the number in force.
@@ -127,8 +127,12 @@ describe("the cache", () => {
     const reads = counts.read;
     expect(keysOf((await ask("/v3/years?offset=0")).body)).toEqual(["2019", "2024", "2025", "2026"]);
     expect([lastLine().cached, counts.read]).toEqual([true, reads]);
-    // The first request 5 s after the reading reads the row store, under the new number.
+    // The first request 5 s after the reading is still answered under the number held, which
+    // is read again in the background (interfaces, "Settled after the preparatory ship:
+    // bursts"); the request after it reads the row store, under the new number.
     now += 1;
+    expect(keysOf((await ask("/v3/years?offset=0")).body)).toEqual(["2019", "2024", "2025", "2026"]);
+    expect([lastLine().cached, counts.read]).toEqual([true, reads]);
     expect(keysOf((await ask("/v3/years?offset=0")).body)).toEqual(["2019", "2023", "2024", "2025", "2026"]);
     expect([lastLine().cached, counts.read]).toEqual([false, reads + 1]);
   });

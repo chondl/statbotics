@@ -96,7 +96,7 @@ describe("the API Worker by address", () => {
         row("teams", "4414", "4414", { team: 4414 }, '{"k":"4414"}'),
       ],
     });
-    const names = ["x-row-store-query-ms", "x-row-store-age-ms", "x-row-store-idle-ms"];
+    const names = ["x-row-store-rows-read", "x-row-store-age-ms", "x-row-store-idle-ms"];
     const atTest = await get("/v3/team/254");
     const atPrimary = await get("/v3/team/1678", { origin: API_ORIGIN });
     const forwarded = await get("/v3/team/4414", { headers: FORWARDED });
