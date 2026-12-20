@@ -626,6 +626,10 @@ def logs_arrived(api: Sentry, mirror: Mirror, report: Report, mark: str, expect:
 SOURCES_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..",
                             "backend", "src", "failures", "sources.json")
 RUN_FIELDS = ["timestamp", "source", "outcome", "message"]
+# The publish step's figures on a finish line (backend/src/failures/figures.py); a run whose
+# step planned carries `row_store_plan_s`, any other run none.
+STEP_FIELDS = ["tags[row_store_plan_s,number]", "tags[row_store_send_s,number]",
+               "tags[row_store_digested,number]", "note_kinds", "failure_kinds"]
 PAGE = 100
 
 
@@ -655,9 +659,10 @@ def runs(api: Sentry, mirror: Mirror, report: Report, hours: int, now: datetime)
     period = (now - timedelta(hours=hours), now)
     report.say(f"{'source':<20} {'runs':>5} {'ok':>4} {'failed':>6} {'stopped':>7} {'slowest':>8}  last finish")
     unread: list[str] = []
+    steps: list[str] = []
     for source in _sources():
-        refused, rows, complete = _paged(api, mirror, period, f"event:finish source:{source}", RUN_FIELDS,
-                                         "-timestamp", RUN_PAGES)
+        refused, rows, complete = _paged(api, mirror, period, f"event:finish source:{source}",
+                                         RUN_FIELDS + STEP_FIELDS, "-timestamp", RUN_PAGES)
         if refused is not None:
             report.say(f"sentry-runs: Sentry answered {refused}")
             return 1
@@ -670,6 +675,9 @@ def runs(api: Sentry, mirror: Mirror, report: Report, hours: int, now: datetime)
         last = pacific(rows[0]["timestamp"]) if rows else "none"
         report.say(f"{source:<20} {n:>5} {count['ok']:>4} {count['failed']:>6} {count['stopped']:>7}"
                    f" {slowest:>8}  {last}")
+        planned = [r for r in rows if r["tags[row_store_plan_s,number]"] is not None]
+        if planned:
+            steps.append(_step_line(source, planned))
     for source in unread:
         report.say(f"{source}: more than {RUN_PAGES * PAGE:,} finish lines in the last {hours} h; only the newest"
                    f" {RUN_PAGES * PAGE:,} were read and counted, the older ones were not")
@@ -682,7 +690,38 @@ def runs(api: Sentry, mirror: Mirror, report: Report, hours: int, now: datetime)
         skipped[r["source"]] = skipped.get(r["source"], 0) + 1
     report.say("skipped as busy: " + (", ".join(f"{s} {n}" for s, n in sorted(skipped.items())) or "none")
                + ("" if complete else f" (the newest {RUN_PAGES * PAGE:,} skip lines; older ones not read)"))
+    if steps:
+        report.say("row store step, the runs whose publish step planned:")
+        for line in steps:
+            report.say(line)
     return 0
+
+
+def _kinds(text) -> set[str]:
+    """The kinds of a finish line's `note_kinds` or `failure_kinds` (`kind:count,…`)."""
+    return {part.split(":")[0] for part in (text or "").split(",") if part}
+
+
+def _step_line(source: str, planned: list) -> str:
+    """One source's publish step figures over its runs whose step planned: the step's fixed
+    cost before its first call (`row_store_plan_s`), its whole send (`row_store_send_s`), the
+    rows digested again, the runs that noted `row-store-behind`, and those that recorded
+    `row-store-owed` by its bound (the finish line's message names the bound). A figure no
+    line of the source carries (a step stopped before its send) is printed `-`."""
+    plan = sorted(float(r["tags[row_store_plan_s,number]"]) for r in planned)
+    send = [float(r["tags[row_store_send_s,number]"]) for r in planned
+            if r["tags[row_store_send_s,number]"] is not None]
+    digested = [int(r["tags[row_store_digested,number]"]) for r in planned
+                if r["tags[row_store_digested,number]"] is not None]
+    behind = sum(1 for r in planned if "row-store-behind" in _kinds(r["note_kinds"]))
+    owed = [r for r in planned if "row-store-owed" in _kinds(r["failure_kinds"])]
+    live = sum(1 for r in owed if "for over 15 min" in r["message"])
+    p50 = plan[(len(plan) + 1) // 2 - 1]
+    send_max = f"{max(send):.1f}" if send else "-"
+    digested_max = f"{max(digested):,}" if digested else "-"
+    return (f"  {source:<20} {len(planned)} planned  plan_s p50 {p50:.1f} max {plan[-1]:.1f}"
+            f"  send_s max {send_max}  digested max {digested_max}"
+            f"  row-store-behind {behind}  row-store-owed 15 min {live}, 26 h {len(owed) - live}")
 
 
 # The API latency lines (docs/superpowers/specs/2026-12-15-api-latency-lines-design.md); the

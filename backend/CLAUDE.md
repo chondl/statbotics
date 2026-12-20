@@ -866,7 +866,9 @@ and [DATA-REFRESH.md](../docs/superpowers/rig/DATA-REFRESH.md) §9.
   `run-slow`, `memory-high`, `store-retrying`, `collection-backlog`, whose
   log line is sent once while the note stands (`Run._trend`). `/info` shows
   each source's `last_run`. `make runs` prints a day's finish lines per
-  source.
+  source, then the row store publish step's figures (`row_store_plan_s`,
+  `row_store_send_s`, `row_store_digested`, `row-store-behind`, `row-store-owed` by bound)
+  per source whose runs planned a publish.
 - **API latency lines** ([the API latency lines design](../docs/superpowers/specs/2026-12-15-api-latency-lines-design.md),
   `src/failures/api_lines.py`): the middleware `api_lines.ApiLatency` (the
   outermost of `main.py`'s) times every request from when the HTTP protocol read

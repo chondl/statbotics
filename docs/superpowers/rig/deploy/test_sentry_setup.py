@@ -1037,6 +1037,42 @@ class LogTests(Base):
         self.assertEqual(tick[1:7], ["162", "100", "62", "0", "25", "s"])
         self.assertNotIn("not read", out)
 
+    def test_runs_prints_the_publish_step_s_figures_of_the_runs_whose_step_planned(self):
+        # Cutover condition (ii) reads a day of these: a publish after a scored match fits its
+        # budget, and no row-store-owed of the changed kind stands.
+        self.fake.add_log_line("cycle-current finished in 40 s: partial, 30 files written of 40 built",
+                               severity="info", source="cycle-current", event="finish", outcome="ok",
+                               row_store_plan_s=1.5, row_store_send_s=6.0, row_store_digested=2522,
+                               note_kinds="", failure_kinds="")
+        self.fake.add_log_line("cycle-current finished in 90 s: full, 900 files written of 900 built"
+                               " (notes: row-store-behind)", severity="info", source="cycle-current",
+                               event="finish", outcome="ok", row_store_plan_s=4.0, row_store_send_s=15.0,
+                               row_store_digested=40293, note_kinds="row-store-behind:1", failure_kinds="")
+        self.fake.add_log_line("tick failed after 20 s: the row store has been owed row_store/2026/changed"
+                               " for over 15 min", severity="info", source="tick", event="finish",
+                               outcome="failed", row_store_plan_s=2.5, row_store_send_s=12.0,
+                               row_store_digested=0, note_kinds="", failure_kinds="row-store-owed:1")
+        self.fake.add_log_line("tick finished in 1 s: idle, nothing probed", severity="info", source="tick",
+                               event="finish", outcome="ok", note_kinds="", failure_kinds="")
+        code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        lines = out.splitlines()
+        at = lines.index("row store step, the runs whose publish step planned:")
+        self.assertEqual(lines[at - 1], "skipped as busy: none")
+        self.assertEqual(lines[at + 1:], [
+            "  tick                 1 planned  plan_s p50 2.5 max 2.5  send_s max 12.0  digested max 0"
+            "  row-store-behind 0  row-store-owed 15 min 1, 26 h 0",
+            "  cycle-current        2 planned  plan_s p50 1.5 max 4.0  send_s max 15.0  digested max 40,293"
+            "  row-store-behind 1  row-store-owed 15 min 0, 26 h 0",
+        ])
+
+    def test_runs_prints_no_publish_step_lines_when_no_run_planned(self):
+        self.fake.add_log_line("tick finished in 1 s: idle, nothing probed", severity="info", source="tick",
+                               event="finish", outcome="ok")
+        code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("row store step", out)
+
     def test_runs_says_plainly_when_a_source_has_more_lines_than_it_reads(self):
         for i in range(150):
             self.fake.add_log_line(f"tick finished in 1 s: idle, nothing probed #{i}", severity="info",

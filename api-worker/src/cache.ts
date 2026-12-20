@@ -1,5 +1,5 @@
 // The cache and the publish number (interfaces, section 7.3, and "Settled after the
-// preparatory ship: bursts").
+// preparatory ship", "Bursts").
 //
 // Each isolate keeps the publish number in force and when it read it. A number under 5 s
 // old is used as it is. A number 5 to 30 s old is used too, and read again in the

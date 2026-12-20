@@ -484,7 +484,7 @@ type StoreTiming = { rows_read: number; instance_age_ms: number; idle_ms: number
 
 `StoreTiming`: `rows_read`, the rows SQLite read for the query (the object's clock does not
 move during a query, so its time cannot be measured inside the object: "Settled after the
-preparatory ship: bursts"); `instance_age_ms` since its constructor ran; `idle_ms` since
+preparatory ship", "Bursts"); `instance_age_ms` since its constructor ran; `idle_ms` since
 the request before this one, `null` when this is the object's first since it started
 (`first: true`), both as the object's clock reads them when the read starts. The Worker
 sets them on the answer as `x-row-store-rows-read`, `x-row-store-age-ms`,
@@ -1565,7 +1565,9 @@ holds.
 The release of Thu 2026-12-17 13:10 PT changed how digests are typed
 (`rows._one_typing`), so every row of 2026 was built again: the run lines of the ticks of
 Thu 16:15 to 21:25 PT and the server's log lines are the evidence. Tests in
-`test_row_store_changed_rows.py`, `test_row_store_owed.py` and `test_sentry_setup.py`.
+`test_row_store_changed_rows.py`, `test_row_store_owed.py` and `test_sentry_setup.py`. The
+plan's "Differences from the approved design", item 14, lists what this changes in the
+design.
 
 - **What a tick pays**: only the rows whose inputs changed (`send.changed_only`, with the
   deletes), of the live entries whose ledger `changed` is above 0; an entry that owes only a
@@ -1603,7 +1605,13 @@ Thu 16:15 to 21:25 PT and the server's log lines are the evidence. Tests in
 - **`make runs`** reads every finish line of its period, a page of 100 at a time, up to
   `RUN_PAGES` (30) pages a source; past that it prints the count with `+` and a line
   saying the older lines were not read. Reading only the newest 100 lines hid Thu's 62
-  failed ticks.
+  failed ticks. Under its table it prints, per source with runs whose publish step
+  planned (their finish lines carry `row_store_plan_s`), one line of the step's figures:
+  `row_store_plan_s` median and largest, the largest `row_store_send_s` and
+  `row_store_digested`, the runs that noted `row-store-behind`, and those that recorded
+  `row-store-owed` by bound. The cutover condition on the publish step's production
+  figures is read from it. Test: `test_sentry_setup.py` "runs prints the publish step's
+  figures …".
 
 - **A publish costs what changed** (`rows.table_digests`, `state_objects.read_held`):
   - a cycle hands the step the tables it built for its Parquet files

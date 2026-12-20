@@ -215,7 +215,7 @@ adds" or in its item.
     reads (DEPLOY.md §3, "The row store").
 13. **Bursts: what changed after the preparatory ship** (Sun 2026-12-20,
     [the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md); interfaces,
-    "Settled after the preparatory ship: bursts"). Five differences from the design:
+    "Settled after the preparatory ship", "Bursts"). Five differences from the design:
     (a) "The API Worker and the row store" reads the publish number at most every 5 s, so
     a cached answer outlasts a publish by at most 5 s; it now outlasts one by at most 30 s,
     because a number 5 to 30 s old is used while it is read again in the background, so a
@@ -235,6 +235,19 @@ adds" or in its item.
     4). The header
     `x-row-store-query-ms` and the field `query_ms`, always 0, are replaced by the rows each
     read touched (`x-row-store-rows-read`, `rows_read`).
+14. **The publish step: what changed after the preparatory ship** (Sun 2026-12-20;
+    interfaces, "Settled after the preparatory ship", "The publish step"). Three
+    differences from the design and from items 4 and 11: (a) a tick pays only a live
+    season's rows whose inputs changed; rows rebuilt only for a release are paid by the
+    season's next publishes, each within its budget, and by the daily sweep, under the 26 h
+    bound (a whole season's rebuild is 21.8 s of building, which no 15 s budget holds);
+    (b) the step holds the last-sent records, the ledger and each table's last digests in
+    the serving process's memory between publishes (about 225 MB for 2026), reading each
+    record with one metadata call, so a publish digests only the rows whose values changed;
+    (c) `row-store-owed` names its bound by its subject (`row_store/{entry}/changed`,
+    15 minutes; `row_store/{entry}`, 26 h). Not covered: week 1, when every publish changes
+    every row of the season, which no publish's budget in the serving process holds
+    (interfaces, "Open: week 1, when every publish changes every row").
 
 ## Server defects found
 
@@ -1214,6 +1227,33 @@ its evidence:
     address, headers and bytes): equal bytes, or a difference recorded with its evidence in
     the progress file and added to the synthetic test's allowed differences or server
     defects, before the cutover.
+14. **Burst isolation measured at the test address** after the ship that carries it
+    ([the burst findings](2026-12-17-server-on-cloudflare-burst-findings.md), "Measuring
+    after the ship"): the three `make burst-measure` runs, then `make limits-table`. The
+    target is the owner's for ordinary requests: other clients' requests within 2 s at the
+    99th percentile during a burst. It passes when (a) in each of the three runs the
+    `cached` line (the other client's requests, at most six, so its max stands for the 99th
+    percentile) has a max of at most 2,000 ms, and (b) `make limits-table HOURS=24`, over a
+    day after the ship holding at least one burst interval, prints in "Other clients during
+    a burst" a "during … burst intervals" line whose 99% is at most 2 s. The line does not
+    split other clients' requests by size, so a bulk page of another client counts against
+    the 2 s too; a 99% over 2 s is read against those intervals' slow lines and recorded with
+    its evidence, never passed by judgment.
+15. **The publish step's production cost**: `make runs HOURS=24`, over a day after the ship
+    that made a publish cost what changed, holding at least one cycle that published a
+    scored match. Its "row store step" line for the cycle that played (`cycle-current`, or
+    `cycle-trailing` when only the trailing season played) shows `send_s max` at most
+    `ROW_STORE_SEND_BUDGET_S` (15 s), and each run it counts under `row-store-behind` is
+    found in `make sentry-recent-logs MIN=1440` and is not a partial cycle (it is a full
+    cycle or pays a release's rebuild, which one budget does not cover). Every
+    source's line shows `row-store-owed 15 min 0`; and `make
+    failure-check` shows no standing `row-store-owed` with a subject ending `/changed`. The
+    `row_store_plan_s` figures are recorded in the progress file beside the estimates of
+    the interfaces' "Settled after the preparatory ship". Week 1, in which every publish
+    changes every row, is outside this condition (the progress file's open item).
+16. **The synthetic test passed after these fixes shipped**: condition 4 again, on the
+    release that carries the burst isolation, the publish step's fix and the synthetic
+    test's own fixes, its latency part re-run whole (its bursts and its second client).
 
 ### Step 0 (coordinator)
 

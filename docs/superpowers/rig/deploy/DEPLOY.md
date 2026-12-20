@@ -551,7 +551,11 @@ lines and 0.5 MB a day, 0.3% of the free plan's 5 GB of log lines a month; one p
 at most 3,000 start, finish and skip lines and `RUN_PROGRESS_LINES_PER_DAY` (1,500) progress
 lines a day, so progress lines never take a finish line's place. `make runs` prints the last day's (`HOURS=` for another span) as a table
 per source, counting every finish line of the span (up to 3,000 a source; past that the
-count shows `+` and a line under the table says the older lines were not read); `make sentry-recent-logs` shows them line by line. A run that crosses a leading
+count shows `+` and a line under the table says the older lines were not read), then, for
+each source with runs whose row store publish step planned, one line of that step's
+figures: the runs, `row_store_plan_s` (median and largest), the largest `row_store_send_s`
+and `row_store_digested`, how many noted `row-store-behind`, and how many recorded
+`row-store-owed` by its bound (15 min, 26 h); `make sentry-recent-logs` shows them line by line. A run that crosses a leading
 indicator's threshold (slow against its limit, memory near the container's limit, store
 retries, a blob collection backlog) records a note of that kind, a log line sent once while it
 stands.

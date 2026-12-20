@@ -4,7 +4,7 @@ Written Sun 2026-12-20 from 62 hours of copied real traffic (Thu 12-17 08:00 PT 
 23:59 PT) in the API Worker's log lines, Cloudflare's documentation, and measured bursts at
 the test address on Sat 12-19 between 23:19 and 23:28 PT. Times are Pacific. It records the
 facts of the bursts, their causes, what was changed, and the choices left to the owner.
-The changes are in the interfaces, "Settled after the preparatory ship: bursts"
+The changes are in the interfaces, "Settled after the preparatory ship", "Bursts"
 ([interfaces](2026-12-17-server-on-cloudflare-interfaces.md)), and their difference from the
 approved design in [the plan](2026-12-17-server-on-cloudflare-plan.md)'s "Differences from
 the approved design", item 13.
