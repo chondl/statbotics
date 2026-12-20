@@ -64,6 +64,43 @@ describe("the synthetic test's classes", () => {
   });
 
   describe("server defects", () => {
+    it("path-integer-too-large: the server's 500 for a path number past a signed 128-bit integer, the Worker's not-found 404", () => {
+      const big = "170141183460469231731687303715884105728"; // 2^127
+      const err = () => obs(500, '{"detail":"Internal Server Error"}');
+      const cases: [string, string][] = [
+        [`/v3/team/${big}`, `Team ${big} not found`],
+        [`/v3/team_year/${big}/2026`, `Team year ${big} 2026 not found`],
+        [`/v3/team_year/254/${"1".repeat(300)}`, `Team year 254 ${"1".repeat(300)} not found`],
+        [`/v3/year/${"9".repeat(39)}`, `Year ${"9".repeat(39)} not found`],
+        [`/v3/team_event/${"1".repeat(40)}/2026casj`, `Team event ${"1".repeat(40)} 2026casj not found`],
+        [`/v3/team/-170141183460469231731687303715884105729`, "Team -170141183460469231731687303715884105729 not found"],
+      ];
+      for (const [path, detail] of cases) {
+        expect(classify(line(path, "", "lookups"), err(), obs(404, { detail })), path).toMatchObject({ kind: "server_defect", signature: "path-integer-too-large" });
+      }
+      // Not matched: a number a signed 128-bit integer holds, another body on either side, a
+      // 500 on a path with no number, the Worker's other answer, or another content type.
+      const held = "170141183460469231731687303715884105727";
+      // (Each is then the first ask of `transient-5xx`, which the later asks must clear.)
+      const sig = (path: string, a: Observed, b: Observed) => classify(line(path, "", "lookups"), a, b).signature;
+      expect(sig(`/v3/team/${held}`, err(), obs(404, { detail: `Team ${held} not found` }))).toBe("transient-5xx");
+      expect(sig(`/v3/team/${big}`, obs(500, '{"detail":"boom"}'), obs(404, { detail: `Team ${big} not found` }))).toBe("transient-5xx");
+      expect(sig(`/v3/team/${big}`, err(), obs(404, { detail: "Not Found" }))).toBe("transient-5xx");
+      expect(sig(`/v3/team/${big}`, err(), obs(422, { detail: `Team ${big} not found` }))).toBe("transient-5xx");
+      expect(sig(`/v3/team/${big}`, err(), obs(404, { detail: `Team ${big} not found` }, [["content-type", "text/plain"]]))).toBe("transient-5xx");
+      // And a server defect that the later asks do not clear is a Worker defect, as before.
+      const l404 = line(`/v3/team/${held}`, "", "lookups");
+      const heldB = () => obs(404, { detail: `Team ${held} not found` });
+      expect(judgeAgain(l404, { publishBefore: 7, a: err(), b: heldB() }, [1, 2, 3].map(() => ({ publishBefore: 7, a: err(), b: heldB() }))).kind).toBe("worker_defect");
+      expect(classify(line("/v3/event/2026casj", "", "lookups"), err(), obs(404, { detail: "Event 2026casj not found" }))).toMatchObject({ signature: "transient-5xx" });
+      expect(classify(line(`/v3/teams`, `team=${big}`, "parameters"), err(), obs(422, { detail: "x" }))).toMatchObject({ signature: "transient-5xx" });
+      // A signature-matched line whose later asks repeat it keeps the signature.
+      const l = line(`/v3/team/${big}`, "", "lookups");
+      const b404 = () => obs(404, { detail: `Team ${big} not found` });
+      const asks = [1, 2, 3].map(() => ({ publishBefore: 7, a: err(), b: b404() }));
+      expect(judgeAgain(l, { publishBefore: 7, a: err(), b: b404() }, asks)).toMatchObject({ kind: "server_defect", signature: "path-integer-too-large" });
+    });
+
     it("redirect-origin: the server's location names http:// and its own address", () => {
       const l = line("/v3/years/", "limit=1", "http");
       const a = obs(307, "", [["location", "http://server.run.app/v3/years?limit=1"], ["content-length", "0"]]);

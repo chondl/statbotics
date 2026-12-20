@@ -103,12 +103,15 @@ distinct and are every row the server returned, with the same bodies. Paging thr
 list at the server misses rows; this is a defect of the server, recorded and not imitated.
 
 **The fix.** `equalUnderTies` takes, beside `sortValueOf`, both sides' whole lists
-(`whole`). For such a request with `limit` or `offset`, two pages of one length are equal
+(`whole`). For such a request, two pages of one length are equal
 under ties when both pages' rows are rows of the API Worker's whole list, every row of the
 server's whole list is too, and the two whole lists have the same length. The server's
 whole list is not required to hold every row, because its pages overlap. `compare-live`
-reads both whole lists (the request without its own `limit` and `offset`, 1,000 rows a
-page) only for such a page that still differs.
+and the synthetic test's runner read both whole lists (the request without its own `limit`
+and `offset`, 1,000 rows a page) only for such a page that still differs. A request with no
+`limit` is a page too: the route's default limit keeps the plan's choice of rows
+(`/v3/matches?district=ont` answers its first 1,000 of 7,030; the synthetic test's run of
+Sun 2026-12-20, lines `parameters/687` to `696`).
 
 **Tests.** `api-worker/test/c1/compare.test.ts`: "a page of such a list holding other rows
 of the whole list is equal under ties, given both whole lists", "the server's whole list
@@ -116,6 +119,41 @@ read page by page may hold a row twice and miss another", "a page of such a list
 when a row is no row of the other side's whole list, or the whole lists differ";
 `compare_live.test.ts`: "a page of a list whose order is the server's plan's is judged
 against both whole lists".
+
+## C. A path number too large for the server
+
+Found by the synthetic test's production run of Sat 2026-12-19 (line `lookups/41`, its
+stop at 23:26 PT), not by the live comparison: no client has asked such a path.
+
+**What the server does.** A one-row route that takes a number in its path reads it into
+its query as a 128-bit integer. A number past that answers 500
+`{"detail":"Internal Server Error"}`, the same on every ask, where a number it holds and no
+row has answers 404 with the route's not-found body, such as
+`{"detail":"Team 170141183460469231731687303715884105727 not found"}`.
+
+**Why it is the server's, with evidence.** Read-only GETs at the server's own address, Sat
+2026-12-19 23:30 to 23:35 PT:
+
+| Route and number | Last number answered 404 | First answered 500 |
+|---|---|---|
+| `/v3/team/{team}`, `{team}` of `/v3/team_year/{team}/{year}` | 2^127 − 1 (39 digits) | 2^127 |
+| `/v3/year/{year}`, `{year}` of `/v3/team_year`, `{team}` of `/v3/team_event/{team}/{event}` | 2^128 − 1 (39 digits) | 2^128 |
+| every one of them, negative | −2^127 | −2^127 − 1 |
+
+`/v3/site/noteworthy_matches/{year}` answers 200 with empty boards at both sizes. The API
+Worker answers 404 with the server's not-found body for every such number. A 500 is
+an error no client can depend on, so the API Worker's 404 stands.
+
+**The fix.** The synthetic test's server defect `path-integer-too-large` (`classify.ts`)
+covers a line whose whole difference is the server's 500 with exactly that body, the API
+Worker's 404 with the route's not-found body, one content type, and a path number outside a
+signed 128-bit integer. A 500 on any other request does not match. The runner's stop rule
+does not count a 5xx this signature explains.
+
+**Tests.** `api-worker/test/s1/classify.test.ts`: "path-integer-too-large: the server's
+500 for a path number past a signed 128-bit integer, the Worker's not-found 404";
+`runner.test.ts`: "a 5xx a listed server defect explains does not count toward the stop
+rule; an unexplained one does".
 
 ## Proof against the differing live requests
 

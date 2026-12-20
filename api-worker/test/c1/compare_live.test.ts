@@ -173,6 +173,22 @@ describe("the live comparison", () => {
     ]);
   });
 
+  it("such a request with no limit is a page of the route's default limit, judged the same way", async () => {
+    const rows = Array.from({ length: 5 }, (_, i) => ({ key: `m${i}`, event: "e" }));
+    const req = "/v3/matches?district=ont";
+    const files = { "real.txt": `${req}\n`, "edge.txt": "" };
+    // The default limit, two rows here, keeps rows of each side's own order.
+    const pager = (list: typeof rows) => (path: string) => {
+      const u = new URL(path, "https://x.invalid");
+      const limit = Number(u.searchParams.get("limit") ?? "2");
+      const offset = Number(u.searchParams.get("offset") ?? "0");
+      return { body: JSON.stringify(list.slice(offset, offset + limit)) };
+    };
+    const { io, out } = standIns(files, pager([rows[3], rows[4], rows[0], rows[1], rows[2]]), pager(rows));
+    expect(await main(ARGS, io)).toBe(0);
+    expect(out).toEqual(["compare-live: 1 requests, 0 equal, 1 equal under ties, 0 differ"]);
+  });
+
   it("a command line without both origins and a request file is refused", async () => {
     const { io } = standIns({}, () => ({ body: "" }), () => ({ body: "" }));
     await expect(main(["--a", "https://a.invalid"], io)).rejects.toThrow("usage: compare-live");

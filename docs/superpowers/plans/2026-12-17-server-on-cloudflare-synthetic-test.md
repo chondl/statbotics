@@ -193,15 +193,29 @@ is asked at the same moment as side A. The `http-legacy` part asks no server.
 
 **Hours.** Parts that ask the server run only inside the day's quietest six hours, which
 `make quiet-hours` reads from the server's API latency summary lines over the last 7 days
-(public requests per Pacific hour) and gives the runner as `--window`; the runner refuses to
-start such a part outside it, and pauses at the window's end, writing where. Parts that ask
-only the test address or the legacy API address run at any hour.
+(public requests per Pacific hour) and gives the runner as `--window`. The synthetic test's
+and the rig's own requests (user agents `statbotics-synthetic-test/` and `statbotics-rig`)
+are left out, counted from the server's request logs, which carry the user agent its summary
+lines do not: a run, a catalogue or a check cannot move the window it runs in. When the
+quietest window beats the quietest window sharing no hour with it by less than the
+day-to-day noise (the standard deviation of the two windows' daily differences), the line
+says so (`; not sharp: … has N requests a day more, under the day-to-day noise of M`): the
+choice between them is not sharp. A run fixes its window at its start and records it as its
+run file's first line; a resume keeps to the recorded window, whatever `--window` a later
+reading gives, so the window cannot move under a run. The runner refuses to start such a
+part outside the window, and pauses at the window's end, writing where. Parts that ask only
+the test address or the legacy API address run at any hour.
 
-**The stop rule.** For each part the runner keeps a baseline, the median time of side A's
-first 20 answers in that part. It stops, writing the last line done, when the median of side
-A's last 20 answers is over three times the baseline, or when three of side A's last 20
-answers are 5xx or no answer. `make synthetic-test RESUME=<run file>` goes on from the line
-after the last one written, in the next window.
+**The stop rule.** For each part and size band the runner keeps a baseline, the median time
+of side A's first 20 answers of that size in that part; the bands are every answer under
+4 KB together, then bands doubling in size (the server's time grows with its answer: on
+Sat 2026-12-19 a `team_years` list of 1 MB took 1.5 s where an empty one took 0.2 s). It
+stops, writing the last line done, when the median of side A's last 20 answers in the
+latest answer's band is over three times that band's baseline, or when three of side A's
+last 20 answers are 5xx or no answer. Answer times are read on a clock that never runs
+backwards. A 5xx that a server defect explains by the request alone
+(`path-integer-too-large`, on every ask of its line) is not counted; a `transient-5xx` is. `make synthetic-test RESUME=<run file>` goes on from the line
+after the last one written, inside the run's recorded window (on a later night if need be).
 
 **Length.** The server's busy time is that of about 1,600 small answers at its median of
 0.13 s, about 1,230 metric pages of which the ones across every season of matches, team events
@@ -279,6 +293,7 @@ covers (nothing else on the line may differ) and its evidence.
 | `redirect-origin` | both sides answer 307 to the same path and query; only the value of `location` differs: the server's names `http://` and the server's own address, the API Worker's `https://` and the address asked (the API Worker carries the server's `content-type` and `content-length`, interfaces 16.3, so they must be equal) | `GET /v3/years/?limit=1`, Thu 2026-12-17 07:2x PT: at both API addresses the server's `location` was `http://<the server's own address>/v3/years?limit=1`; the test address's was `https://api-test-statbotics.popcornpenguins.com/v3/years?limit=1` |
 | `tied-pages` | a metric walk whose server pages overlap or drop rows of equal value; covers the pages' bodies only, the API Worker's walk a partition of its whole list and every row the server gave one of its rows | [the live differences](2026-12-17-server-on-cloudflare-live-differences.md), cause A: `/v3/years?metric=foul_mean&ascending=true` ten a page gave 21 distinct seasons of 25 |
 | `plan-pages` | a walk with no `metric` of `/v3/matches` with a district, or `/v3/team_events` with `norcal` or `socal`, whose server pages overlap or drop rows; covers the pages' bodies only, as `tied-pages` | the live differences, cause B: `/v3/matches?district=ont` read 1,000 a page gave 834 rows twice and 834 never |
+| `path-integer-too-large` | the server answers 500 with exactly `{"detail":"Internal Server Error"}` to a one-row route whose path number is outside a signed 128-bit integer; the API Worker answers 404 with the server's not-found body for the route (`Team <n> not found`, `Year <n> not found`, `Team year <team> <year> not found`, `Team event <team> <event> not found`), in the same content type; covers the status and the body | the synthetic test's run of Sat 2026-12-19, line `lookups/41`: `/v3/year/<300 ones>`; the boundaries by route in [the live differences](2026-12-17-server-on-cloudflare-live-differences.md), cause C |
 | `transient-5xx` | the server's first answer is a 5xx or none within 60 s; covers that first answer whole, and the later asks of class 5 must answer what the API Worker answered | the server's stalls (the design's "What is wrong as of Wed 12-16"); every such line is listed in the run's summary with the server's Sentry issue, if any |
 
 ## Latency

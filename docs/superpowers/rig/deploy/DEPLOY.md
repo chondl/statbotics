@@ -969,10 +969,13 @@ call. `make info` and `make failure-check` read the API address.
   Scheduler's and the rig's user agents marked. A request from Cloudflare's addresses came
   through a proxy and is named an outside caller whatever its user agent; any fails it.
 - `make synthetic-test [PART=<part>] [RESUME=<run file>]`: reads the quiet window from
-  `make quiet-hours` (the six quietest Pacific hours of the last 7 days), then runs the
+  `make quiet-hours` (the six quietest Pacific hours of the last 7 days, the synthetic
+  test's and the rig's own requests left out by their user agents in the server's request
+  logs; a `not sharp` tail when a rival window is within the day-to-day noise), then runs the
   synthetic test against the server's own address, both API addresses and the test address
   ([the synthetic test](../../plans/2026-12-17-server-on-cloudflare-synthetic-test.md)); its
-  run file goes to `synthetic-runs/` beside the Makefile (ignored by git).
+  run file goes to `synthetic-runs/` beside the Makefile (ignored by git), its first line the
+  window the run started in, which a resume keeps to.
   `make synthetic-catalogue` makes its catalogue once from the server's own address.
 - `make cutover-report AT=<ISO> [BEFORE_HOURS=72] [AFTER_HOURS=24] [MIN_REQUESTS=100]
   [MIN_SAMPLE=100]`: the server's latency, 4xx and 5xx over the hours before `AT` beside the

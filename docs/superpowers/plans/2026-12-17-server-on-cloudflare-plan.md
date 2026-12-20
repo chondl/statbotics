@@ -214,6 +214,28 @@ adds" or in its item.
     slices: phase 3's step 0 removed the publish probe and the idle probe that timed its
     reads (DEPLOY.md §3, "The row store").
 
+## Server defects found
+
+Defects of the server that the comparisons found, recorded and not imitated: the API
+Worker answers as the server should, and the synthetic test's list of server defects
+([the synthetic test](2026-12-17-server-on-cloudflare-synthetic-test.md#server-defects))
+holds each one's signature.
+
+1. **Tied sorts paging.** With a `metric` whose values tie, or with no `metric` on a list
+   whose order the server leaves to its query plan (`/v3/matches` with a `district`,
+   `/v3/team_events` with `norcal` or `socal`), the server's pages overlap and drop rows:
+   `/v3/matches?district=ont` read 1,000 a page gave 834 rows twice and 834 never
+   ([the live differences](2026-12-17-server-on-cloudflare-live-differences.md), causes A
+   and B). Signatures `tied-pages` and `plan-pages`.
+2. **A path number too large for the server.** The server answers 500
+   `{"detail":"Internal Server Error"}` for a path number its query cannot hold:
+   `/v3/team/{team}` and the `{team}` of `/v3/team_year` above 2^127 − 1; `/v3/year/{year}`,
+   the `{year}` of `/v3/team_year` and the `{team}` of `/v3/team_event` above 2^128 − 1;
+   each below −2^127. For a number it holds and no row has it answers 404 with the route's
+   not-found body, which the API Worker answers for every such number
+   ([the live differences](2026-12-17-server-on-cloudflare-live-differences.md), cause C).
+   Signature `path-integer-too-large`.
+
 ## Choices made for the owner to confirm
 
 The owner asked for the work to go on without questions. Each choice below is either the
