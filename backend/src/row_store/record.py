@@ -19,7 +19,9 @@ changed (the rest built again only because the code changed), owed since ``since
 (epoch seconds), the changed ones since ``changed_since`` (``null`` while none is owed). The publish
 step writes it at its end; the daily sweep pays every entry (``send.pay_owed``).
 
-Read and written through ``state_objects`` (by generation, ``no-store``). An absent
+Read and written through ``state_objects`` (by generation, ``no-store``), kept parsed
+between publishes (``state_objects.read_held``: a read is one metadata call while no
+other process has written the object, and a write keeps what it wrote). An absent
 record reads as empty, so the first publish of a season sends every row. A read or
 write that fails, or a record of another shape, raises ``RecordUnavailable`` naming the
 object: in the server's publish step it is one ``row-store-failed`` at the step's outer
@@ -29,7 +31,7 @@ belongs to the row store's step, whose failure costs the run nothing in phases 1
 
 import json
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from src.google import state_objects, storage
 from src.row_store.client import PublishStepFailed
@@ -56,20 +58,29 @@ def owed_key(store: str) -> str:
     return f"state/row_store/{store}/owed.json"
 
 
+def _parse(key: str, table: str) -> Callable[[bytes], Dict[str, Any]]:
+    def parse(raw: bytes) -> Dict[str, Any]:
+        try:
+            obj = json.loads(raw)
+        except ValueError as e:
+            raise RecordUnavailable(f"{key}: not JSON", table) from e
+        if not isinstance(obj, dict) or obj.get("schema") != SCHEMA:
+            raise RecordUnavailable(f"{key}: not of schema {SCHEMA}", table)
+        return obj
+
+    return parse
+
+
 def _read_json(key: str, table: str) -> Optional[Dict[str, Any]]:
+    """The object, parsed, held between publishes (``state_objects.read_held``): once
+    held, a read is one metadata call while no other process has written it. Shared:
+    callers copy what they change."""
     try:
-        pinned = state_objects.read(storage._bucket(), key)
+        return state_objects.read_held(storage._bucket(), key, _parse(key, table))
+    except RecordUnavailable:
+        raise
     except Exception as e:
         raise RecordUnavailable(f"{key}: could not be read ({type(e).__name__})", table) from e
-    if pinned is None:
-        return None
-    try:
-        obj = json.loads(pinned[0])
-    except ValueError as e:
-        raise RecordUnavailable(f"{key}: not JSON", table) from e
-    if not isinstance(obj, dict) or obj.get("schema") != SCHEMA:
-        raise RecordUnavailable(f"{key}: not of schema {SCHEMA}", table)
-    return obj
 
 
 def _read(key: str, table: str) -> Optional[Dict[str, Any]]:
@@ -83,10 +94,15 @@ def _read(key: str, table: str) -> Optional[Dict[str, Any]]:
 
 def _upload(key: str, table: str, obj: Dict[str, Any]) -> None:
     body = json.dumps(obj, separators=(",", ":"))
+    # Forgotten first: a write that fails may or may not have landed, so the next read
+    # downloads whatever is live.
+    state_objects.release(key)
     try:
-        state_objects.upload(storage._bucket(), key, body, "application/json")
+        blob = state_objects.upload(storage._bucket(), key, body, "application/json")
     except Exception as e:
         raise RecordUnavailable(f"{key}: could not be written ({type(e).__name__})", table) from e
+    # Held as written (written through): the next publish reads it with one metadata call.
+    state_objects.hold(key, blob.generation, obj)
 
 
 def _write(key: str, table: str, publish: int, rows: Dict[str, str], inputs: Optional[Dict[str, str]]) -> None:
@@ -199,11 +215,13 @@ def read_owed(store: str) -> Dict[str, Dict[str, Any]]:
         isinstance(e, dict) and {"since", "rows", "changed"} <= set(e) for e in owed.values()
     ):
         raise RecordUnavailable(f"{key}: not a ledger of schema {SCHEMA}", "owed")
-    for e in owed.values():
+    # A copy: the parsed ledger is held between reads and must not change with the caller's.
+    out = {k: dict(e) for k, e in owed.items()}
+    for e in out.values():
         if "changed_since" not in e:
             e["changed_since"] = e["since"] if e["changed"] > 0 else None
-    return owed
+    return out
 
 
 def write_owed(store: str, owed: Dict[str, Dict[str, Any]]) -> None:
-    _upload(owed_key(store), "owed", {"schema": SCHEMA, "owed": owed})
+    _upload(owed_key(store), "owed", {"schema": SCHEMA, "owed": {k: dict(e) for k, e in owed.items()}})

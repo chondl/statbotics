@@ -202,7 +202,11 @@ def _read_back_objects_no_store():
     from src.google import state_objects
     from tests import fake_gcs
 
+    from src.row_store import rows as row_store_rows
+
     state_objects.reset_for_tests()
+    # What the process last digested of each table: each test starts as a new process.
+    row_store_rows.reset_for_tests()
     fake_gcs.MADE.clear()
     yield
     missing = sorted(

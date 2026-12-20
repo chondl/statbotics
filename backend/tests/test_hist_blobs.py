@@ -266,7 +266,7 @@ def test_dbless_historical_process_year_emits_parquet_and_hist_blobs(monkeypatch
     publish_calls: List[Any] = []
     rendered = {f"events/{YEAR}": b"x"}
 
-    def fake_write_parquet(year, objs, teams):
+    def fake_write_parquet(year, objs, teams, built=None):
         order.append("parquet")
         parquet_calls.append((year, objs, teams))
 

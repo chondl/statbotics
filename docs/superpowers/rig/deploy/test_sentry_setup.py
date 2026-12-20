@@ -13,6 +13,7 @@ import unittest
 import urllib.error
 import urllib.parse
 from datetime import datetime, timezone
+from unittest import mock
 
 import sentry_setup as ss
 
@@ -1011,13 +1012,42 @@ class LogTests(Base):
         self.assertEqual(rows["tick"][1:7], ["2", "2", "0", "0", "14", "s"])
         self.assertEqual(rows["cycle-current"][1:7], ["1", "0", "0", "1", "212", "s"])
         self.assertEqual(rows["cycle-trailing"][1:7], ["0", "0", "0", "0", "-", "none"])
-        self.assertEqual(rows["job-icon-update"][1], "100+")
+        # Past one page, every line of the period is read and counted.
+        self.assertEqual(rows["job-icon-update"][1:3], ["101", "101"])
         # Every source with runs, the row store's fill and the replay among them.
         self.assertEqual(len(rows), 10)
         self.assertEqual(rows["job-row-store-fill"][1:7], ["0", "0", "0", "0", "-", "none"])
         self.assertEqual(lines[-1], "skipped as busy: job-tba-sweep 1")
         self.assertEqual(self.fake.stats_queries[0]["query"], ["event:finish source:tick"])
-        self.assertEqual(self.fake.stats_queries[0]["statsPeriod"], ["1440m"])
+        self.assertEqual((self.fake.stats_queries[0]["start"], self.fake.stats_queries[0]["end"]),
+                         (["2026-12-14T20:00:00Z"], ["2026-12-15T20:00:00Z"]))
+
+    def test_runs_counts_failures_older_than_the_newest_hundred_lines(self):
+        # Thu 12-17: 62 ticks failed in a row, then 100 more ticks ended ok; reading only
+        # the newest 100 lines showed no failure at all.
+        for i in range(100):
+            self.fake.add_log_line(f"tick finished in 1 s: idle, nothing probed #{i}", severity="info",
+                                   source="tick", event="finish", outcome="ok")
+        for i in range(62):
+            self.fake.add_log_line("tick failed after 25 s: the row store has been owed row_store/2026",
+                                   severity="info", source="tick", event="finish", outcome="failed")
+        code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        tick = next(line.split() for line in out.splitlines() if line.startswith("tick "))
+        self.assertEqual(tick[1:7], ["162", "100", "62", "0", "25", "s"])
+        self.assertNotIn("not read", out)
+
+    def test_runs_says_plainly_when_a_source_has_more_lines_than_it_reads(self):
+        for i in range(150):
+            self.fake.add_log_line(f"tick finished in 1 s: idle, nothing probed #{i}", severity="info",
+                                   source="tick", event="finish", outcome="ok")
+        with mock.patch.object(ss, "RUN_PAGES", 1):
+            code, out = self.run_logs("runs", "--hours", "24")
+        self.assertEqual(code, 0, out)
+        tick = next(line.split() for line in out.splitlines() if line.startswith("tick "))
+        self.assertEqual(tick[1:3], ["100+", "100"])
+        self.assertIn("tick: more than 100 finish lines in the last 24 h; only the newest 100 were read and"
+                      " counted, the older ones were not", out)
 
     def summary(self, start, family, state, buckets, max_s, c5xx=0, c429=0, after=0, stalled_s=0.0, stalls=0,
                 old=False, c4xx=0):

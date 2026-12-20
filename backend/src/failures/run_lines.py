@@ -181,15 +181,25 @@ _PHRASES = {
     "tba-gone": "TBA no longer has {s}",
     "row-store-failed": "the row store did not take {s}",
     "row-store-differs": "the row store differs for {s}",
-    "row-store-owed": "the row store has been owed {s} for over 26 h",
+    "row-store-owed": "the row store has been owed {s} for over {bound}",
     "run-failed": "run failed{for_s}",
 }
+
+# The bound a row-store-owed failure was judged by, from its subject (send.overdue): a
+# live entry's changed rows (``row_store/{entry}/changed``) past send.OWED_LIVE_S, any
+# other debt (``row_store/{entry}``) past send.OWED_MAX_S. A test keeps them equal.
+OWED_BOUNDS = {"changed": "15 min", "debt": "26 h"}
+
+
+def owed_bound(subject: Optional[str]) -> str:
+    """The bound a ``row-store-owed`` with this subject was judged by, in words."""
+    return OWED_BOUNDS["changed" if subject is not None and subject.endswith("/changed") else "debt"]
 
 
 def phrase(kind: str, subject: Optional[str]) -> str:
     s = "it" if subject is None else subject
     for_s = "" if subject is None else f" for {subject}"
-    return _PHRASES[kind].format(s=s, for_s=for_s)
+    return _PHRASES[kind].format(s=s, for_s=for_s, bound=owed_bound(subject))
 
 
 def _n(value: float) -> str:

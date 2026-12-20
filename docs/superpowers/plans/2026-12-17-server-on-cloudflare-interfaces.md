@@ -1548,3 +1548,139 @@ above. Besides them:
   minimum sample; user agents printed per like hour and after, `fell to none` only with at
   least `FELL_MIN` (10) expected.
 - **The copy token** is compared in one place, `request_class.ts`'s `carriesCopyToken`.
+
+### Settled after the preparatory ship
+
+Sun 2026-12-20, from production after the release of Thu 2026-12-17 13:10 PT, which changed
+how digests are typed (`rows._one_typing`), so every row of 2026 was built again: the run
+lines of the ticks of Thu 16:15 to 21:25 PT and the server's log lines. Where a line
+differs from 6.3, 6.4 or 16.8, the line holds. Tests in `test_row_store_changed_rows.py`,
+`test_row_store_owed.py` and `test_sentry_setup.py`.
+
+- **What a tick pays**: only the rows whose inputs changed (`send.changed_only`, with the
+  deletes), of the live entries whose ledger `changed` is above 0; an entry that owes only a
+  release's rebuild is neither read nor paid. A release's rebuild is paid by the season's
+  next publishes, each keeping what its budget built, and by the daily sweep, with no
+  budget. Why: it answers a client the same before and after, so it holds the 26 h bound,
+  which the daily sweep meets; and a whole season's rebuild is 21.8 s of building beside
+  the tick's fixed costs, so a tick cannot pay it and each one that tries spends its 15 s
+  of the serving process's CPU under the pipeline lock. On Thu 62 ticks paid 842 of the
+  40,293 rows; the sweep paid the rest in about 67 s. At the measured rates (21.8 s, the
+  digests 3 s, the budget 15 s) the season's publishes pay a release's rebuild in 2.
+- **Which rows count as changed**: a digest is made by the code it is kept with. A row
+  whose digest differs is known to have changed inputs only when the record keeps its
+  digest under the current code version, or keeps none; a row the record keeps under
+  another version (`TablePlan.released`) is owed for the release, as the rows whose digest
+  is the record's are. They are still built first. On Thu every digest differed, the first
+  publish counted all 40,293 rows as changed, and the 15-minute bound failed at 16:30 PT.
+  The earlier test changed only `inputs_version`, never how digests are made, so its
+  digests stayed equal and its rows were never counted as changed.
+- **Two failures, each naming its bound**: a live entry's changed rows past `OWED_LIVE_S`
+  are `row-store-owed` with subject `row_store/{entry}/changed`, any debt past
+  `OWED_MAX_S` is `row-store-owed` with subject `row_store/{entry}`; both may stand at once
+  and each clears when its own rows are paid. The title and the run line name the bound
+  by the subject (`run_lines.owed_bound`): "Row store behind for over 15 min", "… 26 h". On
+  Thu the text said "over 26 h" while the bound applied was 0.25 h: the text was written
+  before the live bound existed.
+- **A budget spent before the publish opens** is the note `row-store-behind`, everything
+  planned owed, and no call is made. On Thu the cycle's publish and every tick refused
+  their own opening ("POST /publish: the send's budget is spent"), recorded as
+  `row-store-failed` naming `row_store/year/2026`, though the row store was never asked.
+- **A stopped publish keeps what it built**: when the budget ends, the rows built and not
+  yet sent go in one last batch.
+- **The run figure `row_store_plan_s`**: the step's time from its start to its first call,
+  the records' reads and the season's digests.
+- **`make runs`** reads every finish line of its period, a page of 100 at a time, up to
+  `RUN_PAGES` (30) pages a source; past that it prints the count with `+` and a line
+  saying the older lines were not read. Reading only the newest 100 lines hid Thu's 62
+  failed ticks.
+
+- **A publish costs what changed** (`rows.table_digests`, `state_objects.read_held`):
+  - a cycle hands the step the tables it built for its Parquet files
+    (`parquet.build_parquet`, `publish_rows(..., tables=)`), and a tick or the sweep reads
+    the season's Parquet files straight into Arrow (`rows.arrow_from_tables`); a row's
+    digest is over its stored columns in their stored types, with the season and its board
+    inputs, so every path digests a row alike;
+  - the process keeps each table's last values and digests and digests again only the
+    rows whose values or board inputs differ, compared column by column in Arrow, floats
+    by their bits (the run figure `row_store_digested`); a new process digests every row
+    once;
+  - the last-sent records and the ledger are kept parsed and written through: a read is
+    one metadata call (its live generation), with a download only after another process
+    wrote it. A second Cloud Run instance (`maxScale` 2) or a job may write them, so the
+    metadata call stays;
+  - an idle tick with no debt makes that one call for the ledger and nothing else;
+  - the step runs with the objects the process already held frozen out of the garbage
+    collector (`send._collector_frozen`).
+  `test_row_store_changed_rows.py` "a publish's work is proportional to its change and an
+  idle tick reads nothing" counts the work, never the time; the equality proof runs as a
+  cycle publishes and across a restart.
+
+#### Where the step's time went
+
+On Thu the step spent, for 2026 (40,293 rows), about 15 s before its first call at the
+cycle and 8 to 17 s at the ticks, after the ticks' read of the tables (5 to 9 s). The plan
+had measured the season's digests at 1.3 to 2.7 s. Measured again on production's 2026
+tables, records and ledger, read-only, on an aarch64 Linux machine (CPU seconds):
+
+| Stage | Before | After |
+|---|---|---|
+| Last-sent records (3.4 MB, five objects) | 10 calls, parse 0.02 s, every publish | 5 metadata calls once held |
+| Digests, every row (a new process) | 2.75 to 2.88 s, every publish | 1.72 s, once a process |
+| Digests, after one scored match | 2.75 to 2.88 s | 0.51 s |
+| Digests, nothing changed | 2.75 to 2.88 s | 0.54 s with the records |
+| Idle tick, no debt | the ledger read twice, 4 calls | 1 metadata call |
+| Tick's read of the tables, a million objects held | 5.9 s | 2.0 s (collector frozen) |
+| Building rows | 0.57 ms a match row, 2,522 rows 1.45 s | unchanged |
+
+What made production slower than the plan's figure:
+
+- **Every publish digested every row.** The plan's 1.3 to 2.7 s was the whole season's
+  digests on a process holding one season; the step paid it at every publish, with ten
+  storage calls for the records.
+- **The garbage collector.** Each full pass walks every object the process holds. With a
+  million objects held (three rated seasons) the tables' read took 5.9 s against 2.0 s
+  with them frozen out. In production the instance holding 3.7 GB after hours of running
+  took 8 s to read and 16 s to plan on Thu; a fresh one holding 1.5 GB took 5 s and 9 s.
+- **The machine.** The same Python work took 3 to 5 times as long in production (2 vCPUs
+  shared with API requests under one interpreter lock) as here: the tick's read 5 to 9 s
+  against 1.6 to 2.0 s.
+- **Not the record's size**: 3.4 MB for 2026, parsed in 0.02 s, 3 MB held.
+
+**What the step holds between publishes**: for 2026, 209 MB of Arrow columns (the large
+JSON columns of `matches` and `team_years` most of it), 12 MB of digests and keys, 3 MB of
+records; the current season's tables beside it. The server has 8 GiB; its runs peaked at
+1.5 to 3.7 GB, and a full current-season cycle at 5.7 GB.
+
+**The budget and the 15 minutes, after this change.** A cycle's publish now costs, beside
+its calls, the rows it builds and about 0.5 s of digests (here; 1.5 to 2.5 s at
+production's rate), so a publish after a scored match fits the 15 s budget with its
+2,500-odd rows (1.45 s here, 4 to 7 s at production's rate). In the ordinary case the
+API's rows trail the prepared files by the step's own run, seconds after the snapshot.
+Rows a publish's budget left (a large change, or a row store that failed) are owed; each
+tick pays them, its read of the tables 2 s here (6 to 10 s at production's rate), and
+past 15 minutes unpaid they are `row-store-owed` with subject `row_store/{year}/changed`.
+The production times here are estimates from the measured ratio; `row_store_plan_s`,
+`row_store_digested` and `row_store_send_s` give the real ones from the next ship.
+
+#### Open: week 1, when every publish changes every row
+
+What it is: week 1's scored matches set the season's score averages, from which every
+team's starting rating is made, so each publish during week 1 changes every row of the
+season (the replay's finding, about 40,000 rows for 2026). Building them is 21.8 s here
+(65 to 110 s at production's rate); a publish builds what fits its 15 s budget, notes
+`row-store-behind`, and the rest is owed as changed. The ticks pay within their budget, so
+during week 1 the changed rows stay owed past 15 minutes and `row-store-owed` fires for
+the current season until the changes slow. A client of the API meanwhile gets rows up to
+one publish old for the rows not yet rebuilt.
+
+- **A: keep the 15 s budget** and take the failure during week 1. Nothing to build; the
+  owner hears of it every week 1.
+- **B: a larger budget while the season's averages move** (week 1 only). Costs the
+  serving process's CPU beside API requests, under the pipeline lock, for that week.
+- **C: build the season's rows outside the serving process** (a job, as the replay is)
+  when a publish owes most of the season. Costs a job and its trigger.
+
+Recommendation: A for 2027's week 1, with the run figures read after it to size B or C.
+Not known: production's real per-row rate after this change (the figures above are
+estimates until the next ship).

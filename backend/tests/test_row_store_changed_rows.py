@@ -18,6 +18,7 @@ a fake season could not show that each moved row is rebuilt."""
 import copy
 import enum
 import json
+import math
 import pickle
 
 import attr
@@ -217,8 +218,11 @@ def _publish_both(stores, whole, objs, refuse_rows=None):
     starts = {url: len(a.calls) for url, a in stores.adapters.items()}
     for adapter in stores.adapters.values():
         adapter.refuse_rows = None if refuse_rows is None else adapter.rows_seen + refuse_rows
+    from src.google.parquet import build_parquet
+
+    # As a cycle publishes: the step digests the tables the run built for its Parquet files.
     with failures.run("cycle-trailing", long=True) as run:
-        sd.publish_rows(SEASON, objs, None)
+        sd.publish_rows(SEASON, objs, None, tables=build_parquet(SEASON, objs, []).tables)
     tables = whole.publish(objs)
     return (
         _rows_calls(stores.adapters[CHANGED], starts[CHANGED]),
@@ -281,9 +285,18 @@ def test_after_each_partial_run_the_publish_sends_exactly_what_a_whole_season_bu
     assert changed == reference and len(changed) == 4
     assert run.failed and [s[2] for s in failures_seen if s[1] == "fail"] == ["row-store-failed"]
     failures_seen.clear()
+    # And the server restarts: nothing digested or held in memory. The next publish reads
+    # each record once and digests every row again, and still sends exactly the reference.
+    from src.google import state_objects
+
+    rs.reset_for_tests()
+    state_objects.reset_for_tests()
+    reads = len([n for n, _ in gcs.downloads if n.startswith("state/row_store/")])
     changed, reference, tables, run = run_with(event[26:27])
     assert changed == reference and len(changed) > 4
     assert not run.failed
+    assert run.figures["row_store_digested"] == total
+    assert len([n for n, _ in gcs.downloads if n.startswith("state/row_store/")]) - reads == len(rs.SEASONAL) + 1
 
     # The code that builds the rows changed: every row is built again, the rows whose
     # inputs changed first, and only the rows whose hash moved are sent: the same rows,
@@ -299,6 +312,106 @@ def test_after_each_partial_run_the_publish_sends_exactly_what_a_whole_season_bu
     held = {url: fake.stores["main"].rows for url, fake in stores.fakes.items()}
     assert held[CHANGED] == held[WHOLE]
     assert not any(s[2] == "row-store-differs" for s in failures_seen)
+
+
+class _Counted:
+    """The pipeline store's calls on the row store's objects: metadata calls (the live
+    generation) and downloads."""
+
+    def __init__(self, gcs, monkeypatch):
+        self.gcs, self.metadata = gcs, []
+        real = gcs.get_blob
+
+        def get_blob(name):
+            if name.startswith("state/row_store/"):
+                self.metadata.append(name)
+            return real(name)
+
+        monkeypatch.setattr(gcs, "get_blob", get_blob)
+
+    def mark(self):
+        return len(self.metadata), len(self.downloads())
+
+    def downloads(self):
+        return [n for n, _ in self.gcs.downloads if n.startswith("state/row_store/")]
+
+    def since(self, mark):
+        return len(self.metadata) - mark[0], len(self.downloads()) - mark[1]
+
+
+def _rows_whose_values_moved(before, after):
+    """The keys, per table, whose stored values or board inputs differ between two
+    seasons, compared value by value in Python: what a publish must digest again."""
+    from src.google.parquet import build_parquet
+
+    out = {}
+    tb, ta = build_parquet(SEASON, before, []).tables, build_parquet(SEASON, after, []).tables
+    for table in rs.SEASONAL:
+
+        def rows(objs, at):
+            keys = rs.table_keys(table, at)
+            values = list(zip(*[at.column(i).to_pylist() for i in range(at.num_columns)]))
+            board = [None] * len(keys)
+            if table == "matches":
+                board = rs.board_list(keys, rs.season_index(objs, table), objs, boards.season_order(SEASON, objs))
+            return {k: (pickle.dumps(v), b) for k, v, b in zip(keys, values, board)}
+
+        b, a = rows(before, tb[table]), rows(after, ta[table])
+        out[table] = {k for k in a if b.get(k) != a[k]}
+    return out
+
+
+def test_a_publish_s_work_is_proportional_to_its_change_and_an_idle_tick_reads_nothing(
+    season, stores, gcs, built, monkeypatch, failures_seen  # noqa: F811
+):
+    """The work counted, never timed: rows digested, rows built, the records' downloads
+    and metadata calls, for a publish after one scored match, a publish that changed
+    nothing, and an idle tick with no debt."""
+    from src.google.parquet import build_parquet
+
+    event = sorted(k for k, m in season[4].items() if m.event == EVENT)
+    event.sort(key=lambda k: (season[4][k].time, k))
+    before = _played(season, set(event[:1]))
+    counted = _Counted(gcs, monkeypatch)
+
+    def publish(objs):
+        built["rows"].clear()
+        with failures.run("cycle-trailing", long=True) as run:
+            sd.publish_rows(SEASON, objs, None, tables=build_parquet(SEASON, objs, []).tables)
+        assert not run.failed
+        return run
+
+    total = sum(len(rs.season_index(before, t)) for t in rs.SEASONAL)
+    run = publish(before)  # a new process: every row digested, every record absent
+    assert run.figures["row_store_digested"] == total
+
+    # One scored match: only the rows whose values moved are digested; no record is
+    # downloaded (each is held, written through), one metadata call each and the ledger's.
+    after = _played(season, set())
+    moved = _rows_whose_values_moved(before, after)
+    mark = counted.mark()
+    run = publish(after)
+    assert run.figures["row_store_digested"] == sum(len(v) for v in moved.values())
+    assert 0 < run.figures["row_store_digested"] < total
+    assert _built(built) == {t: keys for t, keys in moved.items() if keys}
+    assert counted.since(mark) == (len(rs.SEASONAL) + 1, 0)
+
+    # A publish that changed nothing digests nothing, builds nothing, downloads nothing.
+    mark = counted.mark()
+    run = publish(_played(season, set()))
+    assert run.figures["row_store_digested"] == 0 and built["rows"] == {}
+    assert counted.since(mark) == (len(rs.SEASONAL) + 1, 0)
+
+    # An idle tick with no debt: no table read, nothing digested or downloaded; one
+    # metadata call, the ledger's (another instance may have written it).
+    reads = []
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year: reads.append(year))
+    mark = counted.mark()
+    with failures.run("tick") as run:
+        sd.pay_owed(store="main", live_only=True)
+    assert reads == [] and run.figures.get("row_store_digested", 0) == 0
+    assert counted.since(mark) == (1, 0)
+    assert not run.failed
 
 
 def test_a_build_the_budget_cannot_hold_sends_what_was_built_notes_row_store_behind_and_the_next_publishes_build_the_rest(
@@ -395,17 +508,62 @@ def test_after_a_release_the_rows_whose_inputs_changed_go_first_and_the_sweep_pa
     assert not run.failed and run.figures["row_store_owed"] == 0
 
 
-def test_a_release_s_rebuild_of_a_whole_live_season_is_paid_by_the_next_tick_and_records_no_failure(
-    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open  # noqa: F811
+# The volume of a release's rebuild, at the measured rates (the plan's Differences item 4,
+# 2026 on an aarch64 Linux machine): 40,293 rows, built in 21.8 s of CPU; the digests of
+# the whole season about 3 s at every publish; a budget of 15 s. A publish after a release
+# then builds (15 - 3) / 21.8 = 55% of the season, so the season's publishes pay it in
+# ceil(21.8 / (15 - 3)) = 2. A tick pays none of it (interfaces, "Settled after the
+# preparatory ship"): 0 ticks, 0 s of a tick's CPU; the daily sweep pays what is left.
+SEASON_ROWS = 40_293
+SEASON_BUILD_S = 21.8
+DIGESTS_S = 3.0
+BUDGET_S = 15.0
+PUBLISHES_FOR_A_RELEASE = 2
+
+
+def test_the_arithmetic_of_a_release_s_rebuild():
+    per_publish = (BUDGET_S - DIGESTS_S) / SEASON_BUILD_S
+    assert round(per_publish * SEASON_ROWS) == 22_180  # rows a publish pays
+    assert math.ceil(1 / per_publish) == PUBLISHES_FOR_A_RELEASE
+
+
+def _a_release(monkeypatch, digests_too):
+    """Another code version; ``digests_too``: a release that also changes how digests
+    are made (Thu 2026-12-17's typing of the digests), so every digest differs while no
+    input changed."""
+    monkeypatch.setattr(rs, "inputs_version", lambda: "another release")
+    if digests_too:
+        real = rs.input_digests
+        monkeypatch.setattr(
+            rs, "input_digests", lambda *a: {k: d + "0" for k, d in real(*a).items()}
+        )
+
+
+def _at_the_measured_rates(monkeypatch, clock, rows):
+    """Building every row of the season costs SEASON_BUILD_S of the clock, the season's
+    digests DIGESTS_S."""
+    real_build, real_digests = rs.build_some, rs.input_digests
+
+    def build(year, table, objects, objs_, order):
+        clock.t += SEASON_BUILD_S * len(objects) / rows
+        return real_build(year, table, objects, objs_, order)
+
+    def digests(*a):
+        clock.t += DIGESTS_S / len(rs.SEASONAL)
+        return real_digests(*a)
+
+    monkeypatch.setattr(rs, "build_some", build)
+    monkeypatch.setattr(rs, "input_digests", digests)
+
+
+@pytest.mark.parametrize("digests_too", [False, True], ids=["code", "code-and-digests"])
+def test_a_release_s_rebuild_of_a_live_season_is_owed_for_the_release_paid_by_its_publishes_and_never_by_a_tick(
+    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open, digests_too  # noqa: F811
 ):
-    # The phase 3 review's finding 1, ruled Thu 2026-12-17. The volume, at the measured
-    # rates (the plan's Differences item 4, 2026 on an aarch64 Linux machine): a whole
-    # season's build 21.8 s of CPU, here spread over this season's rows so that building
-    # all of them costs 21.8 s of the clock, and the digests of the whole season 3 s at
-    # every publish. A budget of 15 s then builds about 55% of the season a publish: the
-    # cycle's publish after the release pays about half, and the next tick the rest. The
-    # tick reads the season from its tables, which digest as the run's objects do
-    # (`rows._one_typing`), so no row is built again as changed and none is `changed_since`.
+    # Thu 2026-12-17's release changed how digests are made: every digest of 2026 differed,
+    # the first publish counted all 40,293 rows as changed, and the 15-minute bound paged
+    # 15 minutes later. A digest is made by the code it is kept with, so a row the record
+    # keeps under another version is owed for the release whatever its digest says.
     import src.constants as constants
 
     assert SEASON == constants.CURR_YEAR - 1  # the trailing season, live while its window is open
@@ -417,39 +575,151 @@ def test_a_release_s_rebuild_of_a_whole_live_season_is_paid_by_the_next_tick_and
     rows = sum(len(keys) for keys in built["rows"].values())
     assert record.read_owed("main") == {}
 
-    monkeypatch.setattr(rs, "inputs_version", lambda: "another release")
+    _a_release(monkeypatch, digests_too)
     _write_tables(tmp_path, monkeypatch, objs)
-    real_build, real_digests = rs.build_some, rs.input_digests
-
-    def build_at_the_measured_rate(year, table, objects, objs_, order):
-        clock.t += 21.8 * len(objects) / rows
-        return real_build(year, table, objects, objs_, order)
-
-    def digests_at_the_measured_rate(year, table, index, objs_, order):
-        clock.t += 3.0 / len(rs.SEASONAL)
-        return real_digests(year, table, index, objs_, order)
-
-    monkeypatch.setattr(rs, "build_some", build_at_the_measured_rate)
-    monkeypatch.setattr(rs, "input_digests", digests_at_the_measured_rate)
+    reads = []
+    real_read = rs.objs_from_tables
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year: (reads.append(year), real_read(year))[1])
+    _at_the_measured_rates(monkeypatch, clock, rows)
     failures_seen.clear()
-    with failures.run("cycle-trailing", long=True) as run:
-        sd.publish_rows(SEASON, objs, None)
-    owed = record.read_owed("main")[str(SEASON)]
-    assert 0 < owed["rows"] < rows and owed["changed"] == 0 and owed["changed_since"] is None
 
-    ticks = 0
-    while record.read_owed("main"):
-        now["t"] += 300
-        ticks += 1
-        assert ticks <= 1, "a release's rebuild was not paid by the next tick"
-        with failures.run("tick") as run:
-            sd.pay_owed(store="main", live_only=True)
-        assert not run.failed
-        assert all(e["changed"] == 0 and e["changed_since"] is None for e in record.read_owed("main").values())
-    assert not [s for s in failures_seen if s[2] in ("row-store-owed", "row-store-failed")]
+    owed = [rows]
+    for publish in range(1, PUBLISHES_FOR_A_RELEASE + 1):
+        with failures.run("cycle-trailing", long=True):
+            sd.publish_rows(SEASON, objs, None)
+        entry = record.read_owed("main").get(str(SEASON), {"rows": 0, "changed": 0, "changed_since": None})
+        # Each publish keeps what it paid: the debt shrinks publish by publish.
+        assert entry["rows"] < owed[-1]
+        assert entry["changed"] == 0 and entry["changed_since"] is None
+        owed.append(entry["rows"])
+        # Three ticks between publishes, past the 15-minute bound: none reads the season or
+        # pays, and none records a failure.
+        for _ in range(4):
+            now["t"] += 300
+            with failures.run("tick") as run:
+                sd.pay_owed(store="main", live_only=True)
+            assert not run.failed and run.figures["row_store_owed_read_s"] == 0
+    assert owed[-1] == 0 and 0 < owed[1] < rows
+    assert reads == []
+    assert not [s for s in failures_seen if s[1] == "fail"]
     whole = Whole()
     whole.publish(objs)
     assert stores.fakes[CHANGED].stores["main"].rows == stores.fakes[WHOLE].stores["main"].rows
+
+
+def test_a_real_change_left_unsent_past_15_minutes_is_row_store_owed_naming_its_bound(
+    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open, capsys  # noqa: F811
+):
+    now = {"t": 2_000_000_000.0}
+    monkeypatch.setattr(sd, "_now", lambda: now["t"])
+    objs = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    # A real change under the same code: its row's digest moves, so it is known changed.
+    last = max(objs[4])
+    objs[4][last].video = "dQw4w9WgXcQ"
+    _write_tables(tmp_path, monkeypatch, objs)
+    # A row store that refuses every rows call: nothing the publish or the ticks send lands.
+    real_send = stores.adapters[CHANGED].send
+
+    def refusing(request, **kwargs):
+        if request.path_url.endswith("/rows"):
+            response = requests.Response()
+            response.status_code = 400
+            response._content = b'{"detail":"refused"}'
+            response.request = request
+            return response
+        return real_send(request, **kwargs)
+
+    monkeypatch.setattr(stores.adapters[CHANGED], "send", refusing)
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    entry = record.read_owed("main")[str(SEASON)]
+    assert entry["changed"] >= 1 and entry["changed_since"] == now["t"]
+    for _ in range(3):
+        now["t"] += 300
+        with failures.run("tick"):
+            sd.pay_owed(store="main", live_only=True)
+    assert not [s for s in failures_seen if s[2] == "row-store-owed"]
+    now["t"] += 1
+    capsys.readouterr()
+    with failures.run("tick"):
+        sd.pay_owed(store="main", live_only=True)
+    assert {s[3] for s in failures_seen if s[2] == "row-store-owed"} == {f"row_store/{SEASON}/changed"}
+    assert "(bound 0.25 h): row_store/2026/changed" in capsys.readouterr().out
+    assert failures.title("tick", "row-store-owed", f"row_store/{SEASON}/changed").startswith(
+        "Row store behind for over 15 min"
+    )
+
+
+def test_a_publish_stopped_by_its_budget_keeps_every_row_it_built(
+    season, stores, gcs, built, clock, monkeypatch, failures_seen  # noqa: F811
+):
+    # A release that changes the bytes of half the rows: built rows whose hash is the
+    # record's settle at once, the others wait for a full batch. When the budget ends,
+    # the rows built and not yet sent go in one last batch: nothing built is built again.
+    objs = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    rows = sum(len(keys) for keys in built["rows"].values())
+    _a_release(monkeypatch, digests_too=False)
+    real_build = rs.build_some
+
+    def half_changed(year, table, objects, objs_, order):
+        out = {}
+        for k, r in real_build(year, table, objects, objs_, order).items():
+            if int(r.h, 16) % 2:
+                body = r.body + " "
+                r = rs.Row(k=r.k, ord=r.ord, cols=r.cols, h=rs.row_hash(r.ord, r.cols, body), body=body)
+            out[k] = r
+        return out
+
+    monkeypatch.setattr(rs, "build_some", half_changed)
+    _at_the_measured_rates(monkeypatch, clock, rows)
+    with failures.run("cycle-trailing", long=True) as run:
+        sd.publish_rows(SEASON, objs, None)
+    assert [s for s in failures_seen if s[2] == "row-store-behind"]
+    built_now = int(run.figures["row_store_built"])
+    assert 0 < built_now < rows
+    settled = sum(
+        1
+        for table in rs.SEASONAL
+        for d in record.read_held("main", table, SEASON).inputs.values()
+        if d.endswith(":another release")
+    )
+    assert settled == built_now
+    owed = record.read_owed("main")[str(SEASON)]
+    assert owed["rows"] == rows - built_now
+
+
+def test_a_budget_spent_before_the_publish_opens_is_behind_not_a_row_store_failure(
+    season, stores, gcs, built, clock, monkeypatch, failures_seen  # noqa: F811
+):
+    # Thu 2026-12-17: the records' reads and the season's digests took the whole budget
+    # (about 15 s in production); the publish then refused itself at its opening and was
+    # recorded as row-store-failed, "the row store did not take row_store/year/2026",
+    # though the row store was never asked.
+    objs = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    rows = sum(len(keys) for keys in built["rows"].values())
+    _a_release(monkeypatch, digests_too=True)
+    real_digests = rs.input_digests
+
+    def slow_digests(*a):
+        clock.t += 4.0
+        return real_digests(*a)
+
+    monkeypatch.setattr(rs, "input_digests", slow_digests)
+    start = len(stores.adapters[CHANGED].calls)
+    failures_seen.clear()
+    with failures.run("cycle-trailing", long=True) as run:
+        assert sd.publish_rows(SEASON, objs, None)
+    assert stores.adapters[CHANGED].calls[start:] == []
+    assert [s[2] for s in failures_seen if s[1] in ("fail", "note")] == ["row-store-behind"]
+    assert not run.failed and run.figures["row_store_plan_s"] == 20.0
+    owed = record.read_owed("main")[str(SEASON)]
+    assert (owed["rows"], owed["changed"]) == (rows, 0)
 
 
 def test_a_season_read_from_its_tables_digests_as_the_run_that_wrote_them(
@@ -512,16 +782,13 @@ def test_the_check_s_sample_finds_a_row_a_wrong_digest_skipped(
     season, stores, gcs, monkeypatch, failures_seen  # noqa: F811
 ):
     # A digest that misses an input the row reads (a match's video).
-    real = rs._fields
+    real = rs.digest_columns
 
-    def fields(cls):
-        get = real(cls)
-        if cls.__name__ != "Match":
-            return get
-        at = [a.name for a in rs.attr.fields(cls)].index("video")
-        return lambda m: get(m)[:at] + get(m)[at + 1:]
+    def columns(table, at):
+        names = real(table, at)
+        return [n for n in names if n != "video"] if table == "matches" else names
 
-    monkeypatch.setattr(rs, "_fields", fields)
+    monkeypatch.setattr(rs, "digest_columns", columns)
     objs = _played(season, set())
     with failures.run("cycle-trailing", long=True):
         sd.publish_rows(SEASON, objs, None)
@@ -592,7 +859,7 @@ def test_every_field_a_row_reads_moves_its_input_digest(season):  # noqa: F811
     checked = 0
     for i, key in targets:
         obj = small[i] if key is None else small[i][key]
-        for a in rs.attr.fields(type(obj)):
+        for a in attr.fields(type(obj)):
             new = _other(getattr(obj, a.name))
             if new is None:
                 continue

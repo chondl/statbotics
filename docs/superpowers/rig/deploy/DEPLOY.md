@@ -550,7 +550,8 @@ line carries the outcome, the time against the run's limit and what the run did
 lines and 0.5 MB a day, 0.3% of the free plan's 5 GB of log lines a month; one process sends
 at most 3,000 start, finish and skip lines and `RUN_PROGRESS_LINES_PER_DAY` (1,500) progress
 lines a day, so progress lines never take a finish line's place. `make runs` prints the last day's (`HOURS=` for another span) as a table
-per source; `make sentry-recent-logs` shows them line by line. A run that crosses a leading
+per source, counting every finish line of the span (up to 3,000 a source; past that the
+count shows `+` and a line under the table says the older lines were not read); `make sentry-recent-logs` shows them line by line. A run that crosses a leading
 indicator's threshold (slow against its limit, memory near the container's limit, store
 retries, a blob collection backlog) records a note of that kind, a log line sent once while it
 stands.
@@ -701,16 +702,21 @@ fails ends the paying for that run, so a row store that is down costs the sweep 
 budget, not every entry's tries. A publish the budget stopped records the note `row-store-behind`, its log line
 `ROW STORE {year} behind: … {n} rows owed, {c} of them changed` (the run line's
 `row_store_owed` and `row_store_owed_age_s` give the ledger's rows and the age of its
-oldest debt). Every five-minute tick also pays the debts of the live seasons (the current
-season, and the trailing season while its window is open) and of the teams table, within
-the same budget (its read of the tables included, the tick's figure
-`row_store_owed_read_s`), under the pipeline lock it holds; a tick that finds the lock held
-pays nothing, a tick that scheduled a cycle pays after it, and a tick in a daily job's
-minute pays nothing. A debt has two bounds, after which it is the failure `row-store-owed`
-at every publish, tick and sweep while it stands: 15 minutes (three ticks) for a live
-season's or the teams table's rows whose inputs changed, and 26 h, which the sweep has had
-its day to pay, for every other debt (a past season's, or rows built again only because a
-release changed the code, which answer a client the same).
+oldest debt). A publish whose budget was spent before it opened (the records' reads and
+the season's digests, the run figure `row_store_plan_s`) records the same note, not
+`row-store-failed`: the row store was not asked. Every five-minute tick also pays the rows
+whose inputs changed that the live seasons (the current season, and the trailing season
+while its window is open) and the teams table owe, within the same budget (its read of the
+tables included, the tick's figure `row_store_owed_read_s`), under the pipeline lock it
+holds; rows owed only for a release are paid by the season's next publishes and the sweep,
+never by a tick. A tick that finds the lock held pays nothing, a tick that scheduled a
+cycle pays after it, and a tick in a daily job's minute pays nothing. A debt has two
+bounds, each its own failure `row-store-owed` at every publish, tick and sweep while it
+stands: 15 minutes (three ticks) for a live season's or the teams table's rows whose
+inputs changed (subject `row_store/{year}/changed`), and 26 h, which the sweep has had its
+day to pay, for any debt (subject `row_store/{year}`; a past season's, or rows built again
+only because a release changed the code, which answer a client the same). The title names
+the bound.
 A client of the API meanwhile gets the rows last sent. A release builds every row again,
 the rows whose inputs changed first, so the note is expected for a publish or two after a
 ship, and a `row-store-owed` is not. A check that finds a table different, or a row the publish did

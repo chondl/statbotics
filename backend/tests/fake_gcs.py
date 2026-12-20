@@ -143,12 +143,26 @@ class FakeBlob:
         self.bucket.generations.pop(self.name, None)
 
 
+class _Objects(dict):
+    """Live bytes by name. Seeding a name directly is a write as Google's storage sees
+    it: the name's generation is dropped, so the next use gives it a new one (every write
+    of a real object makes a new generation)."""
+
+    def __init__(self, generations: Dict[str, int]) -> None:
+        super().__init__()
+        self._generations = generations
+
+    def __setitem__(self, name: str, data: bytes) -> None:
+        self._generations.pop(name, None)
+        super().__setitem__(name, data)
+
+
 class FakeBucket:
     def __init__(self) -> None:
         # Live bytes by object name. Tests may seed this dict directly; such
-        # objects get a generation on first use.
-        self.objects: Dict[str, bytes] = {}
+        # objects get a new generation on first use.
         self.generations: Dict[str, int] = {}
+        self.objects: Dict[str, bytes] = _Objects(self.generations)
         self.history: Dict[Tuple[str, int], bytes] = {}
         self.metadata: Dict[str, Dict[str, Optional[str]]] = {}
         self.created: Dict[str, datetime] = {}

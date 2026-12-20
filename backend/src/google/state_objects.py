@@ -29,7 +29,7 @@ object, the TBA cache archives, ``trailing/status.json`` and
 ``manifest.json``.
 """
 
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from google.api_core.exceptions import NotFound
 
@@ -126,6 +126,50 @@ def read(bucket: Any, name: str) -> Optional[Tuple[bytes, int]]:
     raise StaleRead(f"{name}: replaced during each of {READ_TRIES} reads")
 
 
+# Objects this process keeps parsed between reads: name -> (generation, value). A read
+# still asks the live generation (one metadata call), so a write by another process (a
+# second instance, a job) is never missed; only the download and the parse are saved
+# while the live generation is the one held.
+_held: Dict[str, Tuple[int, Any]] = {}
+
+
+def read_held(bucket: Any, name: str, parse: Callable[[bytes], Any]) -> Optional[Any]:
+    """``parse`` of the live generation of ``name``, or None when it does not exist: as
+    ``read``, but the parsed value is kept, and given again while the live generation is
+    the one it was parsed from (or written as, ``hold``). The value is shared: callers
+    copy what they change."""
+    for _ in range(READ_TRIES):
+        generation = live_generation(bucket, name)
+        if generation is None:
+            _held.pop(name, None)
+            return None
+        held = _held.get(name)
+        if held is not None and held[0] == generation:
+            return held[1]
+        try:
+            raw = download_generation(bucket, name, generation)
+        except Replaced:
+            continue
+        value = parse(raw)
+        _held[name] = (generation, value)
+        return value
+    raise StaleRead(f"{name}: replaced during each of {READ_TRIES} reads")
+
+
+def hold(name: str, generation: Optional[int], value: Any) -> None:
+    """Keep ``value`` as the parsed ``generation`` of ``name``, which this process just
+    wrote; without a generation, forget it (the next read downloads)."""
+    if generation is None:
+        _held.pop(name, None)
+    else:
+        _held[name] = (int(generation), value)
+
+
+def release(name: str) -> None:
+    """Forget the value held for ``name`` (a write that may or may not have landed)."""
+    _held.pop(name, None)
+
+
 def upload(bucket: Any, name: str, data: Any, content_type: str, **kwargs: Any) -> Any:
     """Write ``name`` ``no-store`` and note the generation written; returns
     the blob. ``kwargs`` go to ``upload_from_string``
@@ -139,3 +183,4 @@ def upload(bucket: Any, name: str, data: Any, content_type: str, **kwargs: Any) 
 
 def reset_for_tests() -> None:
     _written.clear()
+    _held.clear()
