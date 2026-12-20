@@ -3,7 +3,7 @@
 // moves: the pacing, the window, the stop rule, --resume, which side each part asks, the
 // legacy slice's headers, and the summary line, the run file and the exit status.
 import { describe, expect, it } from "vitest";
-import { run, slowness, slownessKey, type RunnerIo } from "../../scripts/synthetic-test";
+import { MIN_PAUSE_MS, run, slowness, slownessKey, type RunnerIo } from "../../scripts/synthetic-test";
 import { isPipelinePath } from "../../src/synthetic/routes";
 import sampleCatalogue from "./sample-catalogue.json";
 
@@ -356,8 +356,8 @@ describe("the synthetic test's runner", () => {
     expect(s.out.at(-1)).toContain("verdict pass");
   });
 
-  it("the legacy slice goes through the legacy stand-in with the forward-test headers", async () => {
-    const s = standIns();
+  it("the legacy slice goes through the legacy stand-in with the forward-test headers, paced", async () => {
+    const s = standIns({ handler: (side) => (side === "legacy" ? { ms: 100 } : undefined) });
     const code = await run([...ARGS, "--part", "http-legacy"], s.io);
     expect(code, s.out.join("\n")).toBe(0);
     const legacy = s.calls.filter((c) => c.side === "legacy");
@@ -371,6 +371,15 @@ describe("the synthetic test's runner", () => {
     expect(direct.every((c) => c.headers["x-statbotics-forward-test"] === undefined)).toBe(true);
     expect(s.calls.some((c) => c.side === "server" || c.side === "public")).toBe(false);
     expect(s.out.at(-1)).toContain("legacy 264/264 equal");
+    // Paced as side A is: after each answer of the legacy address, twice its time and at
+    // least MIN_PAUSE_MS before the next request, so the slice stays under the legacy zone's
+    // rate limiting rule (60 requests in 10 s from one address, which answered the unpaced
+    // slice 429 on Sun 2026-12-20).
+    for (let i = 1; i < legacy.length; i++) {
+      const before = legacy[i - 1];
+      expect(legacy[i].at - before.end).toBeGreaterThanOrEqual(Math.max(MIN_PAUSE_MS, 2 * (before.end - before.at)));
+    }
+    for (const c of legacy) expect(legacy.filter((d) => d.at >= c.at && d.at < c.at + 10_000).length).toBeLessThanOrEqual(60);
     // The token is in headers only: never printed, never in the run file.
     expect(s.out.join("\n")).not.toContain(COPY_TOKEN);
     expect(s.files[runFileOf(s.files)]).not.toContain(COPY_TOKEN);

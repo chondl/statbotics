@@ -140,6 +140,9 @@ describe("the API Worker by address", () => {
       "/v3/data/failures/x",
       "/v3/site/update_curr_year?force=true",
       "/v3/site/update_curr_year/",
+      // A run of leading slashes is one, as the server routes it (r1/public_answers.json).
+      "//v3/data/update_curr_year",
+      "///v3/site/update_curr_year",
     ];
     // A copy as the primary proxy sends it, the server's answer named as another's, so a
     // comparison would ask the server again.

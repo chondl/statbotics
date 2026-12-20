@@ -1175,8 +1175,13 @@ API address where `address` is `primary` or `legacy`.
 | `/_row-store/…`, `/_compare/sort-values` | `404 {"detail":"Not Found"}`, nothing read | sections 5 and 7.1 |
 | `/v3/data/*` otherwise, `/v3/site/update_curr_year`, any other path | `404 {"detail":"Not Found"}` | the same |
 
-**Headers** (replacing section 7.1's header rule): an answer carries the headers the
-server's app gives the same request, and `x-statbotics-release: <RELEASE_COMMIT>`. So the CORS
+**Headers** (replacing section 7.1's header rule): an answer carries the headers a client
+receives today from the server for the same request at the API addresses, and
+`x-statbotics-release: <RELEASE_COMMIT>`. The server's app in-process is the source for the
+headers its own middleware and routing give; for those Google's front end or Cloudflare adds
+or removes on the way to the client the source is a recorded real answer
+(`api-worker/test/r1/public_answers.json`, recorded Sun 2026-12-20 through both API
+addresses with its provenance, held by `api-worker/test/r1/public_answers.test.ts`). So the CORS
 headers are those of `CORSMiddleware(allow_origins=["*"], allow_credentials=True,
 allow_methods=["*"], allow_headers=["*"])` for the request's `Origin` and method, none when it
 has no `Origin` (`backend/tests/data/cors_vectors.json`, made by
@@ -1185,8 +1190,33 @@ carries no `age`, `last-modified` or `accept-ranges`; `Range`, `If-None-Match` a
 `If-Modified-Since` are ignored (200, the whole body). The three `x-row-store-*` headers
 are added at the test address only. A slash redirect (307) names the address the client
 asked, with `https`: the API Worker's own host, or for a forwarded request the
-`x-statbotics-address` it carries; it and a `HEAD` answered 405 carry the server's
-`content-type` and `content-length`. `cf-cache-status` is left as Cloudflare sets it.
+`x-statbotics-address` it carries. As a client receives the server's, it carries
+`content-type: text/html` and no `content-length`, with an empty body of no stated length
+(chunked over HTTP/1.1) and to a `HEAD` no body; Google's front end gives it these (the app
+in-process gives no content type and a length of 0). A `HEAD` answered 404 or 405 carries the
+server's `content-type` and `content-length`. `cf-cache-status` is left as Cloudflare sets it.
+
+**Routing as a client sees it.** A run of leading slashes is one before routing (`//v3/years`
+and `///v3/years` are `/v3/years`, `//` is `/`, `//info` is passed through as `/info`);
+slashes elsewhere stay (`/v3//years` and `/v3/year//2024` are 404), and so does a slash
+written `%2F`. A path ending in slashes that is no route is a 307 to the path with every last
+slash removed when that is one (Starlette's `rstrip("/")`: `/v3/years//` and `///v3/years//`
+are a 307 to `/v3/years`, `/v3//` is 404); any other path that is no route, a 307 to it with
+one slash added when that is one.
+
+**The browser cache header.** While the server answers, Cloudflare's cache takes from it by
+default a path whose last segment ends in one of Cloudflare's default cached extensions (any
+case; `ico`, `js`, `png`, `css`, `jpg` among them, `txt` and `json` not) and `/robots.txt`,
+answered to a `GET` or `HEAD` with 200, 206, 301, 302, 303, 404 or 410, and such an answer,
+having no cache header of its own, reaches the client with the zone's Browser Cache TTL as
+`cache-control: max-age=14400` (both API zones' `browser_cache_ttl`, read Sun 2026-12-20).
+No other answer carries it (the JSON routes, a 422 at an `.ico` path, a `POST`), and
+Cloudflare adds it to no answer a Worker makes itself (none at the test address carries
+it). So the API Worker adds `cache-control: max-age=14400` to exactly those answers
+(`routes.ts`, `browserCached`); a change of either zone's Browser Cache TTL is a change of
+`BROWSER_CACHE_TTL_S`. `/robots.txt` is answered at every address by Cloudflare's managed
+robots.txt (200 and its own bytes over the origin's or the Worker's 404, the Worker's
+headers kept).
 The route table is held to the server's: `backend/tests/data/api_routes.json` (every route
 of the server's app with its path and query parameters, made by
 `backend/scripts/make_api_routes.py`) is compared with `ROUTES` by
@@ -1457,8 +1487,12 @@ section, the line holds.
   the page, since `served()` knows the documentation paths; `index.ts` adds the CORS headers
   and `x-statbotics-release` to every answer, the copies' included (each `docsAnswer` is a
   new object). Held by `test/join/docs.test.ts`.
-- **16.3, the 307 carries no `content-type`**: the server's redirect has none, only
-  `content-length: 0` (`cors_vectors.json`), so the Worker sends none.
+- **16.3, the 307's `content-type` and length** (corrected Sun 2026-12-20): the app
+  in-process gives none and `content-length: 0` (`cors_vectors.json`), but a client receives
+  the server's redirect with `content-type: text/html` and no length, Google's front end
+  changing it (the synthetic test's run of Sun 2026-12-20, lines `http/134` to `http/160`;
+  `public_answers.json`). The Worker sends `text/html` and an empty body as a stream (no
+  stated length), to a `HEAD` no body and no length.
 - **16.3, a body's length**: the runtime sends the `content-length` of a body it holds with
   a `GET`'s answer, and with a `HEAD`'s only a length the Worker names itself (seen in
   workerd over HTTP at the join: a 22-byte body answers a `GET` with `content-length: 22` and
@@ -1821,3 +1855,24 @@ Recommendation: A for 2027's week 1 unless C or D is in place by then, with the 
 figures read after it to size B or C. Not known: production's real per-row rate after this
 change (the figures above are estimates until the next ship). The progress file keeps this
 as an open item, to be resolved before week 1 of the 2027 season.
+
+### Settled after the synthetic test's first run
+
+Sun 2026-12-20, from the run of 07:26 to 10:56 UTC (Sat 12-19 23:26 to Sun 12-20 02:56 PT)
+and read-only requests to both API addresses and the test address afterwards (kept in
+`api-worker/test/r1/public_answers.json`). 16.3 is rewritten above for each; besides:
+
+- **The source of truth for headers** is what a client receives at the API addresses: the
+  app in-process (`cors_vectors.json`) for its own middleware's headers, a recorded answer
+  for every header Google's front end or Cloudflare adds or removes. `headers.test.ts`
+  leaves a 307's `content-type` and `content-length` to `public_answers.test.ts`.
+- **A run of leading slashes** is collapsed by `routes.ts`'s `publicPathname` before routing,
+  the request itself rebuilt so the cache key and a passed-through path's ask use the
+  collapsed path; the copy comparison's `uncompared` and a copy's family read the collapsed
+  path too, so a copy of `//v3/data/update_curr_year` is never asked of the server again
+  (before, its difference made the comparison ask the server's own address for it).
+- **The synthetic test** leaves out the server's `age` when its `cf-cache-status` is `HIT`
+  and the API Worker's side has none (`classify.ts`, `cacheAge`): the seconds Cloudflare's
+  cache has held the server's answer at a cache-eligible path, which no answer the API
+  Worker makes carries. Its legacy slice is paced as side A is, under the legacy zone's
+  rate limiting rule (the synthetic test document, "Pacing").

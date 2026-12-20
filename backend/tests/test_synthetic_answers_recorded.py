@@ -51,3 +51,17 @@ def test_the_record_keeps_a_repeated_body_once_and_every_header_in_order():
     out = [json.loads(x) for x in recorder.record(Client(), lines).splitlines()]
     assert out[0]["body"] == "[]" and out[1]["same_as"] == "x/0" and out[2]["body"] == "{}"
     assert out[0]["headers"] == [["content-type", "application/json"], ["vary", "Origin"]]
+
+
+def test_the_app_is_asked_the_path_as_a_client_reaches_it_a_run_of_leading_slashes_made_one():
+    asked = []
+
+    class Client:
+        def request(self, method, url, headers, follow_redirects):
+            asked.append(url)
+            return type("R", (), {"status_code": 200, "content": b"{}", "headers": type("H", (), {"raw": []})()})()
+
+    paths = ["//v3/years", "///v3/years", "/v3//years", "/v3/years//", "//"]
+    lines = [{"id": f"x/{i}", "method": "GET", "path": p, "query": "limit=2" if i == 0 else "", "headers": []} for i, p in enumerate(paths)]
+    recorder.record(Client(), lines)
+    assert asked == ["/v3/years?limit=2", "/v3/years", "/v3//years", "/v3/years//", "/"]

@@ -1,7 +1,9 @@
 // The route table and each route's parameters (interfaces, section 7.1), and the answer
-// to a request for a public path: routing as Starlette routes the server's app (a path
-// with one slash too many or too few is a 307 to the other when that one is a route; a
-// route asked with another method is a 405), the CORS middleware's preflight, and the
+// to a request for a public path: routing as a client sees the server route it (a run of
+// leading slashes is one; a path with slashes too many or one too few is a 307 to the
+// other when that one is a route; a route asked with another method is a 405), the
+// answers' headers as a client receives the server's (interfaces 16.3: a redirect's, and
+// Cloudflare's browser cache header), the CORS middleware's preflight, and the
 // read from the row store through the cache. Besides the row store's routes, the paths the
 // server answers otherwise (interfaces 16.3): `/`, FastAPI's documentation pages (copies,
 // docs/), the passed-through paths (server_paths.ts); every other path, the pipeline's
@@ -287,8 +289,60 @@ export function jsonFor(method: string, status: number, body: string, extra: Rec
   return new Response(null, { status, headers: { ...extra, "content-length": length, "content-type": JSON_TYPE } });
 }
 
+// Starlette's slash redirect: a path ending in slashes with every last slash removed (its
+// `rstrip("/")`: `/v3/years//` is a 307 to `/v3/years`, `/v3//` no route), any other path
+// with one added.
 function withSlashToggled(path: string): string {
-  return path.endsWith("/") ? path.slice(0, -1) : `${path}/`;
+  return path.endsWith("/") ? path.replace(/\/+$/, "") : `${path}/`;
+}
+
+/**
+ * The path as the server routes it, as a client receives its answer at the API addresses:
+ * a run of leading slashes is one (`//v3/years` and `///v3/years` are `/v3/years`, `//` is
+ * `/`); slashes anywhere else, and a slash written `%2F`, stay as they are
+ * (test/r1/public_answers.json, recorded Sun 2026-12-20).
+ */
+export function publicPathname(pathname: string): string {
+  return pathname.replace(/^\/+/, "/");
+}
+
+// What Cloudflare's cache takes from an origin by default, which the API addresses' answers
+// pass through while the server answers them: a path whose last segment ends in one of
+// these extensions (any case), and `/robots.txt`, answered to a GET or HEAD with one of
+// these statuses (developers.cloudflare.com/cache/concepts/default-cache-behavior, read Sun
+// 2026-12-20). Such an answer with no cache header of its own reaches the client with the
+// zone's Browser Cache TTL as `cache-control: max-age=<ttl>`; every other answer, and any
+// answer a Worker makes itself, with none (test/r1/public_answers.json: `/favicon.ico`, `.js`,
+// `.png`, `.ICO` 404s and `/robots.txt` carry it; `.txt` elsewhere, a 422 at `.ico`, a POST,
+// the JSON routes and every answer at the test address do not).
+const CACHED_EXTENSIONS: ReadonlySet<string> = new Set(
+  ("7z avi avif apk bin bmp bz2 class css csv doc docx dmg ejs eot eps exe flac gif gz ico iso jar jpg jpeg js " +
+    "mid midi mkv mp3 mp4 ogg otf pdf pict pls png ppt pptx ps rar svg svgz swf tar tif tiff ttf webm webp " +
+    "woff woff2 xls xlsx zip zst").split(" "),
+);
+const CACHED_STATUSES: ReadonlySet<number> = new Set([200, 206, 301, 302, 303, 404, 410]);
+// The Browser Cache TTL of both API zones (`browser_cache_ttl`, 14,400 s, read from
+// Cloudflare's interface Sun 2026-12-20).
+export const BROWSER_CACHE_TTL_S = 14_400;
+
+/** Whether Cloudflare's cache would give the server's answer to this request its browser cache header. */
+export function browserCached(method: string, pathname: string, status: number): boolean {
+  if ((method !== "GET" && method !== "HEAD") || !CACHED_STATUSES.has(status)) return false;
+  if (pathname === "/robots.txt") return true;
+  const last = pathname.slice(pathname.lastIndexOf("/") + 1);
+  const dot = last.lastIndexOf(".");
+  return dot !== -1 && CACHED_EXTENSIONS.has(last.slice(dot + 1).toLowerCase());
+}
+
+/**
+ * Starlette's slash redirect as a client receives it at the API addresses: Google's front
+ * end gives it `content-type: text/html` and no length, an empty body of no stated length
+ * (chunked on HTTP/1.1), and to a `HEAD` no body (test/r1/public_answers.json; the app
+ * in-process gives no content type and a length of 0).
+ */
+function slashRedirect(method: string, location: string): Response {
+  const body = method === "HEAD" ? null : new ReadableStream({ start: (c) => c.close() });
+  return new Response(body, { status: 307, headers: { "content-type": "text/html", location } });
 }
 
 // A path the server answers, other than by its 404: the routes, the roots, `/`, the
@@ -303,7 +357,20 @@ function served(path: string): boolean {
  * which a slash redirect names with `https`.
  */
 export async function route(request: Request, env: Env, ctx: ExecutionContext, host: string): Promise<Answered> {
-  const url = new URL(request.url);
+  const asked = new URL(request.url).pathname;
+  const answered = await routed(request, env, ctx, host);
+  const { response } = answered;
+  if (!browserCached(request.method, asked, response.status) || response.headers.has("cache-control")) return answered;
+  const cached = new Response(response.body, response);
+  cached.headers.set("cache-control", `max-age=${BROWSER_CACHE_TTL_S}`);
+  return { ...answered, response: cached };
+}
+
+async function routed(asked: Request, env: Env, ctx: ExecutionContext, host: string): Promise<Answered> {
+  const url = new URL(asked.url);
+  url.pathname = publicPathname(url.pathname);
+  // The request as the server routes it: its cache key and a passed-through path's ask too.
+  const request = url.href === asked.url ? asked : new Request(url.href, asked);
   const path = percentDecode(url.pathname);
   const family = familyOf(path);
   const plain = (response: Response): Answered => ({ response, family, cached: false, storeMs: null, timing: null, inForceMs: null });
@@ -319,9 +386,7 @@ export async function route(request: Request, env: Env, ctx: ExecutionContext, h
   const found = match(path);
   if (found === null) {
     if (path !== "/" && served(withSlashToggled(path))) {
-      // Starlette's RedirectResponse: no body, no content type.
-      const location = `https://${host}${withSlashToggled(url.pathname)}${url.search}`;
-      return plain(new Response(null, { status: 307, headers: { "content-length": "0", location } }));
+      return plain(slashRedirect(request.method, `https://${host}${withSlashToggled(url.pathname)}${url.search}`));
     }
     return plain(jsonFor(request.method, 404, NOT_FOUND));
   }

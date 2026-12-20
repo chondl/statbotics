@@ -96,12 +96,20 @@ def server() -> Iterator[object]:
         con.close()
 
 
+def as_routed(path: str) -> str:
+    """The path as it reaches the app from a client at the API addresses: a run of leading
+    slashes is one before the app sees it (`//v3/years` answers as `/v3/years`, while the app
+    itself answers it 404); slashes elsewhere stay
+    (api-worker/test/r1/public_answers.json, recorded Sun 2026-12-20)."""
+    return "/" + path.lstrip("/")
+
+
 def record(client, lines: List[dict]) -> str:
     """One JSON line per request line, in the lines' order."""
     first_of: Dict[str, str] = {}
     out = []
     for line in lines:
-        url = line["path"] + (f"?{line['query']}" if line["query"] else "")
+        url = as_routed(line["path"]) + (f"?{line['query']}" if line["query"] else "")
         resp = client.request(line["method"], url, headers=dict(line["headers"]), follow_redirects=False)
         entry: Dict[str, object] = {
             "id": line["id"],

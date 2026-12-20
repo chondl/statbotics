@@ -17,7 +17,8 @@ bursts, PR #131) and this file's record of Sat 2026-12-19 (PR #128), every suite
 Shipping it is an ordinary ship, not the cutover: `ship.env`'s switches stay as they are.
 What the last days found is in
 "[After the preparatory ship: bursts, the publish step and the synthetic test](#after-the-preparatory-ship-bursts-the-publish-step-and-the-synthetic-test)";
-the plan's cutover conditions are now sixteen (lines 14 to 16 added for those findings), their
+the plan's cutover conditions are now seventeen (lines 14 to 16 added for those findings,
+17 for the synthetic test's first run), their
 state in
 "[Before the cutover ship: the conditions on Sat 2026-12-19](#before-the-cutover-ship-the-conditions-on-sat-2026-12-19)";
 production's health and the bake's figures in
@@ -439,8 +440,46 @@ its window is not sharp, and a run keeps the window it started in. A new server 
 `path-integer-too-large` (the plan's "Server defects found", item 2); the stop rule no longer
 counts a 5xx that signature explains, compares answer times within one size band and reads
 them on a monotonic clock. A paced run was in progress on Sun 2026-12-20 from PR #129's
-branch; its outcome is not recorded here, and condition 16 asks for a run on the shipped
-release in any case.
+branch; condition 16 asks for a run on the shipped release in any case.
+
+**The synthetic test's first run** (Sat 12-19 23:26 to Sun 12-20 02:56 PT, run file
+`20261220T072602Z-9c15847bee0b.jsonl` in the `soc-catalogue` worktree, stopped by the
+make target's end; 2,935 equal, 1,206 equal under ties, 1,203 order undefined at the
+server, 10 server defect, 33 Worker defect). Its findings, fixed on `soc/after-prep` with
+the tool's later commits merged in (interfaces, "Settled after the synthetic test's first
+run"; plan condition 17):
+
+- The 14 slash redirects (`http/134` to `http/160`): a client receives the server's 307
+  with `content-type: text/html` and no length (Google's front end), not the app's
+  in-process headers the Worker copied. The Worker now answers the same; real answers
+  through both API addresses are recorded in `api-worker/test/r1/public_answers.json` and
+  held by `public_answers.test.ts`. No other answer the Worker builds itself (404, 405,
+  422, the 400 preflight, `HEAD`, the documentation pages, `/`) differed.
+- `//v3/years` (`http/162`): the server collapses a run of leading slashes before routing,
+  and a trailing run to none in its slash redirect (`/v3/years//` a 307 to `/v3/years`,
+  `/v3//` 404); the Worker now does the same.
+- `/favicon.ico` and `/robots.txt` (`http/171`, `http/172`): Cloudflare's cache takes the
+  server's answer at a path with a default cached extension, and `/robots.txt`, and gives
+  it the zone's Browser Cache TTL (`cache-control: max-age=14400`); a Worker's answers get
+  none. The Worker now adds it to exactly those answers.
+- The legacy slice's 181 429s (`http-legacy/*`): the legacy zone's rate limiting rule
+  `statbotics API: 60 req per 10s per IP` (on `/v3` paths of the legacy API address, per
+  address and Cloudflare location, a 10 s block; last changed Fri 2026-07-10), answered by
+  Cloudflare before the legacy proxy. The slice sent about 70 requests in 3 s; it is now
+  paced as side A is. The rule refuses real clients too: the zone's daily 429 counts (UTC days, both
+  of the zone's addresses) were 1,005 on Sat 11-21, 2,775 on Mon 11-23, 16,228 on Fri 11-27 and 402 on Sat 12-19, and its
+  firewall events of Sat 2026-12-19 show 327 requests of one client (user agent `node`)
+  refused in two bursts at 07:45 and 11:11 PT (`/v3/team_matches`, `/v3/matches`). The
+  rig's readers do not see these: a refused request reaches neither proxy nor server. The
+  primary zone has no such rule.
+- The 16 lines recorded before a tool fix: `lookups/41` is now `path-integer-too-large`
+  (its bodies rebuilt and checked against the recorded SHA-256s); the walk pages
+  `walks/390`, `391`, `394`, `395` are order undefined at the server and `walks/486`,
+  `490` equal under ties (each page asked again Sun 12-20 about 03:15 PT, every body the
+  recorded bytes, judged with the fixed classifier). The nine `parameters/687` to
+  `parameters/696` lines (`/v3/matches?district=…`, no limit, `fin` equal) cannot be judged
+  offline: the run file keeps each body's SHA-256 only, and the fixed rule needs both
+  sides' whole lists. They are asked again by the next run of the `parameters` part.
 
 **Note, Sun 2026-12-20 (an open item, not a decision): week 1 of the 2027 season.** Week 1's
 scored matches set the season's score averages, from which every starting rating is made, so

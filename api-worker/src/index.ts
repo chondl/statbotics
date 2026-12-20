@@ -16,7 +16,7 @@ import * as lines from "./lines";
 import { storeWaitMs } from "./latency";
 import type { Observer } from "./lines";
 import { handlePublish, switchOn } from "./publish";
-import { familyOf, isPreflight, json, route, SERVER_ERROR } from "./routes";
+import { familyOf, isPreflight, json, publicPathname, route, SERVER_ERROR } from "./routes";
 import type { Answered } from "./routes";
 import { percentDecode } from "./params";
 import { carriesCopyToken, requestClass } from "./request_class";
@@ -80,7 +80,7 @@ type Where = {
 function familyFor(url: URL, where: Where): string {
   if (where.atTest && url.pathname.startsWith("/_row-store/")) return "row_store";
   if (where.atTest && url.pathname === SORT_VALUES_PATH) return "compare";
-  return familyOf(percentDecode(url.pathname));
+  return familyOf(percentDecode(publicPathname(url.pathname)));
 }
 
 async function answered(request: Request, env: Env, ctx: ExecutionContext, where: Where): Promise<Answered> {

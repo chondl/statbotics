@@ -58,10 +58,18 @@ export function lineUrl(line: RequestLine): URL {
   return new URL(`https://line.invalid${line.path}${line.query === "" ? "" : `?${line.query}`}`);
 }
 
+// The server's `age` when Cloudflare's own cache answered for it (`cf-cache-status: HIT`): the
+// seconds that cache has held the answer, which no answer the API Worker makes can carry
+// (the synthetic test document, "The allowed headers"). The API Worker's side carries none.
+function cacheAge(a: Observed, b: Observed): boolean {
+  return header(a, "cf-cache-status") === "HIT" && header(b, "age") === undefined;
+}
+
 // Every header, outside the allowed list, whose value differs between the two answers.
 function differingHeaders(a: Observed, b: Observed): string[] {
   const names = new Set([...a.headers, ...b.headers].map(([k]) => k.toLowerCase()));
-  return [...names].filter((n) => !ALLOWED_HEADERS.has(n) && header(a, n) !== header(b, n)).sort();
+  const excused = (n: string) => ALLOWED_HEADERS.has(n) || (n === "age" && cacheAge(a, b));
+  return [...names].filter((n) => !excused(n) && header(a, n) !== header(b, n)).sort();
 }
 
 // Headers are compared in the HTTP part and the legacy slice only (the synthetic test

@@ -1,0 +1,1566 @@
+{
+ "about": "What a client received at the API addresses on Sun 2026-12-20 between 03:01 and 03:11 PT (the server answering through statbotics-proxy, release 9c15847bee0b), asked one request a second with curl 8.5.0 (--path-as-is; HTTP/2 unless `http` says 1.1). Headers on the synthetic test's allowed list are left out but `cf-cache-status` (whether Cloudflare's cache held the answer), names lower-cased; the server's own address in a `location` is written http://server.invalid. A body over 600 bytes, or one that is another path's (`same_as`: the same bytes as that path's answer), is kept as its length and SHA-256. The source of truth for every header Google's front end or Cloudflare adds or removes on the way to the client; held by api-worker/test/r1/public_answers.test.ts.",
+ "recorded": "2026-12-20T11:01:00Z/2026-12-20T11:11:00Z",
+ "addresses": {
+  "primary": "api-statbotics.popcornpenguins.com",
+  "legacy": "api-statbotics.iterativerefinement.com"
+ },
+ "answers": [
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/years/",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "HEAD",
+   "path": "/v3/years/",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/years/",
+   "request_headers": {
+    "origin": "https://example.org"
+   },
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "access-control-allow-credentials",
+     "true"
+    ],
+    [
+     "access-control-allow-origin",
+     "*"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/years/",
+   "request_headers": {},
+   "http": "1.1",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ],
+    [
+     "transfer-encoding",
+     "chunked"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "HEAD",
+   "path": "/v3/years/",
+   "request_headers": {},
+   "http": "1.1",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "POST",
+   "path": "/v3/years/",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/docs/",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/docs"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/years/2024/",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/years//",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/years///?limit=2",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years?limit=2"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "///v3/years//",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "//v3/years/",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3//",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "//v3//years",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3//years",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/year//2024",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/%2Fv3/years",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "//v3/years?limit=2",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "888"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "same_as": "/v3/years?limit=2",
+   "body_sha256": "c9fa981d7fce5936ab65502981432b8632711912cef93f6e51b261c35778d78b",
+   "body_length": 888
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "///v3/years",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "30500"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "same_as": "/v3/years",
+   "body_sha256": "d251022c8691faf487c4032df89789dbdac57aae58672fa22bb580a50233ef3d",
+   "body_length": 30500
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "//v3/year/2024",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "2431"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "same_as": "/v3/year/2024",
+   "body_sha256": "2fd487189f856a227ad73abab7ec5d61e1739ed123e4f1e9b1d2bf4a20fa93a0",
+   "body_length": 2431
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "//docs",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "same_as": "/docs",
+   "body_sha256": "172ffc728c6f6bf770769a9d7de5765aa2c7199c425d03d2a836b256aa559bd1",
+   "body_length": 943
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "//",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "17"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "same_as": "/",
+   "body_sha256": "65a4c4ca5acfc4bf3b34e138c808730f6c9ce141a4c6b889a9345e66c9739d73",
+   "body_length": 17
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "///",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "17"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "same_as": "/",
+   "body_sha256": "65a4c4ca5acfc4bf3b34e138c808730f6c9ce141a4c6b889a9345e66c9739d73",
+   "body_length": 17
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "//info",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "9299"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "same_as": "/info",
+   "body_sha256": "d74b98baba5233ff09ffd81605f553a2027d172c3d353432aec506d34549b1c6",
+   "body_length": 9299
+  },
+  {
+   "address": "primary",
+   "method": "HEAD",
+   "path": "//v3/years",
+   "request_headers": {},
+   "http": "2",
+   "status": 405,
+   "headers": [
+    [
+     "allow",
+     "GET"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "31"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "POST",
+   "path": "//v3/years",
+   "request_headers": {},
+   "http": "2",
+   "status": 405,
+   "headers": [
+    [
+     "allow",
+     "GET"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "31"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Method Not Allowed\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "EXPIRED"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "HEAD",
+   "path": "/favicon.ico",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "age",
+     "107"
+    ],
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "HIT"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "POST",
+   "path": "/favicon.ico",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/favicon.ico?x=1",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "MISS"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/favicon.ico/",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "request_headers": {
+    "origin": "https://example.org"
+   },
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "access-control-allow-credentials",
+     "true"
+    ],
+    [
+     "access-control-allow-origin",
+     "*"
+    ],
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "MISS"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/nope.ICO",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "MISS"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/nope.ico",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "MISS"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/nope.js",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "MISS"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/nope.png",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "MISS"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/nope.txt",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/event/2024zzzz.css",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "MISS"
+    ],
+    [
+     "content-length",
+     "41"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Event 2024zzzz.css not found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/team/254.ico",
+   "request_headers": {},
+   "http": "2",
+   "status": 422,
+   "headers": [
+    [
+     "cf-cache-status",
+     "BYPASS"
+    ],
+    [
+     "content-length",
+     "208"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":[{\"type\":\"int_parsing\",\"loc\":[\"path\",\"team\"],\"msg\":\"Input should be a valid integer, unable to parse string as an integer\",\"input\":\"254.ico\",\"url\":\"https://errors.pydantic.dev/2.11/v/int_parsing\"}]}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/robots.txt",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "EXPIRED"
+    ],
+    [
+     "content-length",
+     "2676"
+    ],
+    [
+     "content-type",
+     "text/plain; charset=utf-8"
+    ]
+   ],
+   "body_sha256": "3073d1e371afb3271c7666148766fedc5145f7d8440f7114062db79b7bd58add",
+   "body_length": 2676
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/robots.txt/",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/robots.txt",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/nope",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "HEAD",
+   "path": "/v3/nope",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/nope",
+   "request_headers": {
+    "origin": "https://example.org"
+   },
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "access-control-allow-credentials",
+     "true"
+    ],
+    [
+     "access-control-allow-origin",
+     "*"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "primary",
+   "method": "POST",
+   "path": "/v3/years",
+   "request_headers": {},
+   "http": "2",
+   "status": 405,
+   "headers": [
+    [
+     "allow",
+     "GET"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "31"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Method Not Allowed\"}"
+  },
+  {
+   "address": "primary",
+   "method": "HEAD",
+   "path": "/v3/years",
+   "request_headers": {},
+   "http": "2",
+   "status": 405,
+   "headers": [
+    [
+     "allow",
+     "GET"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "31"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "17"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"Hello\":\"World\"}"
+  },
+  {
+   "address": "primary",
+   "method": "HEAD",
+   "path": "/",
+   "request_headers": {},
+   "http": "2",
+   "status": 405,
+   "headers": [
+    [
+     "allow",
+     "GET"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "31"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "25"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"name\":\"Year V3 Router\"}"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/v3/years?limit=0",
+   "request_headers": {},
+   "http": "2",
+   "status": 422,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "206"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":[{\"type\":\"greater_than_equal\",\"loc\":[\"query\",\"limit\"],\"msg\":\"Input should be greater than or equal to 1\",\"input\":\"0\",\"ctx\":{\"ge\":1},\"url\":\"https://errors.pydantic.dev/2.11/v/greater_than_equal\"}]}"
+  },
+  {
+   "address": "primary",
+   "method": "OPTIONS",
+   "path": "/v3/years",
+   "request_headers": {
+    "origin": "https://example.org",
+    "access-control-request-method": "get"
+   },
+   "http": "2",
+   "status": 400,
+   "headers": [
+    [
+     "access-control-allow-credentials",
+     "true"
+    ],
+    [
+     "access-control-allow-methods",
+     "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+    ],
+    [
+     "access-control-allow-origin",
+     "https://example.org"
+    ],
+    [
+     "access-control-max-age",
+     "600"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "text/plain; charset=utf-8"
+    ],
+    [
+     "vary",
+     "Origin"
+    ]
+   ],
+   "body": "Disallowed CORS method"
+  },
+  {
+   "address": "primary",
+   "method": "OPTIONS",
+   "path": "/v3/years",
+   "request_headers": {
+    "origin": "https://example.org",
+    "access-control-request-method": "GET"
+   },
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "access-control-allow-credentials",
+     "true"
+    ],
+    [
+     "access-control-allow-methods",
+     "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT"
+    ],
+    [
+     "access-control-allow-origin",
+     "https://example.org"
+    ],
+    [
+     "access-control-max-age",
+     "600"
+    ],
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "2"
+    ],
+    [
+     "content-type",
+     "text/plain; charset=utf-8"
+    ],
+    [
+     "vary",
+     "Origin"
+    ]
+   ],
+   "body": "OK"
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/docs",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "body_sha256": "172ffc728c6f6bf770769a9d7de5765aa2c7199c425d03d2a836b256aa559bd1",
+   "body_length": 943
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/redoc",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "body_sha256": "15ddab3905db15686af7ec213fa2777a60dae5b2e784f370278fc312b68fe06b",
+   "body_length": 903
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/openapi.json",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "24041"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body_sha256": "609b82083a622db3c1657642d6693db8e24b9e88403ad616c78e1edb99ce97ca",
+   "body_length": 24041
+  },
+  {
+   "address": "primary",
+   "method": "GET",
+   "path": "/docs/oauth2-redirect",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html; charset=utf-8"
+    ]
+   ],
+   "body_sha256": "f45d60bb9f054b1712b3f9e60547eb9e1d523afd6472a4137b89eb503b37f058",
+   "body_length": 3012
+  },
+  {
+   "address": "legacy",
+   "method": "GET",
+   "path": "/favicon.ico",
+   "request_headers": {},
+   "http": "2",
+   "status": 404,
+   "headers": [
+    [
+     "cache-control",
+     "max-age=14400"
+    ],
+    [
+     "cf-cache-status",
+     "MISS"
+    ],
+    [
+     "content-length",
+     "22"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "body": "{\"detail\":\"Not Found\"}"
+  },
+  {
+   "address": "legacy",
+   "method": "GET",
+   "path": "/v3/years/",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  },
+  {
+   "address": "legacy",
+   "method": "GET",
+   "path": "//v3/years?limit=2",
+   "request_headers": {},
+   "http": "2",
+   "status": 200,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-length",
+     "888"
+    ],
+    [
+     "content-type",
+     "application/json"
+    ]
+   ],
+   "same_as": "/v3/years?limit=2",
+   "body_sha256": "c9fa981d7fce5936ab65502981432b8632711912cef93f6e51b261c35778d78b",
+   "body_length": 888
+  },
+  {
+   "address": "legacy",
+   "method": "GET",
+   "path": "/v3/years//",
+   "request_headers": {},
+   "http": "2",
+   "status": 307,
+   "headers": [
+    [
+     "cf-cache-status",
+     "DYNAMIC"
+    ],
+    [
+     "content-type",
+     "text/html"
+    ],
+    [
+     "location",
+     "http://server.invalid/v3/years"
+    ]
+   ],
+   "body": ""
+  }
+ ]
+}

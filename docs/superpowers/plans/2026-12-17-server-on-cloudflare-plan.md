@@ -1265,6 +1265,19 @@ its evidence:
 16. **The synthetic test passed after these fixes shipped**: condition 4 again, on the
     release that carries the burst isolation, the publish step's fix and the synthetic
     test's own fixes, its latency part re-run whole (its bursts and its second client).
+17. **The answers Cloudflare shapes, seen at the test address** after the ship that carries
+    the fixes of the synthetic test's first run (interfaces, "Settled after the synthetic
+    test's first run"): two facts no contained test can show. Whether the runtime gives the
+    Worker's slash redirect, sent with no stated length, the same framing a client receives
+    from the server (no `content-length` over HTTP/2, `transfer-encoding: chunked` over
+    HTTP/1.1, neither to a `HEAD`); and whether Cloudflare's managed robots.txt keeps the
+    Worker's `cache-control: max-age=14400` on `/robots.txt`. Observed by `make
+    synthetic-test PART=http` (lines `http/134` to `http/172`) or by the same requests read
+    by hand at both addresses: equal, or the difference recorded with its evidence before
+    the cutover. The legacy zone's rate limiting rule (`statbotics API: 60 req per 10s per
+    IP`, on `/v3` paths of the legacy API address, a 10 s block, since Fri 2026-07-10) runs
+    before the legacy proxy and stays in force after the cutover, so a legacy client is
+    refused as today; the primary zone has none.
 
 ### Step 0 (coordinator)
 

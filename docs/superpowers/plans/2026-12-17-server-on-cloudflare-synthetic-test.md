@@ -189,7 +189,13 @@ holds the server at most a third of the time. At the server's median service tim
 0.13 s that is about 2.6 requests a second; a real client arriving meanwhile finds the server
 busy with a synthetic request about one time in three and waits at most that request's
 remaining time (0.13 s at the median, about 1.5 s for a sort across every season). Side B
-is asked at the same moment as side A. The `http-legacy` part asks no server.
+is asked at the same moment as side A. The `http-legacy` part asks no server, but is paced
+the same way after each answer of the legacy API address: the legacy zone has a rate
+limiting rule (`statbotics API: 60 req per 10s per IP`, on `/v3` paths of
+api-statbotics.iterativerefinement.com, counted per address and Cloudflare location, a
+10 s block), which Cloudflare answers itself with a 429 page (`retry-after`, no answer
+reaches the proxy Worker or the server). The unpaced slice of Sun 2026-12-20 sent about 70
+requests in 3 s and got 181 such 429s.
 
 **Hours.** Parts that ask the server run only inside the day's quietest six hours, which
 `make quiet-hours` reads from the server's API latency summary lines over the last 7 days
@@ -282,7 +288,12 @@ Each line asked of both sides gets one class, in this order:
 Every other header, the CORS headers, `content-type`, `content-encoding`, `content-length`,
 `vary`, `location`, `allow`, `age`, `last-modified` and `accept-ranges` included, must be
 equal, except that two bodies equal under ties may differ in `content-length`, which each
-side's then must state as its own body's length. Bodies are compared after the content
+side's then must state as its own body's length, and that the server's `age` beside its
+`cf-cache-status: HIT` is not compared when the API Worker's answer has none: Cloudflare's
+cache answered for the server at a path it takes by default (`/favicon.ico`, `/robots.txt`;
+interfaces 16.3, "The browser cache header") and counts the seconds it has held the
+answer, which no answer the API Worker makes carries (`HEAD /favicon.ico` at the primary
+API address, Sun 2026-12-20: `age: 107`). Bodies are compared after the content
 encoding is undone; outside the HTTP part `content-encoding` and `content-length` are not
 compared (the server's own address does not compress).
 
@@ -383,8 +394,11 @@ In the suite, and fast (the plan's S1):
   `backend/tests/data/api_fixture/synthetic_answers.jsonl.gz.base64`, the server's app's
   answers over the same fixture with the clock fixed as `answers.jsonl`'s
   (`backend/tests/test_synthetic_answers_recorded.py` holds the file to
-  `record_synthetic_answers.py`'s output). No line may be a Worker defect. Latency is not
-  judged in the suite.
+  `record_synthetic_answers.py`'s output), taken as a client receives them at the API
+  addresses (interfaces 16.3): the app asked each path with a run of leading slashes made
+  one, a slash redirect given `content-type: text/html` and no length, and an answer
+  Cloudflare's cache takes by default given its browser cache header. No line may be a
+  Worker defect. Latency is not judged in the suite.
 - `api-worker/test/s1/runner.test.ts`: the runner against four local stand-ins and a clock
   the test moves: side A asked one request at a time with its pause; no part that asks the
   server started outside the window; the stop rule and `--resume`; the bursts, idle and

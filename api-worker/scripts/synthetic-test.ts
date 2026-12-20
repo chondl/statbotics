@@ -623,6 +623,9 @@ class Runner {
     ];
     const [l, b] = await Promise.all([this.ask(this.args.legacy as string, line, forward), this.ask(this.args.worker as string, line)]);
     await this.record(line, l, b, classify(line, l, b));
+    // Paced as side A is: the legacy zone's rate limiting rule answers 429 past 60 requests
+    // in 10 s from one address (the synthetic test document, "Pacing").
+    await this.pause(Math.max(MIN_PAUSE_MS, PAUSE_FACTOR * l.endMs));
   }
 
   async bursts(lines: RequestLine[]): Promise<void> {

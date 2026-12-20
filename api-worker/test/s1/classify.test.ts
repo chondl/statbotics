@@ -210,6 +210,20 @@ describe("the synthetic test's classes", () => {
       expect(classify({ ...l, part: "http-legacy" }, a, notAllowed).kind).toBe("worker_defect");
     });
 
+    it("the server's `age` from Cloudflare's own cache (its `cf-cache-status` HIT) is not compared; any other `age` is", () => {
+      // A `HEAD /favicon.ico` at the primary API address, Sun 2026-12-20: `cf-cache-status:
+      // HIT`, `age: 107` (api-worker/test/r1/public_answers.json keeps the answer).
+      const l = line("/favicon.ico", "", "http");
+      const nf = { detail: "Not Found" };
+      const worker = obs(404, nf, [JSON_TYPE, ["cache-control", "max-age=14400"]]);
+      const hit = obs(404, nf, [JSON_TYPE, ["cache-control", "max-age=14400"], ["cf-cache-status", "HIT"], ["age", "107"]]);
+      expect(classify(l, hit, worker).kind).toBe("equal");
+      const dynamic = obs(404, nf, [JSON_TYPE, ["cache-control", "max-age=14400"], ["cf-cache-status", "DYNAMIC"], ["age", "107"]]);
+      expect(classify(l, dynamic, worker).kind).toBe("worker_defect");
+      const workerAged = obs(404, nf, [JSON_TYPE, ["cache-control", "max-age=14400"], ["age", "3"]]);
+      expect(classify(l, hit, workerAged).kind).toBe("worker_defect");
+    });
+
     // Settled at the phase 3 join: `content-length` measures the body, so two bodies equal
     // under ties may differ in it; two equal bodies may not.
     it("in the HTTP part `content-length` is compared when the bodies are the same bytes, and follows the body when they are equal under ties", () => {
