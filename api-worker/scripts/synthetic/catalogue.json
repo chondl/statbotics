@@ -1,0 +1,193 @@
+{
+  "seasons": {
+    "first": 2002,
+    "shortened": 2020,
+    "absent": 2021,
+    "previous": 2026,
+    "current": 2027,
+    "next": 2028
+  },
+  "teams": {
+    "famous": [
+      254,
+      1678
+    ],
+    "highest": 12609,
+    "no_events": 0,
+    "offseason_only": 70990,
+    "lettered": [
+      70990,
+      69473
+    ],
+    "israeli": 11070,
+    "norcal": 10059,
+    "socal": 10147
+  },
+  "events": {
+    "regional": "2026alhu",
+    "district": "2026caasv",
+    "district_cmp": "2026cancmp",
+    "champs_div": "2026arc",
+    "einstein": "2026cmptx",
+    "offseason": "2026aroz",
+    "israeli": "2026iscmp",
+    "no_matches": "2027abca",
+    "no_playoffs": "2026catstd",
+    "busiest": "2026arc"
+  },
+  "team_events": [
+    [
+      10137,
+      "2026alhu"
+    ],
+    [
+      11096,
+      "2026caasv"
+    ],
+    [
+      10339,
+      "2026cancmp"
+    ],
+    [
+      10015,
+      "2026arc"
+    ],
+    [
+      1323,
+      "2026cmptx"
+    ],
+    [
+      12137,
+      "2026aroz"
+    ],
+    [
+      11070,
+      "2026iscmp"
+    ],
+    [
+      10044,
+      "2027abca"
+    ],
+    [
+      114,
+      "2026catstd"
+    ]
+  ],
+  "matches": {
+    "f": "2026arc_f1m1",
+    "qm": "2026arc_qm1",
+    "sf": "2026arc_sf10m1",
+    "qf": "2022carv_qf1m1"
+  },
+  "filters": {
+    "country": [
+      "USA",
+      "Venezuela"
+    ],
+    "state": [
+      "MI",
+      "NS"
+    ],
+    "district": [
+      "fim",
+      "fsc"
+    ],
+    "spaced": "Chinese Taipei"
+  },
+  "districts": [
+    "ca",
+    "fch",
+    "fim",
+    "fin",
+    "fit",
+    "fma",
+    "fnc",
+    "fsc",
+    "isr",
+    "ne",
+    "ont",
+    "pch",
+    "pnw",
+    "win"
+  ],
+  "anchor": {
+    "team": "11096",
+    "year": "2026",
+    "event": "2026caasv",
+    "country": "USA",
+    "state": "CA",
+    "district": "ca",
+    "type": "district",
+    "week": "5",
+    "elim": "false",
+    "active": "true"
+  },
+  "apart": {
+    "team": "1285",
+    "year": "2025",
+    "event": "2025oncmp",
+    "country": "Canada",
+    "state": "ON",
+    "district": "ont",
+    "type": "district_cmp",
+    "week": "6",
+    "elim": "true",
+    "active": "false"
+  },
+  "walk_scopes": {
+    "year": {
+      "query": "",
+      "rows": 25
+    },
+    "teams": {
+      "query": "state=ON",
+      "rows": 383
+    },
+    "team_years": {
+      "query": "year=2026&state=CA",
+      "rows": 292
+    },
+    "events": {
+      "query": "year=2026",
+      "rows": 341
+    },
+    "team_events": {
+      "query": "year=2026&state=NY",
+      "rows": 400
+    },
+    "matches": {
+      "query": "year=2026&week=5&elim=true",
+      "rows": 320
+    }
+  },
+  "district_scopes": {
+    "team_events": {
+      "query": "district=norcal",
+      "rows": 622
+    },
+    "matches": {
+      "query": "district=fsc&year=2026",
+      "rows": 292
+    }
+  },
+  "team_scope": {
+    "team": 254,
+    "rows": {
+      "team_years": 24,
+      "team_events": 88,
+      "matches": 1219
+    }
+  },
+  "bulk": {
+    "matches": 24341,
+    "team_years": 3835
+  },
+  "table_rows": {
+    "year": 25,
+    "teams": 8529,
+    "team_years": 59981,
+    "events": 3091,
+    "team_events": 120659,
+    "matches": 241088
+  }
+}
