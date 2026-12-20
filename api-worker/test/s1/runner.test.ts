@@ -181,6 +181,31 @@ describe("the synthetic test's runner", () => {
     expect(resumed.out.at(-1)).toContain("stops 1; verdict pass");
   });
 
+  it("a run records its window at its start, and a resume keeps to the recorded window whatever --window says", async () => {
+    let asked = 0;
+    const s = standIns({ handler: (side) => (side === "server" ? { ms: ++asked <= 20 ? 100 : 400 } : undefined) });
+    await run([...ARGS, "--part", "seasons"], s.io);
+    const file = runFileOf(s.files);
+    expect(recordsOf(s.files[file])[0]).toMatchObject({ window: "01-07" });
+    // At 02:00 PT, inside the recorded 01-07 and outside the 12-18 a later reading gave.
+    const later = ARGS.map((a) => (a === "01-07" ? "12-18" : a));
+    const resumed = standIns({ files: { [file]: s.files[file] } });
+    expect(await run([...later, "--part", "seasons", "--resume", file], resumed.io)).toBe(0);
+    expect(resumed.out.join("\n")).toContain("the run's window 01-07 PT, recorded at its start, holds; --window 12-18 is not used");
+    expect(resumed.calls.filter((c) => c.side === "server").length).toBe(162 - 31);
+    expect(recordsOf(resumed.files[file]).filter((r) => r.window !== undefined).length).toBe(1);
+    // At 12:00 PT, inside 12-18 but outside the recorded window: not started.
+    const outside = standIns({ start: OUTSIDE, files: { [file]: s.files[file] } });
+    expect(await run([...later, "--part", "seasons", "--resume", file], outside.io)).toBe(1);
+    expect(outside.calls.filter((c) => c.side === "server")).toEqual([]);
+    expect(outside.out.join("\n")).toContain("outside the window 01-07 PT; not started");
+  });
+
+  it("a resume of a run file that records no window fails, naming it", async () => {
+    const resumed = standIns({ files: { "old.jsonl": JSON.stringify({ stop: "synthetic-test", at: "lookups/0", reason: "x", time: "t" }) + "\n" } });
+    await expect(run([...ARGS, "--resume", "old.jsonl"], resumed.io)).rejects.toThrow(/old.jsonl records no window/);
+  });
+
   it("bursts, idle, publish and the pipeline's paths go to the test address only, and no pipeline path is ever sent to the server", async () => {
     const http = standIns();
     await run([...ARGS, "--part", "http"], http.io);
@@ -259,7 +284,8 @@ describe("the synthetic test's runner", () => {
     expect(await run([...ARGS, "--part", "seasons"], s.io)).toBe(1);
     const file = runFileOf(s.files);
     expect(file).toMatch(/synthetic-runs\/20261218T100000Z-abcdef012345\.jsonl$/);
-    const records = recordsOf(s.files[file]);
+    const [window, ...records] = recordsOf(s.files[file]);
+    expect(window).toMatchObject({ window: "01-07" });
     expect(records.length).toBe(162);
     const bad = records.find((r) => r.query === "year=2010" && r.path === "/v3/events");
     expect(bad).toMatchObject({ class: "worker_defect", again: 3, sides: "both" });

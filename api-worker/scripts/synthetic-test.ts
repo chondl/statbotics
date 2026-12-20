@@ -190,6 +190,8 @@ export type RunLine = {
   bulk: boolean;
 };
 type StopLine = { stop: string; at: string; reason: string; time: string };
+// The run file's first line: the window the run started in, which every resume keeps to.
+type WindowLine = { window: string; time: string };
 
 async function kept(o: Observed): Promise<Kept> {
   const k: Kept = { status: o.status, headers: o.headers, sha256: await sha256(o.body), headers_ms: o.headersMs, end_ms: o.endMs };
@@ -676,14 +678,24 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
     io.print(`synthetic-test: ${lines.length} lines`);
     return 0;
   }
-  const window = parseWindow(args.window as string);
   const parts = args.part === undefined ? PARTS : [args.part];
 
+  // A run's window is fixed at its start and recorded as its run file's first line; a resume
+  // keeps to it, so a later reading of the quiet hours cannot move the window under a run.
   let runFile: string;
   const resumed: (RunLine | StopLine)[] = [];
+  let recorded: string | undefined;
   if (args.resume !== undefined) {
     runFile = args.resume;
-    for (const text of (await io.readFile(runFile)).split("\n")) if (text !== "") resumed.push(JSON.parse(text));
+    for (const text of (await io.readFile(runFile)).split("\n")) {
+      if (text === "") continue;
+      const record = JSON.parse(text) as RunLine | StopLine | WindowLine;
+      if ("window" in record) recorded = record.window;
+      else resumed.push(record);
+    }
+    if (recorded === undefined) throw new Error(`synthetic-test: ${runFile} records no window; a resume keeps to the window its run started in`);
+    if (recorded !== args.window) io.print(`synthetic-test: the run's window ${recorded} PT, recorded at its start, holds; --window ${args.window} is not used`);
+    args.window = recorded;
   } else {
     const probe = await io.fetch(`${(args.worker as string).replace(/\/$/, "")}/v3/`, { headers: { "user-agent": USER_AGENT } });
     await probe.arrayBuffer();
@@ -692,7 +704,11 @@ export async function run(argv: string[], io: RunnerIo): Promise<number> {
       throw new Error(`synthetic-test: the test address's /v3/ carries no x-statbotics-release (${release}); which release would the run test?`);
     }
     runFile = `${RUNS_DIR}/${utcStamp(io.now())}-${release.slice(0, 12)}.jsonl`;
+    parseWindow(args.window as string);
+    const line: WindowLine = { window: args.window as string, time: new Date(io.now()).toISOString() };
+    await io.appendFile(runFile, JSON.stringify(line) + "\n");
   }
+  const window = parseWindow(args.window as string);
   const publishLines = lines.filter((l) => l.part === "publish");
   const runner = new Runner(io, args, runFile, window, publishLines);
   runner.resumeFrom(resumed);

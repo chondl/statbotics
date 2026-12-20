@@ -103,6 +103,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.parse
@@ -1449,15 +1450,91 @@ def _new_refused(api: Sentry, mirror: Mirror, report: Report, before, after) -> 
     return 0
 
 
-def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: int) -> int:
+# The user agents of the synthetic test and of the rig's own commands: their requests are left
+# out of the quiet hours, so a run (or a catalogue, a check) cannot move the window it runs in.
+OWN_USER_AGENTS = ("statbotics-synthetic-test/", "statbotics-rig")
+# A path's first segment after /v3/ that names a public family (the server's `api_lines`).
+PUBLIC_SEGMENTS = {f: f for f in PUBLIC} | {"team_years": "team_year", "events": "event",
+                                            "team_events": "team_event", "matches": "match",
+                                            "team_matches": "team_match", "years": "year"}
+
+
+def own_requests(run, project: str, service: str, region: str, since: datetime) -> dict[int, int] | str:
+    """The server's public requests from the synthetic test's and the rig's user agents since
+    `since`, by the epoch second of each hour's start, read from the service's request logs
+    (their user agent is there; the server's summary lines do not carry it); or why not."""
+    agents = "|".join(OWN_USER_AGENTS)
+    query = " AND ".join([
+        'resource.type="cloud_run_revision"', f'resource.labels.service_name="{service}"',
+        f'resource.labels.location="{region}"', f'logName="projects/{project}/logs/run.googleapis.com%2Frequests"',
+        f'timestamp>="{since.strftime("%Y-%m-%dT%H:%M:%SZ")}"', f'httpRequest.userAgent=~"^({agents})"'])
+    p = run(["gcloud", "--project", project, "logging", "read", query,
+             "--format=json(timestamp,httpRequest.requestUrl,httpRequest.userAgent)"],
+            capture_output=True, text=True)
+    if p.returncode != 0:
+        return f"gcloud logging read failed (exit {p.returncode}): {(p.stderr or '').strip()}"
+    found: dict[int, int] = {}
+    for e in json.loads(p.stdout or "[]"):
+        req = e["httpRequest"]
+        if not req["userAgent"].startswith(OWN_USER_AGENTS):
+            raise ValueError(f"quiet-hours: the request logs answered a user agent the query left out: {req['userAgent']}")
+        m = re.match(r"/v3/([a-z_]+)(/|$)", urllib.parse.urlsplit(req["requestUrl"]).path)
+        if m is None or m.group(1) not in PUBLIC_SEGMENTS:
+            continue
+        t = datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00"))
+        hour = int(t.timestamp()) // 3600 * 3600
+        found[hour] = found.get(hour, 0) + 1
+    return found
+
+
+def _sharpness(by_hour: dict[int, int], best: int, per_hour: list[int], hours: int, days: int,
+               start: int, end: int) -> str:
+    """The quiet line's tail: empty when the quietest window wins by more than the day-to-day
+    noise; else what it is not sure of. The rival is the quietest window sharing no hour with
+    the quietest; the noise is the sample standard deviation of the two windows' differences,
+    whole window against whole window, the latest of each paired with the latest of the other."""
+    def total(s):
+        return sum(per_hour[(s + i) % 24] for i in range(hours))
+    taken = {(best + i) % 24 for i in range(hours)}
+    rivals = [s for s in range(24) if not taken & {(s + i) % 24 for i in range(hours)}]
+    if not rivals:
+        return ""
+    rival = min(rivals, key=lambda s: (total(s), s))
+
+    def instances(s):
+        out = []
+        for h0 in sorted(by_hour):
+            if datetime.fromtimestamp(h0, timezone.utc).astimezone(PACIFIC).hour != s:
+                continue
+            span = [h0 + i * 3600 for i in range(hours)]
+            if span[0] >= start and span[-1] + 3600 <= end:
+                out.append(sum(by_hour.get(h, 0) for h in span))
+        return out[::-1]
+    pairs = list(zip(instances(best), instances(rival)))
+    if len(pairs) < 2:
+        return "; not known whether sharp: fewer than 2 whole days of both windows read"
+    diffs = [r - b for b, r in pairs]
+    mean = sum(diffs) / len(diffs)
+    noise = (sum((d - mean) ** 2 for d in diffs) / (len(diffs) - 1)) ** 0.5
+    more = round((total(rival) - total(best)) / days)
+    if more >= noise:
+        return ""
+    return (f"; not sharp: {rival:02d}:00 to {(rival + hours) % 24:02d}:00 PT has {more:,}"
+            f" request{'' if more == 1 else 's'} a day more, under the day-to-day noise of {noise:,.0f}")
+
+
+def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: int, own, now: datetime) -> int:
     """The server's public API requests per Pacific hour over the last `days`, from its summary
-    lines, a day on average; then the quietest window of `hours` consecutive hours, midnight
-    crossed where it is quietest, as the last line `quiet-hours: HH:00 to HH:00 PT`."""
+    lines, the synthetic test's and the rig's own requests (`own`: `own_requests` for a start
+    time) left out, a day on average; then the quietest window of `hours` consecutive hours,
+    midnight crossed where it is quietest, as the last line
+    `quiet-hours: HH:00 to HH:00 PT[; …]`, its tail saying when the choice is within the
+    day-to-day noise."""
     if not 1 <= hours <= 23:
         sys.exit(f"quiet-hours: --hours {hours} is not a window of 1 to 23 hours")
     query = "event:summary part:server family:[" + ",".join(PUBLIC) + "]"
     total = f"sum({_num('count')})"
-    per_hour = [0] * 24
+    by_hour: dict[int, int] = {}
     seen = False
     for page in range(days * 288 // PAGE + 2):
         status, body = _log_rows(api, mirror, days * 1440, query=query, fields=["interval_start", total],
@@ -1466,8 +1543,9 @@ def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: i
             report.say(f"quiet-hours: Sentry answered {detail(status, body)}")
             return 1
         for row in body["data"]:
-            start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00")).astimezone(PACIFIC)
-            per_hour[start.hour] += int(float(row[total]))
+            start = datetime.fromisoformat(row["interval_start"].replace("Z", "+00:00"))
+            hour = int(start.timestamp()) // 3600 * 3600
+            by_hour[hour] = by_hour.get(hour, 0) + int(float(row[total]))
             seen = True
         if len(body["data"]) < PAGE:
             break
@@ -1477,11 +1555,24 @@ def quiet_hours(api: Sentry, mirror: Mirror, report: Report, days: int, hours: i
     if not seen:
         report.say(f"quiet-hours: no summary lines of the server in the last {days} days")
         return 1
-    report.say(f"The server's public API requests per Pacific hour, a day on average over the last {days} days:")
+    since = now - timedelta(days=days)
+    mine = own(since)
+    if isinstance(mine, str):
+        report.say(f"quiet-hours: {mine}")
+        return 1
+    for hour, n in mine.items():
+        by_hour[hour] = by_hour.get(hour, 0) - n
+    per_hour = [0] * 24
+    for hour, n in by_hour.items():
+        per_hour[datetime.fromtimestamp(hour, timezone.utc).astimezone(PACIFIC).hour] += n
+    report.say(f"The server's public API requests per Pacific hour, a day on average over the last {days} days,"
+               " the synthetic test's and the rig's own requests left out:")
     for h in range(24):
         report.say(f"  {h:02d}:00 {per_hour[h] / days:>10,.0f}")
     best = min(range(24), key=lambda s: (sum(per_hour[(s + i) % 24] for i in range(hours)), s))
-    report.say(f"quiet-hours: {best:02d}:00 to {(best + hours) % 24:02d}:00 PT")
+    tail = _sharpness(by_hour, best, per_hour, hours, days, int(since.timestamp()) // 3600 * 3600,
+                      int(now.timestamp()))
+    report.say(f"quiet-hours: {best:02d}:00 to {(best + hours) % 24:02d}:00 PT{tail}")
     return 0
 
 
@@ -1632,7 +1723,7 @@ def _parse_at(text: str | None) -> datetime:
 
 
 def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sys.stdout,
-         now=lambda: datetime.now(timezone.utc), sleep=time.sleep) -> int:
+         now=lambda: datetime.now(timezone.utc), sleep=time.sleep, run=subprocess.run) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("command", choices=("setup", "usage", "recent", "recent-logs", "logs-arrived", "runs",
                                         "api-latency", "copy-differences",
@@ -1648,6 +1739,9 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
     ap.add_argument("--after-hours", type=int, default=24)
     ap.add_argument("--min-requests", type=int, default=100)
     ap.add_argument("--min-sample", type=int, default=100)
+    ap.add_argument("--project", help="quiet-hours: the Google project whose request logs name the own requests")
+    ap.add_argument("--service", help="quiet-hours: the server's Cloud Run service")
+    ap.add_argument("--region", help="quiet-hours: the service's region")
     ap.add_argument("--mark")
     ap.add_argument("--expect", type=int, default=1)
     ap.add_argument("--settings", default=SETTINGS, help=argparse.SUPPRESS)
@@ -1674,6 +1768,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return 0
     if args.command == "open" and not args.failure_check_url:
         sys.exit("sentry-open: --failure-check-url is needed")
+    if args.command == "quiet-hours" and not (args.project and args.service and args.region):
+        sys.exit("quiet-hours: --project, --service and --region are needed (the request logs)")
     if args.command == "logs-arrived" and not args.mark:
         sys.exit("sentry-logs-arrived: --mark is needed")
     # Every other command reads only the mirror's two projects.
@@ -1697,7 +1793,8 @@ def main(argv=None, *, opener=urllib.request.urlopen, environ=os.environ, out=sy
         return cutover_report(api, mirror, report, at, args.before_hours, args.after_hours, args.min_requests,
                               args.min_sample, now())
     if args.command == "quiet-hours":
-        return quiet_hours(api, mirror, report, args.days or 7, args.hours)
+        return quiet_hours(api, mirror, report, args.days or 7, args.hours,
+                           lambda since: own_requests(run, args.project, args.service, args.region, since), now())
     if args.command == "open":
         return open_issues(api, mirror, report, args.failure_check_url, now())
     if args.command == "archive-tests":

@@ -193,15 +193,24 @@ is asked at the same moment as side A. The `http-legacy` part asks no server.
 
 **Hours.** Parts that ask the server run only inside the day's quietest six hours, which
 `make quiet-hours` reads from the server's API latency summary lines over the last 7 days
-(public requests per Pacific hour) and gives the runner as `--window`; the runner refuses to
-start such a part outside it, and pauses at the window's end, writing where. Parts that ask
-only the test address or the legacy API address run at any hour.
+(public requests per Pacific hour) and gives the runner as `--window`. The synthetic test's
+and the rig's own requests (user agents `statbotics-synthetic-test/` and `statbotics-rig`)
+are left out, counted from the server's request logs, which carry the user agent its summary
+lines do not: a run, a catalogue or a check cannot move the window it runs in. When the
+quietest window beats the quietest window sharing no hour with it by less than the
+day-to-day noise (the standard deviation of the two windows' daily differences), the line
+says so (`; not sharp: … has N requests a day more, under the day-to-day noise of M`): the
+choice between them is not sharp. A run fixes its window at its start and records it as its
+run file's first line; a resume keeps to the recorded window, whatever `--window` a later
+reading gives, so the window cannot move under a run. The runner refuses to start such a
+part outside the window, and pauses at the window's end, writing where. Parts that ask only
+the test address or the legacy API address run at any hour.
 
 **The stop rule.** For each part the runner keeps a baseline, the median time of side A's
 first 20 answers in that part. It stops, writing the last line done, when the median of side
 A's last 20 answers is over three times the baseline, or when three of side A's last 20
 answers are 5xx or no answer. `make synthetic-test RESUME=<run file>` goes on from the line
-after the last one written, in the next window.
+after the last one written, inside the run's recorded window (on a later night if need be).
 
 **Length.** The server's busy time is that of about 1,600 small answers at its median of
 0.13 s, about 1,230 metric pages of which the ones across every season of matches, team events
