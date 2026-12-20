@@ -981,7 +981,7 @@ it, while the server keeps the pipeline and this step.
   row's `body` is `answer.answer_json`, the route's own bytes, which
   `tests/test_row_store_answer.py` holds to the server's app.
 - **Only the rows that changed are built.** The record keeps beside each row's hash
-  `"d:v"`: the digest `d` of what the row was built from (`rows.input_digests`: the
+  `"d:v:g"`: the digest `d` of what the row was built from (`rows.input_digests`: the
   object's field values, pickled with no memo so the bytes depend on the values alone;
   for a match also its event's name and week and its place in the season's order,
   `boards.board_inputs`) and the version `v` of the code that built it
@@ -991,11 +991,13 @@ it, while the server keeps the pipeline and this step.
   those matches alone) first the rows whose digest differs from the record's, with the
   deletes, then the rows whose digest is the record's under another version (a release
   builds every row again): a row whose inputs and code are the record's has the record's
-  hash. A digest is made by the code it is kept with, so a row whose digest differs is
-  known to have changed inputs only when the record keeps it under the current version;
-  one kept under another version (`send.TablePlan.released`: a release that changed how
-  digests are made, as Thu 2026-12-17's typing did, or a model's fields) is owed for the
-  release like the rest of the rebuild. So it sends exactly what a whole-season build (`rows.build_rows` through
+  hash. The record keeps `"d:v:g"`, `g` the digest version (`rows.digest_version`: the
+  code that makes digests, the stored columns and types, Python and pyarrow). A row is owed
+  only for a release when its digest, made the same way (same `g`), is the record's and
+  only `v` differs; a digest that differs under the same `g` is a real change whatever
+  `v`; a row the record keeps under another `g` or none cannot be told apart and is owed
+  as changed (`send.TablePlan`; the cautious side: a spurious 15-minute failure is
+  visible, a real change left to the 26 h bound is not). So it sends exactly what a whole-season build (`rows.build_rows` through
   `rows.with_boards`, which the fill and the replay still use) diffed against the record
   sends; `tests/test_row_store_changed_rows.py` proves it batch for batch over partial
   runs of the recorded events and through a refused send, the same rows after a change
@@ -1018,7 +1020,20 @@ it, while the server keeps the pipeline and this step.
   generation: a second instance or a job may have written it) and downloads only what
   another process wrote. A new process starts empty and digests every row once.
   `test_row_store_changed_rows.py` "a publish's work is proportional to its change"
-  counts the work.
+  counts the work. What a season that is not live leaves is let go after its publish or
+  payment (`rows.forget_season`, `record.release_season`): the process holds the live
+  seasons and the teams between publishes (about 225 MB for 2026), one past season more
+  while its own publish runs.
+- **A payment reads one generation, no older than the record's.** A payment (a tick's,
+  the sweep's; `send._tables_for`) reads its objects and its Arrow tables from one table
+  directory taken at a fresh check of the table index (`db_duckdb.snapshot`, past the API's
+  30 s `SYNC_TTL`, naming the index generation). Each last-sent record keeps `tables`, the
+  index generation of its newest rows (a cycle's: the live index generation at its step; a
+  payment's or the fill's: the one it read). A payment whose generation is older, or
+  unknown, sends nothing, leaves the ledger as it was and notes `row-store-behind`; so no
+  path (cycle, tick, sweep, fill, either instance) leaves the row store holding older rows
+  with nothing owed. A record from before `tables` holds none, and a payment then goes
+  ahead.
 - **What is owed.** What a publish planned and did not bring to the record (rows not
   built, built and not acknowledged, deletes not sent) is kept per season and for the
   teams in the ledger `state/row_store/main/owed.json` (`record.read_owed`: since when,

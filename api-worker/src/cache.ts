@@ -63,7 +63,12 @@ export function waitingForTests(): { inForce: number; reads: number } {
 // does not hold is a 500, and with no number held every request fails. Ruled at the phase 1
 // join (interfaces, "Settled at the phase 1 join"); tested in cache.test.ts "when the row
 // store cannot be reached …".
-function readInForce(env: Env, path: string, family: string): { number: Promise<number>; waiting: number } {
+function readInForce(
+  env: Env,
+  ctx: ExecutionContext,
+  path: string,
+  family: string,
+): { number: Promise<number>; waiting: number } {
   if (reading !== null) return reading;
   const at = clock.now();
   const r = {
@@ -83,6 +88,15 @@ function readInForce(env: Env, path: string, family: string): { number: Promise<
     waiting: 0,
   };
   reading = r;
+  // The request that started the read keeps it alive until it settles, so the requests
+  // that share it are answered even when that request's client goes away first. The
+  // outcome itself reaches every request awaiting `number`; this only holds the lifetime.
+  ctx.waitUntil(
+    r.number.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
   return r;
 }
 
@@ -90,11 +104,11 @@ function readInForce(env: Env, path: string, family: string): { number: Promise<
 async function inForce(env: Env, ctx: ExecutionContext, path: string, family: string): Promise<{ number: number; waitedMs: number }> {
   const age = held === null ? null : clock.now() - held.at;
   if (held !== null && age !== null && age < IN_FORCE_MAX_AGE_MS) {
-    if (age >= IN_FORCE_TTL_MS) ctx.waitUntil(readInForce(env, path, family).number);
+    if (age >= IN_FORCE_TTL_MS) readInForce(env, ctx, path, family);
     return { number: held.inForce, waitedMs: 0 };
   }
   const started = performance.now();
-  const r = readInForce(env, path, family);
+  const r = readInForce(env, ctx, path, family);
   r.waiting += 1;
   try {
     return { number: await r.number, waitedMs: performance.now() - started };
@@ -163,14 +177,19 @@ export async function answerCached(
     shared = entry;
     inFlight.set(key, entry);
     // The read leaves the map however it ends; a failed one fails each request waiting on it.
-    made.then(
-      (m) => {
-        if (inFlight.get(key) === entry) inFlight.delete(key);
-        if (KEPT_STATUSES.has(m.status)) ctx.waitUntil(caches.default.put(key, stored(m, parts)));
-      },
-      () => {
-        if (inFlight.get(key) === entry) inFlight.delete(key);
-      },
+    // The request that made it keeps it alive until it ends (`waitUntil`), so a read shared
+    // by other requests settles for them even when its own client goes away first: the
+    // runtime ends a request's pending work at a disconnect unless `waitUntil` holds it.
+    ctx.waitUntil(
+      made.then(
+        (m) => {
+          if (inFlight.get(key) === entry) inFlight.delete(key);
+          if (KEPT_STATUSES.has(m.status)) ctx.waitUntil(caches.default.put(key, stored(m, parts)));
+        },
+        () => {
+          if (inFlight.get(key) === entry) inFlight.delete(key);
+        },
+      ),
     );
   }
   shared.waiting += 1;

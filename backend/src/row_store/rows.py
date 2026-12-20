@@ -133,27 +133,29 @@ def build_rows(year: int, objs: objs_type, teams: Optional[List[Team]]) -> Table
 # --- the pipeline tables ---------------------------------------------------------
 
 
-def models_from_tables(year: int, table: str) -> List[Model]:
+def models_from_tables(year: int, table: str, base: Optional[str] = None) -> List[Model]:
     """Every row of one season's table, read as the server reads it (``db_duckdb``: a
-    season the index has tables for, without this one, is ``TableMissing``)."""
+    season the index has tables for, without this one, is ``TableMissing``). ``base``:
+    the table directory to read (``duck.snapshot``), so several reads are of one
+    generation; without it, the API's directory."""
     model_cls, orm = SPECS[table]
-    return duck._query(model_cls, orm, duck._source(duck._sync(), table, year), [], [])
+    return duck._query(model_cls, orm, duck._source(base or duck._sync(), table, year), [], [])
 
 
-def newest_season() -> int:
+def newest_season(base: Optional[str] = None) -> int:
     """The season whose teams file the server reads (``db_duckdb._teams_source``)."""
-    years = duck._years(duck._sync())
+    years = duck._years(base or duck._sync())
     if not years:
         raise duck.TableMissing("the table index names no season")
     return max(years)
 
 
-def objs_from_tables(year: int) -> objs_type:
-    """The season's objects as the pipeline tables hold them."""
-    years = models_from_tables(year, "year")
+def objs_from_tables(year: int, base: Optional[str] = None) -> objs_type:
+    """The season's objects as the pipeline tables hold them (of ``base``, when given)."""
+    years = models_from_tables(year, "year", base)
     if len(years) != 1:
         raise duck.TableMissing(f"season {year} has {len(years)} rows in its year table")
-    by_pk = {t: {m.pk(): m for m in models_from_tables(year, t)} for t in OBJS_INDEX}
+    by_pk = {t: {m.pk(): m for m in models_from_tables(year, t, base)} for t in OBJS_INDEX}
     return (
         years[0],  # type: ignore[return-value]
         by_pk["team_years"],
@@ -164,23 +166,24 @@ def objs_from_tables(year: int) -> objs_type:
     )
 
 
-def arrow_from_tables(year: int, names: List[str]) -> Dict[str, pa.Table]:
+def arrow_from_tables(year: int, names: List[str], base: Optional[str] = None) -> Dict[str, pa.Table]:
     """The season's tables as their Parquet files hold them (the files ``db_duckdb`` reads,
-    so the same rows ``objs_from_tables`` makes objects of), read straight into Arrow for
-    the digests; ``teams`` is the newest season's, as ``teams_from_tables``."""
+    so the same rows ``objs_from_tables`` makes objects of, given the same ``base``), read
+    straight into Arrow for the digests; ``teams`` is the newest season's, as
+    ``teams_from_tables``."""
     import pyarrow.parquet as pq
 
-    base = duck._sync()
+    base = base or duck._sync()
     out: Dict[str, pa.Table] = {}
     for table in names:
-        season = newest_season() if table == "teams" else year
+        season = newest_season(base) if table == "teams" else year
         duck._source(base, table, season)  # a season with tables but not this one raises
         out[table] = pq.read_table(f"{base}/{duck.PARQUET_PREFIX}/{season}/{table}.parquet")
     return out
 
 
-def teams_from_tables() -> List[Team]:
-    return models_from_tables(newest_season(), "teams")  # type: ignore[return-value]
+def teams_from_tables(base: Optional[str] = None) -> List[Team]:
+    return models_from_tables(newest_season(base), "teams", base)  # type: ignore[return-value]
 
 
 def rows_from_tables(year: int) -> Tables:
@@ -411,6 +414,60 @@ def input_digests(
             raise ValueError("the matches table's digests need the season's order")
         board = board_list(keys, index, objs, order)
     return table_digests(year, table, at, board)
+
+
+# The code that decides a digest's value: whatever is here, the digest of the same row
+# is the same. A digest is compared with the record's only under the same digest version
+# (``digest_version``); a test holds this list to what ``table_digests`` calls.
+def _digest_code() -> List[Any]:
+    from src.db_duckdb import schema
+    from src.google import parquet
+
+    return [
+        _canonical,
+        _one_typing,
+        _comparable,
+        _same_values,
+        _row_digest,
+        table_keys,
+        digest_columns,
+        table_digests,
+        board_list,
+        input_digests,
+        boards.board_inputs,
+        parquet.arrow_table,
+        schema.to_row,
+        schema.columns,
+        schema._kind,
+    ]
+
+
+@lru_cache(maxsize=1)
+def digest_version() -> str:
+    """How digests are made: the source of the code that makes them, the key columns and
+    the stored types, the stored columns of every table (``schema.version``), and the
+    Python and pyarrow that pickle and type the values; 8 hex. A row the record keeps
+    under another digest version cannot be compared: it is owed as changed
+    (``send.TablePlan``). Most releases leave it alone, so a real change after a release
+    is still known as one."""
+    import inspect
+
+    from src.google.parquet import ARROW_TYPES
+    from src.row_store.schema import version as columns_version
+
+    h = hashlib.sha256()
+    for f in _digest_code():
+        h.update(inspect.getsource(f).encode("utf-8") + b"\0")
+    h.update(repr(sorted(KEY_COLUMNS.items())).encode("utf-8"))
+    h.update(repr(sorted((k, str(v)) for k, v in ARROW_TYPES.items())).encode("utf-8"))
+    h.update(f"{columns_version()}\0{sys.version}\0{metadata.version('pyarrow')}".encode("utf-8"))
+    return h.hexdigest()[:8]
+
+
+def forget_season(year: int) -> None:
+    """Drop what this process digested of one season's tables (a season no longer live)."""
+    for key in [k for k in _DIGESTED if k[0] == year]:
+        del _DIGESTED[key]
 
 
 def reset_for_tests() -> None:

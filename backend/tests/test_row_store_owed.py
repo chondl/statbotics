@@ -58,7 +58,9 @@ def paid(monkeypatch, clock):
     the clock and answering ``paid.ok``; the seasons' objects read from no table."""
     holder = type("Paid", (), {"calls": [], "cost": 0.0, "ok": True, "changed_only": []})()
 
-    def publish(year, objs, teams, *, only=None, budget=True, budget_left_s=None, changed_only=False, tables=None):
+    def publish(
+        year, objs, teams, *, only=None, budget=True, budget_left_s=None, changed_only=False, tables=None, payment=None
+    ):
         entry = "teams" if only == ("teams",) else str(year)
         holder.calls.append((entry, budget, budget_left_s))
         holder.changed_only.append(changed_only)
@@ -66,10 +68,11 @@ def paid(monkeypatch, clock):
         return holder.ok
 
     monkeypatch.setattr(sd, "publish_rows", publish)
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: {})
-    monkeypatch.setattr(rs, "arrow_from_tables", lambda year, names: {})
-    monkeypatch.setattr(rs, "teams_from_tables", lambda: [])
-    monkeypatch.setattr(rs, "newest_season", lambda: constants.CURR_YEAR)
+    monkeypatch.setattr(sd.duck, "snapshot", lambda: ("the tables", 1))
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year, base=None: {})
+    monkeypatch.setattr(rs, "arrow_from_tables", lambda year, names, base=None: {})
+    monkeypatch.setattr(rs, "teams_from_tables", lambda base=None: [])
+    monkeypatch.setattr(rs, "newest_season", lambda base=None: constants.CURR_YEAR)
     return holder
 
 
@@ -163,7 +166,7 @@ def test_a_tick_pays_only_rows_whose_inputs_changed_and_never_reads_for_a_releas
         str(curr): {"since": NOW - 300, "rows": 900, "changed": 4, "changed_since": NOW - 300},
     })
     reads = []
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: (reads.append(year), {})[1])
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year, base=None: (reads.append(year), {})[1])
     with failures.run("tick") as run:
         sd.pay_owed(store="main", live_only=True)
     assert reads == [curr]
@@ -367,7 +370,7 @@ def test_the_tick_s_read_of_the_tables_is_inside_its_budget_and_is_a_run_figure(
     curr = constants.CURR_YEAR
     record.write_owed("main", _ledger(**{f"y{curr}": 300}))
 
-    def read(year):
+    def read(year, base=None):
         clock.t += 10.0
         return {}
 
@@ -379,7 +382,7 @@ def test_the_tick_s_read_of_the_tables_is_inside_its_budget_and_is_a_run_figure(
 
     # A read that spends the whole budget sends nothing; the debt stays, its age counting.
     paid.calls.clear()
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: (setattr(clock, "t", clock.t + 16.0), {})[1])
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year, base=None: (setattr(clock, "t", clock.t + 16.0), {})[1])
     with failures.run("tick") as run:
         sd.pay_owed(store="main", live_only=True)
     assert paid.calls == []
@@ -438,7 +441,9 @@ def test_a_tick_whose_payment_fails_answers_500_and_leaves_the_hourly_probe_as_i
     record.write_owed("main", _ledger(**{f"y{constants.CURR_YEAR}": 300}))
     paid.ok = False
 
-    def failing(year, objs, teams, *, only=None, budget=True, budget_left_s=None, changed_only=False, tables=None):
+    def failing(
+        year, objs, teams, *, only=None, budget=True, budget_left_s=None, changed_only=False, tables=None, payment=None
+    ):
         failures.current().fail("row-store-failed", f"row_store/year/{year}")
         return False
 

@@ -42,6 +42,55 @@ def test_a_failed_index_read_fails_the_read(tmp_path, monkeypatch):
     assert duck._current_dir == str(old) and duck._manifest_generation == 7
 
 
+class IndexAt:
+    """A bucket whose table index is at ``generation`` and names no table."""
+
+    def __init__(self, generation):
+        self.generation = generation
+
+    def blob(self, name):
+        from src.google.publish import Manifest
+
+        outer = self
+
+        class Blob:
+            generation = outer.generation
+
+            def reload(self):
+                pass
+
+            def download_as_bytes(self):
+                return Manifest().to_json().encode()
+
+        return Blob()
+
+
+def test_a_snapshot_checks_the_index_whatever_the_api_s_ttl_and_names_its_generation(tmp_path, monkeypatch):
+    # The after-prep review, finding 1: a payment straight after a cycle must not read the
+    # table directory the API's 30 s TTL still holds, older than the index the cycle wrote.
+    old = tmp_path / "gen_old"
+    old.mkdir()
+    monkeypatch.setattr(duck, "_cache_root", str(tmp_path))
+    monkeypatch.setattr(duck, "_current_dir", str(old))
+    monkeypatch.setattr(duck, "_prev_dir", None)
+    monkeypatch.setattr(duck, "_keys", {})
+    monkeypatch.setattr(duck, "_manifest_generation", 7)
+    monkeypatch.setattr(duck, "_last_sync", duck.time.monotonic())
+    monkeypatch.setattr(storage, "_bucket", lambda: IndexAt(9))
+    assert duck._sync() == str(old)  # the API's read: inside its TTL, the older directory
+    base, generation = duck.snapshot()
+    assert base != str(old) and generation == 9
+    # The same index again: the same directory, its generation.
+    assert duck.snapshot() == (base, 9)
+
+
+def test_a_snapshot_whose_directory_moved_on_before_it_answered_names_no_generation(tmp_path, monkeypatch):
+    monkeypatch.setattr(duck, "_current_dir", str(tmp_path / "newer"))
+    monkeypatch.setattr(duck, "_manifest_generation", 12)
+    monkeypatch.setattr(duck, "_sync", lambda: str(tmp_path / "older"))
+    assert duck.snapshot() == (str(tmp_path / "older"), None)
+
+
 def _season(base, year, tables):
     d = os.path.join(base, duck.PARQUET_PREFIX, str(year))
     os.makedirs(d, exist_ok=True)

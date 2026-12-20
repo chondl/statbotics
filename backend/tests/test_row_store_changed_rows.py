@@ -28,6 +28,8 @@ from requests.adapters import BaseAdapter
 
 import src.google.storage as storage
 from src import failures
+from src.data import trailing
+from src.google.parquet import build_parquet
 from src.row_store import boards
 from src.row_store import client as rc
 from src.row_store import record
@@ -46,6 +48,8 @@ CHANGED = "http://changed.test"
 WHOLE = "http://whole.test"
 # The recorded event whose matches the partial runs score, qualifications and playoffs.
 EVENT = "2026cancmp"
+# A table index generation newer than any a test's publish records.
+NEWEST_INDEX = 10**12
 
 
 class Clock:
@@ -362,7 +366,7 @@ def _rows_whose_values_moved(before, after):
 
 
 def test_a_publish_s_work_is_proportional_to_its_change_and_an_idle_tick_reads_nothing(
-    season, stores, gcs, built, monkeypatch, failures_seen  # noqa: F811
+    season, stores, gcs, built, monkeypatch, failures_seen, trailing_open  # noqa: F811
 ):
     """The work counted, never timed: rows digested, rows built, the records' downloads
     and metadata calls, for a publish after one scored match, a publish that changed
@@ -405,7 +409,7 @@ def test_a_publish_s_work_is_proportional_to_its_change_and_an_idle_tick_reads_n
     # An idle tick with no debt: no table read, nothing digested or downloaded; one
     # metadata call, the ledger's (another instance may have written it).
     reads = []
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: reads.append(year))
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year, base=None: reads.append(year))
     mark = counted.mark()
     with failures.run("tick") as run:
         sd.pay_owed(store="main", live_only=True)
@@ -447,8 +451,10 @@ def test_a_build_the_budget_cannot_hold_sends_what_was_built_notes_row_store_beh
     assert stores.fakes[CHANGED].stores["main"].rows == expected
 
 
-def _write_tables(tmp_path, monkeypatch, objs):
-    """The season's pipeline tables, as a run writes them, read from ``tmp_path``."""
+def _write_tables(tmp_path, monkeypatch, objs, generation=NEWEST_INDEX):
+    """The season's pipeline tables, as a run writes them, read from ``tmp_path``: the
+    API's directory and a payment's snapshot of it, at table index ``generation`` (by
+    default newer than any index a test's publish records)."""
     from src.db_duckdb import main as duck
     from src.google.parquet import build_parquet_uploads
 
@@ -457,6 +463,7 @@ def _write_tables(tmp_path, monkeypatch, objs):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
     monkeypatch.setattr(duck, "_sync", lambda: str(tmp_path))
+    monkeypatch.setattr(duck, "snapshot", lambda: (str(tmp_path), generation))
     monkeypatch.setattr(duck, "_con", None)
 
 
@@ -537,6 +544,7 @@ def _a_release(monkeypatch, digests_too):
         monkeypatch.setattr(
             rs, "input_digests", lambda *a: {k: d + "0" for k, d in real(*a).items()}
         )
+        monkeypatch.setattr(rs, "digest_version", lambda: "digests made otherwise")
 
 
 def _at_the_measured_rates(monkeypatch, clock, rows):
@@ -556,14 +564,12 @@ def _at_the_measured_rates(monkeypatch, clock, rows):
     monkeypatch.setattr(rs, "input_digests", digests)
 
 
-@pytest.mark.parametrize("digests_too", [False, True], ids=["code", "code-and-digests"])
 def test_a_release_s_rebuild_of_a_live_season_is_owed_for_the_release_paid_by_its_publishes_and_never_by_a_tick(
-    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open, digests_too  # noqa: F811
+    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open  # noqa: F811
 ):
-    # Thu 2026-12-17's release changed how digests are made: every digest of 2026 differed,
-    # the first publish counted all 40,293 rows as changed, and the 15-minute bound paged
-    # 15 minutes later. A digest is made by the code it is kept with, so a row the record
-    # keeps under another version is owed for the release whatever its digest says.
+    # A release that leaves alone how digests are made (most releases): every digest is
+    # the record's under the same digest version, so every row is owed only for the
+    # release, and no tick reads or pays it.
     import src.constants as constants
 
     assert SEASON == constants.CURR_YEAR - 1  # the trailing season, live while its window is open
@@ -575,11 +581,13 @@ def test_a_release_s_rebuild_of_a_live_season_is_owed_for_the_release_paid_by_it
     rows = sum(len(keys) for keys in built["rows"].values())
     assert record.read_owed("main") == {}
 
-    _a_release(monkeypatch, digests_too)
+    _a_release(monkeypatch, digests_too=False)
     _write_tables(tmp_path, monkeypatch, objs)
     reads = []
     real_read = rs.objs_from_tables
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: (reads.append(year), real_read(year))[1])
+    monkeypatch.setattr(
+        rs, "objs_from_tables", lambda year, base=None: (reads.append(year), real_read(year, base))[1]
+    )
     _at_the_measured_rates(monkeypatch, clock, rows)
     failures_seen.clear()
 
@@ -605,6 +613,214 @@ def test_a_release_s_rebuild_of_a_live_season_is_owed_for_the_release_paid_by_it
     whole = Whole()
     whole.publish(objs)
     assert stores.fakes[CHANGED].stores["main"].rows == stores.fakes[WHOLE].stores["main"].rows
+
+
+def _bodies(stores, table):
+    return {k: r["body"] for k, r in stores.fakes[CHANGED].stores["main"].rows[table].items()}
+
+
+def _refusing_rows(stores, monkeypatch, from_call):
+    """The publish step's row store refuses every rows call from the ``from_call``-th on
+    (counted from 0 over the adapter's life) until the returned ``stop`` is called."""
+    adapter = stores.adapters[CHANGED]
+    adapter.refuse_rows = from_call
+    real = adapter.send
+    state = {"on": True}
+
+    def send(request, **kwargs):
+        if state["on"] and request.path_url.endswith("/rows") and adapter.rows_seen >= from_call:
+            adapter.rows_seen += 1
+            response = requests.Response()
+            response.status_code = 400
+            response._content = b'{"detail":"refused"}'
+            response.request = request
+            return response
+        return real(request, **kwargs)
+
+    monkeypatch.setattr(adapter, "send", send)
+    return lambda: state.update(on=False)
+
+
+def test_after_a_release_a_real_change_whose_send_failed_is_owed_as_changed_and_a_tick_pays_it(
+    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open  # noqa: F811
+):
+    # The after-prep review, finding 3 (its probe 2): after a release that leaves alone how
+    # digests are made, a match's real change, whose send was refused, was owed with
+    # `changed` 0, so no tick paid it and the 15-minute bound said nothing for up to 26 h.
+    now = {"t": 2_000_000_000.0}
+    monkeypatch.setattr(sd, "_now", lambda: now["t"])
+    objs = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    _a_release(monkeypatch, digests_too=False)
+    last = max(objs[4])
+    objs[4][last].video = "dQw4w9WgXcQ"
+    _write_tables(tmp_path, monkeypatch, objs)
+    stop = _refusing_rows(stores, monkeypatch, stores.adapters[CHANGED].rows_seen)
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    stop()
+    entry = record.read_owed("main")[str(SEASON)]
+    assert entry["changed"] >= 1 and entry["changed_since"] == now["t"]
+    # The next tick pays the change, and only rows owed as changed.
+    failures_seen.clear()
+    now["t"] += 300
+    with failures.run("tick") as run:
+        sd.pay_owed(store="main", live_only=True)
+    assert not run.failed
+    assert "dQw4w9WgXcQ" in _bodies(stores, "matches")[last]
+    assert record.read_owed("main")[str(SEASON)]["changed"] == 0
+    assert not [s for s in failures_seen if s[2] == "row-store-owed"]
+
+
+def test_a_release_that_changes_how_digests_are_made_is_owed_as_changed(
+    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open  # noqa: F811
+):
+    # A digest made another way cannot tell an input change from the release's, so every
+    # row it covers is owed as changed: the ticks pay it, and past 15 minutes unpaid it is
+    # the failure row-store-owed with subject row_store/{year}/changed (the cautious side).
+    now = {"t": 2_000_000_000.0}
+    monkeypatch.setattr(sd, "_now", lambda: now["t"])
+    objs = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    rows = sum(len(keys) for keys in built["rows"].values())
+    _a_release(monkeypatch, digests_too=True)
+    _write_tables(tmp_path, monkeypatch, objs)
+    _at_the_measured_rates(monkeypatch, clock, rows)
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    entry = record.read_owed("main")[str(SEASON)]
+    assert 0 < entry["rows"] == entry["changed"] < rows and entry["changed_since"] == now["t"]
+    now["t"] += 300
+    with failures.run("tick"):
+        sd.pay_owed(store="main", live_only=True)
+    assert str(SEASON) not in record.read_owed("main")
+    whole = Whole()
+    whole.publish(objs)
+    assert stores.fakes[CHANGED].stores["main"].rows == stores.fakes[WHOLE].stores["main"].rows
+
+
+def test_a_payment_from_tables_older_than_the_last_sent_record_sends_nothing_and_keeps_the_debt(
+    season, stores, gcs, built, clock, tmp_path, monkeypatch, failures_seen, trailing_open  # noqa: F811
+):
+    # The after-prep review, finding 1 (its probe 1): the tick's payment straight after a
+    # cycle read the tables the API's 30 s TTL still held, older than the cycle's: it put
+    # the rows before the cycle back in the row store and cleared the ledger, silently.
+    # Here the payment's tables are older than the record's (another instance's cycle):
+    # it sends nothing, the debt stays, and the note names the season.
+    from src.google.publish import MANIFEST_OBJECT
+
+    now = {"t": 2_000_000_000.0}
+    monkeypatch.setattr(sd, "_now", lambda: now["t"])
+    gcs.objects[MANIFEST_OBJECT] = b"{}"
+    old = _played(season, set())
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, old, None)
+    before = _bodies(stores, "matches")
+    older_index = gcs.generation_of(MANIFEST_OBJECT)
+    _write_tables(tmp_path / "older", monkeypatch, old, generation=older_index)
+
+    # The cycle: a new index, every match changed; the row store refuses its second batch.
+    gcs.objects[MANIFEST_OBJECT] = b"{}"
+    new = copy.deepcopy(old)
+    for m in new[4].values():
+        m.video = "dQw4w9WgXcQ"
+    stop = _refusing_rows(stores, monkeypatch, stores.adapters[CHANGED].rows_seen + 1)
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, new, None, tables=build_parquet(SEASON, new, []).tables)
+    stop()
+    after_cycle = _bodies(stores, "matches")
+    sent = {k for k in after_cycle if after_cycle[k] != before[k]}
+    owed = record.read_owed("main")[str(SEASON)]
+    assert sent and owed["changed"] > 0
+
+    failures_seen.clear()
+    start = len(stores.adapters[CHANGED].calls)
+    with failures.run("tick") as run:
+        sd.pay_owed(store="main", live_only=True)
+    assert stores.adapters[CHANGED].calls[start:] == []
+    assert _bodies(stores, "matches") == after_cycle
+    assert record.read_owed("main")[str(SEASON)] == owed
+    assert [s[2] for s in failures_seen if s[1] in ("fail", "note")] == ["row-store-behind"]
+    assert not run.failed
+
+    # Tables as new as the record's pay the debt: the row store holds the cycle's rows.
+    _write_tables(tmp_path / "newer", monkeypatch, new, generation=gcs.generation_of(MANIFEST_OBJECT))
+    with failures.run("tick"):
+        sd.pay_owed(store="main", live_only=True)
+    assert str(SEASON) not in record.read_owed("main")
+    assert all("dQw4w9WgXcQ" in body for body in _bodies(stores, "matches").values())
+
+
+def test_a_payment_reads_its_objects_and_its_tables_from_one_directory(
+    season, tmp_path, monkeypatch  # noqa: F811
+):
+    # The after-prep review, finding 2 (its probe 3): the objects the rows are built from
+    # and the tables they are digested from came from separate reads, which a new index
+    # could fall between; a row built from older values beside a newer digest then stayed
+    # older for good. Here the API's directory has moved on to newer tables while the
+    # payment's snapshot names the older: every read of the payment is of the older.
+    from src.db_duckdb import main as duck
+
+    old = _played(season, set())
+    new = copy.deepcopy(old)
+    last = max(new[4])
+    new[4][last].video = "dQw4w9WgXcQ"
+    _write_tables(tmp_path / "older", monkeypatch, old, generation=5)
+    _write_tables(tmp_path / "newer", monkeypatch, new, generation=6)
+    monkeypatch.setattr(duck, "snapshot", lambda: (str(tmp_path / "older"), 5))
+    p = sd._tables_for(str(SEASON))
+    assert p.generation == 5
+    assert p.objs[4][last].video != "dQw4w9WgXcQ"
+    keys = rs.table_keys("matches", p.tables["matches"])
+    videos = dict(zip(keys, p.tables["matches"].column("video").to_pylist()))
+    assert videos[last] == p.objs[4][last].video
+
+
+def test_the_digest_version_covers_every_function_of_rows_a_digest_is_made_by():
+    import inspect
+
+    code = rs._digest_code()
+    seen, todo = set(), [rs.input_digests]
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        for name in f.__code__.co_names:
+            g = getattr(rs, name, None)
+            if inspect.isfunction(g) and g.__module__ == rs.__name__ and name != "_digest_code":
+                todo.append(g)
+    missing = sorted(f.__name__ for f in seen if f not in code)
+    assert missing == []
+    # A change to how digests are made changes the version.
+    assert len(rs.digest_version()) == 8
+
+
+def test_what_the_step_holds_of_a_season_no_longer_live_is_let_go(
+    season, stores, gcs, built, monkeypatch  # noqa: F811
+):
+    # The after-prep review, finding 4: every season paid or published in the serving
+    # process stayed in its memory. A season that is not live is let go after its publish;
+    # a live one is kept for the next.
+    from src.google import state_objects
+
+    objs = _played(season, set())
+
+    def held():
+        digested = {k for k in rs._DIGESTED if k[0] == SEASON}
+        records = {n for n in state_objects._held if n.startswith(f"state/row_store/main/{SEASON}/")}
+        return digested, records
+
+    with failures.run("job-reprocess", long=True, season=SEASON):
+        sd.publish_rows(SEASON, objs, None)
+    assert held() == (set(), set())
+    monkeypatch.setattr(trailing, "trailing_window_open", lambda now=None: True)
+    with failures.run("cycle-trailing", long=True):
+        sd.publish_rows(SEASON, objs, None)
+    digested, records = held()
+    assert len(digested) == len(rs.SEASONAL) and len(records) == len(rs.SEASONAL)
 
 
 def test_a_real_change_left_unsent_past_15_minutes_is_row_store_owed_naming_its_bound(
@@ -685,7 +901,7 @@ def test_a_publish_stopped_by_its_budget_keeps_every_row_it_built(
         1
         for table in rs.SEASONAL
         for d in record.read_held("main", table, SEASON).inputs.values()
-        if d.endswith(":another release")
+        if d.split(":")[1] == "another release"
     )
     assert settled == built_now
     owed = record.read_owed("main")[str(SEASON)]
@@ -719,7 +935,8 @@ def test_a_budget_spent_before_the_publish_opens_is_behind_not_a_row_store_failu
     assert [s[2] for s in failures_seen if s[1] in ("fail", "note")] == ["row-store-behind"]
     assert not run.failed and run.figures["row_store_plan_s"] == 20.0
     owed = record.read_owed("main")[str(SEASON)]
-    assert (owed["rows"], owed["changed"]) == (rows, 0)
+    # A release that changed how digests are made: every row owed as changed.
+    assert (owed["rows"], owed["changed"]) == (rows, rows)
 
 
 def test_a_season_read_from_its_tables_digests_as_the_run_that_wrote_them(

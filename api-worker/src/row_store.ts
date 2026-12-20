@@ -7,6 +7,7 @@ import { DurableObject } from "cloudflare:workers";
 import { answerRead, pageRows } from "./queries";
 import { ddl, indexedColumns, reconcile, SCHEMA, SIDE_TABLES, storedColumns } from "./schema";
 import { entriesOf, fillState, fillStep, keepEntries, servedTables, sideColumns } from "./side_index";
+import * as lines from "./lines";
 import type { BeginBody, Env, Meta, ReadAnswer, ReadRequest, RowsBody, StoreName } from "./types";
 
 // The row store's clock for the answers that depend on the time (the Upcoming list); the
@@ -28,6 +29,9 @@ const PUBLIC_META = [
   "breakdown_seasons",
   "probe_year",
   "committed_at",
+  // How far the side index's fill has come (side_index.ts `FillState`); a ship's check can
+  // require `done` to name the four tables.
+  "side_index",
 ] as const;
 const PENDING_KEYS = ["curr_year", "upcoming_seasons", "breakdown_seasons", "probe_year"] as const;
 const BEGIN_FIELDS: [keyof BeginBody, "string" | "int" | "list"][] = [
@@ -149,8 +153,16 @@ export class RowStore extends DurableObject<Env> {
 
   // One step of the side index's fill (side_index.ts), then the next step's alarm while
   // rows remain.
+  // A step that raises is a Sentry error before it is raised again (Cloudflare then tries
+  // the alarm again by its rule); how far the fill has come is the meta value `side_index`.
   async alarm(): Promise<void> {
-    const step = fillStep(this.ctx.storage.sql, this.ctx.storage);
+    let step: { finished: boolean };
+    try {
+      step = fillStep(this.ctx.storage.sql, this.ctx.storage);
+    } catch (err) {
+      lines.error(err, { path: "row store: side index fill", family: "row_store" });
+      throw err;
+    }
     if (!step.finished) await this.ctx.storage.setAlarm(Date.now());
   }
 

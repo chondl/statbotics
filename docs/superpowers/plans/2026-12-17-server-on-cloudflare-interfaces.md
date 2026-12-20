@@ -1579,14 +1579,46 @@ design.
   of the serving process's CPU under the pipeline lock. On Thu 62 ticks paid 842 of the
   40,293 rows; the sweep paid the rest in about 67 s. At the measured rates (21.8 s, the
   digests 3 s, the budget 15 s) the season's publishes pay a release's rebuild in 2.
-- **Which rows count as changed**: a digest is made by the code it is kept with. A row
-  whose digest differs is known to have changed inputs only when the record keeps its
-  digest under the current code version, or keeps none; a row the record keeps under
-  another version (`TablePlan.released`) is owed for the release, as the rows whose digest
-  is the record's are. They are still built first. On Thu every digest differed, the first
-  publish counted all 40,293 rows as changed, and the 15-minute bound failed at 16:30 PT.
-  The earlier test changed only `inputs_version`, never how digests are made, so its
-  digests stayed equal and its rows were never counted as changed.
+- **Which rows count as changed** (the rule, ruled after the after-prep review): each
+  record entry is `"d:v:g"`, the digest `d`, the code version `v` (`rows.inputs_version`,
+  every file of `src`) and the digest version `g` (`rows.digest_version`: the code that
+  makes a digest, the key columns and stored types, the stored columns of every table,
+  Python and pyarrow). A row is owed **only for a release** when its digest, made the way
+  the record's was (the same `g`), equals the record's and only `v` differs. A row whose
+  digest differs under the same `g` changed its inputs, whatever `v`. A row the record keeps
+  under another `g`, or with none (a record written before `g` was kept), cannot be told
+  apart, so it is **owed as changed**: the ticks pay it and past 15 minutes it is
+  `row-store-owed` with subject `row_store/{year}/changed`. A spurious 15-minute failure is
+  visible; a real change left to the 26 h bound would not be. Most releases leave `g`
+  alone, so a real change after a release stays known as one. On Thu every digest differed
+  (the typing was part of how digests are made): under this rule those rows are owed as
+  changed. Tests: `test_row_store_changed_rows.py` "after a release a real change whose
+  send failed is owed as changed and a tick pays it", "a release that changes how digests
+  are made is owed as changed", "the digest version covers every function of rows a digest
+  is made by".
+- **A payment reads one generation, no older than the record's** (the after-prep review,
+  findings 1, 2 and 5): a payment (a tick's, the sweep's) reads everything from one table
+  directory taken at a fresh check of the table index (`db_duckdb.snapshot`, which ignores
+  the API's 30 s `SYNC_TTL` and names the index's generation), so its objects and its
+  digests are of one generation. The last-sent record keeps `tables`, the table index
+  generation of its newest rows: a cycle's is the live index generation at its publish step
+  (its own index write is behind it), a payment's the one its tables were read at, the
+  fill's the one it read. A payment whose generation is older than the record's, or could
+  not be told, sends nothing, leaves the ledger as it was (the debt keeps its age and its
+  bounds) and notes `row-store-behind`. So the row store never takes older rows than the
+  record with nothing owed, whichever of a cycle, a tick, the sweep or the fill sent last,
+  across two instances. A record written before `tables` was kept holds none, and a
+  payment then goes ahead as before. Tests: `test_row_store_changed_rows.py` "a payment
+  from tables older than the last-sent record sends nothing and keeps the debt", "a
+  payment reads its objects and its tables from one directory"; `test_duckdb_sync.py` "a
+  snapshot checks the index whatever the API's TTL …".
+- **What the step holds** (finding 4): after a publish or payment of a season that is not
+  live, its digests (`rows.forget_season`) and records (`record.release_season`) are let
+  go. Held between publishes in the ordinary case: the live seasons and the teams table,
+  about 225 MB for 2026 (209 MB of Arrow columns, 12 MB of digests and keys, 3 MB of
+  records) with the current season's beside it; its bound is the live seasons plus one
+  past season while its own publish runs. Test: "what the step holds of a season no longer
+  live is let go".
 - **Two failures, each naming its bound**: a live entry's changed rows past `OWED_LIVE_S`
   are `row-store-owed` with subject `row_store/{entry}/changed`, any debt past
   `OWED_MAX_S` is `row-store-owed` with subject `row_store/{entry}`; both may stand at once
@@ -1741,6 +1773,27 @@ design", item 13, lists what this changes in the design.
   other interval.
 - **`make burst-measure`** (11): one measured burst at the test address, at most 33 in
   flight (`api-worker/scripts/burst-measure.ts`; test `measure.test.ts`).
+- **A shared read outlives its first requester** (the after-prep review, "Not verified"):
+  the request that starts a shared read of the row store, or the isolate's in-force read,
+  holds it in its own `waitUntil` until it settles, so the requests sharing it are answered
+  when the first request's client goes away first (the runtime ends a request's pending
+  work at a disconnect unless `waitUntil` holds it, for up to 30 s). Tests:
+  `after_prep.test.ts` "the request that makes a shared read keeps it alive …", "a shared
+  in-force read is kept alive …".
+- **The side index's fill reports** (finding 6): a fill step that raises is a Sentry error
+  through `lines.error` (path `row store: side index fill`, family `row_store`) before it is
+  raised again; the row store's meta answer carries `side_index` (`{done, after}`), so a
+  check can require `done` to name the four tables. Tests: `after_prep.test.ts`.
+- **Tested since the review** (finding 7, `after_prep.test.ts`): a shared read that fails
+  fails each sharer and is not kept; a publish number 30 s old whose reading fails is used
+  as held, with one Sentry error; rows upserted and deleted before the fill reaches their
+  table and after it have exactly the entries a fill of them alone makes.
+- **The limits' second write** (finding 8): each answered request writes its client's
+  interval again, with its latency, beside the write at its entry. It is not a plain
+  duplicate (the leave carries the latency figures the line reports, kept so that no
+  restart of the object loses them), so it stays; its cost, 0.65 to 3 million more rows
+  written a month ($0.65 to $3.10 past the included rows), is in the plan's "Differences
+  from the approved design", item 13.
 
 #### Open: week 1, when every publish changes every row
 

@@ -1,6 +1,7 @@
 """The last-sent record (interfaces, section 6.4): the pipeline's own record of what it
 last sent to a row store, one object per table and season in the pipeline's store,
-``{"schema": 1, "publish": n, "rows": {k: h}, "inputs": {k: "d:v"}}``: beside each row's
+``{"schema": 1, "publish": n, "rows": {k: h}, "inputs": {k: "d:v:g"}, "tables": n}``
+(``g`` the digest version, ``tables`` the table index generation; ``Held``): beside each row's
 hash, the digest ``d`` of the inputs it was built from (``rows.input_digests``) and the
 version ``v`` of the code that built it (``rows.inputs_version``), so a publish builds
 only the rows whose inputs changed, and after a release first those, then the rows
@@ -105,20 +106,33 @@ def _upload(key: str, table: str, obj: Dict[str, Any]) -> None:
     state_objects.hold(key, blob.generation, obj)
 
 
-def _write(key: str, table: str, publish: int, rows: Dict[str, str], inputs: Optional[Dict[str, str]]) -> None:
+def _write(
+    key: str,
+    table: str,
+    publish: int,
+    rows: Dict[str, str],
+    inputs: Optional[Dict[str, str]],
+    tables: Optional[int] = None,
+) -> None:
     obj: Dict[str, Any] = {"schema": SCHEMA, "publish": publish, "rows": rows}
     if inputs is not None:
         obj["inputs"] = inputs
+    if tables is not None:
+        obj["tables"] = tables
     _upload(key, table, obj)
 
 
 @dataclass
 class Held:
-    """A table's record as a publish read it: ``rows`` k -> h, and ``inputs`` k ->
-    ``"d:v"`` (an input digest and the code version it was built under)."""
+    """A table's record as a publish read it: ``rows`` k -> h, ``inputs`` k -> ``"d:v:g"``
+    (an input digest, the code version it was built under and the version of how digests
+    are made), and ``tables``: the generation of the table index whose tables the record's
+    newest rows were built from (None in a record written before it was kept). A payment
+    whose tables are older sends nothing (``send._publish``)."""
 
     rows: Dict[str, str]
     inputs: Dict[str, str]
+    tables: Optional[int] = None
 
 
 def read_record(store: str, table: str, year: Optional[int]) -> Dict[str, str]:
@@ -135,7 +149,10 @@ def read_held(store: str, table: str, year: Optional[int]) -> Held:
     rows = dict(obj["rows"])
     # A digest stands only beside the hash it was kept with.
     inputs = {k: d for k, d in obj.get("inputs", {}).items() if k in rows}
-    return Held(rows=rows, inputs=inputs)
+    tables = obj.get("tables")
+    if tables is not None and (not isinstance(tables, int) or isinstance(tables, bool)):
+        raise RecordUnavailable(f"{record_key(store, table, year)}: its tables generation is not a whole number", table)
+    return Held(rows=rows, inputs=inputs, tables=tables)
 
 
 def update_record(
@@ -146,12 +163,14 @@ def update_record(
     acknowledged: Dict[str, Optional[str]],
     held: Optional[Held] = None,
     settled: Optional[Dict[str, str]] = None,
+    tables: Optional[int] = None,
 ) -> None:
     """The record with every acknowledged row taken in (None removes the key) and, with
-    ``held``, the input digests of ``settled`` (k -> ``"d:v"``: rows whose hash on the
+    ``held``, the input digests of ``settled`` (k -> ``"d:v:g"``: rows whose hash on the
     record is now the one built from those inputs). ``held``: the record as this publish
     read it, so it is not read a second time; without it the record is read and written
-    without input digests."""
+    without input digests. ``tables``: the generation of the table index the publish's
+    rows came from; the record keeps the newest it has seen."""
     settled = settled or {}
     if held is None:
         if not acknowledged:
@@ -159,10 +178,11 @@ def update_record(
         rows = read_record(store, table, year)
         _write(record_key(store, table, year), table, publish, taken(table, Held(rows, {}), acknowledged, {}).rows, None)
         return
-    if not acknowledged and all(held.inputs.get(k) == d for k, d in settled.items()):
+    generation = max((g for g in (held.tables, tables) if g is not None), default=None)
+    if not acknowledged and all(held.inputs.get(k) == d for k, d in settled.items()) and generation == held.tables:
         return
     after = taken(table, held, acknowledged, settled)
-    _write(record_key(store, table, year), table, publish, after.rows, after.inputs)
+    _write(record_key(store, table, year), table, publish, after.rows, after.inputs, generation)
 
 
 def taken(table: str, held: Held, acknowledged: Dict[str, Optional[str]], settled: Dict[str, str]) -> Held:
@@ -181,7 +201,7 @@ def taken(table: str, held: Held, acknowledged: Dict[str, Optional[str]], settle
         if k not in rows:
             raise ValueError(f"{table}: an input digest settled for {k}, which the record does not hold")
         inputs[k] = d
-    return Held(rows=rows, inputs=inputs)
+    return Held(rows=rows, inputs=inputs, tables=held.tables)
 
 
 def replace_record(
@@ -191,9 +211,20 @@ def replace_record(
     publish: int,
     rows: Dict[str, str],
     inputs: Optional[Dict[str, str]] = None,
+    tables: Optional[int] = None,
 ) -> None:
-    """The record made again whole (the fill, from the row store's own keys)."""
-    _write(record_key(store, table, year), table, publish, dict(rows), inputs)
+    """The record made again whole (the fill, from the row store's own keys), with the
+    generation of the table index its rows came from."""
+    _write(record_key(store, table, year), table, publish, dict(rows), inputs, tables)
+
+
+def release_season(store: str, year: int) -> None:
+    """Forget the season's records held in memory (a season no longer live: its next
+    read downloads)."""
+    from src.row_store.rows import SEASONAL
+
+    for table in SEASONAL:
+        state_objects.release(record_key(store, table, year))
 
 
 # --- what is owed -------------------------------------------------------------------

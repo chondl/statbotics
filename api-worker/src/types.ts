@@ -36,6 +36,8 @@ export type Meta = {
   breakdown_seasons: number[] | null;
   probe_year: number | null;
   committed_at: string | null;
+  // How far the side index's fill has come: the tables done, and where it is in the next.
+  side_index: { done: string[]; after: number } | null;
 };
 
 export type BeginBody = {

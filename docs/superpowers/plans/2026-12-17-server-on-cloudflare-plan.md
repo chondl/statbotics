@@ -234,7 +234,14 @@ adds" or in its item.
     row's indexes only when one of their columns changes (a usual upsert 1 row written, not
     4). The header
     `x-row-store-query-ms` and the field `query_ms`, always 0, are replaced by the rows each
-    read touched (`x-row-store-rows-read`, `rows_read`).
+    read touched (`x-row-store-rows-read`, `rows_read`). A cost the design did not list
+    (the after-prep review, finding 8): each answered public request writes its client's
+    `ClientQueue` interval a second time, with its latency figures, so a public request
+    costs two written rows in its queue object instead of one: 0.65 million more a month
+    by the design's request figure, about 3 million at the rate of the burst findings'
+    hour, $0.65 to $3.10 a month past the included rows and nothing inside them. It is not
+    a plain duplicate of the entry's write (it carries the latency the line reports), so
+    it stays.
 14. **The publish step: what changed after the preparatory ship** (Sun 2026-12-20;
     interfaces, "Settled after the preparatory ship", "The publish step"). Three
     differences from the design and from items 4 and 11: (a) a tick pays only a live
@@ -245,7 +252,11 @@ adds" or in its item.
     the serving process's memory between publishes (about 225 MB for 2026), reading each
     record with one metadata call, so a publish digests only the rows whose values changed;
     (c) `row-store-owed` names its bound by its subject (`row_store/{entry}/changed`,
-    15 minutes; `row_store/{entry}`, 26 h). Not covered: week 1, when every publish changes
+    15 minutes; `row_store/{entry}`, 26 h); (d) a payment reads one table directory at a
+    fresh check of the table index and sends nothing when its tables are older than the
+    last-sent record's, which keeps the index generation of its newest rows; (e) a row is
+    owed only for a release when its digest, made the same way (the digest version), is the
+    record's; a row whose digest cannot be compared is owed as changed. Not covered: week 1, when every publish changes
     every row of the season, which no publish's budget in the serving process holds
     (interfaces, "Open: week 1, when every publish changes every row").
 

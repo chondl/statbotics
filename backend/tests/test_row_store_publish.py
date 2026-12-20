@@ -376,7 +376,7 @@ def test_the_sweep_s_payment_of_what_is_owed_ends_at_a_row_store_that_does_not_a
     }
     record.write_owed("main", owed)
     built = []
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: built.append(year))
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year, base=None: built.append(year))
     transport.adapter = Store(fake, clock, hang=True)
     start = clock.t
     with failures.run("job-tba-sweep", long=True) as run:
@@ -395,13 +395,14 @@ def test_the_sweep_s_payment_stops_at_the_first_entry_whose_payment_failed(monke
     record.write_owed("main", {str(y): {"since": 1_000.0 + y, "rows": 10, "changed": 1} for y in (2019, 2024, 2025)})
     paid = []
 
-    def publish(year, objs, teams, *, only=None, budget=True, tables=None):
+    def publish(year, objs, teams, *, only=None, budget=True, tables=None, payment=None):
         paid.append(year)
         return year != 2019  # the first entry's payment fails
 
     monkeypatch.setattr(sd, "publish_rows", publish)
-    monkeypatch.setattr(rs, "objs_from_tables", lambda year: {})
-    monkeypatch.setattr(rs, "arrow_from_tables", lambda year, names: {})
+    monkeypatch.setattr(sd.duck, "snapshot", lambda: ("the tables", 1))
+    monkeypatch.setattr(rs, "objs_from_tables", lambda year, base=None: {})
+    monkeypatch.setattr(rs, "arrow_from_tables", lambda year, names, base=None: {})
     with failures.run("job-tba-sweep", long=True):
         sd.pay_owed()
     assert paid == [2019]

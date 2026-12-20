@@ -125,6 +125,21 @@ def _sync() -> str:
         return _current_dir
 
 
+def snapshot() -> Tuple[str, Optional[int]]:
+    """A table directory taken at a fresh check of the table index, and the index's
+    generation: the row store's payments read a season from one directory, never one the
+    API's ``SYNC_TTL`` left older than the index a cycle has just written. The
+    generation is None when the directory moved on between the check and this answer
+    (another thread synced a newer index meanwhile): the caller cannot tell how new the
+    directory is."""
+    global _last_sync
+    with _sync_lock:
+        _last_sync = 0.0
+    base = _sync()
+    with _sync_lock:
+        return base, (_manifest_generation if base == _current_dir else None)
+
+
 def _years(base: str) -> List[int]:
     root = os.path.join(base, PARQUET_PREFIX)
     if not os.path.isdir(root):
