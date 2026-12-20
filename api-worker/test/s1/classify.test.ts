@@ -241,6 +241,19 @@ describe("the synthetic test's classes", () => {
       const stray = [obs(200, [match("m1"), match("m2")]), obs(200, [match("m9")])];
       expect(judgeWalk(lines, stray, [obs(200, [match("m1"), match("m2")]), obs(200, [match("m3")])]).kind).toBe("worker_defect");
     });
+
+    it("a walk ends at its first short page: the planned pages after it are empty on both sides", () => {
+      // `/v3/events?year=2026&metric=district` holds 150 rows (events with no district are not
+      // in a district sort), while the walk was planned from its scope's 341: pages 2 and 3
+      // are empty on both sides (the synthetic test's run of Sun 2026-12-20, walks/390).
+      const walk = (page: number) => ({ key: "matches:scope", page, limit: 2 });
+      const lines = [0, 1, 2, 3].map((p) => line("/v3/matches", `year=2026&limit=2&offset=${2 * p}`, "walks", walk(p)));
+      const pages = () => [obs(200, [match("m1"), match("m2")]), obs(200, [match("m3")]), obs(200, []), obs(200, [])];
+      expect(judgeWalk(lines, pages(), pages()).kind).toBe("equal");
+      // A row after the short page is a page that dropped rows before it.
+      const late = [obs(200, [match("m1"), match("m2")]), obs(200, [match("m3")]), obs(200, [match("m4")]), obs(200, [])];
+      expect(judgeWalk(lines, pages(), late).detail).toContain("after its short page");
+    });
   });
 
   it("/info is compared by status, content type and its keys", () => {

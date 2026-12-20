@@ -91,6 +91,25 @@ function bandName(band: number): string {
   if (band === 0) return `under ${SMALL_BYTES / 1024} KB`;
   return `${(SMALL_BYTES * 2 ** (band - 1)) / 1024} to ${(SMALL_BYTES * 2 ** band) / 1024} KB`;
 }
+
+// What the slowness rule compares like with like: the route (a path's first two segments,
+// so a one-row route's keys do not part it) and the size band. Routes differ in cost at one
+// size (Sun 2026-12-20: a first sort of `/v3/years` about 500 ms, an `/v3/events` page of the
+// same size about 170 ms, the server healthy).
+export function slownessKey(path: string, bytes: number): string {
+  return `${path.split("/").slice(0, 3).join("/")} ${bandName(sizeBand(bytes))}`;
+}
+
+// The slowness stop for the latest answer, or undefined: the median of the last STOP_WINDOW
+// answers of its key over STOP_SLOWER times the median of the first STOP_WINDOW of that key.
+export function slowness(ms: readonly number[], keys: readonly string[]): { key: string; baseline: number; recent: number } | undefined {
+  const key = keys[keys.length - 1];
+  const mine = ms.filter((_, i) => keys[i] === key);
+  if (mine.length < STOP_WINDOW) return undefined;
+  const baseline = median(mine.slice(0, STOP_WINDOW));
+  const recent = median(mine.slice(-STOP_WINDOW));
+  return recent > STOP_SLOWER * baseline ? { key, baseline, recent } : undefined;
+}
 // The server defects whose 5xx the request alone explains: not counted by the stop rule.
 const EXPLAINS_5XX: ReadonlySet<string> = new Set(["path-integer-too-large"]);
 // A side that has not answered within this is "no answer".
@@ -231,7 +250,7 @@ class Stopped extends Error {
 
 class Runner {
   private records: (RunLine | StopLine)[] = [];
-  private aTimes = new Map<PartName, { ms: number[]; failed: boolean[]; band: number[] }>();
+  private aTimes = new Map<PartName, { ms: number[]; failed: boolean[]; key: string[] }>();
   private tokens = new Map<string, string>();
   private lastMeta = -Infinity;
   private watch: { open: number | null; committedAt: number | null; reaskLine: RequestLine | null; seen: number[] } = {
@@ -311,10 +330,10 @@ class Runner {
       throw new Error(`synthetic-test: ${line.id} ${line.path} is a pipeline path; it is never sent to the server`);
     }
     const o = await this.ask(origin, line);
-    const times = this.aTimes.get(line.part) ?? { ms: [], failed: [], band: [] };
+    const times = this.aTimes.get(line.part) ?? { ms: [], failed: [], key: [] };
     times.ms.push(o.endMs);
     times.failed.push(o.status === 0 || o.status >= 500);
-    times.band.push(sizeBand(o.body.length));
+    times.key.push(slownessKey(line.path, o.body.length));
     this.aTimes.set(line.part, times);
     await this.pause(Math.max(MIN_PAUSE_MS, PAUSE_FACTOR * o.endMs));
     return o;
@@ -332,16 +351,13 @@ class Runner {
     if (t === undefined) return;
     const lastFailed = t.failed.slice(-STOP_WINDOW).filter(Boolean).length;
     if (lastFailed >= STOP_FAILED) throw new Stopped(at, `${lastFailed} of the server's last ${STOP_WINDOW} answers were 5xx or none`);
-    // Slowness is judged within the size band of the latest answer: the server's time grows
-    // with its answer's size (a 1 MB list takes 1.5 s where an empty one takes 0.2 s, Sat
-    // 2026-12-19), so only answers of like size show whether it is slowing.
-    const band = t.band[t.band.length - 1];
-    const ms = t.ms.filter((_, i) => t.band[i] === band);
-    if (ms.length < STOP_WINDOW) return;
-    const baseline = median(ms.slice(0, STOP_WINDOW));
-    const recent = median(ms.slice(-STOP_WINDOW));
-    if (recent > STOP_SLOWER * baseline) {
-      throw new Stopped(at, `the median of the server's last ${STOP_WINDOW} answers of ${bandName(band)}, ${Math.round(recent)} ms, is over ${STOP_SLOWER} times the part's baseline for that size of ${Math.round(baseline)} ms`);
+    // Slowness is judged among answers of the latest answer's route and size band: the
+    // server's time grows with its answer's size (a 1 MB list takes 1.5 s where an empty one
+    // takes 0.2 s, Sat 2026-12-19) and differs by route, so only like answers show whether
+    // it is slowing.
+    const slow = slowness(t.ms, t.key);
+    if (slow !== undefined) {
+      throw new Stopped(at, `the median of the server's last ${STOP_WINDOW} answers of ${slow.key}, ${Math.round(slow.recent)} ms, is over ${STOP_SLOWER} times the part's baseline for those of ${Math.round(slow.baseline)} ms`);
     }
   }
 
